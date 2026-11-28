@@ -273,6 +273,15 @@ test('the context window is required, because both agents are given the same val
   assert.equal(normalizeConfig(rawConfig({ contextWindow: 65536 })).contextWindow, 65536);
 });
 
+test('repeats is a whole number of runs of every cell, from 1 to 10, default 1', () => {
+  assert.equal(normalizeConfig(rawConfig()).repeats, 1);
+  assert.equal(normalizeConfig(rawConfig({ repeats: 3 })).repeats, 3);
+  assert.equal(normalizeConfig(rawConfig({ repeats: 10 })).repeats, 10);
+  refused(rawConfig({ repeats: 0 }), 'repeats');
+  refused(rawConfig({ repeats: 11 }), 'repeats');
+  refused(rawConfig({ repeats: 1.5 }), 'repeats');
+});
+
 test('the limits of a run are one set of values in the configuration: minutes, steps and the cancel grace', () => {
   const d = normalizeConfig(rawConfig());
   assert.deepEqual(d.limits, { minutes: 50, steps: 200, cancelGraceSeconds: 60, outputTokens: 8192, limitMs: 50 * 60 * 1000, cancelGraceMs: 60_000 });

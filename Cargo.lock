@@ -702,6 +702,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -918,6 +919,8 @@ version = "0.7.0"
 dependencies = [
  "adam-error",
  "adam-plugin-testkit",
+ "futures",
+ "serde",
  "serde_json",
  "thiserror",
 ]

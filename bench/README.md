@@ -44,7 +44,8 @@ Every value below is made up.
     "off": { "reasoning_effort": "none" }
   },
   "keyEnv": "BENCH_MODEL_API_KEY",
-  "concurrency": 2
+  "concurrency": 2,
+  "repeats": 1
 }
 ```
 
@@ -57,6 +58,7 @@ Every value below is made up.
 | `arms` | named JSON fragments merged into every request of the arm; they may not set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options` or `n` |
 | `keyEnv` | the environment variable that holds the key (default `BENCH_MODEL_API_KEY`) |
 | `concurrency` | runs at once, 1 to 8 (default 2) |
+| `repeats` | runs of every cell: each task is run this many times per agent and arm, 1 to 10 (default 1). A repeat is a paid run, so the pilot's projection and the per-run reservations count every one; the repeats of one task are not independent observations, so a cell's interval is indicative |
 | `contextWindow` | **required**: the model's context window; both agents are given this one value |
 | `limits` | optional, the same for both agents: `minutes` (the time limit of a run, 50), `steps` (adam's turn limit and OpenCode's `steps`, 200), `cancelGraceSeconds` (60) and `outputTokens` (the meter's clamp of every call's output, and OpenCode's output limit, 8192; a reasoning arm needs more: at 8192 the reasoning used it all and no answer came, 2026-11-21) |
 | `timeouts` | optional: the meter's first-byte and idle timeouts in seconds |
@@ -231,8 +233,10 @@ told otherwise.
 by source (`public`, `own`, `own-self`) and language, cost per run and per solved task, tokens, the cache-hit rate, time, calls, the infrastructure failures, the excluded and flaky runs, and says what it does not claim.
 Every cost, token and call figure sums **all attempts** of a run. Only `Done` runs count in the rates; the report
 says that runs in `StoppedByCap`, `Failed_infra`, `NotStarted` (and any other state) are left out, and lists them
-with what each wasted. Two `Done` runs for one task, agent and arm are an error that names them. Pipes and line
-breaks in a cell are escaped.
+with what each wasted. More `Done` runs for one task, agent and arm than `repeats` allows are an error that names them.
+Pipes and line breaks in a cell are escaped. With `repeats` above 1, a cell holds that many runs of the task: the `Runs`
+column is the count behind its rate, and the report says that the repeats of one task are not independent, so the interval
+is indicative.
 
 ## Tasks
 

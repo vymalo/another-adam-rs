@@ -99,6 +99,11 @@ pub enum CompactionReason {
     Budget,
     /// The provider rejected the prompt as too long.
     Overflow,
+    /// A deciding hook asked for one (ADR 0050, decision 11, slice H1d): `HookAction::Compact` in
+    /// the step that asked, recorded as the next `compact:<n>:<turn>` with this reason. Within
+    /// ADR 0044's bound of compactions per run; at the bound, the existing path's cap is what the
+    /// step records.
+    Requested,
 }
 
 /// How big the last model call's prompt was, as the provider reported it, and how many messages the
@@ -315,6 +320,23 @@ pub(crate) struct Cut {
 /// at most a quarter of `limit` tokens, at least [`KEEP_MIN_TURNS`] and at most [`KEEP_MAX_TURNS`].
 /// `None` when fewer than two turns would leave.
 pub(crate) fn cut_point(messages: &[Message], limit: usize) -> Option<Cut> {
+    cut_point_dropping_at_least(messages, limit, 2)
+}
+
+/// The cut a **requested** compaction takes (ADR 0050, decision 11, slice H1d): the same place
+/// [`cut_point`] would cut, but a hook that asked for a compaction is answered even when fewer than
+/// two turns would drop (the empty line of the compaction is its marker, and the task stays with
+/// it). Within [`MAX_COMPACTIONS`] the bound is what stops a requested compaction, never its cut.
+/// `None` only when the history holds no turn to cut before.
+pub(crate) fn cut_point_requested(messages: &[Message], limit: usize) -> Option<Cut> {
+    cut_point_dropping_at_least(messages, limit, 0)
+}
+
+fn cut_point_dropping_at_least(
+    messages: &[Message],
+    limit: usize,
+    min_dropped: usize,
+) -> Option<Cut> {
     let starts: Vec<usize> = messages
         .iter()
         .enumerate()
@@ -341,7 +363,7 @@ pub(crate) fn cut_point(messages: &[Message], limit: usize) -> Option<Cut> {
     }
     let index = *starts.get(starts.len().checked_sub(kept)?)?;
     let dropped = starts.iter().filter(|&&s| s < index).count();
-    (dropped >= 2).then(|| Cut {
+    (dropped >= min_dropped).then(|| Cut {
         index,
         dropped_turns: u32::try_from(dropped).unwrap_or(u32::MAX),
     })
