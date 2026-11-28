@@ -1289,12 +1289,13 @@ impl RunCertSettings {
                     complete = false;
                 }
             }
-            role.zip(auth_role).map(|(role, auth_role)| OpenBaoSettings {
-                mount,
-                role,
-                auth_mount,
-                auth_role,
-            })
+            role.zip(auth_role)
+                .map(|(role, auth_role)| OpenBaoSettings {
+                    mount,
+                    role,
+                    auth_mount,
+                    auth_role,
+                })
         } else {
             None
         };
