@@ -33,8 +33,10 @@ use common::Fixture;
 // (ANR-214, slice 7), and the guide by the 10 bytes of "`, `skills`" plus the 15 bytes of main's
 // ANR-1229 `delete` wording, which main did not re-pin. The deltas are computed, not measured:
 // re-pin this from the `system N B` line this test prints on the first green CI run.
-const BASELINE_PROMPT_BYTES: usize = 32887; // 32862 + 15 bytes of ANR-1229 + the 10 bytes `skills` adds
-const BASELINE_TOOLS_BYTES: usize = 67143; // 66847 + 148 bytes in each of `subagent_start` and `subagent_edit` (ANR-214)
+// Measured on the merged tree of ANR-214 (main's ADR 0087-0091 work plus slice 7's `skills`):
+// `system 33397 B ... tools 69211 B`. Re-pin from that line, not from arithmetic.
+const BASELINE_PROMPT_BYTES: usize = 33397;
+const BASELINE_TOOLS_BYTES: usize = 69211;
 const GROWTH_ALLOWED: usize = 1024;
 /// The owner's budget for the coder's tools once S3 makes it lean (ADR 0066).
 const TOOLS_BUDGET_TOKENS: usize = 3000;
