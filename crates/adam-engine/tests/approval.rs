@@ -310,9 +310,25 @@ async fn a_yes_runs_the_same_call_once_across_restarts() {
     let keys = <dyn TurnKeys>::ephemeral().expect("a key");
     let counters = Counters::default();
     // The store of one engine, and a way to know it was let go: the file's lock is the process's
-    // open store, and the next engine opens the file once the last one is gone.
-    let open = || {
-        let sqlite = Arc::new(adam_store_sqlite::SqliteStore::open(&path).expect("the file"));
+    // open store, and the next engine opens the file once the last one is gone. `Weak::upgrade`
+    // fails when the last strong count reaches zero, which is before the store is dropped and its
+    // lock released (a runtime worker may still be running the drop), so the open retries while
+    // the file is refused as held, up to `WAIT`, and then panics.
+    let open = || async {
+        let deadline = tokio::time::Instant::now() + WAIT;
+        let store = loop {
+            match adam_store_sqlite::SqliteStore::open(&path) {
+                Ok(store) => break store,
+                Err(e)
+                    if e.to_string().contains("is already open by another process")
+                        && tokio::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(e) => panic!("the file: {e}"),
+            }
+        };
+        let sqlite = Arc::new(store);
         let gone = Arc::downgrade(&sqlite);
         let store: DynStore = sqlite;
         (store, gone)
@@ -331,7 +347,7 @@ async fn a_yes_runs_the_same_call_once_across_restarts() {
     };
 
     // A: the model calls the tool; the hook asks; the run parks.
-    let (store, gone) = open();
+    let (store, gone) = open().await;
     let a = rig(
         store,
         &counters,
@@ -354,7 +370,7 @@ async fn a_yes_runs_the_same_call_once_across_restarts() {
     released(gone).await;
 
     // B: the same approval, from the store; the hook is not asked again.
-    let (store, gone) = open();
+    let (store, gone) = open().await;
     let b = rig(
         store,
         &counters,
@@ -404,7 +420,7 @@ async fn a_yes_runs_the_same_call_once_across_restarts() {
     released(gone).await;
 
     // C: the run goes on from the store; the approved call is not run again.
-    let (store, gone) = open();
+    let (store, gone) = open().await;
     let c = rig(
         store,
         &counters,
