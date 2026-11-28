@@ -130,7 +130,10 @@ layers; where nothing was started that meter is the no-op one. Ask for it per me
 `adam-runtime`); `adam.tool.duration` (a histogram of a tool call's latency, labelled by the tool's name,
 recorded only when a tool answered — `adam-llm-agent`); `adam.llm.tokens` (a counter of a model call's
 tokens, by `direction` and the alias it was made to) and `adam.llm.duration` (that call's latency, by alias —
-both `adam-llm-agent`). All four are in `catalogue::EMITTED`, the list a dashboard is held to.
+both `adam-llm-agent`); `adam.store.busy` (the runs a worker is stepping right now) and
+`adam.store.next_due_seconds` (the seconds until the earliest due run no worker holds, recorded only when
+something is due — a zero would read as "due now") — both `adam-service`, neither with a label. All six are in
+`catalogue::EMITTED`, the list a dashboard is held to.
 
 **Labels are types.** [`labels`] holds the closed sets the instruments use: `RunState` (the four states of
 `adam_core::store::RunStatus`, held to them by a test) and a `Name` for the names a deployment declares (a tool, a

@@ -29,6 +29,11 @@ async fn activity(
             );
             let mut body = json!({ "busy": activity.busy });
             if let Some(at) = activity.next_due_at {
+                let meter = opentelemetry::global::meter(crate::store_busy::SCOPE);
+                crate::store_busy::record_store_next_due(
+                    &meter,
+                    u64::try_from(at.0.duration_since(now().0).as_secs().max(0)).unwrap_or(0),
+                );
                 body["nextDueAt"] = Value::String(at.to_string());
             }
             Ok(Json(body))
