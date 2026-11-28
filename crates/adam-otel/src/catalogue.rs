@@ -45,6 +45,13 @@ pub const LLM_DURATION: &str = "adam.llm.duration";
 /// never a run id or an agent name.
 pub const STORE_BUSY: &str = "adam.store.busy";
 
+/// The seconds until the store's next due run, when there is one (ANR-1577).
+///
+/// Recorded by `adam-service` where it reads the store's activity: `StoreActivity::next_due_at` is
+/// the earliest due time of an open run no worker holds. **No labels** — one number for the service,
+/// never a run id or an agent name. A store with nothing due emits nothing rather than a zero.
+pub const STORE_NEXT_DUE: &str = "adam.store.next_due_seconds";
+
 /// The kind of an instrument, the three [ADR 0075] uses.
 ///
 /// [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
@@ -100,6 +107,13 @@ pub const EMITTED: &[Instrument] = &[
         unit: "",
         labels: &["state"],
         emitted_by: "adam-runtime",
+    },
+    Instrument {
+        name: STORE_NEXT_DUE,
+        kind: Kind::Gauge,
+        unit: "s",
+        labels: &[],
+        emitted_by: "adam-service",
     },
     Instrument {
         name: STORE_BUSY,
