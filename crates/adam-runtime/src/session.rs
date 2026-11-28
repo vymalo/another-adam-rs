@@ -754,6 +754,18 @@ impl RoundFacts {
     }
 }
 
+/// Whether any of `rounds` carries the session's tombstone ([ADR 0054] decision 10): the session is
+/// deleted, gone from every listing and from every `view`. A tombstone on **any** round counts, not
+/// only the latest: a send that raced the delete lands a round after it whose header was built from
+/// the view it read before, and that round must not resurrect the session.
+///
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+pub(crate) fn rounds_deleted(rounds: &[RunRecord]) -> bool {
+    rounds
+        .iter()
+        .any(|r| RoundFacts::of(r).header.is_some_and(|h| h.deleted))
+}
+
 /// The rounds of a session in the order they ran: by the round number the header carries, then
 /// by creation time and id. Each with what a listing reads of it.
 fn ordered(runs: Vec<RunRecord>) -> Vec<(RunRecord, RoundFacts)> {
@@ -2110,20 +2122,13 @@ pub(crate) fn page_of_sessions(
             let id = session_of(parent_conversation, &conversation_id)?;
             // Round 1 is the run whose id is the session id, started as a child.
             runs.iter().find(|r| r.id == id && r.parent_id.is_some())?;
+            // A deleted session is gone from every listing (ADR 0054 decision 10).
+            if rounds_deleted(&runs) {
+                return None;
+            }
             let mut runs = ordered(runs);
             let round = u32::try_from(runs.len()).unwrap_or(u32::MAX);
             let (latest, facts) = runs.pop()?;
-            // A deleted session is gone from every listing (ADR 0054 decision 10). A tombstone on
-            // **any** round counts, not only the latest: a send that raced the delete lands a round
-            // after it whose header was built from the view it read before, and that round must not
-            // resurrect the session.
-            if facts.header.as_ref().is_some_and(|h| h.deleted)
-                || runs
-                    .iter()
-                    .any(|(_, f)| f.header.as_ref().is_some_and(|h| h.deleted))
-            {
-                return None;
-            }
             // The report is of the newest round that worked: all of them but a closing one, and one
             // that only edited the session.
             let worked = runs
@@ -2278,6 +2283,11 @@ impl SessionView {
         now: Timestamp,
         idle_ttl: Duration,
     ) -> Option<Self> {
+        // A deleted session is gone (ADR 0054 decision 10): not listed, and every tool's `view` is
+        // `None`, so each refuses it with `no_such_session`. Its runs stay in the store.
+        if rounds_deleted(&runs) {
+            return None;
+        }
         let runs = ordered(runs);
         let round = u32::try_from(runs.len()).unwrap_or(u32::MAX);
         let last = runs.len().checked_sub(1)?;
@@ -2288,15 +2298,6 @@ impl SessionView {
             .rposition(|(_, f)| !f.header.as_ref().is_some_and(|h| h.closing || h.editing))
             .unwrap_or(last);
         let (latest, facts) = &runs[last];
-        // A deleted session is gone (ADR 0054 decision 10): not listed, and every tool's `view` is
-        // `None`, so each refuses it with `no_such_session`. Its runs stay in the store. As in the
-        // listing, a tombstone on any round counts.
-        if runs
-            .iter()
-            .any(|(_, f)| f.header.as_ref().is_some_and(|h| h.deleted))
-        {
-            return None;
-        }
         let mut read = read_latest(latest, facts, now, idle_ttl);
         // The report is of another round: read its status, the one decode a closing round adds.
         if runs[worked].0.id != latest.id {

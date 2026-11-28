@@ -49,11 +49,13 @@ use a2a::{Message, Task, TaskState};
 use adam_a2a::{BackendError, CHILD_SESSIONS_EXTENSION, Caller, ChildSessionInfo, ExtensionConfig};
 use adam_core::{ConversationScope, RunId, RunQuery, RunRecord, Timestamp};
 use adam_runtime::{
-    Inbound, MAX_SESSION_PAGE, RoundOutcome, RunView, RuntimeError, SESSION_CLOSE_KIND,
-    SESSION_EDIT_KIND, SESSION_STATE_KEY, SessionBounds, SessionConfig, SessionEditRequest,
-    SessionEditor, SessionHeader, SessionLimits, SessionMode, SessionPatch, SessionState,
-    SessionSummary, SessionView, closing_round_payload, editing_round_payload,
-    parse_session_conversation_id, session_conversation_id,
+    CONTEXT_WINDOW_HEADROOM_TOKENS, CONTEXT_WINDOW_PROMPT_TOKENS, Inbound,
+    MAX_SESSION_MAX_OUTPUT_TOKENS, MAX_SESSION_PAGE, MAX_SESSION_TOKEN_BUDGET,
+    MAX_SESSION_TOOL_ENTRIES, MIN_SESSION_MAX_OUTPUT_TOKENS, MIN_SESSION_TOKEN_BUDGET,
+    RoundOutcome, RunView, RuntimeError, SESSION_CLOSE_KIND, SESSION_EDIT_KIND, SESSION_STATE_KEY,
+    SessionBounds, SessionConfig, SessionEditRequest, SessionEditor, SessionHeader, SessionLimits,
+    SessionMode, SessionPatch, SessionState, SessionSummary, SessionView, closing_round_payload,
+    editing_round_payload, parse_session_conversation_id, session_conversation_id,
 };
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
@@ -303,7 +305,13 @@ impl ChildSessions {
         let listed: Vec<_> = self
             .agents
             .iter()
-            .map(|a| ChildSessionInfo::new(a.name.clone(), a.description.clone()))
+            .map(|a| {
+                let info = ChildSessionInfo::new(a.name.clone(), a.description.clone());
+                match config_of(a) {
+                    Some(config) => info.with_config(config),
+                    None => info,
+                }
+            })
             .collect();
         ExtensionConfig::child_sessions(&listed, self.max_open)
     }
@@ -327,6 +335,101 @@ impl ChildSessions {
             }
         }
         Ok(())
+    }
+}
+
+/// The options a helper's card entry lists, with the bound of each (the contract's
+/// `agents[].config`, section 1): what a client may ask in a `start.config` or an `edit`, so that it
+/// can draw a form. `None` when this build takes no option of that helper — its bounds are not known
+/// here, so any `start.config` is refused — and the member is then left off the card.
+///
+/// Only the options this build's front **takes** are listed ([`CONFIG_OPTIONS`]), so a client that
+/// sends only what the card lists is never refused. A remote helper takes only `timeLimit` and
+/// `maxRounds` ([ADR 0054], decision 4), so its entry lists only those. `tools` and `denyTools` are
+/// listed only when every name the helper can be offered is known: a partial set would offer less
+/// than the helper takes, and a set longer than a request may name ([`MAX_SESSION_TOOL_ENTRIES`])
+/// would refuse a client that sends all of it.
+///
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+fn config_of(helper: &ChildSessionAgent) -> Option<Value> {
+    let bounds = helper.bounds.as_ref()?;
+    // The largest answer the helper admits, which is what a context window must leave room for: a
+    // folder that names no cap leaves it to the model, so the ADR's own ceiling stands.
+    let output = if bounds.max_output_tokens == 0 {
+        MAX_SESSION_MAX_OUTPUT_TOKENS
+    } else {
+        bounds.max_output_tokens
+    };
+    let mut config = Map::new();
+    if !helper.remote {
+        config.insert(
+            "maxTurns".to_owned(),
+            range(1, Some(u64::from(bounds.max_turns))),
+        );
+        config.insert(
+            "maxToolCalls".to_owned(),
+            range(1, Some(u64::from(bounds.max_tool_calls))),
+        );
+        config.insert(
+            "maxOutputTokens".to_owned(),
+            range(
+                u64::from(MIN_SESSION_MAX_OUTPUT_TOKENS),
+                Some(u64::from(output)),
+            ),
+        );
+        // The floor is the prompt, the largest answer and the headroom; the ceiling is the model's
+        // window, which no role that serves the front knows, so it is absent.
+        config.insert(
+            "contextWindow".to_owned(),
+            range(
+                u64::from(CONTEXT_WINDOW_PROMPT_TOKENS)
+                    + u64::from(output)
+                    + u64::from(CONTEXT_WINDOW_HEADROOM_TOKENS),
+                bounds.context_window.map(u64::from),
+            ),
+        );
+        config.insert(
+            "maxParallelToolCalls".to_owned(),
+            range(1, Some(u64::from(bounds.max_parallel_tool_calls))),
+        );
+        config.insert(
+            "tokenBudget".to_owned(),
+            range(
+                MIN_SESSION_TOKEN_BUDGET,
+                Some(bounds.token_budget.unwrap_or(MAX_SESSION_TOKEN_BUDGET)),
+            ),
+        );
+        if bounds.tools_complete && !bounds.tools.is_empty() {
+            let names: Vec<&str> = bounds
+                .tools
+                .iter()
+                .take(MAX_SESSION_TOOL_ENTRIES)
+                .map(String::as_str)
+                .collect();
+            config.insert("tools".to_owned(), json!(names));
+            config.insert("denyTools".to_owned(), json!(names));
+        }
+    }
+    config.insert(
+        "maxRounds".to_owned(),
+        range(1, Some(u64::from(bounds.max_rounds))),
+    );
+    // A folder that names no limit (`0`) sets none, so the range has no upper bound.
+    config.insert(
+        "timeLimit".to_owned(),
+        range(
+            1,
+            (bounds.time_limit > 0).then_some(u64::from(bounds.time_limit)),
+        ),
+    );
+    Some(Value::Object(config))
+}
+
+/// A range of whole numbers, `{"min": .., "max": ..}`, `max` left out when there is no ceiling.
+fn range(min: u64, max: Option<u64>) -> Value {
+    match max {
+        Some(max) => json!({ "min": min, "max": max }),
+        None => json!({ "min": min }),
     }
 }
 
@@ -398,6 +501,11 @@ pub(crate) enum Asked {
     Start(Box<Start>),
     Close {
         cancel: bool,
+        /// Delete the session instead of only closing it ([ADR 0054], decision 10): it implies
+        /// `cancel`, and the session is then gone from every listing.
+        ///
+        /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        delete: bool,
     },
     /// An edit of the session's config ([ADR 0054], decision 11): the patch the message carries,
     /// held to the helper's bounds where the session is known. Boxed, as `Start` is: a patch is
@@ -440,7 +548,9 @@ pub(crate) fn asked(message: &Message, sessions: &ChildSessions) -> Result<Asked
         (Some(start), _, _) => {
             parse_start(start, sessions).map(|start| Asked::Start(Box::new(start)))
         }
-        (_, Some(close), _) => parse_close(close).map(|cancel| Asked::Close { cancel }),
+        (_, Some(close), _) => {
+            parse_close(close).map(|(cancel, delete)| Asked::Close { cancel, delete })
+        }
         (_, _, Some(edit)) => parse_edit(edit).map(|patch| Asked::Edit {
             patch: Box::new(patch),
         }),
@@ -744,15 +854,26 @@ fn parse_edit(edit: &Value) -> Result<SessionPatch, String> {
     Ok(patch)
 }
 
-fn parse_close(close: &Value) -> Result<bool, String> {
+/// `close`, read: `cancel` stops a working round first, `delete` deletes the session instead of only
+/// closing it ([ADR 0054], decision 10) and implies `cancel`, as the model's `subagent_close` does.
+/// Unknown members are ignored (the contract says so of `close`).
+///
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+fn parse_close(close: &Value) -> Result<(bool, bool), String> {
     let object = close
         .as_object()
-        .ok_or("`close` is not an object: {cancel}")?;
-    match object.get("cancel") {
+        .ok_or("`close` is not an object: {cancel, delete}")?;
+    let flag = |member: &str| match object.get(member) {
         None | Some(Value::Null) => Ok(false),
-        Some(Value::Bool(cancel)) => Ok(*cancel),
-        Some(_) => Err("`close.cancel` is true or false".into()),
-    }
+        Some(Value::Bool(set)) => Ok(*set),
+        Some(_) => Err(format!("`close.{member}` is true or false")),
+    };
+    let cancel = flag("cancel")?;
+    let delete = flag("delete")?;
+    // `delete: true` implies `cancel: true` (ADR 0054 decision 10): a working round is stopped, and
+    // the session's tombstone is written in the same commit, so the session is gone the moment its
+    // round stops.
+    Ok((cancel || delete, delete))
 }
 
 /// How a session reads on the wire: `working`, `idle` or `closed`.
@@ -995,6 +1116,23 @@ impl RuntimeTaskBackend {
         Ok(Some(view))
     }
 
+    /// Whether `session` of parent context `context` was **deleted** ([ADR 0054], decision 10): a
+    /// view reports it as `None`, exactly as an unknown session, and the contract tells the two
+    /// apart (`TaskNotFound` for a context that is known and gone, `InvalidParams` for an unknown
+    /// one, section 7).
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub(crate) async fn session_deleted(
+        &self,
+        caller: &Caller,
+        context: &str,
+        session: RunId,
+    ) -> Result<bool, RuntimeError> {
+        self.runtime
+            .session_deleted(&parent_conversation(&caller.subject, context), session)
+            .await
+    }
+
     /// The round `run` as a task of child context `context`, and what it says about its session.
     pub(crate) async fn round_task(
         &self,
@@ -1012,26 +1150,63 @@ impl RuntimeTaskBackend {
     }
 
     fn round_object(&self, session: &SessionView, round: &Round) -> Value {
-        let header = header_of_state(&round.view.state);
-        let sessions = self.child_sessions.as_ref();
-        let name = sessions
-            .and_then(|s| s.by_registered(&session.agent))
-            .map_or(session.agent.as_str(), |a| a.name.as_str());
         let latest = session.header.as_ref();
-        let number = header
-            .as_ref()
+        let number = header_of_state(&round.view.state)
             .map(|h| h.round)
             .filter(|n| *n > 0)
             .unwrap_or(session.round);
+        self.said_round(
+            session.id,
+            &session.agent,
+            latest,
+            number,
+            wire_state(session.state, latest.is_some_and(|h| h.closing && h.closed)),
+            session.closed && session.state == SessionState::Working,
+            false,
+            round,
+        )
+    }
+
+    /// The session object of the round a request just **deleted** ([ADR 0054], decision 10): no view
+    /// reports the session any more, so the tombstone itself says it is `closed` and `deleted`.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    fn deleted_object(&self, tombstone: &SessionHeader, round: &Round) -> Value {
+        self.said_round(
+            tombstone.id,
+            &tombstone.agent,
+            Some(tombstone),
+            tombstone.round,
+            "closed",
+            false,
+            true,
+            round,
+        )
+    }
+
+    /// The session object a round's task carries (section 5 of the contract), from what a view says
+    /// of the session, or from the tombstone alone for a session this request deleted.
+    #[allow(clippy::too_many_arguments)]
+    fn said_round(
+        &self,
+        session: RunId,
+        agent: &str,
+        latest: Option<&SessionHeader>,
+        number: u32,
+        state: &'static str,
+        closing: bool,
+        deleted: bool,
+        round: &Round,
+    ) -> Value {
         let mut object = json!({
-            "session": session.id,
+            "session": session,
             "parentContextId": round.parent_context,
-            "agent": name,
+            "agent": self.session_agent_name(agent),
             "description": latest.map_or("", |h| h.description.as_str()),
             "round": number,
             "by": if round.by_person { "person" } else { "agent" },
-            "state": wire_state(session.state, latest.is_some_and(|h| h.closing && h.closed)),
-            "closing": session.closed && session.state == SessionState::Working,
+            "state": state,
+            "closing": closing,
         });
         // A round with no header says what a headerless session is: kept open, as `open`.
         put_mode(&mut object, latest.map_or(SessionMode::Open, |h| h.mode));
@@ -1047,6 +1222,9 @@ impl RuntimeTaskBackend {
         // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if let Some(edits) = latest.map(|h| &h.edits).filter(|edits| !edits.is_empty()) {
             object["edits"] = json!(edits);
+        }
+        if deleted {
+            object["deleted"] = json!(true);
         }
         object
     }
@@ -1213,6 +1391,15 @@ impl RuntimeTaskBackend {
         if !caller.has_extension(CHILD_SESSIONS_EXTENSION) {
             return Err(not_activated());
         }
+        // A round of a deleted session is as gone as the session is: the context is known and gone,
+        // which is `TaskNotFound`, not a task (section 7 of the contract).
+        if self
+            .session_deleted(caller, &round.parent_context, round.session)
+            .await
+            .map_err(map_err)?
+        {
+            return Ok(None);
+        }
         Ok(Some((round.run, round.view, round.context)))
     }
 
@@ -1242,6 +1429,18 @@ impl RuntimeTaskBackend {
         }
         if !activated {
             return Err(not_activated());
+        }
+        // A round of a deleted session is gone with it (section 7 of the contract): the context is
+        // known and gone, which is `TaskNotFound`, not an unknown task.
+        if let Some(round) = &round
+            && self
+                .session_deleted(caller, &round.parent_context, round.session)
+                .await
+                .map_err(map_err)?
+        {
+            return Err(BackendError::TaskNotFound(
+                task_id.unwrap_or_default().to_owned(),
+            ));
         }
         let asked = asked(message, sessions).map_err(BackendError::InvalidParams)?;
         let task = match (task_id, round, kind) {
@@ -1533,16 +1732,26 @@ impl RuntimeTaskBackend {
         // A message asks one of the three at most (`asked`), and this is the child-context path:
         // a `start` was refused before it got here.
         let close = match asked {
-            Asked::Close { cancel } => Some(*cancel),
+            Asked::Close { cancel, delete } => Some((*cancel, *delete)),
             _ => None,
         };
         let edit = match asked {
             Asked::Edit { patch } => Some(patch),
             _ => None,
         };
-        let mut cancel = close.unwrap_or(false);
+        let mut cancel = close.is_some_and(|(cancel, _)| cancel);
         for _ in 0..ATTEMPTS {
             let Some(view) = self.session_of(caller, context, session).await? else {
+                // A session that was deleted is gone from every view, exactly as one that never
+                // existed: the contract tells the two apart, `TaskNotFound` for a context that is
+                // known and gone and `InvalidParams` for an unknown one (section 7).
+                if self
+                    .session_deleted(caller, context, session)
+                    .await
+                    .map_err(map_err)?
+                {
+                    return Err(BackendError::TaskNotFound(child));
+                }
                 return Err(BackendError::InvalidParams(format!(
                     "no session in context {child}"
                 )));
@@ -1559,7 +1768,37 @@ impl RuntimeTaskBackend {
             let working = view.state == SessionState::Working && !editing;
             let helper = sessions.by_registered(&view.agent);
             let within = helper.and_then(|h| h.within);
-            if close.is_some() {
+            if let Some((_, delete)) = close {
+                if delete {
+                    // `delete: true` deletes the session (ADR 0054 decision 10), as the model's
+                    // `subagent_close` does: a working round is cancelled and the tombstone written
+                    // **in the same commit**, so the session is gone from every listing the moment
+                    // its round stops and no report of it is due; an idle or closed session gets a
+                    // round that only closes it, whose header already says `deleted`. Either way the
+                    // answer is its round, whose session object says `deleted`.
+                    if working {
+                        let tombstone = view.tombstone();
+                        self.runtime
+                            .delete_session_round(&view, "the session was deleted")
+                            .await
+                            .map_err(map_err)?;
+                        return self
+                            .answer_deleted_round(caller, &view.latest_run, &tombstone)
+                            .await;
+                    }
+                    let mut header = next_header(&view, session);
+                    header.closed = true;
+                    header.closing = true;
+                    header.deleted = true;
+                    let input = Inbound::new("message", closing_round_payload(&header))
+                        .with_id(message.message_id.clone());
+                    match self.next_round(&view, next, input, within).await? {
+                        Next::Started => {
+                            return self.answer_deleted_round(caller, &next, &header).await;
+                        }
+                        Next::Busy => continue,
+                    }
+                }
                 if view.closed && !working && !needs_cleanup(&view, helper) {
                     return self.answer_round(caller, &view.latest_run).await;
                 }
@@ -1824,6 +2063,30 @@ impl RuntimeTaskBackend {
         Ok(self.round_task(caller, &session, &round).await)
     }
 
+    /// The round `run` of the session `tombstone` describes as the answer to a request that just
+    /// deleted it: no view reports the session any more, so the object is built from the tombstone.
+    async fn answer_deleted_round(
+        &self,
+        caller: &Caller,
+        run: &RunId,
+        tombstone: &SessionHeader,
+    ) -> Result<Task, BackendError> {
+        let round = self
+            .round_of(caller, &run.to_string())
+            .await?
+            .ok_or_else(|| BackendError::TaskNotFound(run.to_string()))?;
+        let mut task = self.said(
+            caller,
+            &round.view,
+            self.task_of(&round.view, &round.context).await,
+        );
+        task.metadata.get_or_insert_with(HashMap::new).insert(
+            CHILD_SESSIONS_EXTENSION.to_owned(),
+            self.deleted_object(tombstone, &round),
+        );
+        Ok(task)
+    }
+
     /// A listed record as a round task: the session's words on it, no tier (a listing never says
     /// one).
     pub(crate) async fn listed_round(
@@ -2036,6 +2299,156 @@ mod tests {
         assert_eq!(card.params["maxOpen"], 16);
         assert_eq!(card.params["agents"][1]["name"], "researcher");
         assert_eq!(sessions().with_max_rounds(0).max_rounds, 2);
+    }
+
+    /// Bounds a test can read back from the card: the loop's defaults, with the two sets and the
+    /// token cap filled in.
+    fn bounds() -> SessionBounds {
+        SessionBounds {
+            max_turns: 50,
+            max_tool_calls: 200,
+            max_output_tokens: 4096,
+            context_window: Some(200_000),
+            max_parallel_tool_calls: 10,
+            time_limit: 30,
+            max_rounds: 20,
+            token_budget: Some(1_000_000),
+            tools: vec!["read_output".into(), "github__search".into()],
+            tools_complete: true,
+        }
+    }
+
+    /// The card's `agents[].config` lists **only what this build's front takes**: every option it
+    /// lists is one a `start.config` admits, at the bound the card gives, so a client that sends
+    /// only what the card lists is never refused. A build that stopped taking an option would keep
+    /// listing it (the bounds are the helper's) and refuse the very value it offered.
+    #[test]
+    fn the_card_lists_only_the_options_the_front_takes() {
+        let sessions = ChildSessions::new(
+            [ChildSessionAgent::new("planner", "root/planner", "Plans.").with_bounds(bounds())],
+            16,
+        )
+        .unwrap();
+        let config = sessions.card_extension().unwrap().params["agents"][0]["config"].clone();
+        let listed = config
+            .as_object()
+            .expect("the card lists the helper's options");
+        assert!(!listed.is_empty(), "the helper takes options: {config}");
+        for (option, bound) in listed {
+            // What a client drawing its form from the card would send: the bound's own number, or
+            // the first name of a set.
+            let value = match bound {
+                Value::Object(range) => range["min"].clone(),
+                Value::Array(names) => json!([names[0]]),
+                other => panic!("`{option}` is neither form: {other}"),
+            };
+            let start = json!({
+                "agent": "planner",
+                "description": "d",
+                "config": {option.clone(): value.clone()},
+            });
+            let start = parse_start(&start, &sessions).unwrap_or_else(|why| {
+                panic!("the card lists `{option}` with {value}, and the front refuses it: {why}")
+            });
+            assert!(start.config.is_some(), "`{option}` was dropped");
+        }
+        // And it never lists an option this front does not take (a later slice's members), which a
+        // client would then be refused for.
+        for later in ["instructions", "reportSchema", "models", "skills"] {
+            assert!(
+                !listed.contains_key(later),
+                "`{later}` is not taken: {config}"
+            );
+        }
+    }
+
+    /// What a helper's entry says, by kind: a remote helper takes only `timeLimit` and `maxRounds`
+    /// (ADR 0054 decision 4), a helper whose bounds this process does not know lists no `config` at
+    /// all (any `start.config` is refused), and a set of names is listed only when every name the
+    /// helper can be offered is known.
+    #[test]
+    fn a_helpers_config_lists_only_what_that_helper_takes() {
+        let card = |helper: ChildSessionAgent| {
+            ChildSessions::new([helper], 16)
+                .unwrap()
+                .card_extension()
+                .unwrap()
+                .params["agents"][0]
+                .clone()
+        };
+        let remote = card(
+            ChildSessionAgent::new("r", "root/r", "Remote.")
+                .remote()
+                .with_bounds(bounds()),
+        );
+        let mut options: Vec<&String> = remote["config"]
+            .as_object()
+            .expect("a remote helper takes two")
+            .keys()
+            .collect();
+        options.sort();
+        assert_eq!(options, ["maxRounds", "timeLimit"], "{remote}");
+
+        let unknown = card(ChildSessionAgent::new("p", "root/p", "Plans."));
+        assert!(unknown.get("config").is_none(), "{unknown}");
+
+        let partial = card(ChildSessionAgent::new("p", "root/p", "Plans.").with_bounds(
+            SessionBounds {
+                tools_complete: false,
+                ..bounds()
+            },
+        ));
+        let config = &partial["config"];
+        assert!(config["maxTurns"].is_object(), "{partial}");
+        assert!(
+            config.get("tools").is_none() && config.get("denyTools").is_none(),
+            "a partial set of names is not listed: {partial}"
+        );
+    }
+
+    /// A range of the card is what `SessionBounds::admit` holds the option to, and the two agree on
+    /// the numbers: the card's `max` is the bound, `min` the floor, and a value one past it is
+    /// refused.
+    #[test]
+    fn a_ranges_bound_is_the_admission_bound() {
+        let sessions = ChildSessions::new(
+            [ChildSessionAgent::new("planner", "root/planner", "Plans.").with_bounds(bounds())],
+            16,
+        )
+        .unwrap();
+        let config = sessions.card_extension().unwrap().params["agents"][0]["config"].clone();
+        for (option, bound) in config.as_object().expect("options") {
+            let Value::Object(range) = bound else {
+                continue;
+            };
+            let (Some(min), Some(max)) = (range["min"].as_u64(), range["max"].as_u64()) else {
+                continue;
+            };
+            let at = |value: u64| {
+                parse_start(
+                    &json!({
+                        "agent": "planner",
+                        "description": "d",
+                        "config": {option.clone(): value},
+                    }),
+                    &sessions,
+                )
+            };
+            assert!(
+                at(min).is_ok(),
+                "`{option}` at its min {min}: {:?}",
+                at(min).err()
+            );
+            assert!(
+                at(max).is_ok(),
+                "`{option}` at its max {max}: {:?}",
+                at(max).err()
+            );
+            assert!(
+                at(max + 1).is_err(),
+                "`{option}` one past its max {max} is refused"
+            );
+        }
     }
 
     /// A context that never makes the store's statement — a page always comes back full. Only a
@@ -2441,16 +2854,51 @@ mod tests {
     #[test]
     fn a_close_is_read_strictly() {
         let s = sessions();
+        let asked_of = |close: Value| asked(&message(Some(json!({ "close": close }))), &s);
         assert_eq!(
-            asked(&message(Some(json!({"close": {}}))), &s),
-            Ok(Asked::Close { cancel: false })
+            asked_of(json!({})),
+            Ok(Asked::Close {
+                cancel: false,
+                delete: false
+            })
         );
         assert_eq!(
-            asked(&message(Some(json!({"close": {"cancel": true}}))), &s),
-            Ok(Asked::Close { cancel: true })
+            asked_of(json!({"cancel": true})),
+            Ok(Asked::Close {
+                cancel: true,
+                delete: false
+            })
         );
-        for entry in [json!({"close": true}), json!({"close": {"cancel": "yes"}})] {
-            assert!(asked(&message(Some(entry)), &s).is_err());
+        // `delete: true` implies `cancel: true` (ADR 0054 decision 10), as the model's tool does.
+        assert_eq!(
+            asked_of(json!({"delete": true})),
+            Ok(Asked::Close {
+                cancel: true,
+                delete: true
+            })
+        );
+        assert_eq!(
+            asked_of(json!({"cancel": false, "delete": true})),
+            Ok(Asked::Close {
+                cancel: true,
+                delete: true
+            })
+        );
+        // Unknown members of `close` are ignored, as the contract says.
+        assert_eq!(
+            asked_of(json!({"cancel": false, "somethingNew": 1})),
+            Ok(Asked::Close {
+                cancel: false,
+                delete: false
+            })
+        );
+        for entry in [
+            json!(true),
+            json!({"cancel": "yes"}),
+            json!({"delete": "yes"}),
+            json!({"delete": 1}),
+        ] {
+            assert!(asked_of(entry.clone()).is_err(), "{entry}");
         }
     }
 
