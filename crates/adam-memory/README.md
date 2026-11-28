@@ -16,7 +16,7 @@ decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adap
 | `DynSiMemory` | `Arc<dyn SiMemory>`, what a host or a tool is given. |
 | `Scope` | The key: `deployment`, `caller`, `agent` and `Kind`. No entry crosses a caller. |
 | `Kind` | `Agent`, or `Repository(Repository)`. A closed set: a new kind must fail to compile everywhere. |
-| `Repository` | `host`, `owner`, `name`; the key is `repository:<host>/<owner>/<name>`. |
+| `Repository` | `host`, `owner`, `name`; `key()` is `repository:<host>/<owner>/<name>` — the key and the audience a repository-scoped lesson is served to. |
 | `Problem` | A short root cause, its attempts, `created` and `updated`. The root cause is the problem's identity inside the scope. |
 | `Attempt` | The remedy, the rationale, the prediction written before the outcome, the observation stamped after it, provenance, anchors as text, and `recorded`. A failed attempt is kept. |
 | `AttemptDraft` | What a caller writes; the adapter scrubs it, checks it and stamps it. |

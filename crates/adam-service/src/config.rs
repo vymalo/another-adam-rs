@@ -205,6 +205,59 @@ pub fn parse_file(
     }
 }
 
+/// The variable that names the deployment's L2 memory store.
+pub const MEMORY_URL_ENV: &str = "MEMORY_URL";
+
+/// The L2 memory store `MEMORY_URL` names: the scheme selects the adapter. The URL itself is
+/// carried as text and never written to a log (it may carry a password) — the adapter a binary
+/// builds over it is the one that opens a connection.
+#[derive(Clone, PartialEq, Eq)]
+pub enum MemoryStore {
+    /// A MongoDB deployment, by its connection string.
+    Mongo(String),
+    /// A PostgreSQL database, by its connection string.
+    Postgres(String),
+}
+
+impl std::fmt::Debug for MemoryStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The URL may carry a password: never in a log.
+        match self {
+            Self::Mongo(_) => f.write_str("MemoryStore::Mongo(<url>)"),
+            Self::Postgres(_) => f.write_str("MemoryStore::Postgres(<url>)"),
+        }
+    }
+}
+
+/// Read [`MEMORY_URL_ENV`]: the L2 store, by the scheme its adapter takes. `adam-coder` and
+/// `adam-agent` share this parse (ADR 0081 decisions 4 and 11), each building the adapter over the
+/// variant it gets. Unset is no L2 and L1 alone works; a scheme no adapter in this build implements
+/// is a problem, named, because a deployment that asks for a store the process cannot reach would
+/// silently run without L2 (decision 12: fail closed).
+///
+/// The caller hands in a lookup that already counts a blank value as unset. Nothing here fails: a
+/// bad value is a line in `problems` (the binaries turn a non-empty list into a [`ConfigError`],
+/// exit 78).
+pub fn parse_memory_url(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> Option<MemoryStore> {
+    let url = get(MEMORY_URL_ENV)?;
+    let url = url.trim();
+    if url.starts_with("mongodb://") || url.starts_with("mongodb+srv://") {
+        return Some(MemoryStore::Mongo(url.to_owned()));
+    }
+    if url.starts_with("postgres://") || url.starts_with("postgresql://") {
+        return Some(MemoryStore::Postgres(url.to_owned()));
+    }
+    problems.push(format!(
+        "{MEMORY_URL_ENV} must name a store this build has an adapter for: `mongodb://`, \
+         `mongodb+srv://`, `postgres://` or `postgresql://` (a URL is never logged; unset it for \
+         L1 alone)"
+    ));
+    None
+}
+
 /// The value of the variable `name` parsed as a `T`, or `default` when it is unset (or blank).
 /// A value that does not parse adds a problem and also gives `default`.
 pub fn parse_or<T: FromStr>(
@@ -2385,6 +2438,44 @@ mod tests {
             assert!(mentions(&problems, "ADAM_EXTRA_MCP_FILE"), "{problems:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `MEMORY_URL` selects the L2 adapter by its scheme (ADR 0081 decisions 4 and 11): unset is
+    /// no L2 and L1 alone, each known scheme names its variant with the URL it carries, any other
+    /// scheme is a problem naming the variable, and `Debug` shows never the URL (it may carry a
+    /// password).
+    #[test]
+    fn memory_url_selects_the_adapter_its_scheme_names() {
+        let run = |value: Option<&str>| {
+            let mut problems = Vec::new();
+            let get = |_: &str| value.map(str::to_owned);
+            let found = parse_memory_url(&get, &mut problems);
+            (found, problems)
+        };
+        assert_eq!(run(None), (None, Vec::new()), "unset is no L2");
+        for (url, variant) in [
+            ("mongodb://localhost:27017/adam", "Mongo"),
+            ("mongodb+srv://cluster.example/adam", "Mongo"),
+            ("postgres://localhost:5432/adam", "Postgres"),
+            ("postgresql://localhost:5432/adam", "Postgres"),
+        ] {
+            let (found, problems) = run(Some(url));
+            assert_eq!(problems, Vec::<String>::new(), "{url}");
+            let store = found.unwrap_or_else(|| panic!("{url} parses"));
+            let carried = match &store {
+                MemoryStore::Mongo(u) | MemoryStore::Postgres(u) => u,
+            };
+            assert_eq!(carried, url, "{url}");
+            assert_eq!(
+                format!("{store:?}"),
+                format!("MemoryStore::{variant}(<url>)"),
+                "the URL never reaches a log"
+            );
+        }
+        let (found, problems) = run(Some("redis://localhost:6379"));
+        assert_eq!(found, None);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("MEMORY_URL"), "{problems:?}");
     }
 
     #[test]
