@@ -974,6 +974,13 @@ calls for a task and OpenCode three. The phases, decided by `lib/dryrun-checks.m
 
 The configuration of the dry run sets `limits.minutes` to 10: the same key a real run reads.
 
+Two things a shared host makes visible, worth knowing before blaming the harness (measured 2026-11-29, rootless Docker
+29.9.3): the four ports it publishes default to `18083`, `18090`, `18081` and `18082`, and another stack on the same host
+will hold one of them — the run dies on `Bind for 127.0.0.1:18083 failed: port is already allocated`; override them with
+`BENCH_GIT_PORT`, `BENCH_METER_PORT`, `BENCH_CODER_1_PORT` and `BENCH_CODER_2_PORT`. And a run leaves `$BENCH_HOME` holding
+files owned by the container's uid in the rootless mapping, so the script's own removal fails ("was not removed; remove it
+by hand"): remove it with `docker run --rm -v <dir>:/w alpine sh -c 'rm -rf /w/*'`.
+
 `.github/workflows/bench-dry-run.yml` runs it on `workflow_dispatch` only. The tests of the checks, the runner (on fake
 agents, a real meter and ledger, and a crash that stands for the kill), the drivers (on a fake container runtime and a fake
 A2A server), the stack (on a fake `docker`) and the self-test tasks (their gold and empty changes, on this machine) are in
