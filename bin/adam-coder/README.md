@@ -1751,7 +1751,7 @@ stateDiagram-v2
   TypeScript and JavaScript, Python, Go, Dart, and the six of [ADR 0091](../../docs/decisions/0091-the-coder-knows-six-more-languages-the-files-every-repository-has.md):
   TOML (`taplo`), YAML, JSON, shell, Dockerfile and C and C++ (`clangd --background-index=false`). A file is matched by its name
   (`Dockerfile`, `Containerfile`) and then by its extension. The YAML, JSON and TOML servers fetch no schema on their own, in either mode.
-  The workspace image does not have the six yet (ADR 0091 L2): a call on such a file says the server is not on `PATH`.
+  The workspace image does not have the six yet (ADR 0091 LS2): a call on such a file says the server is not on `PATH`.
 * **A server is a process the coder holds**: `ExecSpec::background` through `EnvSession::prepare`, `stdin` and `stdout` piped, a process
   group of its own; killed by group, by the environment's `kill` of the exec id and by what the group left, at every stop point of a command that keeps
   running (`Commands::stop_run`, `sweep`, `stop_all`; a dropped registry), and when it is idle, for room, or when its environment is not the one it

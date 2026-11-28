@@ -490,7 +490,7 @@ off in both modes: references are those of the files it has parsed (the open fil
 
 The root is the nearest directory, from the file's own up to the slot's root, that holds one of the markers; the slot's root
 when none does. **The six of ADR 0091 are not in the image yet**: until the workspace image installs them (the ADR's slice
-L2, in vymalo/another-agentic-images), a call on such a file answers that its server is not on `PATH`, as for any
+LS2, in vymalo/another-agentic-images), a call on such a file answers that its server is not on `PATH`, as for any
 missing server. **The coder image has the four servers**: it is built on the workspace image `1.98.1-8c297d3`, the merge of
 vymalo/another-agentic-images#15, so `rust-analyzer`, `typescript-language-server`, `pyright-langserver` and `gopls` are on
 `PATH` (the Dart server comes with the base's Flutter SDK). A server that is not there answers
@@ -653,7 +653,7 @@ takes `--protocol=lsp` (*verified* 2026-11-18 in dart-lang/sdk at tag 3.12.2, `p
 author of the pull request that added it reports the gated suite passing on Dart SDK 3.12.2 in the workspace image (*unverified* here: no Dart
 SDK where it was merged). The `image` job of `.github/workflows/coder.yml` runs the gated suite in the built image
 (`ADAM_TEST_REQUIRE_LANGUAGE_SERVERS=1`: a missing server fails the job, for the servers the image has; the six of ADR 0091
-are skipped where they are missing until L2 adds them to the list).
+are skipped where they are missing until LS2 adds them to the list).
 
 For the six of ADR 0091 (*verified* 2026-11-28 by reading the packages on npm, not by running them): `yaml-language-server`
 2.0.0 asks for the section `yaml` when it is initialized and reads `schemaStore.enable` and `kubernetesCRDStore.enable`;

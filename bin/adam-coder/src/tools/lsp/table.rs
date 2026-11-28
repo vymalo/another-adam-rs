@@ -26,7 +26,7 @@
 //! 0.7.0) names its section `evenBetterToml`, with `schema.enabled` and the Schema Store catalog as
 //! its default. That taplo asks for its section (rather than waiting to be pushed it), the
 //! `languageId`s of shell and C, and everything about `clangd` are *unverified*: the gated suite
-//! (`ADAM_TEST_LANGUAGE_SERVERS=1`) is how they are checked once the image has them (ADR 0091 L2).
+//! (`ADAM_TEST_LANGUAGE_SERVERS=1`) is how they are checked once the image has them (ADR 0091 LS2).
 
 use serde_json::{Value, json};
 
@@ -318,7 +318,7 @@ pub struct ServerTable {
 impl ServerTable {
     /// The servers of the images (`rust-analyzer`, `typescript-language-server --stdio`,
     /// `pyright-langserver --stdio`, `gopls serve`, `dart language-server --protocol=lsp`), and the
-    /// six of ADR 0091, which the workspace image does not have yet (its L2): `taplo lsp stdio`,
+    /// six of ADR 0091, which the workspace image does not have yet (its LS2): `taplo lsp stdio`,
     /// `yaml-language-server --stdio`, `vscode-json-language-server --stdio`,
     /// `bash-language-server start`, `docker-langserver --stdio`, `clangd --background-index=false`.
     pub fn production() -> Self {

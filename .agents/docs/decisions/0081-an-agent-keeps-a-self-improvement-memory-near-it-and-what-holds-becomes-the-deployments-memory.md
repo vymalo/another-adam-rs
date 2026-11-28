@@ -5,6 +5,11 @@ which states the decision. This page holds what it was checked against (*verifie
 paper, the code index, the proposals for a memory protocol, the details the page for people leaves out, and how to
 check a slice.
 
+**Amended 2026-11-28, the seam.** [0093's page](0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md)
+holds the evidence for the seam between the tiers. It changes the signatures recorded here: both ports are async, and
+`SiMemory::observe` takes `(scope, &AttemptId, Observation)` with no `root_cause`. The "Details" rows for the promotion
+rule and the reviewer are the functions and the port of its decisions 4 and 5. Nothing above is edited.
+
 The tiers follow the owner's second answer of 2026-11-27 (quoted on the page for people): L1 is every memory local to
 the agent (SIMemory and a code index), L2 every remote one, and L2's scope is its adapter's configuration.
 
