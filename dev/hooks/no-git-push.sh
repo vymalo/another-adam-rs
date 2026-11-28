@@ -5,8 +5,7 @@
 # `dev/hooks/hooks.json` declares it, `dev/compose.hooks.yaml` gives the coder that file
 # (`ADAM_HOOKS_FILE`) and `HOOKS_ALLOW_PROGRAMS=true`, and `dev/hooks-e2e.sh` is the test.
 #
-# The protocol is one JSON object per line on stdin and stdout, each with its `type` (`hello`,
-# `reply`): the hello is answered with a hello,
+# The protocol is one JSON object per line on stdin and stdout: the hello is answered with a hello,
 # every `tool.before` event whose tool is `commit_and_push` with `deny`, and any other event with
 # `continue`. No jq: the protocol's lines are flat and small, and the image's shell and `printf`
 # are enough (a flush per line, so the adapter's deadline is never spent in a buffer).
