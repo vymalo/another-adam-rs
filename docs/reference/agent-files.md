@@ -103,6 +103,7 @@ superset of the two custom-agent formats below.
 name: coder                    # default: CARGO_PKG_NAME (root), file name (subagents)
 description: Turns a coding task into a verified pull request.   # required on subagents
 model: coder-large             # a gateway alias; `inherit` = the parent's (default for subagents)
+models: [coder-large, coder-small]   # the aliases a session of this agent may name, on top of the deployment's (ADR 0054 slice 11); absent: the deployment's alone
 reasoning_effort: low          # the level the model calls ask for by default; one the model's profile declares (ADR 0063)
 model_preset: quick            # a named preset of MODEL_ALIASES_FILE the calls start from (ADR 0064)
 model_fallback: coder-lite     # overrides the preset's and the profile's `fallback`: the alias the run continues on, once, if the endpoint refuses `model` as locked or over the person's limit (ADR 0064)
@@ -798,6 +799,12 @@ own `skills/`, narrowed by `skills:`), never inherited. A folder with no `skills
   strings, not enums**: the two tools' descriptions and schemas are the same whatever skills exist, so adding a
   skill never changes the tools a provider caches. An unknown, unselected or made-up name gets the same refusal,
   listing what is available.
+* **Rendered per run.** The catalog is not appended at bind: the run composes it after the folder's instructions,
+  for a session's `skills` when it has one ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
+  decision 4). A session's catalog lists only the names it kept, and `load_skill`/`read_skill_file` refuse another
+  (a preloaded skill excepted: its body is in the prompt, so its files stay readable); a preloaded skill's body
+  stays whatever it lists. The root names no selection, so the catalog and the folder's text before it are
+  unchanged; the session tools' guide after them gained `skills` in its option list.
 * **Both tools page like `read_file`**: `offset` from 1 (negative from the end) and `limit` at most 2,000 lines, at
   most 50 KiB a page, and every result ends with `[more: N lines left; next page: offset=K]` or `[end: N lines]`.
   A body that goes on names its bundled files in one line on the first page; the `<skill_resources>` list comes

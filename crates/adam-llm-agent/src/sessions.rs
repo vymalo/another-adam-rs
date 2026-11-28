@@ -25,16 +25,16 @@ use adam_core::time::Timestamp;
 use adam_core::RunId;
 use adam_model::ToolSpec;
 use adam_runtime::{
-    Inbound, MAX_SESSION_PAGE, MAX_SESSION_TOOL_ENTRIES, RuntimeError, SESSION_CLOSE_KIND,
-    SESSION_EDIT_KIND, SessionBounds, SessionConfig, SessionEditRequest, SessionEditor,
-    SessionHeader, SessionLimits, SessionMode, SessionPatch, SessionState, SessionSummary,
-    SessionView,
+    Inbound, MAX_SESSION_PAGE, MAX_SESSION_SKILLS, MAX_SESSION_TOOL_ENTRIES, RuntimeError,
+    SESSION_CLOSE_KIND, SESSION_EDIT_KIND, SessionBounds, SessionConfig, SessionEditRequest,
+    SessionEditor, SessionHeader, SessionLimits, SessionMode, SessionPatch, SessionState,
+    SessionSummary, SessionView,
 };
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use crate::agent::render_output;
-use crate::conversation::{MESSAGE_KIND, SESSION_TOOLS_CONTEXT_KEY};
+use crate::conversation::{MESSAGE_KIND, MODEL_CONTEXT_KEY, SESSION_TOOLS_CONTEXT_KEY};
 use crate::paging::{
     PAGE_LINES, PageError, clip_item, end_line, escape_text, more_line, page_lines, window,
     window_args,
@@ -505,7 +505,7 @@ fn required_of(tool: &str) -> Vec<&'static str> {
 
 /// The options of `config` as the model writes them (snake_case, like the other arguments), and
 /// the camelCase the wire and the header use for the same names.
-const CONFIG_OPTIONS: [(&str, &str); 11] = [
+const CONFIG_OPTIONS: [(&str, &str); 12] = [
     ("max_turns", "maxTurns"),
     ("max_tool_calls", "maxToolCalls"),
     ("max_output_tokens", "maxOutputTokens"),
@@ -517,10 +517,11 @@ const CONFIG_OPTIONS: [(&str, &str); 11] = [
     ("tools", "tools"),
     ("deny_tools", "denyTools"),
     ("report_schema", "reportSchema"),
+    ("skills", "skills"),
 ];
 
-/// The options of `config` that are lists of tool names rather than numbers.
-const CONFIG_LISTS: [&str; 2] = ["tools", "deny_tools"];
+/// The options of `config` that are lists of names rather than numbers.
+const CONFIG_LISTS: [&str; 3] = ["tools", "deny_tools", "skills"];
 
 /// A session's config as a list and a read say it: `max_turns 20, time_limit 10`, the options that
 /// are set, in the model's own names. `None` when none is, so nothing is shown (ADR 0054
@@ -554,7 +555,7 @@ fn config_words(config: &SessionConfig) -> Option<String> {
 
 /// The options a remote subagent refuses: every one but `time_limit` and `max_rounds` (ADR 0054
 /// decision 4).
-const REMOTE_REFUSED: [&str; 9] = [
+const REMOTE_REFUSED: [&str; 10] = [
     "max_turns",
     "max_tool_calls",
     "max_output_tokens",
@@ -564,6 +565,7 @@ const REMOTE_REFUSED: [&str; 9] = [
     "tools",
     "deny_tools",
     "report_schema",
+    "skills",
 ];
 
 /// The [`SessionPatch`] a `config` object of `subagent_start` or `subagent_edit` asked for, or the
@@ -595,9 +597,12 @@ fn config_of(value: &Value) -> Result<SessionPatch, String> {
                     .all(|entry| entry.as_str().is_some_and(|name| !name.trim().is_empty()))
             });
             if !named {
-                return Err(format!(
-                    "config.{key} must be a list of tool names or patterns, none blank"
-                ));
+                let what = if key == "skills" {
+                    "a list of skill names, none blank"
+                } else {
+                    "a list of tool names or patterns, none blank"
+                };
+                return Err(format!("config.{key} must be {what}"));
             }
             wire.insert((*name).to_owned(), value.clone());
             continue;
@@ -950,6 +955,16 @@ fn header_json(header: &SessionHeader) -> Value {
     serde_json::to_value(header).unwrap_or(Value::Null)
 }
 
+/// What a round's context says of the model the session named: `{"model": "<alias>"}` under
+/// [`MODEL_CONTEXT_KEY`], or `None` when the config names none (the agent's own model applies).
+/// The alias was admitted against the set the folder and the deployment declare
+/// (`SessionBounds::models`), so it resolves.
+fn model_context(config: Option<&SessionConfig>) -> Option<Value> {
+    config
+        .and_then(|config| config.model.as_deref())
+        .map(|alias| json!({ "model": alias }))
+}
+
 /// The message that starts or continues a round: the child message of this run with the session's
 /// header in it, and in its context the tools the header's config narrows (ADR 0054 slice 3).
 /// Both `subagent_start` and `subagent_send` make a round's message here, from the config they
@@ -977,6 +992,12 @@ fn round_message(ctx: &ToolCtx, text: &str, header: &SessionHeader) -> Inbound {
                     .as_ref()
                     .map_or_else(|| json!({}), SessionConfig::tools_context),
             );
+            // The alias the session named travels as the run's model, under the same key a
+            // person's message uses: the agent binds that alias and its profile's window and
+            // modalities with it (ADR 0054 slice 11).
+            if let Some(model) = model_context(header.config.as_ref()) {
+                context.insert(MODEL_CONTEXT_KEY.to_owned(), model);
+            }
         }
     }
     message
@@ -1288,6 +1309,13 @@ impl Tool for Start {
                                                 enforced). The subagent is not shown it unless a \
                                                 first answer fails it: describe the shape in \
                                                 `prompt` too. Not for a remote subagent.",
+                            },
+                            "skills": {
+                                "type": ["array", "null"],
+                                "items": { "type": "string" },
+                                "maxItems": MAX_SESSION_SKILLS,
+                                "description": "Only these skills, each one the helper's folder \
+                                                selects.",
                             },
                         },
                         "additionalProperties": false,
@@ -1888,6 +1916,13 @@ impl Tool for Edit {
                                 "description": "A JSON Schema (draft 2020-12, at most 16 KiB, \
                                                 with no reference outside itself) that the \
                                                 subagent's final answer must match.",
+                            },
+                            "skills": {
+                                "type": ["array", "null"],
+                                "items": { "type": "string" },
+                                "maxItems": MAX_SESSION_SKILLS,
+                                "description": "Only these skills, each one the helper's folder \
+                                                selects.",
                             },
                         },
                         "additionalProperties": false,
@@ -2643,6 +2678,20 @@ mod tests {
                 since: None,
             },
         )
+    }
+
+    /// The alias a session names becomes the round's model, under the key the agent reads, and a
+    /// session that names none adds nothing.
+    #[test]
+    fn a_rounds_context_names_the_model_the_session_picked() {
+        let mut named = SessionConfig::default();
+        named.model = Some("coder-small".to_owned());
+        assert_eq!(
+            model_context(Some(&named)),
+            Some(json!({ "model": "coder-small" }))
+        );
+        assert_eq!(model_context(Some(&SessionConfig::default())), None);
+        assert_eq!(model_context(None), None);
     }
 
     /// A member of `config` set to `null` is a reset (ADR 0054, decision 11), not an option the

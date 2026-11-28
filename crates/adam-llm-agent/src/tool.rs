@@ -831,6 +831,13 @@ pub struct HookedOutput {
     /// outside the crate names it (`approval: None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<String>,
+    /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
+    /// step itself: a replay that finds the step recorded asks no hook again, and the loop
+    /// performs the action as its own journaled step after this one (`Compact` as the next
+    /// `compact:<n>:<turn>`, a declared action as `action:<turn>:<i>`). Absent when no hook asked
+    /// for one, and from a record written before H1d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<adam_plugin::HookAction>,
 }
 
 impl HookedOutput {
@@ -843,6 +850,7 @@ impl HookedOutput {
             args: None,
             events: Vec::new(),
             approval: None,
+            action: None,
         }
     }
 
@@ -860,6 +868,13 @@ impl HookedOutput {
             .find(|decision| decision.verdict == HookDecision::STOP)
             .map(|decision| decision.reason.as_deref().unwrap_or_default())
     }
+
+    /// The action a hook asked for (slice H1d), recorded in the step so a replay asks no hook
+    /// again. The loop performs it as its own journaled step after this one.
+    #[must_use]
+    pub fn action(&self) -> Option<&adam_plugin::HookAction> {
+        self.action.as_ref()
+    }
 }
 
 /// What the step that takes a person's message in records (`message.received`, ADR 0050 decision 9).
@@ -876,6 +891,12 @@ pub struct MessageDecision {
     /// `failed` hook (a hook that cannot decide never lets a message through).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook: Option<HookDecision>,
+    /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
+    /// step itself: a replay that finds the step recorded asks no hook again, and the loop
+    /// performs the action as its own journaled step after this one. Absent when no hook asked
+    /// for one, and from a record written before H1d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<adam_plugin::HookAction>,
 }
 
 impl MessageDecision {
@@ -1152,6 +1173,9 @@ pub struct ToolCtx {
     removed_tools: Arc<[String]>,
     /// The words the run was started with ([`task`](Self::task)).
     task: Option<Arc<str>>,
+    /// The skills the run's session lists ([`skills`](Self::skills)), when it narrowed the
+    /// catalog: a skills tool refuses one outside it (ADR 0054, slice 7).
+    skills: Option<Arc<[String]>>,
     /// What scrubs secrets out of a text ([`scrub`](Self::scrub)); `None` scrubs nothing.
     scrub: Option<Scrubber>,
     /// What the call needs to admit images ([`keep_image`](crate::keep_image)); `None` for a
@@ -1216,6 +1240,7 @@ impl ToolCtx {
             loaded: Arc::default(),
             removed_tools: Arc::default(),
             task: None,
+            skills: None,
             scrub: None,
             kept_left: Arc::default(),
             kept: Arc::default(),
@@ -1456,6 +1481,23 @@ impl ToolCtx {
     /// the first part of its first message, the same text at every call of the run.
     pub fn task(&self) -> Option<&str> {
         self.task.as_deref()
+    }
+
+    /// Say which skills the run's session lists ([`skills`](Self::skills)); the agent loop does it
+    /// for every call, from the round's header.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Option<Arc<[String]>>) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// The skills the run's session lists (ADR 0054, slice 7), or `None` when it names none and
+    /// the folder's whole selection stands: a skills tool refuses a skill outside this list, so a
+    /// session sees the catalog it asked for and nothing more.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub fn skills(&self) -> Option<&[String]> {
+        self.skills.as_deref()
     }
 
     /// Say how many bytes the run may still keep in its own state and what it keeps there:
