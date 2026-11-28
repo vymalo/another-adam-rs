@@ -9,9 +9,13 @@ use adam_run_cert_broker::{OpenBaoConfig, OpenBaoIssuer};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
+use std::sync::OnceLock;
 use url::Url;
+
+use adam_core::turn::DynRunCertIssuer;
+use adam_core::turn::run_cert::testkit::FakeRunCertIssuer;
 use wiremock::matchers::{header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
+use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const SENTINEL: &str = "anr1312-projected-token-SENTINEL-do-not-log";
 
@@ -229,3 +233,76 @@ async fn the_token_is_re_read_on_every_call() {
     assert!(bodies[0].contains("first-token"), "{}", bodies[0]);
     assert!(bodies[1].contains("second-token"), "{}", bodies[1]);
 }
+
+// --- the A1 conformance suite, against a faithful fake OpenBao -------------------------------
+
+/// The suite's fake: it logs in anyone and mints a **real leaf for the CSR it receives**, so two
+/// requests get two chains (a fixed answer cannot pass `two_requests_get_two_chains`).
+struct DynamicOpenBao;
+
+impl Respond for DynamicOpenBao {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).expect("the request is JSON");
+        let Some(csr) = body["csr"].as_str() else {
+            return ResponseTemplate::new(400);
+        };
+        let Ok(csr) = STANDARD.decode(csr) else {
+            return ResponseTemplate::new(400);
+        };
+        let Ok(request) = CertificateRequest::new(csr) else {
+            return ResponseTemplate::new(400);
+        };
+        let chain = futures::executor::block_on(FakeRunCertIssuer::new().issue(&request))
+            .expect("the fake CA issues");
+        ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "certificate": pem_bundle(chain.certificates()) }
+        }))
+    }
+}
+
+fn conformance_server() -> &'static MockServer {
+    static SERVER: OnceLock<MockServer> = OnceLock::new();
+    SERVER.get_or_init(|| {
+        // A thread of its own: `make()` runs inside the suite's `#[tokio::test]`, and blocking a
+        // runtime from within one is a panic.
+        std::thread::spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a test runtime");
+            let server = runtime.block_on(MockServer::start());
+            runtime.block_on(async {
+                Mock::given(method("POST"))
+                    .and(path("/v1/auth/kubernetes/login"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "auth": { "client_token": "s.conformance" }
+                    })))
+                    .mount(&server)
+                    .await;
+                Mock::given(method("POST"))
+                    .and(path("/v1/pki/sign/agents"))
+                    .respond_with(DynamicOpenBao)
+                    .mount(&server)
+                    .await;
+            });
+            server
+        })
+        .join()
+        .expect("the conformance server starts")
+    })
+}
+
+fn make() -> DynRunCertIssuer {
+    // A token file per run: the cases run in parallel, and one file rewritten by each would be read
+    // empty between the truncate and the write.
+    let run = adam_core::RunId::new();
+    std::sync::Arc::new(OpenBaoIssuer::with_client(
+        config(
+            &conformance_server().uri(),
+            token_file(&format!("conformance-{run}"), "conformance-token"),
+        ),
+        reqwest::Client::new(),
+    ))
+}
+
+adam_core::run_cert_issuer_conformance!(make);

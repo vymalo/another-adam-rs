@@ -4191,21 +4191,20 @@ mod tests {
     #[test]
     fn the_run_certificate_issuer_is_a_closed_set() {
         let (token, dir) = run_cert_token("closed-set");
-        for (value, problem) in [("vault", "RUN_CERT_ISSUER is invalid")] {
-            let mut vars = run_cert_complete(token);
-            vars.insert("RUN_CERT_ISSUER", value);
-            let (model, problems) = model_problems(&vars);
-            assert!(
-                problems.iter().any(|p| p.starts_with(problem)),
-                "{value}: {problems:?}"
-            );
-            assert!(model.run_cert.is_none(), "{value}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{value}"
-            );
-        }
+        let mut vars = run_cert_complete(token);
+        vars.insert("RUN_CERT_ISSUER", "vault");
+        let (model, problems) = model_problems(&vars);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with("RUN_CERT_ISSUER is invalid")),
+            "{problems:?}"
+        );
+        assert!(model.run_cert.is_none());
+        assert_eq!(
+            crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+            78
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

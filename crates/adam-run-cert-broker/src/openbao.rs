@@ -85,12 +85,12 @@ impl fmt::Debug for OpenBaoIssuer {
 
 impl OpenBaoIssuer {
     /// An issuer that trusts the system roots.
-    #[must_use]
-    pub fn new(config: OpenBaoConfig) -> Self {
-        Self::with_client(
-            config,
-            crate::http_client(None).expect("the system roots load"),
-        )
+    ///
+    /// # Errors
+    ///
+    /// [`BrokerError::Client`](crate::BrokerError::Client) when the HTTP client cannot be built.
+    pub fn new(config: OpenBaoConfig) -> Result<Self, crate::BrokerError> {
+        Ok(Self::with_client(config, crate::http_client(None)?))
     }
 
     /// An issuer over `client` (a test's, or one built with `RUN_CERT_CA_FILE`).
@@ -262,9 +262,7 @@ fn pem_chain(pem: &str) -> Option<Vec<Vec<u8>>> {
     let mut rest = pem;
     while let Some(start) = rest.find(BEGIN) {
         let body = &rest[start + BEGIN.len()..];
-        let Some(end) = body.find(END) else {
-            return None;
-        };
+        let end = body.find(END)?;
         let encoded: String = body[..end].chars().filter(|c| !c.is_whitespace()).collect();
         out.push(STANDARD.decode(encoded).ok()?);
         rest = &body[end + END.len()..];
