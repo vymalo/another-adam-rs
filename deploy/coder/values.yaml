@@ -190,6 +190,17 @@ config:
   # Extra environment variables, as a name -> value map.
   extraEnv: {}
 
+# The OpenTelemetry exporter (ADR 0075, `adam-otel`): off unless an endpoint is set, and then every
+# role of the coder exports its spans to that endpoint over OTLP/HTTP. The chart renders two variables
+# and nothing else: `OTEL_EXPORTER_OTLP_ENDPOINT` (the collector, absolute http or https, no
+# credentials in the URL) and `OTEL_SERVICE_NAME` (what the collector calls this deployment). With
+# `endpoint` empty the render is exactly what it was — no variable, no exporter, no thread.
+otel:
+  # The collector's OTLP/HTTP endpoint, e.g. http://otel-collector.observability.svc:4318. Empty: off.
+  endpoint: ""
+  # The service name the spans carry. Empty: the chart uses the release's full name.
+  serviceName: ""
+
 # The access tiers a person may pick for each message (access-tier/v1, ADR 0036). Every role.
 accessTiers:
   # The highest tier the deployment allows (MAX_ACCESS_TIER): plan, edits, auto or bypass. The card

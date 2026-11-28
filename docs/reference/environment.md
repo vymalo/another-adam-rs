@@ -147,9 +147,10 @@ in, `{"v":1,"chain":["<base64 DER>", …]}` out, and the refusals `400` (`Invali
 
 The OTel layer of [ADR 0075](../decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md):
 OTLP/HTTP spans, **off unless an endpoint is set**. `adam-coder`, `adam-agent`, `adam-egress` and
-`adam-git-sandbox` compose the layer beside their JSON log layer (ANR-1412); `adam-service` does not pass the
-variables and the chart has no `otel.*` value yet (ANR-1386, ADR 0075 decision 7), so a deployment sets them
-through `config.extraEnv`. Source: [`adam-otel`](../../crates/adam-otel/README.md).
+`adam-git-sandbox` compose the layer beside their JSON log layer (ANR-1412). The chart renders both variables
+from its `otel` block (`otel.endpoint`, `otel.serviceName`; ANR-1413) and renders nothing when the endpoint is
+empty, so a release that never sets it is unchanged; a deployment may still set them through `config.extraEnv`
+instead. Source: [`adam-otel`](../../crates/adam-otel/README.md).
 
 | Variable | Meaning | Default |
 |---|---|---|
