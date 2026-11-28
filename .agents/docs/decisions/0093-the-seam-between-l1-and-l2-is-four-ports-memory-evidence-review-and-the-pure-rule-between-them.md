@@ -1,0 +1,152 @@
+# 0093: the evidence
+
+For people: [0093. The seam between L1 and L2 is four ports](../../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md),
+which states the decision. This page holds what it was checked against (*verified 2026-11-28 at `7307f866`*, branch
+`claude/stoic-fermat-cesk3b`), the exact signatures it changes, who breaks, the contracts it fixes, and how to check a
+slice. It amends [0081's page](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md).
+
+## What exists today
+
+| Fact | Where |
+|---|---|
+| `SiMemory`: sync `record(&Scope, AttemptDraft) -> MemoryResult<Problem>`, `observe(&Scope, root_cause: &str, &AttemptId, Observation) -> MemoryResult<Problem>`, `recall(&Scope)`, `sweep(&Scope, Timestamp) -> MemoryResult<u64>` | `crates/adam-memory/src/lib.rs:128`, `observe` at `:151` |
+| `Memory`: sync `record(LessonDraft) -> MemoryResult<Lesson>`, `recall(&Audience)`, `retire(&Audience, &str)` | `crates/adam-memory/src/lib.rs:211` |
+| `Arc<T>` forwarding impls of both | `crates/adam-memory/src/lib.rs:177`, `:253` |
+| `AttemptId::for_call(run: RunId, call_id: &str)` is `<run>/tool:<call id>`; its doc names the outcome observer as the second user | `crates/adam-memory/src/types.rs:30` |
+| `Observation { outcome, detail }`, `Outcome::{Success, Failure}` (closed) | `crates/adam-memory/src/types.rs:74`, `:95` |
+| `LessonState::{Proposed, Active, Retired}`; `Proposed` is "not written by the port: the promotion pass will" | `crates/adam-memory/src/lesson.rs:102` |
+| `LessonProvenance.sources` are opaque labels, not L1 keys (a key would name a repository) | `crates/adam-memory/src/lesson.rs:126` |
+| `prepare(scope, draft, settings, now)` is the one write path an adapter reuses: scrub, marker, bounds, address check | `crates/adam-memory/src/lesson.rs:321` |
+| `Store` is `#[async_trait]`, `Send + Sync + 'static`: the model for decision 1 | `crates/adam-core/src/store/mod.rs:668` |
+| `async-trait` is a workspace dependency | `Cargo.toml:80` |
+| `Plugin::observe(&self, &HookEvent) -> Result<(), HookError>`: outside the journal, an error is counted and dropped, the event `key` is stable across replays | `crates/adam-plugin/src/lib.rs:356` |
+| Core events the observer reads: `ToolCompleted` (`tool.completed`), `ToolFailed` (`tool.failed`), `RunEnded` (`run.ended`) | `crates/adam-plugin/src/events.rs:34`, `:127` |
+| `EventHeader { key, run: String, root_run, agent, at }`: no caller, no deployment | `crates/adam-plugin/src/events.rs:152` |
+| A tool event carries `tool`, `call_id` and `output` or `reason`; `tool.failed` also when `is_error` | `crates/adam-llm-agent/src/agent.rs:6961` to `:7003` |
+
+## What breaks (decisions 1 and 2)
+
+Every implementer and every caller of the two ports, found with `grep -rn "impl.*SiMemory for\|impl.*Memory for"`:
+
+| Implementer | Where |
+|---|---|
+| `FolderSiMemory` (std `fs`; its file work moves to `spawn_blocking`) | `crates/adam-memory/src/folder.rs:184` |
+| `InProcessSiMemory` | `crates/adam-memory/src/memory.rs:45` |
+| `InProcessMemory` | `crates/adam-memory/src/lesson_memory.rs:91` |
+| `PgMemory` (owned runtime and `block_in_place`, `PgMemory::block_on`) | `crates/adam-store-postgres/src/memory.rs:405`, bridge at `:273` |
+| `MongoMemory` | `crates/adam-store-mongodb/src/memory.rs:122` |
+| `RedisMemory` | `crates/adam-memory-redis/src/lib.rs:143` |
+| testkit doubles `ScopeBlindSiMemory`, `DoubleWritingSiMemory`, `ScopeBlindMemory`, `DoubleWritingMemory` | `crates/adam-memory-testkit/src/doubles.rs:44`, `:95`, `:142`, `:175` |
+
+| Caller | Where |
+|---|---|
+| `si_recall` and `si_record` call the ports from an async `Tool::call` (so the folder adapter's file I/O runs on the executor today) | `crates/adam-llm-agent/src/si_memory.rs:142`, `:149`, `:209` |
+| the binary's wiring: `FolderSiMemory::open`, `PgMemory::connect`, `MongoMemory::connect` | `bin/adam-agent/src/serve.rs:161`, `:195`, `:223` |
+| the suites: `si_memory_conformance!`, `memory_conformance!` | `crates/adam-memory-testkit/src/lib.rs:1218`, `:1373`; per-adapter tests in `crates/adam-memory/tests/`, `crates/adam-store-postgres/tests/memory.rs`, `crates/adam-store-mongodb/tests/memory.rs`, `crates/adam-memory-redis/tests/` |
+
+`adam-coder` wires no memory. Outside this repository, any implementer of either port breaks: S1's pull request and the
+READMEs of `adam-memory`, `adam-memory-testkit`, `adam-memory-redis` and the two store crates say so (Rule 2).
+
+## The signatures this decides
+
+```rust
+#[async_trait]
+pub trait SiMemory: Send + Sync + 'static {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem>;
+    async fn observe(&self, scope: &Scope, attempt: &AttemptId, observation: Observation) -> MemoryResult<Problem>;
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>>;
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64>;
+}
+
+#[async_trait]
+pub trait Evidence: Send + Sync + 'static {
+    async fn submit(&self, record: EvidenceRecord) -> MemoryResult<()>;                  // upsert by (promotion id, L1 scope label)
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>>;       // this MemoryScope only
+}
+
+#[async_trait]
+pub trait Reviewer: Send + Sync + 'static {
+    async fn review(&self, candidate: &Candidate) -> Result<Verdict, ReviewError>;       // ReviewError: Classify
+}
+
+#[non_exhaustive]
+pub enum Verdict { Approve { reason: String }, Reject { reason: String } }
+```
+
+`Memory` keeps its three methods, made async. `ReviewError` is a new enum implementing `adam_error::Classify`
+(Rule 6); a reviewer that cannot answer is an error, never a `Reject`. The pure rule:
+
+```rust
+pub fn evidence(problems: &[Problem], window: Duration, now: Timestamp) -> Vec<EvidenceRecord>;
+pub fn candidates(records: &[EvidenceRecord], lessons: &[Lesson], policy: &PromotionPolicy, now: Timestamp) -> Vec<Candidate>;
+```
+
+`PromotionPolicy::default()` is the draft in [0081's page](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md#details-the-decision-leaves-to-the-slices),
+"Promotion rule": 30 days, 5 successes, 5 runs, 3 conversations, 2 L1 scopes, Wilson lower bound 0.6, none of the last 3
+failed. There is no Wilson computation in the workspace yet (`grep -rn Wilson crates` finds nothing): S3 writes it, and
+tests it against known values. The trait signatures above are the contract; parameter names and the `Candidate` field
+list are S4's to settle without changing the shape.
+
+## Contracts the slices must hold
+
+* **`Evidence` keys.** Promotion id = hash of the *normalised* root cause and the audience; the normaliser is part of the
+  rule's tests, because two spellings of one root cause must meet. The L1 scope label is opaque and never an L1 key (it
+  could name a repository: 0081 decision 5).
+* **`submit` is idempotent.** The same record twice is one row. A second record for the same key with newer counts
+  replaces it (counts are totals over the window, not deltas), so a retried pass is safe.
+* **`gather` is bounded by scope.** It never returns another `MemoryScope`'s record, and returns at most a bound the
+  adapter documents; a store with no ordered scan does not claim the port.
+* **Write rules.** `submit` reuses `prepare`'s scrub, marker and address rules for the root cause and the remedy; a text
+  with the marker or an address is refused with a permanent class, as for a lesson.
+* **A candidate never widens.** Its audience is the intersection of its sources' (0081 decision 10); an empty
+  intersection is no candidate.
+* **A reviewer double never ships as a default.** `ApproveAll` and `RejectAll` live in `adam-memory-testkit`; no binary
+  names them.
+
+### The observer's mapping (decision 6)
+
+`observe(&HookEvent)` on a `Plugin`, run outside the journal. The key is `AttemptId::for_call(run, call_id)` where
+`run` is `header.run` parsed as a `RunId` and `call_id` is the event's `call_id` field.
+
+| Event | Contract |
+|---|---|
+| `tool.completed` with `tool == "si_record"` | registers the attempt `for_call(run, call_id)` as open for this run; stamps nothing |
+| `tool.completed` or `tool.failed` of an outcome tool the deployment names (the coder's checks) | stamps the run's open attempts `Success` or `Failure`, with a scrubbed detail |
+| `run.ended` | stamps what is still open: done is `Success`, failed is `Failure` |
+
+A first stamp wins, so a replayed event changes nothing. The attempt's call is `si_record`'s own: the event of a *checks*
+call carries the checks call's id, not the attempt's, which is why the observer registers attempts from `si_record`'s
+event and stamps later. This table is the contract and M5 owns the rest. Two gaps M5 must close: `EventHeader` has no
+caller or deployment, so the observer needs the `Scope` from its construction (a handle, as `SiMemoryHandle` has for the
+tools), and its open-attempt table lives in memory, so a restart loses the run's unstamped attempts (an attempt never
+observed stays unobserved, which the rule counts as neither a success nor a failure).
+
+## Slices: the proof of each
+
+| Slice | Proof, seen failing first | Depends on |
+|---|---|---|
+| S1 | break the adapter on purpose: a `observe` that ignores the attempt id, or stamps twice, fails `si_memory_conformance!`; `AttemptNotFound` for an id no problem holds; `PgMemory` carries no `Runtime` field and no `block_in_place`; `cargo nextest run --workspace` with the features of CLAUDE.md; every row of the implementers table compiles | 0081 M1, M2 |
+| S2 | `evidence_conformance!`: two `MemoryScope`s on one store; `submit` twice leaves `gather` one record; a marker and an address refused; in-process only, adapters are M7's | S1 |
+| S3 | `promotion_conformance!` over `candidates`: one scope alone gives none; the same record twice gives one candidate; a failure in the last three gives none; an active lesson with the key gives none; the audience is the intersection | S2 (types only) |
+| S4 | a rejected candidate is not recorded; `ReviewError` has a class for every variant (the exhaustive class test, as `crates/adam-memory/src/error.rs:162`) | S3 |
+
+CLAUDE.md rule 7 applies to nothing here: S1 to S4 add no database suite. The adapters of `Evidence` do, in M7.
+
+## Notes for the other pages
+
+* [0081's page](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+  keeps its decisions; its Amended note points here. Its "Details" rows `evidence(l1, window)` and
+  `candidates(evidence, lessons, policy)` are the functions of decision 4; "Reviewer `adam.memory-review`" is the first
+  adapter of `Reviewer`.
+* [ADR 0091](../../../docs/decisions/0091-the-coder-knows-six-more-languages-the-files-every-repository-has.md) names
+  its slices L1 to L3; they were renamed LS1 to LS3 on 2026-11-28, so "L1" and "L2" mean the memory tiers here. Write
+  "the L1 tier" in prose and "slice S1" for this ADR.
+
+## Checks for this page
+
+```sh
+npm --prefix tools/docs-check ci
+node tools/docs-check/check-docs.mjs
+git ls-tree --name-only origin/main docs/decisions/ | tail -3   # the number is free
+tools/commit-lint.sh --message "docs(adr): 0093, the seam between L1 and L2 memory is four ports"
+```

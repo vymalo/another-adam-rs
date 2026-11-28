@@ -10,6 +10,11 @@ feature of `adam-store-postgres`, one configured scope per adapter over one `mem
 (schema version 10 of the run store's database), proved by `memory_conformance!` with two scopes on
 one database. The MongoDB adapter (ANR-1293) is built too; Redis (ANR-1294) remains unbuilt.
 
+**Amended 2026-11-28.** The seam between the tiers is decided in [ADR 0093](0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md):
+it makes `SiMemory` and `Memory` async, keys `observe` by the attempt rather than the root cause, adds an `Evidence`
+port to L2, fixes the promotion rule as pure functions and the reviewer as a port. Decisions 1 to 12 above stand as
+written; decision 1's two traits change as 0093 says.
+
 The owner said (2026-11-27):
 
 > *"We'll also add this [arXiv 2611.18856] to the adam-rs, in the form of a new crate on all coding agents. Also, we
