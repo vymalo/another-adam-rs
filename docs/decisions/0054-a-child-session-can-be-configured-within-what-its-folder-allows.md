@@ -568,13 +568,15 @@ Slice 4 is built as decision 11 reads, with these decisions where it left a choi
 ## Amended 2026-11-28 (slice 10, the A2A front)
 
 Slice 10 is built against the contract's amendment of 2026-11-28 (ANR-224, `vymalo/another-agentic-system` commit
-`c0cd2302`, `docs/api/child-sessions-v1.md`), with these decisions where it left a choice.
+`c0cd2302`, `docs/api/child-sessions-v1.md`; *verified 2026-11-28* by reading that file at `origin/main`), with these
+decisions where it left a choice.
 
 1. **`close.delete` is the tools' delete, not a second one.** `delete: true` implies `cancel`; a working round is cancelled and
    tombstoned **in one commit** (`Runtime::delete_session_round`, as `subagent_close` does), so the session is gone from every
    listing the moment its round stops and no report of it is due; an idle or closed session gets a closing round whose header
    already says `deleted`, which is also what the tool does. The answer is that round's task, and its session object is built
-   from the tombstone (`deleted: true`, `state: closed`), because no view reports the session any more.
+   from the tombstone (`deleted: true`, `state: closed`, `closing: false`: the round is already cancelled and the session is
+   gone, so nothing is waited for), because no view reports the session any more.
 2. **The `closed` event of a deleted session says `deleted: true`.** The tracker only ever sees listings, and a deleted session
    is dropped from every one, so a session it knew and no longer sees is read for its tombstone: if it was deleted, its `closed`
    event is emitted with `deleted: true` and it is forgotten; a session that vanished for another reason (retention purging its

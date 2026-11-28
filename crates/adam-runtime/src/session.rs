@@ -757,7 +757,9 @@ impl RoundFacts {
 /// Whether any of `rounds` carries the session's tombstone ([ADR 0054] decision 10): the session is
 /// deleted, gone from every listing and from every `view`. A tombstone on **any** round counts, not
 /// only the latest: a send that raced the delete lands a round after it whose header was built from
-/// the view it read before, and that round must not resurrect the session.
+/// the view it read before, and that round must not resurrect the session. `page_of_sessions`
+/// applies the same rule to the facts it already read, and [`SessionView::from_rounds`] and
+/// `Runtime::session_deleted` to the records they hold.
 ///
 /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn rounds_deleted(rounds: &[RunRecord]) -> bool {
@@ -2122,13 +2124,19 @@ pub(crate) fn page_of_sessions(
             let id = session_of(parent_conversation, &conversation_id)?;
             // Round 1 is the run whose id is the session id, started as a child.
             runs.iter().find(|r| r.id == id && r.parent_id.is_some())?;
-            // A deleted session is gone from every listing (ADR 0054 decision 10).
-            if rounds_deleted(&runs) {
-                return None;
-            }
             let mut runs = ordered(runs);
             let round = u32::try_from(runs.len()).unwrap_or(u32::MAX);
             let (latest, facts) = runs.pop()?;
+            // A deleted session is gone from every listing (ADR 0054 decision 10), by the rule of
+            // `rounds_deleted`, over the facts `ordered` already read: a tombstone on any round
+            // counts, not only the latest.
+            if facts.header.as_ref().is_some_and(|h| h.deleted)
+                || runs
+                    .iter()
+                    .any(|(_, f)| f.header.as_ref().is_some_and(|h| h.deleted))
+            {
+                return None;
+            }
             // The report is of the newest round that worked: all of them but a closing one, and one
             // that only edited the session.
             let worked = runs
