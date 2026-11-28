@@ -20,6 +20,7 @@ import { hostGradeIO, localGit } from './grade.mjs';
 import { Ledger } from './ledger.mjs';
 import { createMeter } from './meter.mjs';
 import { PINS, coderRef } from './pins.mjs';
+import { RESUME_AGENT, RESUME_RUNS } from './resume.mjs';
 import { runPlan } from './runner.mjs';
 import { readSharedPrompt } from './shared-prompt.mjs';
 import { createScriptedModel } from './scripted-model.mjs';
@@ -158,13 +159,6 @@ async function startHarness({ env, home, name, raw, killSpec = null }) {
   return { deps, close, model, config, tasks, stack, containers: grader, ledger };
 }
 
-/// The agent the resume phase runs, and the one place its run ids are spelled: the kill spec and
-/// the checks must name the runs the plan makes, and the plan's ids carry the agent's name
-/// (`fix-add-opencode-prompt-max`). They were written without `-prompt` when the resume plan moved
-/// to it, so the kill never fired and every check read `undefined` (ANR-1576).
-const RESUME_AGENT = 'opencode-prompt';
-const resumeRun = (task) => `${task}-${RESUME_AGENT}-max`;
-
 const specs = (tasks, agents, arm = 'max') => SELF_IDS.flatMap((id) => agents.map((agent) => ({ run: `${id}-${agent}-${arm}`, task: tasks[id], agent, arm, slot: 1, source: 'self', language: 'javascript' })));
 
 async function phaseEnvCheck(h) {
@@ -224,14 +218,14 @@ async function phaseResume(env, home, argv0) {
       const p = spawn(process.execPath, [argv0, 'dry-run', '--phase', 'resume-child'], { env: { ...env, ...extra }, stdio: 'inherit' });
       p.on('close', (code, signal) => resolve({ code, signal }));
     });
-  const first = await child({ BENCH_DRYRUN_KILL: `${resumeRun('fix-add')}:2` });
+  const first = await child({ BENCH_DRYRUN_KILL: `${RESUME_RUNS.killed}:2` });
   const killedOk = first.signal === 'SIGKILL';
   lines(`${killedOk ? 'ok  ' : 'FAIL'} the first start was killed in the middle of fix-add (${first.signal ?? `exit ${first.code}`})`);
   const second = await child({ BENCH_DRYRUN_KILL: '' });
   lines(`${second.code === 0 ? 'ok  ' : 'FAIL'} the second start ran to its end (exit ${second.code})`);
   const ledger = Ledger.open(path.join(home, 'dryrun', 'resume', 'ledger.jsonl'));
   try {
-    const results = checkResume(ledger.fold(), { finished: [resumeRun('hello')], killed: resumeRun('fix-add'), later: [resumeRun('wrong')] });
+    const results = checkResume(ledger.fold(), RESUME_RUNS);
     return report(results, lines) && killedOk && second.code === 0;
   } finally {
     ledger.close();

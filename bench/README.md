@@ -977,7 +977,7 @@ The configuration of the dry run sets `limits.minutes` to 10: the same key a rea
 Two things a shared host makes visible, worth knowing before blaming the harness (measured 2026-11-29, rootless Docker
 29.9.3): the four ports it publishes default to `18083`, `18090`, `18081` and `18082`, and another stack on the same host
 will hold one of them — the run dies on `Bind for 127.0.0.1:18083 failed: port is already allocated`; override them with
-`BENCH_GIT_PORT`, `BENCH_METER_PORT`, `BENCH_CODER_1_PORT` and `BENCH_CODER_2_PORT`. And a run leaves `$BENCH_HOME` holding
+`BENCH_GIT_PORT`, `BENCH_METER_PORT`, `BENCH_CODER_1_PORT` and `BENCH_CODER_2_PORT`. And a run leaves the temporary home it made (`BENCH_HOME` unset) holding
 files owned by the container's uid in the rootless mapping, so the script's own removal fails ("was not removed; remove it
 by hand"): remove it with `docker run --rm -v <dir>:/w alpine sh -c 'rm -rf /w/*'`.
 
