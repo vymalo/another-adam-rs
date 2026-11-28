@@ -76,6 +76,9 @@ spec:
             - name: {{ $name }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- with (include "coder.otelEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- include "coder.databaseUrlEnv" . | nindent 12 }}
             {{- with (include "coder.turnSigningEnv" . | trim) }}
             {{- . | nindent 12 }}
