@@ -1173,6 +1173,9 @@ pub struct ToolCtx {
     removed_tools: Arc<[String]>,
     /// The words the run was started with ([`task`](Self::task)).
     task: Option<Arc<str>>,
+    /// The skills the run's session lists ([`skills`](Self::skills)), when it narrowed the
+    /// catalog: a skills tool refuses one outside it (ADR 0054, slice 7).
+    skills: Option<Arc<[String]>>,
     /// What scrubs secrets out of a text ([`scrub`](Self::scrub)); `None` scrubs nothing.
     scrub: Option<Scrubber>,
     /// What the call needs to admit images ([`keep_image`](crate::keep_image)); `None` for a
@@ -1237,6 +1240,7 @@ impl ToolCtx {
             loaded: Arc::default(),
             removed_tools: Arc::default(),
             task: None,
+            skills: None,
             scrub: None,
             kept_left: Arc::default(),
             kept: Arc::default(),
@@ -1477,6 +1481,23 @@ impl ToolCtx {
     /// the first part of its first message, the same text at every call of the run.
     pub fn task(&self) -> Option<&str> {
         self.task.as_deref()
+    }
+
+    /// Say which skills the run's session lists ([`skills`](Self::skills)); the agent loop does it
+    /// for every call, from the round's header.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Option<Arc<[String]>>) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// The skills the run's session lists (ADR 0054, slice 7), or `None` when it names none and
+    /// the folder's whole selection stands: a skills tool refuses a skill outside this list, so a
+    /// session sees the catalog it asked for and nothing more.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub fn skills(&self) -> Option<&[String]> {
+        self.skills.as_deref()
     }
 
     /// Say how many bytes the run may still keep in its own state and what it keeps there:
@@ -1829,7 +1850,8 @@ impl ToolCtx {
     }
 
     /// Start `agent` as a **one-shot session** of this run ([ADR 0089] slice C1) and return its
-    /// id, what to put in [`ToolError::AwaitRun`]: what a subagent's own tool does. It is
+    /// id, what to put in [`ToolError::AwaitRun`]: what a host's own tool that waits on a child does
+    /// (a subagent's own tool did until [ADR 0089] slice C4 removed it). It is
     /// [`start_child_within`](Self::start_child_within) for a child that is round 1 of a session of
     /// this run's conversation instead of a run with no conversation:
     ///
@@ -1841,7 +1863,7 @@ impl ToolCtx {
     /// * the session is **closed from the start**: it closes when its round ends, and a message to
     ///   it, from the parent's `subagent_send` or from a person, is refused while it works;
     /// * its first message is [`start_child`](Self::start_child)'s, plus the session's header, and
-    ///   no session limit (open, working) is checked, as none was for a subagent's tool before.
+    ///   no session limit (open, working) is checked.
     ///
     /// The parent's loop counts the round as reported when the wait on it ends, so the end of the
     /// child is told to the model once, as the call's result, and never again as a session report.
