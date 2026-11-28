@@ -315,11 +315,13 @@ this conversation's is "no session"). At most 16 sessions that are not closed an
 `max_open` and `max_rounds` as constants for now).
 
 **A session's own limits** ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
-slice 1). `subagent_start` takes an optional `config` of eleven options: eight numbers, `max_turns`, `max_tool_calls`,
+slice 1). `subagent_start` takes an optional `config` of thirteen options: eight numbers, `max_turns`, `max_tool_calls`,
 `max_output_tokens`, `context_window`, `max_parallel_tool_calls`, `time_limit` (minutes), `max_rounds` and `token_budget`
-(below), two lists of tool names, `tools` and `deny_tools` (below), and `report_schema` (below). An option chooses within what the
+(below), two lists of tool names, `tools` and `deny_tools` (below), `report_schema` (below), `skills` (a subset of the
+helper's folder's skills, at most 32 names; `load_skill` refuses any other) and `instructions` (text, at most 4,000
+characters, rendered after the folder's own under a heading — the tools take it, the A2A front does not yet). An option chooses within what the
 subagent's folder allows and **never widens it**: a value above its bound is refused, in words that name the option
-(`config.max_turns is 51; at most 50`), and nothing starts; an option that is not one of the eleven is refused too. What was
+(`config.max_turns is 51; at most 50`), and nothing starts; an option that is not one of the thirteen is refused too. What was
 admitted is kept in the session's header, and the round reads its limits from it. Five of them apply at the next model call
 (`max_turns`, `max_tool_calls`, `max_output_tokens`, `context_window`, `max_parallel_tool_calls`, and `token_budget`, below); `time_limit` and
 `max_rounds` apply to the next round. A later round copies the config and **clamps it to the bounds of that moment**, so a
@@ -343,7 +345,7 @@ session is left as it was. The whole admitted config travels, so the round that 
 
 * **A working round** receives `adam.session.edit` in its inbox (not counted as unread input: it does not reopen a round that is
   finishing) and reads it at its next step. The options that apply at the next model call take effect there; the others
-  (`time_limit`, `max_rounds`, `report_schema`, and `instructions` when it is settable) are pending in the header and apply from
+  (`time_limit`, `max_rounds`, `report_schema`, `skills`, and `instructions` when it is settable) are pending in the header and apply from
   the next round. A round that ends before reading it leaves it in its inbox, where a reader of the session applies it, so an
   edit is never lost.
 * **An idle session** gets a round that calls no model and has no report (`header.editing`), as a close of an idle session does:
