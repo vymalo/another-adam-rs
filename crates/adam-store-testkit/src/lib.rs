@@ -4130,3 +4130,89 @@ pub mod cases {
 pub fn agent() -> String {
     format!("testkit-{}", uuid::Uuid::now_v7().simple())
 }
+
+// ---------------------------------------------------------------------------------------------
+// The pool numbers (ANR-1505): what a store's pool says about itself, and the invariants every
+// adapter must hold. A store with no pool does not implement the port at all.
+// ---------------------------------------------------------------------------------------------
+
+/// The one case every [`adam_core::PoolStats`] implementation must pass: the numbers it reports are
+/// coherent, and asking twice answers rather than failing.
+///
+/// Exposed as a function as well as through [`pool_stats_conformance!`] so that a double can be run
+/// against it and seen to fail.
+pub async fn the_pool_numbers_are_coherent(stats: &dyn adam_core::PoolStats) {
+    let numbers = stats
+        .pool_numbers()
+        .await
+        .expect("a pool reports its numbers");
+    assert!(
+        numbers.idle <= numbers.open,
+        "idle {} exceeds open {}: an idle connection is an open one",
+        numbers.idle,
+        numbers.open
+    );
+    if let Some(max) = numbers.max {
+        assert!(
+            numbers.open <= max,
+            "open {} exceeds the pool's own ceiling {}",
+            numbers.open,
+            max
+        );
+    }
+    let again = stats
+        .pool_numbers()
+        .await
+        .expect("a pool reports its numbers twice");
+    assert!(
+        again.idle <= again.open,
+        "the second answer is incoherent: idle {} exceeds open {}",
+        again.idle,
+        again.open
+    );
+}
+
+/// A pool whose numbers cannot be true: more idle connections than open ones. The conformance case
+/// must reject it, which is what `a_broken_pool_is_rejected` below proves.
+pub struct BrokenPool;
+
+#[async_trait::async_trait]
+impl adam_core::PoolStats for BrokenPool {
+    async fn pool_numbers(&self) -> Result<adam_core::PoolNumbers, adam_core::StoreError> {
+        Ok(adam_core::PoolNumbers {
+            open: 1,
+            idle: 2,
+            max: None,
+            timed_out: 0,
+        })
+    }
+}
+
+/// Generate the conformance test for one `PoolStats` implementation.
+///
+/// `$make` is a path to an `async fn() -> Option<Arc<dyn adam_core::PoolStats>>`; `None` skips the
+/// case when its database is not configured, unless `ADAM_TEST_REQUIRE_DB=1` is set.
+#[macro_export]
+macro_rules! pool_stats_conformance {
+    ($make:path) => {
+        #[tokio::test]
+        async fn the_pool_numbers_are_coherent() {
+            let Some(stats) = $make().await else {
+                return;
+            };
+            $crate::the_pool_numbers_are_coherent(&*stats).await;
+        }
+    };
+}
+
+#[cfg(test)]
+mod pool_stats_tests {
+    use super::*;
+
+    /// The suite is only evidence if it can fail: the broken double must be rejected.
+    #[tokio::test]
+    #[should_panic(expected = "idle 2 exceeds open 1")]
+    async fn a_broken_pool_is_rejected() {
+        the_pool_numbers_are_coherent(&BrokenPool).await;
+    }
+}

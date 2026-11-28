@@ -54,6 +54,21 @@ fn folder_limits<'a>(
     })
 }
 
+/// The folder's `models:` list of the root's local subagent that `target` names: the aliases a
+/// session of it may name, on top of the deployment's (ADR 0054 slice 11).
+fn folder_models<'a>(manifest: &'a AgentManifest, target: &SessionTarget) -> &'a [String] {
+    manifest
+        .subagents
+        .iter()
+        .find_map(|sub| match sub {
+            Subagent::Local(child) if !target.remote && child.name == target.name => {
+                child.frontmatter.models.as_deref()
+            }
+            _ => None,
+        })
+        .unwrap_or(&[])
+}
+
 /// Whether `target` names a local subagent of the root's manifest (a remote one, or a name the
 /// manifest does not have, runs under the loop's defaults).
 fn is_local(manifest: &AgentManifest, target: &SessionTarget) -> bool {
@@ -83,17 +98,24 @@ fn is_local(manifest: &AgentManifest, target: &SessionTarget) -> bool {
 ///   have (a worker, which binds the agent; see `SessionBounds::tools_complete`), else an empty,
 ///   incomplete set (the control plane, which binds none). A remote target has the empty, incomplete
 ///   set whatever is passed: its tools are another system's, and the option is refused.
+/// * `skills` is the names the subagent's folder selects ([`crate::def`]'s `session_targets`, from
+///   the file's `skills:` alone): what a session's `skills` may name (ADR 0054, slice 7). A folder
+///   always knows its skills, so the set is complete; a remote target has none and refuses the
+///   option.
 ///
 /// A remote subagent's rounds are runs of an agent of its own, and the ADR refuses every option
 /// but `time_limit`, `max_rounds` and `instructions` on one: the loop's defaults stand for the
 /// rest.
+#[allow(clippy::too_many_arguments)] // the one function both callers share; each argument is one fact
 pub(crate) fn bounds_of(
     manifest: &AgentManifest,
     target: &SessionTarget,
     deployment_parallel: Option<usize>,
     max_rounds: u32,
+    models: Vec<String>,
     tools: Vec<String>,
     tools_complete: bool,
+    skills: Vec<String>,
 ) -> SessionBounds {
     let (max_turns, max_tool_calls, max_output_tokens, parallel) = if is_local(manifest, target) {
         let file = folder_limits(manifest, target);
@@ -116,6 +138,10 @@ pub(crate) fn bounds_of(
             DEFAULT_MAX_PARALLEL,
         )
     };
+    let mut models = models;
+    models.extend(folder_models(manifest, target).iter().cloned());
+    models.sort();
+    models.dedup();
     SessionBounds {
         max_turns,
         max_tool_calls,
@@ -126,6 +152,7 @@ pub(crate) fn bounds_of(
         // most the loop runs at once, and never "no bound", which would widen.
         max_parallel_tool_calls: u32::try_from(parallel).unwrap_or(MAX_PARALLEL_LIMIT as u32),
         // A round with no limit (`None`) is `0` here, which means the same: no limit.
+        models,
         time_limit: target.within.map_or(0, |within| {
             u32::try_from(within.as_secs() / 60).unwrap_or(u32::MAX)
         }),
@@ -135,5 +162,6 @@ pub(crate) fn bounds_of(
         token_budget: None,
         tools: if target.remote { Vec::new() } else { tools },
         tools_complete: tools_complete && !target.remote,
+        skills: if target.remote { Vec::new() } else { skills },
     }
 }

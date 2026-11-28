@@ -397,6 +397,39 @@ pub struct StoreActivity {
     pub next_due_at: Option<Timestamp>,
 }
 
+/// What a store's connection pool says about itself (ADR 0075, ANR-1505): the numbers an operator
+/// watches, and **nothing** about a run, a person or a statement.
+///
+/// A store that has no pool of its own — the in-memory one — does not implement [`PoolStats`], which
+/// is information: a metric that reported a confident zero would be worse than a missing one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolNumbers {
+    /// Connections the pool holds open right now, idle or in use.
+    pub open: u64,
+    /// Connections idle and ready to be handed out.
+    pub idle: u64,
+    /// The pool's ceiling, when the adapter has one.
+    pub max: Option<u64>,
+    /// How many waiters gave up or were refused since the process started.
+    pub timed_out: u64,
+}
+
+/// A store that can report its pool's numbers ([`PoolNumbers`]).
+///
+/// Additive: a store that cannot does not implement it, and a caller that needs the numbers asks for
+/// this trait rather than every store answering `None` through [`StoreActivity`]. No driver type
+/// appears here (CLAUDE.md rule 2), and the error carries a class like every other store error.
+#[async_trait::async_trait]
+pub trait PoolStats: Send + Sync {
+    /// The pool's numbers as the adapter can read them.
+    ///
+    /// # Errors
+    ///
+    /// A classified [`StoreError`]: a pool that cannot answer (a closed pool, a backend that
+    /// refuses the query) is `Transient` or `Invalid`, never a panic.
+    async fn pool_numbers(&self) -> Result<PoolNumbers, StoreError>;
+}
+
 /// A run without its state: what a reader that only needs the run's own bookkeeping reads — its
 /// status, its version, its lease.
 ///

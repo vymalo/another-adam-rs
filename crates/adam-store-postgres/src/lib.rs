@@ -2569,6 +2569,28 @@ impl PgStore {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The pool's numbers (ANR-1505): the one adapter with a real pool of its own.
+// ---------------------------------------------------------------------------------------------
+
+#[async_trait::async_trait]
+impl adam_core::PoolStats for PgStore {
+    async fn pool_numbers(&self) -> adam_core::StoreResult<adam_core::PoolNumbers> {
+        let status = self.pool.status();
+        let open = u64::try_from(status.size).unwrap_or(u64::MAX);
+        let idle = u64::try_from(status.available).unwrap_or(u64::MAX);
+        Ok(adam_core::PoolNumbers {
+            open,
+            idle,
+            max: Some(u64::from(pool_size_from_env().unwrap_or(0))).filter(|max| *max > 0),
+            // deadpool counts neither refusals nor timeouts; a number this adapter cannot observe is
+            // not reported as zero-by-measurement but as zero-by-design, and the card that adds it
+            // owes the pool a counter.
+            timed_out: 0,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

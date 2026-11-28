@@ -46,6 +46,7 @@ export const SCHEMA = {
   agents: { type: 'agents', optional: true, doc: 'The agent variants to run (bench/lib/variants.mjs), each in every arm; default adam and opencode' },
   keyEnv: { type: 'envName', default: 'BENCH_MODEL_API_KEY', doc: 'The environment variable that holds the key' },
   concurrency: { type: 'int', min: 1, max: 8, default: 2, doc: 'Runs at once' },
+  repeats: { type: 'int', min: 1, max: 10, default: 1, doc: 'Runs of every cell: each task is run this many times per agent and arm; a repeat is a paid run' },
   contextWindow: { type: 'int', min: 1024, max: 100_000_000, required: true, doc: 'The model context window in tokens; both agents are given this one value' },
   limits: {
     type: 'object',
@@ -256,6 +257,7 @@ export function normalizeConfig(raw) {
     return v;
   };
   const concurrency = int('concurrency', SCHEMA.concurrency);
+  const repeats = int('repeats', SCHEMA.repeats);
   if (raw.contextWindow === undefined || raw.contextWindow === null) throw new ConfigError('contextWindow', 'is required: both agents are given the same context window');
   const contextWindow = int('contextWindow', SCHEMA.contextWindow);
   const lim = raw.limits ?? {};
@@ -282,7 +284,7 @@ export function normalizeConfig(raw) {
   const timeouts = { firstByteMs: seconds('firstByteSeconds'), idleMs: seconds('idleSeconds') };
 
   const tasks = normalizeTasks(raw.tasks);
-  return { endpoint, modelId, modelLabel, prices, capMicro, perRunBudgetMicro, arms, agents, keyEnv, concurrency, contextWindow, limits, timeouts, tasks };
+  return { endpoint, modelId, modelLabel, prices, capMicro, perRunBudgetMicro, arms, agents, keyEnv, concurrency, repeats, contextWindow, limits, timeouts, tasks };
 }
 
 /** The `tasks` block: task sources and grading. Every field optional; the commands that need one say which. */

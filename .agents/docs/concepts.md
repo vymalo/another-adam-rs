@@ -15,10 +15,10 @@ Checked 2026-11-28 against `main` at `024ba0f5` plus this branch, by reading the
 | Notifier testkit | `notifier_conformance!` | `crates/adam-notify-testkit/src/lib.rs:66` |
 | Role | `enum Role` | `crates/adam-host/src/role.rs:21` |
 | Placement | `enum Placement` | `crates/adam-host/src/placement.rs:23` |
-| The whole process | `serve` | `crates/adam-service/src/serve.rs:797` |
-| Agent folder | `AgentDef` | `crates/adam-assembly/src/def.rs:189` |
-| Skill | `Skill` (parsed), `SkillFiles` (run time) | `crates/adam-agent-fs/src/manifest.rs:43`, `crates/adam-assembly/src/skills.rs:50` |
-| Subagent | `SubagentTool` | `crates/adam-assembly/src/subagent.rs:87` |
+| The whole process | `serve` | `crates/adam-service/src/serve.rs:735` |
+| Agent folder | `AgentDef` | `crates/adam-assembly/src/def.rs:154` |
+| Skill | `Skill` (parsed), `SkillFiles` (run time) | `crates/adam-agent-fs/src/manifest.rs:36`, `crates/adam-assembly/src/skills.rs:50` |
+| Subagent | `SessionTools` (started with `subagent_start`; the roster is `session_roster`) | `crates/adam-llm-agent/src/sessions.rs:233`, `crates/adam-assembly/src/def.rs:1376` |
 | `#[tool]` | `pub fn tool` (proc-macro attribute) | `crates/adam-macros/src/lib.rs:67` |
 | TaskBackend | `trait TaskBackend` | `crates/adam-a2a/src/backend.rs:276` |
 | Extension | `ExtensionConfig`; the URIs are constants in `extensions.rs` | `crates/adam-a2a/src/card.rs:190` |
