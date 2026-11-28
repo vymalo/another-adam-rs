@@ -63,6 +63,7 @@ fn options() -> RuntimeOptions {
 /// What a worker needs: the model, the alias, the policy of the MCP servers.
 fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
     WorkerParts {
+        hooks: adam_llm_agent::HookSet::new(),
         model,
         alias: "test-model",
         profiles: adam_model::ModelProfiles::default(),
@@ -2745,7 +2746,8 @@ async fn a_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools() {
         .expect_err("an allow entry selecting nothing");
     assert_eq!(why.option(), Some("tools"));
     assert!(
-        why.message().contains("matches none of its tools:"),
+        why.message()
+            .contains("matches none of the names this agent declares:"),
         "{why}"
     );
     assert!(

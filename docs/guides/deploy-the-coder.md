@@ -77,7 +77,9 @@ flowchart LR
 sources), so each is statically linked with `mimalloc` as its allocator and starts in any x86-64 Linux image
 whatever its C library ([ADR 0053](../decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 11; the image's smoke test runs each in `debian:bookworm-slim` and Alpine, as uid 10001, and expects
-its configuration error, never a loader error). `adam-egress` is the HTTPS-only proxy for run pods, [`bin/adam-egress`](../../bin/adam-egress/README.md),
+its configuration error, never a loader error). `run-signer`, the one binary that serves, is also started on loopback
+with a run-certificate configuration and stopped with SIGTERM there, so its bind and clean stop are proved in the image
+and not only its exit 78. `adam-egress` is the HTTPS-only proxy for run pods, [`bin/adam-egress`](../../bin/adam-egress/README.md),
 smoke-tested in the image and run by the chart with run pods; `run-signer` is the loopback sidecar that signs a run's
 model requests with the run's own certificate, [`bin/run-signer`](../../bin/run-signer/README.md), smoke-tested in the
 image (the deployment that runs it beside an agent is a later change); `adam-git-sandbox` is the server that runs the coder's git
@@ -162,7 +164,7 @@ The values you will actually set:
 | `config.maxParallelToolCalls` | how many tool calls of one model turn run at the same time, 1 to 32 (`MAX_PARALLEL_TOOL_CALLS`; unset: 10) |
 | `config.maxProcesses`, `config.maxGitProcesses` | the processes of a worker at once, 1 to 256 (`MAX_PROCESSES`: commands, background commands and language servers; unset: 4), and its git processes, 1 to 64 (`MAX_GIT_PROCESSES`; unset: 2) |
 | `config.commandMemoryMax`, `config.commandCpuMax` | the memory (`2GB`) and the CPU (`500m`, `2`) one command may use (`COMMAND_MEMORY_MAX`, `COMMAND_CPU_MAX`; unset: a quarter of the RAM at most 8 GB, half the cores) |
-| `config.modelContextWindow` | the model's context window in tokens (`MODEL_CONTEXT_WINDOW`), so a screen shows how full the context is, and the output cap's window: each call asks no more than the window less 20,000 and the history the agent keeps (ADR 0064; [the chart](../../deploy/coder/README.md#the-models-context-window)) |
+| `config.modelContextWindow` | the model's context window in tokens (`DEFAULT_MODEL_CONTEXT_WINDOW`; it rendered `MODEL_CONTEXT_WINDOW`, now a deprecated alias, before ADR 0088), so a screen shows how full the context is, and the output cap's window: each call asks no more than the window less 20,000 and the history the agent keeps (ADR 0064). A model profile's `contextWindow` in `config.modelProfiles` wins over it, alias by alias (ADR 0088; [the chart](../../deploy/coder/README.md#the-models-context-window)) |
 | `config.modelProfiles` | the per-model profiles (ADR 0063, ADR 0064): per model id, the reasoning levels it takes and how they are sent, its output cap, its extra body and its preset, as one JSON file (`MODEL_ALIASES_FILE`). Empty by default; a bad file stops the coder at startup (exit 78). [The chart](../../deploy/coder/README.md#model-profiles) |
 | pictures for the model | no chart key: `config.extraEnv` carries `MODEL_INPUT_MODALITIES=text,image` and the `MODEL_IMAGE_*` limits ([environment](../reference/environment.md)); off by default, and the chart renders what it always did. The coder keeps the pictures on its volume per conversation ([the coder](../reference/coder-agent.md#images)) |
 | `runPods.enabled` | [below](#run-pods). Production runs the commands of a run in run pods; [an example of the values](../../deploy/coder/examples/production.values.yaml) |
@@ -326,13 +328,15 @@ with one warning at startup that names it. A repository that needs its own tools
 
 :::
 
-## A package cache shared by pods
+## A package cache per run, admitted by the platform
 
-By default every pod starts with an empty home and downloads its packages again. `cache.existingClaim` (a
-ReadWriteMany claim you manage, shared with other releases) or `cache.create` mounts one volume at `/cache` in the
-coder pods and the run pods, where npm, pnpm and cargo keep their caches
-([ADR 0040](../decisions/0040-a-shared-package-cache-at-cache.md)). Off by default, and then invisible. It is one
-trust domain, cargo takes no lock on NFS, and the volume's root must be writable by uid 10001:
+The chart mounts no cache. The image keeps npm, pnpm and cargo's caches under `/cache`, and `/cache` is a directory of
+each container's own file system, lost with the pod. A deployment that wants them to survive a pod gives each run its
+own claim through the platform (`AgentConfig.environment.cache.existingClaim`), and the operator admits it only when its
+`cache.allowedClaims` lists it ([ADR 0040](../decisions/0040-a-shared-package-cache-at-cache.md), amended 2026-11-26).
+The coder chart's `cache.allowedClaims` (empty by default) is the same list for the run pods this chart's admission
+policy admits: the work claim and those names, and no other. A claim is one trust domain, cargo takes no lock on NFS,
+and its root must be writable by uid 10001:
 [chart README, "The package cache"](../../deploy/coder/README.md#the-package-cache).
 
 ## A folder agent instead of the coder

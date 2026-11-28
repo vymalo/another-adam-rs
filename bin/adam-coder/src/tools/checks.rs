@@ -1,4 +1,4 @@
-//! `run_checks { command | commands, cwd?, repo? }`, and the `checks` artifact it reports.
+//! `run_checks { command | commands, cwd?, repo?, timeout?, output? }`, and the `checks` artifact it reports.
 //!
 //! # The `checks` artifact
 //!
@@ -35,19 +35,43 @@
 //! the check (see [`ChecksReport::bound_to`] and `RunNotes::checked`), and otherwise says the commit
 //! was not checked ([`ChecksReport::unchecked`]).
 //!
-//! # A failed check is not run again on the same tree
+//! # A check is not run again on the same tree
 //!
-//! When the notes hold a **failed** record for the same call — the same commands in the same order,
-//! directory, slot and timeout on exactly the tree the commands are about to run on, made at the
-//! current `ChecksNotes::epoch` (`run` and the file tools bump it; the call is told apart by the
-//! SHA-256 of its commands' raw text, each behind its length, so two calls that differ only in a
-//! secret, or in where one command ends and the next begins, are two checks), the call is not run:
-//! the result quotes that run's findings, names the call that made
+//! When the notes hold a record for the same call — the same commands in the same order,
+//! directory, slot and timeout on exactly the tree the commands are about to run on (the tree id
+//! of the worktree as it would be committed: tracked changes and untracked, not ignored files,
+//! nothing else; see `super::gitcli::working_tree_id`; the call is told apart by the SHA-256 of
+//! its commands' raw text, each behind its length, so two calls that differ only in a secret, or
+//! in where one command ends and the next begins, are two checks) — the commands are not run. The
+//! key is the tree id and the call, **never the time**.
+//!
+//! A **passed** record is the tree's verdict and is reused only at the run's file/environment
+//! epoch it ran at — never by time, and never across a write or a kept command that may have
+//! changed a file the project ignores (`ChecksNotes::epoch`), because the tree id does not show
+//! such a file and a check may read it. The answer says the checks passed and were not run again
+//! because this call already passed on the same tree, and its `checks` artifact is the earlier
+//! report marked [`reused`](ChecksReport::reused): the report says which results were reused. No
+//! check cycle is spent and no new record is written (the earlier pass is the record for this
+//! tree).
+//!
+//! A **failed** record is reused only at the `ChecksNotes::epoch` it ran at (`run` and the file
+//! tools bump it; nothing a check reads may have moved since): the result quotes that run's
+//! findings, names the call that made
 //! them, spends no check cycle and emits no `checks` artifact (the earlier run's is the verdict on
-//! this tree). It is still a failure, so the gate refuses a pull request on the tree. A passing
-//! record is never reused (the model may be confirming it, and the environment may have changed),
-//! and neither is a pre-existing failure (it spends no cycle and the model is told the failure is
-//! the repository's).
+//! this tree). It is still a failure, so the gate refuses a pull request on the tree. A
+//! pre-existing failure is never reused (it spends no cycle and the model is told the failure is
+//! the repository's), and the most recent run of the check on the tree decides: a pass after a
+//! failure means the command runs again, not that the older failure is the answer.
+//!
+//! # A check that passes is one line
+//!
+//! By default ([`DEFAULT_OUTPUT`], `output: "on_error"`) a command that passes is shown as
+//! itself, `exit code 0: passed` and one line with the size of its output and the id it is kept
+//! under (`read_output` reads it; each command of a call has its own id); a command that fails is
+//! shown as before, and so is every command with `output: "full"` (ADR 0090). The folder's `limits.output.run_checks` may set the other
+//! default ([`CoderSettings::checks_output`](crate::CoderSettings::checks_output)); a call's
+//! `output` wins. Only the result changes: the `checks` artifact, the record in the notes and the
+//! check cycles are the same either way.
 
 use adam::Artifact;
 use adam::prelude::*;
@@ -59,12 +83,17 @@ use serde_json::Value;
 use crate::redact::Redactor;
 
 use super::notes::{CheckKey, CheckRecord};
+use super::output::OutputMode;
 use super::preexisting::{self, OnBase};
 use super::shell::{
     MissingTool, ShellOutcome, cwd_key, missing_tool, project_dependency_hint, resolve_cwd,
     shell_spec,
 };
 use super::{Outcome, ToolEnv, non_empty, notes_error, run_error};
+
+/// What `run_checks` shows of an output when the call asks for nothing: one line for a check that
+/// passed, which needs no output (ADR 0090, decision 3).
+pub const DEFAULT_OUTPUT: OutputMode = OutputMode::OnError;
 
 /// The most commands one `run_checks` call may take: the tool's time limit grows with the count
 /// (one wave per `MAX_PARALLEL_TOOL_CALLS` commands, plus one re-run per failing command), so an
@@ -145,6 +174,7 @@ impl EnvironmentReport {
 /// | `environment` | where the check ran, when that was the run's own pod: `{kind, image}` (`kubernetes`); absent for a run in the coder's own container and in reports of an older coder. A report of an older coder may say `devcontainer` with a `source` |
 /// | `preexisting` | `true` when the command also fails on the base commit (`base_commit`), before the run changed anything: the failure is the repository's and the run's change did not cause it. Absent otherwise, and in reports of an older coder. `passed` is still `false`: a consumer that gates on the checks reads this to accept the failure |
 /// | `base_commit` | with `preexisting`: the commit `origin/<base>` was at when the command failed there too (40 hex) |
+/// | `reused` | `true` when the results are an earlier call's, not a new run: the same call had already passed on exactly the tree of this call and nothing ran again. The summary says which results were reused. Absent otherwise, and in reports of an older coder |
 /// | `summary` | one line |
 /// | `findings` | the failing checks; at most [`MAX_FINDINGS`] and [`MAX_FINDINGS_BYTES`] in total, the cut marked |
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +198,11 @@ pub struct ChecksReport {
     /// The commit `origin/<base>` was at when the command failed there too; with `preexisting`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_commit: Option<String>,
+    /// The results are an earlier call's on this tree, not a new run: the same call had already
+    /// passed on exactly this code and the commands were not run again. Only a `passed` report is
+    /// ever marked ([`ChecksReport::reused_at`]); the summary says which results were reused.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reused: bool,
     /// One line about the run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
@@ -247,9 +282,27 @@ impl ChecksReport {
             environment: batch.environment.clone(),
             preexisting: preexisting.is_some(),
             base_commit: preexisting.map(str::to_owned),
+            reused: false,
             summary: Some(summary),
             findings: cap_findings(findings),
         }
+    }
+
+    /// The same report, marked as reused: the results are the earlier call's run on tree `tree`,
+    /// not a new one. The summary says which results were reused; marking twice changes nothing.
+    #[must_use]
+    pub fn reused_at(mut self, tree: &str) -> Self {
+        if self.reused {
+            return self;
+        }
+        self.reused = true;
+        let short = &tree[..tree.len().min(10)];
+        let mark = format!("these results were reused: the same call passed on tree {short}");
+        self.summary = Some(match self.summary.take() {
+            Some(summary) => format!("{summary}; {mark}"),
+            None => mark,
+        });
+        self
     }
 
     /// This report for the repository `url`: what a verdict on a pushed commit names.
@@ -288,6 +341,7 @@ impl ChecksReport {
                 .base_commit
                 .clone()
                 .filter(|_| self.preexisting && !command_passed),
+            reused: self.reused,
             summary: Some(format!(
                 "{core}; checked on the identical tree before it was committed as {}",
                 &commit[..commit.len().min(10)]
@@ -319,6 +373,7 @@ impl ChecksReport {
             environment: None,
             preexisting: false,
             base_commit: None,
+            reused: false,
             summary: Some(format!(
                 "the pushed commit {} was not checked",
                 &commit[..commit.len().min(10)]
@@ -606,7 +661,13 @@ pub(crate) fn missing_tool_text(
     )
 }
 
-fn render(command: &str, outcome: &ShellOutcome, timeout: std::time::Duration) -> String {
+/// The command, its verdict, and its output as `mode` shows it.
+fn render(
+    command: &str,
+    outcome: &ShellOutcome,
+    timeout: std::time::Duration,
+    mode: OutputMode,
+) -> String {
     let verdict = if outcome.timed_out {
         format!(
             "TIMED OUT after {} (the command was killed): FAILED",
@@ -622,7 +683,7 @@ fn render(command: &str, outcome: &ShellOutcome, timeout: std::time::Duration) -
         }
     };
     let mut text = format!("$ {command}\n{verdict}\n");
-    text.push_str(&super::output::section(outcome));
+    text.push_str(&super::output::section_as(outcome, mode));
     text
 }
 
@@ -669,6 +730,41 @@ fn unchanged_failure_text(record: &CheckRecord, command: &str, failures: u32, ma
          {findings}\nChange the code, then run the check again.",
         record.call_id
     )
+}
+
+/// What the model is told when a passed check is not run again: the same call already passed on
+/// exactly this tree and the run's files and environment have not moved since, so its results are
+/// the answer. It quotes the earlier report's summary and any findings (a pass has none, but the
+/// report may carry a `commit` finding when the run's `HEAD` was unknown — kept), names the call
+/// that made them, says the key of a check is the tree id, the call and the epoch, never the time
+/// (so any change to the tree or to a file a check may read runs the checks again), and that the
+/// `checks` result is the earlier report marked reused, not a new run.
+fn unchanged_pass_text(record: &CheckRecord, command: &str) -> String {
+    let tree = record.start_tree.as_deref().unwrap_or_default();
+    let short = &tree[..tree.len().min(10)];
+    let report = record.report.as_ref();
+    let summary = report
+        .and_then(|report| report.summary.as_deref())
+        .unwrap_or("the checks passed");
+    let mut said = format!(
+        "The checks passed and were not run again: `{command}` already passed on tree {short} \
+         (call `{}`), and this call starts on exactly that tree again, with nothing a check may \
+         read changed since. A check is keyed on the tree id (tracked changes and untracked \
+         files, not what `.gitignore` hides), the call and the run's file/environment epoch, \
+         never on when it ran: any change to the tree or to a file a check may read runs the \
+         checks again. The results reused are those of that run: {summary}",
+        record.call_id
+    );
+    if let Some(report) = report {
+        for finding in &report.findings {
+            said.push_str(&format!("\n{}: {}", finding.check, finding.message));
+        }
+    }
+    said.push_str(
+        "\nNothing ran and nothing was recorded again: the `checks` result is that earlier \
+         report, marked as reused.",
+    );
+    said
 }
 
 /// The commands a call names: `command`, or `commands`, exactly one of the two (whether it is
@@ -752,6 +848,7 @@ fn missing_of(commands: &[String], outcomes: &[ShellOutcome]) -> Vec<(usize, Mis
 /// Run `commands` in `dir`, at most `bound` at a time, each through the run's environment (and the
 /// process pool behind it), and return what each did in the caller's order. Each command settles its
 /// own output, so a long output is kept under an id of its own.
+#[allow(clippy::too_many_arguments)] // what each command of the call runs with
 async fn run_all(
     env: &ToolEnv,
     ctx: &ToolCtx,
@@ -759,6 +856,7 @@ async fn run_all(
     dir: &std::path::Path,
     commands: &[String],
     timeout: std::time::Duration,
+    mode: OutputMode,
     bound: usize,
 ) -> Result<Vec<ShellOutcome>, ToolError> {
     let one = commands.len() == 1;
@@ -789,7 +887,7 @@ async fn run_all(
                     )
                     .await
                     .map_err(|e| run_error(&env.redactor, &e))?;
-                super::output::settle(env, &part, &mut outcome).await;
+                super::output::settle_as(env, &part, &mut outcome, mode).await;
                 Ok(outcome)
             }
         })
@@ -857,10 +955,14 @@ fn batch_repeat_key(outcomes: &[ShellOutcome]) -> String {
 /// code 0 counts as passing. Every failed call uses up one of your limited check cycles and is
 /// reported as a check: never use it to look around (use run_command) or to make a file or change
 /// the worktree (use run). A call that failed, asked again on exactly the same unchanged code, is
-/// answered from the earlier run (no cycle, no new `checks` artifact, still a failure). A command
+/// answered from the earlier run (no cycle, no new `checks` artifact, still a failure); the same
+/// call that passed on exactly the same code is answered from that pass too (nothing runs, and the
+/// `checks` report says the results were reused). A command
 /// the shell cannot find means the workspace lacks that tool: that is reported, costs no cycle, and
-/// is for the person to decide.
+/// is for the person to decide. By default (output "on_error") a command that passes is one line
+/// with an output id that read_output reads.
 #[tool(label = "Run the checks", icon = "execute", parallel = "exclusive")]
+#[allow(clippy::too_many_arguments)] // the model's arguments, one each
 pub async fn run_checks(
     env: State<ToolEnv>,
     ctx: &ToolCtx,
@@ -874,6 +976,8 @@ pub async fn run_checks(
     repo: Option<String>,
     /// Seconds before each command is killed; at most the deployment's limit, which is also the default. Example: {"commands":["npm test"],"timeout":120}
     timeout: Option<i64>,
+    /// What you see of the output: "on_error" (a command that succeeds is one line with an output id that read_output reads) or "full". Default "on_error". Example: {"command":"cargo test","output":"full"}
+    output: Option<String>,
 ) -> Outcome {
     let commands = match commands_of(command, commands) {
         Ok(commands) => commands,
@@ -918,6 +1022,10 @@ pub async fn run_checks(
         Ok(timeout) => timeout,
         Err(reason) => return Ok(ToolOutput::error(reason)),
     };
+    let mode = match OutputMode::of(output.as_deref(), env.settings.checks_output) {
+        Ok(mode) => mode,
+        Err(reason) => return Ok(ToolOutput::error(reason)),
+    };
 
     // What the commands print is not ours to publish: scrub the process's
     // secrets before the tails reach the model, the notes, an event or a
@@ -930,7 +1038,8 @@ pub async fn run_checks(
     let named = joined(&shown);
 
     // The code the commands are about to run on, computed before they run: it says whether a
-    // failure already seen on exactly this code can be answered instead of running them again. The
+    // result already seen on exactly this code, at this epoch (a failure and a pass alike), can be
+    // answered instead of running them again. The
     // report below is bound to the tree they leave (a check may write a file), as it always was.
     let at = super::gitcli::GitAt::slot(&slot);
     let tree_before = super::gitcli::working_tree_id(&at).await;
@@ -970,13 +1079,61 @@ pub async fn run_checks(
         );
     }
 
+    // A pass on this exact tree, from this exact call (raw commands, directory, slot, timeout) in
+    // this kind of work, with the run's files and environment unchanged since: the tree is the
+    // verdict's key (it holds the tracked changes and untracked files of the worktree) and the
+    // epoch says nothing a check reads moved (`RunNotes::passed_check_on`), so the commands are
+    // not run again. The earlier report,
+    // marked reused, is the answer and the `checks` artifact; no check cycle is spent and no
+    // record is written (the earlier pass is the record for this tree). A record that keeps no
+    // report cannot say what the earlier run found (only notes written before reports did can
+    // make one): the check runs.
+    let passed_earlier = match tree_before.as_deref() {
+        Some(tree) => notes
+            .passed_check_on(&CheckKey {
+                tree,
+                command_sha: &command_sha,
+                cwd: &dir_key,
+                slot: slot.dir(),
+                epoch,
+                timeout_secs: timeout.as_secs(),
+                scratch,
+            })
+            .and_then(|earlier| earlier.report.clone().map(|report| (earlier, report))),
+        None => None,
+    };
+    if let Some((earlier, report)) = passed_earlier {
+        ctx.emit_progress(format!("checks not run again (unchanged tree): {named}"))
+            .await;
+        // No `with_repeat_key`: this answer never varies (it quotes the earlier report and counts
+        // nothing), so the repeated-call rule already refuses a third ask of it, and that key is
+        // for a failure whose text varies while its cause does not.
+        return Ok(
+            ToolOutput::text(unchanged_pass_text(earlier, &named)).with_artifact(
+                report
+                    .reused_at(earlier.start_tree.as_deref().unwrap_or_default())
+                    .into_artifact(redactor),
+            ),
+        );
+    }
+
     ctx.emit_progress(format!("running checks: {named}")).await;
     let environment = env.session(ctx).await?;
     // At most the run's own bound on the tool calls of a turn at once: a deployment that sets it to
     // 1 runs the commands one after another, and each takes a seat of the process pool
     // (`MAX_PROCESSES`, ADR 0065) as it runs.
     let bound = env.settings.max_parallel_tool_calls.max(1);
-    let outcomes = run_all(&env, ctx, &*environment, &dir, &commands, timeout, bound).await?;
+    let outcomes = run_all(
+        &env,
+        ctx,
+        &*environment,
+        &dir,
+        &commands,
+        timeout,
+        mode,
+        bound,
+    )
+    .await?;
 
     // A command the shell could not find is a missing toolchain, not a failing check: the
     // workspace lacks the tool, and no change to the code would make the check pass. So the call is
@@ -1003,7 +1160,7 @@ pub async fn run_checks(
         if !ran.is_empty() {
             said.push_str("\nThe other commands of this call ran:\n");
             for n in ran {
-                said.push_str(&render(&shown[n], &outcomes[n], timeout));
+                said.push_str(&render(&shown[n], &outcomes[n], timeout, mode));
             }
         }
         return Ok(ToolOutput::error(said));
@@ -1074,7 +1231,7 @@ pub async fn run_checks(
     let artifact = report.clone().into_artifact(redactor);
     let mut text = String::new();
     for (n, outcome) in outcomes.iter().enumerate() {
-        text.push_str(&render(&shown[n], outcome, timeout));
+        text.push_str(&render(&shown[n], outcome, timeout, mode));
     }
     let failures = notes.record_check(CheckRecord {
         call_id: call,
@@ -1440,6 +1597,36 @@ mod tests {
         assert!(bound.passed && bound.findings.is_empty());
     }
 
+    /// A report marked reused says which results were reused: the summary carries the marker once,
+    /// the rest of the earlier report is unchanged, and `reused` is absent while nothing was.
+    #[test]
+    fn a_reused_report_says_which_results_were_reused() {
+        let r = report(&outcome(Some(0), "ok\n"), Some(SHA), false);
+        assert!(!r.reused);
+        let data = serde_json::to_value(&r).unwrap();
+        assert!(data.get("reused").is_none(), "{data}");
+
+        let reused = r.clone().reused_at(TREE);
+        assert!(reused.reused);
+        assert_eq!(
+            reused.summary.as_deref(),
+            Some(
+                "`cargo test` passed; these results were reused: the same call passed on tree \
+                 fedcba9876"
+            )
+        );
+        assert_eq!(serde_json::to_value(&reused).unwrap()["reused"], true);
+        // Marking twice does not repeat the marker, and the verdict is the earlier one.
+        assert_eq!(reused.clone().reused_at(TREE), reused);
+        assert_eq!(reused.passed, r.passed);
+        assert_eq!(reused.commit, r.commit);
+        assert_eq!(reused.tree, r.tree);
+        assert_eq!(reused.findings, r.findings);
+        // Binding to a commit keeps the mark.
+        let bound = reused.bound_to("aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd", TREE, true);
+        assert!(bound.reused);
+    }
+
     #[test]
     fn an_unchecked_commit_fails_and_says_which_trees_differ() {
         let pushed = "aaaaaaaaaabbbbbbbbbbccccccccccdddddddddd";
@@ -1464,6 +1651,31 @@ mod tests {
                 .contains("no check ran in this run")
         );
         assert!(none.findings[0].message.contains("an unknown tree"));
+    }
+
+    /// The `checks` artifact is the exporter's outcome contract (ADR 0087, slice E4): its name,
+    /// media type and `passed` are what `adam_export::checks_of` reads.
+    #[test]
+    fn the_artifact_is_the_export_contract() {
+        assert_eq!(CHECKS_ARTIFACT, adam_export::CHECKS_ARTIFACT);
+        let verdicts: Vec<adam_export::RunArtifact> = [(Some(1), false), (Some(0), true)]
+            .into_iter()
+            .map(|(code, passed)| {
+                let a = report(&outcome(code, ""), Some(SHA), false)
+                    .into_artifact(&Redactor::default());
+                assert_eq!(a.mime_type.as_deref(), Some(adam_export::JSON_MEDIA_TYPE));
+                assert_eq!(a.data["passed"], passed);
+                adam_export::RunArtifact::new(a.name, a.mime_type, a.data)
+            })
+            .collect();
+        assert_eq!(
+            adam_export::checks_of(&verdicts),
+            Some(adam_export::ChecksOutcome {
+                passed: true,
+                reports: 2,
+                failed: 1,
+            })
+        );
     }
 
     #[test]

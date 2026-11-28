@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-c524257
+  tag: sha-024ba0f
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -93,9 +93,11 @@ config:
   # model wants. Needed by DeepSeek's thinking mode with tools, which answers a request without it
   # with a 400. On, the reasoning is stored in the run's history and is sent in every later request.
   modelEchoReasoning: ""
-  # MODEL_CONTEXT_WINDOW: the context window of `model`, in tokens, a whole number from 1 to
-  # 9007199254740991 (a number or a string of digits). Each call's usage report says it, so a screen
-  # shows how full the context is. null (default): reports carry no window. Roles that run workers only.
+  # DEFAULT_MODEL_CONTEXT_WINDOW (ADR 0088; it was MODEL_CONTEXT_WINDOW, the binary's deprecated alias):
+  # the context window of `model`, in tokens, a whole number from 1 to 9007199254740991 (a number or a
+  # string of digits), used only when the model's profile (`modelProfiles`) names no `contextWindow`.
+  # Each call's usage report says it, so a screen shows how full the context is. null (default): reports
+  # carry the profile's window, or none. Roles that run workers only.
   modelContextWindow: null
   # The per-model profiles (ADR 0063 and ADR 0064), one JSON file the workers read at startup
   # (MODEL_ALIASES_FILE): per model id, the reasoning levels it takes and how they are sent
@@ -187,6 +189,17 @@ config:
   gitAuthorEmail: "adam-coder@users.noreply.github.com"
   # Extra environment variables, as a name -> value map.
   extraEnv: {}
+
+# The OpenTelemetry exporter (ADR 0075, `adam-otel`): off unless an endpoint is set, and then every
+# role of the coder exports its spans to that endpoint over OTLP/HTTP. The chart renders two variables
+# and nothing else: `OTEL_EXPORTER_OTLP_ENDPOINT` (the collector, absolute http or https, no
+# credentials in the URL) and `OTEL_SERVICE_NAME` (what the collector calls this deployment). With
+# `endpoint` empty the render is exactly what it was — no variable, no exporter, no thread.
+otel:
+  # The collector's OTLP/HTTP endpoint, e.g. http://otel-collector.observability.svc:4318. Empty: off.
+  endpoint: ""
+  # The service name the spans carry. Empty: the chart uses the release's full name.
+  serviceName: ""
 
 # The access tiers a person may pick for each message (access-tier/v1, ADR 0036). Every role.
 accessTiers:
@@ -421,32 +434,21 @@ persistence:
   accessModes:
     - ReadWriteOnce
 
-# The package cache (ADR 0040): ONE volume mounted at /cache, where the workspace image keeps the caches of npm
-# (/cache/npm), pnpm (/cache/pnpm-store) and cargo (/cache/cargo: registry and git sources), so that a pod, a run
-# pod or a release does not download again what another one fetched. Off by default, and then invisible: /cache
-# is a directory of the container's own file system, lost with the pod. On, the volume is mounted in the pods that
-# run toolchains (the combined pod, the split worker, and the run pods) and the admission policy of the run pods
-# lets them mount it. The front of `split` and a control plane run none and get none. Installed binaries
-# (`cargo install`) stay private in the home, and no credential is ever written there (ADR 0040: the chart gives
-# a pod no registry token). It is a cache, not state: deleting it only makes the next builds slow.
+# The package cache (ADR 0040, amended 2026-11-26). The chart mounts no cache: the workspace image keeps the caches
+# of npm (/cache/npm), pnpm (/cache/pnpm-store) and cargo (/cache/cargo: registry and git sources) under /cache, and
+# /cache is a directory of each container's own file system, lost with the pod. A deployment that wants its runs to
+# keep them across pods gives each run its own claim through the platform
+# (`AgentConfig.environment.cache.existingClaim` of the operator); there is no shared writable cache. This chart only
+# says which claims a run pod may mount: the work claim, and the names below, and the admission policy refuses any
+# other (ADR 0041, decision 7).
 #
-# Exactly one of:
-#   existingClaim  the name of a ReadWriteMany claim in this namespace that you manage: the deployment-level volume
-#                  that several releases (and the platform operator's agents) share. The chart creates nothing.
-#   create: true   the chart makes the claim <release>-cache for this release alone (storageClass, size, accessModes).
-#                  It is deleted with the release.
-# Neither: off. The volume's root must be writable by uid and gid 10001 (podSecurityContext.fsGroup does it where the
-# storage driver supports it; otherwise chown it once). Whether the volume honours flock(2) matters to cargo: it
-# takes no lock at all on an NFS mount (ADR 0040, *verified* in cargo's source). One trust domain: every run reads
-# whatever any run wrote there, so do not share it between deployments that do not trust each other.
+# A claim is one trust domain: every run that mounts it reads whatever any run on it wrote, so list only the claims of
+# one deployment's own runs, never one shared between people. It is a cache, not state: deleting it only makes the
+# next builds slow. Its root must be writable by uid and gid 10001 (podSecurityContext.fsGroup does it where the
+# storage driver supports it; otherwise chown it once), and whether it honours flock(2) matters to cargo: it takes no
+# lock at all on an NFS mount (ADR 0040, *verified* in cargo's source).
 cache:
-  existingClaim: ""
-  create: false
-  # With create: a class that supports ReadWriteMany. Empty: the cluster's default class.
-  storageClass: ""
-  size: 20Gi
-  accessModes:
-    - ReadWriteMany
+  allowedClaims: []
 
 # A pod of its own for each active run (ADR 0019). Off by default: with it off the render is exactly what it was.
 # On, the coder runs the processes of a run (the project's checks, the commands that look around and

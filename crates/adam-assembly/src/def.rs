@@ -8,15 +8,16 @@ use std::time::Duration;
 
 use adam_agent_fs::{
     AgentManifest, Diagnostic, EmbeddedAgent, InstructionPart, Instructions, Limits as FileLimits,
-    ManifestSource, McpConfig, ModelRef, SiMemoryKey, SiMemoryOptions, SiMemoryWord,
-    SkillSelection, Strictness, Subagent, ToolList, ToolsLoading,
+    ManifestSource, McpConfig, ModelRef, SessionDef, SessionModeDef, SiMemoryKey, SiMemoryOptions,
+    SiMemoryWord, SkillSelection, Strictness, Subagent, ToolList, ToolsLoading,
 };
 use adam_core::{DynSecretSource, ProcessEnv};
 use adam_llm_agent::{
-    DynTool, DynToolSource, Limits, LlmStarter, SESSION_TOOLS, SessionTools, ToolSet,
+    DynTool, DynToolSource, Limits, LlmStarter, SESSION_TOOLS, SessionDefaults, SessionTools,
+    SiMemoryHandle, ToolSet,
 };
 use adam_model::ReasoningEffort;
-use adam_runtime::{RuntimeBuilder, SessionLimits, glob};
+use adam_runtime::{RuntimeBuilder, SessionLimits, SessionMode, glob};
 use secrecy::SecretString;
 
 use crate::assembly::{BoundDef, Rounds};
@@ -193,6 +194,13 @@ pub struct AgentDef {
     files: SkillFiles,
     /// What the deployment decides about remote (`a2a:`) subagents.
     remote: RemoteSettings,
+    /// The deployment's declared model aliases ([ADR 0054] slice 11): a control plane that admits
+    /// a person's `start.config` without binding the agent checks a session's `model` against
+    /// them. Empty until [`model_aliases`](Self::model_aliases) says otherwise, and then every
+    /// pick is refused.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    aliases: Vec<String>,
     /// The values and the source of the secrets the files name.
     secrets: Secrets,
     /// The MCP tools of each agent: connected from its `mcp.json`, or supplied by hand.
@@ -212,6 +220,9 @@ pub struct AgentDef {
     plugins: BTreeMap<String, PluginFactory>,
     /// The deployment's ceiling on the self-improvement memory ([`si_memory_ceiling`](Self::si_memory_ceiling)).
     si_memory_ceiling: SiMemoryCeiling,
+    /// The run's memory, when the deployment gave it one
+    /// ([`si_memory_handle`](Self::si_memory_handle)).
+    si_memory_handle: Option<SiMemoryHandle>,
 }
 
 /// The plugins one agent runs, by registered name.
@@ -240,6 +251,7 @@ impl AgentDef {
         let files = manifest.skill_files();
         Ok(Self {
             manifest: manifest.into_manifest()?,
+            aliases: Vec::new(),
             values: BTreeMap::new(),
             files,
             remote: RemoteSettings::default(),
@@ -251,6 +263,7 @@ impl AgentDef {
             reasoning_effort: None,
             plugins: BTreeMap::new(),
             si_memory_ceiling: SiMemoryCeiling::default(),
+            si_memory_handle: None,
         })
     }
 
@@ -489,6 +502,19 @@ impl AgentDef {
         self
     }
 
+    /// The run's memory: the store and the scope its two tools read and write (ADR 0081
+    /// decision 6), built by the deployment ([`SiMemoryHandle`]).
+    ///
+    /// [`bind`](Self::bind) offers `si_recall` and `si_record` as one lazy group **only** when this
+    /// is set and [`si_memory`](Self::si_memory) resolves `On`: a run with `si_memory: off`, with
+    /// `SI_MEMORY=off`, or with no handle has neither tool nor loader, so its tool list is what it
+    /// was.
+    #[must_use]
+    pub fn si_memory_handle(mut self, handle: SiMemoryHandle) -> Self {
+        self.si_memory_handle = Some(handle);
+        self
+    }
+
     /// What the run's self-improvement memory is: the deployment's ceiling
     /// ([`si_memory_ceiling`](Self::si_memory_ceiling)) and the folder's `si_memory:` key, both
     /// read (ADR 0081 decision 11).
@@ -524,6 +550,22 @@ impl AgentDef {
         )
     }
 
+    /// The deployment's declared model aliases ([ADR 0054] slice 11), which a session's `model`
+    /// is checked against. Give the same list to the worker's
+    /// [`BoundDef::model_aliases`](crate::BoundDef::model_aliases) so both roles admit the same
+    /// configs.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    #[must_use]
+    pub fn model_aliases<I, S>(mut self, aliases: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.aliases = aliases.into_iter().map(Into::into).collect();
+        self
+    }
+
     /// What a person's `start.config` on a helper of the root is held to ([ADR 0054] decision 2),
     /// as `(name, bounds)` in the order the card lists the helpers: the very bounds
     /// [`Assembly::session_bounds`](crate::Assembly::session_bounds) gives the session tools of a
@@ -557,11 +599,26 @@ impl AgentDef {
                     &target,
                     self.max_parallel,
                     max_rounds,
+                    self.aliases.clone(),
                     Vec::new(),
                     false,
                 );
                 (target.name, bounds)
             })
+            .collect()
+    }
+
+    /// What each subagent's file says of its sessions (`session:`, [ADR 0089] decision 4), by the
+    /// name the model writes in `agent`, in the order of the root's manifest: the `mode` and `wait`
+    /// a `subagent_start` naming none gets, and the widest `mode` one may name. A subagent whose
+    /// file has no block is [`SessionDefaults::default`]. The same list the session tools are made
+    /// with, and made without binding, as [`session_bounds`](Self::session_bounds) is.
+    ///
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    pub fn session_defaults(&self) -> Vec<(String, SessionDefaults)> {
+        session_targets(&self.manifest, &self.manifest.name, &self.remote)
+            .into_iter()
+            .map(|target| (target.name, target.session))
             .collect()
     }
 
@@ -828,6 +885,10 @@ impl AgentDef {
                 known: agent_names,
             });
         }
+        let si_memory = match (&self.si_memory_handle, self.si_memory()) {
+            (Some(handle), SiMemorySetting::On(_)) => Some(handle.clone()),
+            _ => None,
+        };
         let mut walk = Walk {
             catalog: &catalog,
             values: &self.values,
@@ -836,6 +897,7 @@ impl AgentDef {
             secrets: &self.secrets,
             mcp: &self.mcp,
             plugins: &self.plugins,
+            si_memory,
             run_skills: self.run_skills.as_ref(),
             session_limits: lowered_by_file(
                 self.session_limits,
@@ -973,6 +1035,8 @@ pub(crate) struct SessionTarget {
     /// The time limit of each of its rounds (`None`: none).
     pub(crate) within: Option<Duration>,
     pub(crate) remote: bool,
+    /// The file's `session:`: the defaults and the ceiling of a start (ADR 0089 decision 4).
+    pub(crate) session: SessionDefaults,
 }
 
 /// A remote (A2A) subagent, found on the way: what [`Assembly::remotes`](crate::Assembly::remotes) lists.
@@ -1037,6 +1101,9 @@ struct Walk<'a> {
     /// The root's modes (`modes/<name>.md`), once the root's tools are known: every agent of the
     /// assembly narrows by them, because a child run starts in its parent's mode.
     root_modes: Option<std::sync::Arc<crate::modes::Modes>>,
+    /// The run's self-improvement memory, when the deployment gave one **and** the ceiling allows
+    /// it (ADR 0081 decision 6): the root's tools, never a subagent's.
+    si_memory: Option<SiMemoryHandle>,
     nodes: Vec<Node>,
     remotes: Vec<Remote>,
 }
@@ -1179,6 +1246,28 @@ impl Walk<'_> {
                         .with_keywords(keywords.clone())
                 })
                 .collect();
+            let groups = crate::groups::Groups::bind(&origin, defs, &tools)?;
+            tools.extend(groups.loader_tools());
+            sources.push(Arc::new(groups));
+        }
+        // The self-improvement memory's two tools load as one group, and only when this run has a
+        // memory (ADR 0081 decision 6): `off`, or no handle from the deployment, leaves the tool
+        // list exactly as it was, so the golden of a folder that does not use it does not move.
+        if parent.is_none()
+            && let Some(handle) = &self.si_memory
+        {
+            let mut members = Vec::new();
+            for tool in handle.tools() {
+                members.push(tool.spec().name);
+                tools.push((tool.spec().name, tool));
+            }
+            let defs = vec![crate::groups::Group::new(
+                adam_llm_agent::SI_MEMORY_GROUP,
+                "What this agent has already learnt here: the problems it met, the remedies it \
+                 tried, what it predicted and what it saw. Call `si_recall` before solving \
+                 something that looks familiar; `si_record` writes what you learn.",
+                members,
+            )];
             let groups = crate::groups::Groups::bind(&origin, defs, &tools)?;
             tools.extend(groups.loader_tools());
             sources.push(Arc::new(groups));
@@ -1548,6 +1637,7 @@ fn session_targets(
                 description: child.frontmatter.description.clone().unwrap_or_default(),
                 within: run_limit(child.frontmatter.limits.as_ref()),
                 remote: false,
+                session: session_defaults(child.frontmatter.session),
             },
             Subagent::Remote(agent) => SessionTarget {
                 name: agent.name.clone(),
@@ -1555,6 +1645,7 @@ fn session_targets(
                 description: agent.description.clone(),
                 within: Some(remote.max_wait),
                 remote: true,
+                session: session_defaults(agent.session),
             },
         })
         .collect()
@@ -1597,8 +1688,9 @@ fn lowered_by_file(
                     agent,
                     asked,
                     allowed,
-                    "`limits.{key}` is more than the deployment allows ({setting}): \
-                     the sessions run under {allowed}"
+                    key,
+                    setting,
+                    "a `limits` entry is more than the deployment allows; the sessions run under the allowed number"
                 );
             }
         }
@@ -1608,6 +1700,28 @@ fn lowered_by_file(
         file.max_working_sessions,
         file.max_session_rounds,
     )
+}
+
+/// A subagent file's `session:` as `subagent_start` applies it (ADR 0089 decision 4): its `mode`,
+/// the default and the ceiling, and its `wait`, a default. No block is no default.
+fn session_defaults(file: Option<SessionDef>) -> SessionDefaults {
+    let Some(SessionDef { mode, wait }) = file else {
+        return SessionDefaults::default();
+    };
+    SessionDefaults {
+        mode: mode.map(session_mode),
+        wait,
+    }
+}
+
+/// The runtime's mode for a file's word. No wildcard: a mode added to either enum fails to compile
+/// here (Rule 3).
+fn session_mode(file: SessionModeDef) -> SessionMode {
+    match file {
+        SessionModeDef::OneShot => SessionMode::OneShot,
+        SessionModeDef::Sealed => SessionMode::Sealed,
+        SessionModeDef::Open => SessionMode::Open,
+    }
 }
 
 /// The time limit of a subagent's run: `limits.max_minutes` of its file, 30 minutes when it says
@@ -1990,6 +2104,57 @@ mod tests {
         );
     }
 
+    /// ADR 0081 decision 6, the wiring: a run with a memory is offered the two tools and their
+    /// loader; `si_memory: off`, a ceiling of `off`, or no handle leaves the tool list untouched.
+    #[test]
+    fn a_run_with_a_memory_gets_the_two_tools_and_their_group() {
+        use adam_memory::{InProcessSiMemory, Scope, Scrubber, Settings};
+
+        let handle = || {
+            let memory = Arc::new(InProcessSiMemory::new(Settings::new(Scrubber::new(
+                |text: &str| text.to_owned(),
+            ))));
+            SiMemoryHandle::one_caller(memory, Scope::agent("dep", "-", "chat"), "caller")
+        };
+        let tools_of = |def: AgentDef| -> Vec<String> {
+            def.bind(ToolSet::new())
+                .expect("a bindable folder")
+                .tool_names()
+        };
+
+        let on = tools_of(def_with("si_memory: on\n").si_memory_handle(handle()));
+        for name in [
+            adam_llm_agent::SI_RECALL,
+            adam_llm_agent::SI_RECORD,
+            "load__group__memory",
+        ] {
+            assert!(on.iter().any(|tool| tool == name), "{name} in {on:?}");
+        }
+
+        let off = tools_of(def_with("si_memory: off\n").si_memory_handle(handle()));
+        assert!(!off.iter().any(|tool| tool.starts_with("si_")), "{off:?}");
+        assert!(
+            !off.iter().any(|tool| tool == "load__group__memory"),
+            "{off:?}"
+        );
+
+        let ceiling = tools_of(
+            def_with("si_memory: on\n")
+                .si_memory_ceiling(SiMemoryCeiling::Off)
+                .si_memory_handle(handle()),
+        );
+        assert!(
+            !ceiling.iter().any(|tool| tool.starts_with("si_")),
+            "SI_MEMORY=off with a handle offers nothing: {ceiling:?}"
+        );
+
+        let no_handle = tools_of(def_with("si_memory: on\n"));
+        assert!(
+            !no_handle.iter().any(|tool| tool.starts_with("si_")),
+            "{no_handle:?}"
+        );
+    }
+
     /// A folder that names options turns memory on and keeps them, so the run reads the bounds it
     /// wrote rather than the defaults.
     #[test]
@@ -2034,5 +2199,21 @@ mod tests {
         assert_eq!(got.max_history_tokens, 0);
         assert_eq!(got.max_tool_calls, Limits::default().max_tool_calls);
         assert_eq!(got.max_output_tokens, Limits::default().max_output_tokens);
+    }
+
+    #[test]
+    fn an_omitted_history_budget_is_the_loops_default() {
+        let set = FileLimits {
+            max_turns: Some(7),
+            ..FileLimits::default()
+        };
+        assert_eq!(
+            limits(Some(&set)).max_history_tokens,
+            adam_llm_agent::DEFAULT_MAX_HISTORY_TOKENS
+        );
+        assert_eq!(
+            limits(None).max_history_tokens,
+            adam_llm_agent::DEFAULT_MAX_HISTORY_TOKENS
+        );
     }
 }

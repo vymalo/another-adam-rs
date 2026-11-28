@@ -64,12 +64,26 @@ jobs:
       # back — #495 re-added actions/checkout@v4 after ANR-62 had moved every pin (ANR-1410).
       - name: Every workflow action pin is at or above its recorded major
         run: sh tools/check-workflow-pins.sh
+      # ANR-1456: a log record's body is its format string, which the collector's allowlist cannot
+      # drop; a value belongs in a field. Eight sites had it the other way round.
+      - name: Every tracing message is static
+        run: sh tools/check-log-messages.sh
       # ADR 0084: every version a release moves is marked for release-please, and the Cargo lines agree.
       - name: The release's version lines are marked and agree
         run: sh tools/release/check-versions.sh
       # ADR 0082 decision 11: every PostgreSQL of CI, the release workflow and compose is one pinned image.
       - name: Every postgres image is the same pinned one
         run: sh tools/release/check-postgres-pin.sh
+      # ANR-1349: `deploy/dashboards/*.json` is generated from `tools/dashboards/*.py`, so a hand edit
+      # is a difference. Regenerating writes the files the scripts produce; a diff is a dashboard that
+      # no longer matches its script, and the untracked check catches a dashboard a script writes that
+      # nobody committed. The script itself refuses an orphan `*.json` and a run where no script ran.
+      # The scripts need nothing but python3's standard library.
+      - name: The generated dashboards are up to date
+        run: |
+          sh tools/dashboards/regenerate.sh
+          git diff --exit-code -- deploy/dashboards
+          test -z "$(git ls-files --others --exclude-standard -- deploy/dashboards)"
       - run: cargo fmt --all --check
 
   # The two clippy arms: the default features, and the optional ones (or their code never runs in CI).
@@ -380,6 +394,10 @@ jobs:
       # A database suite that would skip (variable unset) fails instead: see
       # adam_core::testing. Without this, a typo here turns the suites green.
       ADAM_TEST_REQUIRE_DB: "1"
+      # Line tables only: a panic's backtrace keeps its files and lines, and the workspace's test
+      # binaries (each links the whole tree) fit the runner's disk. With full debug info the runner
+      # was lost mid-step, ~16 minutes in, with no log uploaded (PR #487, 2026-11-28).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -689,6 +707,10 @@ jobs:
   # the job, like `adam-egress`. What it does not prove: the coder over a model through it, the images (a small
   # local one plays the run image, the coder's, the proxy's and the sandbox's), IPv6 (kind is IPv4 only: only
   # that no rule names an IPv6 range is checked) and a CNI other than kindnet.
+  # kind-cache-isolation.sh then proves, on the same cluster, that no shared writable cache exists (ADR 0040,
+  # amended 2026-11-26): the rendered run pod template carries no /cache mount, a file run A writes under /cache
+  # is invisible to run B, the control (two pods on one claim) does share it, and the admission policy admits the
+  # work claim and cache.allowedClaims and refuses any other claim.
   # ADAM_TEST_REQUIRE_KUBERNETES makes the test fail instead of skipping, so a typo in the variables cannot
   # turn the job green. The runner's preinstalled `kind` is used with the node image pinned here
   # (Kubernetes v1.37.0, the chart's floor, ADR 0080; whose network plugin, kindnet, enforces NetworkPolicies:
@@ -717,3 +739,5 @@ jobs:
           kubectl version
       - name: The chart's run pod objects, the cluster test as the coder's ServiceAccount, and the network policies
         run: sh deploy/coder/tests/kind-run-pods.sh
+      - name: "No shared writable cache: two runs cannot share a poisoned file"
+        run: sh deploy/coder/tests/kind-cache-isolation.sh

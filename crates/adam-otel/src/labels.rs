@@ -12,7 +12,7 @@ use std::fmt;
 
 /// The lifecycle status of a run, as a label (`adam.run` instruments).
 ///
-/// Closed on purpose: the four states of [`adam_core::store::RunStatus`] and nothing else. The test
+/// Closed on purpose: the four states of `adam_core::store::RunStatus` and nothing else. The test
 /// below holds the two to each other, so a state added there without a line here fails a test rather
 /// than shipping an instrument that can never report it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -88,6 +88,49 @@ pub enum LabelError {
 impl adam_error::Classify for LabelError {
     fn class(&self) -> adam_error::ErrorClass {
         adam_error::ErrorClass::Invalid
+    }
+}
+
+/// The direction of a token count: what a model call was charged for.
+///
+/// Closed, like the run states: two values, and an instrument cannot report a third.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Direction {
+    /// Prompt tokens: every token the call was charged for, cached ones included.
+    Input,
+    /// Generated tokens, reasoning included.
+    Output,
+}
+
+impl Direction {
+    /// Every direction.
+    pub const ALL: [Direction; 2] = [Self::Input, Self::Output];
+
+    /// The label value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Output => "output",
+        }
+    }
+}
+
+impl fmt::Display for Direction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl TryFrom<&str> for Direction {
+    type Error = LabelError;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::ALL
+            .into_iter()
+            .find(|direction| direction.as_str() == value)
+            .ok_or_else(|| LabelError::OutsideTheSet {
+                value: value.to_owned(),
+            })
     }
 }
 

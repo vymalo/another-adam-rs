@@ -27,6 +27,7 @@ These pages are for people. The procedures and evidence that coding agents use l
 | Operate | [The egress proxy and the network of run pods](guides/egress-and-run-pod-network.md) | a build in a run pod cannot reach a host, or you want to let it |
 | Operate | [Read a run's state when it is stuck](guides/read-a-stuck-run.md) | a task does not finish: is it waiting, or is it stuck, and where to look in the store |
 | Operate | [Troubleshoot by error class](guides/troubleshoot-by-error-class.md) | a pod exited or a task failed: from the class of the error to what to do |
+| Operate | [Export runs for training](guides/export-runs-for-training.md) | you want adam's runs as training records (JSON Lines in the chat shape) to fine-tune a small model for one stack, and how to curate and evaluate it |
 | Operate | [Troubleshooting a local run](guides/run-locally.md#troubleshooting), [the chart's known risks](guides/deploy-the-coder.md#known-risks) | something does not work on your machine, or you want to know what can go wrong in a cluster |
 | Extend | [Embed adam](guides/embed-adam.md) | you host adam agents inside your own Rust program, a server |
 | Extend | [Embed adam in an application](guides/embed-in-an-app.md) | adam runs inside your application (a desktop or a phone), with no server and nothing on the network of its own |
@@ -42,6 +43,7 @@ These pages are for people. The procedures and evidence that coding agents use l
 | Configuration | [Agent files and `#[tool]`](reference/agent-files.md) | the folder layout and formats, validation, skills, subagents, MCP, dev reload, the macro |
 | Configuration | [Hook programs (`adam-hooks/1`)](reference/hooks-protocol.md) | the JSON lines a program on stdio speaks, the points it decides, its environment and what happens when it fails |
 | Configuration | [The chart](../deploy/coder/README.md) | every value of the coder's Helm chart |
+| Configuration | [Dashboards](../deploy/dashboards/README.md) | the Grafana dashboards of the exported metrics: what each panel shows, how they are generated and checked, and what a deployment needs to import them |
 | Configuration | [Parity of the surfaces](reference/parity.md) | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
 | Errors | [Errors](reference/errors.md) | error classes, the variant-to-class tree, A2A codes and exit codes |
 | Rust API | [Rustdoc of the library crates](rust/adam/index.html){target="_self"} | the generated API of every library crate (published with the site); [the crate map](architecture.md#the-crate-map) says which crate does what, and each crate's README is its guide |

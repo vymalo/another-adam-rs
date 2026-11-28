@@ -163,6 +163,28 @@ test('R15: a cap that cannot hold one block is refused before the pilot starts',
   assert.equal(s.f.ledger.fold().size, 0);
 });
 
+test('repeats: a block reserves every repeat, so a cap that holds the cells but not the repeats is refused', async (t) => {
+  const s = await setup(t, { capUSD: 7, perRunBudgetUSD: 1 }); // four cells x two repeats x 1 USD = 8 USD a block
+  const raw = JSON.parse(fs.readFileSync(s.configFile, 'utf8'));
+  fs.writeFileSync(s.configFile, JSON.stringify({ ...raw, repeats: 2 }));
+  assert.equal(await s.call('pilot'), 1);
+  assert.match(s.errs.join('\n'), /cannot hold one block of 8 runs/);
+  assert.equal(s.opened.length, 0, 'nothing was started');
+});
+
+test('repeats: the pilot runs every repeat, the setup record carries it, and the projection counts them', async (t) => {
+  const s = await setup(t, { capUSD: 100, perRunBudgetUSD: 1 });
+  const raw = JSON.parse(fs.readFileSync(s.configFile, 'utf8'));
+  fs.writeFileSync(s.configFile, JSON.stringify({ ...raw, repeats: 2 }));
+  assert.equal(await s.call('pilot', ['--blocks', '2']), 0, s.errs.join('\n'));
+  const pilot = [...s.f.ledger.fold().values()].filter((v) => v.phase === 'pilot');
+  assert.equal(pilot.length, 16, 'two blocks x four cells x two repeats');
+  assert.ok(pilot.every((v) => /\.r[12]$/.test(v.run)), 'each repeat has its own run id');
+  assert.equal(new Set(pilot.map((v) => v.run)).size, 16);
+  assert.equal(s.records().find((r) => r.kind === 'setup').repeats, 2);
+  assert.equal(s.proposal().projection.runsPerArm, 24, 'six tasks x two agents x two repeats');
+});
+
 test('R15: a pilot whose runs could cost more than the cap says so before it starts', async (t) => {
   const s = await setup(t, { capUSD: 13, perRunBudgetUSD: 3 });
   assert.equal(await s.call('pilot', ['--blocks', '2']), 0, s.errs.join('\n'));

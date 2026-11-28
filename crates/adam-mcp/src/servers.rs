@@ -154,6 +154,7 @@ impl McpServers {
             recipe,
             allow,
             call_timeout,
+            result_bytes,
             per_call,
             files,
             instructions: want_instructions,
@@ -185,7 +186,8 @@ impl McpServers {
                         Ok(command) => prompts.push(command),
                         Err(why) => tracing::warn!(
                             server = %name,
-                            "an MCP prompt is not served as a command: {why}"
+                            reason = %why,
+                            "an MCP prompt is not served as a command"
                         ),
                     }
                 }
@@ -212,6 +214,7 @@ impl McpServers {
                     target.clone(),
                     call_timeout,
                     connect_timeout,
+                    result_bytes,
                     files,
                     parallel,
                 ))
@@ -254,7 +257,8 @@ impl McpServers {
             if out.len() + separator.len() + section.len() > MAX_INSTRUCTIONS_BYTES {
                 tracing::warn!(
                     server = %name,
-                    "the MCP servers' instructions are over {MAX_INSTRUCTIONS_BYTES} bytes together: \
+                    limit = MAX_INSTRUCTIONS_BYTES,
+                    "the MCP servers' instructions are over the limit together: \
                      this server's and the next ones' are left out"
                 );
                 break;
@@ -388,6 +392,8 @@ struct Plan {
     recipe: Recipe,
     allow: Option<Vec<String>>,
     call_timeout: std::time::Duration,
+    /// The most bytes of a result the model reads whole ([`McpPolicy::result_bytes`]).
+    result_bytes: usize,
     /// Set for a remote server the deployment bound to a bearer per call.
     per_call: Option<PerCall>,
     /// `files: true`: the files of its results are shared.
@@ -566,6 +572,7 @@ impl Plan {
             },
             allow,
             call_timeout,
+            result_bytes: policy.result_bytes_value(),
             per_call,
             files: server.shares_files(),
             instructions: server.settings().instructions,

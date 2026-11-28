@@ -70,7 +70,20 @@ async fn build_agent(
     files: &AgentFiles,
     sessions: adam_service::SessionSettings,
     inline_upload_threshold: u64,
+    hooks: &adam_service::HooksSettings,
 ) -> anyhow::Result<(CoderAgent, Janitor, CommandsSweep)> {
+    // The deployment's hook programs that apply to the coder (ADR 0050, slice P2b), started now
+    // and before anything connects: a program that cannot start is a mistake in the deployment's
+    // file, exit 78, and the process does not serve. The set is given to the binding below, so the
+    // coder and each subagent of its folder run them first.
+    let hooks = {
+        let redactor = redactor.clone();
+        hooks
+            .hook_set_for(AGENT_NAME, move |text: &str| {
+                redactor.scrub(text).into_owned()
+            })
+            .context("starting a hook program of ADAM_HOOKS_FILE")?
+    };
     let model: DynModel = worker.model.client().context("building the model client")?;
     if worker.commands_can_read_the_app_key() {
         tracing::warn!(
@@ -148,7 +161,7 @@ async fn build_agent(
             .with_extra_mcp_file(file)
             .context("adding the extra MCP servers (ADAM_EXTRA_MCP_FILE)")?;
         for warning in &warnings {
-            tracing::warn!("{warning}");
+            tracing::warn!(warning = %warning, "a warning while adding the extra MCP servers");
         }
         tracing::info!(file = %file.display(), "extra MCP servers added to the agent's own");
         def = extended;
@@ -190,6 +203,11 @@ async fn build_agent(
         folder.and_then(|l| l.command_memory.as_deref()),
         folder.and_then(|l| l.command_cpu.as_deref()),
     ));
+    // What the command tools show when a call gives no `output` (ADR 0090 slice T3): the folder's
+    // `limits.output`, else each tool's own default.
+    if let Some(output) = folder.and_then(|l| l.output.as_ref()) {
+        settings.set_output_defaults(output);
+    }
     let admission: adam_budget::DynAdmission =
         Arc::new(adam_admission_local::LocalAdmission::new(budget.clone()));
     settings.admission = Some(Arc::clone(&admission));
@@ -204,9 +222,9 @@ async fn build_agent(
             .context("probing for the OS limits of commands")?;
         tracing::info!(
             enforcement = %confine.describe(),
-            "OS limits on commands (memory {} per command, cpu {} millicores)",
-            adam_workspace::human_bytes(budget.command_memory),
-            budget.command_cpu
+            memory = %adam_workspace::human_bytes(budget.command_memory),
+            cpu_millicores = budget.command_cpu,
+            "OS limits on commands"
         );
         settings.governor = Some(adam_code_tools::governor::Governor::from_budget(
             admission, confine, &budget,
@@ -225,8 +243,8 @@ async fn build_agent(
             // What a rejected credential tells the model to check depends on which kind they are.
             .with_credentials_hint(worker.github.check_hint())
             // The URL a message announces for the conversation's tools is an MCP server's: the
-            // deployment's policy (MCP_ALLOW_INSECURE, timeouts) decides.
-            .with_mcp_policy(worker.mcp.policy())
+            // deployment's policy (MCP_ALLOW_INSECURE, timeouts, the result bound) decides.
+            .with_mcp_policy(worker.mcp_policy())
             // A file over the threshold `uploads/v1` serves (the same number the card is built
             // with) goes to the bucket by reference, not inline.
             .with_inline_upload_threshold(inline_upload_threshold),
@@ -245,10 +263,10 @@ async fn build_agent(
         // An App that finds the installation of each owner needs each call to name its account.
         worker.github.finds_installations(),
     ));
+    // A result over CHECK_OUTPUT_TAIL_BYTES is kept and paged, as a command's output is (ADR 0090).
     let policy =
         worker
-            .mcp
-            .policy()
+            .mcp_policy()
             .bearer_per_call(GITHUB_SERVER, worker.github_mcp_url.as_str(), bearer);
     // The MCP servers the folder's `mcp.json` names are connected now, at startup, before the
     // agent is bound: a server that is down, a local process the policy does not allow, a
@@ -275,13 +293,14 @@ async fn build_agent(
         .with_environment(env.environment.clone())
         .with_scratch_idle(worker.scratch_idle);
     let (janitor, sweep) = wire_commands(&env, janitor, worker);
-    let agent = CoderAgent::try_from_def_with_profiles(
+    let agent = CoderAgent::try_from_def_with_hooks(
         def,
         model,
         worker.model.alias.clone(),
         worker.model.profiles.clone(),
         env,
         tools,
+        hooks,
     )
     .map_err(|e| *e)
     .context("assembling the coder agent")?;
@@ -414,7 +433,7 @@ pub async fn serve(
         } else {
             "the coder no longer uses OpenCode (ADR 0038)"
         };
-        tracing::warn!(variable = %name, "{name} is set and ignored: {why}; remove it");
+        tracing::warn!(variable = %name, reason = why, "a variable is set and ignored");
     }
 
     // What a person may open a session on (`child-sessions/v1`): the root's helpers with the
@@ -447,6 +466,7 @@ pub async fn serve(
                     folder_inline_upload_limit(&files),
                     config.service.uploads_inline_max_bytes,
                 ),
+                &config.service.hooks,
             )
             .await?;
             // The prompts of the MCP servers the deployment adds (`ADAM_EXTRA_MCP_FILE`) are

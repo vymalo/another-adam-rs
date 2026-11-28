@@ -231,15 +231,19 @@ dependencies = [
  "adam-a2a-runtime",
  "adam-core",
  "adam-error",
+ "adam-export",
+ "adam-hook-exec",
  "adam-host",
  "adam-llm-agent",
  "adam-mcp-testkit",
+ "adam-memory",
  "adam-model",
  "adam-otel",
  "adam-postgres",
  "adam-runtime",
  "adam-schedule",
  "adam-service",
+ "adam-store-mongodb",
  "adam-store-postgres",
  "adam-ui",
  "anyhow",
@@ -303,6 +307,7 @@ dependencies = [
  "adam-llm-agent",
  "adam-mcp",
  "adam-mcp-testkit",
+ "adam-memory",
  "adam-model",
  "adam-plugin",
  "adam-plugin-testkit",
@@ -394,6 +399,8 @@ dependencies = [
  "adam-core",
  "adam-env-kubernetes",
  "adam-error",
+ "adam-export",
+ "adam-hook-exec",
  "adam-host",
  "adam-llm-agent",
  "adam-mcp-testkit",
@@ -578,6 +585,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-export"
+version = "0.7.0"
+dependencies = [
+ "adam-core",
+ "adam-error",
+ "adam-llm-agent",
+ "adam-model",
+ "adam-runtime",
+ "async-trait",
+ "getrandom 0.4.3",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "adam-export-testkit"
+version = "0.7.0"
+dependencies = [
+ "adam-core",
+ "adam-error",
+ "adam-export",
+ "adam-llm-agent",
+ "adam-model",
+ "adam-runtime",
+ "async-trait",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "adam-git-sandbox"
 version = "0.7.0"
 dependencies = [
@@ -639,6 +681,7 @@ dependencies = [
  "adam-memory",
  "adam-model",
  "adam-model-openai",
+ "adam-otel",
  "adam-plugin",
  "adam-runtime",
  "adam-store-mongodb",
@@ -649,6 +692,8 @@ dependencies = [
  "futures",
  "jiff",
  "jsonschema",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "proptest",
  "schemars 1.2.2",
  "secrecy",
@@ -857,6 +902,7 @@ dependencies = [
  "opentelemetry_sdk",
  "reqwest",
  "rustls",
+ "serde_json",
  "thiserror",
  "tokio",
  "tracing",
@@ -1017,13 +1063,17 @@ dependencies = [
  "adam-budget",
  "adam-core",
  "adam-error",
+ "adam-export",
  "adam-hook-exec",
  "adam-host",
+ "adam-llm-agent",
  "adam-mcp",
  "adam-model",
  "adam-model-oauth",
  "adam-model-openai",
  "adam-notify-postgres",
+ "adam-otel",
+ "adam-plugin",
  "adam-postgres",
  "adam-run-cert-broker",
  "adam-runtime",
@@ -1033,6 +1083,8 @@ dependencies = [
  "async-trait",
  "axum",
  "jiff",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "rustix",
  "rustls",
  "secrecy",

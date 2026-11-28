@@ -230,6 +230,36 @@ test('row 15: the command line says so and writes no report', (t) => {
   assert.ok(!fs.existsSync(path.join(home, 'report.md')));
 });
 
+test('repeats: a cell with three Done runs is one row over the three, and its interval says it is indicative', () => {
+  const repeated = (n) => {
+    const records = [{ kind: 'setup', modelLabel: LABEL, seed: 7, repeats: 3 }];
+    for (let k = 1; k <= n; k++) records.push(...finished(`T1-a-max.r${k}`, 'T1', 'a', 'max', k <= 2 ? 1 : 0, 0));
+    return records;
+  };
+  const text = buildReport(repeated(3));
+  assert.match(text, /not independent observations/);
+  const rates = text.slice(text.indexOf('## Pass rate by agent and arm'), text.indexOf('## Incomplete blocks'));
+  assert.equal((rates.match(/^\| a \| max \|/gm) ?? []).length, 1, 'one cell row, not one row per run');
+  assert.match(rates, /^\| a \| max \| 3 \| 2 \| 66\.7% \|/m, 'three runs, two solved');
+  assert.throws(
+    () => buildReport(repeated(4)),
+    (e) => e instanceof ReportError && /more than 3/.test(e.message) && /T1-a-max\.r4/.test(e.message) && /at most 3/.test(e.message),
+    'a fourth Done run in one cell is an error',
+  );
+});
+
+test('repeats absent: one Done run per cell is fine, a second is an error, and nothing is said about independence', () => {
+  const one = [{ kind: 'setup', modelLabel: LABEL, seed: 7 }, ...finished('T1-a-max', 'T1', 'a', 'max', 1, 0)];
+  const text = buildReport(one);
+  assert.doesNotMatch(text, /not independent observations/);
+  assert.match(text, /^\| a \| max \| 1 \| 1 \|/m);
+  assert.throws(
+    () => buildReport([...one, ...finished('T1-a-max-again', 'T1', 'a', 'max', 0, 0)]),
+    (e) => e instanceof ReportError && /more than 1 Done run/.test(e.message),
+    'today\'s behaviour, unchanged',
+  );
+});
+
 test('a lone CR or a CRLF in a name leaves no CR in the report and rows stay on one line', () => {
   for (const task of ['T\rone', 'T\r\ntwo']) {
     const text = buildReport(twoAttempts('T1-a-max', { task, agent: 'a\rb' }));

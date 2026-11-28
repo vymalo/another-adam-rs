@@ -512,7 +512,7 @@ async fn the_assembled_agent_is_what_the_hand_written_one_was() {
             max_turns: 200,
             max_tool_calls: 400,
             max_output_tokens: 128_000,
-            max_history_tokens: 100_000,
+            max_history_tokens: adam_llm_agent::DEFAULT_MAX_HISTORY_TOKENS,
         }
     );
     assert_eq!(
@@ -551,7 +551,8 @@ async fn the_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools() {
             .expect_err("an allow entry selecting nothing");
         assert_eq!(why.option(), Some("tools"), "{name}");
         assert!(
-            why.message().contains("matches none of its tools:"),
+            why.message()
+                .contains("matches none of the names this agent declares:"),
             "{name}: {why}"
         );
         assert!(

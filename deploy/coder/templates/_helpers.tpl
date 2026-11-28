@@ -119,8 +119,9 @@ string is used as written, and empty (or an empty map) is nothing at all.
 {{- end -}}
 
 {{/*
-config.modelContextWindow as the text MODEL_CONTEXT_WINDOW holds: Helm reads the numbers of a values file
-as floats, so a whole one is written in full (1000000, not 1e+06); anything else is written as it is, for
+config.modelContextWindow as the text DEFAULT_MODEL_CONTEXT_WINDOW holds (ADR 0088 of adam-rs; it rendered
+MODEL_CONTEXT_WINDOW, now the binary's deprecated alias, before): Helm reads the numbers of a values file as
+floats, so a whole one is written in full (1000000, not 1e+06); anything else is written as it is, for
 _validate.tpl to refuse. Null or empty is nothing at all.
 */}}
 {{- define "coder.modelContextWindow" -}}
@@ -484,29 +485,6 @@ of its own, which is today's single-worker render.
 {{- end -}}
 
 {{/*
-The package cache (values `cache`, ADR 0040): one volume at /cache. Configured when cache.existingClaim names a claim or
-cache.create is true (renders "true" or nothing); mounted only by the pods that run toolchains, which is what
-coder.cache says: configured and the role runs workers.
-*/}}
-{{- define "coder.cacheConfigured" -}}
-{{- if or (default "" .Values.cache.existingClaim | toString | trim) (eq (toString .Values.cache.create) "true") -}}true{{- end -}}
-{{- end -}}
-{{- define "coder.cache" -}}
-{{- if and (include "coder.cacheConfigured" .) (include "coder.runsWorkers" .) -}}true{{- end -}}
-{{- end -}}
-
-{{/* Whether the chart makes the cache's claim itself: "true" or nothing. */}}
-{{- define "coder.cacheOwnClaim" -}}
-{{- if and (include "coder.cache" .) (eq (toString .Values.cache.create) "true") -}}true{{- end -}}
-{{- end -}}
-
-{{/* Name of the claim behind /cache: the existing claim, or the one the chart creates. */}}
-{{- define "coder.cacheClaim" -}}
-{{- default (printf "%s-cache" (include "coder.fullname" .) | trunc 63 | trimSuffix "-") (default "" .Values.cache.existingClaim | toString | trim) -}}
-{{- end -}}
-{{- define "coder.cacheDir" -}}/cache{{- end -}}
-
-{{/*
 The extra MCP servers (values `mcp.*`, off by default). websearch is on when its url is set, context7 when
 mcp.context7.enabled is true (the string "false" is off). Each renders "true" or nothing. The binary merges
 them over the agent's own mcp.json at startup (ADAM_EXTRA_MCP_FILE): the chart ships no copy of the agent's files.
@@ -643,3 +621,17 @@ The coder's read-only references (values config.references): a JSON file of repo
 {{- define "coder.referencesJson" -}}
 {{- toPrettyJson (dict "references" .Values.config.references) -}}
 {{- end -}}
+
+{{/*
+The OTel exporter's environment (ADR 0075): nothing when otel.endpoint is empty, and the two
+variables otherwise. Off is the default and renders no line, so a release that never sets it sees no
+change at all.
+*/}}
+{{- define "coder.otelEnv" -}}
+{{- with .Values.otel.endpoint }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ . | quote }}
+- name: OTEL_SERVICE_NAME
+  value: {{ $.Values.otel.serviceName | default (include "coder.fullname" $) | quote }}
+{{- end }}
+{{- end }}
