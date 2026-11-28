@@ -196,7 +196,7 @@ export async function realHarness({ env, config, log, notice = log, keepImages =
 
 const plans = (harness, config) => {
   const blocks = buildBlocks({ tasks: harness.tasks, agents: config.agents, arms: Object.keys(config.arms), seed: config.tasks.seed });
-  const opts = { selfRepo: config.tasks.selfRepo };
+  const opts = { selfRepo: config.tasks.selfRepo, repeats: config.repeats };
   return { blocks, specs: specsOf(blocks, opts), pilotSpecs: (n) => specsOf(blocks.slice(0, n), { ...opts, pilot: true }), allPilotSpecs: specsOf(blocks, { ...opts, pilot: true }) };
 };
 
@@ -204,6 +204,7 @@ const setupRecord = (config, ctx) => ({
   kind: 'setup',
   modelLabel: config.modelLabel,
   seed: config.tasks.seed,
+  repeats: config.repeats,
   digest: ctx.fingerprint.digest,
   fields: ctx.fingerprint.fields,
   adamImage: `${ctx.pins.coder.image}:${ctx.pins.coder.tag}`,
@@ -225,8 +226,9 @@ async function cmdPilot(argv, ctx) {
     throw new SelectionError(`--blocks is a whole number from ${least} to 100: a block gives ${ctx.config.agents.length} runs for each arm and an estimate needs ${MIN_PER_ARM}`);
   }
   const cells = ctx.config.agents.length * Object.keys(ctx.config.arms).length;
-  const blockMicro = cells * ctx.config.perRunBudgetMicro;
-  if (blockMicro > ctx.config.capMicro) throw new BudgetError(`the cap (${formatUSD(ctx.config.capMicro)}) cannot hold one block of ${cells} runs at ${formatUSD(ctx.config.perRunBudgetMicro)} each: raise the cap or lower perRunBudgetUSD`);
+  const runsPerBlock = cells * ctx.config.repeats;
+  const blockMicro = runsPerBlock * ctx.config.perRunBudgetMicro;
+  if (blockMicro > ctx.config.capMicro) throw new BudgetError(`the cap (${formatUSD(ctx.config.capMicro)}) cannot hold one block of ${runsPerBlock} runs at ${formatUSD(ctx.config.perRunBudgetMicro)} each: raise the cap or lower perRunBudgetUSD or repeats`);
   const file = proposalFile(ctx.home);
   fs.rmSync(file, { force: true }); // a new pilot invalidates any earlier confirmation
   const harness = await ctx.make({ env: ctx.env, config: ctx.config, log: () => {}, notice: ctx.out, keepImages: ctx.keepImages, sharedPrompt: ctx.sharedPrompt, prompts: ctx.prompts });
@@ -247,6 +249,7 @@ async function cmdPilot(argv, ctx) {
       arms: Object.keys(ctx.config.arms),
       totalTasks: plan.blocks.length,
       agents: ctx.config.agents.length,
+      repeats: ctx.config.repeats,
       capMicro: ctx.config.capMicro,
     });
     ctx.out(renderEstimate(estimate));

@@ -87,13 +87,14 @@ export function assertLedgerBound(records, { digest, fields }) {
  * @param {Map} folded   ledger fold
  * @param {Set<string>} pilotRuns  run ids of the pilot's runs
  * @param {string[]} arms
- * @param {{ totalTasks: number, agents: number, capMicro: number, factor?: number, minPerArm?: number }} o
+ * @param {{ totalTasks: number, agents: number, repeats?: number, capMicro: number, factor?: number, minPerArm?: number }} o
  *
  * An arm's budget is the larger of 1.5 times the 95th percentile of what its pilot runs cost plus the largest worst case of a
  * single call it saw, and twice that worst case: a run is refused a call that would not fit, so a budget under one worst case
  * cannot make a single call. A pilot run that ended `budget_hit` cost only what its budget allowed, so the p95 is censored.
+ * `repeats` is how many times every cell runs: a repeat is a paid run, so the projection multiplies by it.
  */
-export function pilotEstimate({ folded, pilotRuns, arms, totalTasks, agents, capMicro, factor = FACTOR, minPerArm = MIN_PER_ARM }) {
+export function pilotEstimate({ folded, pilotRuns, arms, totalTasks, agents, repeats = 1, capMicro, factor = FACTOR, minPerArm = MIN_PER_ARM }) {
   const perArm = {};
   for (const arm of arms) {
     const done = [...folded.values()].filter((v) => pilotRuns.has(v.run) && v.arm === arm && v.state === 'Done' && v.result?.invalid !== true);
@@ -118,7 +119,7 @@ export function pilotEstimate({ folded, pilotRuns, arms, totalTasks, agents, cap
   const perArmMicro = Object.fromEntries(arms.map((a) => [a, perArm[a].budgetMicro]));
   const spentMicro = [...folded.values()].reduce((s, v) => s + v.spentMicro, 0);
   // The pilot's blocks are run again in the full run under the confirmed budget, so every run of the plan is still to come.
-  const runsPerArm = totalTasks * agents;
+  const runsPerArm = totalTasks * agents * repeats;
   let reserve = 0;
   let expect = 0;
   for (const arm of arms) {
