@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { SELF_TASKS, taskMarker } from '../lib/agent-script.mjs';
 import { buildArgsFlags, ContainerError, FakeContainers } from '../lib/containers.mjs';
 import { SELF_IDS, dryRunConfig, materializeSelf, parseKill } from '../lib/dryrun.mjs';
+import { RESUME_AGENT, RESUME_RUNS, resumeRun } from '../lib/resume.mjs';
 import { normalizeConfig } from '../lib/config.mjs';
 import { hiddenTestPaths, sanitizePatch } from '../lib/grade.mjs';
 import { loadTask } from '../lib/task.mjs';
@@ -127,4 +128,20 @@ test('the command line: a bad phase is a usage error and a results directory in 
   assert.equal(inside.status, 78);
   assert.equal(run(['doctor'], { BENCH_HOME: path.join(HERE, 'results') }).status, 78);
   void execFileSync;
+});
+
+// ANR-1576: the resume plan, its kill spec and its checks must name the same runs. The drift that
+// broke the phase was the agent's name, so the test builds the plan's ids from the same constant
+// with the format `specs()` spells, and asserts the three the phase uses are exactly those.
+test('the resume phase names the runs its own plan makes', () => {
+  const plan = SELF_IDS.map((id) => `${id}-${RESUME_AGENT}-max`);
+  const checked = [...RESUME_RUNS.finished, RESUME_RUNS.killed, ...RESUME_RUNS.later];
+  assert.deepEqual(checked.slice().sort(), plan.slice().sort(), 'the checks name runs the plan makes');
+  assert.equal(resumeRun('fix-add'), `${'fix-add'}-${RESUME_AGENT}-max`, 'one spelling of an id');
+  // Pinned on purpose: the phase runs the prompt variant, and the drift was that the ids said
+  // `opencode` while the plan ran `opencode-prompt`. Changing this is a deliberate act.
+  assert.equal(RESUME_AGENT, 'opencode-prompt', 'the resume plan runs the prompt variant');
+  const kill = parseKill(`${RESUME_RUNS.killed}:2`);
+  assert.ok(kill, 'the kill spec parses');
+  assert.ok(plan.includes(kill.run), `the kill names ${kill.run}, which the plan does not make`);
 });
