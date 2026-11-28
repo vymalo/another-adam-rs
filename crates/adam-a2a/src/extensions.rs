@@ -269,7 +269,7 @@ fn card_config(config: &serde_json::Value) -> Option<serde_json::Value> {
         let bound = if *names {
             name_set(bound)?
         } else {
-            number_range(bound).unwrap_or_else(|| bound.clone())
+            number_range(bound)?
         };
         kept.insert(option.clone(), bound);
     }

@@ -299,7 +299,7 @@ pub trait Plugin: Send + Sync {
         Ok(Decision::Continue)
     }
 
-    /// What the plugin is offered by [`observe`](Self::observe). The default is the core catalogue
+    /// What the plugin is offered by [`Self::observe`]. The default is the core catalogue
     /// ([`Subscriptions::core`]), which is what an observer received before custom events existed;
     /// a custom event reaches only a plugin that names it (`Subscriptions::core().with("demo.*")`).
     /// A pattern whose namespace is neither core nor declared is refused when the agent is built.
@@ -522,7 +522,7 @@ impl HookSet {
             .map(|decided| decided.map_or(Decision::Continue, |one| one.verdict))
     }
 
-    /// [`run`](Self::run), naming the plugin whose verdict decided.
+    /// [`Self::run`], naming the plugin whose verdict decided.
     fn run_decided(
         &self,
         point: &str,
