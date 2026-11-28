@@ -1481,6 +1481,13 @@ mod tests {
         );
         theirs.status = Some(ready_status());
         lock(&fx.api).pods.insert(pod_name(RUN), theirs);
+        let recorded = fx
+            .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
+            .unwrap();
+        assert!(
+            recorded.contains(&format!("rw {} @", admin.display())),
+            "the slot is recorded with its generation: {recorded}"
+        );
 
         let session = fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!(
