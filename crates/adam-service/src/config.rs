@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | `ROLE` | what this process runs: `all`, `control-plane` or `worker` ([`adam_host::Role`]) | `all` |
 //! | `DATABASE_URL` | the run store: `postgres://`/`postgresql://`, `mongodb://`/`mongodb+srv://` or `sqlite://<path>` (one file, one process; `ROLE=all` only) | required |
+//! | `ADAM_DATABASE_DIRECT_URL`, `ADAM_DATABASE_POOL_*`, `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | the direct URL, the pool and the per-transaction statement timeout, Postgres only; the table is in [`database`](crate::database) (`ADAM_PG_POOL_SIZE` and `ADAM_PG_STATEMENT_TIMEOUT_MS` are deprecated aliases) | the pre-setting behaviour |
 //! | `NOTIFY_LOCAL_ONLY` | `true`/`1` or `false`/`0`: keep this process's run events local, without `NOTIFY` (one process; `ROLE=all`, one pod); signals still cross. Never detected ([`ServiceConfig::notify_local_only`]) | `false` |
 //! | `A2A_BEARER_TOKENS` | comma-separated tokens accepted by the A2A server | required for `all` and `control-plane`, non-empty (fail closed) |
 //! | `PUBLIC_URL` | URL clients reach the JSON-RPC endpoint at (agent card) | required for `all` and `control-plane` |
@@ -314,6 +315,9 @@ pub struct ServiceConfig {
     pub role: Role,
     /// `DATABASE_URL`.
     pub database_url: SecretString,
+    /// `ADAM_DATABASE_*`: the direct URL and the pool (Postgres only; see
+    /// [`DatabaseSettings`](crate::database::DatabaseSettings)).
+    pub database: crate::database::DatabaseSettings,
     /// `NOTIFY_LOCAL_ONLY`: keep this process's run events local, without
     /// `NOTIFY`. Read by every role: every role runs the `notify` component.
     pub notify_local_only: bool,
@@ -489,6 +493,7 @@ impl ServiceConfig {
         });
         Self {
             role,
+            database: crate::database::DatabaseSettings::parse(lookup, &database_url, problems),
             database_url: SecretString::from(database_url),
             notify_local_only,
             a2a_bearer_tokens,
@@ -1237,7 +1242,23 @@ pub struct RunCertSettings {
     pub ca_file: Option<std::path::PathBuf>,
     /// `RUN_CERT_RENEW_FRACTION`: when the run key is replaced, two thirds by default.
     pub renew_fraction: RenewFraction,
+    /// The OpenBao adapter's own settings, when `RUN_CERT_ISSUER=openbao` (A6).
+    pub openbao: Option<OpenBaoSettings>,
     http: adam_run_cert_broker::HttpClient,
+}
+
+/// The `RUN_CERT_OPENBAO_*` variables: what the OpenBao adapter needs beyond the URL and the token
+/// file, which every issuer shares.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenBaoSettings {
+    /// `RUN_CERT_OPENBAO_MOUNT`: the PKI secrets engine's mount, `pki` by default.
+    pub mount: String,
+    /// `RUN_CERT_OPENBAO_ROLE`: the PKI role that signs a run's request.
+    pub role: String,
+    /// `RUN_CERT_OPENBAO_AUTH_MOUNT`: the auth method's mount, `kubernetes` by default.
+    pub auth_mount: String,
+    /// `RUN_CERT_OPENBAO_AUTH_ROLE`: the Kubernetes-auth role the pod logs in as.
+    pub auth_role: String,
 }
 
 impl RunCertSettings {
@@ -1278,11 +1299,7 @@ impl RunCertSettings {
             .as_deref()
             .and_then(|raw| match RunCertIssuerKind::parse(raw) {
                 Some(RunCertIssuerKind::Broker) => Some(RunCertIssuerKind::Broker),
-                Some(RunCertIssuerKind::OpenBao) => {
-                    problems
-                        .push("RUN_CERT_ISSUER=openbao is not built yet (A6): set broker".into());
-                    None
-                }
+                Some(RunCertIssuerKind::OpenBao) => Some(RunCertIssuerKind::OpenBao),
                 None => {
                     problems.push(format!(
                         "RUN_CERT_ISSUER is invalid: {raw:?} (broker, or openbao once built)"
@@ -1310,6 +1327,36 @@ impl RunCertSettings {
             }
         });
         let token_file = parse_file(&get, "RUN_CERT_TOKEN_FILE", problems);
+        // The OpenBao adapter's own settings: read only when it is the issuer, so a broker
+        // deployment that leaves them out is not asked for them.
+        let openbao = if issuer == Some(RunCertIssuerKind::OpenBao) {
+            let mount = get("RUN_CERT_OPENBAO_MOUNT").unwrap_or_else(|| "pki".to_owned());
+            let auth_mount =
+                get("RUN_CERT_OPENBAO_AUTH_MOUNT").unwrap_or_else(|| "kubernetes".to_owned());
+            let role = get("RUN_CERT_OPENBAO_ROLE");
+            let auth_role = get("RUN_CERT_OPENBAO_AUTH_ROLE");
+            for (name, value) in [
+                ("RUN_CERT_OPENBAO_ROLE", &role),
+                ("RUN_CERT_OPENBAO_AUTH_ROLE", &auth_role),
+            ] {
+                if value.is_none() {
+                    problems.push(format!(
+                        "{name} is required when RUN_CERT_ISSUER=openbao (the PKI role that signs \
+                         a run's request, and the Kubernetes-auth role the pod logs in as)"
+                    ));
+                    complete = false;
+                }
+            }
+            role.zip(auth_role)
+                .map(|(role, auth_role)| OpenBaoSettings {
+                    mount,
+                    role,
+                    auth_mount,
+                    auth_role,
+                })
+        } else {
+            None
+        };
         let ca_file = parse_file(&get, "RUN_CERT_CA_FILE", problems);
         let mut fraction_ok = true;
         let renew_fraction = fraction_raw.as_deref().map_or(
@@ -1355,6 +1402,7 @@ impl RunCertSettings {
             token_file,
             ca_file,
             renew_fraction,
+            openbao,
             http,
         })
     }
@@ -1366,6 +1414,22 @@ impl RunCertSettings {
     ///
     /// [`BrokerError`] when the URL the configuration accepted cannot make a route.
     pub fn issuer(&self, run: adam_core::RunId) -> Result<DynRunCertIssuer, BrokerError> {
+        if let (RunCertIssuerKind::OpenBao, Some(openbao)) = (self.issuer, &self.openbao) {
+            // The run names itself in its request, so one adapter serves every run: nothing here
+            // is per run but the key the request carries.
+            let url = Url::parse(&self.url).map_err(BrokerError::Url)?;
+            let config = adam_run_cert_broker::OpenBaoConfig {
+                url,
+                mount: openbao.mount.clone(),
+                role: openbao.role.clone(),
+                auth_mount: openbao.auth_mount.clone(),
+                auth_role: openbao.auth_role.clone(),
+                token_file: self.token_file.clone(),
+            };
+            return Ok(std::sync::Arc::new(
+                adam_run_cert_broker::OpenBaoIssuer::with_client(config, self.http.clone()),
+            ));
+        }
         let issuer =
             BrokerIssuer::with_client(&self.url, &self.token_file, run, self.http.clone())?;
         Ok(std::sync::Arc::new(issuer))
@@ -4223,24 +4287,62 @@ mod tests {
     #[test]
     fn the_run_certificate_issuer_is_a_closed_set() {
         let (token, dir) = run_cert_token("closed-set");
-        for (value, problem) in [
-            ("openbao", "RUN_CERT_ISSUER=openbao is not built yet"),
-            ("vault", "RUN_CERT_ISSUER is invalid"),
-        ] {
-            let mut vars = run_cert_complete(token);
-            vars.insert("RUN_CERT_ISSUER", value);
-            let (model, problems) = model_problems(&vars);
+        let mut vars = run_cert_complete(token);
+        vars.insert("RUN_CERT_ISSUER", "vault");
+        let (model, problems) = model_problems(&vars);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with("RUN_CERT_ISSUER is invalid")),
+            "{problems:?}"
+        );
+        assert!(model.run_cert.is_none());
+        assert_eq!(
+            crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+            78
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A6: `RUN_CERT_ISSUER=openbao` is built now, and it asks for its own roles. Without them the
+    /// start stops with 78 and names the variable; with them the adapter is an `openbao` issuer.
+    #[test]
+    fn openbao_asks_for_its_roles_and_is_78_without_them() {
+        let (token, dir) = run_cert_token("openbao");
+        let mut vars = run_cert_complete(token);
+        vars.insert("RUN_CERT_ISSUER", "openbao");
+        let (model, problems) = model_problems(&vars);
+        for name in ["RUN_CERT_OPENBAO_ROLE", "RUN_CERT_OPENBAO_AUTH_ROLE"] {
             assert!(
-                problems.iter().any(|p| p.starts_with(problem)),
-                "{value}: {problems:?}"
-            );
-            assert!(model.run_cert.is_none(), "{value}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{value}"
+                problems.iter().any(|p| p.starts_with(name)),
+                "{name} missing from {problems:?}"
             );
         }
+        assert!(model.run_cert.is_none());
+        assert_eq!(
+            crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+            78
+        );
+
+        // With both roles the adapter is built, with the defaults for the two mounts.
+        let mut vars = run_cert_complete(token);
+        vars.insert("RUN_CERT_ISSUER", "openbao");
+        vars.insert("RUN_CERT_OPENBAO_ROLE", "agents");
+        vars.insert("RUN_CERT_OPENBAO_AUTH_ROLE", "adam-worker");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        let settings = model.run_cert.as_ref().expect("run certificates are on");
+        let openbao = settings.openbao.as_ref().expect("the OpenBao settings");
+        assert_eq!(openbao.mount, "pki");
+        assert_eq!(openbao.auth_mount, "kubernetes");
+        assert_eq!(openbao.role, "agents");
+        let issuer = settings
+            .issuer(adam_core::RunId::new())
+            .expect("the openbao issuer");
+        assert_eq!(issuer.kind(), "openbao");
+        // Nothing of the token or the address is rendered.
+        let shown = format!("{settings:?}");
+        assert!(!shown.contains("a-projected-token"), "{shown}");
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -693,6 +693,25 @@ database:
   storage:
     size: 5Gi
     storageClass: longhorn
+  # The database behind a pooler (adam ADR 0092). DATABASE_URL may name a PgBouncer or CloudNativePG
+  # Pooler in transaction mode (PgBouncer 1.21 or later with max_prepared_statements > 0, because the
+  # store prepares its statements). What a transaction-mode pooler cannot carry (the migration's
+  # session advisory lock and the notification listener's LISTEN) uses the database itself: name the
+  # Secret that holds its URL here. Empty: DATABASE_URL, which is right without a pooler. The URL
+  # must differ from DATABASE_URL.
+  directUrlSecret:
+    name: ""
+    key: uri
+  # The process's pool and its statement timeout, each written as an environment variable only when
+  # set (null: the coder's own default, shown). `0` is a value where it says so. Per process: a
+  # deployment of N pods opens up to N times maxConnections.
+  statementTimeoutMs: null   # ADAM_DATABASE_STATEMENT_TIMEOUT_MS: 0 (none) to 86400000, per transaction (SET LOCAL). Default 0
+  pool:
+    maxConnections: null     # 2 to 65535. Default 16
+    minConnections: null     # 0 to maxConnections: connections kept open while idle. Default 0
+    acquireTimeoutMs: null   # 1 to 2592000000: how long a request waits for a connection. Default 30000
+    idleTimeoutMs: null      # 0 (never) to 2592000000: an idle connection above the minimum is closed. Default 0
+    maxLifetimeMs: null      # 0 (never) to 2592000000: a connection is replaced after this. Default 0
   # Backups are out of scope for the MVP: losing this database loses the run
   # ledger (running and finished runs), not the pushed branches or the pull
   # requests. Known risk.

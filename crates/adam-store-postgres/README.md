@@ -19,19 +19,21 @@ store alone (the one table the feature needs is still in the schema, below).
 
 ## API at a glance
 
-* `PgStore::connect(url)`: a pool of `ADAM_PG_POOL_SIZE` connections (default 16, 2 to 65535, per
-  process).
-* `ADAM_PG_STATEMENT_TIMEOUT_MS` (0 to 86400000, unset = none): sets `statement_timeout` on the store's own pool in `from_config` (so `connect*` too), not on `from_pool` pools or the notify listener; a cancelled statement is a transient error (`57014`) and `migrate` is exempt (`SET statement_timeout = 0` on its own connection).
+* `PgStore::connect(url)`: a pool of `DEFAULT_POOL_SIZE` (16) connections; no environment variable is read here. The
+  host (`adam-service`) reads `ADAM_DATABASE_*` and calls `from_settings`.
 * `PgStore::connect_with_pool_size(url, n)`: the same with an explicit size (2 to 65535).
-* `PgStore::connect_lazy(url)`: the same `ADAM_PG_POOL_SIZE` pool, opening no connection until first use, and `ping()` opens one, for a process that
-  checks its own configuration before it needs the database (`adam-service`'s `serve`).
-* `PgStore::from_config(config, n)`: an already parsed [`adam-postgres`](../adam-postgres/README.md)
-  `PgConfig` (what `adam-service` does, so `DATABASE_URL` is parsed once for the store and the
-  notification listener), opening no connection.
+* `PgStore::connect_lazy(url)`: the same pool, opening no connection until first use, and `ping()` opens one.
+* `PgStore::from_config(config, n)`: an already parsed [`adam-postgres`](../adam-postgres/README.md) `PgConfig`, opening no connection.
+* `PgStore::from_settings(config, direct, &PoolSettings)`: the full contract: max and min connections, acquire, idle and lifetime
+  timeouts, and `statement_timeout_ms`, applied as `SET LOCAL statement_timeout` in each transaction (never a start-up option, so a
+  pooler keeps it; `0` adds nothing). `direct` is the database itself: `migrate()` takes its session advisory lock there. The
+  minimum, idle timeout and lifetime are enforced by a task that holds the pool weakly (`adam_postgres::spawn_maintenance`).
+  A cancelled statement is a transient error (`57014`); `migrate` is exempt. Needs a pooler with `max_prepared_statements` above 0
+  ([ADR 0092](../../docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md)).
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
-* `PgStore::pool()`, `SCHEMA_VERSION` (10), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
+* `PgStore::pool()`, `SCHEMA_VERSION` (11), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and the state is the largest column, so a `RETURNING` that echoed it would parse it back on
   every transition. `load_run`, `load_head`, the claim, `open_run_for_conversation` and the listings
@@ -66,7 +68,8 @@ let store: DynStore = Arc::new(store);
 ```
 
 Tables are `<prefix>runs` (state as `JSONB`), `<prefix>journal` (primary key
-`(run_id, seq)`, `ON DELETE CASCADE`), `<prefix>push` (the A2A push-notification configs, primary
+`(run_id, seq)`, `ON DELETE CASCADE`; `signature TEXT` holds the runtime's `adam-step/v1` signature
+of the entry, nullable, schema version 11: see below), `<prefix>push` (the A2A push-notification configs, primary
 key `(run_id, id)`, `ON DELETE CASCADE`, schema version 3; a partial index on
 `(agent, next_attempt_at)` for active configs is the claim scan; `config` holds the webhook
 credentials as the client gave them), `<prefix>blob` and `<prefix>run_blob` (file bytes out of a
@@ -88,7 +91,7 @@ There is no bridge type: the store converts at the edge (`t.0` to bind, `Timesta
 
 ## Pool
 
-`connect` sizes the pool from `ADAM_PG_POOL_SIZE` (2 to 65535, default 16) and
+`connect` builds a pool of 16 (`from_settings` takes the host's numbers, 2 to 65535) and
 `connect_with_pool_size` from its argument; `from_pool` uses the pool you pass. The pool is **per
 process**: N replicas open up to N × the size against one server. **One is refused, not accepted**:
 a one-connection pool serializes every store call behind whichever query is running, and a
@@ -297,6 +300,15 @@ current-thread runtime it runs the future on the owned runtime from a scoped thr
 Never call `Runtime::block_on` from async code directly; the adapter is `Send + Sync + 'static` and
 holds no transaction open while caller code runs.
 
+## Schema version 11: the journal's signature
+
+`<prefix>journal` gains `signature TEXT`, nullable: the runtime's signature of the entry
+(`adam-step/v1`, [ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2,
+slice T3a-4). `journal_put` stores the string byte for byte and returns it; the adapter never signs
+or checks. A fresh database gets the column in its `CREATE TABLE`; a version 10 one gets it from
+`ALTER TABLE .. ADD COLUMN IF NOT EXISTS signature TEXT`, additive and metadata-only, so a journal
+written before the feature replays with `None` and nothing is rewritten.
+
 ## Schema version and the owner column
 
 The owner column is schema version 2. Version 2 adds `<prefix>runs.owner TEXT`, the worker a pinned claim
@@ -362,8 +374,8 @@ serialization failure are `Transient`, a bad statement is `Internal` (needs the
 server), and an unreachable server is `Transient` (offline).
 `tests/fixtures/schema-v5.sql` is the schema exactly as the `sqlx` build emitted it: `tests/fixture.rs`
 applies it with `batch_execute`, opens the store and takes a create/load round trip with **no
-migration**, then migrates to the current version and commits a head and a body. `tests/fixtures/schema-v10.sql` is the
-current schema; a unit test (`the_statements_equal_the_version_10_fixture`) compares the live
+migration**, then migrates to the current version and commits a head and a body. `tests/fixtures/schema-v11.sql` is the
+current schema; a unit test (`the_statements_equal_the_version_11_fixture`) compares the live
 statements with it whitespace-normalised, so they cannot drift; `ADAM_WRITE_FIXTURE=1` regenerates it.
 The fixture is named for its version: a change to a statement, a function's included, without a bump
 of `SCHEMA_VERSION` shows as an edit of a released version's file.
@@ -385,7 +397,8 @@ it skips there).
 collected after the orphan grace, `Conflict`), and `tests/head_view.rs` counts the calls
 `Runtime::view` makes (one lease, one head, no body) and `Runtime::state`'s (one head, one body).
 `tests/migrate.rs` builds a version 1 schema by hand with a legacy run, migrates it and checks the
-column, the version row, the `memory_lesson` table of schema version 10, that the run survived and that pinning works on it; it also checks that an
+column, the version row, the `memory_lesson` table of schema version 10, that the journal's columns end in the order a
+fresh table has, that the run survived and that pinning works on it; it also checks that an
 older release does not lower the version. A version 2 schema migrates to the current one and gets the
 push table, a version 3 schema's `runs_list` is replaced by `runs_list_status` (valid, old one
 gone), a version 4 schema gets the blob tables and keeps its runs, a version 7 schema gets the

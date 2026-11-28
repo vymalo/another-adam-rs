@@ -2366,4 +2366,28 @@ account_name=$(doc ServiceAccount | awk '/^  name: /{print $2; exit}')
 check "a long fullname keeps the Job name within 63 characters (${#job_name})" test "${#job_name}" -le 63
 check "... and its ServiceAccount too (${#account_name})" test "${#account_name}" -le 63
 
+# The database's pool and direct URL (adam ADR 0092): nothing by default (the golden above does not move), and
+# an environment variable only for a value that is set. `0` is a value.
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "database pool: unset renders no ADAM_DATABASE_ variable" lacks 'ADAM_DATABASE_'
+db_values="--set database.pool.maxConnections=40 --set database.pool.minConnections=0 --set database.pool.acquireTimeoutMs=5000 --set database.pool.idleTimeoutMs=60000 --set database.pool.maxLifetimeMs=1800000 --set database.statementTimeoutMs=0 --set database.directUrlSecret.name=coder-db-direct"
+# shellcheck disable=SC2086
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 $db_values > "$out"
+db_golden="$chart/tests/golden/database-pool.yaml"
+check "database pool set: the render equals tests/golden/database-pool.yaml" cmp -s "$out" "$db_golden"
+check "database pool set: the pod reads the direct URL from its Secret" \
+  has 'name: ADAM_DATABASE_DIRECT_URL'
+check "database pool set: 0 is a value, not an absent one" \
+  has 'name: ADAM_DATABASE_STATEMENT_TIMEOUT_MS'
+check "database pool set: every pod that connects has them (front and StatefulSet in split)" \
+  dcount StatefulSet 'name: ADAM_DATABASE_POOL_MAX_CONNECTIONS' 1
+db_refused() { helm template coder "$chart" --set image.tag=sha-abc1234 "$@"; }
+for bad in pool.maxConnections=1 pool.maxConnections=65536 pool.maxConnections=2.5 pool.minConnections=-1 \
+  pool.minConnections=17 pool.acquireTimeoutMs=0 pool.idleTimeoutMs=-1 pool.maxLifetimeMs=2592000001 \
+  statementTimeoutMs=86400001 statementTimeoutMs=ten directUrlSecret.key=other; do
+  check "database.$bad is refused" fails db_refused --set "database.$bad"
+done
+check "database.directUrlSecret as the DATABASE_URL Secret is refused" \
+  fails db_refused --set database.enabled=false --set database.existingSecret.name=s --set database.directUrlSecret.name=s
+
 if [ "$fail" -eq 0 ]; then echo "render checks passed"; else echo "render checks FAILED"; exit 1; fi
