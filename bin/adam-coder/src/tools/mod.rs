@@ -167,6 +167,29 @@ enum Ensure {
     Failed(EnvError),
 }
 
+/// The deployment's L2 lesson store behind an [`Arc`]: the handle [`CoderSettings::memory`] carries
+/// when `MEMORY_URL` named one, built by `serve` over `PgMemory` or `MongoMemory`.
+///
+/// `Arc<dyn adam_memory::Memory>` is not `Debug`, and a `Debug` of the settings must say **whether**
+/// an L2 is configured and never **where** (the URL may carry a password), so the handle prints
+/// that alone.
+#[derive(Clone)]
+pub struct LessonMemory(adam_memory::DynMemory);
+
+impl LessonMemory {
+    /// A handle over the store `MEMORY_URL`'s adapter builds.
+    #[must_use]
+    pub fn new(memory: adam_memory::DynMemory) -> Self {
+        Self(memory)
+    }
+}
+
+impl std::fmt::Debug for LessonMemory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LessonMemory(<configured>)")
+    }
+}
+
 /// Tunables of the tools.
 #[derive(Debug, Clone)]
 pub struct CoderSettings {
@@ -233,6 +256,11 @@ pub struct CoderSettings {
     /// How a run waits on a model that refused it (ADR 0067): `MODEL_PARK_LIMIT`, and whether an
     /// unreachable gateway parks (`MODEL_AUTH=injector`).
     pub model_parking: adam_llm_agent::ModelParking,
+    /// The deployment's L2 lesson store (`MEMORY_URL`): when it is `Some`, the lessons approved for
+    /// a prepared repository's audience follow its `AGENTS.md` block in the result of
+    /// `prepare_workspace` (ADR 0081 decisions 4, 5 and 11). `None` (the default): the result is
+    /// exactly as it was.
+    pub memory: Option<LessonMemory>,
     /// The process's pools (ADR 0065): the tool calls and model calls in flight the worker admits.
     /// `None` in a test that builds the settings by hand, which admits everything.
     pub admission: Option<adam_budget::DynAdmission>,
@@ -290,6 +318,7 @@ impl CoderSettings {
             language_servers_max: 4,
             max_parallel_tool_calls: adam_llm_agent::DEFAULT_MAX_PARALLEL,
             model_parking: adam_llm_agent::ModelParking::default(),
+            memory: None,
             admission: None,
             governor: None,
         }
