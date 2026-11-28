@@ -22,7 +22,7 @@ export class ReportError extends Error {
 
 export const NOT_CLAIMED = [
   'One agent is better in general, or with another model or another endpoint: this compares two agents on one model in two arms.',
-  'Comparability with any public leaderboard: the environment is adapted, each task has one attempt, and the limits are ours.',
+  'Comparability with any public leaderboard: the environment is adapted, a task is run once (or the few times `repeats` asks for), and the limits are ours.',
   'A difference where the intervals overlap or the interval of a difference includes zero: with about a hundred runs, gaps under about ten points are noise.',
   'Real billing: every cost here is the meter\'s count times the price table in the local configuration.',
   `A conclusion for a language with fewer than ${MIN_TASKS_PER_LANGUAGE} tasks.`,
@@ -119,6 +119,7 @@ export function buildReport(foldedOrRecords, opts = {}) {
   const records = Array.isArray(foldedOrRecords) ? foldedOrRecords : null;
   const folded = records ? foldRecords(records) : foldedOrRecords;
   const setup = opts.setup ?? (records ? [...records].reverse().find((r) => r.kind === 'setup') : null) ?? {};
+  const repeats = setup.repeats ?? 1;
   const everything = [...folded.values()].sort((a, b) => a.run.localeCompare(b.run));
   // The pilot ran under another budget and is reported apart: none of its runs is in a rate, a cost or a pairing.
   const pilot = everything.filter((v) => v.phase === 'pilot');
@@ -128,10 +129,12 @@ export function buildReport(foldedOrRecords, opts = {}) {
   const seen = new Map();
   for (const v of counted) {
     const key = JSON.stringify([v.task, v.agent, v.arm]);
-    if (seen.has(key)) {
-      throw new ReportError(`two Done runs for task ${v.task}, agent ${v.agent}, arm ${v.arm}: ${seen.get(key)} and ${v.run}; a task has one attempt per cell`);
+    const runs = seen.get(key) ?? [];
+    if (runs.length >= repeats) {
+      throw new ReportError(`more than ${repeats} Done run(s) for task ${v.task}, agent ${v.agent}, arm ${v.arm}: ${[...runs, v.run].join(', ')}; a cell has at most ${repeats} run(s) per task`);
     }
-    seen.set(key, v.run);
+    runs.push(v.run);
+    seen.set(key, runs);
   }
   const excluded = all.filter((v) => !counted.includes(v));
   // A block is complete when every cell of the plan has a finished run of it; only complete blocks are compared and rated.
@@ -185,6 +188,9 @@ export function buildReport(foldedOrRecords, opts = {}) {
 
   h('Pass rate by agent and arm');
   out.push('Only tasks that have a finished run in every cell are rated, so the cells are compared on the same tasks. The last column counts the runs of the cell that are left out (an infrastructure failure, the cap, or a block that is incomplete).\n\n');
+  if (repeats > 1) {
+    out.push(`Each cell ran ${repeats} runs per task, and the ${repeats} repeats of one task are not independent observations: the rate counts every run and its interval is indicative.\n\n`);
+  }
   out.push(table(['Agent', 'Arm', 'Runs', 'Solved', 'Rate', '95% interval (Wilson)', 'Left out'], [...group(rated, cellKey)].map(([cell, rs]) => [...rateRow([rs[0].agent, rs[0].arm], rs), leftOut(cell)])));
   h('Incomplete blocks');
   out.push('Tasks with no finished run in some cell: left out of the rates above, and listed with the cells that lack one.\n\n');

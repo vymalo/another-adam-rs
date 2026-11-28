@@ -76,6 +76,15 @@ test('the projection: every run of the plan is still to come, the planned figure
   assert.match(renderEstimate(estimate(rows, { totalTasks: 5, agents: 2, capMicro: 1_000_000 })), /does NOT fit/);
 });
 
+test('repeats: the projection counts every repeat as a paid run', () => {
+  const rows = [...Array(4).keys()].map(() => ['max', 100_000]).concat([...Array(4).keys()].map(() => ['off', 50_000]));
+  const est = estimate(rows, { totalTasks: 5, agents: 2, repeats: 3, capMicro: 10_000_000 });
+  assert.equal(est.projection.runsPerArm, 30, '5 tasks x 2 agents x 3 repeats');
+  assert.equal(est.projection.reservedIfAllMicro, 600_000 + 30 * 150_000 + 30 * 75_000);
+  assert.equal(est.projection.expectedMicro, 600_000 + 30 * 100_000 + 30 * 50_000);
+  assert.equal(estimate(rows, { totalTasks: 5, agents: 2 }).projection.runsPerArm, 10, 'absent repeats is one run, as before');
+});
+
 test('too few finished runs in an arm is an error, not a guess; invalid grades and runs outside the pilot do not count', () => {
   assert.throws(() => estimate([['max', 1], ['max', 1], ['max', 1], ['off', 1], ['off', 1]]), BudgetError);
   const f = folded([['max', 1], ['max', 1], ['max', 1]]);

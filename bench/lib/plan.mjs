@@ -29,11 +29,13 @@ function shuffle(items, rand) {
 
 /**
  * The run id of a cell of a task, unique by construction: the task part is the id as it is when it is plain and short enough,
- * else the sanitised id, cut to fit, with a short hash of the whole id; `.agent.arm` is never cut. A pilot run has the prefix `pilot.`.
+ * else the sanitised id, cut to fit, with a short hash of the whole id; `.agent.arm` is never cut, and a repeat appends `.r<i>`
+ * after it, in the room the cut leaves. A pilot run has the prefix `pilot.`.
  */
-export function runId(taskId, agent, arm, { prefix = '' } = {}) {
+export function runId(taskId, agent, arm, { prefix = '', repeat } = {}) {
   const id = String(taskId);
-  const suffix = `.${agent}.${arm}`;
+  const repeatSuffix = Number.isInteger(repeat) && repeat > 0 ? `.r${repeat}` : '';
+  const suffix = `.${agent}.${arm}${repeatSuffix}`;
   const room = RUN_ID_MAX - prefix.length - suffix.length;
   const plain = id.replace(SAFE, '-');
   if (plain === id && id.length <= room) return `${prefix}${id}${suffix}`;
@@ -68,21 +70,26 @@ export function buildBlocks({ tasks, agents, arms, seed }) {
 
 /**
  * The runs of the blocks, in the order they are started. `pilot` marks the pilot's runs (phase `pilot`, ids prefixed `pilot.`): the
- * full run runs the same tasks again under the confirmed budget, and the pilot's results are never in the rates.
+ * full run runs the same tasks again under the confirmed budget, and the pilot's results are never in the rates. `repeats` runs
+ * each cell this many times; the run id carries `.r<i>` only when there is more than one, so a plan without repeats keeps the ids
+ * a ledger, a pilot and the docs already know.
  */
-export function specsOf(blocks, { selfRepo = null, pilot = false } = {}) {
+export function specsOf(blocks, { selfRepo = null, pilot = false, repeats = 1 } = {}) {
   const specs = blocks.flatMap((b) =>
-    b.cells.map(({ agent, arm }) => ({
-      run: runId(b.task.id, agent, arm, { prefix: pilot ? 'pilot.' : '' }),
-      task: b.task,
-      agent,
-      arm,
-      block: b.index,
-      phase: pilot ? 'pilot' : 'run',
-      source: sourceOf(b.task, selfRepo),
-      language: b.task.language ?? null,
-      agentPath: b.task.agentPath ?? null,
-    })),
+    b.cells.flatMap(({ agent, arm }) =>
+      Array.from({ length: repeats }, (_, i) => ({
+        run: runId(b.task.id, agent, arm, { prefix: pilot ? 'pilot.' : '', ...(repeats > 1 ? { repeat: i + 1 } : {}) }),
+        task: b.task,
+        agent,
+        arm,
+        block: b.index,
+        phase: pilot ? 'pilot' : 'run',
+        repeat: i + 1,
+        source: sourceOf(b.task, selfRepo),
+        language: b.task.language ?? null,
+        agentPath: b.task.agentPath ?? null,
+      })),
+    ),
   );
   const seen = new Set();
   for (const s of specs) {

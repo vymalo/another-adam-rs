@@ -2569,7 +2569,10 @@ mod cases {
         let started = as_json(&result_of(&results, "c1").1);
         assert_eq!(started["agent"], "far");
         assert!(!result_of(&results, "c1").2, "{results:#?}");
-        assert!(result_of(&results, "c2").1.contains("the far answer"));
+        assert!(
+            result_of(&results, "c2").1.contains("the far answer"),
+            "{results:#?}"
+        );
         let listed = rt.list_sessions(&conv, &["far"], 0, 10).await.unwrap();
         assert_eq!(listed.sessions.len(), 1);
         assert_eq!(listed.sessions[0].agent, "far");
