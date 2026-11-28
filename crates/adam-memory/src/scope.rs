@@ -47,7 +47,14 @@ impl Repository {
         }
     }
 
-    fn key(&self) -> String {
+    /// The key `Kind::Repository` stores under: `repository:<host>/<owner>/<name>`.
+    ///
+    /// This is also the **audience** a repository-scoped lesson is served to inside an L2 store:
+    /// the promotion pass (ADR 0081 M7/M8) writes it and a run that prepared the repository is
+    /// served it, from this one function. Format it here, never by hand: a second spelling of the
+    /// key would split one repository's lessons in two.
+    #[must_use]
+    pub fn key(&self) -> String {
         format!("repository:{}/{}/{}", self.host, self.owner, self.name)
     }
 }
