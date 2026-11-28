@@ -621,3 +621,17 @@ The coder's read-only references (values config.references): a JSON file of repo
 {{- define "coder.referencesJson" -}}
 {{- toPrettyJson (dict "references" .Values.config.references) -}}
 {{- end -}}
+
+{{/*
+The OTel exporter's environment (ADR 0075): nothing when otel.endpoint is empty, and the two
+variables otherwise. Off is the default and renders no line, so a release that never sets it sees no
+change at all.
+*/}}
+{{- define "coder.otelEnv" -}}
+{{- with .Values.otel.endpoint }}
+- name: OTEL_EXPORTER_OTLP_ENDPOINT
+  value: {{ . | quote }}
+- name: OTEL_SERVICE_NAME
+  value: {{ $.Values.otel.serviceName | default (include "coder.fullname" $) | quote }}
+{{- end }}
+{{- end }}
