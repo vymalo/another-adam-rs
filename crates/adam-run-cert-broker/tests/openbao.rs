@@ -103,6 +103,39 @@ async fn a_run_gets_its_chain_from_openbao() {
     assert_eq!(issuer.kind(), "openbao");
 }
 
+/// The sign request asks for a **bundle**, not the default single certificate: `format: pem_bundle`
+/// is what makes OpenBao answer the leaf *and* its intermediates.
+#[tokio::test]
+async fn the_sign_request_asks_for_the_whole_bundle() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/auth/kubernetes/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "auth": { "client_token": "s.openbao-session" }
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/pki/sign/agents"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "data": { "certificate": pem_bundle(&chain()) }
+        })))
+        .mount(&server)
+        .await;
+    let issuer = OpenBaoIssuer::with_client(
+        config(&server.uri(), token_file("bundle", SENTINEL)),
+        reqwest::Client::new(),
+    );
+    issuer.issue(&request()).await.expect("a chain");
+    let requests = server.received_requests().await.unwrap();
+    let sign = requests
+        .iter()
+        .find(|r| r.url.path() == "/v1/pki/sign/agents")
+        .expect("the sign request");
+    let body: Value = serde_json::from_slice(&sign.body).expect("JSON");
+    assert_eq!(body["format"], "pem_bundle", "{body}");
+}
+
 /// A refused login is `Refused`, and its message carries neither the URL nor the token.
 #[tokio::test]
 async fn a_refused_login_is_refused_and_names_nothing() {

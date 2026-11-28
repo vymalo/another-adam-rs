@@ -198,7 +198,12 @@ impl RunCertIssuer for OpenBaoIssuer {
             .client
             .post(sign)
             .header("X-Vault-Token", client_token)
-            .json(&serde_json::json!({"csr": STANDARD.encode(request.der())}))
+            // `pem_bundle` is what makes OpenBao answer the leaf **and** its intermediates: the
+            // default (`pem`) is the leaf alone, which is not a chain a verifier can build on.
+            .json(&serde_json::json!({
+                "csr": STANDARD.encode(request.der()),
+                "format": "pem_bundle",
+            }))
             .send()
             .await
             .map_err(|e| RunCertError::Unavailable(Box::new(e)))?;
