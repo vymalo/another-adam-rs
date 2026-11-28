@@ -200,29 +200,6 @@ pub(crate) fn parse_agent_dir(
     }
 }
 
-/// `MEMORY_URL`: the L2 store, by the scheme its adapter takes. A scheme no adapter in this build
-/// implements is a problem, named, because a deployment that asks for a store the process cannot
-/// reach would silently run without L2 (ADR 0081 decision 12: fail closed).
-fn parse_memory_url(
-    get: &impl Fn(&str) -> Option<String>,
-    problems: &mut Vec<String>,
-) -> Option<MemoryStore> {
-    let url = get(MEMORY_URL_ENV)?;
-    let url = url.trim();
-    if url.starts_with("mongodb://") || url.starts_with("mongodb+srv://") {
-        return Some(MemoryStore::Mongo(url.to_owned()));
-    }
-    if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-        return Some(MemoryStore::Postgres(url.to_owned()));
-    }
-    problems.push(format!(
-        "{MEMORY_URL_ENV} must name a store this build has an adapter for: `mongodb://`, \
-         `mongodb+srv://`, `postgres://` or `postgresql://` (a URL is never logged; unset it for \
-         L1 alone)"
-    ));
-    None
-}
-
 /// `SI_MEMORY`: `on` (the default, and for a blank value) or `off`; anything else is a problem and
 /// the process does not start, as ADR 0081 decision 12 requires of a bad memory configuration.
 fn parse_si_memory(
