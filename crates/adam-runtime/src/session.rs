@@ -1176,6 +1176,13 @@ pub struct SessionConfig {
     /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The reasoning effort this session's model calls ask for (ADR 0063), one of the seven levels
+    /// ([`adam_model::ReasoningEffort::ALL`]); `None`: the agent's own, or the model's.
+    ///
+    /// `admit` checks the **word**; whether the alias declares that level is refused at the next
+    /// model call, where the alias and its profile are known (ADR 0054 slice 12a).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
 }
 
 /// The most characters a session's `instructions` may hold ([ADR 0054], decision 4).
@@ -1197,6 +1204,7 @@ impl SessionConfig {
             && self.report_schema.is_none()
             && self.instructions.is_none()
             && self.model.is_none()
+            && self.reasoning_effort.is_none()
     }
 
     /// What a round's context carries of this config under `vymalo.session.tools`
@@ -1760,6 +1768,18 @@ impl SessionBounds {
                 ),
             ));
         }
+        if let Some(effort) = &requested.reasoning_effort
+            && effort.parse::<adam_model::ReasoningEffort>().is_err()
+        {
+            return Err(Refusal::new(
+                Some("reasoning_effort"),
+                format!(
+                    "config.reasoning_effort is {effort:?}, which is not a reasoning level; the \
+                     levels are: {}",
+                    adam_model::ReasoningEffort::words_sentence()
+                ),
+            ));
+        }
         Ok(requested)
     }
 
@@ -1959,6 +1979,7 @@ impl SessionBounds {
             // The alias is a key, not a bound: `admit` refused one outside the set, so a later
             // round keeps the one the session was started with.
             model: config.model.clone(),
+            reasoning_effort: config.reasoning_effort.clone(),
         }
     }
 }
