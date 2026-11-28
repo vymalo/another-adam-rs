@@ -1273,8 +1273,10 @@ async fn an_altered_journal_entry_fails_the_run_on_replay() {
 
     let view = rt.view(run).await.unwrap().unwrap();
     let error = view.error.expect("an error");
+    // The attacker's key is not in the runtime's set, so `verify_step` names that rather than a
+    // digest mismatch: the refusal is the entry's, and it says which key it could not trust.
     assert!(
-        error.contains("journal entry 0") && error.contains("does not verify"),
+        error.contains("journal entry 0") && error.contains("is not in the key set"),
         "{error}"
     );
     assert_eq!(agent.steps.load(SeqCst), 1, "the transition ran once");
