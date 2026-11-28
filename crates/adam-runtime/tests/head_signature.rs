@@ -1242,10 +1242,11 @@ async fn a_journaled_step_is_signed_and_verifies() {
 #[tokio::test]
 async fn an_altered_journal_entry_fails_the_run_on_replay() {
     let store = memory();
-    let keys = keys();
+    // `set`, not `keys`: a local `keys` would shadow the helper the second call needs.
+    let set = keys();
     let attacker = keys();
     let agent = StepAgent::new("step-forged", 1);
-    let rt = agent.runtime(&store, &keys);
+    let rt = agent.runtime(&store, &set);
     let run = rt
         .start(&agent.name, hello("hi"), None)
         .await
