@@ -118,13 +118,16 @@ case "$measure_interval" in '' | *[!0-9.]*) echo "MEASURE_INTERVAL_S must be a p
 # the same project name the user starts.
 project=${COMPOSE_PROJECT_NAME:-}
 
-# The task text the scripted `mock-coder` model recognises: the default scenario of `dev/coder-e2e.sh`.
+# The task text the scripted `mock-coder` model recognises: the default scenario of `dev/coder-e2e.sh`,
+# with `[mock:resume]` so `dev/wiremock/mock-openai/mappings/resume-script.json` (priority 0) answers the
+# first call after six seconds: the run is still in flight when the SIGTERM lands, which is the
+# precondition A2 is asserted on.
 # It names `local/sandbox` and asks for `hello.txt`; the model's script then does the rest
 # (prepare the workspace, list branches over MCP, write the file, run the checks, commit and push,
 # open the pull request, final text). It is the same text `dev/coder-e2e.sh` sends, byte for byte.
 # Passed to `jq` as `--arg text`, so shellcheck cannot see the use and warns the variable is unused.
 # shellcheck disable=SC2034
-text="In http://git-server:8080/local/sandbox.git (base branch main), add hello.txt containing hello."
+text="In http://git-server:8080/local/sandbox.git (base branch main), add hello.txt containing hello. [mock:resume]"
 
 # The number of seconds, expressed with the precision GNU `date -d` preserves on the input
 # (RFC3339 with nanoseconds: nine digits after the dot, the container's `State.StartedAt`).
