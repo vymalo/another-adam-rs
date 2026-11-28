@@ -2837,6 +2837,18 @@ impl LlmAgent {
                 own => own.min(cap),
             };
         }
+        // A session's reasoning level replaces the model's for the run (ADR 0054 slice 12a). The
+        // word was checked when the config was admitted; whether the alias *declares* it is a
+        // question only the profile can answer, and that refusal belongs where the request is
+        // built. An unparseable word here would be a config that skipped `admit`, so it is left
+        // as the model's rather than silently changed.
+        if let Some(word) = self
+            .session_config(state)
+            .and_then(|c| c.reasoning_effort.clone())
+            && let Ok(effort) = word.parse::<adam_model::ReasoningEffort>()
+        {
+            live.reasoning_effort = Some(effort);
+        }
         live
     }
 
