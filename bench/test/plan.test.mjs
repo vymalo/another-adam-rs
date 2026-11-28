@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildBlocks, runId, sourceOf, specsOf } from '../lib/plan.mjs';
+import { buildBlocks, runId, sourceOf, specsOf, RUN_ID_MAX } from '../lib/plan.mjs';
 
 const tasks = (n, extra = {}) => Array.from({ length: n }, (_, i) => ({ id: `task-${String(i + 1).padStart(2, '0')}`, source: 'public', repo: 'r', language: 'go', ...extra }));
 const AGENTS = ['adam', 'opencode'];
@@ -54,6 +54,39 @@ test('specs follow the blocks, with a plain unique run id and the block, source 
   assert.equal(specs[0].run, runId(blocks[0].task.id, blocks[0].cells[0].agent, blocks[0].cells[0].arm));
   assert.equal(runId('plain-id', 'adam', 'max'), 'plain-id.adam.max');
   assert.equal(specs[0].language, 'go');
+});
+
+test('repeats: a cell runs every repeat, and only a plan with repeats carries .r<i> in its ids', () => {
+  const oneTask = [{ id: 't1', source: 'public', repo: 'r', language: 'go' }];
+  const blocks = buildBlocks({ tasks: oneTask, agents: ['adam'], arms: ARMS, seed: '1' });
+  assert.equal(blocks[0].cells.length, 2, 'a two-cell plan');
+  const specs = specsOf(blocks, { repeats: 3 });
+  assert.equal(specs.length, 6, 'three runs of each of the two cells');
+  const byCell = {};
+  for (const s of specs) (byCell[`${s.agent}/${s.arm}`] ??= []).push(s);
+  assert.deepEqual(Object.keys(byCell).sort(), ['adam/max', 'adam/off']);
+  for (const [cell, runs] of Object.entries(byCell)) {
+    const arm = cell.split('/')[1];
+    assert.equal(runs.length, 3, cell);
+    assert.deepEqual(runs.map((s) => s.repeat), [1, 2, 3], cell);
+    assert.deepEqual(runs.map((s) => s.run), [`t1.adam.${arm}.r1`, `t1.adam.${arm}.r2`, `t1.adam.${arm}.r3`], cell);
+  }
+  assert.equal(new Set(specs.map((s) => s.run)).size, 6, 'all distinct');
+  // without repeats, the ids are exactly the ones a ledger, a pilot and the docs already know
+  const plain = specsOf(blocks);
+  assert.deepEqual(plain.map((s) => s.run), ['t1.adam.max', 't1.adam.off']);
+  assert.deepEqual(plain.map((s) => s.repeat), [1, 1]);
+  assert.ok(plain.every((s) => !/\.r\d+$/.test(s.run)), 'no repeat suffix when there is one run of the cell');
+});
+
+test('repeats: the room arithmetic counts .r<i>, so a long id with a repeat is still at most RUN_ID_MAX', () => {
+  const long = 'x'.repeat(200);
+  for (const repeat of [1, 10]) {
+    const id = runId(long, 'opencode', 'off', { repeat });
+    assert.ok(id.length <= RUN_ID_MAX, `${id.length} characters`);
+    assert.ok(id.endsWith(`.opencode.off.r${repeat}`), 'the agent, the arm and the repeat are never cut');
+    assert.ok(runId(long, 'opencode', 'off', { prefix: 'pilot.', repeat }).length <= RUN_ID_MAX);
+  }
 });
 
 test('adam-rs\'s own tasks are told apart from the other own tasks and from the public ones', () => {
