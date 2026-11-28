@@ -44,6 +44,7 @@
 #![warn(missing_docs)]
 
 mod config;
+mod pool;
 mod sqlstate;
 
 use std::task::{Context, Poll};
@@ -56,6 +57,10 @@ use tokio_postgres::{AsyncMessage, Connection};
 
 pub use crate::config::{
     DEFAULT_CREATE_TIMEOUT, DEFAULT_RECYCLE_TIMEOUT, DEFAULT_WAIT_TIMEOUT, PgConfig,
+};
+pub use crate::pool::{
+    DEFAULT_POOL_SIZE, MAX_DURATION_MS, MAX_POOL_SIZE, MAX_STATEMENT_TIMEOUT_MS, MIN_POOL_SIZE,
+    PoolSettings, PoolSettingsError, maintain_once, spawn_maintenance,
 };
 pub use crate::sqlstate::{ADAM_SQLSTATE_CLASS, AdamSqlState};
 

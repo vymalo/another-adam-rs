@@ -9,7 +9,7 @@ The chart sets these from its values: [chart README](../../deploy/coder/README.m
 files or logs; they are `SecretString`s and absent from `Debug`.
 
 The roles that run workers (`all`, `worker`) read everything below except where a row says otherwise.
-A `control-plane` reads only `ROLE`, `DATABASE_URL`, `ADAM_PG_POOL_SIZE`, `NOTIFY_LOCAL_ONLY`, `A2A_BEARER_TOKENS`, `PUBLIC_URL`, `LISTEN_ADDR`,
+A `control-plane` reads only `ROLE`, `DATABASE_URL`, the `ADAM_DATABASE_*` settings, `NOTIFY_LOCAL_ONLY`, `A2A_BEARER_TOKENS`, `PUBLIC_URL`, `LISTEN_ADDR`,
 `ADAM_AGENT_DIR`, the `SESSION_*` limits and the optional `A2A_PUSH_*`, `A2A_CARD_SIGNING_*` and `A2A_DOCS`, and a chart may set the rest for every role.
 
 ### The store `DATABASE_URL` selects
@@ -36,8 +36,15 @@ version newer than the binary's is refused ([store adapters](store-adapters.md#s
 |---|---|---|
 | `ROLE` | `all`, `control-plane` or `worker` | `all` |
 | `DATABASE_URL` | the run store: `postgres://` or `postgresql://` (PostgreSQL **18 or later**; an older server is refused at startup with exit 78, before any DDL, [ADR 0082](../decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)), `mongodb://` or `mongodb+srv://` (MongoDB; its path is the database, `adam` when absent), or `sqlite://<path>` (one SQLite file, one process). Any other scheme is exit 78, and so is `sqlite://` with `ROLE=worker` or `ROLE=control-plane` ([the store each scheme selects](#the-store-database_url-selects)) | required |
-| `ADAM_PG_POOL_SIZE` | **Postgres only**: connections in the Postgres store's pool, **per process** (2 to 65535; one is refused because an `adam-notify-postgres` listener holds a connection for the process's lifetime, so a one-connection pool would leave none for a query; **two is the floor, not a size to run** — the default 16 is the intended size). Read by `adam-store-postgres` when it connects, not by `adam-service`'s own configuration: a value that is not an integer in range fails that connect at startup | `16` |
-| `ADAM_PG_STATEMENT_TIMEOUT_MS` | **Postgres only**: the longest one statement of the store's pool may run, in milliseconds (0 to 86400000), set as the connections' `statement_timeout`. The server cancels a longer one (SQLSTATE `57014`, a transient error) and the pool stays usable, so one stuck statement cannot hold a pooled connection indefinitely. Migrations are exempt, and the notification listener's connection never gets it. Read by `adam-store-postgres` when it connects: a value that is not an integer in range fails that connect | unset (no bound) |
+| `ADAM_DATABASE_DIRECT_URL` | **Postgres only**: the database itself, for what a transaction-mode pooler cannot carry: the migration's session advisory lock and the notification listener's `LISTEN`. Never equal to `DATABASE_URL`. Secret | unset: `DATABASE_URL` |
+| `ADAM_DATABASE_POOL_MAX_CONNECTIONS` | **Postgres only**: the most connections the pool opens, **per process** (2 to 65535; one is refused: the pool also serves the notification publisher). Alias: `ADAM_PG_POOL_SIZE` (deprecated) | `16` |
+| `ADAM_DATABASE_POOL_MIN_CONNECTIONS` | **Postgres only**: connections kept open while idle, 0 to the maximum | `0` |
+| `ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS` | **Postgres only**: how long a request waits for a connection before it fails (a transient error), 1 to 2592000000 | `30000` |
+| `ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS` | **Postgres only**: an idle connection above the minimum is closed after this; `0` never, up to 2592000000 | `0` |
+| `ADAM_DATABASE_POOL_MAX_LIFETIME_MS` | **Postgres only**: a connection is replaced after this; `0` never, up to 2592000000 | `0` |
+| `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | **Postgres only**: `SET LOCAL statement_timeout` in each transaction the store opens (0 to 86400000; `0` none), never a start-up option, so a pooler keeps it. A longer statement is cancelled (SQLSTATE `57014`, transient). Migrations are exempt. Alias: `ADAM_PG_STATEMENT_TIMEOUT_MS` (deprecated) | `0` |
+
+A deprecated alias is read only when its new name is unset, with a warning at startup; both set to different values, a bad value or a minimum above the maximum is exit 78 naming the variable. Behind a pooler, see [the database behind a pooler](../guides/deploy-the-coder.md#the-database-behind-a-pooler)
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens; **none = no server** | required by `all`, `control-plane` |
 | `PUBLIC_URL` | where clients reach the JSON-RPC endpoint (goes in the agent card) | required by `all`, `control-plane` |
 | `LISTEN_ADDR` | the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated** | `0.0.0.0:8080` |

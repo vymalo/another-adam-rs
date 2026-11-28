@@ -48,7 +48,7 @@ use adam_runtime::{BroadcastSink, Runtime, RuntimeBuilder};
 #[cfg(feature = "store-mongodb")]
 use adam_store_mongodb::MongoStore;
 #[cfg(feature = "store-postgres")]
-use adam_store_postgres::{PgStore, pool_size_from_env};
+use adam_store_postgres::{PgStore, PoolSettings};
 #[cfg(feature = "store-sqlite")]
 use adam_store_sqlite::SqliteStore;
 use secrecy::{ExposeSecret as _, SecretString};
@@ -674,6 +674,7 @@ pub fn claim_scope_for(placement: Placement) -> ClaimScope {
 /// and MongoDB connects now, because both answer the store before the service is built.
 async fn choose_store(
     database_url: &SecretString,
+    database: &crate::database::DatabaseSettings,
     notify_local_only: bool,
     kind: StoreKind,
 ) -> Result<ChosenStore, ServeError> {
@@ -683,17 +684,41 @@ async fn choose_store(
         StoreKind::Postgres => {
             let pg_config = PgConfig::parse(database_url.expose_secret())
                 .map_err(|source| ServeError::Connect { backend, source })?;
-            let pool_size =
-                pool_size_from_env().map_err(|source| ServeError::Connect { backend, source })?;
-            let pg = PgStore::from_config(pg_config.clone(), pool_size)
+            for alias in &database.deprecated {
+                tracing::warn!(
+                    variable = alias,
+                    "this variable is deprecated: use its ADAM_DATABASE_* name"
+                );
+            }
+            // What cannot go through a transaction-mode pooler (the migration's session lock, the
+            // listener's `LISTEN`) uses the direct URL when there is one.
+            let direct = match database.direct_url_str() {
+                Some(url) => Some(
+                    PgConfig::parse(url)
+                        .map_err(|source| ServeError::Connect { backend, source })?,
+                ),
+                None => None,
+            };
+            let values = &database.pool;
+            let ms = std::time::Duration::from_millis;
+            let settings = PoolSettings {
+                max_connections: values.max_connections,
+                min_connections: values.min_connections,
+                acquire_timeout: ms(values.acquire_timeout_ms),
+                idle_timeout: (values.idle_timeout_ms > 0).then(|| ms(values.idle_timeout_ms)),
+                max_lifetime: (values.max_lifetime_ms > 0).then(|| ms(values.max_lifetime_ms)),
+                statement_timeout_ms: values.statement_timeout_ms,
+            };
+            let pg = PgStore::from_settings(pg_config.clone(), direct.clone(), &settings)
                 .map_err(|source| ServeError::Connect { backend, source })?;
+            let listen_config = direct.unwrap_or_else(|| pg_config.clone());
             let pool = pg.pool().clone();
             let store: DynStore = Arc::new(pg.clone());
             // Events and wake-up/cancel signals cross processes over `NOTIFY` on the store's own
             // pool. The listener opens its own connection; the runtime holds the two halves.
             let broadcast = adam_runtime::BroadcastSink::default();
             let notify =
-                PgNotify::new(pool, pg_config, broadcast.clone()).local_only(notify_local_only);
+                PgNotify::new(pool, listen_config, broadcast.clone()).local_only(notify_local_only);
             let live = LiveSignals {
                 broadcast: broadcast.clone(),
                 sink: Arc::new(notify.event_sink()),
@@ -775,9 +800,21 @@ async fn choose_store(
 /// [`ServeError::SqliteWithoutPath`] (exit 78), [`ServeError::Connect`] and [`ServeError::Migrate`]
 /// (the store's class decides).
 pub async fn open_store(database_url: &SecretString) -> Result<DynStore, ServeError> {
+    open_store_with(database_url, &crate::database::DatabaseSettings::default()).await
+}
+
+/// [`open_store`] with the database settings the caller read (the direct URL and the pool).
+///
+/// # Errors
+///
+/// As [`open_store`].
+pub async fn open_store_with(
+    database_url: &SecretString,
+    database: &crate::database::DatabaseSettings,
+) -> Result<DynStore, ServeError> {
     let kind = store_kind(database_url.expose_secret(), Role::All)?;
     // Events of this process stay in it: it starts and steps no run.
-    let chosen = choose_store(database_url, true, kind).await?;
+    let chosen = choose_store(database_url, database, true, kind).await?;
     chosen.ready().await?;
     Ok(chosen.store)
 }
@@ -906,7 +943,13 @@ async fn run(
     // `DATABASE_URL`'s scheme picks the store (ADR 0053, decision 3). A scheme or a role the
     // binary cannot serve is a configuration error before anything connects.
     let kind = store_kind(config.database_url.expose_secret(), role)?;
-    let chosen = choose_store(&config.database_url, config.notify_local_only, kind).await?;
+    let chosen = choose_store(
+        &config.database_url,
+        &config.database,
+        config.notify_local_only,
+        kind,
+    )
+    .await?;
     let store = chosen.store.clone();
     let push_events = chosen.live.broadcast.clone();
     let options = options_for(config, options);

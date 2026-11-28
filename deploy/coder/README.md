@@ -403,6 +403,16 @@ rollout):
 | `database.resources` | `{}` | CPU and memory requests and limits of each instance. Empty renders nothing, so the default render is unchanged. |
 | `database.existingSecret.name` | `""` | With `database.enabled: false`: a Secret in the release namespace that holds the connection string. Required then, refused with `enabled: true`. |
 | `database.existingSecret.key` | `uri` | The key of that Secret; empty means `uri`. |
+| `database.directUrlSecret.name` / `.key` | `""` / `uri` | A Secret key that holds the database's own URL: `ADAM_DATABASE_DIRECT_URL`, used for the migration's session lock and `LISTEN` when `DATABASE_URL` is a pooler. Empty renders nothing. Must differ from `DATABASE_URL`'s key. |
+| `database.pool.maxConnections` | `null` (16) | `ADAM_DATABASE_POOL_MAX_CONNECTIONS`, 2 to 65535, per process. |
+| `database.pool.minConnections` | `null` (0) | `ADAM_DATABASE_POOL_MIN_CONNECTIONS`, 0 to the maximum. |
+| `database.pool.acquireTimeoutMs` | `null` (30000) | `ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS`, 1 to 2592000000. |
+| `database.pool.idleTimeoutMs` | `null` (0, never) | `ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS`, 0 to 2592000000. |
+| `database.pool.maxLifetimeMs` | `null` (0, never) | `ADAM_DATABASE_POOL_MAX_LIFETIME_MS`, 0 to 2592000000. |
+| `database.statementTimeoutMs` | `null` (0, none) | `ADAM_DATABASE_STATEMENT_TIMEOUT_MS`, 0 to 86400000, applied per transaction. |
+
+A pool value that is `null` renders no variable, so the default render is the golden above; `0` is a value. The chart refuses a value out of bounds, a minimum above the maximum and a direct-URL key without a name
+([ADR 0092](../../docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md); `tests/golden/database-pool.yaml` is the render with all of them set).
 
 Starting points for three instances (not measurements; size them from your own load):
 
@@ -414,7 +424,7 @@ database:
     limits: {memory: 2Gi}
 ```
 
-Backups and a transaction-mode pooler are not part of this chart.
+Backups and the pooler itself (PgBouncer, a CloudNativePG `Pooler`) are not part of this chart: point `DATABASE_URL` at one and set `database.directUrlSecret`; see [the database behind a pooler](../../docs/guides/deploy-the-coder.md#the-database-behind-a-pooler).
 
 ### PostgreSQL 18
 

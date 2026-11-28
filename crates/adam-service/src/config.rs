@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | `ROLE` | what this process runs: `all`, `control-plane` or `worker` ([`adam_host::Role`]) | `all` |
 //! | `DATABASE_URL` | the run store: `postgres://`/`postgresql://`, `mongodb://`/`mongodb+srv://` or `sqlite://<path>` (one file, one process; `ROLE=all` only) | required |
+//! | `ADAM_DATABASE_DIRECT_URL`, `ADAM_DATABASE_POOL_*`, `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | the direct URL, the pool and the per-transaction statement timeout, Postgres only; the table is in [`database`](crate::database) (`ADAM_PG_POOL_SIZE` and `ADAM_PG_STATEMENT_TIMEOUT_MS` are deprecated aliases) | the pre-setting behaviour |
 //! | `NOTIFY_LOCAL_ONLY` | `true`/`1` or `false`/`0`: keep this process's run events local, without `NOTIFY` (one process; `ROLE=all`, one pod); signals still cross. Never detected ([`ServiceConfig::notify_local_only`]) | `false` |
 //! | `A2A_BEARER_TOKENS` | comma-separated tokens accepted by the A2A server | required for `all` and `control-plane`, non-empty (fail closed) |
 //! | `PUBLIC_URL` | URL clients reach the JSON-RPC endpoint at (agent card) | required for `all` and `control-plane` |
@@ -261,6 +262,9 @@ pub struct ServiceConfig {
     pub role: Role,
     /// `DATABASE_URL`.
     pub database_url: SecretString,
+    /// `ADAM_DATABASE_*`: the direct URL and the pool (Postgres only; see
+    /// [`DatabaseSettings`](crate::database::DatabaseSettings)).
+    pub database: crate::database::DatabaseSettings,
     /// `NOTIFY_LOCAL_ONLY`: keep this process's run events local, without
     /// `NOTIFY`. Read by every role: every role runs the `notify` component.
     pub notify_local_only: bool,
@@ -436,6 +440,7 @@ impl ServiceConfig {
         });
         Self {
             role,
+            database: crate::database::DatabaseSettings::parse(lookup, &database_url, problems),
             database_url: SecretString::from(database_url),
             notify_local_only,
             a2a_bearer_tokens,
