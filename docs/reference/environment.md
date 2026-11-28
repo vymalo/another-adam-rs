@@ -132,7 +132,8 @@ sign with the process turn key.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `RUN_CERT_ISSUER` | which adapter issues the chain: `broker` (built), or `openbao` once A6 lands; anything else is exit 78 | required with the others |
+| `RUN_CERT_ISSUER` | which adapter issues the chain: `broker` (the internal contract v1), or `openbao` (the PKI mount directly, A6); anything else is exit 78 | required with the others |
+| `RUN_CERT_OPENBAO_MOUNT`, `RUN_CERT_OPENBAO_ROLE`, `RUN_CERT_OPENBAO_AUTH_MOUNT`, `RUN_CERT_OPENBAO_AUTH_ROLE` | the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**required**); a missing role is exit 78. **The role must pin the SAN to the caller** — a role that signs whatever the pod presents turns a compromised pod into a CA for its own identity; that property is the deployment's to enforce (*unverified* against OpenBao's documentation) | `pki`, `kubernetes`; the roles are required |
 | `RUN_CERT_ISSUER_URL` | the broker's base URL; adam posts to `{URL}/internal/runs/{run}/certificate` (a path prefix on the URL is kept) | required |
 | `RUN_CERT_TOKEN_FILE` | the projected service-account token, **re-read on every call**, never from the environment's value; never in a log, `Debug` or an error | required |
 | `RUN_CERT_CA_FILE` | a PEM bundle trusted for the broker beside the system roots; a file that cannot be read or holds no certificate is exit 78 | unset: the system roots |
