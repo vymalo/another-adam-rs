@@ -37,10 +37,6 @@ subagent_edit	2379	594
 subagent_list	784	196
 subagent_read	1115	278
 subagent_send	769	192
-<<<<<<< HEAD
-subagent_start	3969	992
-=======
 subagent_start	3893	973
->>>>>>> origin/main
 ui_catalog	474	118
 write_file	975	243
