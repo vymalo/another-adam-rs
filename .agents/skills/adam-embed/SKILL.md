@@ -88,7 +88,10 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
      recorded with the call (`HookedOutput`) or the message (`MessageDecision`). A hook gets no `Ctx`
      and adds no step of its own. An embedded host gives its hooks to `adam-engine` with
      `EngineBuilder::hooks`/`.plugin` (below), which runs them in every agent before an agent file's
-     `plugins:`.
+     `plugins:`. A host that builds folder agents through the assembly instead gives the same set
+     with `AgentDef::bind(..)?.hooks(set)` (`adam::BoundDef::hooks`), which installs it on the root
+     and every subagent; `adam_service::HooksSettings::hook_set_for(agent, scrub)` turns a
+     deployment's `ADAM_HOOKS_FILE` into one (ADR 0050, slice P2).
      https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
    * **Limiting commands in your own tools** (ADR 0065): `adam_code_tools::Governor` pairs an
      `adam_budget::Admission` (`adam-admission-local`'s `LocalAdmission` over a `Budget`) with a
@@ -113,7 +116,7 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
 4. **Configuration** is the host's: `adam-host` never reads the environment. With
    `adam-service` the variables are `ROLE`, `DATABASE_URL`, `A2A_BEARER_TOKENS` (fail closed:
    none, no A2A server), `PUBLIC_URL`, `LISTEN_ADDR`, `WORKERS`, `WORKER_ID`, `MODEL_BASE_URL`,
-   `MODEL_API_KEY`, `MODEL`, and the optional `MODEL_CONTEXT_WINDOW` (the window a `usage/v1` report says for the alias
+   `MODEL_API_KEY`, `MODEL`, and the optional `DEFAULT_MODEL_CONTEXT_WINDOW` (the window a `usage/v1` report says for the alias
    `MODEL`) (`crates/adam-service/README.md`, "Environment"). Parse yours with
    `parse_or`, `parse_flag` into the same list of problems.
 5. **Exit codes**: map a failed `serve` with `adam_service::exit_code` (78 configuration, 69
