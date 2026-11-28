@@ -106,6 +106,7 @@ fn is_local(manifest: &AgentManifest, target: &SessionTarget) -> bool {
 /// A remote subagent's rounds are runs of an agent of its own, and the ADR refuses every option
 /// but `time_limit`, `max_rounds` and `instructions` on one: the loop's defaults stand for the
 /// rest.
+#[allow(clippy::too_many_arguments)] // the one function both callers share; each argument is one fact
 pub(crate) fn bounds_of(
     manifest: &AgentManifest,
     target: &SessionTarget,

@@ -1376,7 +1376,7 @@ mod cases {
         let wait_call = "wait_1".to_owned();
         assert!(matches!(
             &state.pending_wait,
-            Some(PendingWait::Session(PendingSession { call_id, tool, session: s }))
+            Some(PendingWait::Session(PendingSession { call_id, tool, session: s, .. }))
                 if *call_id == wait_call && tool == "subagent_read" && *s == session
         ));
         assert_ne!(parked.status, RunStatus::Done);
@@ -3716,7 +3716,7 @@ mod cases {
         let parked = wait_waiting_on_a_session(&rt, second).await;
         assert!(matches!(
             &conversation(&rt, &parked).await.pending_wait,
-            Some(PendingWait::Session(PendingSession { call_id, tool, session: s }))
+            Some(PendingWait::Session(PendingSession { call_id, tool, session: s, .. }))
                 if call_id == "wait_1" && tool == "subagent_read" && *s == session
         ));
         rig.child_gate.release.notify_one();
@@ -4665,7 +4665,15 @@ mod cases {
         let requests = rig.child_mock.requests();
         assert_eq!(requests.len(), 1, "only the admitted start ran a round");
         let system = requests[0].system.clone().unwrap_or_default();
-        assert_eq!(system, "catalog: alpha");
+        // The catalog of the admitted skill, after the sentence about `after_previous` every agent
+        // above a parallel limit of one is sent.
+        assert_eq!(
+            system,
+            format!(
+                "{}\n\ncatalog: alpha",
+                adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION
+            )
+        );
         assert!(!system.contains("beta"), "{system}");
     }
 
