@@ -224,9 +224,11 @@ struct Summarised {
     vetoed: Option<String>,
     /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
     /// step itself: a replay that finds the step recorded asks no hook again, and the loop
-    /// performs the action as its own journaled step after this one. Absent when no hook asked
-    /// for one, and from a record written before H1d.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// performs the action as its own journaled step after this one. **Always written** (`null`
+    /// when no hook asked for one) — the `compact:` step is itself the step of the `Compact`
+    /// action (decision 11), so its record says plainly that it carries no further action — and
+    /// `null` from a record written before H1d.
+    #[serde(default)]
     action: Option<adam_plugin::HookAction>,
 }
 
@@ -985,10 +987,7 @@ fn ask_end(
         // A plugin decided: the verdict is the decision. An action is a decision with something to
         // perform beyond the verdict (slice H1d): the end is allowed, and the action (recorded
         // here) is performed as the loop's own step after this one.
-        Ok(Some(adam_plugin::Decided {
-            plugin,
-            verdict,
-        })) => Ok(match verdict {
+        Ok(Some(adam_plugin::Decided { plugin, verdict })) => Ok(match verdict {
             Decision::Continue => one("allow", None, Some(plugin), None),
             Decision::Act(action) => one("allow", None, Some(plugin), Some(action)),
             Decision::Deny(reason) if continuations >= cap => {
@@ -1006,12 +1005,7 @@ fn ask_end(
             ),
         }),
         Err(error) if error.is_retryable() => Err(format!("{}: {}", error.plugin, error.reason)),
-        Err(error) => Ok(one(
-            "failed",
-            Some(error.reason),
-            Some(&error.plugin),
-            None,
-        )),
+        Err(error) => Ok(one("failed", Some(error.reason), Some(&error.plugin), None)),
     }
 }
 
@@ -3719,7 +3713,7 @@ impl LlmAgent {
         // already `Failed` in the store (that is what told the token), so this result is dropped
         // by the worker's commit.
         if ctx.is_cancelled() {
-            return Ok((Flow::Fail(CANCELLED.into()), early));
+            return Ok((Flow::Fail(CANCELLED.into()), early, None));
         }
         // A 402 is the person's usage limit reached for the model the call named: a run with another
         // model tries it once, and parks only when none is left (ADR 0064, amended 2026-11-25). The
@@ -3730,7 +3724,7 @@ impl LlmAgent {
             if let Some(mut early) = early {
                 early.settle().await;
             }
-            return Ok((flow, None));
+            return Ok((flow, None, None));
         }
         // A refusal that parks the run (ADR 0067): the conversation stays as it was before the call,
         // which is made again when the run wakes. The calls that started end; their results go.
@@ -3740,7 +3734,7 @@ impl LlmAgent {
             if let Some(mut early) = early {
                 early.settle().await;
             }
-            return Ok((flow, None));
+            return Ok((flow, None, None));
         }
         // Anything else the endpoint answered ends a wait on it; a retry keeps it, since the state of
         // a failed transition is not kept.
@@ -3811,6 +3805,7 @@ impl LlmAgent {
                 // the ones the first try took): the rounds are counted either way, and only the
                 // history waits.
                 seen_at += self.told(ctx, state, &reports, !answered_stale).await?;
+                turn_action = action;
                 (response, stream)
             }
             // A recorded error is replayed forever on crash-replay, but a
@@ -3836,7 +3831,11 @@ impl LlmAgent {
             // The provider rejected the prompt as too long: the history is compacted once, in the
             // next transition, and the turn is tried again.
             Err(f) if f.context_length => {
-                return Ok((self.rejected_as_too_long(state, &f.message), early));
+                return Ok((
+                    self.rejected_as_too_long(state, &f.message),
+                    early,
+                    turn_action.clone(),
+                ));
             }
             // The provider refused the request itself: if images no earlier request carried are in
             // it, they may be why.
@@ -3846,17 +3845,16 @@ impl LlmAgent {
                     // Images left the history in place: count it afresh next turn.
                     self.forget_chars(run);
                 }
-                return Ok((flow, early));
+                return Ok((flow, early, turn_action.clone()));
             }
             Err(f) => {
                 let flow = match &f.locked {
                     Some(locked) => self.switched_on_lock(ctx, state, locked, &f.message).await,
                     None => Flow::Fail(format!("model call failed: {}", f.message)),
                 };
-                return Ok((flow, early));
+                return Ok((flow, early, turn_action.clone()));
             }
         };
-        turn_action = action;
 
         let ModelResponse {
             mut message,
@@ -3878,6 +3876,7 @@ impl LlmAgent {
             return Ok((
                 Flow::Fail("model call failed: the response is not an assistant message".into()),
                 early,
+                turn_action.clone(),
             ));
         }
         state.turns += 1;
@@ -3967,7 +3966,11 @@ impl LlmAgent {
         if let Some(limit) = state.limit.as_ref().map(|hit| hit.limit) {
             let said = state.announced.clone().unwrap_or(text);
             if said.trim().is_empty() {
-                return Ok((Flow::Fail(self.limit_message(state, limit)), early));
+                return Ok((
+                    Flow::Fail(self.limit_message(state, limit)),
+                    early,
+                    turn_action.clone(),
+                ));
             }
             // No turn is left for a correction: an answer that does not match fails the round.
             if let Some(flow) = self.report_gate(state, &said, false) {
@@ -3996,6 +3999,7 @@ impl LlmAgent {
                         "artifacts": state.artifacts,
                     })),
                     early,
+                    turn_action.clone(),
                 ));
             }
             // Reasoning that filled the output limit before any word is no answer: the model is
@@ -4012,6 +4016,7 @@ impl LlmAgent {
                             state.thinking_cuts
                         )),
                         early,
+                        turn_action.clone(),
                     ));
                 }
                 // A cut turn with nothing the model will see (no reasoning echoed back, no raw
@@ -4126,10 +4131,14 @@ impl LlmAgent {
         let limit = match (reason, self.history_budget(state)) {
             (CompactionReason::Budget, budget) => budget.unwrap_or(estimate),
             (CompactionReason::Overflow, budget) => budget.unwrap_or(estimate).min(estimate),
-            // A hook asked for one (ADR 0050, decision 11, slice H1d): within ADR 0044's bound,
-            // and the cut is the same the budget would take.
+            // A hook asked for one (ADR 0050, decision 11, slice H1d): within ADR 0044's bound
+            // (`MAX_COMPACTIONS`, above) the bound is its only cap — a requested compaction cuts
+            // even when fewer than two turns would drop.
             (CompactionReason::Requested, budget) => budget.unwrap_or(estimate),
         };
+        if matches!(reason, CompactionReason::Requested) {
+            return compaction::cut_point_requested(&state.messages, limit);
+        }
         compaction::cut_point(&state.messages, limit)
     }
 
@@ -5366,7 +5375,8 @@ impl LlmAgent {
             // `compact:<n>:<turn>` (within ADR 0044's bound); a declared action becomes
             // `action:<turn>:<i>`. Recorded in the step, never asked again on a replay.
             if let Some(asked) = call_action.take() {
-                self.apply_requested_action(ctx, state, asked, state.turns).await?;
+                self.apply_requested_action(ctx, state, asked, state.turns)
+                    .await?;
             }
             // Its result is committed before the next call runs (see `step`).
             if effect && !state.pending_calls.is_empty() {
@@ -5431,10 +5441,7 @@ impl LlmAgent {
                     Some(plugin) => {
                         let cx = adam_plugin::HookCtx {
                             run: ctx.run_id().to_string(),
-                            root_run: state
-                                .root_run
-                                .unwrap_or_else(|| ctx.run_id())
-                                .to_string(),
+                            root_run: state.root_run.unwrap_or_else(|| ctx.run_id()).to_string(),
                             agent: self.name.clone(),
                             point: "action",
                             key: format!("action:{turn}:0"),
@@ -5449,8 +5456,8 @@ impl LlmAgent {
                         };
                         let plugin = plugin.clone();
                         let plugin_name = plugin.name().to_owned();
-                        let outcome: Result<adam_plugin::ActionOutcome, String> =
-                            ctx.step(&id, move || async move {
+                        let outcome: Result<adam_plugin::ActionOutcome, String> = ctx
+                            .step(&id, move || async move {
                                 let result = plugin.perform(&cx, &action).await;
                                 Ok(adam_plugin::ActionOutcome::from(result)
                                     .with_plugin(plugin_name.clone()))
@@ -5522,7 +5529,8 @@ impl LlmAgent {
     /// Run the first `n` owed calls at the same time ([`schedule`]): reserve their journal steps in
     /// call order, drive them in this task, and apply the results in call order. `Some(flow)` ends the
     /// transition (a cancel); `None` means the segment is applied and the loop goes on.
-    async fn run_segment(        &self,
+    async fn run_segment(
+        &self,
         ctx: &mut Ctx,
         state: &mut Conversation,
         n: usize,
@@ -8010,9 +8018,9 @@ fn decide_before(
         )
     };
     let mut refuse = |verdict: &str,
-                       reason: String,
-                       plugin: Option<&str>,
-                       action: Option<&adam_plugin::HookAction>| {
+                      reason: String,
+                      plugin: Option<&str>,
+                      action: Option<&adam_plugin::HookAction>| {
         let decision = match plugin {
             Some(plugin) => {
                 HookDecision::new(HookDecision::TOOL_BEFORE, verdict, Some(&reason)).by(plugin)
@@ -8036,14 +8044,24 @@ fn decide_before(
             if !changes_access(args) {
                 return Ok(None);
             }
-            Ok(Some(refuse(HookDecision::FAILED, changed_access(), None, action.as_ref())))
+            Ok(Some(refuse(
+                HookDecision::FAILED,
+                changed_access(),
+                None,
+                action.as_ref(),
+            )))
         }
         Ok(Decision::Act(asked)) => {
             *action = Some(asked);
             if !changes_access(args) {
                 return Ok(None);
             }
-            Ok(Some(refuse(HookDecision::FAILED, changed_access(), None, action.as_ref())))
+            Ok(Some(refuse(
+                HookDecision::FAILED,
+                changed_access(),
+                None,
+                action.as_ref(),
+            )))
         }
         Ok(Decision::Deny(reason)) => Ok(Some(refuse(
             HookDecision::DENY,
@@ -9217,8 +9235,7 @@ impl LlmAgent {
         let mut turn_action: Option<adam_plugin::HookAction> = None;
         if state.pending_calls.is_empty() {
             state.messages.append(&mut state.deferred);
-            let (next, batch, action) =
-                self.model_turn(ctx, &mut state, context.as_ref()).await?;
+            let (next, batch, action) = self.model_turn(ctx, &mut state, context.as_ref()).await?;
             flow = next;
             early = batch;
             turn_action = action;
@@ -9232,7 +9249,8 @@ impl LlmAgent {
                     batch.settle().await;
                 }
                 if let Some(action) = turn_action.take() {
-                    self.apply_requested_action(ctx, &mut state, action, state.turns)
+                    let turn = state.turns;
+                    self.apply_requested_action(ctx, &mut state, action, turn)
                         .await?;
                 }
                 return Ok(Transition::Continue(state));
@@ -9249,7 +9267,8 @@ impl LlmAgent {
         // a declared action becomes `action:<turn>:<i>` with the plugin's `perform`. Recorded
         // in the step, never asked again on a replay.
         if let Some(action) = turn_action.take() {
-            self.apply_requested_action(ctx, &mut state, action, state.turns)
+            let turn = state.turns;
+            self.apply_requested_action(ctx, &mut state, action, turn)
                 .await?;
         }
         // Whatever the turn did not use (a limit answered its calls, a barrier came first, a stream

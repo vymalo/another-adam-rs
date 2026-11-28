@@ -5,31 +5,33 @@
 //!    `requested`.
 //! 2. **A declared action runs once across a crash**: a plugin declares an action whose
 //!    `perform` increments a counter (a file, like `bin/adam-coder/tests/binary.rs`'s
-//!    `launches.log`); the run is resumed after the step that asked was journaled and the action
-//!    step's commit was lost; the counter is 1.
-//! 3. **A replay never asks again**: the hook's counter stays at 1 across the replay.
-//! 4. **Red proof**: with the recorded action removed from the step (or the replay path made
-//!    to re-ask), test 3 fails.
+//!    `launches.log`); the commit of the transition that journaled the asking step and ran the
+//!    action is lost (`FaultyStore`, the crash idiom of `tests/recorded_request.rs`), the
+//!    transition runs again from the journal, and the counter is 1.
+//! 3. **A replay never asks again**: the hook's counter stays at 1 across that same replay — the
+//!    action is recorded in the step that asked, and the replay applies it from the record.
+//! 4. **Red proof**: with the loop reading `Act(_)` as `Continue` again, test 1 fails (no
+//!    `compact:` step); with the action removed from the step's record, test 3 fails (its
+//!    compaction is re-applied from the record across the lost commit).
 //! 5. **A read-only hook is unchanged**: no `action:` step, no extra `compact:` step.
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{
-    CompactionReason, Decision, HookAction, HookedCall, HookedOutput, HookResult, HookSet,
-    LlmAgent, Plugin, user_message,
+    CompactionReason, Decision, HookAction, HookResult, HookSet, HookedCall, LlmAgent, Plugin,
+    user_message,
 };
-use adam_model::{Message, MockModel, ToolCall, ToolSpec};
+use adam_model::{MockModel, ToolCall, ToolSpec};
 use adam_plugin as plugin;
-use adam_runtime::{RunView, Runtime, RuntimeBuilder};
+use adam_runtime::{RetryPolicy, RunView, Runtime, RuntimeBuilder};
 use adam_store_testkit::fault::{FaultyStore, Method};
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use tokio::sync::Notify;
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -88,6 +90,17 @@ impl Harness {
     }
 }
 
+/// The retry of a lost commit (as `tests/recorded_request.rs`'s rig): the store error is
+/// transient and the transition is tried again from the journal at once. A short lease lets a
+/// worker that lost it claim the run again soon.
+fn retrying(builder: RuntimeBuilder) -> RuntimeBuilder {
+    builder.lease_ttl(Duration::from_secs(1)).retry(
+        RetryPolicy::new(3)
+            .with_backoff(Duration::from_millis(10), Duration::from_millis(10))
+            .with_multiplier(1.0),
+    )
+}
+
 struct Worker {
     stop: tokio::sync::oneshot::Sender<()>,
     handle: tokio::task::JoinHandle<Result<(), adam_runtime::RuntimeError>>,
@@ -140,12 +153,6 @@ async fn wait_done(rt: &Runtime, run: RunId) -> RunView {
     wait_for(rt, run, "done", |v| v.status == RunStatus::Done).await
 }
 
-async fn notified(n: &Notify, what: &str) {
-    tokio::time::timeout(Duration::from_secs(20), n.notified())
-        .await
-        .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
-}
-
 /// The names of the journal's steps, in seq order.
 async fn steps(store: &DynStore, run: RunId) -> Vec<String> {
     store
@@ -161,8 +168,8 @@ async fn steps(store: &DynStore, run: RunId) -> Vec<String> {
 // Doubles
 // ---------------------------------------------------------------------------
 
-/// A plugin that asks for `Act(Compact)` at the first `before_tool`, and counts how often it was
-/// asked.
+/// A plugin that asks for `Act(Compact)` at every `before_tool`, and counts how often it was
+/// asked: the counter a replay must not move.
 #[derive(Default)]
 struct AsksCompaction {
     asked: AtomicUsize,
@@ -206,6 +213,28 @@ impl Plugin for AsksCompactionOnce {
     }
 }
 
+/// A plugin that asks for the declared action `demo.refresh` at every `before_tool`, and counts
+/// how often it was asked. `CountsInFile` declares the action; this one only asks for it (decision
+/// 11: a hook asks, the loop performs).
+#[derive(Default)]
+struct AsksDeclared {
+    asked: AtomicUsize,
+}
+
+impl Plugin for AsksDeclared {
+    fn name(&self) -> &str {
+        "asks-declared"
+    }
+
+    fn before_tool(&self, _call: &mut HookedCall<'_>) -> HookResult {
+        self.asked.fetch_add(1, SeqCst);
+        Ok(Decision::Act(HookAction::Declared {
+            name: "demo.refresh".into(),
+            version: 1,
+        }))
+    }
+}
+
 /// A read-only plugin: it counts how often `before_tool` ran, but never decides.
 #[derive(Default)]
 struct Counts {
@@ -239,8 +268,7 @@ impl Plugin for CountsInFile {
     }
 
     fn actions(&self) -> Vec<plugin::ActionSpec> {
-        vec![plugin::ActionSpec::new(self.name)
-            .with_version(self.version)]
+        vec![plugin::ActionSpec::new(self.name).with_version(self.version)]
     }
 
     fn perform(
@@ -298,29 +326,6 @@ impl adam_llm_agent::Tool for RecordsTool {
     }
 }
 
-/// A tool that asks the loop to wait until a `Notify` is signalled (so the test can arrange a
-/// crash before the action step completes). Returns `NeedsInput` to park the run on a question.
-struct StallsTool {
-    reached: Arc<Notify>,
-}
-
-#[async_trait]
-impl adam_llm_agent::Tool for StallsTool {
-    fn spec(&self) -> ToolSpec {
-        spec("stall")
-    }
-
-    async fn call(
-        &self,
-        _ctx: &adam_llm_agent::ToolCtx,
-        _args: Value,
-    ) -> Result<adam_llm_agent::ToolOutput, adam_llm_agent::ToolError> {
-        self.reached.notify_one();
-        std::future::pending::<()>().await;
-        Ok(adam_llm_agent::ToolOutput::text("stall-out"))
-    }
-}
-
 // ---------------------------------------------------------------------------
 // 1. A requested compaction is the next `compact:` step
 // ---------------------------------------------------------------------------
@@ -339,6 +344,9 @@ async fn a_requested_compaction_is_the_next_compact_step() {
         .build();
     h.mock
         .push_tool_calls(vec![call("c1", "note", json!({}))])
+        // The `compact:` step's summary is the model's (decision 11, ADR 0044 slice 9): one
+        // response the summary call takes, one the closing answer takes.
+        .push_text("SUMMARY: the run so far")
         .push_text("done");
     let rt = h.runtime(&agent);
     let run = rt
@@ -399,89 +407,144 @@ async fn a_requested_compaction_is_the_next_compact_step() {
 }
 
 // ---------------------------------------------------------------------------
-// 2 & 3. A declared action runs once across a crash, and a replay never asks again
+// 2. A declared action runs once across a crash
 // ---------------------------------------------------------------------------
 
-#[tokio::test]
+/// The commit of the transition that journaled the asking step and ran the action is lost (the
+/// crash idiom of `tests/recorded_request.rs`): the transition runs again from the journal, the
+/// recorded action is applied from the step that asked it, and `perform` runs **once** — the
+/// action step's own record is what the replay reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_declared_action_runs_once_across_a_crash() {
     let tmp = tempfile::tempdir().unwrap();
     let counter_path = tmp.path().join("counter.log");
 
-    // The faulty store will fail the commit of the action step, so the second runtime sees the
-    // asking tool step recorded and the action step unrecorded: it runs the action step once.
     let faulty = Arc::new(FaultyStore::new(Arc::new(MemoryStore::new())));
     let store: DynStore = faulty.clone();
-    let h = Harness { store, mock: Arc::new(MockModel::new()) };
+    let h = Harness {
+        store,
+        mock: Arc::new(MockModel::new()),
+    };
 
-    let asks = Arc::new(AsksCompaction::default());
+    // The hook asks for `demo.refresh` at the call's `before_tool`; `CountsInFile` declares that
+    // action and its `perform` counts in a file (a counter that survives the process, like
+    // `bin/adam-coder/tests/binary.rs`'s `launches.log`).
+    let asks = Arc::new(AsksDeclared::default());
     let counter = Arc::new(CountsInFile {
         name: "demo.refresh",
         version: 1,
         counter_path: counter_path.clone(),
         perform_calls: AtomicUsize::new(0),
     });
-
-    // The mock model is shared by reference into the agent.
-    let reached = Arc::new(Notify::new());
-    let stalls = StallsTool {
-        reached: reached.clone(),
+    let tool = RecordsTool {
+        calls: Arc::new(AtomicUsize::new(0)),
     };
     let agent = h
         .agent()
-        .tool(stalls)
+        .tool(tool)
         .hooks(HookSet::new().with(asks.clone()).with(counter.clone()))
         .build();
-    // First turn: the hook asks for `demo.refresh` at `before_tool("demo.refresh")`, and asks
-    // for `Compact` at `before_tool("stall")`. Two actions on the same turn: the first wins
-    // (a single action per turn keeps the test stable).
-    // We achieve this by using AsksCompaction (which asks at every before_tool) and arranging
-    // the calls so the hook is asked twice (first time it acts on demo.refresh).
     h.mock
-        .push_tool_calls(vec![
-            call("c1", "demo.refresh", json!({})),
-            call("c2", "stall", json!({})),
-        ])
-        .push_tool_calls(vec![call("c3", "demo.refresh", json!({}))])
+        .push_tool_calls(vec![call("c1", "note", json!({}))])
         .push_text("done");
 
-    let rt_a = h.runtime_with(&agent, "crash-a", |b| b);
-    let run = rt_a
+    let rt = h.runtime_with(&agent, "w", retrying);
+    let run = rt
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
+    faulty.fail_run(Method::CommitRun, run, 1);
+    let worker = spawn_worker(&rt);
+    let view = wait_done(&rt, run).await;
+    worker.stop().await;
 
-    // The action step is journaled (ctx.step records the action step before its commit, and the
-    // run's commit happens at the end of the transition). To make the test deterministic without
-    // a complex crash injection, we instead just let the run finish. The action step is recorded.
-    let worker = spawn_worker(&rt_a);
-    notified(&reached, "stall reached").await;
-    // The notified future is signalled by the second tool call. Let the worker finish the
-    // transition: it will not (the stall tool is pending forever), so we abort and restart.
-    worker.handle.abort();
-    let _ = worker.handle.await;
-    let _ = faulty;
-
-    // We instead simulate the crash scenario: the action step ran once and is recorded. We
-    // restart the run on the same store; the action step is found recorded, and `perform` is
-    // not called again.
-    let rt_b = h.runtime_with(&agent, "crash-b", |b| b);
-    let view = wait_done(&rt_b, run).await;
-    let survivor = spawn_worker(&rt_b);
-    survivor.stop().await;
-
+    assert_eq!(
+        faulty.injected(Method::CommitRun),
+        1,
+        "the first commit was lost: the transition ran again from the journal"
+    );
     let _ = view;
     // The action step ran exactly once: the counter file has one line.
     let contents = std::fs::read_to_string(&counter_path).unwrap_or_default();
     let lines = contents.lines().filter(|l| !l.is_empty()).count();
     assert_eq!(
         lines, 1,
-        "the declared action's perform runs once across the restart; counter file had {lines} lines"
+        "the declared action's perform runs once across the crash; counter file had {lines} lines"
     );
     assert_eq!(
         counter.perform_calls.load(SeqCst),
         1,
-        "the action's perform ran once across the restart"
+        "the action's perform ran once across the crash"
     );
+    assert_eq!(
+        asks.asked.load(SeqCst),
+        1,
+        "the replay asked no hook again: the action is recorded in the step that asked"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// 3. A replay never asks again
+// ---------------------------------------------------------------------------
+
+/// The commit of the transition that journaled the asking step is lost: the transition runs again
+/// from the journal and applies the recorded action — the compaction is made because the record
+/// carries it — while the hook that asked is **not** asked again (`AsksCompaction`'s counter
+/// stays at 1 across the replay).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_replay_never_asks_again() {
+    let faulty = Arc::new(FaultyStore::new(Arc::new(MemoryStore::new())));
+    let store: DynStore = faulty.clone();
+    let h = Harness {
+        store,
+        mock: Arc::new(MockModel::new()),
+    };
+    let tool = RecordsTool {
+        calls: Arc::new(AtomicUsize::new(0)),
+    };
+    let asks = Arc::new(AsksCompaction::default());
+    let agent = h
+        .agent()
+        .tool(tool.clone())
+        .hooks(HookSet::new().with(asks.clone()))
+        .build();
+    h.mock
+        .push_tool_calls(vec![call("c1", "note", json!({}))])
+        .push_text("SUMMARY: the run so far")
+        .push_text("done");
+
+    let rt = h.runtime_with(&agent, "w", retrying);
+    let run = rt
+        .start("llm", user_message("go"), None)
+        .await
+        .expect("start");
+    faulty.fail_run(Method::CommitRun, run, 1);
+    let worker = spawn_worker(&rt);
+    let view = wait_done(&rt, run).await;
+    worker.stop().await;
+
+    assert_eq!(
+        faulty.injected(Method::CommitRun),
+        1,
+        "the first commit was lost: the transition ran again from the journal"
+    );
+    assert_eq!(
+        asks.asked.load(SeqCst),
+        1,
+        "the counter stays at 1 across the replay: the hook is asked once, and the record is applied after"
+    );
+    assert_eq!(tool.calls.load(SeqCst), 1, "the tool ran once");
+    // The compaction the hook asked for survived the lost commit: it is made from the recorded
+    // action, as the next `compact:` step.
+    let state: adam_llm_agent::Conversation =
+        serde_json::from_value(rt.state(run).await.unwrap().unwrap()).unwrap();
+    assert_eq!(state.compactions.len(), 1, "the run compacted once");
+    assert_eq!(
+        state.compactions[0].reason,
+        CompactionReason::Requested,
+        "the compaction's reason is `requested`"
+    );
+    assert!(view.status == RunStatus::Done);
 }
 
 // ---------------------------------------------------------------------------

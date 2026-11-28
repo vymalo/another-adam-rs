@@ -697,12 +697,9 @@ impl HookSet {
     /// the one to perform it.
     #[must_use]
     pub fn declarer_of(&self, name: &str) -> Option<&Arc<dyn Plugin>> {
-        self.plugins.iter().find(|plugin| {
-            plugin
-                .actions()
-                .iter()
-                .any(|spec| spec.name == name)
-        })
+        self.plugins
+            .iter()
+            .find(|plugin| plugin.actions().iter().any(|spec| spec.name == name))
     }
 
     fn run(&self, point: &str, one: impl FnMut(&Arc<dyn Plugin>) -> HookResult) -> HookResult {
@@ -937,10 +934,7 @@ mod tests {
         let error = futures::executor::block_on(plugin.perform(&cx, &HookAction::Compact))
             .expect_err("a hook that does not declare an action cannot perform it");
         assert_eq!(error.class, ErrorClass::Invalid);
-        assert!(
-            error.reason.contains("does not declare"),
-            "{error}"
-        );
+        assert!(error.reason.contains("does not declare"), "{error}");
     }
 
     /// A declared action is a `HookAction::Declared { name, version }` with the version the plugin
