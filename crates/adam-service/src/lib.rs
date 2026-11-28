@@ -19,9 +19,9 @@ pub use adam_model_openai::{OpenAiConfigError, endpoint_for_logs};
 #[cfg(feature = "mcp")]
 pub use config::McpSettings;
 pub use config::{
-    A2aSettings, ActivitySettings, CardSigning, ConfigError, MAX_CONTEXT_WINDOW, ModelConfig,
-    PromptCacheKey, PushSettings, ServiceConfig, SessionSettings, WorkerSettings, is_worker_id,
-    parse_dir, parse_file, parse_flag, parse_or,
+    A2aSettings, ActivitySettings, CardSigning, ConfigError, MAX_CONTEXT_WINDOW, MEMORY_URL_ENV,
+    MemoryStore, ModelConfig, PromptCacheKey, PushSettings, ServiceConfig, SessionSettings,
+    WorkerSettings, is_worker_id, parse_dir, parse_file, parse_flag, parse_memory_url, parse_or,
 };
 pub use exit::{
     EX_CONFIG, EX_GENERAL, EX_OSERR, EX_SOFTWARE, EX_UNAVAILABLE, exit_code, exit_code_with,
