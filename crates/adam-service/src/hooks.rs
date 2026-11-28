@@ -629,7 +629,7 @@ mod tests {
         let script = r#"#!/bin/sh
 while IFS= read -r line; do
   case $line in
-    *hello*) printf '%s\n' '{"protocol":"adam-hooks/1","name":"slow","version":1}' ;;
+    *hello*) printf '%s\n' '{"type":"hello","protocol":"adam-hooks/1","name":"slow","version":1}' ;;
     *shutdown*) exit 0 ;;
   esac
 done

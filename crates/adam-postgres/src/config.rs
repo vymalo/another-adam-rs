@@ -21,6 +21,8 @@ use tokio_postgres::{Client, Config as DriverConfig};
 use tokio_postgres_rustls::MakeRustlsConnect;
 use url::Url;
 
+use crate::pool::PoolSettings;
+
 /// How long a store query waits for a free connection before it gives up (`Transient`).
 pub const DEFAULT_WAIT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -201,18 +203,30 @@ impl PgConfig {
         })
     }
 
-    /// Build a pool of at most `max_size` connections. No connection is opened until the first
-    /// query, so this is the lazy constructor.
-    ///
-    /// The timeouts are explicit (deadpool's default is none): a query waits at most
-    /// [`DEFAULT_WAIT_TIMEOUT`] for a connection and opening one takes at most
-    /// [`DEFAULT_CREATE_TIMEOUT`]. A returned connection is recycled with a liveness check.
+    /// Build a pool of at most `max_size` connections with every other setting at its default.
     pub fn pool(&self, max_size: usize) -> StoreResult<Pool> {
         if max_size == 0 {
             return Err(invalid(
                 "a pool of zero connections can never answer a query",
             ));
         }
+        self.build_pool(max_size, crate::DEFAULT_WAIT_TIMEOUT)
+    }
+
+    /// Build a pool from `settings`. No connection is opened until the first query (or the first
+    /// [`spawn_maintenance`](crate::spawn_maintenance) pass, for a minimum).
+    ///
+    /// A query waits at most `acquire_timeout` for a connection and opening one takes at most
+    /// [`DEFAULT_CREATE_TIMEOUT`]. A returned connection is recycled with a liveness check. The
+    /// idle timeout, the lifetime and the minimum are not deadpool settings: they are enforced by
+    /// [`spawn_maintenance`](crate::spawn_maintenance). The statement timeout is not applied here
+    /// either: it is the store's, per transaction.
+    pub fn pool_with(&self, settings: &PoolSettings) -> StoreResult<Pool> {
+        settings.validate().map_err(|e| invalid(e.to_string()))?;
+        self.build_pool(settings.max_connections as usize, settings.acquire_timeout)
+    }
+
+    fn build_pool(&self, max_size: usize, wait: Duration) -> StoreResult<Pool> {
         let manager = Manager::from_config(
             self.config.clone(),
             MakeRustlsConnect::new(self.tls.clone()),
@@ -224,7 +238,7 @@ impl PgConfig {
             .runtime(Runtime::Tokio1)
             .max_size(max_size)
             .timeouts(Timeouts {
-                wait: Some(DEFAULT_WAIT_TIMEOUT),
+                wait: Some(wait),
                 create: Some(DEFAULT_CREATE_TIMEOUT),
                 recycle: Some(DEFAULT_RECYCLE_TIMEOUT),
             })
@@ -277,23 +291,6 @@ impl PgConfig {
     /// and terminate a listener's backend.
     pub fn with_application_name(mut self, name: impl Into<String>) -> Self {
         self.config.application_name(name);
-        self
-    }
-
-    /// Bound every statement of every connection this config opens to `millis` milliseconds
-    /// (`statement_timeout`, sent as a start-up option, after any `options` the URL carried).
-    /// `0` leaves the server's own setting. A statement that runs longer fails with SQLSTATE
-    /// `57014`.
-    pub fn with_statement_timeout_ms(mut self, millis: u64) -> Self {
-        if millis == 0 {
-            return self;
-        }
-        let option = format!("-c statement_timeout={millis}");
-        let options = match self.config.get_options() {
-            Some(existing) if !existing.is_empty() => format!("{existing} {option}"),
-            _ => option,
-        };
-        self.config.options(&options);
         self
     }
 
@@ -726,21 +723,24 @@ mod tests {
 
     /// `sqlx` read the query with `Url::query_pairs` (`form_urlencoded`), where `+` is a space. A
     /// URL that spells a space that way worked before this crate existed and must keep working:
+    /// A pooled URL must carry no start-up option the pool adds: PgBouncer drops them.
     #[test]
-    fn a_statement_timeout_joins_the_url_options() {
-        let config =
-            parse("postgres://u@h/d?options=-c+search_path%3Dadam").with_statement_timeout_ms(2500);
-        assert_eq!(
-            config.driver().get_options(),
-            Some("-c search_path=adam -c statement_timeout=2500")
-        );
-        let bare = parse("postgres://u@h/d").with_statement_timeout_ms(2500);
-        assert_eq!(
-            bare.driver().get_options(),
-            Some("-c statement_timeout=2500")
-        );
-        let off = parse("postgres://u@h/d").with_statement_timeout_ms(0);
-        assert_eq!(off.driver().get_options(), None);
+    fn building_a_pool_adds_no_startup_option() {
+        let config = parse("postgres://u@h/d");
+        config.pool_with(&PoolSettings::default()).expect("a pool");
+        assert_eq!(config.driver().get_options(), None);
+    }
+
+    #[test]
+    fn a_pool_with_bad_settings_is_refused_naming_the_key() {
+        let config = parse("postgres://u@h/d");
+        let settings = PoolSettings {
+            min_connections: 99,
+            ..PoolSettings::default()
+        };
+        let err = config.pool_with(&settings).unwrap_err().to_string();
+        assert!(err.contains("database.pool.minConnections"), "{err}");
+        assert!(config.pool(0).is_err());
     }
 
     /// `application_name=adam+coder` names the process "adam coder", not "adam+coder".

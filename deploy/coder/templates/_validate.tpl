@@ -17,6 +17,26 @@ from service.yaml, which every render contains, so they always run.
 {{- fail "database.enabled=false needs database.existingSecret.name (a Secret in the release namespace whose key, `uri` by default, holds the Postgres connection string): every pod needs DATABASE_URL" -}}
 {{- end -}}
 {{- /* The Cluster's PostgreSQL: 18 or later (adam ADR 0082, decision 11; the store refuses an older server at startup, exit 78). A tag whose major is below 18 is refused here, at render time. */ -}}
+{{- /* The database's pool and direct URL (adam ADR 0092): the bounds the process enforces at startup, refused here first. */ -}}
+{{- $dbPool := default dict .Values.database.pool -}}
+{{- $dbDirect := default dict .Values.database.directUrlSecret -}}
+{{- if and (not $dbDirect.name) (ne (default "uri" $dbDirect.key) "uri") -}}
+{{- fail "database.directUrlSecret.key is set but database.directUrlSecret.name is empty: name the Secret that holds the database's own URL" -}}
+{{- end -}}
+{{- if and $dbDirect.name (eq (toString $dbDirect.name) (toString $dbSecret)) (eq (default "uri" $dbDirect.key) (default "uri" .Values.database.existingSecret.key)) -}}
+{{- fail "database.directUrlSecret is the same Secret key as database.existingSecret: the direct URL must differ from DATABASE_URL (leave directUrlSecret empty to use DATABASE_URL)" -}}
+{{- end -}}
+{{- range $key, $bounds := dict "pool.maxConnections" (list $dbPool.maxConnections 2 65535) "pool.minConnections" (list $dbPool.minConnections 0 65535) "pool.acquireTimeoutMs" (list $dbPool.acquireTimeoutMs 1 2592000000) "pool.idleTimeoutMs" (list $dbPool.idleTimeoutMs 0 2592000000) "pool.maxLifetimeMs" (list $dbPool.maxLifetimeMs 0 2592000000) "statementTimeoutMs" (list .Values.database.statementTimeoutMs 0 86400000) -}}
+{{- $v := index $bounds 0 -}}
+{{- if not (kindIs "invalid" $v) -}}
+{{- if or (not (or (kindIs "float64" $v) (kindIs "int" $v) (kindIs "int64" $v))) (lt ($v | float64) (index $bounds 1 | float64)) (gt ($v | float64) (index $bounds 2 | float64)) (ne ($v | float64) (floor ($v | float64))) -}}
+{{- fail (printf "database.%s must be a whole number from %v to %v (or null for the default), got %v" $key (index $bounds 1) (index $bounds 2) $v) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $dbPool.minConnections)) (gt ($dbPool.minConnections | float64) (default 16 $dbPool.maxConnections | float64)) -}}
+{{- fail "database.pool.minConnections must not exceed database.pool.maxConnections (16 when unset)" -}}
+{{- end -}}
 {{- if .Values.database.enabled -}}
 {{- $dbImage := default "" .Values.database.imageName | toString | trim -}}
 {{- if not $dbImage -}}

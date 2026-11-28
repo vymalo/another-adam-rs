@@ -50,7 +50,7 @@ time, version, timestamps and lease — which is all a reader that only needs th
 adapters override it with one projected read that never touches the state, and the conformance case
 `run_header_matches_the_record` proves an implementation agrees with the two reads.
 
-`PgStore::connect` sizes its pool from `ADAM_PG_POOL_SIZE` (2 to 65535, default 16, per process;
+`PgStore::connect` builds a pool of 16 (the host sets it with `ADAM_DATABASE_POOL_MAX_CONNECTIONS`, 2 to 65535, per process;
 one is refused because it serializes every store call, and a migration holds its connection); 
 `connect_with_pool_size` takes the size explicitly, `from_config` takes an already parsed
 [`adam-postgres`](../../crates/adam-postgres/README.md) `PgConfig` (what `adam-service` does, so
@@ -191,7 +191,7 @@ process, so `ROLE=worker` and `ROLE=control-plane` are exit 78. Signals are in-p
 **What it does not support**: a second process on the same file (the lock refuses it); signals across
 processes (there is no `LISTEN`/`NOTIFY` equivalent, and a split role is refused); PostgreSQL's
 `JSONB` operators (the state is text); TLS, roles or a connection pool (there is no server);
-Windows and macOS (the lock is `flock`; the adapter is scoped to Unix). `ADAM_PG_POOL_SIZE` has no
+Windows and macOS (the lock is `flock`; the adapter is scoped to Unix). `ADAM_DATABASE_POOL_MAX_CONNECTIONS` has no
 effect on it. The conformance suite, the blob suite and the body suite run against it with no
 environment variable, each case on its own file; `tests/process.rs` proves the lock and the killed
 process's claim, and `tests/schema.rs` proves the newer-schema refusal and the corrupt-file class

@@ -19,15 +19,17 @@ store alone (the one table the feature needs is still in the schema, below).
 
 ## API at a glance
 
-* `PgStore::connect(url)`: a pool of `ADAM_PG_POOL_SIZE` connections (default 16, 2 to 65535, per
-  process).
-* `ADAM_PG_STATEMENT_TIMEOUT_MS` (0 to 86400000, unset = none): sets `statement_timeout` on the store's own pool in `from_config` (so `connect*` too), not on `from_pool` pools or the notify listener; a cancelled statement is a transient error (`57014`) and `migrate` is exempt (`SET statement_timeout = 0` on its own connection).
+* `PgStore::connect(url)`: a pool of `DEFAULT_POOL_SIZE` (16) connections; no environment variable is read here. The
+  host (`adam-service`) reads `ADAM_DATABASE_*` and calls `from_settings`.
 * `PgStore::connect_with_pool_size(url, n)`: the same with an explicit size (2 to 65535).
-* `PgStore::connect_lazy(url)`: the same `ADAM_PG_POOL_SIZE` pool, opening no connection until first use, and `ping()` opens one, for a process that
-  checks its own configuration before it needs the database (`adam-service`'s `serve`).
-* `PgStore::from_config(config, n)`: an already parsed [`adam-postgres`](../adam-postgres/README.md)
-  `PgConfig` (what `adam-service` does, so `DATABASE_URL` is parsed once for the store and the
-  notification listener), opening no connection.
+* `PgStore::connect_lazy(url)`: the same pool, opening no connection until first use, and `ping()` opens one.
+* `PgStore::from_config(config, n)`: an already parsed [`adam-postgres`](../adam-postgres/README.md) `PgConfig`, opening no connection.
+* `PgStore::from_settings(config, direct, &PoolSettings)`: the full contract: max and min connections, acquire, idle and lifetime
+  timeouts, and `statement_timeout_ms`, applied as `SET LOCAL statement_timeout` in each transaction (never a start-up option, so a
+  pooler keeps it; `0` adds nothing). `direct` is the database itself: `migrate()` takes its session advisory lock there. The
+  minimum, idle timeout and lifetime are enforced by a task that holds the pool weakly (`adam_postgres::spawn_maintenance`).
+  A cancelled statement is a transient error (`57014`); `migrate` is exempt. Needs a pooler with `max_prepared_statements` above 0
+  ([ADR 0092](../../docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md)).
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
@@ -89,7 +91,7 @@ There is no bridge type: the store converts at the edge (`t.0` to bind, `Timesta
 
 ## Pool
 
-`connect` sizes the pool from `ADAM_PG_POOL_SIZE` (2 to 65535, default 16) and
+`connect` builds a pool of 16 (`from_settings` takes the host's numbers, 2 to 65535) and
 `connect_with_pool_size` from its argument; `from_pool` uses the pool you pass. The pool is **per
 process**: N replicas open up to N × the size against one server. **One is refused, not accepted**:
 a one-connection pool serializes every store call behind whichever query is running, and a
