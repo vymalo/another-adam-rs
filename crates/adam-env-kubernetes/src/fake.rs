@@ -1414,6 +1414,89 @@ mod tests {
         );
     }
 
+    /// The owner's ruling of 2026-11-27: "reused" is within a run, and the pod's mounts carry the
+    /// slot's generation. A pod another worker made for the **same** generation is the pod: adopting
+    /// the slot changes nothing, and only a new generation makes it again.
+    #[tokio::test]
+    async fn a_pod_another_worker_made_for_the_same_slot_generation_is_reused() {
+        let fx = fixture(settings());
+        let ws = fx.ws(RUN);
+        let remote = fx.remote("alpha");
+        let slot = ws.add_repository(&remote).await.unwrap();
+        let admin = admin_of(&slot);
+        // The pod another worker made, from the same workspace and the slot's own generation.
+        let mounts = fx.env.inner.template.mounts_for(&ws).await.unwrap();
+        let mut theirs = fx.env.inner.template.render(
+            RUN,
+            &pod_name(RUN),
+            crate::template::Placement {
+                namespace: "coder",
+                instance: "coder",
+                worker: "coder-1",
+            },
+            &mounts,
+            None,
+        );
+        theirs.status = Some(ready_status());
+        lock(&fx.api).pods.insert(pod_name(RUN), theirs);
+        let recorded = fx
+            .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
+            .unwrap();
+        assert!(
+            recorded.contains(&format!("rw {} @", admin.display())),
+            "the slot is recorded with its generation: {recorded}"
+        );
+
+        // Adopted with the same generation: no pod is made, none is deleted. (A new generation
+        // making the pod again is `a_slot_made_again_under_the_same_name_has_the_pod_made_again…`,
+        // where the pod is the environment's own and can be asked whether a command is running.)
+        fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        assert_eq!(
+            (fx.requests("POST"), fx.requests("DELETE")),
+            (0, 0),
+            "the same generation keeps the pod another worker made"
+        );
+    }
+
+    /// The same rule for a pod of a repository's own image: the image is the pod's choice and the
+    /// slot's generation is its mounts, so an adopted pod with the same generation keeps both.
+    #[tokio::test]
+    async fn a_pod_another_worker_made_for_the_same_slot_generation_keeps_its_repository_image() {
+        let fx = fixture(settings());
+        let ws = fx.ws(RUN);
+        let remote = fx.remote("alpha");
+        let slot = ws.add_repository(&remote).await.unwrap();
+        let admin = admin_of(&slot);
+        let mounts = fx.env.inner.template.mounts_for(&ws).await.unwrap();
+        let mut theirs = fx.env.inner.template.render(
+            RUN,
+            &pod_name(RUN),
+            crate::template::Placement {
+                namespace: "coder",
+                instance: "coder",
+                worker: "coder-1",
+            },
+            &mounts,
+            Some("ghcr.io/acme/dev:1"),
+        );
+        theirs.status = Some(ready_status());
+        lock(&fx.api).pods.insert(pod_name(RUN), theirs);
+
+        let session = fx.env.ensure(&ws, &Steps::default()).await.unwrap();
+        assert_eq!(
+            (fx.requests("POST"), fx.requests("DELETE")),
+            (0, 0),
+            "the pod is the choice and the generation is the same: it is kept"
+        );
+        assert_eq!(
+            session.describe().kind,
+            adam_workspace::EnvKind::Kubernetes {
+                pod: pod_name(RUN),
+                image: Some("ghcr.io/acme/dev:1".to_owned()),
+            }
+        );
+    }
+
     #[tokio::test]
     async fn an_empty_image_is_refused() {
         let fx = fixture(settings());
