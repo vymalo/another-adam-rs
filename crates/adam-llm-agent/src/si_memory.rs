@@ -213,7 +213,7 @@ impl Tool for SiRecord {
         };
         let draft = AttemptDraft::new(
             root_cause,
-            AttemptId::new(ctx.call_id()),
+            AttemptId::for_call(ctx.run_id(), ctx.call_id()),
             Provenance::new(ctx.run_id(), ctx.conversation_id().unwrap_or("-")),
         );
         let draft = match optional_text(&args, "remedy") {
@@ -370,10 +370,19 @@ mod tests {
         call: &str,
         args: Value,
     ) -> Result<ToolOutput, ToolError> {
+        record_in(handle, &ctx(call), args).await
+    }
+
+    /// `si_record` as one call of the run `ctx` belongs to: two calls with the same `ctx` are a retry.
+    async fn record_in(
+        handle: &SiMemoryHandle,
+        ctx: &ToolCtx,
+        args: Value,
+    ) -> Result<ToolOutput, ToolError> {
         SiRecord {
             handle: handle.clone(),
         }
-        .call(&ctx(call), args)
+        .call(ctx, args)
         .await
     }
 
@@ -445,10 +454,11 @@ mod tests {
     async fn the_same_call_records_one_attempt() {
         let handle = handle(memory());
         let args = json!({ "root_cause": "the lockfile was stale", "remedy": "regenerate it" });
-        record(&handle, "call-1", args.clone())
+        let call = ctx("call-1");
+        record_in(&handle, &call, args.clone())
             .await
             .expect("first");
-        record(&handle, "call-1", args).await.expect("retry");
+        record_in(&handle, &call, args).await.expect("retry");
         let read = SiRecall {
             handle: handle.clone(),
         }
@@ -464,6 +474,35 @@ mod tests {
             read.content.matches("regenerate it").count(),
             1,
             "a retried call writes one attempt: {}",
+            read.content
+        );
+    }
+
+    /// Providers reuse call ids across runs (`call_0`), so the id alone is not the key: the
+    /// run is part of it (ADR 0081 decision 6, `<run>/tool:<call id>`).
+    #[tokio::test]
+    async fn another_runs_attempt_with_the_same_call_id_is_not_dropped() {
+        let handle = handle(memory());
+        let first = ctx("call-1");
+        let second = ctx("call-1");
+        assert_ne!(first.run_id(), second.run_id());
+        let args =
+            |remedy: &str| json!({ "root_cause": "the lockfile was stale", "remedy": remedy });
+        record_in(&handle, &first, args("regenerate it"))
+            .await
+            .expect("first run");
+        record_in(&handle, &second, args("pin the version"))
+            .await
+            .expect("second run");
+        let read = SiRecall {
+            handle: handle.clone(),
+        }
+        .call(&ctx("call-2"), json!({}))
+        .await
+        .expect("a readable memory");
+        assert!(
+            read.content.contains("regenerate it") && read.content.contains("pin the version"),
+            "both runs' attempts are kept: {}",
             read.content
         );
     }
