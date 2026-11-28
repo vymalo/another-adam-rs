@@ -22,7 +22,7 @@ export class ReportError extends Error {
 
 export const NOT_CLAIMED = [
   'One agent is better in general, or with another model or another endpoint: this compares two agents on one model in two arms.',
-  'Comparability with any public leaderboard: the environment is adapted, each task has one attempt, and the limits are ours.',
+  'Comparability with any public leaderboard: the environment is adapted, a task is run once (or the few times `repeats` asks for), and the limits are ours.',
   'A difference where the intervals overlap or the interval of a difference includes zero: with about a hundred runs, gaps under about ten points are noise.',
   'Real billing: every cost here is the meter\'s count times the price table in the local configuration.',
   `A conclusion for a language with fewer than ${MIN_TASKS_PER_LANGUAGE} tasks.`,
