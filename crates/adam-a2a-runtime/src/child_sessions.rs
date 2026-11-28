@@ -2315,6 +2315,8 @@ mod tests {
             token_budget: Some(1_000_000),
             tools: vec!["read_output".into(), "github__search".into()],
             tools_complete: true,
+            // Slice 11's allow-list: this test's helper takes any alias, so the list is empty.
+            models: Vec::new(),
         }
     }
 
