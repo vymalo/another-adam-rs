@@ -718,6 +718,13 @@ si_memory:                # on, tuned
   audience's approved L2 lessons when `MEMORY_URL` names a store, and `si_record` writes the attempt, over the folder
   `SI_MEMORY_DIR` names ([environment](environment.md#environment-variables)). With no folder, L1 is absent: the tools
   are still offered and answer that nothing is recorded, and the run goes on (ADR 0081 decision 12).
+* **The coder's lessons go by repository.** `MEMORY_URL` also gives `adam-coder`'s `prepare_workspace` the block of a
+  prepared repository's approved lessons, after its `AGENTS.md` block ([Project
+  instructions](coder-agent.md#project-instructions)). The audience a repository's lessons are served to is the
+  **repository scope's key** `repository:<host>/<owner>/<name>` — the three fields of `adam_memory::Repository` from the
+  slot's repository URL — the convention the promotion pass (M7/M8) records a lesson under; a run without that
+  repository is served none. `adam-coder` reads `MEMORY_URL` alone of the memory variables until the folder's
+  `si_memory:` key is wired there (ANR-1370).
 * **The deployment's ceiling wins downwards.** `SI_MEMORY=off` ([environment](environment.md#environment-variables))
   is off whatever the folder says; a folder's `off` is off whatever the deployment allows; an absent key follows the
   ceiling. Neither can widen the other.
