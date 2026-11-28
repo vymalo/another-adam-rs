@@ -118,7 +118,11 @@ use uuid::Uuid;
 ///   built without the feature that stamps version 10 must not leave a feature-enabled binary on a
 ///   schema with no table. Indexed by `(scope, audience, updated DESC, root_cause)` where `state =
 ///   'active'`, the recall scan; `PgMemory` (feature `memory`) reads and writes it.
-pub const SCHEMA_VERSION: i32 = 10;
+/// * 11: `journal.signature`, the runtime's signature of a journal entry ([ADR
+///   0068](../../docs/decisions/0068-adam-signs-its-own-history.md), decision 2), nullable so a
+///   journal written before it replays as it is. Additive and metadata-only: a fresh database gets
+///   the column in its `CREATE TABLE`, a version 10 one from `ADD COLUMN IF NOT EXISTS`.
+pub const SCHEMA_VERSION: i32 = 11;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the
 /// floor of [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
@@ -138,26 +142,9 @@ const BODY_GC_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
 /// Purge deletes in batches of this many runs (plus their journals).
 const PURGE_BATCH: i64 = 500;
 
-/// The pool size [`PgStore::connect`] uses when `ADAM_PG_POOL_SIZE` is unset: 16 connections per
-/// process.
-pub const DEFAULT_POOL_SIZE: u32 = 16;
-
-/// The longest `ADAM_PG_STATEMENT_TIMEOUT_MS` accepts, one day.
-pub const MAX_STATEMENT_TIMEOUT_MS: u64 = 86_400_000;
-
-/// The smallest pool `ADAM_PG_POOL_SIZE` or [`PgStore::connect_with_pool_size`] accepts.
-///
-/// Two, not one: a one-connection pool serializes every store call behind whichever query is
-/// running, and a migration that holds the connection (the session advisory lock) would leave a
-/// healthy process unable to answer. The `adam-notify-postgres` listener has its own connection
-/// and does not take one from the pool, but the floor is kept so a deployment that sets one does
-/// not silently lose that headroom.
-///
-/// Two is the floor, not a size to run: [`DEFAULT_POOL_SIZE`] (16) is the intended size.
-pub const MIN_POOL_SIZE: u32 = 2;
-
-/// The largest pool `ADAM_PG_POOL_SIZE` or [`PgStore::connect_with_pool_size`] accepts.
-pub const MAX_POOL_SIZE: u32 = 65_535;
+pub use adam_postgres::{
+    DEFAULT_POOL_SIZE, MAX_POOL_SIZE, MAX_STATEMENT_TIMEOUT_MS, MIN_POOL_SIZE, PoolSettings,
+};
 
 const PUSH_COLUMNS: &str = "run_id, id, agent, owner, config, cursor, state, attempts, last_error, next_attempt_at, version, created_at, updated_at";
 
@@ -220,30 +207,122 @@ const RUN_HEADER_COLUMNS: &str = "id, agent, conversation_id, parent_id, status,
 pub struct PgStore {
     pool: Pool,
     sql: Sql,
+    /// The database itself, for what cannot go through a transaction-mode pooler: the migration's
+    /// session advisory lock. `None`: the pool's own URL.
+    direct: Option<PgConfig>,
+    /// `SET LOCAL statement_timeout` in each transaction, milliseconds; `0` sets none.
+    statement_timeout_ms: u64,
+}
+
+/// A pooled connection that applies the store's statement timeout per transaction.
+///
+/// With no timeout it is the pooled connection itself. With one, a statement that would run on its
+/// own runs in a transaction that starts with `SET LOCAL statement_timeout`, so nothing is left on
+/// the session (a pooler in transaction mode drops start-up options and shares sessions).
+struct Conn {
+    object: Object,
+    timeout_ms: u64,
+}
+
+impl std::ops::Deref for Conn {
+    type Target = ClientWrapper;
+    fn deref(&self) -> &ClientWrapper {
+        &self.object
+    }
+}
+
+impl Conn {
+    /// Open a transaction with the statement timeout set for it.
+    async fn transaction(
+        &mut self,
+    ) -> Result<deadpool_postgres::Transaction<'_>, tokio_postgres::Error> {
+        let timeout = self.timeout_ms;
+        let tx = self.object.transaction().await?;
+        if timeout > 0 {
+            tx.batch_execute(&format!("SET LOCAL statement_timeout = {timeout}"))
+                .await?;
+        }
+        Ok(tx)
+    }
+
+    async fn query_one(
+        &mut self,
+        stmt: &tokio_postgres::Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Row, tokio_postgres::Error> {
+        if self.timeout_ms == 0 {
+            return self.object.query_one(stmt, params).await;
+        }
+        let tx = self.transaction().await?;
+        let row = tx.query_one(stmt, params).await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    async fn query_opt(
+        &mut self,
+        stmt: &tokio_postgres::Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Option<Row>, tokio_postgres::Error> {
+        if self.timeout_ms == 0 {
+            return self.object.query_opt(stmt, params).await;
+        }
+        let tx = self.transaction().await?;
+        let row = tx.query_opt(stmt, params).await?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    async fn query(
+        &mut self,
+        stmt: &tokio_postgres::Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<Vec<Row>, tokio_postgres::Error> {
+        if self.timeout_ms == 0 {
+            return self.object.query(stmt, params).await;
+        }
+        let tx = self.transaction().await?;
+        let rows = tx.query(stmt, params).await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    async fn execute(
+        &mut self,
+        stmt: &tokio_postgres::Statement,
+        params: &[&(dyn ToSql + Sync)],
+    ) -> Result<u64, tokio_postgres::Error> {
+        if self.timeout_ms == 0 {
+            return self.object.execute(stmt, params).await;
+        }
+        let tx = self.transaction().await?;
+        let n = tx.execute(stmt, params).await?;
+        tx.commit().await?;
+        Ok(n)
+    }
 }
 
 impl PgStore {
-    /// Connect with a pool of [`ADAM_PG_POOL_SIZE`](pool_size_from_env) connections (16 by
-    /// default). Call [`Store::migrate`] before first use.
+    /// Connect with a default pool ([`PoolSettings::default`]: 16 connections) and open a
+    /// connection to check the database answers. No environment variable is read: the host passes
+    /// its settings to [`from_settings`](Self::from_settings). Call [`Store::migrate`] before first
+    /// use.
     pub async fn connect(url: &str) -> StoreResult<Self> {
-        Self::connect_with_pool_size(url, pool_size_from_env()?).await
+        Self::connect_with_pool_size(url, DEFAULT_POOL_SIZE).await
     }
 
     /// Connect with a pool of exactly `max_connections` ([`MIN_POOL_SIZE`] to
-    /// [`MAX_POOL_SIZE`]), whatever the environment says. Call [`Store::migrate`] before first
-    /// use.
+    /// [`MAX_POOL_SIZE`]). Call [`Store::migrate`] before first use.
     pub async fn connect_with_pool_size(url: &str, max_connections: u32) -> StoreResult<Self> {
         let store = Self::connect_lazy_with_pool_size(url, max_connections)?;
         store.ping().await?;
         Ok(store)
     }
 
-    /// Like [`connect`](Self::connect), with the same [`ADAM_PG_POOL_SIZE`](pool_size_from_env)
-    /// pool, but opens no connection yet: the first use does. A process that wants to check its
-    /// own configuration before it depends on the database builds on this, then calls
-    /// [`ping`](Self::ping). Fails on a URL the driver cannot parse or a pool size out of range.
+    /// Like [`connect`](Self::connect), but opens no connection yet: the first use does.
+    /// Fails on a URL the driver cannot parse.
     pub fn connect_lazy(url: &str) -> StoreResult<Self> {
-        Self::connect_lazy_with_pool_size(url, pool_size_from_env()?)
+        Self::connect_lazy_with_pool_size(url, DEFAULT_POOL_SIZE)
     }
 
     /// [`connect_lazy`](Self::connect_lazy) with an explicit pool size.
@@ -252,25 +331,47 @@ impl PgStore {
         Self::from_config(config, max_connections)
     }
 
-    /// Use an already parsed [`PgConfig`], e.g. the one `adam-service` parses once for the store
-    /// and the notification listener. Opens no connection.
+    /// Use an already parsed [`PgConfig`] with a pool of `max_connections` and every other setting
+    /// at its default. Opens no connection.
     pub fn from_config(config: PgConfig, max_connections: u32) -> StoreResult<Self> {
-        if !(MIN_POOL_SIZE..=MAX_POOL_SIZE).contains(&max_connections) {
-            return Err(StoreError::InvalidInput(format!(
-                "pool size {max_connections} is out of range ({MIN_POOL_SIZE} to {MAX_POOL_SIZE}): \
-                 a one-connection pool cannot serve the notify listener and a query at the same time"
-            )));
-        }
-        // The bound is on the store's own connections only: the clone keeps the caller's config,
-        // which the notification listener shares, free of it.
-        let config = config.with_statement_timeout_ms(statement_timeout_ms_from_env()?);
-        let pool = config.pool(max_connections as usize)?;
-        Ok(Self::from_pool(pool))
+        Self::from_settings(config, None, &PoolSettings::with_max(max_connections))
+    }
+
+    /// Use an already parsed [`PgConfig`] and the pool `settings` the host read.
+    ///
+    /// `direct` is the database itself, for what a transaction-mode pooler cannot carry: the
+    /// migration's session advisory lock (the notification listener's connection is the caller's,
+    /// see `PgNotify::new`). `None` uses `config`. The statement timeout in `settings` is applied
+    /// as `SET LOCAL` in each transaction this store opens, never as a start-up option. Opens no
+    /// connection; starts the pool's maintenance task when the settings need one and a Tokio
+    /// runtime is running.
+    pub fn from_settings(
+        config: PgConfig,
+        direct: Option<PgConfig>,
+        settings: &PoolSettings,
+    ) -> StoreResult<Self> {
+        settings
+            .validate()
+            .map_err(|e| StoreError::InvalidInput(e.to_string()))?;
+        let pool = config.pool_with(settings)?;
+        adam_postgres::spawn_maintenance(&pool, settings);
+        let mut store = Self::from_pool(pool);
+        store.direct = direct;
+        store.statement_timeout_ms = settings.statement_timeout_ms;
+        Ok(store)
+    }
+
+    async fn conn(&self) -> StoreResult<Conn> {
+        let object = self.pool.get().await.map_err(classify_pool)?;
+        Ok(Conn {
+            object,
+            timeout_ms: self.statement_timeout_ms,
+        })
     }
 
     /// Open a connection now, to learn whether the database answers.
     pub async fn ping(&self) -> StoreResult<()> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client.prepare_cached("SELECT 1").await.map_err(classify)?;
         client.query_one(&stmt, &[]).await.map_err(classify)?;
         Ok(())
@@ -281,7 +382,7 @@ impl PgStore {
     /// Sizing is the caller's: a pool of one connection serializes every store call (see
     /// [`MIN_POOL_SIZE`]).
     pub fn from_pool(pool: Pool) -> Self {
-        Self::build(pool, "adam_".to_owned())
+        Self::build(pool, "adam_".to_owned(), None, 0)
     }
 
     /// Use a different table-name prefix (default `adam_`), e.g. to host
@@ -289,7 +390,12 @@ impl PgStore {
     /// allowed, starting with a letter or underscore.
     pub fn with_table_prefix(self, prefix: &str) -> StoreResult<Self> {
         check_table_prefix(prefix)?;
-        Ok(Self::build(self.pool, prefix.to_owned()))
+        Ok(Self::build(
+            self.pool,
+            prefix.to_owned(),
+            self.direct,
+            self.statement_timeout_ms,
+        ))
     }
 
     /// The pool this store uses, e.g. to build the notification publisher on it.
@@ -297,9 +403,19 @@ impl PgStore {
         &self.pool
     }
 
-    fn build(pool: Pool, prefix: String) -> Self {
+    fn build(
+        pool: Pool,
+        prefix: String,
+        direct: Option<PgConfig>,
+        statement_timeout_ms: u64,
+    ) -> Self {
         let sql = Sql::new(&prefix);
-        Self { pool, sql }
+        Self {
+            pool,
+            sql,
+            direct,
+            statement_timeout_ms,
+        }
     }
 
     /// The migration proper, on the connection that holds the session advisory lock.
@@ -584,70 +700,6 @@ fn refusal(
             actual: call.expected,
         },
     })
-}
-
-/// `ADAM_PG_POOL_SIZE`: the connections one process's pool may open, [`MIN_POOL_SIZE`] to
-/// [`MAX_POOL_SIZE`].
-///
-/// Unset means [`DEFAULT_POOL_SIZE`]. The pool is **per process**: a deployment of N replicas opens
-/// up to N × this many connections. A value that is not an integer in range is
-/// [`StoreError::InvalidInput`], not a silent fallback: a typo must not change capacity without
-/// saying so.
-pub fn pool_size_from_env() -> StoreResult<u32> {
-    match std::env::var("ADAM_PG_POOL_SIZE") {
-        Ok(raw) => pool_size_from_text(&raw),
-        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_POOL_SIZE),
-        Err(std::env::VarError::NotUnicode(_)) => Err(StoreError::InvalidInput(
-            "ADAM_PG_POOL_SIZE is not valid unicode".into(),
-        )),
-    }
-}
-
-/// [`pool_size_from_env`]'s rule for one value.
-fn pool_size_from_text(raw: &str) -> StoreResult<u32> {
-    let size: u32 = raw.trim().parse().map_err(|_| {
-        StoreError::InvalidInput(format!(
-            "ADAM_PG_POOL_SIZE {raw:?} is not an integer ({MIN_POOL_SIZE} to {MAX_POOL_SIZE})"
-        ))
-    })?;
-    if !(MIN_POOL_SIZE..=MAX_POOL_SIZE).contains(&size) {
-        return Err(StoreError::InvalidInput(format!(
-            "ADAM_PG_POOL_SIZE {raw:?} is out of range ({MIN_POOL_SIZE} to {MAX_POOL_SIZE}): a \
-             one-connection pool cannot serve the notify listener and a query at the same time"
-        )));
-    }
-    Ok(size)
-}
-
-/// `ADAM_PG_STATEMENT_TIMEOUT_MS`: the longest one statement of the store's pool may run, in
-/// milliseconds (1 to [`MAX_STATEMENT_TIMEOUT_MS`]); the server cancels it after that
-/// (SQLSTATE `57014`, a transient error) and the connection stays usable.
-///
-/// Unset or `0` means no bound, as before. Migrations are exempt. A value that is not an integer in
-/// range is [`StoreError::InvalidInput`], not a silent fallback.
-pub fn statement_timeout_ms_from_env() -> StoreResult<u64> {
-    match std::env::var("ADAM_PG_STATEMENT_TIMEOUT_MS") {
-        Ok(raw) => statement_timeout_ms_from_text(&raw),
-        Err(std::env::VarError::NotPresent) => Ok(0),
-        Err(std::env::VarError::NotUnicode(_)) => Err(StoreError::InvalidInput(
-            "ADAM_PG_STATEMENT_TIMEOUT_MS is not valid unicode".into(),
-        )),
-    }
-}
-
-/// [`statement_timeout_ms_from_env`]'s rule for one value.
-fn statement_timeout_ms_from_text(raw: &str) -> StoreResult<u64> {
-    let millis: u64 = raw.trim().parse().map_err(|_| {
-        StoreError::InvalidInput(format!(
-            "ADAM_PG_STATEMENT_TIMEOUT_MS {raw:?} is not an integer (0 to {MAX_STATEMENT_TIMEOUT_MS})"
-        ))
-    })?;
-    if millis > MAX_STATEMENT_TIMEOUT_MS {
-        return Err(StoreError::InvalidInput(format!(
-            "ADAM_PG_STATEMENT_TIMEOUT_MS {raw:?} is out of range (0 to {MAX_STATEMENT_TIMEOUT_MS})"
-        )));
-    }
-    Ok(millis)
 }
 
 /// The rule of every table-name prefix: only `[a-z0-9_]`, at most 40 characters, not starting
@@ -938,9 +990,15 @@ impl Sql {
                     ok          BOOLEAN     NOT NULL,
                     payload     JSONB       NOT NULL,
                     recorded_at TIMESTAMPTZ NOT NULL,
+                    signature   TEXT,
                     PRIMARY KEY (run_id, seq)
                 )"
             ),
+            // Schema version 11 (ADR 0068, decision 2): the runtime's signature of a journal entry,
+            // nullable so a journal written before the feature replays as it is. A fresh database
+            // gets the column above, **last**, because a version 10 one gets it here, at the end:
+            // a fresh and an upgraded table end with the same columns in the same order.
+            format!("ALTER TABLE {journal} ADD COLUMN IF NOT EXISTS signature TEXT"),
         ]
         .into_iter()
         .map(Arc::from)
@@ -1085,16 +1143,16 @@ impl Sql {
                 served_columns("")
             )),
             journal_get: Arc::from(format!(
-                "SELECT seq, name, ok, payload, recorded_at FROM {journal} WHERE run_id = $1 AND seq = $2"
+                "SELECT seq, name, ok, payload, signature, recorded_at FROM {journal} WHERE run_id = $1 AND seq = $2"
             )),
             journal_insert: Arc::from(format!(
-                "INSERT INTO {journal} (run_id, seq, name, ok, payload, recorded_at)
-                 VALUES ($1, $2, $3, $4, $5, $6)
+                "INSERT INTO {journal} (run_id, seq, name, ok, payload, signature, recorded_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)
                  ON CONFLICT (run_id, seq) DO NOTHING
-                 RETURNING seq, name, ok, payload, recorded_at"
+                 RETURNING seq, name, ok, payload, signature, recorded_at"
             )),
             journal_list: Arc::from(format!(
-                "SELECT seq, name, ok, payload, recorded_at FROM {journal} WHERE run_id = $1 ORDER BY seq"
+                "SELECT seq, name, ok, payload, signature, recorded_at FROM {journal} WHERE run_id = $1 ORDER BY seq"
             )),
             claim_due: Arc::from(format!(
                 "SELECT {} FROM {p}claim_due($1, $2, $3, $4, $5, $6, $7)",
@@ -1533,6 +1591,7 @@ fn entry_from_row(row: &Row) -> StoreResult<JournalEntry> {
         ok: decode(row, "ok")?,
         payload: decode(row, "payload")?,
         recorded_at: time(row, "recorded_at")?,
+        signature: decode(row, "signature")?,
     })
 }
 
@@ -1573,7 +1632,15 @@ impl PgStore {
         // opens its transaction on it too. The transaction's own `pg_advisory_xact_lock` is
         // re-entrant for this session and still excludes a migrator of an older release, which
         // takes only that lock.
-        let object = self.pool.get().await.map_err(classify_pool)?;
+        // On the database itself (`directUrl`) when there is one: a transaction-mode pooler would
+        // hand the next statement to another server connection, and the session lock with it.
+        let object = match &self.direct {
+            Some(direct) => {
+                let one = direct.pool(1)?;
+                one.get().await.map_err(classify_pool)?
+            }
+            None => self.pool.get().await.map_err(classify_pool)?,
+        };
         // A session lock lives as long as its connection. Take the connection out of the pool
         // rather than returning it, so an error or a panic cannot leave the lock held on a
         // connection another task would reuse; dropping it closes the connection and releases the
@@ -1581,7 +1648,7 @@ impl PgStore {
         let mut client = Object::take(object);
         // The floor first: an older server is refused before any lock is taken or DDL sent.
         check_server_version(server_version_num(&client).await?, floor)?;
-        // A migration may legitimately run past `ADAM_PG_STATEMENT_TIMEOUT_MS` (a concurrent index
+        // A migration may legitimately run past the configured statement timeout (a concurrent index
         // build): it is exempt, on this connection only, which is closed when it ends.
         client
             .batch_execute("SET statement_timeout = 0")
@@ -1626,7 +1693,7 @@ impl Store for PgStore {
             &sched,
             &t,
         ];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.insert_run)
             .await
@@ -1638,7 +1705,7 @@ impl Store for PgStore {
     }
 
     async fn load_run(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.load_run)
             .await
@@ -1655,7 +1722,7 @@ impl Store for PgStore {
     async fn load_head(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
         // One statement: the head when it is current, the whole state otherwise. Never a body
         // row, which is the read win of the v5 view.
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.load_head)
             .await
@@ -1671,7 +1738,7 @@ impl Store for PgStore {
 
     async fn run_header(&self, id: RunId) -> StoreResult<Option<RunHeader>> {
         // One statement over the primary key: the header columns and the lease, never `state`.
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.run_header)
             .await
@@ -1722,7 +1789,7 @@ impl Store for PgStore {
             // The connection is given back before a helper that needs another one runs: a pool
             // whose every connection is held by a commit waiting for a second one deadlocks.
             let result = {
-                let client = self.pool.get().await.map_err(classify_pool)?;
+                let mut client = self.conn().await?;
                 let stmt = client
                     .prepare_cached(&self.sql.commit_run)
                     .await
@@ -1743,7 +1810,7 @@ impl Store for PgStore {
         agent: &str,
         conversation_id: &str,
     ) -> StoreResult<Option<RunRecord>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.open_run)
             .await
@@ -1761,7 +1828,7 @@ impl Store for PgStore {
         let Ok(seq) = i64::try_from(seq) else {
             return Ok(None);
         };
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.journal_get)
             .await
@@ -1785,11 +1852,12 @@ impl Store for PgStore {
             &entry.name,
             &entry.ok,
             payload.as_ref(),
+            &entry.signature,
             &recorded_at,
         ];
         // The connection is given back before `journal_get`, which needs one of its own.
         let inserted = {
-            let client = self.pool.get().await.map_err(classify_pool)?;
+            let mut client = self.conn().await?;
             let stmt = client
                 .prepare_cached(&self.sql.journal_insert)
                 .await
@@ -1818,7 +1886,7 @@ impl Store for PgStore {
     }
 
     async fn journal_list(&self, run: RunId) -> StoreResult<Vec<JournalEntry>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.journal_list)
             .await
@@ -1852,7 +1920,7 @@ impl Store for PgStore {
         let params: &[&(dyn ToSql + Sync)] = &[
             &agents, &worker, &pinned, &busy, &now_sql, &until_sql, &limit,
         ];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.claim_due)
             .await
@@ -1881,7 +1949,7 @@ impl Store for PgStore {
         let until = add_ttl(now, ttl);
         let (now_sql, until_sql) = (sql_time(now), sql_time(until));
         let params: &[&(dyn ToSql + Sync)] = &[&id.0, &worker, &now_sql, &until_sql];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.renew_lease)
             .await
@@ -1891,7 +1959,7 @@ impl Store for PgStore {
     }
 
     async fn release_lease(&self, id: RunId, worker: &str) -> StoreResult<()> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.release_lease)
             .await
@@ -1904,7 +1972,7 @@ impl Store for PgStore {
     }
 
     async fn lease_until(&self, id: RunId) -> StoreResult<Option<Timestamp>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.lease_until)
             .await
@@ -1921,7 +1989,7 @@ impl Store for PgStore {
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let at = sql_time(truncate_ms(now));
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.activity)
             .await
@@ -1961,7 +2029,7 @@ impl Store for PgStore {
             &scope,
             &upper,
         ];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client.prepare_cached(statement).await.map_err(classify)?;
         let rows = client.query(&stmt, params).await.map_err(classify)?;
         rows.iter().map(run_from_row).collect()
@@ -1981,7 +2049,7 @@ impl Store for PgStore {
         let updated_since = query.updated_since.map(truncate_ms).map(sql_time);
         let params: &[&(dyn ToSql + Sync)] =
             &[&query.agent, &statuses, &updated_since, &scope, &upper];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client.prepare_cached(statement).await.map_err(classify)?;
         let row = client.query_one(&stmt, params).await.map_err(classify)?;
         let count: i64 = decode_at(&row, 0)?;
@@ -2001,7 +2069,7 @@ impl Store for PgStore {
             cursor.as_ref(),
             &created,
         ];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.push_put)
             .await
@@ -2014,7 +2082,7 @@ impl Store for PgStore {
     }
 
     async fn push_list(&self, run: RunId) -> StoreResult<Vec<PushRecord>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.push_list)
             .await
@@ -2024,7 +2092,7 @@ impl Store for PgStore {
     }
 
     async fn push_delete(&self, run: RunId, id: &str) -> StoreResult<bool> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.push_delete)
             .await
@@ -2052,7 +2120,7 @@ impl Store for PgStore {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let (now_sql, until_sql) = (sql_time(now), sql_time(until));
         let params: &[&(dyn ToSql + Sync)] = &[&agents, &now_sql, &limit, &worker, &until_sql];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.push_claim)
             .await
@@ -2095,7 +2163,7 @@ impl Store for PgStore {
             &next_attempt_at,
             &updated,
         ];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.push_commit)
             .await
@@ -2129,7 +2197,7 @@ impl Store for PgStore {
 
     async fn purge_finished(&self, agent: &str, before: Timestamp) -> StoreResult<u64> {
         let mut total = 0;
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.purge)
             .await
@@ -2147,7 +2215,7 @@ impl Store for PgStore {
         }
         // The run's refs cascaded with it; a digest no surviving run references and that was
         // written before the cutoff goes in the same sweep.
-        self.sweep_blobs(&client, before).await?;
+        self.sweep_blobs(&mut client, before).await?;
         Ok(total)
     }
 
@@ -2156,7 +2224,7 @@ impl Store for PgStore {
     }
 
     async fn body_list(&self, run: RunId, generation: Uuid) -> StoreResult<Vec<BodyRow>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.body_list)
             .await
@@ -2184,7 +2252,7 @@ impl Store for PgStore {
         before: Timestamp,
     ) -> StoreResult<u64> {
         let before = sql_time(before);
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.gc_body)
             .await
@@ -2205,7 +2273,7 @@ impl Store for PgStore {
         let size = to_i64(bytes.len() as u64, "blob size")?;
         let created = sql_time(now());
         let params: &[&(dyn ToSql + Sync)] = &[&id.as_str(), &bytes, &size, &created];
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.put_blob)
             .await
@@ -2215,7 +2283,7 @@ impl Store for PgStore {
     }
 
     async fn blob_stored(&self, id: &BlobId) -> StoreResult<bool> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.blob_exists)
             .await
@@ -2228,7 +2296,7 @@ impl Store for PgStore {
     }
 
     async fn get_blob(&self, id: &BlobId) -> StoreResult<Option<Vec<u8>>> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.get_blob)
             .await
@@ -2243,14 +2311,14 @@ impl Store for PgStore {
     }
 
     async fn purge_blobs(&self, before: Timestamp) -> StoreResult<u64> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
-        self.sweep_blobs(&client, before).await
+        let mut client = self.conn().await?;
+        self.sweep_blobs(&mut client, before).await
     }
 }
 
 impl PgStore {
     /// Delete unreferenced blobs older than `before` in batches; returns how many.
-    async fn sweep_blobs(&self, client: &Object, before: Timestamp) -> StoreResult<u64> {
+    async fn sweep_blobs(&self, client: &mut Conn, before: Timestamp) -> StoreResult<u64> {
         let stmt = client
             .prepare_cached(&self.sql.purge_blobs)
             .await
@@ -2271,7 +2339,7 @@ impl PgStore {
 
     /// The row a failed commit writes no version for: the version moved, or the run is gone.
     async fn commit_conflict(&self, id: RunId, expected: u64) -> StoreResult<RunRecord> {
-        let client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.load_version)
             .await
@@ -2324,7 +2392,7 @@ impl PgStore {
         blobs: &[BlobId],
         t: Timestamp,
     ) -> StoreResult<RunRecord> {
-        let mut client = self.pool.get().await.map_err(classify_pool)?;
+        let mut client = self.conn().await?;
         let outcome: StoreResult<CommitOutcome> = async {
             let tx = client.transaction().await.map_err(classify)?;
             let stmt = tx
@@ -2570,7 +2638,7 @@ impl adam_core::PoolStats for PgStore {
         Ok(adam_core::PoolNumbers {
             open,
             idle,
-            max: Some(u64::from(pool_size_from_env().unwrap_or(0))).filter(|max| *max > 0),
+            max: Some(u64::try_from(status.max_size).unwrap_or(u64::MAX)).filter(|max| *max > 0),
             // deadpool counts neither refusals nor timeouts; a number this adapter cannot observe is
             // not reported as zero-by-measurement but as zero-by-design, and the card that adds it
             // owes the pool a counter.
@@ -2585,56 +2653,87 @@ mod tests {
     use adam_error::Classify;
 
     #[test]
-    fn the_statement_timeout_is_validated() {
-        assert_eq!(statement_timeout_ms_from_text("0").unwrap(), 0);
-        assert_eq!(statement_timeout_ms_from_text(" 5000 ").unwrap(), 5000);
-        assert_eq!(
-            statement_timeout_ms_from_text(&MAX_STATEMENT_TIMEOUT_MS.to_string()).unwrap(),
-            MAX_STATEMENT_TIMEOUT_MS
-        );
-        for bad in ["", "ten", "-1", "1.5", "86400001"] {
-            assert!(
-                matches!(
-                    statement_timeout_ms_from_text(bad),
-                    Err(StoreError::InvalidInput(_))
-                ),
-                "{bad:?}"
-            );
-        }
+    fn the_defaults_are_sixteen_connections_and_no_timeout() {
+        assert_eq!(MIN_POOL_SIZE, 2);
+        assert_eq!(DEFAULT_POOL_SIZE, 16);
+        let pg = PgConfig::parse("postgres://u@h/d").expect("a URL");
+        let store = PgStore::from_config(pg, 16).expect("a lazy store");
+        assert_eq!(store.pool().status().max_size, 16);
+        assert_eq!(store.statement_timeout_ms, 0);
     }
 
     #[test]
-    fn the_pool_size_is_validated_and_defaults_to_sixteen() {
-        assert_eq!(MIN_POOL_SIZE, 2);
-        assert_eq!(pool_size_from_text("2").unwrap(), MIN_POOL_SIZE);
-        assert_eq!(pool_size_from_text(" 16 ").unwrap(), 16);
-        assert_eq!(
-            pool_size_from_text(&MAX_POOL_SIZE.to_string()).unwrap(),
-            MAX_POOL_SIZE
+    fn settings_are_validated_before_a_pool_is_built() {
+        let pg = PgConfig::parse("postgres://u@h/d").expect("a URL");
+        let bad = PoolSettings {
+            min_connections: 40,
+            ..PoolSettings::default()
+        };
+        let err = PgStore::from_settings(pg.clone(), None, &bad).unwrap_err();
+        assert!(matches!(err, StoreError::InvalidInput(_)), "{err:?}");
+        assert!(err.to_string().contains("database.pool.minConnections"));
+        let ok = PoolSettings {
+            max_connections: 5,
+            statement_timeout_ms: 1500,
+            ..PoolSettings::default()
+        };
+        let store = PgStore::from_settings(pg, None, &ok).expect("a store");
+        assert_eq!(store.pool().status().max_size, 5);
+        assert_eq!(store.statement_timeout_ms, 1500);
+    }
+
+    /// The timeout is `SET LOCAL` in a transaction of the store's own, so a statement past it is
+    /// cancelled as a transient error, the connection stays usable, and nothing is left on the
+    /// session or sent as a start-up option.
+    #[tokio::test]
+    async fn the_statement_timeout_is_set_per_transaction_and_leaves_no_session_state() {
+        let Some(url) = adam_core::testing::test_env("ADAM_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let settings = PoolSettings {
+            max_connections: 2,
+            statement_timeout_ms: 200,
+            ..PoolSettings::default()
+        };
+        let store =
+            PgStore::from_settings(PgConfig::parse(&url).unwrap(), None, &settings).unwrap();
+        let mut conn = store.conn().await.unwrap();
+        let sleep = conn.prepare_cached("SELECT pg_sleep(5)").await.unwrap();
+        let err = classify(conn.query_one(&sleep, &[]).await.unwrap_err());
+        assert_eq!(err.class(), ErrorClass::Transient, "{err:?}");
+        let show = conn.prepare_cached("SHOW statement_timeout").await.unwrap();
+        // Inside the store's transaction the bound is set; outside it the session has none.
+        let inside: String = decode_at(&conn.query_one(&show, &[]).await.unwrap(), 0).unwrap();
+        assert_eq!(inside, "200ms");
+        let outside: String =
+            decode_at(&conn.object.query_one(&show, &[]).await.unwrap(), 0).unwrap();
+        assert_ne!(
+            outside, "200ms",
+            "SET LOCAL must not outlive its transaction"
         );
-        for bad in ["0", "1", "65536", "", "sixteen", "-1", "1.5"] {
-            let err = pool_size_from_text(bad).unwrap_err();
-            assert!(
-                matches!(err, StoreError::InvalidInput(_)),
-                "{bad:?}: {err:?}"
-            );
-            assert_eq!(err.class(), ErrorClass::Invalid);
-        }
-        // A one-connection pool would be taken by the notify listener alone: the message says so.
-        let one = pool_size_from_text("1").unwrap_err().to_string();
-        assert!(one.contains("notify listener"), "{one}");
-        // The unset path is the default; a suite that sets the variable checks its value instead.
-        match std::env::var("ADAM_PG_POOL_SIZE") {
-            Err(std::env::VarError::NotPresent) => {
-                assert_eq!(pool_size_from_env().unwrap(), DEFAULT_POOL_SIZE);
-                assert_eq!(DEFAULT_POOL_SIZE, 16);
-            }
-            Ok(raw) => assert_eq!(
-                pool_size_from_env().unwrap(),
-                pool_size_from_text(&raw).unwrap()
-            ),
-            Err(e) => panic!("{e}"),
-        }
+        drop(conn);
+        let startup: String = {
+            let c = store.pool().get().await.unwrap();
+            let row = c.query_one("SHOW statement_timeout", &[]).await.unwrap();
+            decode_at(&row, 0).unwrap()
+        };
+        assert_ne!(startup, "200ms", "no start-up option is sent");
+    }
+
+    /// The migration takes its session lock on the direct URL: with a pooled URL that nothing
+    /// answers, `migrate` still succeeds, so it never touched the pool.
+    #[tokio::test]
+    async fn migrate_uses_the_direct_url_not_the_pool() {
+        let Some(url) = adam_core::testing::test_env("ADAM_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let unreachable = PgConfig::parse("postgres://u@127.0.0.1:1/none").unwrap();
+        let direct = PgConfig::parse(&url).unwrap();
+        let store = PgStore::from_settings(unreachable, Some(direct), &PoolSettings::default())
+            .unwrap()
+            .with_table_prefix("pooltest_direct_")
+            .unwrap();
+        store.migrate().await.expect("migrated through directUrl");
     }
 
     #[test]
@@ -2670,9 +2769,9 @@ mod tests {
     /// fixture: a start on a current schema runs no DDL, so such a change would never reach a
     /// database (ADR 0082, decision 10).
     #[test]
-    fn the_statements_equal_the_version_10_fixture() {
+    fn the_statements_equal_the_version_11_fixture() {
         assert_eq!(
-            SCHEMA_VERSION, 10,
+            SCHEMA_VERSION, 11,
             "a new version gets a fixture of its own"
         );
         let sql = Sql::new("adam_");
@@ -2681,16 +2780,16 @@ mod tests {
             "the fixture must hold the whole migration"
         );
         let mut generated = String::from(
-            "-- The schema version 10 that adam-store-postgres emits.\n\
-             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_10_fixture\n",
+            "-- The schema version 11 that adam-store-postgres emits.\n\
+             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_11_fixture\n",
         );
         generated.push_str(&sql.migrate.join(";\n\n"));
         generated.push_str(";\n");
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v10.sql");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v11.sql");
         if std::env::var_os("ADAM_WRITE_FIXTURE").is_some() {
             std::fs::write(path, &generated).expect("write the fixture");
         }
-        let fixture = include_str!("../tests/fixtures/schema-v10.sql");
+        let fixture = include_str!("../tests/fixtures/schema-v11.sql");
         assert_eq!(
             normalise(&(sql.migrate.join("; ") + ";")),
             normalise(fixture)

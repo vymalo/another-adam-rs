@@ -57,6 +57,22 @@ stateDiagram-v2
 `BrokerIssuer` is a `RunCertIssuer`: `issue(&CertificateRequest) -> Result<CertificateChain,
 RunCertError>`, and `kind()` is `"broker"`. It is one run because the run is a path segment.
 
+## The OpenBao adapter
+
+`OpenBaoIssuer` is the second adapter of the same port: a run's certificate straight from an
+OpenBao PKI mount, for a deployment that has no broker (ANR-1312, the per-run path of the program's
+ADR 0101 — not a decision in this repository). `RUN_CERT_ISSUER=openbao` selects it; it logs in
+through OpenBao's **Kubernetes auth** with the pod's projected token, posts the run's own CSR to
+`{RUN_CERT_OPENBAO_MOUNT}/sign/{RUN_CERT_OPENBAO_ROLE}`, and returns the chain leaf first. The
+token is re-read on every call, like the broker's, and no error carries a URL, a token or a CSR.
+
+**The trade-off, and it is the deployment's to accept.** The broker exists because a pod should not
+hold signing authority. This adapter is for deployments without one, and it is safe only when the
+PKI role **pins the SAN to the caller**: a role that signs whatever request the pod presents turns
+a compromised pod into a certificate authority for its own identity. adam cannot check that from
+here — the requirement is stated, and *unverified* against OpenBao's documentation until someone
+checks it there.
+
 ## The contract
 
 | Part | Shape |
