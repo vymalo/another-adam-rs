@@ -183,7 +183,7 @@ pub enum HookAction {
     /// Summarise the history now, as the next `compact:<n>:<turn>` step, within ADR 0044's bound of
     /// compactions per run.
     Compact,
-    /// A plugin-declared action (a name in [`Plugin::actions`](crate::Plugin::actions)). The loop
+    /// A plugin-declared action (a name in [`Plugin::actions`]). The loop
     /// looks up the plugin that declared `name`, runs its `perform`, and records the result.
     /// Declaring an action with no version is refused at build, and a plugin that does not
     /// declare the action the hook asked for returns [`HookError::unsupported`].

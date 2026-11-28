@@ -19,7 +19,7 @@ reason="dev stack: the deployment's hook program denies commit_and_push (no push
 while IFS= read -r line; do
   case $line in
     *'"type":"hello"'*)
-      printf '%s\n' '{"protocol":"adam-hooks/1","name":"no-git-push","version":1}'
+      printf '%s\n' '{"type":"hello","protocol":"adam-hooks/1","name":"no-git-push","version":1}'
       ;;
     *'"type":"shutdown"'*)
       exit 0
@@ -37,10 +37,10 @@ while IFS= read -r line; do
       id=${id%%'"'*}
       case $line in
         *'"point":"tool.before"'*'"tool":"commit_and_push"'*)
-          printf '{"id":"%s","verdict":"deny","reason":"%s"}\n' "$id" "$reason"
+          printf '{"type":"reply","id":"%s","verdict":"deny","reason":"%s"}\n' "$id" "$reason"
           ;;
         *)
-          printf '{"id":"%s","verdict":"continue"}\n' "$id"
+          printf '{"type":"reply","id":"%s","verdict":"continue"}\n' "$id"
           ;;
       esac
       ;;
