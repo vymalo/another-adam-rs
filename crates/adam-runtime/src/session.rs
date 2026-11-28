@@ -1193,6 +1193,7 @@ pub struct SessionConfig {
     /// folder's `models:` and the deployment's declared aliases ([ADR 0054] slice 11). `None`: the
     /// agent's own model, exactly as a session that names none. An alias outside that set is
     /// refused with the set in the message, never silently replaced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
 }
 
