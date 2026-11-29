@@ -63,6 +63,11 @@ struct Registered {
     /// once per needle. `None` when the build failed (more needles than the machine can index):
     /// `scrub` then replaces them one at a time.
     automaton: Option<AhoCorasick>,
+    /// Whether [`automaton`] is out of date. [`rebuild`](Registered::rebuild) keeps the needles
+    /// current and leaves the scan structure to the first scrub after it: a token minted while the
+    /// process runs is added once and scrubbed many times, so building on every
+    /// [`add`](Redactor::add) paid the NFA build for values that were never scanned (ANR-1669).
+    automaton_stale: bool,
     /// The length of the longest needle (its base64 and other derived forms included).
     longest: usize,
 }
@@ -88,12 +93,26 @@ impl Registered {
         // replaced whole. A contiguous NFA, never the DFA the builder would pick for a few
         // needles: one secret of 150 KB (its Base64 forms are 200 KB) makes a DFA table hundreds
         // of megabytes and minutes of build, while the NFA stays linear in the needles.
-        self.automaton = AhoCorasickBuilder::new()
-            .match_kind(MatchKind::LeftmostLongest)
-            .kind(Some(AhoCorasickKind::ContiguousNFA))
-            .build(needles.iter().map(String::as_bytes))
-            .ok();
+        // The build itself waits for the first scrub (see `automaton_stale`).
+        self.automaton = None;
+        self.automaton_stale = true;
         self.needles = needles;
+    }
+
+    /// Build the scan structure if a secret was added since the last scrub. `false` when it could
+    /// not be built (more needles than the machine can index): the caller then replaces them one
+    /// at a time, as before.
+    fn scan(&mut self) -> Option<&AhoCorasick> {
+        if self.automaton_stale {
+            let built = AhoCorasickBuilder::new()
+                .match_kind(MatchKind::LeftmostLongest)
+                .kind(Some(AhoCorasickKind::ContiguousNFA))
+                .build(self.needles.iter().map(String::as_bytes))
+                .ok();
+            self.automaton = built;
+            self.automaton_stale = false;
+        }
+        self.automaton.as_ref()
     }
 }
 
@@ -133,6 +152,19 @@ impl Redactor {
         self.registered
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Build the scan structure if a secret was added since the last scrub. A scrub is where it is
+    /// needed, and a token added between two scrubs never pays for a build of its own (ANR-1669).
+    fn ensure_scan(&self) {
+        if !self.read().automaton_stale {
+            return;
+        }
+        let mut known = self
+            .registered
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        known.scan();
     }
 
     /// Also redact `secret` (and its Base64 forms) from now on, in this redactor and every clone of
@@ -266,6 +298,7 @@ impl Redactor {
     /// replaced whole. The mark is not scanned again: a value that happens to read like a part of
     /// `[redacted: secret removed, do not reuse]` is not rewritten inside it.
     pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        self.ensure_scan();
         let known = self.read();
         let Some(automaton) = &known.automaton else {
             // The automaton could not be built: redact one needle at a time, as before.
@@ -314,6 +347,7 @@ impl Redactor {
     /// layer scrubs the result) must not rewrite the mark it wrote, and a registered value that is
     /// a word of the mark (`secret`) would otherwise nest inside it.
     fn scrub_once(&self, text: &str, values_only: bool) -> Option<String> {
+        self.ensure_scan();
         let known = self.read();
         let Some(automaton) = &known.automaton else {
             return match sequential_scrub_values(&known.needles, text, values_only) {
@@ -872,13 +906,36 @@ mod tests {
     fn a_secret_of_150_kib_builds_a_linear_automaton() {
         let secret = "S".repeat(150_000);
         let r = Redactor::new([secret.as_str()]);
+        // The build waits for the first scrub (ANR-1669): registering a value never pays for it.
+        assert!(r.read().automaton.is_none(), "new built the automaton");
+        assert_eq!(
+            r.scrub(&format!("a{secret}b")),
+            "a[redacted: secret removed, do not reuse]b"
+        );
         assert_eq!(
             r.read().automaton.as_ref().unwrap().kind(),
             AhoCorasickKind::ContiguousNFA
         );
+    }
+
+    /// A value added while the process runs (an installation token) builds nothing by itself: the
+    /// next scrub builds the structure that covers it, once (ANR-1669).
+    #[test]
+    fn an_added_value_builds_the_automaton_at_the_next_scrub() {
+        let r = Redactor::default();
+        r.add("ghs_a_token_that_is_long_enough");
+        assert!(r.read().automaton.is_none(), "an add built the automaton");
         assert_eq!(
-            r.scrub(&format!("a{secret}b")),
-            "a[redacted: secret removed, do not reuse]b"
+            r.scrub("a ghs_a_token_that_is_long_enough b"),
+            "a [redacted: secret removed, do not reuse] b"
+        );
+        assert!(r.read().automaton.is_some());
+        // A second add only marks it stale again; the scrub after it rebuilds.
+        r.add("ghs_another_token_that_is_long");
+        assert!(r.read().automaton.is_none());
+        assert_eq!(
+            r.scrub("ghs_another_token_that_is_long"),
+            "[redacted: secret removed, do not reuse]"
         );
     }
 }
