@@ -141,7 +141,9 @@ flowchart LR
 | L2, G1, D1 | SQLite prepared once; MongoDB one operation each; Redis scripts | the adapters' suites; the statement counts |
 | B1 | before and after | the table of statements and latencies in the pull request |
 
-*Built 2026-11-29 (phase A):* P3, P4, P5 and K1, and the B1 harness with its first numbers; the proofs and the measurements are on the [agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#b1-measurements). The rest of the slices follow in the same pull request.
+*Built 2026-11-29 (phase A):* P3, P4, P5 and K1, and the B1 harness with its first numbers; the proofs and the measurements are on the [agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#b1-measurements). 
+
+*Built 2026-11-29 (phase B, PostgreSQL, schema version 13):* P6, P7, R1, L1 and M1, and the B1 numbers after them: every PostgreSQL store operation and `PgMemory`'s three calls are one function call, a commit sends only the rows after the run's known length, and each lock has a case that fails without it. Q1 (pgmq), SQLite (S1, S2, L2), MongoDB (G1) and Redis (D1) follow.
 
 ## Consequences
 

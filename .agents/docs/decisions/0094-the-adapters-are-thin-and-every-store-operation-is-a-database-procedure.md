@@ -7,6 +7,8 @@ and amends its decision 1.
 
 Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that commit; re-read them before a slice.
 
+**2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
+
 **2026-11-29, phase A built** (P3, P4, P5, K1 and the B1 harness, [measurements](#b1-measurements)): the rows of the survey
 below that name `commit_run`, `journal_put`, `commit_parts`, `write_body` and `plan_body` describe the code **before**
 phase A; the functions are `sched_at_function`, `journal_put_function` and `commit_run_function` in the same file.
@@ -21,8 +23,8 @@ phase A; the functions are `sched_at_function`, `journal_put_function` and `comm
 | P3 `sched_at` + headless commit | **built** (phase A, 2026-11-29, schema 12) | `sched_at_function`, `commit_run_function` in `crates/adam-store-postgres/src/lib.rs`; the create statement calls `sched_at` |
 | P4 journal append | **built** (phase A, schema 12) | `journal_put_function`; carries `signature` |
 | P5 commit with head, body, refs | **built** (phase A, schema 12) | the same `commit_run` function; `commit_parts`, `write_body`, `plan_body`, `finish_commit`, `commit_conflict` are gone; the collection of superseded generations runs inside it (best effort, an `EXCEPTION WHEN OTHERS` block). The `gc_body` trait method stays an inline statement until P7 |
-| P6 push claim and commit | **not built** | `push_claim_due` `:2109`, `push_commit` `:2142` |
-| P7 purge, sweep, body collection | **not built** | `purge_finished` `:2200`, `sweep_blobs` `:2323`, `gc_body` `:2250` |
+| P6 push claim and commit | **built** (phase B, schema 13) | `push_claim_due`, `push_commit` in `crates/adam-store-postgres/src/functions.rs` |
+| P7 purge, sweep, body collection | **built** (phase B, schema 13) | `purge_finished`, `purge_blobs`, `gc_body` in `functions.rs`; the batch loop stays in `lib.rs` |
 | S1, S2 SQLite | **not built** | `crates/adam-store-sqlite/src/lib.rs:327` (`migrate_statements`) holds no view or trigger of 0082's list |
 
 `SCHEMA_VERSION` is **11** (`crates/adam-store-postgres/src/lib.rs:125`), not 9: version 10 is the memory lesson table
@@ -76,46 +78,49 @@ How it was measured, 2026-11-29:
   runs of the same code is up to 2x** (an operation this change does not touch moved from 1.1 ms to 3.1 ms p50 between
   two runs), so read a latency only where the statements changed.
 
-| operation | stmts before | p50 before (µs) | p99 before (µs) | stmts after | p50 after (µs) | p99 after (µs) |
-|---|---:|---:|---:|---:|---:|---:|
-| create_run | 1 | 373 | 4782 | 1 | 500 | 955 |
-| load_run | 1 | 212 | 2850 | 1 | 191 | 358 |
-| load_head | 1 | 317 | 4627 | 1 | 176 | 630 |
-| run_header | 1 | 217 | 1981 | 1 | 209 | 443 |
-| open_run_for_conversation | 1 | 89 | 370 | 1 | 223 | 629 |
-| lease_until | 1 | 88 | 257 | 1 | 184 | 379 |
-| commit_run: headless | 1 | 306 | 643 | 1 | 389 | 773 |
-| commit_run: parked with a wake time | 1 | 391 | 700 | 1 | 481 | 982 |
-| commit_run: conflict (stale version) | 2 | 480 | 5290 | 1 | 301 | 628 |
-| commit_run: missing run | 2 | 566 | 4809 | 1 | 239 | 523 |
-| commit_run: with a head | 4 | 998 | 4567 | 1 | 419 | 723 |
-| commit_run: head and first body (8 rows) | 7 | 1919 | 9273 | 1 | 1041 | 2445 |
-| commit_run: head and body append (1 row) | 7 | 2184 | 8621 | 1 | 2356 | 4468 |
-| commit_run: two blob references | 5 | 866 | 1312 | 1 | 559 | 1010 |
-| journal_put: a new entry | 1 | 367 | 630 | 1 | 241 | 660 |
-| journal_put: a replay (same name) | 2 | 213 | 607 | 1 | 257 | 490 |
-| journal_put: another name (non-determinism) | 2 | 206 | 2437 | 0 | 316 | 865 |
-| journal_get | 1 | 78 | 320 | 1 | 202 | 504 |
-| journal_list (all entries of the run) | 1 | 1141 | 1634 | 1 | 2587 | 3379 |
-| claim_due (limit 1) | 1 | 801 | 1732 | 1 | 1125 | 2645 |
-| claim_due (pinned, limit 1) | 1 | 753 | 4586 | 1 | 1103 | 3249 |
-| renew_lease | 1 | 185 | 383 | 1 | 219 | 744 |
-| release_lease | 1 | 63 | 171 | 1 | 157 | 313 |
-| activity | 1 | 574 | 760 | 1 | 1448 | 2303 |
-| list_runs (prefix, page of 20) | 1 | 630 | 1818 | 1 | 449 | 1122 |
-| count_runs (prefix) | 1 | 88 | 198 | 1 | 233 | 584 |
-| push_put (replace) | 1 | 250 | 4257 | 1 | 537 | 1024 |
-| push_list | 1 | 113 | 467 | 1 | 180 | 354 |
-| push_claim_due (limit 1) | 1 | 604 | 3442 | 1 | 442 | 880 |
-| push_commit | 1 | 373 | 3477 | 1 | 304 | 928 |
-| push_delete | 1 | 243 | 502 | 1 | 210 | 582 |
-| put_blob (4 KiB, new) | 1 | 464 | 3635 | 1 | 232 | 403 |
-| blob_stored | 1 | 200 | 408 | 1 | 143 | 194 |
-| get_blob (4 KiB) | 1 | 280 | 2189 | 1 | 156 | 244 |
-| body_list (50 rows) | 1 | 552 | 5083 | 1 | 317 | 579 |
-| gc_body (nothing to collect) | 1 | 173 | 352 | 1 | 375 | 675 |
-| purge_finished (5 finished runs per call) | 2 | 872 | 5749 | 2 | 531 | 1091 |
-| purge_blobs (nothing old enough) | 1 | 166 | 1301 | 1 | 164 | 336 |
+| operation | stmts before | p50 before (µs) | p99 before (µs) | stmts after A | p50 after A (µs) | p99 after A (µs) | stmts after B | p50 after B (µs) | p99 after B (µs) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| create_run | 1 | 373 | 4782 | 1 | 500 | 955 | 1 | 603 | 995 |
+| load_run | 1 | 212 | 2850 | 1 | 191 | 358 | 1 | 197 | 432 |
+| load_head | 1 | 317 | 4627 | 1 | 176 | 630 | 1 | 181 | 645 |
+| run_header | 1 | 217 | 1981 | 1 | 209 | 443 | 1 | 191 | 545 |
+| open_run_for_conversation | 1 | 89 | 370 | 1 | 223 | 629 | 1 | 205 | 516 |
+| lease_until | 1 | 88 | 257 | 1 | 184 | 379 | 1 | 256 | 1143 |
+| commit_run: headless | 1 | 306 | 643 | 1 | 389 | 773 | 1 | 579 | 1431 |
+| commit_run: parked with a wake time | 1 | 391 | 700 | 1 | 481 | 982 | 1 | 629 | 1311 |
+| commit_run: conflict (stale version) | 2 | 480 | 5290 | 1 | 301 | 628 | 1 | 270 | 428 |
+| commit_run: missing run | 2 | 566 | 4809 | 1 | 239 | 523 | 1 | 241 | 1079 |
+| commit_run: with a head | 4 | 998 | 4567 | 1 | 419 | 723 | 1 | 679 | 1202 |
+| commit_run: head and first body (8 rows) | 7 | 1919 | 9273 | 1 | 1041 | 2445 | 1 | 957 | 1487 |
+| commit_run: head and body append (1 row) | 7 | 2184 | 8621 | 1 | 2356 | 4468 | 1 | 1174 | 2127 |
+| commit_run: two blob references | 5 | 866 | 1312 | 1 | 559 | 1010 | 1 | 750 | 1403 |
+| journal_put: a new entry | 1 | 367 | 630 | 1 | 241 | 660 | 1 | 447 | 1216 |
+| journal_put: a replay (same name) | 2 | 213 | 607 | 1 | 257 | 490 | 1 | 420 | 2169 |
+| journal_put: another name (non-determinism) | 2 | 206 | 2437 | 0 | 316 | 865 | 0 | 321 | 710 |
+| journal_get | 1 | 78 | 320 | 1 | 202 | 504 | 1 | 136 | 597 |
+| journal_list (all entries of the run) | 1 | 1141 | 1634 | 1 | 2587 | 3379 | 1 | 3626 | 8171 |
+| claim_due (limit 1) | 1 | 801 | 1732 | 1 | 1125 | 2645 | 1 | 1396 | 4163 |
+| claim_due (pinned, limit 1) | 1 | 753 | 4586 | 1 | 1103 | 3249 | 1 | 1047 | 1561 |
+| renew_lease | 1 | 185 | 383 | 1 | 219 | 744 | 1 | 708 | 2947 |
+| release_lease | 1 | 63 | 171 | 1 | 157 | 313 | 1 | 227 | 442 |
+| activity | 1 | 574 | 760 | 1 | 1448 | 2303 | 1 | 1281 | 4230 |
+| list_runs (prefix, page of 20) | 1 | 630 | 1818 | 1 | 449 | 1122 | 1 | 574 | 3816 |
+| count_runs (prefix) | 1 | 88 | 198 | 1 | 233 | 584 | 1 | 604 | 4412 |
+| push_put (replace) | 1 | 250 | 4257 | 1 | 537 | 1024 | 1 | 433 | 917 |
+| push_list | 1 | 113 | 467 | 1 | 180 | 354 | 1 | 90 | 656 |
+| push_claim_due (limit 1) | 1 | 604 | 3442 | 1 | 442 | 880 | 1 | 920 | 3975 |
+| push_commit | 1 | 373 | 3477 | 1 | 304 | 928 | 1 | 365 | 650 |
+| push_delete | 1 | 243 | 502 | 1 | 210 | 582 | 1 | 244 | 423 |
+| put_blob (4 KiB, new) | 1 | 464 | 3635 | 1 | 232 | 403 | 1 | 316 | 3140 |
+| blob_stored | 1 | 200 | 408 | 1 | 143 | 194 | 1 | 264 | 2521 |
+| get_blob (4 KiB) | 1 | 280 | 2189 | 1 | 156 | 244 | 1 | 268 | 2735 |
+| body_list (50 rows) | 1 | 552 | 5083 | 1 | 317 | 579 | 1 | 264 | 1029 |
+| gc_body (nothing to collect) | 1 | 173 | 352 | 1 | 375 | 675 | 1 | 671 | 4309 |
+| purge_finished (5 finished runs per call) | 2 | 872 | 5749 | 2 | 531 | 1091 | 1 | 523 | 2462 |
+| purge_blobs (nothing old enough) | 1 | 166 | 1301 | 1 | 164 | 336 | 1 | 342 | 1052 |
+| memory record (a new lesson) | – | – | – | – | – | – | 1 | 540 | 2836 |
+| memory recall (one lesson) | – | – | – | – | – | – | 1 | 259 | 2036 |
+| memory retire (already retired) | – | – | – | – | – | – | 1 | 436 | 3013 |
 
 What changed, by statements: `commit_run` with a head 4 to 1, with a head and a body 7 to 1, with blob references 5 to 1,
 a stale or missing run 2 to 1; `journal_put` of a replay 2 to 1. The non-determinism case reads **0** after: the
@@ -134,6 +139,114 @@ Statements counted are client round trips: the client sends each prepared statem
 (`Bind`, `Execute`, `Sync`), and a transaction's `BEGIN` and `COMMIT` are two more round trips. The first use of a
 statement on a connection also needs a `Parse` round trip, which `pg_stat_statements` does not count and the harness
 warms away.
+
+## Phase B: built 2026-11-29, schema version 13
+
+PostgreSQL only; the same sandbox (PostgreSQL 16.15, the local shim of phase A: `served` stored, the floor lowered to 16,
+never committed). The SQL of the new functions is `crates/adam-store-postgres/src/functions.rs`, the four of phase A and
+phase A's `commit_run` stay in `lib.rs`; the memory functions are created by `memory_lesson_ddl`, so `PgStore::migrate` and
+`PgMemory::migrate` both create them.
+
+| Slice | What is built | Where |
+|---|---|---|
+| fix from phase A | `commit_run` takes `in_body_from` and the rows from there; the store sends only the rows after the run's known length | `commit_run_function`, `BodyHints` in `lib.rs`; `a_stale_body_hint_is_corrected_by_the_function` |
+| R1 | the reads (`load_run`, `load_head`, `run_header`, `open_run`, `journal_get`, `journal_list`, `lease_until`, `activity`, `list_runs_prefix`/`_exact`, `count_runs_prefix`/`_exact`, `body_list`, `push_list`, `blob_stored`, `get_blob`; `STABLE`), `create_run`, `renew_lease`, `release_lease`, `push_put`, `push_delete`, `put_blob` (`VOLATILE`, `LANGUAGE sql`) | `functions.rs`; `every_function_is_created_and_answers` lists every function with a call |
+| P6 | `push_claim_due` (sql, `FOR NO KEY UPDATE SKIP LOCKED`), `push_commit` (PL/pgSQL, outcomes `missing`, `conflict`, `ok`) | `functions.rs` |
+| P7 | `purge_finished` (PL/pgSQL: a batch of finished runs, then a batch of blobs the deletes freed; both counts), `purge_blobs`, `gc_body`; the loop is in Rust | `functions.rs`, `lib.rs` |
+| L1 | the lock review below; `claim_due` now takes `FOR NO KEY UPDATE SKIP LOCKED` (was `FOR UPDATE`), `journal_put` takes `FOR KEY SHARE` on the run first, `commit_run` raises `AD003` if its guarded update finds no row (so a lock removed on purpose rolls the body rows back instead of answering `ok` with a null row) | `tests/concurrency.rs` |
+| M1 | `memory_record` (limit inside), `memory_recall`, `memory_retire` | `functions.rs`, `memory.rs`; `sixteen_writers_on_one_audience_stay_within_its_limit` |
+| B1 | the harness covers every operation and the memory's three; `ADAM_B1_ASSERT=1` fails the run when an operation takes more than one statement | `tests/baseline.rs` |
+
+### Where phase B differs from the design above
+
+* **`commit_run` and the "send only the new rows" fix.** The function cannot know the head's length before the call, and a
+  second statement to read it would make a commit 2. So the store keeps a bounded map (4096 runs, emptied when full) of the
+  body length it last wrote or read (`load_run`/`load_head` learn `body.len` from a head), sends the rows from that length
+  (`in_body_from`), and the function computes the real start under the run's lock: a hint at or below the real start costs
+  bytes only (rows below the start are ignored); a hint above it is the outcome `need_rows` with the real start in `actual`,
+  nothing written, and the store sends again once from there (two statements, only after a stale hint). A cold store (a
+  restart, or a run another worker stepped last) sends the whole transcript once. A compaction (`generation: Some`) always
+  sends all, as the new generation needs. The adopted-row semantics are unchanged (the rows sent are still compared with
+  what is there). Statement count of a commit with a body stays 1 in the harness; the append moved from about 2.3 ms to
+  about 1.2 ms p50 (noise up to 2x), the transcript of the harness being 9 to 500 rows.
+* **`list_runs` and `count_runs` are four functions** (`_prefix` and `_exact`), not one with the scope as an argument: the
+  prefix compares a range of the index plus `starts_with`, the exact scope one equality, and one body with an `OR` of the two
+  would be planned as the worse. The prefix bound is an argument (`in_upper`), as the people page says.
+* **Push functions lock the push row, not the run row.** A push configuration is its own aggregate `(run, id)`; locking the
+  parent run for a delivery would serialise deliveries with the run's commits for nothing. `push_put` inserts, so the foreign
+  key takes `KEY SHARE` on the run.
+* **`journal_put` takes `FOR KEY SHARE` on the run row**, not `NO KEY UPDATE`: a run's parallel steps append concurrently
+  (the primary key `(run, seq)` serialises two writers of one step), and `KEY SHARE` blocks neither them nor a commit.
+* **The lease calls and the claim are single statements**; their lock is the statement's own, tested by mode below.
+* **One statement per operation is a harness gate, not a CI test**: it needs `pg_stat_statements` preloaded, which the CI
+  service container does not have. `ADAM_B1_ASSERT=1 cargo test -p adam-store-postgres --features memory --test baseline --
+  --ignored` is the gate; run it against a server that has the module.
+* **`purge_finished` counts two statements as one**: a batch of runs and a batch of blobs in one call; the Rust loop repeats it
+  while either count reaches the batch size (500). Its blob count is not returned to the caller (the trait returns the runs).
+* **The sweep loop stays in Rust** (0082 decision 6), *verified 2026-11-29 on PostgreSQL 16.15* by
+  `a_committing_procedure_cannot_run_in_the_transaction_the_timeout_opens`: a procedure that `COMMIT`s runs as a top-level
+  `CALL` through `tokio-postgres`' extended protocol when no transaction is open, and is refused with `2D000` inside one; the
+  store opens one around every statement when `statement_timeout_ms` is set (`SET LOCAL`), and a transaction-mode pooler may
+  hold one too. So the loop would work only for a deployment with neither, which is not a design.
+* **Memory** has no `AD` code for a full audience: `memory_record` answers `outcome = 'full'` (a lost race is an outcome,
+  decision 1), and the Rust side maps it to `AudienceFull`. `memory_retire` is PL/pgSQL, not the CTE of before: the update has
+  to see what a concurrent record committed while this call waited for the audience's lock, which needs the snapshot taken after
+  the wait.
+
+### The lock review (L1)
+
+| Function | Lock, in order | Case that holds it |
+|---|---|---|
+| `commit_run` | run row `FOR NO KEY UPDATE`, before the version compare and any write | `a_commit_locks_the_run_before_it_writes`, `concurrent_commits_single_winner`; the mode by `each_write_function_takes_the_weakest_lock_that_serialises_it` |
+| `journal_put` | run row `FOR KEY SHARE` | the mode case (a commit's `NO KEY UPDATE` is not blocked, `FOR UPDATE` is) |
+| `claim_due` | candidate rows `FOR NO KEY UPDATE SKIP LOCKED` | `a_claim_skips_a_run_another_claim_holds`, `two_claimers_never_both_own_a_lease`, `tests/claim.rs`; the mode case |
+| `renew_lease`, `release_lease` | the `UPDATE`'s own row lock (`NO KEY UPDATE`: no key column changes), owner checked in the `WHERE` (renew also the expiry) | `a_lease_calls_check_the_owner`; the mode case |
+| `push_commit` | the configuration `FOR NO KEY UPDATE`, before the version compare | `a_push_commit_locks_its_row_first`, `push_commits_and_claims_have_one_winner`; the mode case |
+| `push_claim_due` | the configurations `FOR NO KEY UPDATE SKIP LOCKED` | `tests/claim.rs`, `push_commits_and_claims_have_one_winner`; the mode case |
+| `purge_finished` | the runs `FOR UPDATE SKIP LOCKED` (a delete needs it), then the blobs | `a_purge_skips_a_run_another_transaction_holds` |
+| `gc_body` | run row `FOR NO KEY UPDATE` first | `gc_body_waits_for_the_run_row_lock` |
+| `memory_record`, `memory_retire` | advisory lock on `(scope, audience)` first (the rows may not exist yet), a fresh snapshot after it | `sixteen_writers_on_one_audience_stay_within_its_limit` |
+| `create_run`, `push_put`, `put_blob` | none of their own: the unique indexes and the primary keys serialise them | the conformance cases (`create_duplicate_id`, `conversation_race_single_winner`) |
+
+The mode cases probe from a second connection with `SELECT .. FOR <mode> NOWAIT` while the function's transaction is open:
+`FOR KEY SHARE` must succeed (so a foreign-key check, a journal insert, is not blocked) and `FOR NO KEY UPDATE` must fail
+with `55P03`. The pairs `a_*_locks_*_first` hold a transaction that has bumped a version and start a second commit, which
+must wait (not finish in 400 ms) and then lose cleanly: with the lock taken after the writes it would read the old
+version, write its rows, and find no row to update.
+
+### Mutations run on the phase B functions (fresh prefix, PostgreSQL 16.15 with the shim)
+
+Each line applied to the function text, the cases run, the failing ones listed (the script is a throwaway of the session;
+the mutation is the text in the first column):
+
+| Mutation | Failing cases |
+|---|---|
+| `commit_run`: the run lock removed | `a_commit_locks_the_run_before_it_writes`, `concurrent_commits_single_winner` |
+| `commit_run`: `FOR UPDATE` for `FOR NO KEY UPDATE` | `each_write_function_takes_the_weakest_lock_that_serialises_it` |
+| `commit_run`: the `need_rows` check removed | `a_stale_body_hint_is_corrected_by_the_function` |
+| `claim_due`: `SKIP LOCKED` removed | `a_claim_skips_a_run_another_claim_holds`, `a_run_claim_skips_a_row_another_transaction_holds` |
+| `claim_due`: the row lock removed | the same two, and `two_claimers_never_both_own_a_lease` |
+| `claim_due`: `FOR UPDATE` for `FOR NO KEY UPDATE` | the mode case |
+| `journal_put`: `FOR UPDATE` for `FOR KEY SHARE` | the mode case |
+| `push_commit`: the row lock removed | `a_push_commit_locks_its_row_first`, `push_commits_and_claims_have_one_winner` |
+| `push_claim_due`: `SKIP LOCKED` removed | `a_push_claim_skips_a_row_another_transaction_holds` |
+| `push_claim_due`: the row lock removed | that case and `push_commits_and_claims_have_one_winner` |
+| `renew_lease`: the owner check removed | `a_lease_calls_check_the_owner` |
+| `renew_lease`: the expiry check removed | `a_lease_calls_check_the_owner` |
+| `release_lease`: the owner check removed | `a_lease_calls_check_the_owner` |
+| `gc_body`: the run lock removed | `gc_body_waits_for_the_run_row_lock` |
+| `purge_finished`: `SKIP LOCKED` removed | `a_purge_skips_a_run_another_transaction_holds` |
+| `memory_record`: the advisory lock removed | `sixteen_writers_on_one_audience_stay_within_its_limit` |
+| `memory_record`: the limit not checked | `a_full_audience_refuses_another_lesson`, `a_full_audience_refuses_a_revived_lesson` |
+
+### Run in phase B
+
+`cargo test -p adam-store-postgres --features memory --no-fail-fast` with `ADAM_TEST_REQUIRE_DB=1` on PostgreSQL 16.15 with the
+shim: everything passes except the same three that fail only under the shim (`the_floor_is_postgresql_18`, the fixture
+statement equality, `a_version_7_schema_gets_the_served_column_without_a_rewrite`); the first two pass on the unshimmed
+source and the fixture `schema-v13.sql` was regenerated from it. The version 7 test and the floor against a real 18 were not
+run (no PostgreSQL 18 here). MongoDB, SQLite, the other crates' database suites and `adam-notify-postgres` were not run
+against the schema (not touched, not installed); CI's `conformance` job runs them.
 
 ### K1: what differs from the design above
 
@@ -319,7 +432,7 @@ one statement; it stays. It is not a store write path: the pgmq wait uses `NOTIF
 | The extension route of pgmq needs no shared library; managed PostgreSQL and CloudNativePG images carry pgmq | *unverified* | — |
 | MongoDB has no stored procedures in PostgreSQL's sense; server-side JavaScript (`$function`, `system.js`) exists and is not used; update pipelines need 4.2 or later; a document is at most 16 MiB | *unverified* | — |
 | Redis `EVALSHA` scripts are atomic; `FUNCTION` needs Redis 7; Valkey runs scripts | *unverified* | — |
-| A procedure that `COMMIT`s only from a top-level `CALL`; through the extended protocol of `tokio-postgres` | *verified 2026-11-27* (the first), *unverified* (the second) | 0082's page |
+| A procedure that `COMMIT`s only from a top-level `CALL`; through the extended protocol of `tokio-postgres` | *verified 2026-11-27* (the first), *verified 2026-11-29 on PostgreSQL 16.15* (the second: works outside a transaction, `2D000` inside one) | 0082's page; `tests/purge.rs` |
 
 ## Slice proofs (the new ones)
 
