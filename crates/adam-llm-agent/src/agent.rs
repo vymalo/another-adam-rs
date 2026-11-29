@@ -71,6 +71,10 @@ use crate::sessions::{
     SUBAGENT_READ, SUBAGENT_SEND, SUBAGENT_START, check_report, is_due, report_call_id,
     report_correction,
 };
+use crate::switch::{
+    CallBinding, LastCall, MODEL_SWITCH_TOOL, PendingSwitch, SwitchDecision, SwitchKind,
+    SwitchOrigin, SwitchRecord, classify,
+};
 
 /// Whether the history holds a call that started a session or sent to one.
 fn has_started_session(state: &Conversation) -> bool {
@@ -1684,6 +1688,7 @@ pub struct LlmAgentBuilder {
     tool_retry: BTreeMap<String, RetryPolicy>,
     reasoning_effort: Option<ReasoningEffort>,
     model_parking: ModelParking,
+    switch_confirm: adam_model::SwitchConfirm,
     fallback: Option<ModelBinding>,
     choices: Vec<ModelBinding>,
     admission: Option<DynAdmission>,
@@ -2052,6 +2057,19 @@ impl LlmAgentBuilder {
         self
     }
 
+    /// Whether a run asks its person before its first call on another model, gateway or wire than
+    /// its last call's ([ADR 0097], decision 5): `On` (the default) parks the run on a question and
+    /// calls the new binding after a yes; `Off` says what the switch costs and goes on. A switch
+    /// nobody chose (the locked-model fallback) and a run nobody can answer never wait. See
+    /// [`crate::switch`].
+    ///
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    #[must_use]
+    pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
+        self.switch_confirm = confirm;
+        self
+    }
+
     /// How the step of a tool call reports what the tool was given and what it answered: the
     /// arguments on the report that starts the step, the result (or the error) on the one that ends
     /// it, each scrubbed by [`StepIo::redact`] and then cut to the contract's bounds (4 KiB in, 8 KiB
@@ -2208,6 +2226,7 @@ impl LlmAgentBuilder {
             tool_retry: self.tool_retry,
             reasoning_effort: self.reasoning_effort,
             model_parking: self.model_parking,
+            switch_confirm: self.switch_confirm,
             fallback: self.fallback,
             choices: self.choices.into(),
             images_cache: Arc::new(Mutex::new(ImageCache::new())),
@@ -2442,6 +2461,8 @@ pub struct LlmAgent {
     reasoning_effort: Option<ReasoningEffort>,
     /// How a run waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     model_parking: ModelParking,
+    /// Whether a run asks before it calls another model, gateway or wire ([`LlmAgentBuilder::model_switch_confirm`]).
+    switch_confirm: adam_model::SwitchConfirm,
     /// The model a run continues on when its model is locked ([`LlmAgentBuilder::model_fallback`]).
     fallback: Option<ModelBinding>,
     /// The models a message may pick ([`LlmAgentBuilder::model_choices`]).
@@ -2517,6 +2538,8 @@ struct Absorbed {
     read: Option<String>,
     /// The approvals the person answered (ADR 0050, slice H8), in the order they were answered.
     approvals: Vec<ApprovalAnswer>,
+    /// The switches of model, gateway or wire the person answered (ADR 0097), decided.
+    switches: Vec<SwitchRecord>,
 }
 
 /// A person's answer to an approval, as [`Absorbed`] reports it.
@@ -2586,6 +2609,7 @@ impl LlmAgent {
             tool_retry: BTreeMap::new(),
             reasoning_effort: None,
             model_parking: ModelParking::default(),
+            switch_confirm: adam_model::SwitchConfirm::default(),
             fallback: None,
             choices: Vec::new(),
             admission: None,
@@ -2594,6 +2618,12 @@ impl LlmAgent {
             turn_keys: None,
             events: Vec::new(),
         }
+    }
+
+    /// Whether a run of this agent asks before it switches model, gateway or wire
+    /// ([`LlmAgentBuilder::model_switch_confirm`]).
+    pub fn model_switch_confirm(&self) -> adam_model::SwitchConfirm {
+        self.switch_confirm
     }
 
     /// How a run of this agent waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
@@ -2741,6 +2771,7 @@ impl LlmAgent {
         }
         let mut refusals = Vec::new();
         let mut approvals = Vec::new();
+        let mut switches = Vec::new();
         // The first message that the tool accepts answers the question; one it refuses leaves the
         // run parked on the question the tool asked in its place, and the next is read against that.
         while let Some(PendingWait::Question(q)) = &state.pending_wait {
@@ -2750,9 +2781,31 @@ impl LlmAgent {
                     refusals,
                     read,
                     approvals,
+                    switches,
                 };
             };
             let (call_id, tool, ui) = (q.call_id.clone(), q.tool.clone(), q.ui.clone());
+            // The question is a switch of model, gateway or wire (ADR 0097): a clear yes lets the
+            // call go to the new binding; any other answer keeps the old one when the deployment
+            // still serves it. No tool is asked, and no call is owed.
+            if let Some(pending) = state.pending_switch.take_if(|p| p.record.id == call_id) {
+                let mut record = pending.record;
+                state.pending_wait = None;
+                if approves(&answer) {
+                    record.decision = SwitchDecision::Confirmed;
+                } else {
+                    record.decision = SwitchDecision::Declined;
+                    if let Some(keep) = &record.keep {
+                        state.model_hold = Some(crate::switch::ModelHold {
+                            declined: record.to.model.clone(),
+                            keep: keep.clone(),
+                        });
+                    }
+                }
+                state.switches.push(record.clone());
+                switches.push(record);
+                continue;
+            }
             let given = |state: &mut Conversation, result: Message| {
                 state.pending_wait = None;
                 if state.pending_calls.first().is_some_and(|c| c.id == call_id) {
@@ -2842,6 +2895,7 @@ impl LlmAgent {
             refusals,
             read,
             approvals,
+            switches,
         }
     }
 
@@ -3050,8 +3104,14 @@ impl LlmAgent {
         let bound = if state.model_switch.is_some() {
             self.fallback.as_ref()
         } else {
-            context_model(&state.context)
-                .and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
+            // A refused switch keeps the run on the model it was on, while the context still names
+            // the one the person refused (ADR 0097).
+            let named = context_model(&state.context);
+            let alias = match (named, &state.model_hold) {
+                (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
+                _ => named,
+            };
+            alias.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
         };
         let mut live = match bound {
             Some(b) => LiveModel {
@@ -3203,6 +3263,149 @@ impl LlmAgent {
             Some(n) => self.max_parallel.min((n as usize).max(1)),
             None => self.max_parallel,
         }
+    }
+
+    /// What the next model call of this run would be made to.
+    fn binding_of(&self, state: &Conversation) -> CallBinding {
+        CallBinding {
+            model: self.live_model(state).alias.to_owned(),
+            wire: self.model.wire(),
+            endpoint: self.model.endpoint().map(str::to_owned),
+        }
+    }
+
+    /// Whether this agent can call the model `alias` (its own, a choice, or its fallback).
+    fn serves(&self, alias: &str) -> bool {
+        alias == self.model_alias
+            || self.choices.iter().any(|b| b.alias == alias)
+            || self.fallback.as_ref().is_some_and(|b| b.alias == alias)
+    }
+
+    /// A switch of model, gateway or wire, found against the last call of the run, before the next
+    /// one is made (ADR 0097, decision 5, amended 2026-11-29): the person is told what it costs, in
+    /// a step, and, with `MODEL_SWITCH_CONFIRM=on`, the run parks on a question and calls the new
+    /// binding only after a yes. `None` when there is no switch or it is decided, and the call goes
+    /// on. The notice is a journaled step (`switch:<turn>:<n>`): a replay neither tells nor asks
+    /// again, and no model call is made until the decision is in the state.
+    async fn switch_gate(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+    ) -> Result<Option<Flow>, AgentError> {
+        let Some(last) = state.last_call.clone() else {
+            return Ok(None);
+        };
+        let to = self.binding_of(state);
+        let Some(kind) = classify(&last.binding, &to) else {
+            return Ok(None);
+        };
+        // Decided already, for this very pair: a yes (or a notice) the call has not yet used.
+        if state.switches.last().is_some_and(|r| {
+            r.turn == state.turns
+                && r.from == last.binding
+                && r.to == to
+                && matches!(
+                    r.decision,
+                    SwitchDecision::Warned | SwitchDecision::Confirmed
+                )
+        }) {
+            return Ok(None);
+        }
+        let origin = match &state.model_switch {
+            Some(m) if m.from == last.binding.model && m.to == to.model => SwitchOrigin::Fallback,
+            _ => {
+                if context_model(&state.context).is_some_and(|c| c == to.model) {
+                    SwitchOrigin::Pick
+                } else {
+                    SwitchOrigin::Config
+                }
+            }
+        };
+        let ask = self.switch_confirm == adam_model::SwitchConfirm::On
+            // Nobody chose a fallback, nor the agent's own model that a later run goes back to
+            // (`Config` on the same gateway and wire): those are told, not asked.
+            && origin != SwitchOrigin::Fallback
+            && !(origin == SwitchOrigin::Config && kind == SwitchKind::Model)
+            && approvable(ctx, state);
+        let keep = (kind == SwitchKind::Model && self.serves(&last.binding.model))
+            .then(|| last.binding.model.clone());
+        let seen = SwitchRecord {
+            id: format!("switch:{}:{}", state.turns, state.switches.len()),
+            turn: state.turns,
+            from: last.binding.clone(),
+            to,
+            kind,
+            origin,
+            prompt_tokens: last.input_tokens,
+            cached_input_tokens: last.cached_input_tokens,
+            keep,
+            decision: if ask {
+                SwitchDecision::Asked
+            } else {
+                SwitchDecision::Warned
+            },
+        };
+        let id = seen.id.clone();
+        let emitter = ctx.emitter();
+        let told = seen.clone();
+        let recorded: Result<SwitchRecord, String> = ctx
+            .step(&id, move || async move {
+                let asked = told.decision == SwitchDecision::Asked;
+                let words = if asked {
+                    crate::switch::question(&told)
+                } else {
+                    crate::switch::warning(&told)
+                };
+                let state_of = if asked {
+                    StepState::Waiting
+                } else {
+                    StepState::Completed
+                };
+                emitter
+                    .emit(RunEvent::Step(
+                        StepEvent::new(
+                            told.id.clone(),
+                            StepKind::Tool,
+                            "Switching model",
+                            state_of,
+                        )
+                        .with_icon(StepIcon::Think)
+                        .with_detail(words.clone()),
+                    ))
+                    .await;
+                if asked {
+                    emitter
+                        .emit(RunEvent::Custom {
+                            kind: "input_required".into(),
+                            payload: json!({ "question": words, "call_id": told.id }),
+                        })
+                        .await;
+                }
+                Ok(told)
+            })
+            .await?;
+        let record = recorded.unwrap_or(seen);
+        tracing::info!(
+            run = %ctx.run_id(),
+            kind = record.kind.as_str(),
+            from = %record.from.model,
+            to = %record.to.model,
+            asked = record.decision == SwitchDecision::Asked,
+            "the run's next model call is on another binding"
+        );
+        if record.decision == SwitchDecision::Asked {
+            state.pending_wait = Some(PendingWait::Question(PendingQuestion {
+                call_id: record.id.clone(),
+                tool: MODEL_SWITCH_TOOL.into(),
+                question: crate::switch::question(&record),
+                ui: None,
+                stream: None,
+            }));
+            state.pending_switch = Some(PendingSwitch { record });
+            return Ok(Some(Flow::Park));
+        }
+        state.switches.push(record);
+        Ok(None)
     }
 
     /// A 402, the person's usage limit reached for the model the call named, takes the switch of a
@@ -3542,6 +3745,12 @@ impl LlmAgent {
                 answer: None,
             });
         }
+        // A switch of model, gateway or wire is told, and by default asked about, before the call
+        // (ADR 0097): the run parks here, and no model is called until it is decided.
+        if let Some(flow) = self.switch_gate(ctx, state).await? {
+            return Ok((flow, None, None));
+        }
+        let call_binding = self.binding_of(state);
         let closing = state.limit.is_some();
         let live = self.live_model(state);
         let live_alias = live.alias.to_owned();
@@ -4148,6 +4357,11 @@ impl LlmAgent {
         } = response;
         // The call's tokens count whatever its answer was: the provider took them.
         Self::count_tokens(state, usage);
+        state.last_call = Some(LastCall {
+            binding: call_binding,
+            input_tokens: usage.input_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
+        });
         state
             .usage_totals
             .add(self.model.provider(), &live_alias, usage);
@@ -9340,7 +9554,10 @@ impl LlmAgent {
             })
             .collect();
         let asked = match &state.pending_wait {
-            Some(PendingWait::Question(q)) => Some((q.tool.clone(), q.call_id.clone())),
+            // A switch's question has no tool step to end.
+            Some(PendingWait::Question(q)) if q.tool != MODEL_SWITCH_TOOL => {
+                Some((q.tool.clone(), q.call_id.clone()))
+            }
             _ => None,
         };
         // A message that arrived is decided before its images are admitted (ADR 0050, slice H1b):
@@ -9373,6 +9590,56 @@ impl LlmAgent {
         // A copy of a message the run has read, delivered again while this step runs, is not a
         // reason for another turn.
         ctx.read_already(&state.read_ids);
+        // The person answered a switch of model, gateway or wire (ADR 0097): the decision is a
+        // journaled step of its own, so a replay reads it and says nothing twice. A refusal the run
+        // cannot honour (the old binding is not served here any more) ends the run.
+        for decided in &absorbed.switches {
+            let emitter = ctx.emitter();
+            let told = decided.clone();
+            let _: Result<SwitchRecord, String> = ctx
+                .step(&format!("{}:decided", decided.id), move || async move {
+                    let (state_of, detail) = match told.decision {
+                        SwitchDecision::Confirmed => (
+                            StepState::Completed,
+                            format!("Switched to `{}`", told.to.model),
+                        ),
+                        _ => (
+                            StepState::Failed,
+                            match &told.keep {
+                                Some(keep) => format!("Not switched: staying on `{keep}`"),
+                                None => format!(
+                                    "Not switched: `{}` is not served here any more",
+                                    told.from.model
+                                ),
+                            },
+                        ),
+                    };
+                    emitter
+                        .emit(RunEvent::Step(
+                            StepEvent::new(
+                                told.id.clone(),
+                                StepKind::Tool,
+                                "Switching model",
+                                state_of,
+                            )
+                            .with_icon(StepIcon::Think)
+                            .with_detail(detail),
+                        ))
+                        .await;
+                    Ok(told)
+                })
+                .await?;
+            if decided.decision == SwitchDecision::Declined && decided.keep.is_none() {
+                self.forget_chars(ctx.run_id());
+                return Ok(Transition::Fail {
+                    state,
+                    error: format!(
+                        "the person declined the switch to `{}`, and the previous model `{}` is not served here any more",
+                        decided.to.model, decided.from.model
+                    ),
+                });
+            }
+        }
         // The person answered an approval (ADR 0050, slice H8): observers are told, keyed by the
         // message that answered, so a replay of this transition tells them again with the same key.
         for answer in &absorbed.approvals {

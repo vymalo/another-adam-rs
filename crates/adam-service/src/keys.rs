@@ -152,6 +152,7 @@ pub const KEYS: &[Key] = &[
     k("model.ca_file", "MODEL_CA_FILE", Kind::String),
     // Whole seconds, or a number with `s`, `m`, `h` or `d`: a string.
     k("model.park_limit", "MODEL_PARK_LIMIT", Kind::String).default_value("24h"),
+    k("model.switch_confirm", "MODEL_SWITCH_CONFIRM", Kind::String).default_value("on"),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

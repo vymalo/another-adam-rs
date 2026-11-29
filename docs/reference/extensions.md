@@ -57,6 +57,7 @@ orchestration layer writes what a client sends and reads. The system's pages wer
   adam's own ADRs, linked in the table. The system's index of extensions says the orchestrator reads `build/v1` and does
   not yet send `prompt-statement/v1` (its own words on 2026-11-26, *unverified* here: that is its code, not ours); the
   modes page and the composer's switch are ANR-979.
+* **A model pick can ask a question.** Picking another model mid-run (or a deployment that changed gateway or wire under a run) makes the run say what the switch costs, as a step, and, by default (`MODEL_SWITCH_CONFIRM=on`, [environment](environment.md)), wait in `input-required` for a yes before it calls the new model. No new extension: it is the ordinary question and the `steps/v1` step ([ADR 0097](../decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
 * **Reasoning has no page of its own** on either side: adam's ADR 0063 is its contract and the system's `model-pick-v1`
   says how a client uses it beside the model pick.
 * **A third-party fact**: A2UI v1.0 is the A2UI project's specification, not an adam contract. What adam lists and reads

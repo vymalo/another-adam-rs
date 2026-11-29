@@ -271,6 +271,8 @@ pub struct CoderSettings {
     /// How a run waits on a model that refused it (ADR 0067): `MODEL_PARK_LIMIT`, and whether an
     /// unreachable gateway parks (`MODEL_AUTH=injector`).
     pub model_parking: adam_llm_agent::ModelParking,
+    /// Whether a run asks before it switches model, gateway or wire (`MODEL_SWITCH_CONFIRM`, ADR 0097).
+    pub model_switch_confirm: adam_model::SwitchConfirm,
     /// The deployment's L2 lesson store (`MEMORY_URL`): when it is `Some`, the lessons approved for
     /// a prepared repository's audience follow its `AGENTS.md` block in the result of
     /// `prepare_workspace` (ADR 0081 decisions 4, 5 and 11). `None` (the default): the result is
@@ -347,6 +349,7 @@ impl CoderSettings {
             language_servers_max: 4,
             max_parallel_tool_calls: adam_llm_agent::DEFAULT_MAX_PARALLEL,
             model_parking: adam_llm_agent::ModelParking::default(),
+            model_switch_confirm: adam_model::SwitchConfirm::default(),
             memory: None,
             admission: None,
             governor: None,

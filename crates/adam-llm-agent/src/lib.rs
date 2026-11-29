@@ -167,6 +167,7 @@ mod signing;
 mod source;
 mod state;
 mod step_io;
+pub mod switch;
 mod text_stream;
 mod tool;
 mod toolset;

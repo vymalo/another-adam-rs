@@ -56,6 +56,10 @@ impl ModelClient for Profiled {
         self.inner.wire()
     }
 
+    fn endpoint(&self) -> Option<&str> {
+        self.inner.endpoint()
+    }
+
     fn provider(&self) -> Option<&str> {
         self.inner.provider()
     }
