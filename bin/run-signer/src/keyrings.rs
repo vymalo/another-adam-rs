@@ -26,7 +26,7 @@ use adam_core::RunId;
 use adam_core::turn::RunKeyring;
 use adam_core::turn::run_cert::{BadRunSubject, RunSubject};
 use adam_error::{BoxError, Classify, ErrorClass};
-use tokio::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 
 use crate::issuer::IssuerFactory;
 
@@ -138,7 +138,7 @@ impl Keyrings {
     /// another person, [`Refusal::BadSubject`] when `person` is not one a certificate can carry, and
     /// [`Refusal::Issuer`] when the factory cannot build the run's issuer.
     pub async fn keyring(&self, run: RunId, person: &str) -> Result<Arc<RunKeyring>, Refusal> {
-        let mut state = self.state.lock().await;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         // The lookup ends before the order is touched: a hit is the run's, and moves it to the back.
         let held = match state.entries.get(&run) {
             Some(existing) if existing.subject().person() == person => Some(Arc::clone(existing)),
@@ -168,7 +168,7 @@ impl Keyrings {
 
     /// How many keyrings are held now.
     pub async fn len(&self) -> usize {
-        self.state.lock().await.entries.len()
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).entries.len()
     }
 
     /// Whether no keyring is held at all.
