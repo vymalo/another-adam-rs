@@ -4,8 +4,9 @@
 //! was shortened, which the state records (`Conversation::shortenings`).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus, RunUpdate, Store as _};
@@ -101,16 +102,16 @@ fn big(id: &str, n: u64) -> ToolCall {
 struct Arm {
     inner: Arc<MockModel>,
     store: Arc<FaultyStore>,
-    run: Mutex<Option<RunId>>,
-    on: Mutex<Option<(usize, bool)>>,
+    run: Cell<Option<RunId>>,
+    on: Cell<Option<(usize, bool)>>,
     calls: AtomicUsize,
     /// Answer a summary request with a refusal that no script has to know about: the history is then
     /// shortened, as it was before compaction existed (the tests of the shortening rely on it).
     refuse_summaries: bool,
     /// What the deployment says the model can read, instead of the mock's, once set.
-    modalities: Mutex<Option<InputModalities>>,
+    modalities: Cell<Option<InputModalities>>,
     /// Run after each call is answered, with the call's number (0-based).
-    hook: Mutex<Option<Hook>>,
+    hook: Cell<Option<Hook>>,
 }
 
 /// What runs after a model call: given the call's number.
@@ -129,14 +130,14 @@ fn is_summary(request: &ModelRequest) -> bool {
 impl Arm {
     fn armed(&self) {
         let n = self.calls.fetch_add(1, SeqCst);
-        let hook = self.hook.lock().unwrap().clone();
+        let hook = self.hook.get();
         if let Some(hook) = hook {
             hook(n);
         }
-        let Some((on, after_apply)) = *self.on.lock().unwrap() else {
+        let Some((on, after_apply)) = self.on.get() else {
             return;
         };
-        let Some(run) = *self.run.lock().unwrap() else {
+        let Some(run) = self.run.get() else {
             return;
         };
         if n == on {
@@ -156,7 +157,7 @@ impl ModelClient for Arm {
     }
 
     fn input_modalities(&self, model: &str) -> InputModalities {
-        match &*self.modalities.lock().unwrap() {
+        match &self.modalities.get() {
             Some(set) => set.clone(),
             None => self.inner.input_modalities(model),
         }
@@ -241,12 +242,12 @@ impl Rig {
         let arm = Arc::new(Arm {
             inner: mock.clone(),
             store: store.clone(),
-            run: Mutex::new(None),
-            on: Mutex::new(None),
+            run: Cell::new(None),
+            on: Cell::new(None),
             calls: AtomicUsize::new(0),
             refuse_summaries: !summaries,
-            modalities: Mutex::new(None),
-            hook: Mutex::new(None),
+            modalities: Cell::new(None),
+            hook: Cell::new(None),
         });
         let model: DynModel = arm.clone();
         let agent = configure(
@@ -286,7 +287,7 @@ impl Rig {
 
     /// Run `hook` after each model call is answered, with the call's number (0-based).
     fn after_each_call(&self, hook: impl Fn(usize) + Send + Sync + 'static) {
-        *self.arm.hook.lock().unwrap() = Some(Arc::new(hook));
+        self.arm.hook.set(Some(Arc::new(hook)));
     }
 
     /// From the model call after number `call` on, the deployment says the model reads `set`.
@@ -294,7 +295,7 @@ impl Rig {
         let arm = self.arm.clone();
         self.after_each_call(move |n| {
             if n == call {
-                *arm.modalities.lock().unwrap() = Some(set.clone());
+                arm.modalities.set(Some(set.clone()));
             }
         });
     }
@@ -313,7 +314,7 @@ impl Rig {
     /// Lose the commit of the step that makes the model call number `call` (0-based), before it
     /// applies or, with `after_apply`, after it did.
     fn lose_the_commit_after_call(&self, call: usize, after_apply: bool) {
-        *self.arm.on.lock().unwrap() = Some((call, after_apply));
+        self.arm.on.set(Some((call, after_apply)));
     }
 
     async fn start_in(&self, conversation: Option<&str>) -> RunId {
@@ -322,7 +323,7 @@ impl Rig {
             .start("llm", user_message("go"), conversation)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -338,7 +339,7 @@ impl Rig {
             .start("llm", user_message(task), None)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -1183,7 +1184,7 @@ async fn a_narrowed_sessions_prefix_holds_and_its_group_loader_stays() {
         )
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 3, "two calls and the answer");
     assert_eq!(
@@ -1404,7 +1405,7 @@ async fn images_keep_the_prefix() {
         .push_tool_calls(vec![snap(3)])
         .push_text("a cat");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 4);
     assert_eq!(breaks(&requests, &state.tools_appended), Vec::<u32>::new());
@@ -1438,7 +1439,7 @@ async fn a_text_only_model_gets_a_stand_in_and_completes() {
     let rig = Rig::new(0, with_store);
     rig.mock.push_tool_calls(vec![snap(1)]).push_text("ok");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert!(images_of(&state.messages).is_empty());
     assert!(requests.iter().all(|r| r.image_data.is_empty()));
@@ -1474,7 +1475,7 @@ async fn the_ninth_image_is_a_stand_in_and_nothing_before_changes() {
     }
     rig.mock.push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(breaks(&requests, &state.tools_appended), Vec::<u32>::new());
     assert_eq!(images_of(&state.messages).len(), 8);
@@ -1512,7 +1513,7 @@ async fn a_lost_commit_replays_the_same_image_refs() {
             rig.lose_the_commit_after_call(call, after);
         }
         let run = rig.rt.start("llm", looking(7), None).await.expect("start");
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         let out = rig.finish(run).await;
         let injected = rig.store.injected(Method::CommitRun);
         (out, injected)
@@ -1549,7 +1550,7 @@ async fn a_shortening_replaces_old_tool_images_once() {
     }
     rig.mock.push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert!(!state.shortenings.is_empty(), "{:?}", state.shortenings);
     assert_eq!(breaks(&requests, &state.tools_appended), state.shortenings);
@@ -1586,7 +1587,7 @@ async fn an_image_only_message_starts_a_run() {
         )
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     let Message::User { content } = &requests[0].messages[0] else {
         panic!("a user message");
@@ -1622,7 +1623,7 @@ async fn the_journal_holds_no_image_bytes() {
         .push_tool_calls(vec![snap(2)])
         .push_text("done");
     let run = rig.rt.start("llm", looking(5), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (person, first, second) = (png(64, 64, 5), png(8, 8, 1), png(8, 8, 2));
     // The start message holds the person's image until a worker has taken the first step.
     assert!(holds(&stored_state(&rig, run).await, &person));
@@ -1654,7 +1655,7 @@ async fn a_folder_agent_journals_the_images_its_tools_keep_and_no_other() {
     let rig = Rig::seeing(0, limits(8), |b| b.tool(Snap));
     rig.mock.push_tool_calls(vec![snap(1)]).push_text("done");
     let run = rig.rt.start("llm", looking(2), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     let (person, shot) = (png(64, 64, 2), png(8, 8, 1));
     let entries = rig.store.journal_list(run).await.unwrap();
@@ -1679,7 +1680,7 @@ async fn state_images_are_kept_in_the_state_within_the_bound() {
     let rig = Rig::seeing(0, limits(8), |b| b.tool(Snap));
     rig.mock.push_tool_calls(vec![snap(1)]).push_text("done");
     let run = rig.rt.start("llm", looking(2), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(state.images.len(), 2, "{:?}", state.images.keys());
     // The control of the test above: here the bytes are in the state, by design.
@@ -1716,7 +1717,7 @@ async fn a_compaction_summarises_the_images_of_dropped_turns_and_keeps_the_rest(
         .push_tool_calls(vec![snap(4)])
         .push_text("done");
     let run = rig.rt.start("llm", looking(9), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(state.compactions.len(), 1, "{:?}", state.compactions);
     let mut expected = state.shortenings.clone();
@@ -1801,7 +1802,7 @@ async fn a_source_removed_between_two_turns_is_said_and_not_recorded() {
         )),
     );
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 4);
     // Before the change the image is sent, with its bytes.
@@ -1855,7 +1856,7 @@ async fn a_lowered_byte_limit_is_said_and_not_recorded() {
         .push_text("done");
     rig.change_settings_after_call(1, InputModalities::with_images(limits_with(&both, 1024)));
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     // The first image was admitted under the old limit and is over the new one.
     assert_eq!(tool_answer(&requests[1], "s1").images().len(), 1);
@@ -1931,13 +1932,13 @@ async fn a_model_that_stops_seeing_is_sent_lines_and_no_bytes_are_read() {
         let arm = rig.arm.clone();
         rig.after_each_call(move |n| {
             if n == 0 {
-                *arm.modalities.lock().unwrap() = Some(InputModalities::text_only());
+                arm.modalities.set(Some(InputModalities::text_only()));
                 loads.store(keeper.loads.load(SeqCst), SeqCst);
             }
         });
     }
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, _) = rig.finish(run).await;
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].image_data.len(), 1);
@@ -1972,7 +1973,7 @@ async fn the_bytes_of_an_image_are_read_once_for_the_run() {
         .push_tool_calls(vec![snap(2)])
         .push_text("done");
     let run = rig.rt.start("llm", looking(4), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, _) = rig.finish(run).await;
     assert_eq!(requests.len(), 3);
     let person = adam_llm_agent::sha256_hex(&png(64, 64, 4));
@@ -2009,7 +2010,7 @@ async fn an_image_changed_between_turns_is_sent_from_the_bytes_already_checked()
         let (keeper, arm) = (keeper.clone(), rig.arm.clone());
         rig.after_each_call(move |n| {
             if n == 0 {
-                let run = arm.run.lock().unwrap().unwrap();
+                let run = arm.run.with(|state| state.unwrap());
                 let sha = adam_llm_agent::sha256_hex(&png(64, 64, 4));
                 let scope = adam_llm_agent::image_scope(None, &run.to_string());
                 keeper
@@ -2019,7 +2020,7 @@ async fn an_image_changed_between_turns_is_sent_from_the_bytes_already_checked()
         });
     }
     let run = rig.rt.start("llm", looking(4), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, _) = rig.finish(run).await;
     assert_eq!(requests[0].image_data.len(), 1);
     // The reference is still in the second request, and its bytes are the ones the first request
@@ -2052,7 +2053,7 @@ async fn a_refused_request_loses_the_images_it_alone_carried() {
         ))
         .push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 3);
     // Request 1 carried the person's image (which request 0 got through) and the tool's.
@@ -2089,7 +2090,7 @@ async fn a_refused_first_request_makes_the_person_picture_a_line() {
             .push_error(ModelError::invalid_request("unsupported image"))
             .push_text("ok");
         let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         let (requests, state) = rig.finish(run).await;
         assert_eq!(requests.len(), 2, "{store}");
         assert_eq!(images_of(&requests[0].messages).len(), 1);
@@ -2114,7 +2115,7 @@ async fn a_refusal_with_no_new_image_fails_the_run() {
         .push_tool_calls(vec![big("c0", 10)])
         .push_error(ModelError::invalid_request("the request is not valid"));
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, view) = rig.finish_any(run).await;
     assert_eq!(view.status, RunStatus::Failed, "{view:#?}");
     assert!(
@@ -2144,7 +2145,7 @@ async fn a_lost_commit_replays_a_refusal_the_same() {
             rig.lose_the_commit_after_call(0, after);
         }
         let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         rig.finish(run).await
     };
     let (_, base) = run_it(None).await;
@@ -2179,7 +2180,7 @@ async fn the_start_message_and_the_inbox_share_the_count() {
         let run = rig.rt.start("llm", looking(1), None).await.expect("start");
         deliver(&rig, run, "m1", "id-1", 2).await;
         deliver(&rig, run, "m2", "id-2", 3).await;
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         let (_, state) = rig.finish(run).await;
         let names: Vec<String> = images_of(&state.messages)
             .iter()
@@ -2212,7 +2213,7 @@ async fn a_message_twice_in_the_inbox_is_admitted_once() {
     deliver(&rig, run, "m1", "same", 2).await;
     deliver(&rig, run, "m1", "same", 2).await;
     deliver(&rig, run, "m2", "id-2", 3).await;
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     let names: Vec<String> = images_of(&state.messages)
         .iter()
@@ -2234,7 +2235,7 @@ async fn the_images_of_a_failed_result_are_neither_shown_nor_kept() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     let tool = state
         .messages
@@ -2262,7 +2263,7 @@ async fn a_shortening_frees_the_bytes_of_the_images_it_removes() {
     }
     rig.mock.push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert!(!state.shortenings.is_empty());
     let named: std::collections::BTreeSet<&str> = images_of(&state.messages)
@@ -2294,7 +2295,7 @@ async fn the_room_of_the_state_bounds_a_folder_agent_and_no_other() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert_eq!(images_of(&state.messages).len(), 6);
     assert!(state.images.is_empty());
@@ -2309,7 +2310,7 @@ async fn the_room_of_the_state_bounds_a_folder_agent_and_no_other() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert_eq!(images_of(&state.messages).len(), 4);
     assert!(state.kept_bytes() <= adam_llm_agent::MAX_RUN_KEPT_BYTES);
@@ -2343,7 +2344,7 @@ async fn a_folder_agent_journals_at_most_a_runs_budget_of_image_bytes() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert!(!state.shortenings.is_empty(), "the history was shortened");
     let cap = adam_llm_agent::MAX_RUN_JOURNALED_IMAGE_BYTES;
@@ -2386,7 +2387,7 @@ async fn the_summary_after_a_rejection_describes_images_and_sends_none() {
         .push_text("SUMMARY after the rejection")
         .push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     let at = requests
         .iter()

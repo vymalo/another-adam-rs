@@ -15,9 +15,10 @@
 //! Values shorter than [`MIN_SECRET_LEN`] are not registered: replacing every
 //! `a` in the output would destroy it and protect nothing.
 
+use adam_cell::Cell;
 use std::borrow::Cow;
 use std::fmt;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use adam_llm_agent::StepIo;
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, MatchKind};
@@ -122,12 +123,16 @@ impl Registered {
 /// them, which is how a token minted while the process runs reaches the tools' copies.
 #[derive(Clone, Default)]
 pub struct Redactor {
-    registered: Arc<RwLock<Registered>>,
+    registered: Arc<Cell<Registered>>,
 }
 
 impl fmt::Debug for Redactor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Redactor({} values)", self.read().needles.len())
+        write!(
+            f,
+            "Redactor({} values)",
+            self.registered.read(|state| state.needles.len())
+        )
     }
 }
 
@@ -144,27 +149,19 @@ impl Redactor {
         };
         registered.rebuild();
         Self {
-            registered: Arc::new(RwLock::new(registered)),
+            registered: Arc::new(Cell::new(registered)),
         }
-    }
-
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Registered> {
-        self.registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Build the scan structure if a secret was added since the last scrub. A scrub is where it is
     /// needed, and a token added between two scrubs never pays for a build of its own (ANR-1669).
     fn ensure_scan(&self) {
-        if !self.read().automaton_stale {
+        if !self.registered.read(|state| state.automaton_stale) {
             return;
         }
-        let mut known = self
-            .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        known.scan();
+        self.registered.with(|known| {
+            known.scan();
+        })
     }
 
     /// Also redact `secret` (and its Base64 forms) from now on, in this redactor and every clone of
@@ -176,29 +173,27 @@ impl Redactor {
         if secret.len() < MIN_SECRET_LEN {
             return;
         }
-        {
-            let known = self.read();
-            if known.fixed.iter().chain(&known.added).any(|s| s == secret) {
-                return;
-            }
-        }
-        let mut registered = self
+        let known_already = self
             .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if registered
-            .fixed
-            .iter()
-            .chain(&registered.added)
-            .any(|s| s == secret)
-        {
+            .read(|known| known.fixed.iter().chain(&known.added).any(|s| s == secret));
+        if known_already {
             return;
         }
-        registered.added.push_back(secret.to_owned());
-        while registered.added.len() > MAX_ADDED {
-            registered.added.pop_front();
-        }
-        registered.rebuild();
+        self.registered.with(|registered| {
+            if registered
+                .fixed
+                .iter()
+                .chain(&registered.added)
+                .any(|s| s == secret)
+            {
+                return;
+            }
+            registered.added.push_back(secret.to_owned());
+            while registered.added.len() > MAX_ADDED {
+                registered.added.pop_front();
+            }
+            registered.rebuild();
+        })
     }
 
     /// Redact `secret` (and its Base64 forms) from now on, **for good**: unlike [`add`](Self::add) it
@@ -207,20 +202,22 @@ impl Redactor {
     /// header reads from the environment). Adding a known value changes nothing; a value too
     /// short to be safe to replace is ignored.
     pub fn add_fixed(&self, secret: &str) {
-        if secret.len() < MIN_SECRET_LEN || self.read().fixed.iter().any(|s| s == secret) {
+        if secret.len() < MIN_SECRET_LEN
+            || self
+                .registered
+                .with(|state| state.fixed.iter().any(|s| s == secret))
+        {
             return;
         }
-        let mut registered = self
-            .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if registered.fixed.iter().any(|s| s == secret) {
-            return;
-        }
-        // It may have been added as a rotating value first: it is fixed now.
-        registered.added.retain(|s| s != secret);
-        registered.fixed.push(secret.to_owned());
-        registered.rebuild();
+        self.registered.with(|registered| {
+            if registered.fixed.iter().any(|s| s == secret) {
+                return;
+            }
+            // It may have been added as a rotating value first: it is fixed now.
+            registered.added.retain(|s| s != secret);
+            registered.fixed.push(secret.to_owned());
+            registered.rebuild();
+        })
     }
 
     /// Register the values of the environment variables `names` (looked up with `lookup`): the
@@ -254,7 +251,7 @@ impl Redactor {
 
     /// The length in bytes of the longest value this redactor replaces, derived forms included.
     pub fn longest(&self) -> usize {
-        self.read().longest
+        self.registered.read(|state| state.longest)
     }
 
     /// How far from the edge of a cut text a secret may still be only half there: the longest value
@@ -271,24 +268,25 @@ impl Redactor {
     /// replaced whole.
     pub fn partial_secret_len(&self, text: &str) -> usize {
         let bytes = text.as_bytes();
-        let known = self.read();
-        let mut best = 0;
-        for needle in &known.needles {
-            let needle = needle.as_bytes();
-            let longest = needle.len().saturating_sub(1).min(bytes.len());
-            for len in (best + 1..=longest).rev() {
-                if bytes.ends_with(&needle[..len]) {
-                    best = len;
-                    break;
+        self.registered.read(|known| {
+            let mut best = 0;
+            for needle in &known.needles {
+                let needle = needle.as_bytes();
+                let longest = needle.len().saturating_sub(1).min(bytes.len());
+                for len in (best + 1..=longest).rev() {
+                    if bytes.ends_with(&needle[..len]) {
+                        best = len;
+                        break;
+                    }
                 }
             }
-        }
-        best
+            best
+        })
     }
 
     /// Whether nothing is registered.
     pub fn is_empty(&self) -> bool {
-        self.read().needles.is_empty()
+        self.registered.read(|state| state.needles.is_empty())
     }
 
     /// `text` with every registered value replaced by [`REDACTED`].
@@ -299,26 +297,27 @@ impl Redactor {
     /// `[redacted: secret removed, do not reuse]` is not rewritten inside it.
     pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
         self.ensure_scan();
-        let known = self.read();
-        let Some(automaton) = &known.automaton else {
-            // The automaton could not be built: redact one needle at a time, as before.
-            return sequential_scrub(&known.needles, text);
-        };
-        let mut out: Option<String> = None;
-        let mut copied = 0;
-        for found in automaton.find_iter(text.as_bytes()) {
-            let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
-            clean.push_str(&text[copied..found.start()]);
-            clean.push_str(REDACTED);
-            copied = found.end();
-        }
-        match out {
-            Some(mut clean) => {
-                clean.push_str(&text[copied..]);
-                Cow::Owned(clean)
+        self.registered.read(|known| {
+            let Some(automaton) = &known.automaton else {
+                // The automaton could not be built: redact one needle at a time, as before.
+                return sequential_scrub(&known.needles, text);
+            };
+            let mut out: Option<String> = None;
+            let mut copied = 0;
+            for found in automaton.find_iter(text.as_bytes()) {
+                let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                clean.push_str(&text[copied..found.start()]);
+                clean.push_str(REDACTED);
+                copied = found.end();
             }
-            None => Cow::Borrowed(text),
-        }
+            match out {
+                Some(mut clean) => {
+                    clean.push_str(&text[copied..]);
+                    Cow::Owned(clean)
+                }
+                None => Cow::Borrowed(text),
+            }
+        })
     }
 
     /// [`scrub`](Self::scrub) for an owned string: every occurrence, for a message. A failure text,
@@ -348,36 +347,37 @@ impl Redactor {
     /// a word of the mark (`secret`) would otherwise nest inside it.
     fn scrub_once(&self, text: &str, values_only: bool) -> Option<String> {
         self.ensure_scan();
-        let known = self.read();
-        let Some(automaton) = &known.automaton else {
-            return match sequential_scrub_values(&known.needles, text, values_only) {
-                Cow::Borrowed(_) => None,
-                Cow::Owned(clean) => Some(clean),
+        self.registered.read(|known| {
+            let Some(automaton) = &known.automaton else {
+                return match sequential_scrub_values(&known.needles, text, values_only) {
+                    Cow::Borrowed(_) => None,
+                    Cow::Owned(clean) => Some(clean),
+                };
             };
-        };
-        let mut out: Option<String> = None;
-        let mut copied = 0;
-        for found in automaton.find_iter(text.as_bytes()) {
-            let len = found.end() - found.start();
-            let word = known
-                .needles
-                .get(found.pattern().as_usize())
-                .is_some_and(|needle| adam_llm_agent::is_ordinary_word(needle));
-            if inside_the_mark(text, found.start())
-                || (values_only
-                    && word
-                    && !adam_llm_agent::is_value_position(text, found.start(), len))
-            {
-                continue;
+            let mut out: Option<String> = None;
+            let mut copied = 0;
+            for found in automaton.find_iter(text.as_bytes()) {
+                let len = found.end() - found.start();
+                let word = known
+                    .needles
+                    .get(found.pattern().as_usize())
+                    .is_some_and(|needle| adam_llm_agent::is_ordinary_word(needle));
+                if inside_the_mark(text, found.start())
+                    || (values_only
+                        && word
+                        && !adam_llm_agent::is_value_position(text, found.start(), len))
+                {
+                    continue;
+                }
+                let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                clean.push_str(&text[copied..found.start()]);
+                clean.push_str(REDACTED);
+                copied = found.end();
             }
-            let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
-            clean.push_str(&text[copied..found.start()]);
-            clean.push_str(REDACTED);
-            copied = found.end();
-        }
-        out.map(|mut clean| {
-            clean.push_str(&text[copied..]);
-            clean
+            out.map(|mut clean| {
+                clean.push_str(&text[copied..]);
+                clean
+            })
         })
     }
 
@@ -847,7 +847,8 @@ mod tests {
         ] {
             assert_eq!(
                 r.scrub(&text),
-                sequential_scrub(&r.read().needles, &text),
+                r.registered
+                    .read(|state| sequential_scrub(&state.needles, &text)),
                 "{text}"
             );
         }
@@ -882,7 +883,10 @@ mod tests {
             .map(|n| format!("ghs_installation_token_{n:04}_abcdefghijklmnop"))
             .collect();
         let r = Redactor::new(&secrets);
-        assert_eq!(r.read().needles.len(), 5 * secrets.len());
+        assert_eq!(
+            r.registered.read(|state| state.needles.len()),
+            5 * secrets.len()
+        );
         let mut text = "x".repeat(1024 * 1024);
         for (n, secret) in secrets.iter().step_by(13).enumerate() {
             let at = 10_000 + n * 100_000;
@@ -907,13 +911,17 @@ mod tests {
         let secret = "S".repeat(150_000);
         let r = Redactor::new([secret.as_str()]);
         // The build waits for the first scrub (ANR-1669): registering a value never pays for it.
-        assert!(r.read().automaton.is_none(), "new built the automaton");
+        assert!(
+            r.registered.read(|state| state.automaton.is_none()),
+            "new built the automaton"
+        );
         assert_eq!(
             r.scrub(&format!("a{secret}b")),
             "a[redacted: secret removed, do not reuse]b"
         );
         assert_eq!(
-            r.read().automaton.as_ref().unwrap().kind(),
+            r.registered
+                .with(|state| state.automaton.as_ref().unwrap().kind()),
             AhoCorasickKind::ContiguousNFA
         );
     }
@@ -924,15 +932,18 @@ mod tests {
     fn an_added_value_builds_the_automaton_at_the_next_scrub() {
         let r = Redactor::default();
         r.add("ghs_a_token_that_is_long_enough");
-        assert!(r.read().automaton.is_none(), "an add built the automaton");
+        assert!(
+            r.registered.read(|state| state.automaton.is_none()),
+            "an add built the automaton"
+        );
         assert_eq!(
             r.scrub("a ghs_a_token_that_is_long_enough b"),
             "a [redacted: secret removed, do not reuse] b"
         );
-        assert!(r.read().automaton.is_some());
+        assert!(r.registered.read(|state| state.automaton.is_some()));
         // A second add only marks it stale again; the scrub after it rebuilds.
         r.add("ghs_another_token_that_is_long");
-        assert!(r.read().automaton.is_none());
+        assert!(r.registered.read(|state| state.automaton.is_none()));
         assert_eq!(
             r.scrub("ghs_another_token_that_is_long"),
             "[redacted: secret removed, do not reuse]"

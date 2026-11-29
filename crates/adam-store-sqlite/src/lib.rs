@@ -42,7 +42,7 @@
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::store::{
@@ -94,7 +94,9 @@ pub struct SqliteStore {
 }
 
 struct Inner {
-    conn: Mutex<Connection>,
+    /// One connection (a `rusqlite::Connection` is `Send` and not `Sync`): locked on the runtime, awaited, and then
+    /// moved owned into the blocking task (ADR 0101).
+    conn: Arc<tokio::sync::Mutex<Connection>>,
     path: PathBuf,
     /// The exclusive advisory lock on `<path>.lock`, held for the life of the store. The operating
     /// system releases it when the process exits, so a killed process never leaves it held.
@@ -150,7 +152,7 @@ impl SqliteStore {
         }
         Ok(Self {
             inner: Arc::new(Inner {
-                conn: Mutex::new(conn),
+                conn: Arc::new(tokio::sync::Mutex::new(conn)),
                 path: path.to_path_buf(),
                 _lock: lock,
             }),
@@ -234,15 +236,10 @@ impl SqliteStore {
     {
         let inner = self.inner.clone();
         let sql = self.sql.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut conn = inner
-                .conn
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            f(&mut conn, &sql)
-        })
-        .await
-        .map_err(StoreError::internal)?
+        let mut conn = Arc::clone(&inner.conn).lock_owned().await;
+        tokio::task::spawn_blocking(move || f(&mut conn, &sql))
+            .await
+            .map_err(StoreError::internal)?
     }
 }
 

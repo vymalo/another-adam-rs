@@ -18,6 +18,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -554,7 +555,7 @@ struct Rig {
     fx: Fixture,
     ctx: ToolCtx,
     /// What the person has said so far, oldest first.
-    said: std::sync::Mutex<Vec<adam_coder::tools::notes::Heard>>,
+    said: Cell<Vec<adam_coder::tools::notes::Heard>>,
 }
 
 impl Rig {
@@ -564,7 +565,7 @@ impl Rig {
         Self {
             fx,
             ctx,
-            said: std::sync::Mutex::new(Vec::new()),
+            said: Cell::new(Vec::new()),
         }
     }
 
@@ -593,10 +594,8 @@ impl Rig {
         let mut notes = self.fx.env.notes.load(&run).await.unwrap();
         // The earlier words stand as they were said: the conversation so far, then this.
         self.said
-            .lock()
-            .unwrap()
-            .push(adam_coder::tools::notes::Heard::said(text));
-        let said = self.said.lock().unwrap().clone();
+            .with(|state| state.push(adam_coder::tools::notes::Heard::said(text)));
+        let said = self.said.get();
         notes.hear(&said, &host);
         self.fx.env.notes.save(&run, &notes).await.unwrap();
     }

@@ -1,9 +1,10 @@
 //! [`TestHttpServer`]: the [`TestServer`](crate::TestServer) over streamable HTTP on a local port,
 //! with a bearer-token check and a record of what came in.
 
+use adam_cell::Cell;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
@@ -27,7 +28,7 @@ struct Seen {
     requests: AtomicUsize,
     posts: AtomicUsize,
     counters: Arc<Counters>,
-    authorizations: Mutex<Vec<String>>,
+    authorizations: Cell<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -50,9 +51,7 @@ async fn gate(State(gate): State<Gate>, request: Request, next: Next) -> Respons
     if let Some(given) = &given {
         gate.seen
             .authorizations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(given.clone());
+            .with(|state| state.push(given.clone()));
     }
     if let Some(token) = &gate.token
         && given.as_deref() != Some(format!("Bearer {token}").as_str())
@@ -139,12 +138,7 @@ impl TestHttpServer {
 
     /// The `Authorization` header of every request that had one, in order.
     pub fn authorizations(&self) -> Vec<String> {
-        self.gate
-            .seen
-            .authorizations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.gate.seen.authorizations.get()
     }
 
     /// How many requests came in, of any kind, accepted or not.

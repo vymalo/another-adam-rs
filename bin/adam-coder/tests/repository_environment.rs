@@ -95,7 +95,7 @@ impl Rig {
     }
 
     fn images(&self) -> Vec<(String, Option<String>)> {
-        self.fake.images.lock().unwrap().clone()
+        self.fake.images.get()
     }
 }
 
@@ -205,7 +205,7 @@ async fn a_repository_that_names_its_image_moves_the_run_to_it() {
         "the environment was told the image"
     );
     assert_eq!(
-        *rig.fake.ensured.lock().unwrap(),
+        rig.fake.ensured.get(),
         [run],
         "the pod was made now, as this call's step"
     );
@@ -228,7 +228,7 @@ async fn a_configuration_that_only_builds_is_refused_in_words_and_leaves_the_pod
     );
     assert!(rig.images().is_empty(), "the image was not changed");
     assert!(
-        rig.fake.ensured.lock().unwrap().is_empty(),
+        rig.fake.ensured.read(|state| state.is_empty()),
         "no pod was made or replaced"
     );
 }
@@ -246,7 +246,7 @@ async fn an_image_outside_the_prefixes_is_refused_and_the_prefixes_are_named() {
         out.content
     );
     assert!(rig.images().is_empty());
-    assert!(rig.fake.ensured.lock().unwrap().is_empty());
+    assert!(rig.fake.ensured.read(|state| state.is_empty()));
 }
 
 #[tokio::test]
@@ -314,5 +314,5 @@ async fn the_tool_is_not_a_tool_error_when_the_repository_is_refused() {
     assert!(out.is_error, "{}", out.content);
     assert!(out.content.contains("is a path"), "{}", out.content);
     assert!(rig.images().is_empty());
-    assert!(rig.fake.ensured.lock().unwrap().is_empty());
+    assert!(rig.fake.ensured.read(|state| state.is_empty()));
 }

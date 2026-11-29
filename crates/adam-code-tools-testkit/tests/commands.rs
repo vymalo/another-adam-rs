@@ -1,7 +1,8 @@
 //! The command cases over the reference implementation, `DirWorkspace`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_code_tools::{CommandLimits, OutputDefaults};
@@ -12,8 +13,8 @@ const SECRET: &str = "s3cret-dir-commands";
 
 /// The directory outlives every test of the binary.
 fn dir() -> &'static tempfile::TempDir {
-    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
-    DIR.get_or_init(|| tempfile::tempdir().unwrap())
+    static DIR: OnceCell<tempfile::TempDir> = OnceCell::const_new();
+    adam_cell::get_or_init(&DIR, || tempfile::tempdir().unwrap())
 }
 
 fn harness() -> CommandHarness {

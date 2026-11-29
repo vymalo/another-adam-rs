@@ -3,10 +3,11 @@
 //! subscriber installed for the test sees every task the proxy spawns.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_egress::{AddressFilter, AllowList, Cidr, Config, HostName, Limits, Resolver, Server};
@@ -25,11 +26,11 @@ const ESTABLISHED: &str = "HTTP/1.1 200 Connection Established\r\n\r\n";
 // ---------------------------------------------------------------------------------------- logs
 
 #[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
+struct Logs(Arc<Cell<Vec<u8>>>);
 
 impl io::Write for Logs {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        self.0.with(|state| state.extend_from_slice(bytes));
         Ok(bytes.len())
     }
 
@@ -48,7 +49,7 @@ impl<'a> MakeWriter<'a> for Logs {
 
 impl Logs {
     fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        String::from_utf8(self.0.get()).unwrap()
     }
 
     /// The `fields` of every log line that has a `decision`.
@@ -175,7 +176,7 @@ impl Proxy {
 /// A server that echoes everything back and counts its connections.
 struct Echo {
     port: u16,
-    accepted: Arc<Mutex<usize>>,
+    accepted: Arc<Cell<usize>>,
     task: JoinHandle<()>,
 }
 
@@ -183,11 +184,11 @@ impl Echo {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let accepted = Arc::new(Mutex::new(0));
+        let accepted = Arc::new(Cell::new(0));
         let count = accepted.clone();
         let task = tokio::spawn(async move {
             while let Ok((mut stream, _)) = listener.accept().await {
-                *count.lock().unwrap() += 1;
+                count.with(|state| *state += 1);
                 tokio::spawn(async move {
                     let (mut read, mut write) = stream.split();
                     let _ = tokio::io::copy(&mut read, &mut write).await;
@@ -203,7 +204,7 @@ impl Echo {
     }
 
     fn accepted(&self) -> usize {
-        *self.accepted.lock().unwrap()
+        self.accepted.get()
     }
 }
 

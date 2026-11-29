@@ -17,6 +17,7 @@ thread-tools = ["dep:adam-mcp", "dep:secrecy"]
 
 [dependencies]
 a2a-lf.workspace = true
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-a2a = { workspace = true }
 adam-a2a-runtime = { workspace = true }

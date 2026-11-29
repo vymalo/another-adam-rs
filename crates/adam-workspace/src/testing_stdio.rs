@@ -25,10 +25,11 @@
 //! The process is started as a background command is (`ExecSpec::background`), with stdin and
 //! stdout piped and a process group of its own.
 
+use adam_cell::Cell;
 use std::fmt;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -166,7 +167,7 @@ struct Running {
     stdout: BufReader<ChildStdout>,
     exec: ExecId,
     marker: String,
-    stderr: Arc<Mutex<Vec<u8>>>,
+    stderr: Arc<Cell<Vec<u8>>>,
 }
 
 fn fail(step: Step, detail: impl Into<String>) -> StdioFailure {
@@ -206,7 +207,7 @@ impl Running {
             .stdout
             .take()
             .ok_or_else(|| fail(Step::Spawn, "no stdout pipe"))?;
-        let stderr = Arc::new(Mutex::new(Vec::new()));
+        let stderr = Arc::new(Cell::new(Vec::new()));
         if let Some(mut err) = child.stderr.take() {
             let sink = Arc::clone(&stderr);
             tokio::spawn(async move {
@@ -215,9 +216,9 @@ impl Running {
                     if n == 0 {
                         break;
                     }
-                    if let Ok(mut sink) = sink.lock() {
+                    sink.with(|sink| {
                         sink.extend_from_slice(&buf[..n]);
-                    }
+                    });
                 }
             });
         }
@@ -234,7 +235,7 @@ impl Running {
 
     /// The tail of what the process wrote on stderr, for a failure's message.
     fn stderr_tail(&self) -> String {
-        let bytes = self.stderr.lock().map(|b| b.clone()).unwrap_or_default();
+        let bytes = self.stderr.get();
         let text = String::from_utf8_lossy(&bytes);
         let chars: Vec<char> = text.chars().collect();
         let tail: String = chars[chars.len().saturating_sub(600)..].iter().collect();

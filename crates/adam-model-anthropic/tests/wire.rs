@@ -5,7 +5,9 @@
 mod common;
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+use adam_cell::Cell;
 
 use adam_model::{
     Classify, ErrorClass, FinishReason, ImageOrigin, ImageRef, Message, ModelClient, ModelDelta,
@@ -23,17 +25,18 @@ use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const MODEL: &str = "test-model";
 
-struct Sequence(Mutex<VecDeque<Reply>>);
+struct Sequence(Cell<VecDeque<Reply>>);
 
 impl Respond for Sequence {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
-        let mut queue = self.0.lock().unwrap();
-        let reply = if queue.len() > 1 {
-            queue.pop_front()
-        } else {
-            queue.front().cloned()
-        }
-        .unwrap();
+        let reply = self.0.with(|queue| {
+            if queue.len() > 1 {
+                queue.pop_front()
+            } else {
+                queue.front().cloned()
+            }
+            .unwrap()
+        });
         ResponseTemplate::new(reply.status).set_body_raw(reply.body, &reply.content_type)
     }
 }
@@ -42,7 +45,7 @@ async fn serve(route: &str, replies: Vec<Reply>) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path(route))
-        .respond_with(Sequence(Mutex::new(VecDeque::from(replies))))
+        .respond_with(Sequence(Cell::new(VecDeque::from(replies))))
         .mount(&server)
         .await;
     server

@@ -5,14 +5,14 @@
 
 ## What this is
 
-A Rust framework for durable AI agents (`adam-rs`). It has a run store behind a trait, a durable loop with a journal
+A Rust framework for durable AI agents (`adam-rs`): a run store behind a trait, a durable loop with a journal
 and leases, A2A 1.0 servers, and agents written as Markdown folders. Two agents, `adam-coder` and `adam-agent`, ship in one
 image. Folders: [repository layout](docs/reference/repository-layout.md).
 
 ## How we work
 
 This repository follows AA-SSDLC. Load the `aa-ssdlc` skill before any change. It holds the
-gates, the risk tiers and the documentation rules. Install or update the skills with
+gates, risk tiers and documentation rules. Install the skills with
 `npx skills add vaam-apps/aa-ssdlc`, pinned in `skills-lock.json`.
 
 Rules of this repository that override the skills:
@@ -24,19 +24,20 @@ Rules of this repository that override the skills:
 ## Rules
 
 1. Every crate has a `README.md`; update it with any change to the crate's API, variables or tests.
-2. Infrastructure is a trait with a testkit. No driver type in a trait signature. A new required method breaks
-   implementers: say so in the PR.
-3. Closed enums (`Role`, `Placement`, `ClaimScope`) stay closed: a new variant must fail to compile everywhere.
+2. Infrastructure is a trait with a testkit. No driver type in a trait signature. A new required method: say so in the PR.
+3. Closed enums (`Role`, `Placement`, `ClaimScope`) stay closed: a new variant must fail to compile.
 4. Fail closed: no A2A bearer token, no server. The deployment allows an MCP server kind, not the agent's files.
-   Secrets never appear in files or logs.
+   No secrets in files or logs.
 5. A notification is never the truth: the store decides.
 6. Errors carry a class (`adam_error::Classify`): callers decide from the class, never from the variant.
 7. Decisions are ADRs: `docs/decisions/NNNN-kebab-title.md`, headed `# NNNN. Title`, then `Status: **Accepted** (date)`,
    plus an index row. Change a past one with a dated *Amended* note.
 8. Mark facts about third parties *verified* (date and source) or *unverified*.
 9. A change that alters behaviour updates its page in the same PR ([which page](.agents/docs/how-to/write-these-docs.md)).
-10. Another repository reads `deploy/coder` (parity goldens): say so in the PR when its render changes. Never edit
+10. Another repository reads `deploy/coder`: say so in the PR when its render changes. Never edit
     `image.tag` in its `values.yaml`.
+11. Only `tokio::sync` ([ADR 0101](docs/decisions/0101-only-tokio-sync-no-std-locks.md)): no `std::sync` lock,
+    `parking_lot`, `once_cell::sync` or `lazy_static`; use `adam_cell`.
 
 ## Commands
 

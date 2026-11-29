@@ -792,7 +792,8 @@ async fn serve_on_serves_the_listener_it_is_given_and_never_binds_listen_addr() 
 /// told when the task completes.
 #[tokio::test]
 async fn push_notifications_the_extended_card_and_the_signature_work_through_serve() {
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
 
     use a2a::{
         AuthenticationInfo, GetExtendedAgentCardRequest, ListTasksRequest,
@@ -809,7 +810,7 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     // A webhook that records what it is sent.
     /// What the webhook saw: the `Authorization` header and the body.
     type Seen = Vec<(Option<String>, serde_json::Value)>;
-    let received: Arc<Mutex<Seen>> = Arc::default();
+    let received: Arc<Cell<Seen>> = Arc::default();
     let sink = received.clone();
     let hook = axum::Router::new().route(
         "/hook",
@@ -821,9 +822,9 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
                         .get("authorization")
                         .and_then(|v| v.to_str().ok())
                         .map(str::to_owned);
-                    sink.lock()
-                        .unwrap()
-                        .push((auth, serde_json::from_slice(&body).unwrap_or_default()));
+                    sink.with(|state| {
+                        state.push((auth, serde_json::from_slice(&body).unwrap_or_default()))
+                    });
                     axum::http::StatusCode::OK
                 }
             },
@@ -938,11 +939,11 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     };
     let mut told = false;
     for _ in 0..600 {
-        told = received
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(_, body)| body["statusUpdate"]["status"]["state"] == "TASK_STATE_COMPLETED");
+        told = received.read(|inner| {
+            inner
+                .iter()
+                .any(|(_, body)| body["statusUpdate"]["status"]["state"] == "TASK_STATE_COMPLETED")
+        });
         if told {
             break;
         }
@@ -951,15 +952,13 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     assert!(
         told,
         "the webhook was told the task completed: {:?}",
-        received.lock().unwrap()
+        received.get()
     );
     assert!(
-        received
-            .lock()
-            .unwrap()
+        received.read(|state| state
             .iter()
             .all(|(auth, body)| auth.as_deref() == Some("Bearer hook-secret")
-                && body["statusUpdate"]["taskId"] == task.id.as_str()),
+                && body["statusUpdate"]["taskId"] == task.id.as_str())),
         "every notification carried the credentials and named the task"
     );
 

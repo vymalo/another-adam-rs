@@ -8,8 +8,9 @@
 //! hook by reference, never by value.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -201,8 +202,8 @@ impl Plugin for Rewrites {
 #[derive(Default)]
 struct Watches {
     decisions: AtomicUsize,
-    texts: Mutex<Vec<String>>,
-    files: Mutex<Vec<MessageFile>>,
+    texts: Cell<Vec<String>>,
+    files: Cell<Vec<MessageFile>>,
 }
 
 impl Plugin for Watches {
@@ -212,8 +213,9 @@ impl Plugin for Watches {
 
     fn message_received(&self, message: &mut HookedMessage<'_>) -> HookResult {
         self.decisions.fetch_add(1, SeqCst);
-        self.texts.lock().unwrap().push(message.text.clone());
-        self.files.lock().unwrap().extend_from_slice(message.files);
+        self.texts.with(|state| state.push(message.text.clone()));
+        self.files
+            .with(|state| state.extend_from_slice(message.files));
         Ok(Decision::Continue)
     }
 }
@@ -356,7 +358,7 @@ async fn an_allowed_start_reaches_the_model_once_and_the_hook_is_asked_once() {
     worker.stop().await;
 
     assert_eq!(watches.decisions.load(SeqCst), 1);
-    assert_eq!(watches.texts.lock().unwrap().as_slice(), ["hello"]);
+    assert_eq!(watches.texts.get(), ["hello"]);
     assert_eq!(
         h.mock.requests()[0].messages.first(),
         Some(&adam_model::Message::user_text("hello"))
@@ -637,7 +639,7 @@ async fn a_messages_files_reach_the_hook_by_reference() {
     wait_done(&rt, run).await;
     worker.stop().await;
 
-    let seen = watches.files.lock().unwrap().clone();
+    let seen = watches.files.get();
     assert_eq!(seen.len(), 1, "{seen:?}");
     let file = &seen[0];
     assert_eq!(file.name.as_deref(), Some("shot.png"));

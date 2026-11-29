@@ -1,9 +1,10 @@
 //! [`LlmAgent`]: the durable model <-> tools loop.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_budget::{Admission, Ask, ConversationId, DynAdmission, Permit, Pool, Refused};
@@ -575,7 +576,7 @@ struct Prepared {
     /// What the run's session narrows (ADR 0054 slice 3), checked **before** the sources' holds and
     /// whether or not the agent has sources.
     narrowing: Arc<SessionNarrowing>,
-    unjournaled: Arc<Mutex<SandboxUsage>>,
+    unjournaled: Arc<Cell<SandboxUsage>>,
     /// A person can approve a call of this run ([`CallFacts::approvable`]).
     approvable: bool,
 }
@@ -613,7 +614,7 @@ enum Finished {
     /// The recorded outcome of the call's step.
     Ran {
         outcome: Box<Result<HookedOutput, ToolError>>,
-        unjournaled: Arc<Mutex<SandboxUsage>>,
+        unjournaled: Arc<Cell<SandboxUsage>>,
         live: Live,
     },
 }
@@ -2210,8 +2211,8 @@ impl LlmAgentBuilder {
             model_parking: self.model_parking,
             fallback: self.fallback,
             choices: self.choices.into(),
-            images_cache: Arc::new(Mutex::new(ImageCache::new())),
-            run_chars: Arc::new(Mutex::new(RunChars::default())),
+            images_cache: Arc::new(Cell::new(ImageCache::new())),
+            run_chars: Arc::new(Cell::new(RunChars::default())),
             admission: self.admission,
             hooks: Arc::new(self.hooks),
             max_run_continuations: self.max_run_continuations.min(MAX_RUN_CONTINUATIONS),
@@ -2448,10 +2449,10 @@ pub struct LlmAgent {
     choices: Arc<[ModelBinding]>,
     /// The bytes of the images already read and checked, by SHA-256, shared by every run of this
     /// agent: a turn reads an image file once, not once per model call.
-    images_cache: Arc<Mutex<ImageCache>>,
+    images_cache: Arc<Cell<ImageCache>>,
     /// The characters of each run's history as this worker last counted it: a turn counts only the
     /// messages appended since, not the whole transcript again.
-    run_chars: Arc<Mutex<RunChars>>,
+    run_chars: Arc<Cell<RunChars>>,
     /// The process's pools, when the deployment built some: every model call takes a seat of
     /// [`Pool::ModelCalls`] and every tool call one of [`Pool::ToolCalls`] (ADR 0065).
     admission: Option<DynAdmission>,
@@ -3684,7 +3685,9 @@ impl LlmAgent {
             },
             repeats: state.repeats.clone(),
         };
-        let early_slot: Arc<Mutex<Option<Early<'_>>>> = Arc::new(Mutex::new(None));
+        // The batch holds boxed futures that are `Send` and not `Sync`: an awaited tokio mutex, not a cell (ADR 0101).
+        let early_slot: Arc<tokio::sync::Mutex<Option<Early<'_>>>> =
+            Arc::new(tokio::sync::Mutex::new(None));
         let slot = Arc::clone(&early_slot);
         let agent = self;
         // The request is recorded for export (ADR 0087 decision 7) through the store's blobs; the
@@ -3938,7 +3941,7 @@ impl LlmAgent {
                 );
                 // The batch goes back to the turn, whatever the stream did with it: the calls that
                 // started are the turn's to settle (their steps are written only after it).
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(early);
+                *slot.lock().await = Some(early);
                 let streamed = streamed.map_err(ModelFailure::from)?;
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
@@ -3968,10 +3971,7 @@ impl LlmAgent {
                 })
             })
             .await?;
-        let early = early_slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let early = early_slot.lock().await.take();
         // The call completed (the provider answered): it is reported, every time this step is
         // passed, under the id its record holds, so a replay says the same report again. A
         // cancelled turn's call is reported too: it was made, though the turn is not kept.
@@ -4390,10 +4390,7 @@ impl LlmAgent {
 
     /// Forget the character count of a run that ends: nothing of its history is counted again.
     fn forget_chars(&self, run: RunId) {
-        self.run_chars
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .forget(run);
+        self.run_chars.with(|state| state.forget(run));
     }
 
     /// The estimate of the next request, in tokens.
@@ -6491,7 +6488,7 @@ impl LlmAgent {
             narrowing,
             // What the call reported as sandbox usage rides in its result, which the step journals; a
             // call that ends in an error has no result to carry it, and leaves it here.
-            unjournaled: Arc::new(Mutex::new(SandboxUsage::new())),
+            unjournaled: Arc::new(Cell::new(SandboxUsage::new())),
             approvable,
         }
     }
@@ -6775,7 +6772,7 @@ impl LlmAgent {
         notes: &[ToolNote],
         call: &ToolCall,
         outcome: Result<HookedOutput, ToolError>,
-        unjournaled: &Mutex<SandboxUsage>,
+        unjournaled: &Cell<SandboxUsage>,
         files_used: u64,
         live: Option<Live>,
         unattended: bool,
@@ -6837,10 +6834,7 @@ impl LlmAgent {
             Ok(hooked) => hooked.output.sandbox.clone(),
             // Tried again: only the try that is kept counts.
             Err(ToolError::Transient(_) | ToolError::Retryable { .. }) => SandboxUsage::new(),
-            Err(_) => unjournaled
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            Err(_) => unjournaled.get(),
         };
         let answered = match outcome {
             // A hook asked a person to approve the call (ADR 0050, decision 12, slice H8). A call
@@ -8510,7 +8504,7 @@ fn decide_after(
 /// returned one, which the step journals, and else in `unjournaled`.
 fn with_reported_sandbox(
     tool_ctx: &ToolCtx,
-    unjournaled: &Mutex<SandboxUsage>,
+    unjournaled: &Cell<SandboxUsage>,
     result: Result<ToolOutput, ToolError>,
 ) -> Result<ToolOutput, ToolError> {
     let reported = tool_ctx.reported_sandbox();
@@ -8520,10 +8514,7 @@ fn with_reported_sandbox(
             Ok(output)
         }
         Err(error) => {
-            unjournaled
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .merge(&reported);
+            unjournaled.with(|state| state.merge(&reported));
             Err(error)
         }
     }
@@ -9237,16 +9228,14 @@ impl LlmAgent {
             Compacted::No => {}
         }
         let mut counted = {
-            let mut totals = self
-                .run_chars
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            totals.begin(
-                run,
-                state.turns,
-                state.shortenings.len(),
-                state.compactions.len(),
-            )
+            self.run_chars.with(|totals| {
+                totals.begin(
+                    run,
+                    state.turns,
+                    state.shortenings.len(),
+                    state.compactions.len(),
+                )
+            })
         };
         if let Some(shortened) = record_shortenings_from(
             &mut state.messages,
@@ -9274,16 +9263,14 @@ impl LlmAgent {
             state.drop_unnamed_images();
         }
         {
-            let mut totals = self
-                .run_chars
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            totals.end(
-                run,
-                counted,
-                state.shortenings.len(),
-                state.compactions.len(),
-            );
+            self.run_chars.with(|totals| {
+                totals.end(
+                    run,
+                    counted,
+                    state.shortenings.len(),
+                    state.compactions.len(),
+                );
+            })
         }
         let (finished, inbox): (Vec<_>, Vec<_>) = inbox
             .into_iter()
@@ -10191,15 +10178,12 @@ mod admission_tests {
     /// asked for and under which conversation.
     #[derive(Default)]
     struct Recorder {
-        asks: Mutex<Vec<(Pool, String, u32)>>,
+        asks: Cell<Vec<(Pool, String, u32)>>,
     }
 
     impl Recorder {
         fn asks(&self) -> Vec<(Pool, String, u32)> {
-            self.asks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.asks.get()
         }
     }
 
@@ -10208,9 +10192,7 @@ mod admission_tests {
         async fn admit(&self, ask: Ask) -> Result<Permit, Refused> {
             let conversation = ask.conversation.as_str().to_owned();
             self.asks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((ask.pool, conversation, ask.units));
+                .with(|state| state.push((ask.pool, conversation, ask.units)));
             Ok(Permit::new(ask.pool, ask.conversation, ask.units, || {}))
         }
 
@@ -10618,19 +10600,17 @@ mod session_instructions_tests {
 #[cfg(test)]
 mod call_span_tests {
     use super::{model_span, tool_span};
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
     use tracing_subscriber::fmt::MakeWriter;
 
     /// A writer the test reads back: what the subscriber rendered.
     #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    struct Captured(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Captured {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
 
@@ -10663,11 +10643,7 @@ mod call_span_tests {
         tracing::subscriber::with_default(subscriber, || {
             make().in_scope(|| {});
         });
-        let bytes = sink
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let bytes = sink.0.get();
         String::from_utf8(bytes).expect("utf-8")
     }
 

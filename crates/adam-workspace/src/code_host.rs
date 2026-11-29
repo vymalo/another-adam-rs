@@ -366,7 +366,7 @@ pub use memory::MemoryCodeHost;
 
 #[cfg(feature = "test-util")]
 mod memory {
-    use std::sync::Mutex;
+    use adam_cell::Cell;
 
     use async_trait::async_trait;
 
@@ -385,17 +385,17 @@ mod memory {
     /// recorded ([`comments`](Self::comments)).
     #[derive(Debug, Default)]
     pub struct MemoryCodeHost {
-        state: Mutex<Vec<(NewPullRequest, PullRequest)>>,
-        comments: Mutex<Vec<(u64, String)>>,
-        created: Mutex<Vec<NewRepository>>,
-        organizations: Mutex<Vec<String>>,
-        login: Mutex<Option<String>>,
-        merged: Mutex<Vec<MergePullRequest>>,
-        renamed: Mutex<Vec<(String, String)>>,
-        deleted: Mutex<Vec<String>>,
-        refusal: Mutex<Option<String>>,
-        checks: Mutex<Option<Checks>>,
-        no_ci: Mutex<bool>,
+        state: Cell<Vec<(NewPullRequest, PullRequest)>>,
+        comments: Cell<Vec<(u64, String)>>,
+        created: Cell<Vec<NewRepository>>,
+        organizations: Cell<Vec<String>>,
+        login: Cell<Option<String>>,
+        merged: Cell<Vec<MergePullRequest>>,
+        renamed: Cell<Vec<(String, String)>>,
+        deleted: Cell<Vec<String>>,
+        refusal: Cell<Option<String>>,
+        checks: Cell<Option<Checks>>,
+        no_ci: Cell<bool>,
     }
 
     impl MemoryCodeHost {
@@ -412,12 +412,14 @@ mod memory {
 
         /// Every pull request that was created, in creation order.
         pub fn pull_requests(&self) -> Vec<PullRequest> {
-            self.lock().iter().map(|(_, pr)| pr.clone()).collect()
+            self.state
+                .read(|state| state.iter().map(|(_, pr)| pr.clone()).collect())
         }
 
         /// The requests that created them (title, body, draft, ...).
         pub fn requests(&self) -> Vec<NewPullRequest> {
-            self.lock().iter().map(|(req, _)| req.clone()).collect()
+            self.state
+                .read(|state| state.iter().map(|(req, _)| req.clone()).collect())
         }
 
         /// Make `owner` an organisation: [`CodeHost::owner_kind`] says so for it, a user for any
@@ -425,9 +427,7 @@ mod memory {
         #[must_use]
         pub fn with_organization(self, owner: &str) -> Self {
             self.organizations
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(owner.to_owned());
+                .with(|state| state.push(owner.to_owned()));
             self
         }
 
@@ -435,10 +435,7 @@ mod memory {
         /// the credentials are an installation's, which have none).
         #[must_use]
         pub fn with_login(self, login: &str) -> Self {
-            *self
-                .login
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(login.to_owned());
+            self.login.set(Some(login.to_owned()));
             self
         }
 
@@ -449,10 +446,7 @@ mod memory {
         /// permission.
         #[must_use]
         pub fn refusing_changes(self, message: &str) -> Self {
-            *self
-                .refusal
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message.to_owned());
+            self.refusal.set(Some(message.to_owned()));
             self
         }
 
@@ -460,10 +454,7 @@ mod memory {
         /// they are [`Checks::Passing`].
         #[must_use]
         pub fn with_checks(self, checks: Checks) -> Self {
-            *self
-                .checks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(checks);
+            self.checks.set(Some(checks));
             self
         }
 
@@ -471,44 +462,27 @@ mod memory {
         /// ([`PullRequestStatus::ci_reported`] is `false`): a repository with no CI.
         #[must_use]
         pub fn without_ci(self) -> Self {
-            *self
-                .no_ci
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            self.no_ci.set(true);
             self
         }
 
         /// The merges that were made, in order (a repeat of one is recorded once).
         pub fn merges(&self) -> Vec<MergePullRequest> {
-            self.merged
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
+            self.merged.get()
         }
 
         /// The renames that were made, as `(repository url, new name)`, in order.
         pub fn renames(&self) -> Vec<(String, String)> {
-            self.renamed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
+            self.renamed.get()
         }
 
         /// The addresses of the repositories that were deleted, in order.
         pub fn deletions(&self) -> Vec<String> {
-            self.deleted
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
+            self.deleted.get()
         }
 
         fn refused(&self) -> Result<(), WorkspaceError> {
-            match self
-                .refusal
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-            {
+            match self.refusal.get() {
                 Some(message) => Err(WorkspaceError::Auth(message)),
                 None => Ok(()),
             }
@@ -516,26 +490,12 @@ mod memory {
 
         /// The repositories that were created, in order.
         pub fn created(&self) -> Vec<NewRepository> {
-            self.created
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
+            self.created.get()
         }
 
         /// The comments that were added, as `(pull request number, body)`, in order.
         pub fn comments(&self) -> Vec<(u64, String)> {
-            self.comments
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-        }
-
-        fn lock(&self) -> std::sync::MutexGuard<'_, Vec<(NewPullRequest, PullRequest)>> {
-            // A poisoned lock only means another test thread panicked; the data
-            // is still a consistent Vec.
-            self.state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            self.comments.get()
         }
     }
 
@@ -545,22 +505,23 @@ mod memory {
             &self,
             pr: NewPullRequest,
         ) -> Result<PullRequest, WorkspaceError> {
-            let mut state = self.lock();
-            if let Some((_, existing)) = state.iter().find(|(req, _)| {
-                req.repo.url == pr.repo.url
-                    && req.repo.base_branch == pr.repo.base_branch
-                    && req.head == pr.head
-            }) {
-                return Ok(existing.clone());
-            }
-            let number = state.len() as u64 + 1;
-            let created = PullRequest {
-                number,
-                url: format!("memory://{}/pull/{number}", pr.repo.url),
-                head: pr.head.clone(),
-            };
-            state.push((pr, created.clone()));
-            Ok(created)
+            self.state.with(|state| {
+                if let Some((_, existing)) = state.iter().find(|(req, _)| {
+                    req.repo.url == pr.repo.url
+                        && req.repo.base_branch == pr.repo.base_branch
+                        && req.head == pr.head
+                }) {
+                    return Ok(existing.clone());
+                }
+                let number = state.len() as u64 + 1;
+                let created = PullRequest {
+                    number,
+                    url: format!("memory://{}/pull/{number}", pr.repo.url),
+                    head: pr.head.clone(),
+                };
+                state.push((pr, created.clone()));
+                Ok(created)
+            })
         }
 
         async fn find_pull_request(
@@ -568,15 +529,16 @@ mod memory {
             repo: &RepoRef,
             head: &str,
         ) -> Result<Option<PullRequest>, WorkspaceError> {
-            Ok(self
-                .lock()
-                .iter()
-                .find(|(req, _)| {
-                    req.repo.url == repo.url
-                        && req.repo.base_branch == repo.base_branch
-                        && req.head == head
-                })
-                .map(|(_, pr)| pr.clone()))
+            Ok(self.state.read(|state| {
+                state
+                    .iter()
+                    .find(|(req, _)| {
+                        req.repo.url == repo.url
+                            && req.repo.base_branch == repo.base_branch
+                            && req.head == head
+                    })
+                    .map(|(_, pr)| pr.clone())
+            }))
         }
 
         async fn find_pull_request_on_head(
@@ -584,11 +546,12 @@ mod memory {
             repo: &RepoRef,
             head: &str,
         ) -> Result<Option<PullRequest>, WorkspaceError> {
-            Ok(self
-                .lock()
-                .iter()
-                .find(|(req, _)| req.repo.url == repo.url && req.head == head)
-                .map(|(_, pr)| pr.clone()))
+            Ok(self.state.read(|state| {
+                state
+                    .iter()
+                    .find(|(req, _)| req.repo.url == repo.url && req.head == head)
+                    .map(|(_, pr)| pr.clone())
+            }))
         }
 
         async fn comment_on_pull_request(
@@ -597,10 +560,11 @@ mod memory {
             number: u64,
             body: &str,
         ) -> Result<(), WorkspaceError> {
-            let known = self
-                .lock()
-                .iter()
-                .any(|(req, pr)| req.repo.url == repo.url && pr.number == number);
+            let known = self.state.read(|state| {
+                state
+                    .iter()
+                    .any(|(req, pr)| req.repo.url == repo.url && pr.number == number)
+            });
             if !known {
                 return Err(WorkspaceError::NotFound(format!(
                     "no pull request #{number} in {}",
@@ -608,9 +572,7 @@ mod memory {
                 )));
             }
             self.comments
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((number, body.to_owned()));
+                .with(|state| state.push((number, body.to_owned())));
             Ok(())
         }
 
@@ -619,24 +581,22 @@ mod memory {
             new: NewRepository,
         ) -> Result<CreatedRepository, WorkspaceError> {
             let loc = new.repo.locate()?;
-            let mut created = self
-                .created
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if created.iter().any(|c| c.repo.url == new.repo.url) {
-                return Err(WorkspaceError::Invalid(
-                    "name already exists on this account".to_owned(),
-                ));
-            }
-            let full_name = format!("{}/{}", loc.owner, loc.name);
-            let out = CreatedRepository {
-                clone_url: format!("memory://{full_name}.git"),
-                html_url: format!("memory://{full_name}"),
-                default_branch: "main".to_owned(),
-                full_name,
-            };
-            created.push(new);
-            Ok(out)
+            self.created.with(|created| {
+                if created.iter().any(|c| c.repo.url == new.repo.url) {
+                    return Err(WorkspaceError::Invalid(
+                        "name already exists on this account".to_owned(),
+                    ));
+                }
+                let full_name = format!("{}/{}", loc.owner, loc.name);
+                let out = CreatedRepository {
+                    clone_url: format!("memory://{full_name}.git"),
+                    html_url: format!("memory://{full_name}"),
+                    default_branch: "main".to_owned(),
+                    full_name,
+                };
+                created.push(new);
+                Ok(out)
+            })
         }
 
         async fn find_repository(
@@ -644,19 +604,17 @@ mod memory {
             repo: &RepoRef,
         ) -> Result<Option<CreatedRepository>, WorkspaceError> {
             let loc = repo.locate()?;
-            let created = self
-                .created
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            Ok(created.iter().any(|c| c.repo.url == repo.url).then(|| {
-                let full_name = format!("{}/{}", loc.owner, loc.name);
-                CreatedRepository {
-                    clone_url: format!("memory://{full_name}.git"),
-                    html_url: format!("memory://{full_name}"),
-                    default_branch: "main".to_owned(),
-                    full_name,
-                }
-            }))
+            self.created.with(|created| {
+                Ok(created.iter().any(|c| c.repo.url == repo.url).then(|| {
+                    let full_name = format!("{}/{}", loc.owner, loc.name);
+                    CreatedRepository {
+                        clone_url: format!("memory://{full_name}.git"),
+                        html_url: format!("memory://{full_name}"),
+                        default_branch: "main".to_owned(),
+                        full_name,
+                    }
+                }))
+            })
         }
 
         async fn owner_kind(
@@ -664,14 +622,12 @@ mod memory {
             owner: &str,
             _host_repo: &RepoRef,
         ) -> Result<OwnerKind, WorkspaceError> {
-            let organizations = self
-                .organizations
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            Ok(if organizations.iter().any(|o| o == owner) {
-                OwnerKind::Organization
-            } else {
-                OwnerKind::User
+            self.organizations.with(|organizations| {
+                Ok(if organizations.iter().any(|o| o == owner) {
+                    OwnerKind::Organization
+                } else {
+                    OwnerKind::User
+                })
             })
         }
 
@@ -679,11 +635,7 @@ mod memory {
             &self,
             _host_repo: &RepoRef,
         ) -> Result<Option<String>, WorkspaceError> {
-            Ok(self
-                .login
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone())
+            Ok(self.login.get())
         }
 
         async fn merge_pull_request(
@@ -691,17 +643,18 @@ mod memory {
             merge: MergePullRequest,
         ) -> Result<MergedPullRequest, WorkspaceError> {
             self.refused()?;
-            let (url, head) = self
-                .lock()
-                .iter()
-                .find(|(req, pr)| req.repo.url == merge.repo.url && pr.number == merge.number)
-                .map(|(_, pr)| (pr.url.clone(), pr.head.clone()))
-                .ok_or_else(|| {
-                    WorkspaceError::NotFound(format!(
-                        "no pull request #{} in {}",
-                        merge.number, merge.repo.url
-                    ))
-                })?;
+            let (url, head) = self.state.read(|state| {
+                state
+                    .iter()
+                    .find(|(req, pr)| req.repo.url == merge.repo.url && pr.number == merge.number)
+                    .map(|(_, pr)| (pr.url.clone(), pr.head.clone()))
+                    .ok_or_else(|| {
+                        WorkspaceError::NotFound(format!(
+                            "no pull request #{} in {}",
+                            merge.number, merge.repo.url
+                        ))
+                    })
+            })?;
             if let Some(expected) = &merge.expected_sha
                 && *expected != Self::head_sha_of(merge.number)
             {
@@ -709,22 +662,20 @@ mod memory {
                     "Head branch was modified. Review and try the merge again (expected {expected})"
                 )));
             }
-            let mut merged = self
-                .merged
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let already_merged = merged
-                .iter()
-                .any(|m| m.repo.url == merge.repo.url && m.number == merge.number);
-            if !already_merged {
-                merged.push(merge.clone());
-            }
-            Ok(MergedPullRequest {
-                sha: format!("{:040x}", merge.number),
-                url,
-                already_merged,
-                deleted_branch: (merge.delete_branch && !already_merged).then_some(head),
-                branch_note: None,
+            self.merged.with(|merged| {
+                let already_merged = merged
+                    .iter()
+                    .any(|m| m.repo.url == merge.repo.url && m.number == merge.number);
+                if !already_merged {
+                    merged.push(merge.clone());
+                }
+                Ok(MergedPullRequest {
+                    sha: format!("{:040x}", merge.number),
+                    url,
+                    already_merged,
+                    deleted_branch: (merge.delete_branch && !already_merged).then_some(head),
+                    branch_note: None,
+                })
             })
         }
 
@@ -733,27 +684,27 @@ mod memory {
             repo: &RepoRef,
             number: u64,
         ) -> Result<PullRequestStatus, WorkspaceError> {
-            let (req, pr) = self
-                .lock()
-                .iter()
-                .find(|(req, pr)| req.repo.url == repo.url && pr.number == number)
-                .cloned()
-                .ok_or_else(|| {
-                    WorkspaceError::NotFound(format!("no pull request #{number} in {}", repo.url))
-                })?;
+            let (req, pr) = self.state.read(|state| {
+                state
+                    .iter()
+                    .find(|(req, pr)| req.repo.url == repo.url && pr.number == number)
+                    .cloned()
+                    .ok_or_else(|| {
+                        WorkspaceError::NotFound(format!(
+                            "no pull request #{number} in {}",
+                            repo.url
+                        ))
+                    })
+            })?;
             let loc = repo.locate()?;
-            let merged = self
-                .merged
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .any(|m| m.repo.url == repo.url && m.number == number);
+            let merged = self.merged.read(|state| {
+                state
+                    .iter()
+                    .any(|m| m.repo.url == repo.url && m.number == number)
+            });
             let checks = self
                 .checks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
-                .unwrap_or(Checks::Passing);
+                .read(|state| state.clone().unwrap_or(Checks::Passing));
             Ok(PullRequestStatus {
                 number,
                 url: pr.url,
@@ -765,10 +716,7 @@ mod memory {
                 head_sha: Self::head_sha_of(number),
                 base_branch: req.repo.base_branch,
                 checks,
-                ci_reported: !*self
-                    .no_ci
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+                ci_reported: !self.no_ci.get(),
             })
         }
 
@@ -781,9 +729,7 @@ mod memory {
             let loc = repo.locate()?;
             let full_name = format!("{}/{new_name}", loc.owner);
             self.renamed
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((repo.url.clone(), new_name.to_owned()));
+                .with(|state| state.push((repo.url.clone(), new_name.to_owned())));
             Ok(CreatedRepository {
                 clone_url: format!("memory://{full_name}.git"),
                 html_url: format!("memory://{full_name}"),
@@ -794,10 +740,7 @@ mod memory {
 
         async fn delete_repository(&self, repo: &RepoRef) -> Result<(), WorkspaceError> {
             self.refused()?;
-            self.deleted
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(repo.url.clone());
+            self.deleted.with(|state| state.push(repo.url.clone()));
             Ok(())
         }
     }

@@ -1,8 +1,9 @@
 //! The admission port, its ask, its permit, its refusals and its report.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_device_state::{DeviceReadings, DynDeviceState};
@@ -662,21 +663,22 @@ fn busy(pool: Pool) -> Refused {
 
 #[derive(Default)]
 struct RunGate {
-    held: Mutex<u32>,
+    held: Cell<u32>,
     changed: Notify,
 }
 
 impl RunGate {
     fn try_take(&self, units: u32, cap: Option<u32>) -> bool {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        let fits = match cap {
-            None => true,
-            Some(cap) => *held == 0 || held.saturating_add(units) <= cap,
-        };
-        if fits {
-            *held = held.saturating_add(units);
-        }
-        fits
+        self.held.with(|held| {
+            let fits = match cap {
+                None => true,
+                Some(cap) => *held == 0 || held.saturating_add(units) <= cap,
+            };
+            if fits {
+                *held = held.saturating_add(units);
+            }
+            fits
+        })
     }
 }
 
@@ -688,12 +690,9 @@ struct RunSeat {
 impl Drop for RunSeat {
     fn drop(&mut self) {
         {
-            let mut held = self
-                .gate
-                .held
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            *held = held.saturating_sub(self.units);
+            self.gate.held.with(|held| {
+                *held = held.saturating_sub(self.units);
+            })
         }
         self.gate.changed.notify_waiters();
     }
@@ -716,7 +715,7 @@ impl Drop for RunSeat {
 /// time left of its wait.
 pub struct Throttled<A> {
     inner: A,
-    rules: Mutex<DeviceRules>,
+    rules: Cell<DeviceRules>,
     device: DynDeviceState,
     runs: Arc<RunGate>,
 }
@@ -726,7 +725,7 @@ impl<A: Admission> Throttled<A> {
     pub fn new(inner: A, rules: DeviceRules, device: DynDeviceState) -> Self {
         Self {
             inner,
-            rules: Mutex::new(rules),
+            rules: Cell::new(rules),
             device,
             runs: Arc::new(RunGate::default()),
         }
@@ -734,13 +733,13 @@ impl<A: Admission> Throttled<A> {
 
     /// Replace the rules from the next ask on.
     pub fn set_rules(&self, rules: DeviceRules) {
-        *self.rules.lock().unwrap_or_else(PoisonError::into_inner) = rules;
+        self.rules.set(rules);
     }
 
     /// The rules now.
     #[must_use]
     pub fn rules(&self) -> DeviceRules {
-        *self.rules.lock().unwrap_or_else(PoisonError::into_inner)
+        self.rules.get()
     }
 
     /// What the device asks of the budget now.

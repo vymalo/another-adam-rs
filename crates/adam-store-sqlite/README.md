@@ -56,7 +56,7 @@ WAL, and is not durable.
 ## Concurrency
 
 Every call runs on a blocking thread (`tokio::task::spawn_blocking`) and takes the one connection
-behind a mutex, so the async runtime never waits on the file; one process has one writer, and
+behind an awaited `tokio::sync::Mutex` (ADR 0101; locked on the runtime and moved owned into the blocking task), so the async runtime never waits on the file; one process has one writer, and
 nothing needs serializing beyond that lock. A call that is one statement (a headless commit, a
 create, a claim, a lease call, a journal append) runs on its own, atomic by itself; a commit that
 writes body rows or blob references, and a purge, is one `BEGIN IMMEDIATE` transaction around two

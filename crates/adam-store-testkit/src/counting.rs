@@ -37,9 +37,9 @@
 //! # }
 //! ```
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -73,7 +73,7 @@ struct Counts {
 /// so the test keeps a handle to read the counters while the code under test holds the same store.
 pub struct CountingStore {
     inner: DynStore,
-    counts: Mutex<Counts>,
+    counts: Cell<Counts>,
 }
 
 impl CountingStore {
@@ -81,19 +81,16 @@ impl CountingStore {
     pub fn new(inner: DynStore) -> Self {
         Self {
             inner,
-            counts: Mutex::default(),
+            counts: Cell::default(),
         }
-    }
-
-    fn counts(&self) -> MutexGuard<'_, Counts> {
-        self.counts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How many calls of `method` the wrapped store has seen since the last
     /// [`reset`](Self::reset). `migrate` is not counted: a store that cannot migrate never gets as
     /// far as running anything, the same rule as [`FaultyStore`](crate::fault::FaultyStore).
     pub fn calls(&self, method: Method) -> u64 {
-        self.counts().calls.get(&method).copied().unwrap_or(0)
+        self.counts
+            .with(|state| state.calls.get(&method).copied().unwrap_or(0))
     }
 
     /// The bytes of the `state` of every [`RunRecord`] returned since the last reset: what a
@@ -106,7 +103,7 @@ impl CountingStore {
     /// neither that `load_run` nor its state. Measure reads with `load_run`/`load_head`, never
     /// `run_header`.
     pub fn state_bytes_read(&self) -> u64 {
-        self.counts().state_bytes_read
+        self.counts.with(|state| state.state_bytes_read)
     }
 
     /// The bytes of [`RunUpdate::state`] written by the commits that **succeeded** since the last
@@ -116,7 +113,7 @@ impl CountingStore {
     /// The contract release writes the tombstone for a store that keeps bodies, so this is `0` for
     /// those commits; [`commit_bytes`](Self::commit_bytes) is what they wrote.
     pub fn state_bytes_written(&self) -> u64 {
-        self.counts().state_bytes_written
+        self.counts.with(|state| state.state_bytes_written)
     }
 
     /// The bytes of the documents a **succeeded** commit handed the store since the last reset: its
@@ -124,29 +121,31 @@ impl CountingStore {
     /// all of them for a new generation). What an adapter persists for one commit, in serialized
     /// `serde_json` bytes.
     pub fn commit_bytes(&self) -> u64 {
-        self.counts().commit_bytes
+        self.counts.with(|state| state.commit_bytes)
     }
 
     /// The largest commit (as [`commit_bytes`](Self::commit_bytes) counts one) since the last
     /// reset: the last state of a transcript, when every commit carries the whole thing. It is the
     /// serialized `serde_json` size, not the bytes an adapter wrote to disk.
     pub fn max_commit_bytes(&self) -> u64 {
-        self.counts().max_commit_bytes
+        self.counts.with(|state| state.max_commit_bytes)
     }
 
     /// Zero every counter, keeping the wrapped store. Reset only between measurements: a counter
     /// read while a call is in flight sees a partial count, and a reset then loses that call's
     /// bytes.
     pub fn reset(&self) {
-        *self.counts() = Counts::default();
+        self.counts.set(Counts::default());
     }
 
     fn call(&self, method: Method) {
-        *self.counts().calls.entry(method).or_default() += 1;
+        self.counts
+            .with(|state| *state.calls.entry(method).or_default() += 1);
     }
 
     fn read(&self, record: &RunRecord) {
-        self.counts().state_bytes_read += state_bytes(&record.state);
+        self.counts
+            .with(|inner| inner.state_bytes_read += state_bytes(&record.state));
     }
 
     fn reads<'a>(&self, records: impl IntoIterator<Item = &'a RunRecord>) {
@@ -154,14 +153,15 @@ impl CountingStore {
             .into_iter()
             .map(|record| state_bytes(&record.state))
             .sum();
-        self.counts().state_bytes_read += bytes;
+        self.counts.with(|state| state.state_bytes_read += bytes);
     }
 
     fn wrote(&self, state: u64, total: u64) {
-        let mut counts = self.counts();
-        counts.state_bytes_written += state;
-        counts.commit_bytes += total;
-        counts.max_commit_bytes = counts.max_commit_bytes.max(total);
+        self.counts.with(|counts| {
+            counts.state_bytes_written += state;
+            counts.commit_bytes += total;
+            counts.max_commit_bytes = counts.max_commit_bytes.max(total);
+        })
     }
 }
 
@@ -566,7 +566,10 @@ impl Store for CountingStore {
         let rows = update.body.as_ref().map_or(0, |body| {
             let start = match body.generation {
                 Some(_) => 0,
-                None => self.counts().body_len.get(&id).copied().unwrap_or(0) as usize,
+                None => self
+                    .counts
+                    .with(|state| state.body_len.get(&id).copied().unwrap_or(0))
+                    as usize,
             };
             body.rows
                 .iter()
@@ -578,7 +581,7 @@ impl Store for CountingStore {
         let record = self.inner.commit_run(id, expected_version, update).await?;
         self.wrote(state, state + head + rows);
         if let Some(len) = next_len {
-            self.counts().body_len.insert(id, len);
+            self.counts.with(|state| state.body_len.insert(id, len));
         }
         self.read(&record);
         Ok(record)

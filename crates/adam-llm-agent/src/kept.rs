@@ -27,11 +27,12 @@
 //! byte of the text is out of reach.
 
 use crate::access::ToolAccess;
+use adam_cell::Cell;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::Cursor;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use adam_model::ToolSpec;
 use async_trait::async_trait;
@@ -887,7 +888,7 @@ impl Tool for ReadOutput {
 /// A [`KeptOutputs`] in memory, for tests and for the conformance of the trait.
 #[derive(Default)]
 pub struct MemoryKept {
-    kept: Mutex<HashMap<(String, String), String>>,
+    kept: Cell<HashMap<(String, String), String>>,
     scrub: Option<Scrub>,
     margin: usize,
 }
@@ -945,9 +946,7 @@ impl KeptOutputs for MemoryKept {
             cut,
         };
         self.kept
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((run.to_owned(), id.to_owned()), prepared.into_owned());
+            .with(|state| state.insert((run.to_owned(), id.to_owned()), prepared.into_owned()));
         Ok(info)
     }
 
@@ -961,11 +960,11 @@ impl KeptOutputs for MemoryKept {
         if !is_output_id(id) {
             return Err(KeptError::Malformed(id.to_owned()));
         }
-        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        match kept.get(&(run.to_owned(), id.to_owned())) {
-            Some(text) => page_of(id, text, offset, limit),
-            None => Err(KeptError::NotFound(id.to_owned())),
-        }
+        self.kept
+            .with(|kept| match kept.get(&(run.to_owned(), id.to_owned())) {
+                Some(text) => page_of(id, text, offset, limit),
+                None => Err(KeptError::NotFound(id.to_owned())),
+            })
     }
 }
 

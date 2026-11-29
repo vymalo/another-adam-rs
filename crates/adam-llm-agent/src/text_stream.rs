@@ -506,6 +506,7 @@ impl Sender<'_> {
 
 #[cfg(test)]
 mod tests {
+    use adam_cell::Cell;
     use std::sync::Arc;
 
     use adam_core::RunId;
@@ -721,7 +722,7 @@ mod tests {
     }
 
     /// A model whose stream is `items`, whatever the request.
-    struct Scripted(std::sync::Mutex<Option<Vec<Result<ModelDelta, ModelError>>>>);
+    struct Scripted(Cell<Option<Vec<Result<ModelDelta, ModelError>>>>);
 
     #[async_trait::async_trait]
     impl adam_model::ModelClient for Scripted {
@@ -733,13 +734,13 @@ mod tests {
             &self,
             _: ModelRequest,
         ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
-            let items = self.0.lock().expect("lock").take().expect("one call");
+            let items = self.0.with(|state| state.take().expect("one call"));
             Ok(stream::iter(items).boxed())
         }
     }
 
     fn scripted(items: Vec<Result<ModelDelta, ModelError>>) -> DynModel {
-        Arc::new(Scripted(std::sync::Mutex::new(Some(items))))
+        Arc::new(Scripted(Cell::new(Some(items))))
     }
 
     async fn run_items(

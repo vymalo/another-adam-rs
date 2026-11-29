@@ -27,10 +27,11 @@
 //!   secret in it. It reaches the volume only from the sources the deployment allows to reach the
 //!   model (`MODEL_IMAGE_SOURCES`).
 
+use adam_cell::{Cell, Lazy};
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use adam_llm_agent::{ImageKeepError, KeptImages, is_hex, sha256_hex};
@@ -47,7 +48,7 @@ const IMAGE_MAX: u64 = 4 * 1024 * 1024;
 const STALE_TMP: Duration = Duration::from_secs(600);
 
 /// One check-then-write at a time in this process.
-static KEEP_LOCK: Mutex<()> = Mutex::new(());
+static KEEP_LOCK: Lazy<Cell<()>> = Lazy::new(|| Cell::new(()));
 
 /// The extensions of the types an image is kept as.
 const EXTENSIONS: [&str; 4] = ["png", "jpg", "gif", "webp"];
@@ -203,9 +204,7 @@ impl FileImages {
                 "an image of more than 4 MiB is not kept".to_owned(),
             ));
         }
-        let _one_at_a_time = KEEP_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        KEEP_LOCK.with(|_one_at_a_time| {
         let dir = self.dir_of(scope, true)?;
         let name = format!("{sha256}.{}", extension(media_type));
         let mut used = 0u64;
@@ -263,6 +262,7 @@ impl FileImages {
             return Err(io_error(&e));
         }
         Ok(())
+    })
     }
 
     fn load_blocking(&self, scope: &str, sha256: &str) -> Result<Vec<u8>, ImageKeepError> {
@@ -489,12 +489,11 @@ impl KeptImages for FileImages {
             if run.parse().map(adam_core::RunId).is_err() {
                 return Ok(());
             }
-            let _one_at_a_time = KEEP_LOCK
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let dir = this.dir_of(&scope, true)?;
-            dir.replace_file(std::ffi::OsStr::new(OWNER_FILE), run.as_bytes())
-                .map_err(|e| io_error(&e))
+            KEEP_LOCK.with(|_one_at_a_time| {
+                let dir = this.dir_of(&scope, true)?;
+                dir.replace_file(std::ffi::OsStr::new(OWNER_FILE), run.as_bytes())
+                    .map_err(|e| io_error(&e))
+            })
         })
         .await
         .map_err(|_| join_failed())?

@@ -617,7 +617,7 @@ of `adam-llm-agent`.
   hard wrapping of a doc comment does not reach the model; list items, headings, quotes, table rows
   and fenced code keep their lines. The arguments become one struct that derives `Deserialize` and
   `JsonSchema` (schemars 1.x, draft 2020-12, subschemas inlined, no `$schema`, no `title`); the spec
-  is computed once per tool (`OnceLock`).
+  is computed once per tool (a `tokio::sync::OnceCell`, ADR 0101).
 * **Parameter kinds:** `&ToolCtx` (at most one, any position); `State<T>` (shared state, resolved
   with `ToolCtx::require_state`); every other parameter is a field of the arguments struct, and its
   `#[serde(..)]` and `#[schemars(..)]` attributes are copied to the field. `#[args] a: MyArgs` uses an

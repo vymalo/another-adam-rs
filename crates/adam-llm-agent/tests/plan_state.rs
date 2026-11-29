@@ -5,8 +5,9 @@
 //! `MockModel` and `MemoryStore`, as in `announced_answer.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -50,7 +51,7 @@ fn plan_of(texts: &[&str]) -> Plan {
 /// It records what plan it read at each call.
 struct PlanSet {
     calls: Arc<AtomicUsize>,
-    saw: Arc<Mutex<Vec<Option<Plan>>>>,
+    saw: Arc<Cell<Vec<Option<Plan>>>>,
 }
 
 #[async_trait]
@@ -66,7 +67,7 @@ impl Tool for PlanSet {
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         self.calls.fetch_add(1, SeqCst);
         let before = ctx.plan().cloned();
-        self.saw.lock().unwrap().push(before.clone());
+        self.saw.with(|state| state.push(before.clone()));
         let mut plan = before.unwrap_or_default();
         for text in args["items"].as_array().unwrap() {
             let id = u32::try_from(plan.items.len() + 1).unwrap();
@@ -125,7 +126,7 @@ struct Rig {
     sink: CollectingSink,
     mock: Arc<MockModel>,
     calls: Arc<AtomicUsize>,
-    saw: Arc<Mutex<Vec<Option<Plan>>>>,
+    saw: Arc<Cell<Vec<Option<Plan>>>>,
 }
 
 impl Rig {
@@ -135,7 +136,7 @@ impl Rig {
             sink: CollectingSink::new(),
             mock: Arc::new(MockModel::new()),
             calls: Arc::new(AtomicUsize::new(0)),
-            saw: Arc::new(Mutex::new(Vec::new())),
+            saw: Arc::new(Cell::new(Vec::new())),
         }
     }
 
@@ -286,7 +287,7 @@ async fn two_plan_calls_in_one_turn_see_each_other() {
         conversation(&rt, &view).await.plan,
         Some(plan_of(&["a", "b"]))
     );
-    let saw = rig.saw.lock().unwrap().clone();
+    let saw = rig.saw.get();
     assert_eq!(saw, vec![None, Some(plan_of(&["a"]))]);
 }
 
@@ -376,7 +377,10 @@ async fn a_continued_run_starts_with_the_plan_before() {
     let view = wait_for(&rt, second, "second done", |v| v.status == RunStatus::Done).await;
     let _ = stop.send(());
     handle.await.unwrap().unwrap();
-    assert_eq!(rig.saw.lock().unwrap()[1], Some(plan_of(&["a", "b"])));
+    assert_eq!(
+        rig.saw.with(|state| state[1].clone()),
+        Some(plan_of(&["a", "b"]))
+    );
     assert_eq!(
         conversation(&rt, &view).await.plan,
         Some(plan_of(&["a", "b", "c"]))

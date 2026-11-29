@@ -13,6 +13,7 @@ rust-version.workspace = true
 stronger = ["dep:proptest"]
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 async-trait.workspace = true
 futures.workspace = true
