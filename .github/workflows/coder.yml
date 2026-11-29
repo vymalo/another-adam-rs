@@ -354,21 +354,15 @@ jobs:
       - uses: actions/checkout@v7
       # docker/coder/Dockerfile pins the workspace base image by tag. If it is
       # ever set back to a placeholder (…-PENDING) that does not exist, say so
-      # instead of failing every build. `push` is true only on main.
+      # instead of failing every build. Whether to push is `image-push`'s question.
       - name: Is the base image tag real?
         id: guard
         run: |
           if grep -Eq '^ARG WORKSPACE_TAG=.*PENDING' docker/coder/Dockerfile; then
             echo "::warning file=docker/coder/Dockerfile::WORKSPACE_TAG is a placeholder (…-PENDING); not building the image. Set it to a published <toolchain>-<sha7> tag of the workspace image."
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "push=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
-            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-              echo "push=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "push=false" >> "$GITHUB_OUTPUT"
-            fi
           fi
       - uses: docker/setup-buildx-action@v4
         if: steps.guard.outputs.ready == 'true'
