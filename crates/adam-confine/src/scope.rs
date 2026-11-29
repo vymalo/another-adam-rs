@@ -23,6 +23,10 @@ const CTL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the end of a scope is awaited: systemd settles its result after the process is gone.
 const SETTLE: Duration = Duration::from_secs(2);
 
+/// The first wait between two `systemctl show` calls while a scope settles, and the longest.
+const BACKOFF_FIRST: Duration = Duration::from_millis(20);
+const BACKOFF_CAP: Duration = Duration::from_millis(200);
+
 /// The slice every scope of adam's commands is made under.
 const SLICE: &str = "adam-commands";
 
@@ -146,6 +150,10 @@ impl Held {
     /// process ends (`oom-kill` among them); whatever it says at the cap.
     async fn settled_result(&self, unit: &str) -> Option<String> {
         let deadline = Instant::now() + SETTLE;
+        // 20 ms, then doubling to at most 200 ms: systemd sets a scope's result within a few
+        // milliseconds of the process ending, and a fixed 20 ms poll for the whole SETTLE ran up
+        // to a hundred `systemctl show` processes per stop on a busy worker (ANR-1669).
+        let mut wait = BACKOFF_FIRST;
         loop {
             let shown = self
                 .ctl(&["show", unit, "-p", "ActiveState", "-p", "Result"])
@@ -161,7 +169,8 @@ impl Held {
             if settled || shown.is_none() || Instant::now() >= deadline {
                 return field("Result");
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::sleep(wait).await;
+            wait = (wait * 2).min(BACKOFF_CAP);
         }
     }
 }

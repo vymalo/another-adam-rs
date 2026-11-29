@@ -193,6 +193,15 @@ wiremock = "0.6"
 # implements, so no second crypto provider arrives.
 x509-cert = { version = "0.3", default-features = false, features = ["std", "builder"] }
 
+# A development build carries line tables for this workspace and no debug info for a dependency: a
+# backtrace keeps its file and line in adam's own frames, and `target/` — the largest thing a build
+# host holds — is a fraction of what full debug info makes it (ANR-1669).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # The shipped binaries: `docker/coder/Dockerfile` builds them with `cargo build --release`, so this
 # profile is what the image carries. `codegen-units = 1` and `strip = "symbols"` take the coder binary
 # from 90.4 MB to 50.8 MB (rustc 1.98.0, 2026-11-18). `lto` is left off on purpose: thin LTO measured
