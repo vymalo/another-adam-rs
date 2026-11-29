@@ -84,7 +84,7 @@ adam-agent-fs = { workspace = true, features = ["build"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true
 adam-mcp-testkit.workspace = true
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-store-postgres.workspace = true
 adam-store-testkit.workspace = true
 adam-code-tools = { workspace = true, default-features = true, features = ["test-util"] }

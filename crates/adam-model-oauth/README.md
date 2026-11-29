@@ -7,7 +7,7 @@ token, so an agent can call a model endpoint that takes short-lived tokens from 
 
 An **adapter** of the credentials port in [`adam-model`](../adam-model/README.md)
 ([ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)). A
-client that takes a provider ([`adam-model-openai`](../adam-model-openai/README.md)'s `with_credentials`) asks it
+client that takes a provider ([`adam-model-responses`](../adam-model-responses/README.md)'s `with_credentials`) asks it
 for the headers of every model call. [`adam-service`](../adam-service/README.md) builds one from `MODEL_AUTH=device`
 and `MODEL_OAUTH_*`; a host that embeds adam and already holds the person's session gives its own provider
 instead. Nothing here knows a particular issuer: the issuer, the client id and the scope are settings.
@@ -93,15 +93,15 @@ No Cargo features. The environment variables are `adam-service`'s (`MODEL_AUTH`,
   call starting the sign-in, renewal before expiry with the rotated refresh token spent next, a refused renewal
   signing out with no new code, a denied code, a `401` renewed at once, a call that waits too long being transient
   without the code in its error, endpoints on another origin refused, an issuer that is down, and the provider in
-  `adam-model-openai` turning a model's `401` into a renewed, successful call. No network, no environment variables.
+  `adam-model-responses` turning a model's `401` into a renewed, successful call. No network, no environment variables.
 
 ## See also
 
 [ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md),
-[`adam-model`](../adam-model/README.md), [`adam-model-openai`](../adam-model-openai/README.md),
+[`adam-model`](../adam-model/README.md), [`adam-model-responses`](../adam-model-responses/README.md),
 [`adam-service`](../adam-service/README.md).
 
 ## TLS provider
 
-The feature `aws-lc` (default) turns on reqwest's aws-lc-rs provider and `adam-model-openai/aws-lc`. A host
-that installs its own provider uses `default-features = false`; see `adam-model-openai`'s README.
+The feature `aws-lc` (default) turns on reqwest's aws-lc-rs provider and `adam-model-responses/aws-lc`. A host
+that installs its own provider uses `default-features = false`; see `adam-model-responses`'s README.

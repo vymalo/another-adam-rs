@@ -5,7 +5,7 @@
       "priority": 0,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "matchesJsonPath": {
@@ -14,7 +14,7 @@
             }
           },
           {
-            "doesNotContain": "tool_call_id"
+            "doesNotContain": "function_call_output"
           },
           {
             "doesNotContain": "coder-call-1"
@@ -30,40 +30,29 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "chatcmpl-coder-script-coder-call-1",
-          "object": "chat.completion",
-          "created": 1700000000,
+          "id": "resp-coder-script-coder-call-1",
+          "object": "response",
+          "created_at": 1700000000,
+          "status": "completed",
           "model": "mock-coder",
-          "system_fingerprint": "fp_mock",
-          "choices": [
+          "output": [
             {
-              "index": 0,
-              "message": {
-                "role": "assistant",
-                "content": null,
-                "tool_calls": [
-                  {
-                    "id": "coder-call-1",
-                    "type": "function",
-                    "function": {
-                      "name": "prepare_workspace",
-                      "arguments": "{\"repo_url\":\"http://git-server:8080/local/sandbox.git\",\"base_branch\":\"main\"}"
-                    }
-                  }
-                ]
-              },
-              "logprobs": null,
-              "finish_reason": "tool_calls"
+              "type": "function_call",
+              "id": "fc-coder-call-1",
+              "call_id": "coder-call-1",
+              "name": "prepare_workspace",
+              "arguments": "{\"repo_url\":\"http://git-server:8080/local/sandbox.git\",\"base_branch\":\"main\"}",
+              "status": "completed"
             }
           ],
           "usage": {
-            "prompt_tokens": 100,
-            "completion_tokens": 20,
+            "input_tokens": 100,
+            "output_tokens": 20,
             "total_tokens": 120,
-            "prompt_tokens_details": {
+            "input_tokens_details": {
               "cached_tokens": 64
             },
-            "completion_tokens_details": {
+            "output_tokens_details": {
               "reasoning_tokens": 5
             }
           }

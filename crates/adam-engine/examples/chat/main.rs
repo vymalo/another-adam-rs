@@ -8,7 +8,7 @@
 //! ... cargo run -p adam-engine --example chat -- --dir /path/to/dir
 //! ```
 //!
-//! The host gives everything the engine uses: the model client (`adam-model-openai`, a
+//! The host gives everything the engine uses: the model client (`adam-model-responses`, a
 //! dev-dependency of this crate, never a dependency of the engine), the store (`MemoryStore`: a
 //! restart forgets every run; slice 3's SQLite store changes that one line) and the agent, the
 //! folder next to this file, read once at startup as `adam-agent` reads one. The engine reads no
@@ -33,7 +33,7 @@ use adam_engine::adam_assembly::AgentFolder;
 use adam_engine::adam_core::{DynStore, MemoryStore};
 use adam_engine::adam_llm_agent::ToolSet;
 use adam_engine::adam_model::DynModel;
-use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use secrecy::SecretString;
 use tokio::io::BufReader;
 
@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     let key = SecretString::from(key);
-    let model: DynModel = Arc::new(OpenAiCompatible::new(OpenAiConfig::new(base_url, key))?);
+    let model: DynModel = Arc::new(ResponsesClient::new(ResponsesConfig::new(base_url, key))?);
 
     // The development path: `CARGO_MANIFEST_DIR` is the build machine's path, compiled into the
     // binary, so this binary finds its agent only where it was built (`include_agent!` above is

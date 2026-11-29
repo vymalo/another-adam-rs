@@ -164,6 +164,7 @@ Dated notes on the plan (2026-11-29):
   * *Open owner question 3, as assumed:* the binary defaults to `responses` while the chart renders nothing unless `modelWire` is set, so a chart value file that does not name the wire changes behaviour with the image, not with the chart. The chart cannot warn about it; the release notes, `adam-upgrade` and `adam-coder-deploy` say so.
   * *`prompt_cache_diagnostics`* is still not requested (W7).
   * *No `/v1/messages` mock*: the W6 row names one; it waits for W5 (the Messages path must be a setting there, ADR table).
+  * *The mocks and the tests moved to Responses (2026-11-29, the owner's rule, human page's amendment)*: `dev/wiremock/mock-openai/mappings/*` answer `POST (/v1)?/responses` only (the scripts match `$.instructions`, `$.input[0].content` and `function_call_output`; streams end in `response.completed`), `crates/adam-model-responses/tests/wiremock_compose.rs` plays every script both ways, the wiremock tests of `adam-coder`, `adam-agent`, `adam-a2a-runtime`, `adam-llm-agent` and `adam-model-oauth` use `ResponsesClient`, `compose.yaml` pins no wire, and `crates/adam-core/tests/fixtures/request-signature/v7-responses-turn-signature.json` signs a `/v1/responses` request. Not moved: `bench/` (W7), `bin/run-signer` tests (path-agnostic proxy), the unit tests of `adam-model-openai`.
   * *The chart has no `values.schema.json`*; `_validate.tpl` is its schema, and it validates `modelWire` (responses, chat, anthropic).
   * *Live run*: none (no key). `tests/live.rs` of `adam-model-responses` is still not run.
 

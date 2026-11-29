@@ -5,7 +5,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "headers": {
           "X-Mock-Scenario": {
             "equalTo": "rate-limit"
@@ -33,7 +33,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "contains": "[mock:rate-limit]"
@@ -61,7 +61,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "headers": {
           "X-Mock-Scenario": {
             "equalTo": "server-error"
@@ -88,7 +88,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "contains": "[mock:server-error]"
@@ -115,7 +115,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "headers": {
           "X-Mock-Scenario": {
             "equalTo": "unauthorized"
@@ -142,7 +142,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "contains": "[mock:unauthorized]"
@@ -169,7 +169,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "headers": {
           "X-Mock-Scenario": {
             "equalTo": "context-length"
@@ -196,7 +196,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "contains": "[mock:context-length]"

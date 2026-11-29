@@ -214,7 +214,7 @@ mcp_since=$(( $(date +%s) * 1000 ))
 model_saw_branches() {
   curl -s --max-time 30 -X POST "$openai/__admin/requests/count" \
     -H 'Content-Type: application/json' \
-    -d '{"method":"POST","urlPathPattern":"(/v1)?/chat/completions","bodyPatterns":[{"matchesJsonPath":{"expression":"$.messages[?(@.tool_call_id == '"'"'coder-gh-1'"'"')].content","contains":"main"}}]}' \
+    -d '{"method":"POST","urlPathPattern":"(/v1)?/responses","bodyPatterns":[{"matchesJsonPath":{"expression":"$.input[?(@.type == '"'"'function_call_output'"'"' && @.call_id == '"'"'coder-gh-1'"'"')].output","contains":"main"}}]}' \
     | jq -r '.count' 2>/dev/null || echo '?'
 }
 saw_before=$(model_saw_branches)

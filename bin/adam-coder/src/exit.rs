@@ -69,7 +69,7 @@ mod tests {
     use super::*;
     use adam_core::StoreError;
     use adam_host::HostError;
-    use adam_model_openai::OpenAiConfigError;
+    use adam_model_responses::ResponsesConfigError;
     use adam_service::ConfigError;
     use anyhow::Context as _;
 
@@ -88,7 +88,7 @@ mod tests {
             ),
             78
         );
-        let e = OpenAiConfigError::InvalidApiKey;
+        let e = ResponsesConfigError::InvalidApiKey;
         assert_eq!(
             exit_code(
                 &Err::<(), _>(e)

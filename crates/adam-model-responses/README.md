@@ -104,7 +104,14 @@ about 0.8 KiB.
 `cargo test -p adam-model-responses`: `tests/conformance.rs` (the shared suite), `tests/wire.rs`
 (stateless request, an encrypted item replayed byte for byte, items never reaching another model,
 wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
-journal bound) and unit tests of the client. No network, no database. `tests/live.rs` makes
+journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`
+(moved here from `adam-model-openai` when the dev mocks went to this wire) is the client against the
+`mock-openai` WireMock of `compose.yaml` (text and tool-call answers, streamed or not, the error
+scenarios), and **every scripted model** (`mock-coder`, `mock-assistant`, `mock-researcher`,
+`mock-painter`) played from its first request to its final answer both as a completion and as a stream,
+which must say the same: the guard that the SSE twins of `dev/wiremock/mock-openai` do not drift from the
+scripts they copy. It passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the root of
+the mock, no `/v1`; CI's `compose` job sets it). `tests/live.rs` makes
 one real tool round trip (the second request replays the first turn's items) when
 `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set, else passes doing nothing; it
 has **not been run** (no key in the session that wrote it) and the nightly workflow does not run it

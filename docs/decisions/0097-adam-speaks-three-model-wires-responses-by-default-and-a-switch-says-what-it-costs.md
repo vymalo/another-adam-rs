@@ -157,6 +157,15 @@ costs them.
 * **One crate with three modules.** Simpler to publish, but a Responses change would rebuild and retest the other two, and a host could not leave the others out.
 * **Refuse a switch.** The person may have a good reason; informing is enough, and `MODEL_SWITCH_CONFIRM` is there for the deployment that disagrees.
 
+## Amended 2026-11-29: Responses is the de-facto wire in our system
+
+The owner's rule: *"Responses API must be the de-facto in our system, before other users, external, goes for Chat API.
+Even examples should avoid Chat API."* So everything of ours speaks Responses: the dev mocks (`dev/wiremock/mock-openai`),
+the tests of the binaries, the examples, the smoke tests and the compose stack all use `POST /responses`, and nothing in
+compose sets `MODEL_WIRE=chat` any more. `chat` stays built, as an opt-in for a gateway that serves Chat Completions
+only; its own tests stay in `adam-model-openai`. W6's row is now fully met for the mocks. W7 (the bench measuring
+the wires) is not built: the bench still pins `MODEL_WIRE=chat` because its meter forwards Chat Completions only.
+
 ## Amended 2026-11-29: the owner's answers
 
 * **A switch asks first.** Asked what adam does by default when a person switches model or gateway mid-run, the owner
