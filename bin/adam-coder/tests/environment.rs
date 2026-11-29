@@ -94,7 +94,7 @@ impl Rig {
 
 /// Everything the specs carry, as text: no secret may be in it.
 fn text_of(rig: &Rig) -> String {
-    format!("{:?}", rig.fake.session.specs.lock().unwrap())
+    format!("{:?}", rig.fake.session.specs.get())
 }
 
 #[tokio::test]
@@ -128,11 +128,11 @@ async fn a_command_and_a_check_run_as_the_environment_prepared_them() {
 
     let run = rig.ctx.run_id().to_string();
     assert_eq!(
-        *rig.fake.ensured.lock().unwrap(),
+        rig.fake.ensured.get(),
         [run.clone(), run],
         "each tool asks for the session of its run (the environment makes it once)"
     );
-    let specs = rig.fake.session.specs.lock().unwrap().clone();
+    let specs = rig.fake.session.specs.get();
     assert_eq!(specs.len(), 2, "{specs:?}");
     let worktree = rig.worktree().canonicalize().unwrap();
     for (spec, command) in specs
@@ -183,8 +183,8 @@ async fn a_check_that_times_out_is_killed_in_the_environment_too() {
         "{}",
         out.content
     );
-    let prepared = rig.fake.session.prepared.lock().unwrap().clone();
-    let killed = rig.fake.session.killed.lock().unwrap().clone();
+    let prepared = rig.fake.session.prepared.get();
+    let killed = rig.fake.session.killed.get();
     assert_eq!(prepared.len(), 1);
     assert_eq!(
         killed, prepared,
@@ -214,8 +214,8 @@ async fn a_cancelled_check_is_killed_in_the_environment_too() {
         matches!(&out, Err(ToolError::Permanent(m)) if m.contains("cancelled")),
         "{out:?}"
     );
-    let prepared = rig.fake.session.prepared.lock().unwrap().clone();
-    let killed = rig.fake.session.killed.lock().unwrap().clone();
+    let prepared = rig.fake.session.prepared.get();
+    let killed = rig.fake.session.killed.get();
     assert_eq!(prepared.len(), 1);
     assert_eq!(
         killed, prepared,
@@ -226,12 +226,12 @@ async fn a_cancelled_check_is_killed_in_the_environment_too() {
 #[tokio::test]
 async fn what_the_environment_says_while_it_is_made_is_shown_as_steps_of_the_tool_call() {
     let rig = Rig::new().await;
-    *rig.fake.steps.lock().unwrap() = vec![
+    rig.fake.steps.set(vec![
         EnvStep::new("pull", "Pulling the image", EnvStepState::Running),
         EnvStep::new("pull", "Pulling the image", EnvStepState::Completed)
             .with_detail(format!("authenticated with {}", common::MODEL_KEY)),
         EnvStep::new("build", "Building the image", EnvStepState::Failed),
-    ];
+    ]);
     rig.prepare().await;
 
     let out = RunCommand
@@ -279,10 +279,10 @@ async fn an_environment_that_cannot_be_made_is_a_result_for_the_model_and_nothin
     let command = json!({"command": "touch ran.txt"});
 
     // A build that failed: the repository's own configuration is at fault; say what the build said.
-    *rig.fake.ensure_fails.lock().unwrap() = Some(|| EnvError::Build {
+    rig.fake.ensure_fails.set(Some(|| EnvError::Build {
         reason: "the image build exited with 1".to_owned(),
         log_tail: format!("npm ERR! 401 with {}", common::MODEL_KEY),
-    });
+    }));
     for out in [
         RunCommand.call(&rig.ctx, command.clone()).await,
         RunChecks.call(&rig.ctx, command.clone()).await,
@@ -316,8 +316,9 @@ async fn an_environment_that_cannot_be_made_is_a_result_for_the_model_and_nothin
     );
 
     // A runtime that is down now: worth another try.
-    *rig.fake.ensure_fails.lock().unwrap() =
-        Some(|| EnvError::Unavailable("the run pod is not there yet".to_owned()));
+    rig.fake.ensure_fails.set(Some(|| {
+        EnvError::Unavailable("the run pod is not there yet".to_owned())
+    }));
     let out = RunCommand.call(&rig.ctx, command).await;
     assert!(
         matches!(&out, Err(ToolError::Transient(m)) if m.contains("the run pod is not there yet")),
@@ -325,7 +326,7 @@ async fn an_environment_that_cannot_be_made_is_a_result_for_the_model_and_nothin
     );
 
     // And it is made again at the next call, once it can be.
-    *rig.fake.ensure_fails.lock().unwrap() = None;
+    rig.fake.ensure_fails.set(None);
     let out = RunCommand
         .call(&rig.ctx, json!({"command": "echo made"}))
         .await
@@ -392,7 +393,7 @@ async fn an_environment_that_is_not_available_now_is_waited_for_when_the_deploym
         started.elapsed() >= Duration::from_secs(2),
         "it waited the first pause before it tried again"
     );
-    assert_eq!(rig.fake.ensured.lock().unwrap().len(), 2, "tried twice");
+    assert_eq!(rig.fake.ensured.read(|state| state.len()), 2, "tried twice");
     let steps = slot_steps(&rig);
     assert_eq!(steps.first().unwrap().0, StepState::Running);
     assert!(
@@ -432,7 +433,7 @@ async fn a_wait_that_runs_out_is_the_tools_transient_result() {
         "bounded by the wait: {took:?}"
     );
     assert!(
-        rig.fake.session.specs.lock().unwrap().is_empty(),
+        rig.fake.session.specs.read(|state| state.is_empty()),
         "nothing ran, and nothing ran in the coder's own container instead"
     );
     assert_eq!(slot_steps(&rig).last().unwrap().0, StepState::Failed);
@@ -474,7 +475,9 @@ async fn only_unavailable_is_waited_for_and_by_default_nothing_is() {
         .waiting_for_slots(Duration::from_secs(60));
     let rig = Rig::from(fx).await;
     rig.prepare().await;
-    *rig.fake.ensure_fails.lock().unwrap() = Some(|| EnvError::Refused("not allowed".to_owned()));
+    rig.fake
+        .ensure_fails
+        .set(Some(|| EnvError::Refused("not allowed".to_owned())));
     let started = std::time::Instant::now();
     let out = RunCommand.call(&rig.ctx, json!({"command": "true"})).await;
     assert!(matches!(out, Err(ToolError::Permanent(_))), "{out:?}");
@@ -515,7 +518,7 @@ async fn a_cancel_stops_the_wait_for_an_environment() {
         "{out:?}"
     );
     assert!(
-        rig.fake.session.specs.lock().unwrap().is_empty(),
+        rig.fake.session.specs.read(|state| state.is_empty()),
         "nothing was prepared"
     );
 }
@@ -536,7 +539,7 @@ async fn a_broken_environment_is_a_result_that_says_to_ask_the_person_for_every_
 {
     let rig = Rig::new().await;
     rig.prepare().await;
-    *rig.fake.ensure_fails.lock().unwrap() = Some(broken_pod);
+    rig.fake.ensure_fails.set(Some(broken_pod));
 
     let command = RunCommand
         .call(&rig.ctx, json!({"command": "true"}))
@@ -563,7 +566,7 @@ async fn a_broken_environment_is_a_result_that_says_to_ask_the_person_for_every_
         );
     }
     assert!(
-        rig.fake.session.specs.lock().unwrap().is_empty(),
+        rig.fake.session.specs.read(|state| state.is_empty()),
         "nothing was run, in this container or anywhere"
     );
 }
@@ -572,8 +575,9 @@ async fn a_broken_environment_is_a_result_that_says_to_ask_the_person_for_every_
 async fn an_environment_that_is_not_there_for_now_is_worth_retrying_and_is_not_broken() {
     let rig = Rig::new().await;
     rig.prepare().await;
-    *rig.fake.ensure_fails.lock().unwrap() =
-        Some(|| EnvError::Unavailable("the namespace's quota is used up".to_owned()));
+    rig.fake.ensure_fails.set(Some(|| {
+        EnvError::Unavailable("the namespace's quota is used up".to_owned())
+    }));
     let err = RunCommand
         .call(&rig.ctx, json!({"command": "true"}))
         .await
@@ -589,10 +593,10 @@ async fn an_environment_that_is_not_there_for_now_is_worth_retrying_and_is_not_b
 #[tokio::test]
 async fn the_checks_artifact_says_where_it_ran_when_that_was_a_run_pod() {
     let rig = Rig::new().await;
-    *rig.fake.session.kind.lock().unwrap() = Some(EnvKind::Kubernetes {
+    rig.fake.session.kind.set(Some(EnvKind::Kubernetes {
         pod: "adam-run-0123456789ab".to_owned(),
         image: Some("ghcr.io/acme/tool:1".to_owned()),
-    });
+    }));
     rig.prepare().await;
     let out = RunChecks
         .call(&rig.ctx, json!({"command": "true"}))
@@ -608,10 +612,10 @@ async fn the_checks_artifact_says_where_it_ran_when_that_was_a_run_pod() {
     // Each call here must really run: a passed check is answered from the earlier one when the tree
     // is unchanged (it is keyed on the tree and the call, never on the environment), so a file of
     // the worktree moves between the runs.
-    *rig.fake.session.kind.lock().unwrap() = Some(EnvKind::Kubernetes {
+    rig.fake.session.kind.set(Some(EnvKind::Kubernetes {
         pod: "adam-run-0123456789ab".to_owned(),
         image: None,
-    });
+    }));
     std::fs::write(rig.worktree().join("moved-1"), "x\n").unwrap();
     let out = RunChecks
         .call(&rig.ctx, json!({"command": "true"}))
@@ -621,7 +625,7 @@ async fn the_checks_artifact_says_where_it_ran_when_that_was_a_run_pod() {
         out.artifacts[0].data["environment"],
         json!({"kind": "kubernetes", "image": ""})
     );
-    *rig.fake.session.kind.lock().unwrap() = Some(EnvKind::Local);
+    rig.fake.session.kind.set(Some(EnvKind::Local));
     std::fs::write(rig.worktree().join("moved-2"), "x\n").unwrap();
     let out = RunChecks
         .call(&rig.ctx, json!({"command": "true"}))
@@ -647,10 +651,10 @@ async fn a_missing_tool_says_which_environment_lacks_it_and_how_it_gets_there() 
                 .unwrap()
         }
     };
-    *rig.fake.session.kind.lock().unwrap() = Some(EnvKind::Kubernetes {
+    rig.fake.session.kind.set(Some(EnvKind::Kubernetes {
         pod: "adam-run-0123456789ab".to_owned(),
         image: Some("ghcr.io/acme/tool:1".to_owned()),
-    });
+    }));
     let out = missing(&rig).await;
     assert!(out.is_error, "{}", out.content);
     assert!(
@@ -666,7 +670,7 @@ async fn a_missing_tool_says_which_environment_lacks_it_and_how_it_gets_there() 
     );
     assert!(out.artifacts.is_empty(), "a missing tool is not a check");
 
-    *rig.fake.session.kind.lock().unwrap() = Some(EnvKind::Local);
+    rig.fake.session.kind.set(Some(EnvKind::Local));
     let out = RunChecks
         .call(&rig.ctx, json!({"command": "devbox-tool --version"}))
         .await
@@ -785,7 +789,7 @@ async fn a_variable_a_mcp_json_names_is_hidden_from_checks_and_commands() {
         .await
         .unwrap();
 
-    let specs = rig.fake.session.specs.lock().unwrap().clone();
+    let specs = rig.fake.session.specs.get();
     assert_eq!(specs.len(), 2, "a command and a check: {specs:?}");
     for spec in &specs {
         assert!(
@@ -1047,7 +1051,7 @@ async fn a_command_a_cancel_stopped_still_counts() {
 #[tokio::test]
 async fn an_environment_that_is_not_metered_reports_where_and_no_time() {
     let rig = Rig::new().await;
-    *rig.fake.session.kind.lock().unwrap() = Some(EnvKind::Local);
+    rig.fake.session.kind.set(Some(EnvKind::Local));
     rig.prepare().await;
     RunCommand
         .call(&rig.ctx, json!({"command": "sleep 0.2"}))
@@ -1086,7 +1090,7 @@ async fn a_pod_asked_for_and_not_used_is_a_measured_zero_and_none_made_is_nothin
     assert!(usage.entries().is_empty(), "{usage:?}");
 
     let rig = Rig::new().await;
-    *rig.fake.ensure_fails.lock().unwrap() = Some(broken_pod);
+    rig.fake.ensure_fails.set(Some(broken_pod));
     rig.prepare().await;
     RunCommand
         .call(&rig.ctx, json!({"command": "true"}))

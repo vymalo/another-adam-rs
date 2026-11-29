@@ -10,12 +10,13 @@
 //! The rules for runs that are in flight (the replay rule) are on [`LiveAssembly`]; the crate README
 //! has the diagrams.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
+use tokio::sync::mpsc;
 
 use adam_agent_fs::{Diagnostic, Dir, ManifestSource, Strictness};
 use adam_core::RunId;
@@ -303,17 +304,13 @@ impl Registry {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 struct Shared {
     recipe: Recipe,
     /// The round agents of the first load.
     rounds: Rounds,
-    registry: Mutex<Registry>,
+    registry: Cell<Registry>,
     /// One reload at a time, so two triggers cannot install out of order.
-    serial: Mutex<()>,
+    serial: Cell<()>,
 }
 
 /// What a successful reload did.
@@ -551,14 +548,14 @@ impl LiveBuilder {
             shared: Arc::new(Shared {
                 recipe: self.recipe,
                 rounds,
-                registry: Mutex::new(Registry {
+                registry: Cell::new(Registry {
                     slots,
                     generation: 1,
                     infos,
                     last_error: None,
                     schedules,
                 }),
-                serial: Mutex::new(()),
+                serial: Cell::new(()),
             }),
         })
     }
@@ -636,12 +633,13 @@ pub struct LiveAssembly {
 
 impl std::fmt::Debug for LiveAssembly {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let registry = lock(&self.shared.registry);
-        f.debug_struct("LiveAssembly")
-            .field("dir", &self.shared.recipe.root)
-            .field("generation", &registry.generation)
-            .field("agents", &registry.slots.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
+        self.shared.registry.with(|registry| {
+            f.debug_struct("LiveAssembly")
+                .field("dir", &self.shared.recipe.root)
+                .field("generation", &registry.generation)
+                .field("agents", &registry.slots.keys().collect::<Vec<_>>())
+                .finish_non_exhaustive()
+        })
     }
 }
 
@@ -676,7 +674,10 @@ impl LiveAssembly {
     /// had when the process started. What the runtime steps is not an [`LlmAgent`] but a stand-in
     /// that takes the current version at each step.
     pub fn register(&self, builder: RuntimeBuilder) -> RuntimeBuilder {
-        let names: Vec<String> = lock(&self.shared.registry).slots.keys().cloned().collect();
+        let names: Vec<String> = self
+            .shared
+            .registry
+            .with(|state| state.slots.keys().cloned().collect());
         let builder = names.into_iter().fold(builder, |builder, name| {
             builder.agent(LiveAgent {
                 name,
@@ -696,41 +697,44 @@ impl LiveAssembly {
     ///
     /// A [`ReloadError`], shared with `last_error`.
     pub fn reload(&self) -> Result<Reloaded, Arc<ReloadError>> {
-        let _serial = lock(&self.shared.serial);
-        let outcome = match self.shared.recipe.build() {
-            Ok(Built {
-                loaded,
-                warnings,
-                schedules,
-                ..
-            }) => {
-                for warning in &warnings {
-                    tracing::warn!(%warning, "agent file warning");
+        self.shared.serial.with(|_serial| {
+            let outcome = match self.shared.recipe.build() {
+                Ok(Built {
+                    loaded,
+                    warnings,
+                    schedules,
+                    ..
+                }) => {
+                    for warning in &warnings {
+                        tracing::warn!(%warning, "agent file warning");
+                    }
+                    self.shared.registry.with(|registry| {
+                        let installed = registry
+                            .install(loaded)
+                            .map_err(|added| ReloadError::NeedsRestart { added });
+                        if installed.is_ok() {
+                            registry.schedules = schedules;
+                        }
+                        installed
+                    })
                 }
-                let mut registry = lock(&self.shared.registry);
-                let installed = registry
-                    .install(loaded)
-                    .map_err(|added| ReloadError::NeedsRestart { added });
-                if installed.is_ok() {
-                    registry.schedules = schedules;
+                Err(error) => Err(ReloadError::Load(error)),
+            };
+            match outcome {
+                Ok(reloaded) => {
+                    log_reloaded(&reloaded);
+                    Ok(reloaded)
                 }
-                installed
+                Err(error) => {
+                    let error = Arc::new(error);
+                    self.shared.registry.with(|registry| {
+                        registry.last_error = Some(Arc::clone(&error));
+                        log_refused(registry.generation, &error);
+                        Err(error)
+                    })
+                }
             }
-            Err(error) => Err(ReloadError::Load(error)),
-        };
-        match outcome {
-            Ok(reloaded) => {
-                log_reloaded(&reloaded);
-                Ok(reloaded)
-            }
-            Err(error) => {
-                let error = Arc::new(error);
-                let mut registry = lock(&self.shared.registry);
-                registry.last_error = Some(Arc::clone(&error));
-                log_refused(registry.generation, &error);
-                Err(error)
-            }
-        }
+        })
     }
 
     /// Start watching the agent directory: a change loads the files, once they have been quiet
@@ -742,7 +746,7 @@ impl LiveAssembly {
     /// [`WatchError`] when there is nothing to watch or the platform refuses.
     pub fn watch(&self) -> Result<Watch, WatchError> {
         let paths = self.shared.recipe.watch_paths()?;
-        let (tx, rx) = mpsc::channel::<Msg>();
+        let (tx, rx) = mpsc::unbounded_channel::<Msg>();
         let events = tx.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
@@ -766,9 +770,14 @@ impl LiveAssembly {
         }
         let live = self.clone();
         let quiet = self.shared.recipe.debounce;
+        // The reloading thread waits on a tokio channel inside a runtime of its own (ADR 0101).
+        let waiter = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .map_err(WatchError::Thread)?;
         let thread = std::thread::Builder::new()
             .name("adam-dev-reload".into())
-            .spawn(move || reload_when_quiet(&live, &rx, quiet))
+            .spawn(move || waiter.block_on(reload_when_quiet(&live, rx, quiet)))
             .map_err(WatchError::Thread)?;
         tracing::info!(paths = ?paths, "watching the agent files");
         Ok(Watch {
@@ -789,44 +798,44 @@ impl LiveAssembly {
     /// it can still refuse a schedule the loader took (`ReconcileError::Schedule`), and the
     /// scheduler runs then stay as they were.
     pub fn schedules(&self) -> Vec<adam_agent_fs::Schedule> {
-        lock(&self.shared.registry).schedules.clone()
+        self.shared.registry.with(|state| state.schedules.clone())
     }
 
     /// The number of loads that succeeded: `1` after startup, and one more for each reload that
     /// swapped. A reload that was refused leaves it as it was.
     pub fn generation(&self) -> u64 {
-        lock(&self.shared.registry).generation
+        self.shared.registry.with(|state| state.generation)
     }
 
     /// Why the last reload was refused; `None` when it succeeded (or none has run). The
     /// diagnostics are in [`ReloadError::diagnostics`].
     pub fn last_error(&self) -> Option<Arc<ReloadError>> {
-        lock(&self.shared.registry).last_error.clone()
+        self.shared.registry.with(|state| state.last_error.clone())
     }
 
     /// What the agents in force were made from: the root of each package, then its subagents.
     /// Retired agents are not listed.
     pub fn info(&self) -> Vec<AgentInfo> {
-        lock(&self.shared.registry).infos.clone()
+        self.shared.registry.with(|state| state.infos.clone())
     }
 
     /// Agents that are registered but no longer in the files: they keep their last version.
     pub fn retired(&self) -> Vec<String> {
-        lock(&self.shared.registry)
-            .slots
-            .iter()
-            .filter(|(_, slot)| !slot.present)
-            .map(|(name, _)| name.clone())
-            .collect()
+        self.shared.registry.with(|state| {
+            state
+                .slots
+                .iter()
+                .filter(|(_, slot)| !slot.present)
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
     }
 
     /// How many runs are being stepped with a tool set that a reload has replaced.
     pub fn runs_on_previous_tools(&self) -> usize {
-        lock(&self.shared.registry)
-            .slots
-            .values()
-            .map(Slot::on_previous_tools)
-            .sum()
+        self.shared
+            .registry
+            .with(|state| state.slots.values().map(Slot::on_previous_tools).sum())
     }
 
     /// The directory being read.
@@ -889,17 +898,21 @@ enum Msg {
 }
 
 /// Wait for a change, then for the files to be quiet, then reload; until told to stop.
-fn reload_when_quiet(live: &LiveAssembly, rx: &mpsc::Receiver<Msg>, quiet: Duration) {
+async fn reload_when_quiet(
+    live: &LiveAssembly,
+    mut rx: mpsc::UnboundedReceiver<Msg>,
+    quiet: Duration,
+) {
     loop {
-        match rx.recv() {
-            Ok(Msg::Changed) => {}
-            Ok(Msg::Stop) | Err(_) => return,
+        match rx.recv().await {
+            Some(Msg::Changed) => {}
+            Some(Msg::Stop) | None => return,
         }
         loop {
-            match rx.recv_timeout(quiet) {
-                Ok(Msg::Changed) => {}
-                Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,
-                Err(RecvTimeoutError::Timeout) => break,
+            match tokio::time::timeout(quiet, rx.recv()).await {
+                Ok(Some(Msg::Changed)) => {}
+                Ok(Some(Msg::Stop) | None) => return,
+                Err(_elapsed) => break,
             }
         }
         // The outcome is logged and kept by `reload`.
@@ -910,7 +923,7 @@ fn reload_when_quiet(live: &LiveAssembly, rx: &mpsc::Receiver<Msg>, quiet: Durat
 /// A running file watch. Dropping it stops the watching and the thread that reloads.
 pub struct Watch {
     watcher: Option<RecommendedWatcher>,
-    stop: mpsc::Sender<Msg>,
+    stop: mpsc::UnboundedSender<Msg>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -940,10 +953,12 @@ struct LiveAgent {
 
 impl LiveAgent {
     fn agent_for_start(&self) -> Option<Arc<LlmAgent>> {
-        lock(&self.shared.registry)
-            .slots
-            .get(&self.name)
-            .map(|slot| Arc::clone(&slot.current.agent))
+        self.shared.registry.with(|state| {
+            state
+                .slots
+                .get(&self.name)
+                .map(|slot| Arc::clone(&slot.current.agent))
+        })
     }
 }
 
@@ -1012,10 +1027,12 @@ impl Agent for LiveAgent {
     ) -> Result<Transition<Conversation>, AgentError> {
         let run = ctx.run_id();
         // The lock is held to pick the version and not across the step.
-        let agent = lock(&self.shared.registry)
-            .slots
-            .get_mut(&self.name)
-            .map(|slot| slot.acquire(run));
+        let agent = self.shared.registry.with(|state| {
+            state
+                .slots
+                .get_mut(&self.name)
+                .map(|slot| slot.acquire(run))
+        });
         let Some(agent) = agent else {
             return Err(AgentError::permanent(format!(
                 "agent `{}` is not loaded",
@@ -1023,10 +1040,12 @@ impl Agent for LiveAgent {
             )));
         };
         let outcome = agent.step(ctx, state).await;
-        if ends_run(&outcome)
-            && let Some(slot) = lock(&self.shared.registry).slots.get_mut(&self.name)
-        {
-            slot.release(run);
+        if ends_run(&outcome) {
+            self.shared.registry.with(|state| {
+                if let Some(slot) = state.slots.get_mut(&self.name) {
+                    slot.release(run);
+                }
+            });
         }
         outcome
     }

@@ -14,8 +14,9 @@
 //! [`AsksBeforeSaving`] asks the person before every call of it (ADR 0047 slice 5), which the chat
 //! shows as an approval to answer with `/approve` or `/deny`.
 
+use adam_cell::Cell;
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_engine::adam_core::RunId;
@@ -39,7 +40,7 @@ const DRAIN: Duration = Duration::from_secs(5);
 pub const HELP: &str = "type a message, or /steer <text>, /answer <text>, /approve, /deny [reason], /cancel, /list, /quit (--dir <path> starts the chat with the local agent over <path>)";
 
 /// The notes the host keeps: what `save_note` saved, once the person approved it.
-pub type Notes = Arc<Mutex<Vec<String>>>;
+pub type Notes = Arc<Cell<Vec<String>>>;
 
 /// The host's tool: keeps `text` in `notes` (an application writes its own file instead).
 pub fn save_note(notes: Notes) -> FnTool {
@@ -59,10 +60,7 @@ pub fn save_note(notes: Notes) -> FnTool {
                     .and_then(serde_json::Value::as_str)
                     .ok_or_else(|| ToolError::Permanent("a note needs its `text`".to_owned()))?
                     .to_owned();
-                notes
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(text);
+                notes.with(|state| state.push(text));
                 Ok::<_, ToolError>(ToolOutput::text("saved"))
             }
         },

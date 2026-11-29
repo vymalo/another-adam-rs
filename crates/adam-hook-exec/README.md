@@ -31,7 +31,8 @@ again**. The wire format is [the protocol page](../../docs/reference/hooks-proto
   backoff once, however many calls saw it.
 - **No I/O under the lock.** A writer thread owns the program's stdin and takes lines from a bounded
   queue, a reader thread owns its stdout: a program that stops reading is treated as broken, never
-  waited for.
+  waited for. The queue and the reply a call waits for are an `adam_cell::Cell` and a parked thread
+  (`std::thread::park_timeout`), not a channel of `std` ([ADR 0101](../../docs/decisions/0101-only-tokio-sync-no-std-locks.md)).
 - **Only what it should see.** Each payload is scrubbed whole, and a rewrite is applied only when
   the scrubbed payload equals the real one (`Invalid`, so denied): a program cannot write a
   redaction marker into a real call. A verdict's reason is scrubbed too. The child gets an empty

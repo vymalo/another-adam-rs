@@ -396,7 +396,7 @@ fn the_tracker_is_bounded() {
             scope(),
         );
     }
-    assert!(tracker.lock().len() <= MAX_RUNS);
+    assert!(tracker.runs.read(|runs| runs.len()) <= MAX_RUNS);
 }
 
 #[test]

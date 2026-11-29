@@ -9,6 +9,7 @@
 //! that awaits no approval, is refused with its class. Every wait is bounded, so a hang fails.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
@@ -195,24 +196,19 @@ async fn rig(
 
 /// The run once it is in `state`.
 async fn wait(engine: &Engine, run: RunId, state: RunState) -> RunInfo {
-    let last = std::sync::Mutex::new(None);
+    let last = Cell::new(None);
     timeout(WAIT, async {
         loop {
             let info = engine.get(run).await.unwrap().expect("the run exists");
             if info.state == state {
                 return info;
             }
-            *last.lock().unwrap() = Some(info);
+            last.set(Some(info));
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .unwrap_or_else(|_| {
-        panic!(
-            "run {run} never reached {state:?}: {:?}",
-            last.lock().unwrap()
-        )
-    })
+    .unwrap_or_else(|_| panic!("run {run} never reached {state:?}: {:?}", last.get()))
 }
 
 /// The events of `events` up to and including the first one `last` accepts.

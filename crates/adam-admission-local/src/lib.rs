@@ -30,9 +30,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+use adam_cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use adam_budget::{
@@ -64,7 +65,7 @@ const MICRO: u128 = 1_000_000;
 pub struct LocalAdmission {
     budget: Budget,
     pools: Vec<PoolSlot>,
-    bucket: Option<Mutex<Bucket>>,
+    bucket: Option<Cell<Bucket>>,
 }
 
 struct PoolSlot {
@@ -76,7 +77,7 @@ struct PoolSlot {
     sem: Arc<Semaphore>,
     /// One semaphore per conversation that holds or awaits a seat, so a conversation's share is
     /// enforced; an idle conversation's entry is dropped by the next ask.
-    conversations: Mutex<HashMap<ConversationId, ConversationSlot>>,
+    conversations: Cell<HashMap<ConversationId, ConversationSlot>>,
     /// The asks waiting for room in this pool.
     waiting: AtomicU32,
 }
@@ -102,13 +103,13 @@ impl LocalAdmission {
                     limit,
                     share: share.min(limit.max(1)),
                     sem: Arc::new(Semaphore::new(permits(limit))),
-                    conversations: Mutex::new(HashMap::new()),
+                    conversations: Cell::new(HashMap::new()),
                     waiting: AtomicU32::new(0),
                 }
             })
             .collect();
         let bucket = budget.tokens_per_minute.map(|capacity| {
-            Mutex::new(Bucket {
+            Cell::new(Bucket {
                 capacity,
                 available_micro: u128::from(capacity) * MICRO,
                 at: Instant::now(),
@@ -165,26 +166,25 @@ impl LocalAdmission {
         wait: Duration,
     ) -> Result<Option<OwnedSemaphorePermit>, Refused> {
         let capacity = slot.share.max(units).min(slot.limit.max(1));
-        let sem = {
-            let mut conversations = slot
-                .conversations
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            // A seat nobody holds or waits on is the map's alone, so its conversation can be
-            // forgotten: a new ask makes a fresh one with the same capacity. A held or awaited
-            // seat has a second owner (the permit, the waiter), so a share stays enforced.
-            conversations
-                .retain(|who, seat| *who == ask.conversation || Arc::strong_count(&seat.sem) > 1);
-            let entry = conversations
-                .entry(ask.conversation.clone())
-                .or_insert_with(|| ConversationSlot {
-                    sem: Arc::new(Semaphore::new(permits(capacity))),
-                    capacity,
+        let seat = {
+            slot.conversations.with(|conversations| {
+                // A seat nobody holds or waits on is the map's alone, so its conversation can be
+                // forgotten: a new ask makes a fresh one with the same capacity. A held or awaited
+                // seat has a second owner (the permit, the waiter), so a share stays enforced.
+                conversations.retain(|who, seat| {
+                    *who == ask.conversation || Arc::strong_count(&seat.sem) > 1
                 });
-            if entry.capacity < units {
-                return Ok(None);
-            }
-            Arc::clone(&entry.sem)
+                let entry = conversations
+                    .entry(ask.conversation.clone())
+                    .or_insert_with(|| ConversationSlot {
+                        sem: Arc::new(Semaphore::new(permits(capacity))),
+                        capacity,
+                    });
+                (entry.capacity >= units).then(|| Arc::clone(&entry.sem))
+            })
+        };
+        let Some(sem) = seat else {
+            return Ok(None);
         };
         let asked = u32::try_from(units).unwrap_or(u32::MAX);
         let acquired = if wait.is_zero() {
@@ -204,15 +204,14 @@ impl LocalAdmission {
     /// Charge `tokens` to the bucket, waiting up to `wait` for enough to refill.
     async fn take_tokens(
         &self,
-        bucket: &Mutex<Bucket>,
+        bucket: &Cell<Bucket>,
         tokens: u32,
         wait: Duration,
     ) -> Result<(), Refused> {
         let need = u128::from(tokens) * MICRO;
         let started = Instant::now();
         loop {
-            let shortfall = {
-                let mut bucket = bucket.lock().unwrap_or_else(PoisonError::into_inner);
+            let step = bucket.with(|bucket| {
                 bucket.refill(Instant::now());
                 if need > u128::from(bucket.capacity) * MICRO {
                     return Err(Refused::TooLarge {
@@ -223,12 +222,18 @@ impl LocalAdmission {
                 }
                 if bucket.available_micro >= need {
                     bucket.available_micro -= need;
-                    return Ok(());
+                    return Ok(None);
                 }
                 let missing = need - bucket.available_micro;
                 // Microseconds until `missing` tokens refill, at the bucket's rate.
                 let micros = missing * 60 / u128::from(bucket.capacity).max(1);
-                Duration::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
+                Ok(Some(Duration::from_micros(
+                    u64::try_from(micros).unwrap_or(u64::MAX),
+                )))
+            });
+            // `None`: the tokens were taken
+            let Some(shortfall) = step? else {
+                return Ok(());
             };
             if started.elapsed() + shortfall > wait {
                 return Err(Refused::TokensPerMinute {
@@ -302,12 +307,15 @@ impl Admission for LocalAdmission {
             )
         });
         let tokens = self.bucket.as_ref().map(|bucket| {
-            let mut bucket = bucket.lock().unwrap_or_else(PoisonError::into_inner);
-            bucket.refill(Instant::now());
-            TokenUsage::new(
-                bucket.capacity,
-                saturating_u32(u64::try_from(bucket.available_micro / MICRO).unwrap_or(u64::MAX)),
-            )
+            bucket.with(|bucket| {
+                bucket.refill(Instant::now());
+                TokenUsage::new(
+                    bucket.capacity,
+                    saturating_u32(
+                        u64::try_from(bucket.available_micro / MICRO).unwrap_or(u64::MAX),
+                    ),
+                )
+            })
         });
         Usage::new(pools, tokens)
     }
@@ -422,12 +430,7 @@ mod tests {
     }
 
     fn conversations_known(admission: &LocalAdmission, pool: Pool) -> usize {
-        admission
-            .slot(pool)
-            .conversations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        admission.slot(pool).conversations.read(|state| state.len())
     }
 
     #[tokio::test]

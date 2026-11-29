@@ -13,9 +13,10 @@
 //!   queued it, so a call that is dropped (a time limit, a cancel) never leaves half a message in the
 //!   server's input. A write that takes more than `WRITE_TIMEOUT` (20 s) closes the client.
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use adam_error::{Classify, ErrorClass};
@@ -102,8 +103,8 @@ struct Outgoing {
 pub struct Client {
     out: mpsc::Sender<Outgoing>,
     next_id: AtomicI64,
-    pending: Mutex<HashMap<i64, Pending>>,
-    closed: Mutex<Option<String>>,
+    pending: Cell<HashMap<i64, Pending>>,
+    closed: Cell<Option<String>>,
     closed_signal: Notify,
 }
 
@@ -120,8 +121,8 @@ impl Client {
         let client = Arc::new(Self {
             out,
             next_id: AtomicI64::new(1),
-            pending: Mutex::new(HashMap::new()),
-            closed: Mutex::new(None),
+            pending: Cell::new(HashMap::new()),
+            closed: Cell::new(None),
             closed_signal: Notify::new(),
         });
         tokio::spawn(write_loop(Arc::downgrade(&client), queue, writer));
@@ -132,18 +133,12 @@ impl Client {
     /// How many requests wait for an answer (a test reads it).
     #[doc(hidden)]
     pub fn pending_len(&self) -> usize {
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.pending.read(|state| state.len())
     }
 
     /// Why the client is closed, or `None` while it is open.
     pub fn closed(&self) -> Option<String> {
-        self.closed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.closed.get()
     }
 
     /// Wait until the client is closed.
@@ -164,19 +159,16 @@ impl Client {
     pub fn close(&self, reason: impl Into<String>) {
         let reason = reason.into();
         {
-            let mut closed = self.closed.lock().unwrap_or_else(PoisonError::into_inner);
-            if closed.is_some() {
-                return;
-            }
-            *closed = Some(reason.clone());
+            self.closed.with(|closed| {
+                if closed.is_some() {
+                    return;
+                }
+                *closed = Some(reason.clone());
+            })
         }
         let waiting: Vec<Pending> = self
             .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain()
-            .map(|(_, tx)| tx)
-            .collect();
+            .with(|state| state.drain().map(|(_, tx)| tx).collect());
         for tx in waiting {
             let _ = tx.send(Err(RpcError::Closed(reason.clone())));
         }
@@ -200,10 +192,7 @@ impl Client {
         }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, tx);
+        self.pending.with(|state| state.insert(id, tx));
         // However this ends (an answer, the time, the caller dropped), the wait is forgotten and a
         // request that nobody waits for any more is cancelled.
         let mut waiting = Waiting {
@@ -305,11 +294,7 @@ impl Client {
     }
 
     fn answer(&self, id: i64, answer: Result<Value, RpcError>) {
-        let waiting = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id);
+        let waiting = self.pending.with(|state| state.remove(&id));
         if let Some(tx) = waiting {
             let _ = tx.send(answer);
         }
@@ -337,11 +322,7 @@ impl Drop for Waiting<'_> {
         if !self.armed {
             return;
         }
-        self.client
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
+        self.client.pending.with(|state| state.remove(&self.id));
         if self.client.closed().is_some() {
             return;
         }

@@ -37,10 +37,11 @@
 //! former login answers, and the rate limits of the lookups (the caches keep them to about one an
 //! owner).
 
+use adam_cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::hash::Hash;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -251,12 +252,6 @@ impl<K: Hash + Eq + Clone, V: Clone> Lru<K, V> {
     }
 }
 
-/// A std mutex that a panic elsewhere does not turn into a second panic: what it guards is a
-/// cache, always in a state that is safe to read.
-fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// A failed trade, and whether GitHub said the installation does not exist (`404`).
 struct Failure {
     error: WorkspaceError,
@@ -323,10 +318,10 @@ pub struct GitHubApp {
     clock: Clock,
     /// One slot per installation, each held while a token is minted, so that concurrent callers of
     /// an installation share one request and callers of two do not wait for each other.
-    tokens: Mutex<Lru<u64, Arc<tokio::sync::Mutex<Option<Cached>>>>>,
+    tokens: Cell<Lru<u64, Arc<tokio::sync::Mutex<Option<Cached>>>>>,
     /// One slot per account (lowercased login), each held while the account is looked up, so that
     /// concurrent callers of an owner share one lookup.
-    accounts: Mutex<Lru<String, Arc<tokio::sync::Mutex<Entry>>>>,
+    accounts: Cell<Lru<String, Arc<tokio::sync::Mutex<Entry>>>>,
     /// The App's name for the messages, fetched the first time one is needed and then kept; `None`
     /// when `GET /app` failed, and the messages name the App's ID.
     identity: tokio::sync::OnceCell<Option<Identity>>,
@@ -402,8 +397,8 @@ impl GitHubApp {
             mode,
             key,
             clock: Arc::new(Timestamp::now),
-            tokens: Mutex::new(Lru::new(MAX_CACHED_INSTALLATIONS)),
-            accounts: Mutex::new(Lru::new(MAX_CACHED_ACCOUNTS)),
+            tokens: Cell::new(Lru::new(MAX_CACHED_INSTALLATIONS)),
+            accounts: Cell::new(Lru::new(MAX_CACHED_ACCOUNTS)),
             identity: tokio::sync::OnceCell::new(),
         })
     }
@@ -579,13 +574,16 @@ impl GitHubApp {
     }
 
     fn account_slot(&self, key: &String) -> Arc<tokio::sync::Mutex<Entry>> {
-        locked(&self.accounts)
-            .get_or_insert_with(key, || Arc::new(tokio::sync::Mutex::new(Entry::Unknown)))
+        self.accounts.with(|state| {
+            state.get_or_insert_with(key, || Arc::new(tokio::sync::Mutex::new(Entry::Unknown)))
+        })
     }
 
     /// Forget what is kept for `owner`, if it is still the installation `id`.
     async fn forget(&self, owner: &str, id: u64) {
-        let slot = locked(&self.accounts).get(&owner.to_ascii_lowercase());
+        let slot = self
+            .accounts
+            .read(|state| state.get(&owner.to_ascii_lowercase()));
         if let Some(slot) = slot {
             let mut entry = slot.lock().await;
             if matches!(&*entry, Entry::Installed(i) if i.id == id) {
@@ -692,8 +690,9 @@ impl GitHubApp {
 
     /// The token of `installation`: the kept one, or a new one, one caller minting at a time.
     async fn token_of(&self, installation: u64) -> Result<SecretString, Failure> {
-        let slot = locked(&self.tokens)
-            .get_or_insert_with(&installation, || Arc::new(tokio::sync::Mutex::new(None)));
+        let slot = self.tokens.with(|state| {
+            state.get_or_insert_with(&installation, || Arc::new(tokio::sync::Mutex::new(None)))
+        });
         // One caller mints; the others wait here and find the token it made.
         let mut cache = slot.lock().await;
         let now = (self.clock)();

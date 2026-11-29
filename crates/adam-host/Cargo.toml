@@ -18,6 +18,7 @@ serde = ["dep:serde"]
 supervisor = ["dep:tokio", "dep:tokio-util", "dep:tracing"]
 
 [dependencies]
+adam-cell.workspace = true
 adam-error.workspace = true
 thiserror.workspace = true
 clap = { workspace = true, optional = true }

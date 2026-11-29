@@ -430,22 +430,22 @@ fn record(first: &mut Option<HostError>, failure: Option<HostError>) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use adam_cell::Cell;
 
     use super::*;
 
-    type Log = Arc<Mutex<Vec<String>>>;
+    type Log = Arc<Cell<Vec<String>>>;
 
     fn log() -> Log {
         Arc::default()
     }
 
     fn note(log: &Log, line: impl Into<String>) {
-        log.lock().unwrap().push(line.into());
+        log.with(|state| state.push(line.into()));
     }
 
     fn lines(log: &Log) -> Vec<String> {
-        log.lock().unwrap().clone()
+        log.get()
     }
 
     const TICK: Duration = Duration::from_millis(10);

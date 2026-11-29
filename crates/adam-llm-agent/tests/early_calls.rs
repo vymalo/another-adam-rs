@@ -6,8 +6,9 @@
 //! finish), and the probe records what ran and when.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -50,35 +51,32 @@ enum Step {
 /// A model whose every call takes the next script: `stream` plays it, `complete` answers with the
 /// `Finished` it holds (the non-streaming path, which never announces a call).
 struct Scripted {
-    scripts: Mutex<VecDeque<Vec<Step>>>,
-    requests: Mutex<Vec<ModelRequest>>,
+    scripts: Cell<VecDeque<Vec<Step>>>,
+    requests: Cell<Vec<ModelRequest>>,
 }
 
 impl Scripted {
     fn new(scripts: Vec<Vec<Step>>) -> Arc<Self> {
         Arc::new(Self {
-            scripts: Mutex::new(scripts.into()),
-            requests: Mutex::new(Vec::new()),
+            scripts: Cell::new(scripts.into()),
+            requests: Cell::new(Vec::new()),
         })
     }
 
     fn next_script(&self) -> Vec<Step> {
         self.scripts
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("a script for every call")
+            .with(|state| state.pop_front().expect("a script for every call"))
     }
 
     fn calls(&self) -> usize {
-        self.requests.lock().unwrap().len()
+        self.requests.read(|state| state.len())
     }
 }
 
 #[async_trait]
 impl ModelClient for Scripted {
     async fn complete(&self, request: ModelRequest) -> Result<ModelResponse, ModelError> {
-        self.requests.lock().unwrap().push(request);
+        self.requests.with(|state| state.push(request));
         for step in self.next_script() {
             match step {
                 Step::Delta(Ok(ModelDelta::Finished(response))) => return Ok(response),
@@ -94,7 +92,7 @@ impl ModelClient for Scripted {
         &self,
         request: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
-        self.requests.lock().unwrap().push(request);
+        self.requests.with(|state| state.push(request));
         let steps = self.next_script();
         Ok(stream::unfold(steps.into_iter(), |mut steps| async move {
             loop {
@@ -175,15 +173,15 @@ fn turn(calls: Vec<ToolCall>) -> Vec<Step> {
 
 #[derive(Default)]
 struct Log {
-    events: Mutex<Vec<String>>,
-    starts: Mutex<HashMap<String, usize>>,
-    ends: Mutex<HashMap<String, usize>>,
-    args: Mutex<HashMap<String, Value>>,
+    events: Cell<Vec<String>>,
+    starts: Cell<HashMap<String, usize>>,
+    ends: Cell<HashMap<String, usize>>,
+    args: Cell<HashMap<String, Value>>,
 }
 
 impl Log {
-    fn count(map: &Mutex<HashMap<String, usize>>, id: &str) -> usize {
-        map.lock().unwrap().get(id).copied().unwrap_or(0)
+    fn count(map: &Cell<HashMap<String, usize>>, id: &str) -> usize {
+        map.read(|state| state.get(id).copied().unwrap_or(0))
     }
 
     fn starts(&self, id: &str) -> usize {
@@ -195,7 +193,7 @@ impl Log {
     }
 
     fn args(&self, id: &str) -> Option<Value> {
-        self.args.lock().unwrap().get(id).cloned()
+        self.args.read(|state| state.get(id).cloned())
     }
 }
 
@@ -247,24 +245,24 @@ impl Tool for Probe {
 
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         let id = ctx.call_id().to_owned();
-        self.log.events.lock().unwrap().push(format!("start:{id}"));
+        self.log
+            .events
+            .with(|state| state.push(format!("start:{id}")));
         self.log
             .args
-            .lock()
-            .unwrap()
-            .insert(id.clone(), args.clone());
-        *self
-            .log
+            .with(|state| state.insert(id.clone(), args.clone()));
+        self.log
             .starts
-            .lock()
-            .unwrap()
-            .entry(id.clone())
-            .or_default() += 1;
+            .with(|state| *state.entry(id.clone()).or_default() += 1);
         self.started.notify_one();
         if args.get("fast").and_then(Value::as_bool) == Some(true) {
             // A call that ends without awaiting anything: its future is ready on its first poll.
-            self.log.events.lock().unwrap().push(format!("end:{id}"));
-            *self.log.ends.lock().unwrap().entry(id.clone()).or_default() += 1;
+            self.log
+                .events
+                .with(|state| state.push(format!("end:{id}")));
+            self.log
+                .ends
+                .with(|state| *state.entry(id.clone()).or_default() += 1);
             return Ok(ToolOutput::text(
                 args.get("out")
                     .and_then(Value::as_str)
@@ -274,8 +272,12 @@ impl Tool for Probe {
         if args.get("fail").and_then(Value::as_str) == Some("transient") {
             // The end is logged, then the failure, with no wait: the stream loop polls the call
             // before the next delta, so a later call must see it.
-            self.log.events.lock().unwrap().push(format!("end:{id}"));
-            *self.log.ends.lock().unwrap().entry(id.clone()).or_default() += 1;
+            self.log
+                .events
+                .with(|state| state.push(format!("end:{id}")));
+            self.log
+                .ends
+                .with(|state| *state.entry(id.clone()).or_default() += 1);
             return Err(ToolError::Transient("the probe failed".into()));
         }
         let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(0);
@@ -290,8 +292,12 @@ impl Tool for Probe {
             false
         };
         // The call ended, whatever it ends with (a cancel stops it where it is).
-        self.log.events.lock().unwrap().push(format!("end:{id}"));
-        *self.log.ends.lock().unwrap().entry(id.clone()).or_default() += 1;
+        self.log
+            .events
+            .with(|state| state.push(format!("end:{id}")));
+        self.log
+            .ends
+            .with(|state| *state.entry(id.clone()).or_default() += 1);
         if stopped {
             return Err(ToolError::Permanent("stopped".into()));
         }
@@ -329,7 +335,7 @@ impl Harness {
     }
 
     fn script(&self, steps: Vec<Step>) {
-        self.model.scripts.lock().unwrap().push_back(steps);
+        self.model.scripts.with(|state| state.push_back(steps));
     }
 
     fn agent(
@@ -655,7 +661,7 @@ async fn a_call_that_conflicts_with_an_earlier_refused_call_waits_for_it() {
     let agent = h.agent(10, |b| b.tool(Probe::new(&log, &began)));
     let (_rt, run, view) = h.run(agent, "go").await;
     assert_eq!(view.status, RunStatus::Done, "{view:?}");
-    let events = log.events.lock().unwrap().clone();
+    let events = log.events.get();
     let start = |id: &str| {
         events
             .iter()
@@ -1038,7 +1044,7 @@ async fn a_stream_error_waits_for_a_started_call_before_failing_the_try() {
         2,
         "the failed try waited for the call it had started"
     );
-    let events: Vec<String> = log.events.lock().unwrap().clone();
+    let events: Vec<String> = log.events.get();
     assert_eq!(
         events,
         ["start:c1", "end:c1", "start:c1", "end:c1"],
@@ -1095,7 +1101,7 @@ async fn a_replay_makes_the_same_calls_in_the_same_order_at_a_lower_limit() {
         h.journal(run).await.is_empty(),
         "a crash mid-stream writes nothing"
     );
-    let recorded: Vec<String> = log.events.lock().unwrap().clone();
+    let recorded: Vec<String> = log.events.get();
     assert_eq!(
         recorded.len(),
         6,
@@ -1122,7 +1128,7 @@ async fn a_replay_makes_the_same_calls_in_the_same_order_at_a_lower_limit() {
         ["model:0", "tool:c1", "tool:c2", "tool:c3", "model:1"],
         "the turn, then the calls in call order"
     );
-    let replayed: Vec<String> = log.events.lock().unwrap().clone()[6..].to_vec();
+    let replayed: Vec<String> = log.events.read(|state| state.clone()[6..].to_vec());
     assert_eq!(
         replayed,
         [

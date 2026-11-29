@@ -154,11 +154,11 @@ pub struct MongoStore {
     body: Collection<Document>,
     /// A test-only hook, shared by clones, run after the rows/refs and before the CAS.
     #[cfg(test)]
-    before_cas: std::sync::Arc<std::sync::Mutex<Option<BeforeCas>>>,
+    before_cas: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
     /// A test-only hook, shared by clones, run after the commit context is read and before the
     /// body rows are inserted: a test can let a winner commit in that gap.
     #[cfg(test)]
-    before_body_insert: std::sync::Arc<std::sync::Mutex<Option<BeforeCas>>>,
+    before_body_insert: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
 }
 
 impl MongoStore {
@@ -215,29 +215,23 @@ impl MongoStore {
             run_blobs,
             body,
             #[cfg(test)]
-            before_cas: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            before_cas: std::sync::Arc::new(adam_cell::Cell::new(None)),
             #[cfg(test)]
-            before_body_insert: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            before_body_insert: std::sync::Arc::new(adam_cell::Cell::new(None)),
         }
     }
 
     /// Install the test-only hook that runs after a commit's rows and refs and before its CAS.
     #[cfg(test)]
     fn set_before_cas(&self, hook: BeforeCas) {
-        *self
-            .before_cas
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+        self.before_cas.set(Some(hook));
     }
 
     /// Install the test-only hook that runs after the commit context is read and before the body
     /// rows are inserted.
     #[cfg(test)]
     fn set_before_body_insert(&self, hook: BeforeCas) {
-        *self
-            .before_body_insert
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+        self.before_body_insert.set(Some(hook));
     }
 
     /// Whether the run exists and is not being purged.
@@ -1176,11 +1170,7 @@ impl Store for MongoStore {
         }
         #[cfg(test)]
         if body_plan.is_some() {
-            let hook = self
-                .before_body_insert
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = self.before_body_insert.with(|state| state.take());
             if let Some(BeforeCas(hook)) = hook {
                 hook().await;
             }
@@ -1219,11 +1209,7 @@ impl Store for MongoStore {
         };
         #[cfg(test)]
         {
-            let hook = self
-                .before_cas
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = self.before_cas.with(|state| state.take());
             if let Some(BeforeCas(hook)) = hook {
                 hook().await;
             }
@@ -2316,7 +2302,7 @@ mod classify_tests {
 
 #[cfg(test)]
 mod round_trip_tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use mongodb::event::EventHandler;
     use mongodb::event::command::CommandEvent;
@@ -2327,15 +2313,15 @@ mod round_trip_tests {
 
     /// A store whose client reports every command it starts, so a test can count the round trips
     /// of one operation. The callback runs on the operation's own task, so nothing races.
-    async fn counted() -> Option<(MongoStore, Arc<Mutex<Vec<String>>>)> {
+    async fn counted() -> Option<(MongoStore, Arc<adam_cell::Cell<Vec<String>>>)> {
         let uri = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI")?;
         let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(adam_cell::Cell::new(Vec::new()));
         let sink = Arc::clone(&seen);
         let mut options = ClientOptions::parse(&uri).await.expect("options");
         options.command_event_handler = Some(EventHandler::callback(move |event: CommandEvent| {
             if let CommandEvent::Started(event) = event {
-                sink.lock().unwrap().push(event.command_name);
+                sink.with(|state| state.push(event.command_name));
             }
         }));
         let client = Client::with_options(options).expect("client");
@@ -2344,19 +2330,20 @@ mod round_trip_tests {
 
     /// The commands a store operation sent since the last call, ignoring the driver's own
     /// handshakes.
-    fn sent(seen: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
-        let mut names = seen.lock().unwrap();
-        let taken = names.clone();
-        names.clear();
-        taken
-            .into_iter()
-            .filter(|name| {
-                !matches!(
-                    name.as_str(),
-                    "hello" | "isMaster" | "ismaster" | "ping" | "endSessions"
-                )
-            })
-            .collect()
+    fn sent(seen: &Arc<adam_cell::Cell<Vec<String>>>) -> Vec<String> {
+        seen.with(|names| {
+            let taken = names.clone();
+            names.clear();
+            taken
+                .into_iter()
+                .filter(|name| {
+                    !matches!(
+                        name.as_str(),
+                        "hello" | "isMaster" | "ismaster" | "ping" | "endSessions"
+                    )
+                })
+                .collect()
+        })
     }
 
     /// A journaled step is `journal_get` (one read) plus `journal_put`. `journal_put` used to cost
@@ -3891,7 +3878,7 @@ mod body_loser_tests {
     /// run still carries is not transferred. The driver's command monitor is the witness.
     #[tokio::test(flavor = "current_thread")]
     async fn load_head_projects_the_head_and_never_the_state() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
 
         use mongodb::Client;
         use mongodb::event::EventHandler;
@@ -3903,15 +3890,12 @@ mod body_loser_tests {
         };
         let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
         let prefix = format!("head_proj_{}_", &Uuid::new_v4().simple().to_string()[..12]);
-        let seen: Arc<Mutex<Vec<Document>>> = Arc::default();
+        let seen: Arc<adam_cell::Cell<Vec<Document>>> = Arc::default();
         let recorder = seen.clone();
         let mut options = ClientOptions::parse(&uri).await.expect("options");
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             if let CommandEvent::Started(started) = event {
-                recorder
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(started.command);
+                recorder.with(|state| state.push(started.command));
             }
         }));
         let client = Client::with_options(options).expect("client");
@@ -3943,9 +3927,7 @@ mod body_loser_tests {
             .await
             .expect("commit");
 
-        seen.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        seen.with(|state| state.clear());
         let served = store
             .load_head(run.id)
             .await
@@ -3956,23 +3938,22 @@ mod body_loser_tests {
         // Take the guard, copy what the assertions need, and release it before the await below
         // (the command handler locks the same mutex).
         let (finds, state, head, head_version) = {
-            let commands = seen
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let runs = format!("{prefix}runs");
-            let finds: Vec<&Document> = commands
-                .iter()
-                .filter(|c| c.get_str("find").ok() == Some(runs.as_str()))
-                .collect();
-            let projection = finds
-                .first()
-                .and_then(|c| c.get_document("projection").ok());
-            (
-                finds.len(),
-                projection.and_then(|p| p.get_i32("state").ok()),
-                projection.and_then(|p| p.get_i32("head").ok()),
-                projection.and_then(|p| p.get_i32("head_version").ok()),
-            )
+            seen.with(|commands| {
+                let runs = format!("{prefix}runs");
+                let finds: Vec<&Document> = commands
+                    .iter()
+                    .filter(|c| c.get_str("find").ok() == Some(runs.as_str()))
+                    .collect();
+                let projection = finds
+                    .first()
+                    .and_then(|c| c.get_document("projection").ok());
+                (
+                    finds.len(),
+                    projection.and_then(|p| p.get_i32("state").ok()),
+                    projection.and_then(|p| p.get_i32("head").ok()),
+                    projection.and_then(|p| p.get_i32("head_version").ok()),
+                )
+            })
         };
         assert_eq!(finds, 1, "one find for the current head");
         assert_eq!(state, None, "state is never asked for");

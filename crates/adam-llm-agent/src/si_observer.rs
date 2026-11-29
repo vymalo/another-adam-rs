@@ -32,8 +32,9 @@
 //! The text of an observation is fixed here and holds nothing the run or the model wrote, so a
 //! secret cannot reach it; the store scrubs it like every other text all the same.
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use adam_memory::{AttemptId, Observation, Outcome, Scope, SiMemory};
 use adam_plugin::{EventKind, EventSpec, HookError, HookEvent, Plugin, Subscriptions, Visibility};
@@ -107,80 +108,74 @@ struct RunPending {
 /// The attempts the runs of this process have recorded and the observer has not stamped.
 #[derive(Default)]
 pub(crate) struct Tracker {
-    runs: Mutex<VecDeque<RunPending>>,
+    runs: Cell<VecDeque<RunPending>>,
 }
 
 impl Tracker {
-    fn lock(&self) -> MutexGuard<'_, VecDeque<RunPending>> {
-        // A poisoned lock only means a panic elsewhere; the list is still a list.
-        self.runs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     /// `si_record` wrote `attempt` for `run`: remember it, in `scope`, until its call completes.
     pub(crate) fn recorded(&self, run: &str, call_id: &str, attempt: AttemptId, scope: Scope) {
-        let mut runs = self.lock();
-        let index = match runs.iter().position(|r| r.run == run) {
-            Some(index) => index,
-            None => {
-                if runs.len() >= MAX_RUNS {
-                    runs.pop_front();
+        self.runs.with(|runs| {
+            let index = match runs.iter().position(|r| r.run == run) {
+                Some(index) => index,
+                None => {
+                    if runs.len() >= MAX_RUNS {
+                        runs.pop_front();
+                    }
+                    runs.push_back(RunPending {
+                        run: run.to_owned(),
+                        ..RunPending::default()
+                    });
+                    runs.len() - 1
                 }
-                runs.push_back(RunPending {
-                    run: run.to_owned(),
-                    ..RunPending::default()
-                });
-                runs.len() - 1
+            };
+            let pending = &mut runs[index];
+            let known = |e: &Entry| e.call_id == call_id;
+            if pending.recorded.iter().any(known) || pending.armed.iter().any(known) {
+                return;
             }
-        };
-        let pending = &mut runs[index];
-        let known = |e: &Entry| e.call_id == call_id;
-        if pending.recorded.iter().any(known) || pending.armed.iter().any(known) {
-            return;
-        }
-        if pending.recorded.len() + pending.armed.len() >= MAX_PER_RUN {
-            return;
-        }
-        pending.recorded.push(Entry {
-            call_id: call_id.to_owned(),
-            attempt,
-            scope,
-        });
+            if pending.recorded.len() + pending.armed.len() >= MAX_PER_RUN {
+                return;
+            }
+            pending.recorded.push(Entry {
+                call_id: call_id.to_owned(),
+                attempt,
+                scope,
+            });
+        })
     }
 
     /// The `si_record` call `call_id` of `run` completed: a check from now on may stamp it.
     fn arm(&self, run: &str, call_id: &str) {
-        let mut runs = self.lock();
-        if let Some(pending) = runs.iter_mut().find(|r| r.run == run)
-            && let Some(at) = pending.recorded.iter().position(|e| e.call_id == call_id)
-        {
-            let entry = pending.recorded.remove(at);
-            pending.armed.push(entry);
-        }
+        self.runs.with(|runs| {
+            if let Some(pending) = runs.iter_mut().find(|r| r.run == run)
+                && let Some(at) = pending.recorded.iter().position(|e| e.call_id == call_id)
+            {
+                let entry = pending.recorded.remove(at);
+                pending.armed.push(entry);
+            }
+        })
     }
 
     /// Every armed attempt of `run`, forgotten as they are taken.
     fn take_armed(&self, run: &str) -> Vec<Entry> {
-        let mut runs = self.lock();
-        runs.iter_mut()
-            .find(|r| r.run == run)
-            .map(|pending| std::mem::take(&mut pending.armed))
-            .unwrap_or_default()
+        self.runs.with(|runs| {
+            runs.iter_mut()
+                .find(|r| r.run == run)
+                .map(|pending| std::mem::take(&mut pending.armed))
+                .unwrap_or_default()
+        })
     }
 
     /// The run ended: forget what is left of it.
     fn forget(&self, run: &str) {
-        self.lock().retain(|r| r.run != run);
+        self.runs.with(|state| state.retain(|r| r.run != run));
     }
 
     /// How many attempts the tracker holds, for a test.
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.lock()
-            .iter()
-            .map(|r| r.recorded.len() + r.armed.len())
-            .sum()
+        self.runs
+            .read(|state| state.iter().map(|r| r.recorded.len() + r.armed.len()).sum())
     }
 }
 

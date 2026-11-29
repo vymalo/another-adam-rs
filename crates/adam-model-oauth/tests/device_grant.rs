@@ -2,7 +2,9 @@
 //! a 401, and a person who has not answered yet. No network needed.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -17,14 +19,14 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const CLIENT: &str = "test-tools";
 
 #[derive(Default)]
-struct Shown(Mutex<Vec<SignInCode>>, Mutex<u32>);
+struct Shown(Cell<Vec<SignInCode>>, Cell<u32>);
 
 impl SignInPrompt for Shown {
     fn show(&self, code: &SignInCode) {
-        self.0.lock().unwrap().push(code.clone());
+        self.0.with(|state| state.push(code.clone()));
     }
     fn signed_in(&self) {
-        *self.1.lock().unwrap() += 1;
+        self.1.with(|state| *state += 1);
     }
 }
 
@@ -164,15 +166,11 @@ async fn it_shows_the_code_waits_for_the_person_and_answers_with_the_token() {
         "a valid token is reused"
     );
 
-    let codes = shown.0.lock().unwrap().clone();
+    let codes = shown.0.get();
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].user_code, "ABCD-1234");
     assert_eq!(codes[0].expires_in, Duration::from_secs(600));
-    assert_eq!(
-        *shown.1.lock().unwrap(),
-        1,
-        "told once that the person signed in"
-    );
+    assert_eq!(shown.1.get(), 1, "told once that the person signed in");
     assert!(grant.is_signed_in().await);
     assert_eq!(
         requests_to(&server, "/device_authorization").await,

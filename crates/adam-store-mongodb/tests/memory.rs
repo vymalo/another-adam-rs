@@ -16,7 +16,7 @@
 #![cfg(feature = "memory")]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::OnceLock;
+use adam_cell::OnceCell;
 
 use adam_memory::{Audience, Memory, MemoryError, MemoryScope};
 use adam_memory_testkit::{DynMemory, LessonPlan, lesson_draft};
@@ -24,8 +24,8 @@ use adam_store_mongodb::memory::MongoMemory;
 
 /// The collection every case of this process shares.
 fn collection() -> &'static str {
-    static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| {
+    static NAME: OnceCell<String> = OnceCell::const_new();
+    adam_cell::get_or_init(&NAME, || {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("a clock after 1970")

@@ -24,9 +24,9 @@
 //! # }
 //! ```
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -163,7 +163,7 @@ pub fn is_injected(err: &StoreError) -> bool {
 /// code under test holds the same store.
 pub struct FaultyStore {
     inner: DynStore,
-    plan: Mutex<Plan>,
+    plan: Cell<Plan>,
 }
 
 impl FaultyStore {
@@ -171,12 +171,8 @@ impl FaultyStore {
     pub fn new(inner: DynStore) -> Self {
         Self {
             inner,
-            plan: Mutex::default(),
+            plan: Cell::default(),
         }
-    }
-
-    fn plan(&self) -> MutexGuard<'_, Plan> {
-        self.plan.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Fail the next `n` calls of `method` before they reach the store
@@ -197,7 +193,8 @@ impl FaultyStore {
     }
 
     fn script(&self, method: Method, remaining: Option<u64>, mode: Mode) {
-        self.plan().rules.insert(method, Rule { remaining, mode });
+        self.plan
+            .with(|state| state.rules.insert(method, Rule { remaining, mode }));
     }
 
     /// Fail the next `n` calls of `method` that are about `run` (the ones that take a run id:
@@ -216,53 +213,61 @@ impl FaultyStore {
     }
 
     fn script_run(&self, method: Method, run: RunId, remaining: Option<u64>, mode: Mode) {
-        self.plan()
-            .run_rules
-            .insert((method, run), Rule { remaining, mode });
+        self.plan.with(|state| {
+            state
+                .run_rules
+                .insert((method, run), Rule { remaining, mode })
+        });
     }
 
     /// Stop failing `method`: its method-scoped script and every run-scoped script for it
     /// ([`fail_run`](Self::fail_run)). Other methods' scripts and the counters are kept.
     pub fn heal(&self, method: Method) {
-        let mut plan = self.plan();
-        plan.rules.remove(&method);
-        plan.run_rules.retain(|(m, _), _| *m != method);
+        self.plan.with(|plan| {
+            plan.rules.remove(&method);
+            plan.run_rules.retain(|(m, _), _| *m != method);
+        })
     }
 
     /// Stop failing every method, run-scoped faults included. Counters are kept.
     pub fn heal_all(&self) {
-        let mut plan = self.plan();
-        plan.rules.clear();
-        plan.run_rules.clear();
+        self.plan.with(|plan| {
+            plan.rules.clear();
+            plan.run_rules.clear();
+        })
     }
 
     /// How many calls of `method` have been made (failed ones included).
     pub fn calls(&self, method: Method) -> u64 {
-        self.plan().calls.get(&method).copied().unwrap_or(0)
+        self.plan
+            .with(|state| state.calls.get(&method).copied().unwrap_or(0))
     }
 
     /// How many calls of `method` were failed by a fault.
     pub fn injected(&self, method: Method) -> u64 {
-        self.plan().injected.get(&method).copied().unwrap_or(0)
+        self.plan
+            .with(|state| state.injected.get(&method).copied().unwrap_or(0))
     }
 
     /// How many times [`Store::claim_due`] returned `run` to its caller: a worker that is told
     /// "the run is yours" counts, whether or not it then steps it. A claim reported as failed
     /// ([`Mode::After`]) does not count, its caller never learned of it.
     pub fn claimed(&self, run: RunId) -> u64 {
-        self.plan().claimed.get(&run).copied().unwrap_or(0)
+        self.plan
+            .with(|state| state.claimed.get(&run).copied().unwrap_or(0))
     }
 
     /// Count the call and decide whether it fails, and how. A call about a run meets the rule
     /// scoped to that run first, and the rule of the method after it.
     fn strike(&self, method: Method, run: Option<RunId>) -> Option<Mode> {
-        let mut plan = self.plan();
-        *plan.calls.entry(method).or_default() += 1;
-        let mode = run
-            .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
-            .or_else(|| Self::spend(&mut plan.rules, method))?;
-        *plan.injected.entry(method).or_default() += 1;
-        Some(mode)
+        self.plan.with(|plan| {
+            *plan.calls.entry(method).or_default() += 1;
+            let mode = run
+                .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
+                .or_else(|| Self::spend(&mut plan.rules, method))?;
+            *plan.injected.entry(method).or_default() += 1;
+            Some(mode)
+        })
     }
 
     /// Use one fault of the rule under `key`, dropping the rule when none is left.
@@ -435,11 +440,12 @@ impl Store for FaultyStore {
                     .claim_due(agents, worker, scope, busy, now, ttl, limit),
             )
             .await?;
-        let mut plan = self.plan();
-        for lease in &leases {
-            *plan.claimed.entry(lease.run.id).or_default() += 1;
-        }
-        Ok(leases)
+        self.plan.with(|plan| {
+            for lease in &leases {
+                *plan.claimed.entry(lease.run.id).or_default() += 1;
+            }
+            Ok(leases)
+        })
     }
 
     async fn renew_lease(

@@ -21,15 +21,16 @@
 //! that waits for it. A program that stops reading its input fills the queue and is treated as
 //! broken, so a slow program cannot hold the loop.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel};
-use std::sync::{Arc, Mutex};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -86,40 +87,155 @@ enum Fault {
 /// What a waiting request receives: the answer, or why there is none.
 type Answer = Result<Incoming, Fault>;
 
+/// One answer for the thread that waits for it. The sender stores it in a [`Cell`] and unparks the waiter; the
+/// waiter parks with a timeout, so neither side holds a lock of `std`'s or blocks on a tokio primitive (ADR 0101).
+/// The slot is made on the thread that waits.
+struct AnswerSlot {
+    answer: Cell<Option<Answer>>,
+    waiter: Thread,
+}
+
+impl AnswerSlot {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            answer: Cell::new(None),
+            waiter: std::thread::current(),
+        })
+    }
+
+    /// Deliver the answer, once: a second one is dropped.
+    fn send(&self, answer: Answer) {
+        let delivered = self.answer.with(|slot| {
+            if slot.is_some() {
+                return false;
+            }
+            *slot = Some(answer);
+            true
+        });
+        if delivered {
+            self.waiter.unpark();
+        }
+    }
+
+    /// The answer, waiting at most `within`; `None` when it did not come.
+    fn recv_timeout(&self, within: Duration) -> Option<Answer> {
+        let until = Instant::now() + within;
+        loop {
+            if let Some(answer) = self.answer.take() {
+                return Some(answer);
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            // A wake-up with nothing delivered (a stray unpark) loops back to the check.
+            std::thread::park_timeout(left);
+        }
+    }
+}
+
+/// Why a line could not be queued for the writer.
+enum Queued {
+    /// The writer has [`WRITE_QUEUE`] lines waiting: the program is not reading.
+    Full,
+    /// The writer is gone.
+    Closed,
+}
+
+/// The lines waiting for the writer thread, which parks while there are none: a bounded queue that holds no lock of
+/// `std`'s (ADR 0101).
+struct Queue {
+    lines: Cell<Lines>,
+    /// The writer thread, once it is running: it is unparked by a line and by the close.
+    writer: Cell<Option<Thread>>,
+}
+
+#[derive(Default)]
+struct Lines {
+    waiting: std::collections::VecDeque<Vec<u8>>,
+    closed: bool,
+}
+
+impl Queue {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            lines: Cell::new(Lines::default()),
+            writer: Cell::new(None),
+        })
+    }
+
+    fn wake(&self) {
+        if let Some(writer) = self.writer.get() {
+            writer.unpark();
+        }
+    }
+
+    /// Queue `bytes` without waiting.
+    fn push(&self, bytes: Vec<u8>) -> Result<(), Queued> {
+        let queued = self.lines.with(|lines| {
+            if lines.closed {
+                return Err(Queued::Closed);
+            }
+            if lines.waiting.len() >= WRITE_QUEUE {
+                return Err(Queued::Full);
+            }
+            lines.waiting.push_back(bytes);
+            Ok(())
+        });
+        if queued.is_ok() {
+            self.wake();
+        }
+        queued
+    }
+
+    /// Nothing more is queued: the writer drains what waits, then ends.
+    fn close(&self) {
+        self.lines.with(|lines| lines.closed = true);
+        self.wake();
+    }
+
+    /// The next line, waiting for one; `None` when the queue is closed and empty. Called by the writer thread.
+    fn next(&self) -> Option<Vec<u8>> {
+        loop {
+            let step = self
+                .lines
+                .with(|lines| lines.waiting.pop_front().ok_or(lines.closed));
+            match step {
+                Ok(bytes) => return Some(bytes),
+                Err(true) => return None,
+                Err(false) => std::thread::park(),
+            }
+        }
+    }
+}
+
 /// The state the two threads share with the adapter.
 struct Shared {
     program: String,
     scrub: Arc<Scrub>,
     /// The requests waiting for a reply, by id.
-    pending: Mutex<HashMap<u64, SyncSender<Answer>>>,
+    pending: Cell<HashMap<u64, Arc<AnswerSlot>>>,
     /// The hello's channel, taken once.
-    hello: Mutex<Option<SyncSender<Answer>>>,
+    hello: Cell<Option<Arc<AnswerSlot>>>,
     /// The program closed its output: nothing more will be read from it.
     closed: AtomicBool,
 }
 
 impl Shared {
-    fn new(program: String, scrub: Arc<Scrub>, hello: Option<SyncSender<Answer>>) -> Self {
+    fn new(program: String, scrub: Arc<Scrub>, hello: Option<Arc<AnswerSlot>>) -> Self {
         Shared {
             program,
             scrub,
-            pending: Mutex::new(HashMap::new()),
-            hello: Mutex::new(hello),
+            pending: Cell::new(HashMap::new()),
+            hello: Cell::new(hello),
             closed: AtomicBool::new(false),
         }
     }
 
-    fn guard<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-        // A panic while the map was held leaves it usable: the entries are plain channels.
-        mutex
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     fn hello(&self, hello: Hello) {
-        let taken = Self::guard(&self.hello).take();
+        let taken = self.hello.with(|state| state.take());
         if let Some(tx) = taken {
-            let _ = tx.send(Ok(Incoming::Hello(hello)));
+            tx.send(Ok(Incoming::Hello(hello)));
         }
     }
 
@@ -128,10 +244,10 @@ impl Shared {
             warn!(program = %self.program, id = %reply.id, "a reply names no request");
             return;
         };
-        let waiting = Self::guard(&self.pending).remove(&id);
+        let waiting = self.pending.with(|state| state.remove(&id));
         match waiting {
             Some(tx) => {
-                let _ = tx.send(Ok(Incoming::Reply(reply)));
+                tx.send(Ok(Incoming::Reply(reply)));
             }
             // A reply that arrives after its deadline is dropped: the request already failed.
             None => debug!(program = %self.program, id, "a late reply is dropped"),
@@ -140,19 +256,18 @@ impl Shared {
 
     /// Every waiting request gets `fault`: the program is gone or wrote something impossible.
     fn fail_all(&self, fault: Fault) {
-        let waiting: Vec<_> = Self::guard(&self.pending)
-            .drain()
-            .map(|(_, tx)| tx)
-            .collect();
+        let waiting: Vec<_> = self
+            .pending
+            .with(|state| state.drain().map(|(_, tx)| tx).collect());
         for tx in waiting {
-            let _ = tx.send(Err(match &fault {
+            tx.send(Err(match &fault {
                 Fault::Malformed(reason) => Fault::Malformed(reason.clone()),
                 Fault::Closed(reason) => Fault::Closed(reason.clone()),
             }));
         }
-        let hello = Self::guard(&self.hello).take();
+        let hello = self.hello.with(|state| state.take());
         if let Some(tx) = hello {
-            let _ = tx.send(Err(fault));
+            tx.send(Err(fault));
         }
     }
 
@@ -244,13 +359,15 @@ fn read_lines(stdout: ChildStdout, shared: Arc<Shared>) {
 /// Each queued event is one line of the protocol: the bytes are the JSON, and the terminator is this
 /// writer's job (ANR-1453). Without it the child's `lines()` never yields the event and the call
 /// waits for its deadline — every request of the suite timed out for exactly that reason.
-fn write_lines(mut stdin: ChildStdin, lines: Receiver<Vec<u8>>, shared: Arc<Shared>) {
-    for line in lines {
+fn write_lines(mut stdin: ChildStdin, lines: Arc<Queue>, shared: Arc<Shared>) {
+    while let Some(line) = lines.next() {
         if let Err(e) = stdin
             .write_all(&line)
             .and_then(|()| stdin.write_all(b"\n"))
             .and_then(|()| stdin.flush())
         {
+            // Nothing more can be written: the queue refuses lines from here on.
+            lines.close();
             shared.close(Fault::Closed(format!(
                 "the program's stdin refused a line: {e}"
             )));
@@ -318,13 +435,13 @@ pub(crate) struct Program {
     cwd: PathBuf,
     /// Whether this adapter created `cwd` (and so removes it when it goes).
     own_cwd: bool,
-    state: Mutex<State>,
+    state: Cell<State>,
 }
 
 struct State {
     child: Option<Child>,
     /// The queue the writer thread takes lines from.
-    writer: Option<SyncSender<Vec<u8>>>,
+    writer: Option<Arc<Queue>>,
     shared: Arc<Shared>,
     next_id: u64,
     misses: u32,
@@ -356,7 +473,7 @@ impl Program {
             deadline,
             cwd,
             own_cwd,
-            state: Mutex::new(State {
+            state: Cell::new(State {
                 child: Some(child),
                 writer: Some(writer),
                 shared,
@@ -382,129 +499,119 @@ impl Program {
         payload: Value,
     ) -> Result<Reply, Error> {
         let deadline = self.deadline;
-        let (rx, id) = {
-            let mut state = self.lock();
-            state.ensure(&self.spec, &self.cwd)?;
-            let id = state.next_id;
-            state.next_id += 1;
-            let (tx, rx) = sync_channel(1);
-            Shared::guard(&state.shared.pending).insert(id, tx);
-            let line = Outgoing::Event {
-                id: id.to_string(),
-                mode,
-                // An observer's key is the event's own, stable across replays; a deciding hook has
-                // no key of the loop's to carry, so it is unique to the request.
-                key: key.map_or_else(
-                    || format!("{}/{}/{}", self.spec.name, point, id),
-                    str::to_owned,
-                ),
-                point: point.to_owned(),
-                deadline_ms: u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX),
-                payload,
-            };
-            let bytes = match serde_json::to_vec(&line) {
-                Ok(bytes) => bytes,
-                Err(e) => {
-                    Shared::guard(&state.shared.pending).remove(&id);
+        let (slot, id) = {
+            let queued = self.state.with(|state| {
+                state.ensure(&self.spec, &self.cwd)?;
+                let id = state.next_id;
+                state.next_id += 1;
+                let slot = AnswerSlot::new();
+                state
+                    .shared
+                    .pending
+                    .with(|pending| pending.insert(id, Arc::clone(&slot)));
+                let line = Outgoing::Event {
+                    id: id.to_string(),
+                    mode,
+                    // An observer's key is the event's own, stable across replays; a deciding hook has
+                    // no key of the loop's to carry, so it is unique to the request.
+                    key: key.map_or_else(
+                        || format!("{}/{}/{}", self.spec.name, point, id),
+                        str::to_owned,
+                    ),
+                    point: point.to_owned(),
+                    deadline_ms: u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX),
+                    payload,
+                };
+                let bytes = match serde_json::to_vec(&line) {
+                    Ok(bytes) => bytes,
+                    Err(e) => {
+                        state.shared.pending.with(|pending| pending.remove(&id));
+                        return Err(Error::Malformed {
+                            program: self.spec.name.clone(),
+                            expected: "a request".to_owned(),
+                            what: e.to_string(),
+                        });
+                    }
+                };
+                if bytes.len() > LINE_MAX {
+                    state.shared.pending.with(|pending| pending.remove(&id));
                     return Err(Error::Malformed {
                         program: self.spec.name.clone(),
-                        expected: "a request".to_owned(),
-                        what: e.to_string(),
+                        expected: format!("a request of at most {LINE_MAX} bytes"),
+                        what: format!("a request of {} bytes", bytes.len()),
                     });
                 }
-            };
-            if bytes.len() > LINE_MAX {
-                Shared::guard(&state.shared.pending).remove(&id);
-                return Err(Error::Malformed {
-                    program: self.spec.name.clone(),
-                    expected: format!("a request of at most {LINE_MAX} bytes"),
-                    what: format!("a request of {} bytes", bytes.len()),
-                });
-            }
-            let queued = match &state.writer {
-                Some(writer) => writer.try_send(bytes),
-                None => {
-                    Shared::guard(&state.shared.pending).remove(&id);
-                    return Err(Error::Down {
-                        program: self.spec.name.clone(),
-                        message: "the program has no writer".to_owned(),
-                    });
+                let queued = match &state.writer {
+                    Some(writer) => writer.push(bytes),
+                    None => {
+                        state.shared.pending.with(|pending| pending.remove(&id));
+                        return Err(Error::Down {
+                            program: self.spec.name.clone(),
+                            message: "the program has no writer".to_owned(),
+                        });
+                    }
+                };
+                match queued {
+                    Ok(()) => {}
+                    Err(Queued::Full) => {
+                        state.shared.pending.with(|pending| pending.remove(&id));
+                        state.broken(&self.spec, "the program is not reading its input");
+                        return Err(Error::Down {
+                            program: self.spec.name.clone(),
+                            message: "the program is not reading its input".to_owned(),
+                        });
+                    }
+                    Err(Queued::Closed) => {
+                        state.shared.pending.with(|pending| pending.remove(&id));
+                        state.broken(&self.spec, "the writer stopped");
+                        return Err(Error::Down {
+                            program: self.spec.name.clone(),
+                            message: "the writer stopped".to_owned(),
+                        });
+                    }
                 }
-            };
-            match queued {
-                Ok(()) => {}
-                Err(TrySendError::Full(_)) => {
-                    Shared::guard(&state.shared.pending).remove(&id);
-                    state.broken(&self.spec, "the program is not reading its input");
-                    return Err(Error::Down {
-                        program: self.spec.name.clone(),
-                        message: "the program is not reading its input".to_owned(),
-                    });
-                }
-                Err(TrySendError::Disconnected(_)) => {
-                    Shared::guard(&state.shared.pending).remove(&id);
-                    state.broken(&self.spec, "the writer stopped");
-                    return Err(Error::Down {
-                        program: self.spec.name.clone(),
-                        message: "the writer stopped".to_owned(),
-                    });
-                }
-            }
-            (rx, id)
+                Ok((slot, id))
+            });
+            queued?
         };
-        match rx.recv_timeout(deadline) {
-            Ok(Ok(Incoming::Reply(reply))) => {
-                self.lock().success();
+        match slot.recv_timeout(deadline) {
+            Some(Ok(Incoming::Reply(reply))) => {
+                self.state.with(|state| state.success());
                 Ok(*reply)
             }
-            Ok(Ok(Incoming::Hello(_))) => {
+            Some(Ok(Incoming::Hello(_))) => {
                 let message = "a hello where a reply was expected".to_owned();
-                self.lock().broken(&self.spec, &message);
+                self.state.with(|state| state.broken(&self.spec, &message));
                 Err(Error::Malformed {
                     program: self.spec.name.clone(),
                     expected: "a reply".to_owned(),
                     what: message,
                 })
             }
-            Ok(Err(Fault::Malformed(message))) => {
-                self.lock().broken(&self.spec, &message);
+            Some(Err(Fault::Malformed(message))) => {
+                self.state.with(|state| state.broken(&self.spec, &message));
                 Err(Error::Malformed {
                     program: self.spec.name.clone(),
                     expected: "a JSON line of the protocol".to_owned(),
                     what: message,
                 })
             }
-            Ok(Err(Fault::Closed(message))) => {
-                self.lock().broken(&self.spec, &message);
+            Some(Err(Fault::Closed(message))) => {
+                self.state.with(|state| state.broken(&self.spec, &message));
                 Err(Error::Down {
                     program: self.spec.name.clone(),
                     message,
                 })
             }
-            Err(RecvTimeoutError::Timeout) => {
-                let mut state = self.lock();
-                Shared::guard(&state.shared.pending).remove(&id);
+            None => self.state.with(|state| {
+                state.shared.pending.with(|pending| pending.remove(&id));
                 state.miss_deadline(&self.spec);
                 Err(Error::Deadline {
                     program: self.spec.name.clone(),
                     millis: u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX),
                 })
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                let message = "the program went away".to_owned();
-                self.lock().broken(&self.spec, &message);
-                Err(Error::Down {
-                    program: self.spec.name.clone(),
-                    message,
-                })
-            }
+            }),
         }
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -513,15 +620,15 @@ impl Drop for Program {
         // Nothing else runs by now: take the child and the queue out, and let the program go
         // without holding the lock while it is waited for.
         let (child, writer) = {
-            let mut state = self.lock();
-            (state.child.take(), state.writer.take())
+            self.state
+                .with(|state| (state.child.take(), state.writer.take()))
         };
         if let Some(writer) = writer {
             if let Ok(bytes) = serde_json::to_vec(&Outgoing::Shutdown) {
-                let _ = writer.try_send(bytes);
+                let _ = writer.push(bytes);
             }
             // Closing the queue tells the writer thread to finish and close stdin.
-            drop(writer);
+            writer.close();
         }
         if let Some(mut child) = child {
             let deadline = Instant::now() + EXIT_GRACE;
@@ -626,19 +733,23 @@ impl State {
         if let Some(mut child) = self.child.take() {
             kill(&mut child);
         }
-        // Dropping the queue ends the writer thread, which closes the child's stdin.
-        self.writer = None;
+        // Closing the queue ends the writer thread, which closes the child's stdin.
+        if let Some(writer) = self.writer.take() {
+            writer.close();
+        }
         self.shared
             .close(Fault::Closed("the program was stopped".to_owned()));
     }
 }
 
 /// The writer thread: it owns the child's stdin from here on.
-fn start_writer(stdin: ChildStdin, shared: &Arc<Shared>) -> SyncSender<Vec<u8>> {
-    let (tx, rx) = sync_channel(WRITE_QUEUE);
+fn start_writer(stdin: ChildStdin, shared: &Arc<Shared>) -> Arc<Queue> {
+    let queue = Queue::new();
     let shared = Arc::clone(shared);
-    std::thread::spawn(move || write_lines(stdin, rx, shared));
-    tx
+    let lines = Arc::clone(&queue);
+    let writer = std::thread::spawn(move || write_lines(stdin, lines, shared));
+    queue.writer.set(Some(writer.thread().clone()));
+    queue
 }
 
 /// Start the program, say hello, and check the answer.
@@ -679,11 +790,11 @@ fn launch(spec: &Spec, cwd: &Path) -> Result<(Child, ChildStdin, Arc<Shared>), E
         let scrub = Arc::clone(&spec.scrub);
         std::thread::spawn(move || read_stderr(stderr, program, scrub));
     }
-    let (hello_tx, hello_rx) = sync_channel(1);
+    let hello_slot = AnswerSlot::new();
     let shared = Arc::new(Shared::new(
         spec.name.clone(),
         Arc::clone(&spec.scrub),
-        Some(hello_tx),
+        Some(Arc::clone(&hello_slot)),
     ));
     {
         let shared = Arc::clone(&shared);
@@ -713,33 +824,29 @@ fn launch(spec: &Spec, cwd: &Path) -> Result<(Child, ChildStdin, Arc<Shared>), E
             message: format!("the program's stdin refused the hello: {e}"),
         });
     }
-    let answer = hello_rx.recv_timeout(Duration::from_millis(HELLO_DEADLINE_MS));
+    let answer = hello_slot.recv_timeout(Duration::from_millis(HELLO_DEADLINE_MS));
     let result = match answer {
-        Ok(Ok(Incoming::Hello(hello))) if hello.protocol == PROTOCOL => Ok(()),
-        Ok(Ok(Incoming::Hello(hello))) => Err(Error::Protocol {
+        Some(Ok(Incoming::Hello(hello))) if hello.protocol == PROTOCOL => Ok(()),
+        Some(Ok(Incoming::Hello(hello))) => Err(Error::Protocol {
             program: spec.name.clone(),
             expected: PROTOCOL.to_owned(),
             found: hello.protocol,
         }),
-        Ok(Ok(Incoming::Reply(reply))) => Err(Error::Malformed {
+        Some(Ok(Incoming::Reply(reply))) => Err(Error::Malformed {
             program: spec.name.clone(),
             expected: "a hello".to_owned(),
             what: format!("a reply ({:?})", reply.verdict),
         }),
-        Ok(Err(Fault::Malformed(reason))) => Err(Error::Malformed {
+        Some(Err(Fault::Malformed(reason))) => Err(Error::Malformed {
             program: spec.name.clone(),
             expected: "a hello".to_owned(),
             what: reason,
         }),
-        Ok(Err(Fault::Closed(_))) => Err(Error::Hello {
+        Some(Err(Fault::Closed(_))) => Err(Error::Hello {
             program: spec.name.clone(),
             millis: HELLO_DEADLINE_MS,
         }),
-        Err(RecvTimeoutError::Timeout) => Err(Error::Hello {
-            program: spec.name.clone(),
-            millis: HELLO_DEADLINE_MS,
-        }),
-        Err(RecvTimeoutError::Disconnected) => Err(Error::Hello {
+        None => Err(Error::Hello {
             program: spec.name.clone(),
             millis: HELLO_DEADLINE_MS,
         }),

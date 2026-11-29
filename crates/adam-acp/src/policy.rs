@@ -1,9 +1,10 @@
 //! What the agent may do through the client: file access and permission
 //! decisions.
 
+use adam_cell::Cell;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 
@@ -144,7 +145,7 @@ pub type DynPermissionPrompt = Arc<dyn PermissionPrompt>;
 #[derive(Debug)]
 pub struct StaticPrompt {
     answer: Option<PermissionKind>,
-    seen: Mutex<Vec<PermissionRequest>>,
+    seen: Cell<Vec<PermissionRequest>>,
 }
 
 impl StaticPrompt {
@@ -152,7 +153,7 @@ impl StaticPrompt {
     pub fn choosing(kind: PermissionKind) -> Arc<Self> {
         Arc::new(Self {
             answer: Some(kind),
-            seen: Mutex::default(),
+            seen: Cell::default(),
         })
     }
 
@@ -160,13 +161,13 @@ impl StaticPrompt {
     pub fn cancelling() -> Arc<Self> {
         Arc::new(Self {
             answer: None,
-            seen: Mutex::default(),
+            seen: Cell::default(),
         })
     }
 
     /// The requests seen so far, oldest first.
     pub fn requests(&self) -> Vec<PermissionRequest> {
-        self.seen.lock().map(|g| g.clone()).unwrap_or_default()
+        self.seen.get()
     }
 }
 
@@ -179,9 +180,9 @@ impl PermissionPrompt for StaticPrompt {
             .map_or(PermissionDecision::Cancel, |o| {
                 PermissionDecision::Select(o.id.clone())
             });
-        if let Ok(mut seen) = self.seen.lock() {
+        self.seen.with(|seen| {
             seen.push(request);
-        }
+        });
         decision
     }
 }

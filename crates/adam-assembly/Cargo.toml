@@ -41,6 +41,7 @@ adam-a2a = { workspace = true, optional = true }
 adam-budget.workspace = true
 adam-a2a-runtime = { workspace = true, optional = true }
 adam-agent-fs.workspace = true
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 adam-llm-agent.workspace = true

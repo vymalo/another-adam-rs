@@ -73,12 +73,13 @@
 //! process group is killed, and what a run pod holds is stopped through
 //! [`EnvSession::kill`] by exec id.
 
+use adam_cell::Cell;
 use std::fmt::Write as _;
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::io::Write as _;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use adam::prelude::*;
@@ -404,21 +405,21 @@ pub(crate) struct Command {
     shown: String,
     slot: String,
     cwd: String,
-    exec: Mutex<ExecId>,
+    exec: Cell<ExecId>,
     started: Instant,
     started_at: u64,
-    pid: Mutex<Option<u32>>,
-    start_ticks: Mutex<Option<u64>>,
-    ended: Mutex<Option<Ended>>,
+    pid: Cell<Option<u32>>,
+    start_ticks: Cell<Option<u64>>,
+    ended: Cell<Option<Ended>>,
     stop: Notify,
-    stop_why: Mutex<Option<String>>,
-    sink: Mutex<Sink>,
+    stop_why: Cell<Option<String>>,
+    sink: Cell<Sink>,
     session: Arc<dyn EnvSession>,
     kept: Arc<FileKept>,
     owner: Arc<str>,
     metered: AtomicBool,
     git: Option<GitWatch>,
-    git_note: Mutex<Option<String>>,
+    git_note: Cell<Option<String>>,
     /// What a view shows of the output at most.
     view_cap: usize,
     /// The machine this process runs on, as the record names it.
@@ -429,19 +430,15 @@ pub(crate) struct Command {
     remote: bool,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Command {
     fn ended(&self) -> Option<Ended> {
-        lock(&self.ended).clone()
+        self.ended.get()
     }
 
     fn state(&self) -> CommandState {
         match self.ended() {
             Some(ended) => ended.state,
-            None if lock(&self.pid).is_some() => CommandState::Running,
+            None if self.pid.read(|state| state.is_some()) => CommandState::Running,
             None => CommandState::Starting,
         }
     }
@@ -457,18 +454,15 @@ impl Command {
     }
 
     fn record(&self) -> Record {
-        let (lines, git) = {
-            let sink = lock(&self.sink);
-            (sink.lines, lock(&self.git_note).clone())
-        };
+        let (lines, git) = { self.sink.with(|sink| (sink.lines, self.git_note.get())) };
         let ended = self.ended();
         let state = ended
             .as_ref()
             .map_or_else(|| self.state(), |e| e.state.clone());
         // Each lock is taken and let go on its own line: `state` takes the pid's.
-        let exec = lock(&self.exec).to_string();
-        let pid = *lock(&self.pid);
-        let start = *lock(&self.start_ticks);
+        let exec = self.exec.read(|state| state.to_string());
+        let pid = self.pid.get();
+        let start = self.start_ticks.get();
         Record {
             command: self.shown.clone(),
             slot: self.slot.clone(),
@@ -534,7 +528,7 @@ impl Command {
 
     /// The environment's `kill` of the exec id, for at most `kill_wait`.
     async fn kill_in_environment(&self) {
-        let exec = lock(&self.exec).clone();
+        let exec = self.exec.get();
         if tokio::time::timeout(self.kill_wait, self.session.kill(&exec))
             .await
             .is_err()
@@ -548,41 +542,44 @@ impl Command {
         if !self.running() {
             return false;
         }
-        lock(&self.stop_why).get_or_insert_with(|| why.to_owned());
+        self.stop_why.with(|state| {
+            state.get_or_insert_with(|| why.to_owned());
+        });
         self.stop.notify_one();
         true
     }
 
     /// The output as a [`ShellOutcome`], for the view `run` gives.
     fn outcome(&self, exit: Option<i32>) -> ShellOutcome {
-        let sink = lock(&self.sink);
-        let cap = self.view_cap;
-        let truncated = sink.scrubbed_total > cap as u64;
-        let mut outcome = ShellOutcome {
-            exit_code: exit,
-            total: sink.raw_total,
-            truncated,
-            ..ShellOutcome::default()
-        };
-        if !truncated {
-            outcome.tail = sink.tail_text(cap.max(1));
-            return outcome;
-        }
-        let head_cap = cap / 4;
-        let tail_cap = cap - head_cap;
-        outcome.head = output::head_of(&sink.head, head_cap).to_owned();
-        outcome.tail = sink.tail_text(tail_cap);
-        let shown = (outcome.head.len() + outcome.tail.len()) as u64;
-        outcome.kept = Some(KeptNote {
-            id: self.id.clone(),
-            lines: sink.lines,
-            stored: sink.written,
-            cut: sink.cut,
-            refused: None,
-            hidden: sink.scrubbed_total.saturating_sub(shown),
-            hidden_about: false,
-        });
-        outcome
+        self.sink.with(|sink| {
+            let cap = self.view_cap;
+            let truncated = sink.scrubbed_total > cap as u64;
+            let mut outcome = ShellOutcome {
+                exit_code: exit,
+                total: sink.raw_total,
+                truncated,
+                ..ShellOutcome::default()
+            };
+            if !truncated {
+                outcome.tail = sink.tail_text(cap.max(1));
+                return outcome;
+            }
+            let head_cap = cap / 4;
+            let tail_cap = cap - head_cap;
+            outcome.head = output::head_of(&sink.head, head_cap).to_owned();
+            outcome.tail = sink.tail_text(tail_cap);
+            let shown = (outcome.head.len() + outcome.tail.len()) as u64;
+            outcome.kept = Some(KeptNote {
+                id: self.id.clone(),
+                lines: sink.lines,
+                stored: sink.written,
+                cut: sink.cut,
+                refused: None,
+                hidden: sink.scrubbed_total.saturating_sub(shown),
+                hidden_about: false,
+            });
+            outcome
+        })
     }
 }
 
@@ -591,15 +588,15 @@ impl Command {
 /// no child behind.
 #[derive(Default)]
 struct Registry {
-    list: Mutex<Vec<Arc<Command>>>,
+    list: Cell<Vec<Arc<Command>>>,
 }
 
 impl Drop for Registry {
     fn drop(&mut self) {
-        let list = self.list.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let list = self.list.get();
         for command in list.iter().filter(|c| c.running()) {
-            let pid = *lock(&command.pid);
-            let start = *lock(&command.start_ticks);
+            let pid = command.pid.get();
+            let start = command.start_ticks.get();
             if let (Some(pid), Some(start)) = (pid, start)
                 && proc_start(pid) == Some(start)
             {
@@ -701,12 +698,17 @@ impl Commands {
         &self.owner
     }
 
-    fn list(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Command>>> {
-        lock(&self.entries.list)
+    fn list(&self) -> Vec<Arc<Command>> {
+        self.entries.list.get()
+    }
+
+    /// Change the list in place, under its one lock.
+    fn with_list<R>(&self, change: impl FnOnce(&mut Vec<Arc<Command>>) -> R) -> R {
+        self.entries.list.with(change)
     }
 
     fn all(&self) -> Vec<Arc<Command>> {
-        self.list().clone()
+        self.list()
     }
 
     fn of_run(&self, run: &str) -> Vec<Arc<Command>> {
@@ -775,39 +777,40 @@ impl Commands {
     /// `elsewhere` is how many fresh records of other workers say so). Checked and added under one
     /// lock, so two calls of a turn cannot both take the last place.
     fn reserve(&self, command: Arc<Command>, max: usize, elsewhere: usize) -> Result<(), usize> {
-        let mut entries = self.list();
-        let running = entries
-            .iter()
-            .filter(|c| c.run == command.run && c.running())
-            .count()
-            + elsewhere;
-        if running >= max {
-            return Err(running);
-        }
-        // What ended and is not wanted any more (the records stay on the volume).
-        let mut ended: Vec<usize> = entries
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.run == command.run && !c.running())
-            .map(|(at, _)| at)
-            .collect();
-        while ended.len() >= KEEP_ENDED {
-            entries.remove(ended.remove(0));
-            for at in &mut ended {
-                *at -= 1;
+        self.with_list(|entries| {
+            let running = entries
+                .iter()
+                .filter(|c| c.run == command.run && c.running())
+                .count()
+                + elsewhere;
+            if running >= max {
+                return Err(running);
             }
-        }
-        entries.push(command);
-        Ok(())
+            // What ended and is not wanted any more (the records stay on the volume).
+            let mut ended: Vec<usize> = entries
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.run == command.run && !c.running())
+                .map(|(at, _)| at)
+                .collect();
+            while ended.len() >= KEEP_ENDED {
+                entries.remove(ended.remove(0));
+                for at in &mut ended {
+                    *at -= 1;
+                }
+            }
+            entries.push(command);
+            Ok(())
+        })
     }
 
     fn remove(&self, run: &str, id: &str) {
-        self.list().retain(|c| !(c.run == run && c.id == id));
+        self.with_list(|list| list.retain(|c| !(c.run == run && c.id == id)));
     }
 
     /// Forget the commands of `run` that ended (its workspace is gone).
     pub fn forget_run(&self, run: &str) {
-        self.list().retain(|c| c.run != run || c.running());
+        self.with_list(|list| list.retain(|c| c.run != run || c.running()));
         self.servers.forget_run(run);
     }
 
@@ -1262,7 +1265,7 @@ async fn pump(mut reader: impl AsyncRead + Unpin, command: Arc<Command>) {
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) | Err(_) => return,
-            Ok(n) => lock(&command.sink).feed(&chunk[..n]),
+            Ok(n) => command.sink.with(|state| state.feed(&chunk[..n])),
         }
     }
 }
@@ -1286,7 +1289,7 @@ async fn supervise(
     let ending = tokio::select! {
         biased;
         () = command.stop.notified() => {
-            Ending::Stop(lock(&command.stop_why).clone().unwrap_or_else(|| "stopped".to_owned()))
+            Ending::Stop(command.stop_why.read(|state| state.clone().unwrap_or_else(|| "stopped".to_owned())))
         }
         waited = child.wait() => Ending::Exit(waited),
         () = tokio::time::sleep(lifetime) => Ending::Stop(format!(
@@ -1343,7 +1346,7 @@ async fn supervise(
             reader.abort();
         }
     }
-    lock(&command.sink).finish();
+    command.sink.with(|state| state.finish());
     command.kept.end_live(&command.run, &command.id);
     if let Some(watch) = &command.git
         && let Ok(after) = Snapshot::of_slot(&watch.slot).await
@@ -1365,10 +1368,10 @@ async fn supervise(
             );
         }
         if !notes.is_empty() {
-            *lock(&command.git_note) = Some(notes.join("; "));
+            command.git_note.set(Some(notes.join("; ")));
         }
     }
-    *lock(&command.ended) = Some(Ended { state, ran });
+    command.ended.set(Some(Ended { state, ran }));
     command.write_record();
 }
 
@@ -1421,14 +1424,14 @@ fn finished_view(command: &Command, ended: &Ended) -> String {
     if outcome.kept.is_none() {
         // Short output is shown whole and still kept: say where, so that list_commands is not a
         // surprise.
-        let lines = lock(&command.sink).lines;
+        let lines = command.sink.read(|state| state.lines);
         let _ = writeln!(
             text,
             "[{lines} lines are kept as {}; read_output {{\"id\":\"{}\"}} reads them]",
             command.id, command.id
         );
     }
-    if let Some(note) = lock(&command.git_note).as_ref() {
+    if let Some(note) = command.git_note.get() {
         let _ = writeln!(text, "Note: {note}.");
     }
     text
@@ -1438,10 +1441,7 @@ fn finished_view(command: &Command, ended: &Ended) -> String {
 /// has run, and the first page of its output so far.
 async fn running_view(env: &ToolEnv, command: &Command) -> String {
     let id = &command.id;
-    let (lines, matched) = {
-        let sink = lock(&command.sink);
-        (sink.lines, sink.matched)
-    };
+    let (lines, matched) = { command.sink.with(|sink| (sink.lines, sink.matched)) };
     let mut text = format!(
         "$ {}\n[running as {id}; read_output {{\"id\":\"{id}\"}} reads its output, stop_command {{\"id\":\"{id}\"}} stops it]\n",
         command.shown
@@ -1495,7 +1495,7 @@ async fn view_after(
 ) -> Outcome {
     let deadline = Instant::now() + wait;
     loop {
-        if !command.running() || lock(&command.sink).matched {
+        if !command.running() || command.sink.with(|state| state.matched) {
             break;
         }
         if ctx.is_cancelled() {
@@ -1583,7 +1583,7 @@ pub async fn start_command(
     // A step that runs again finds its command: this process owns it, and nothing is started twice.
     if let Some(existing) = env.commands.get(&run, &id) {
         if let Some(text) = &wait_for {
-            lock(&existing.sink).watch = Some(text.clone());
+            existing.sink.with(|state| state.watch = Some(text.clone()));
         }
         return view_after(&env, ctx, &existing, wait).await;
     }
@@ -1687,15 +1687,15 @@ pub async fn start_command(
             .and_then(non_empty)
             .unwrap_or_default()
             .to_owned(),
-        exec: Mutex::new(prepared.exec.clone()),
+        exec: Cell::new(prepared.exec.clone()),
         started: Instant::now(),
         started_at: now_unix(),
-        pid: Mutex::new(None),
-        start_ticks: Mutex::new(None),
-        ended: Mutex::new(None),
+        pid: Cell::new(None),
+        start_ticks: Cell::new(None),
+        ended: Cell::new(None),
         stop: Notify::new(),
-        stop_why: Mutex::new(None),
-        sink: Mutex::new(Sink {
+        stop_why: Cell::new(None),
+        sink: Cell::new(Sink {
             scrubber: StreamScrubber::new(redactor.margin()),
             folder: LineFolder::new(),
             redactor: redactor.clone(),
@@ -1727,7 +1727,7 @@ pub async fn start_command(
             slot: slot.clone(),
             before,
         }),
-        git_note: Mutex::new(None),
+        git_note: Cell::new(None),
         view_cap,
         kill_wait,
         remote: !matches!(environment.describe().kind, EnvKind::Local),
@@ -1748,12 +1748,12 @@ pub async fn start_command(
     let (mut child, hold) = match spawn_seated(&prepared, governor, seat, Stdio::null()) {
         Ok(spawned) => spawned,
         Err(e) => {
-            *lock(&entry.ended) = Some(Ended {
+            entry.ended.set(Some(Ended {
                 state: CommandState::Stopped {
                     why: "it could not be started".to_owned(),
                 },
                 ran: Duration::ZERO,
-            });
+            }));
             entry.write_record();
             env.commands.remove(&run, &id);
             env.kept.end_live(&run, &id);
@@ -1761,8 +1761,8 @@ pub async fn start_command(
         }
     };
     let pid = child.id();
-    *lock(&entry.pid) = pid;
-    *lock(&entry.start_ticks) = pid.and_then(proc_start);
+    entry.pid.set(pid);
+    entry.start_ticks.set(pid.and_then(proc_start));
     entry.write_record_over();
     let mut readers = Vec::new();
     if let Some(out) = child.stdout.take() {
@@ -1824,15 +1824,16 @@ pub async fn stop_command(
         ended.ran.as_secs()
     );
     let (tail, lines, cut) = {
-        let sink = lock(&command.sink);
-        (sink.tail_text(STOP_VIEW_BYTES), sink.lines, sink.cut)
+        command
+            .sink
+            .with(|sink| (sink.tail_text(STOP_VIEW_BYTES), sink.lines, sink.cut))
     };
     let _ = writeln!(text, "--- the last output ---");
     text.push_str(&output::escaped(&tail));
     if !tail.ends_with('\n') && !tail.is_empty() {
         text.push('\n');
     }
-    if let Some(note) = lock(&command.git_note).as_ref() {
+    if let Some(note) = command.git_note.get() {
         let _ = writeln!(text, "Note: {note}.");
     }
     let _ = writeln!(
@@ -1993,7 +1994,7 @@ pub async fn list_commands(env: State<ToolEnv>, ctx: &ToolCtx) -> Outcome {
         meter_once(ctx, &command);
         let secs = command.seconds();
         let state = command.state();
-        let lines = lock(&command.sink).lines;
+        let lines = command.sink.read(|state| state.lines);
         let mut line = format!(
             "{} {}, {lines} lines, slot {}",
             command.id,
@@ -2004,7 +2005,7 @@ pub async fn list_commands(env: State<ToolEnv>, ctx: &ToolCtx) -> Outcome {
             let _ = write!(line, ", cwd {}", command.cwd);
         }
         let _ = write!(line, ": {}", command.shown);
-        if lock(&command.git_note).is_some() {
+        if command.git_note.read(|state| state.is_some()) {
             line.push_str(" (git changed while it ran)");
         }
         seen.push(command.id.clone());

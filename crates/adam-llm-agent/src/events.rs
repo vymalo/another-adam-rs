@@ -12,9 +12,10 @@
 //! [`DATA_MAX`], a seventeenth event in one step and a 257th in one transition are refused with an
 //! [`EmitError`] and not recorded.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 
 use adam_error::{Classify, ErrorClass};
 use adam_plugin::{
@@ -99,7 +100,7 @@ pub(crate) struct EventScope {
     /// The transition's counter, shared by every call (and every clone of the context).
     transition: Arc<AtomicUsize>,
     /// What the call has emitted so far, shared by the clones of its context.
-    held: Arc<Mutex<Vec<RecordedEvent>>>,
+    held: Arc<Cell<Vec<RecordedEvent>>>,
 }
 
 impl EventScope {
@@ -135,40 +136,38 @@ impl EventScope {
                 size,
             });
         }
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        if held.len() >= STEP_EVENTS_MAX {
-            return Err(EmitError::TooManyInStep);
-        }
-        // One slot of the transition's budget, taken only if there is one: a refused emit takes none.
-        let mut used = self.transition.load(Ordering::SeqCst);
-        loop {
-            if used >= TRANSITION_EVENTS_MAX {
-                return Err(EmitError::TooManyInTransition);
+        self.held.with(|held| {
+            if held.len() >= STEP_EVENTS_MAX {
+                return Err(EmitError::TooManyInStep);
             }
-            match self.transition.compare_exchange_weak(
-                used,
-                used + 1,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
-                Ok(_) => break,
-                Err(now) => used = now,
+            // One slot of the transition's budget, taken only if there is one: a refused emit takes none.
+            let mut used = self.transition.load(Ordering::SeqCst);
+            loop {
+                if used >= TRANSITION_EVENTS_MAX {
+                    return Err(EmitError::TooManyInTransition);
+                }
+                match self.transition.compare_exchange_weak(
+                    used,
+                    used + 1,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                ) {
+                    Ok(_) => break,
+                    Err(now) => used = now,
+                }
             }
-        }
-        held.push(RecordedEvent {
-            name: spec.name.clone(),
-            version: spec.version,
-            data,
-        });
-        Ok(())
+            held.push(RecordedEvent {
+                name: spec.name.clone(),
+                version: spec.version,
+                data,
+            });
+            Ok(())
+        })
     }
 
     /// What the call has emitted, in order.
     pub(crate) fn emitted(&self) -> Vec<RecordedEvent> {
-        self.held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.held.get()
     }
 }
 

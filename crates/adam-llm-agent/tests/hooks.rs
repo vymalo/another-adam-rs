@@ -7,9 +7,10 @@
 //! four that run at once gets its own hooks.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -183,13 +184,13 @@ async fn step_record(store: &DynStore, run: RunId, step: &str) -> HookedOutput {
 /// A plugin that lets every call through, counting the calls of each tool before and after it.
 #[derive(Default)]
 struct Counts {
-    before: Mutex<HashMap<String, usize>>,
-    after: Mutex<HashMap<String, usize>>,
+    before: Cell<HashMap<String, usize>>,
+    after: Cell<HashMap<String, usize>>,
 }
 
 impl Counts {
-    fn of(map: &Mutex<HashMap<String, usize>>, tool: &str) -> usize {
-        map.lock().unwrap().get(tool).copied().unwrap_or(0)
+    fn of(map: &Cell<HashMap<String, usize>>, tool: &str) -> usize {
+        map.read(|state| state.get(tool).copied().unwrap_or(0))
     }
 
     fn before(&self, tool: &str) -> usize {
@@ -207,22 +208,14 @@ impl Plugin for Counts {
     }
 
     fn before_tool(&self, call: &mut HookedCall<'_>) -> HookResult {
-        *self
-            .before
-            .lock()
-            .unwrap()
-            .entry(call.tool.to_owned())
-            .or_default() += 1;
+        self.before
+            .with(|state| *state.entry(call.tool.to_owned()).or_default() += 1);
         Ok(Decision::Continue)
     }
 
     fn after_tool(&self, call: &HookedCall<'_>, _output: &mut HookedText<'_>) -> HookResult {
-        *self
-            .after
-            .lock()
-            .unwrap()
-            .entry(call.tool.to_owned())
-            .or_default() += 1;
+        self.after
+            .with(|state| *state.entry(call.tool.to_owned()).or_default() += 1);
         Ok(Decision::Continue)
     }
 }
@@ -785,7 +778,7 @@ async fn an_ask_parks_the_run_and_observers_read_the_approval() {
     let messages = conversation(&rt, &view).await.messages;
     assert!(!is_error(tool_of(&messages, "c1")));
 
-    let seen = watches.0.lock().unwrap().clone();
+    let seen = watches.0.get();
     let got: Vec<(String, String)> = seen
         .iter()
         .map(|e| (e.kind.name().to_owned(), e.header.key.clone()))
@@ -868,7 +861,7 @@ async fn a_panicking_hook_denies_the_call() {
 
 /// An observer that records what it is offered, as `(name, key)` and the whole event.
 #[derive(Default)]
-struct Watches(Mutex<Vec<adam_llm_agent::HookEvent>>);
+struct Watches(Cell<Vec<adam_llm_agent::HookEvent>>);
 
 impl Plugin for Watches {
     fn name(&self) -> &str {
@@ -876,7 +869,7 @@ impl Plugin for Watches {
     }
 
     fn observe(&self, event: &adam_llm_agent::HookEvent) -> Result<(), adam_llm_agent::HookError> {
-        self.0.lock().unwrap().push(event.clone());
+        self.0.with(|state| state.push(event.clone()));
         Ok(())
     }
 }
@@ -934,7 +927,7 @@ async fn an_observer_sees_a_calls_events_in_order_with_stable_keys() {
         .build();
     let (run, _) = run_one_call(&h, &agent, json!({"q": 1})).await;
 
-    let seen = watches.0.lock().unwrap().clone();
+    let seen = watches.0.get();
     let got: Vec<(String, String)> = seen
         .iter()
         .map(|e| (e.kind.name().to_owned(), e.header.key.clone()))
@@ -986,7 +979,7 @@ async fn no_secret_reaches_an_observer() {
         .plugin(SharedWatches(watches.clone()))
         .build();
     run_one_call(&h, &agent, json!({"auth": "sk-secret-token"})).await;
-    let seen = watches.0.lock().unwrap().clone();
+    let seen = watches.0.get();
     let all = seen
         .iter()
         .map(|e| e.to_value().to_string())
@@ -1011,7 +1004,7 @@ async fn a_denied_call_is_a_denied_event_with_its_reason() {
         .build();
     run_one_call(&h, &agent, json!({})).await;
     assert_eq!(calls.load(SeqCst), 0);
-    let seen = watches.0.lock().unwrap().clone();
+    let seen = watches.0.get();
     let names: Vec<_> = seen.iter().map(|e| e.kind.name()).collect();
     assert_eq!(names, ["tool.started", "tool.denied"]);
     assert_eq!(seen[1].fields["reason"], json!("not from here"));
