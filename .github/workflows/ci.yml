@@ -540,10 +540,17 @@ jobs:
           docker rm "$id" > /dev/null
           "$RUNNER_TEMP/github-mcp-server" --version
           echo "ADAM_TEST_GITHUB_MCP_SERVER=$RUNNER_TEMP/github-mcp-server" >> "$GITHUB_ENV"
+      # Extracted into the checkout's own `target/`, where the archive job built it: a test that
+      # reads a binary's path with `env!("CARGO_BIN_EXE_..")` (the ACP fake agent, adam-coder,
+      # adam-agent, run-signer, the hook and egress binaries) has that path baked in at build time,
+      # and a temporary extraction directory left it pointing at nothing. The `#[tool]` compile
+      # tests (`adam::ui`) are left to the `ui` job: trybuild builds a crate of its own, which needs
+      # the registry this job never fetches.
       - name: Tests (memory, Postgres, MongoDB, coder end to end)
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
-          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
+          --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --profile ci
+          -E 'not binary_id(adam::ui)'
       # Run the database suites a second time: this pass exercises migrate() on
       # an existing schema. The offline suites (coder end to end) do not repeat.
       - name: Database suites again, on the migrated schema
@@ -551,7 +558,7 @@ jobs:
         # nextest's.
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
-          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
+          --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --profile ci
           -E 'package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)'
 
   # Line coverage of the whole workspace against the newest servers. The lcov
