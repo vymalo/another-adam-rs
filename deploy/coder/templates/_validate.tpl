@@ -280,12 +280,24 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (include "coder.modelProfiles" .) (hasKey .Values.config.extraEnv "MODEL_ALIASES_FILE") -}}
 {{- fail "config.modelProfiles is set and config.extraEnv sets MODEL_ALIASES_FILE: the chart sets it itself, to the file it mounts" -}}
 {{- end -}}
-{{- /* config.modelWire: responses, chat or anthropic (the binary exits 78 on anthropic until it is built). */ -}}
+{{- /* config.modelWire: responses, chat or anthropic. */ -}}
 {{- if and .Values.config.modelWire (not (has (toString .Values.config.modelWire) (list "responses" "chat" "anthropic"))) -}}
 {{- fail (printf "config.modelWire must be empty, responses, chat or anthropic, got %q" (toString .Values.config.modelWire)) -}}
 {{- end -}}
 {{- if and .Values.config.modelWire (hasKey .Values.config.extraEnv "MODEL_WIRE") -}}
 {{- fail "config.modelWire is set and config.extraEnv sets MODEL_WIRE: set one" -}}
+{{- end -}}
+{{- /* config.modelAnthropicAuth and config.modelAnthropicVersion: settings of the anthropic wire only (MODEL_ANTHROPIC_*). */ -}}
+{{- if and .Values.config.modelAnthropicAuth (not (has (toString .Values.config.modelAnthropicAuth) (list "x-api-key" "bearer"))) -}}
+{{- fail (printf "config.modelAnthropicAuth must be empty, x-api-key or bearer, got %q" (toString .Values.config.modelAnthropicAuth)) -}}
+{{- end -}}
+{{- if and (or .Values.config.modelAnthropicAuth .Values.config.modelAnthropicVersion) (ne (toString .Values.config.modelWire) "anthropic") -}}
+{{- fail "config.modelAnthropicAuth and config.modelAnthropicVersion only fit config.modelWire: anthropic" -}}
+{{- end -}}
+{{- range $name := list "MODEL_ANTHROPIC_AUTH" "MODEL_ANTHROPIC_VERSION" -}}
+{{- if hasKey $.Values.config.extraEnv $name -}}
+{{- fail (printf "config.extraEnv sets %s: use config.modelAnthropicAuth or config.modelAnthropicVersion" $name) -}}
+{{- end -}}
 {{- end -}}
 {{- /* config.modelExtraBody: a JSON object (a map, or a string that parses to one); config.modelEchoReasoning: a member name. */ -}}
 {{- with include "coder.modelExtraBody" . -}}

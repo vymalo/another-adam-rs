@@ -148,6 +148,13 @@ pub const KEYS: &[Key] = &[
         .secret()
         .allow_empty(),
     k("model.wire", "MODEL_WIRE", Kind::String).default_value("responses"),
+    // The Messages wire's own settings: a problem on another wire, so no default is assumed here.
+    k("model.anthropic.auth", "MODEL_ANTHROPIC_AUTH", Kind::String),
+    k(
+        "model.anthropic.version",
+        "MODEL_ANTHROPIC_VERSION",
+        Kind::String,
+    ),
     k("model.auth", "MODEL_AUTH", Kind::String).default_value("key"),
     k("model.ca_file", "MODEL_CA_FILE", Kind::String),
     // Whole seconds, or a number with `s`, `m`, `h` or `d`: a string.

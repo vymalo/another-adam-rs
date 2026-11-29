@@ -242,6 +242,16 @@ spec:
             - name: MODEL_WIRE
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.config.modelAnthropicAuth }}
+            {{- /* config.modelAnthropicAuth: x-api-key or bearer (MODEL_ANTHROPIC_AUTH, the anthropic wire only). */}}
+            - name: MODEL_ANTHROPIC_AUTH
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.config.modelAnthropicVersion }}
+            {{- /* config.modelAnthropicVersion: the anthropic-version header (MODEL_ANTHROPIC_VERSION, the anthropic wire only). */}}
+            - name: MODEL_ANTHROPIC_VERSION
+              value: {{ . | quote }}
+            {{- end }}
             {{- with include "coder.modelExtraBody" . }}
             {{- /* config.modelExtraBody: a JSON object merged into every model request (not a secret). */}}
             - name: MODEL_EXTRA_BODY

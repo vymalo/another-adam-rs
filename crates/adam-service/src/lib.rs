@@ -21,6 +21,7 @@ mod service;
 pub mod settings;
 pub mod store_busy;
 
+pub use adam_model_anthropic::{AuthStyle as AnthropicAuth, DEFAULT_VERSION as ANTHROPIC_VERSION};
 pub use adam_model_openai::{OpenAiConfigError, endpoint_for_logs};
 #[cfg(feature = "mcp")]
 pub use config::McpSettings;

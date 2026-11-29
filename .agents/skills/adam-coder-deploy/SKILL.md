@@ -145,8 +145,9 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    * `config.modelWire` (empty): `MODEL_WIRE` (ADR 0097), `responses`, `chat` or `anthropic`, rendered **only when
      set**, so the default render and every golden are unchanged (`deploy/coder` is read by another repository's parity
      goldens: the contract is that a value not set renders nothing new). The binary's default is `responses`, **a
-     breaking flip for a Chat-Completions-only gateway: set `chat` before moving the image**; `anthropic` is not built
-     (exit 78). Refused beside `config.extraEnv.MODEL_WIRE`. Workers only. **Image dependency**: an image older than
+     breaking flip for a Chat-Completions-only gateway: set `chat` before moving the image**; `anthropic` is Anthropic Messages, with
+     `config.modelAnthropicAuth` (`x-api-key` or `bearer`) and `config.modelAnthropicVersion`, rendered only when set and
+     refused without `modelWire: anthropic`. Refused beside `config.extraEnv.MODEL_WIRE`. Workers only. **Image dependency**: an image older than
      the slice ignores the variable and speaks chat (`render-check.sh`, "The model wire").
    * `config.modelContextWindow` (null): `DEFAULT_MODEL_CONTEXT_WINDOW` (ADR 0088; it rendered `MODEL_CONTEXT_WINDOW`,
      now the binary's deprecated alias, before 2026-11-28), the model's window in tokens when its profile names no
