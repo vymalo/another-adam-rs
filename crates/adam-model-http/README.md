@@ -1,0 +1,63 @@
+# adam-model-http
+
+What the model wires of adam-rs share: the HTTP client of one endpoint, the credentials asked for
+each call, the status-to-error mapping and the SSE framing. A wire crate owns its request body and
+its events; it owns no HTTP.
+
+## Where it sits
+
+Below the **wires** of the model port in [`adam-model`](../adam-model/README.md)
+([ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+slice W0): [`adam-model-openai`](../adam-model-openai/README.md) (chat completions) today, and the
+Responses and Messages wires after it. It was `adam-model-openai`'s HTTP; moving it out changed no
+behaviour. It depends on `adam-model` only (the types, `ModelCredentials`, `ModelError`), never on
+a wire, and a host that talks one wire links this crate once.
+
+```mermaid
+flowchart LR
+    wire["a wire crate<br/>(body, events)"] --> http["adam-model-http"]
+    http --> model["adam-model<br/>(ModelCredentials, ModelError)"]
+    http --> reqwest["reqwest + rustls"]
+```
+
+## API at a glance
+
+| Item | What |
+|---|---|
+| `HttpEndpoint::new(&Settings, DynCredentials)` | the client of one endpoint: validates the base URL and the extra headers, builds the HTTP client (no redirect, default headers, a user agent, `connect_timeout`), no network call. `Settings { base_url, path, endpoint_prefix, user_agent, timeout, extra_headers }` |
+| `HttpEndpoint::post(Post)` | one call: asks the provider for headers, sends the **exact bytes** of `Post::body`, retries once after a `401` the provider asks to retry (`ModelCredentials::rejected`), and maps a status of 400 or above: a `402` the provider parks is `Refused { over_limit }`, the slug `model_locked` is `ModelLocked`, a park is `Refused` (status, slug and wait only, never a body or a header), anything else is `from_http`. `Post { body, streaming, model, run, prompt_statement, headers }` |
+| `HttpEndpoint::{url, endpoint, timeout, with_credentials, with_extra_roots}` | the URL as sent (and signed), the stable endpoint id, the provider that replaces the first one, the CA roots trusted beside the defaults |
+| `endpoint_id(prefix, base)`, `endpoint_for_logs(url)` | the id of an endpoint is `{prefix}:` and 16 hex digits of the SHA-256 of the base URL. **Each wire passes a prefix of its own** (`openai` for chat completions, which journals already hold), so two wires on one URL never share a `ProviderTurn` binding; `endpoint_for_logs` is the scheme, host and port only |
+| `HttpConfigError`, `ExtraRoots`, `MAX_CA_FILE_BYTES` | a configuration the endpoint cannot be built from (class `Invalid`, the HTTP client `Internal`), and the PEM roots of `MODEL_CA_FILE` (checked with the TLS backend; a file over 1 MiB is refused unread) |
+| `read_body`, `BoundedBody`, `MAX_BODY_BYTES`, `transport_error` | a body read under the 16 MiB cap, and a transport failure as its class (a timeout, a failed TLS handshake and an unreachable endpoint are three different errors) |
+| `sse::{SseParser, Limits, deltas}`, `SseDecoder` | server-sent events under the caps (a line 1 MiB, an event 4 MiB, a stream 64 MiB, each a `Protocol` error before the buffer grows past it) and the driver that turns a body into `ModelDelta`s through the wire's `SseDecoder` (`push`, `push_last`, `remaining`, `finish`, and `DONE`, the payload that ends the stream when the protocol has one: `[DONE]` of chat completions, none for the others). The stream ends with one `Finished` or one `Err`; the idle timeout is `Transient` |
+| `errors::{from_http, from_error_object, problem_type, parse_retry_after}` | the status table (`401`/`403` `Auth`, `429` `RateLimited` with `Retry-After` as seconds or an HTTP date, `408` and `5xx` `Transient`, a context-length `400`/`413`/`422` `ContextLength`, other `4xx` `InvalidRequest`), the RFC 9457 problem type of a refusal (its last path segment, only from `application/problem+json`), and an error object inside a 200 or a stream (the model's, never a gateway refusal, never a park) |
+
+## The credential header is the provider's
+
+The endpoint sends whatever headers `ModelCredentials::headers` gives, as sensitive values. Chat
+completions use `StaticBearer` (`Authorization: Bearer`); a wire that reads another header gives
+`adam_model::StaticKeyHeader::new("x-api-key", key).with_header("anthropic-version", "2023-06-01")`.
+A provider may not set the headers that frame the request (`content-type`, `content-length`,
+`accept`, `host`, `transfer-encoding`), and `extra_headers` may not name `authorization` or
+`proxy-authorization`. Request signing ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md))
+is a provider too (`adam_model::SignedRequests`): it signs the target of `HttpEndpoint::url()` and
+the exact bytes of `Post::body`, so a new path or body signs correctly with no change here.
+
+No retries, no backoff: failures are returned classed, and the runtime decides.
+
+## Features and environment
+
+`aws-lc` (default): the TLS provider reqwest and rustls link; a host that installs its own builds
+with `default-features = false`. The crate reads no environment variable.
+
+## Tests
+
+* `src/` unit tests: the SSE parser against a byte-at-a-time oracle (a property test over every split), the caps (line, event, stream), the status table, problem types and `Retry-After`, the body cap, the TLS-failure walk through `io::Error` wrappers, the config error class table (exhaustive), the endpoint id (stable, short, never the URL, a prefix per wire, `openai:` for chat completions as journals hold it). These are the tests that were in `adam-model-openai`'s `errors.rs`, `sse.rs` and `lib.rs`, moved with the code.
+* `tests/headers.rs` against a mock server: a key header with its companions and no bearer, the bearer for a bearer provider, two wires on one URL with two endpoint ids, a `429` with `Retry-After` as one request and one classed error.
+
+## See also
+
+[`adam-model`](../adam-model/README.md),
+[`adam-model-openai`](../adam-model-openai/README.md),
+[`adam-model-testkit`](../adam-model-testkit/README.md).

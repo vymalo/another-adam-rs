@@ -323,6 +323,73 @@ impl ModelCredentials for StaticBearer {
     }
 }
 
+/// A fixed key sent under a header name of the wire's choice, with fixed companions: what a wire
+/// that does not speak `Authorization: Bearer` needs. Anthropic's Messages API reads the key from
+/// `x-api-key` and wants `anthropic-version` beside it (ADR 0097): `StaticKeyHeader::new("x-api-key",
+/// key).with_header("anthropic-version", "2023-06-01")`. An empty key sends no key header (a local
+/// server) but still the companions.
+///
+/// The name is the wire's, never a person's: a call's own headers cannot name a credential
+/// ([`is_credential_header`](crate::is_credential_header)).
+#[derive(Clone)]
+pub struct StaticKeyHeader {
+    name: String,
+    key: SecretString,
+    companions: Vec<(String, String)>,
+}
+
+impl StaticKeyHeader {
+    /// A provider that always sends `key` as the header `name`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, key: SecretString) -> Self {
+        Self {
+            name: name.into(),
+            key,
+            companions: Vec::new(),
+        }
+    }
+
+    /// Also send `name: value` with every call (`anthropic-version`). Not a secret, so it is shown
+    /// by `Debug`; a later header of the same name replaces an earlier one.
+    #[must_use]
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let name = name.into();
+        self.companions
+            .retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+        self.companions.push((name, value.into()));
+        self
+    }
+}
+
+impl fmt::Debug for StaticKeyHeader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let set = if self.key.expose_secret().is_empty() {
+            "empty"
+        } else {
+            "[REDACTED]"
+        };
+        f.debug_struct("StaticKeyHeader")
+            .field("name", &self.name)
+            .field("key", &set)
+            .field("companions", &self.companions)
+            .finish()
+    }
+}
+
+#[async_trait]
+impl ModelCredentials for StaticKeyHeader {
+    async fn headers(&self, _call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
+        let mut headers = CredentialHeaders::none();
+        if !self.key.expose_secret().is_empty() {
+            headers = headers.with(self.name.as_str(), self.key.clone());
+        }
+        for (name, value) in &self.companions {
+            headers = headers.with(name.as_str(), SecretString::from(value.clone()));
+        }
+        Ok(headers)
+    }
+}
+
 /// `headers` and the values of `prompt`: [`PROMPT_STATEMENT_HEADER`] when it has a statement,
 /// [`PROMPT_USER_SIGNATURE_HEADER`] when it has the person's envelope, each byte for byte.
 pub(crate) fn with_prompt(
@@ -773,6 +840,71 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// ADR 0097: a wire that does not send `Authorization: Bearer` names its own key header and
+    /// its fixed companions (Anthropic: `x-api-key`, `anthropic-version`).
+    #[tokio::test]
+    async fn a_key_header_of_the_wires_choice_replaces_the_bearer() {
+        let provider = StaticKeyHeader::new("x-api-key", SecretString::from("sk-ant-test"))
+            .with_header("anthropic-version", "2023-06-01");
+        let set = provider.headers(call()).await.unwrap();
+        let got: Vec<_> = set
+            .iter()
+            .map(|(n, v)| (n.to_owned(), v.expose_secret().to_owned()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("x-api-key".to_owned(), "sk-ant-test".to_owned()),
+                ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
+            ]
+        );
+        assert!(
+            set.iter()
+                .all(|(n, _)| !n.eq_ignore_ascii_case("authorization")),
+            "no bearer beside it"
+        );
+
+        // A later companion of the same name replaces the earlier; an empty key sends no key
+        // header and still the companions; a fixed key gives up after a rejection; no `Debug`
+        // shows the key.
+        let again = provider
+            .clone()
+            .with_header("Anthropic-Version", "2099-01-01");
+        let version: Vec<_> = again
+            .headers(call())
+            .await
+            .unwrap()
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("anthropic-version"))
+            .map(|(_, v)| v.expose_secret().to_owned())
+            .collect();
+        assert_eq!(version, ["2099-01-01"]);
+        let keyless = StaticKeyHeader::new("x-api-key", SecretString::from(""))
+            .with_header("anthropic-version", "2023-06-01");
+        let names: Vec<_> = keyless
+            .headers(call())
+            .await
+            .unwrap()
+            .iter()
+            .map(|(n, _)| n.to_owned())
+            .collect();
+        assert_eq!(names, ["anthropic-version"]);
+        assert_eq!(
+            provider
+                .rejected(
+                    call(),
+                    &Rejection {
+                        status: 401,
+                        ..Rejection::default()
+                    }
+                )
+                .await,
+            AfterRejection::GiveUp
+        );
+        assert!(!format!("{provider:?}").contains("sk-ant-test"));
+        assert!(format!("{provider:?}").contains("x-api-key"));
     }
 
     #[tokio::test]

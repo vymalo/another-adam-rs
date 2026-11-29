@@ -160,23 +160,76 @@ pub enum ToolChoice {
     Tool(String),
 }
 
-/// Opaque members a provider attached to a turn, kept value for value and bound to the model alias
-/// and endpoint that produced them. Never interpreted, never sent to another model.
+/// The protocol a model client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+///
+/// Part of the binding of a [`ProviderTurn`]: what one wire's provider attached to a turn (typed
+/// items, signatures) means to that wire alone. Closed on purpose: a new wire must fail to compile
+/// in every host and store that matches on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wire {
+    /// Chat completions (`POST /chat/completions`), the wire adam spoke before the others: the
+    /// default of a turn that names none, so a journal written before the wire existed still binds.
+    #[default]
+    Chat,
+    /// The Responses API (`POST /responses`).
+    Responses,
+    /// Anthropic's Messages API (`POST /messages`).
+    Anthropic,
+}
+
+impl Wire {
+    /// The name as a journal and a setting spell it: `chat`, `responses`, `anthropic`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Responses => "responses",
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    /// Whether this is [`Wire::Chat`]: the default, which a turn does not write.
+    #[must_use]
+    pub const fn is_chat(&self) -> bool {
+        matches!(self, Self::Chat)
+    }
+}
+
+impl std::fmt::Display for Wire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// What a provider attached to a turn, kept value for value and bound to the model alias, the wire
+/// and the endpoint that produced it. Never interpreted here, never sent to another binding.
 ///
 /// A provider may attach members this client does not model (Gemini's
 /// `extra_content.google.thought_signature`, and siblings) to an assistant message or to one of its
-/// tool calls. They are part of the next request's bytes or the provider refuses it, so they ride
-/// the conversation's JSON (journal, stored history, a resume, a compaction) and are sent back
-/// unchanged — but only to the model alias and endpoint that made them. A run that switches model
-/// (the frontier fallback, a person's choice) drops them: [`Message::Assistant::provider`]'s
-/// `model` and `endpoint` must both match the request's.
+/// tool calls, and a typed wire attaches whole items ([`items`](Self::items): the Responses API's
+/// encrypted `reasoning` items, Anthropic's `thinking` blocks with their signatures). They are part
+/// of the next request's bytes or the provider refuses it (or forgets what the model thought), so
+/// they ride the conversation's JSON (journal, stored history, a resume, a compaction) and are sent
+/// back unchanged — but only to the model alias, wire and endpoint that made them. A run that
+/// switches model, wire or gateway (the frontier fallback, a person's choice, a configuration
+/// change) renders the turn from its neutral fields instead ([`Message::Assistant`]'s `content`,
+/// `tool_calls` and `reasoning`), so a switch loses what the provider kept and nothing else.
+///
+/// A turn written before the wire existed has none and is [`Wire::Chat`]'s; its bytes are the same
+/// as before, and so are the bytes of every turn of that wire ([`wire`](Self::wire) is not written
+/// for it).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderTurn {
     /// The request's model alias that produced these members.
     pub model: String,
-    /// The endpoint's stable id (the client computes it; not a secret, but a fingerprint of the
-    /// base URL: it confirms a guess).
+    /// The endpoint's stable id (the client computes it, with a prefix of its wire's; not a secret,
+    /// but a fingerprint of the base URL: it confirms a guess).
     pub endpoint: String,
+    /// The wire of the client that produced them. Absent in a journal written before it existed
+    /// (chat completions, the only wire then) and not written for chat completions.
+    #[serde(default, skip_serializing_if = "Wire::is_chat")]
+    pub wire: Wire,
     /// The assistant message's members this client does not model (`extra_content`, and siblings).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<String, Value>,
@@ -185,29 +238,64 @@ pub struct ProviderTurn {
     /// reasoning at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Value>,
+    /// The provider's output items of the turn, value for value, in the order it sent them
+    /// (Responses: `reasoning` with `encrypted_content`, `message`, `function_call`; Anthropic:
+    /// `thinking` blocks with their signatures). A request to the same binding replays them
+    /// ([`replay_items`](Self::replay_items)); any other renders the neutral fields. Empty for a
+    /// wire that has none (chat completions), and then not written. Opaque and large: never logged,
+    /// never shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Value>,
 }
 
 impl ProviderTurn {
-    /// A turn with no members, bound to the model alias `model` and the endpoint id `endpoint`.
+    /// A turn of chat completions with no members and no items, bound to the model alias `model` and
+    /// the endpoint id `endpoint`. [`with_wire`](Self::with_wire) says another wire.
     pub fn new(model: impl Into<String>, endpoint: impl Into<String>) -> Self {
         Self {
             model: model.into(),
             endpoint: endpoint.into(),
+            wire: Wire::Chat,
             members: BTreeMap::new(),
             reasoning: None,
+            items: Vec::new(),
         }
     }
 
-    /// Whether this turn was produced by the model alias `model` at `endpoint`. Both sides must be
-    /// non-empty: an unstamped turn, or a client that does not know its endpoint, matches nothing
-    /// (fail closed).
-    pub fn is_bound_to(&self, model: &str, endpoint: &str) -> bool {
+    /// The same turn, produced by `wire`.
+    #[must_use]
+    pub fn with_wire(mut self, wire: Wire) -> Self {
+        self.wire = wire;
+        self
+    }
+
+    /// The same turn with the provider's `items`, in the order it sent them.
+    #[must_use]
+    pub fn with_items(mut self, items: Vec<Value>) -> Self {
+        self.items = items;
+        self
+    }
+
+    /// Whether this turn was produced by the model alias `model` over `wire` at `endpoint`. All
+    /// three must match, and the model and the endpoint must be non-empty on both sides: an
+    /// unstamped turn, or a client that does not know its endpoint, matches nothing (fail closed).
+    pub fn is_bound_to(&self, model: &str, wire: Wire, endpoint: &str) -> bool {
         !self.model.is_empty()
             && !self.endpoint.is_empty()
             && !model.is_empty()
             && !endpoint.is_empty()
             && self.model == model
+            && self.wire == wire
             && self.endpoint == endpoint
+    }
+
+    /// The raw items to send back in place of this turn's neutral fields: `Some` only when the
+    /// turn is bound to the request's model, wire and endpoint ([`is_bound_to`](Self::is_bound_to))
+    /// and holds items; `None` otherwise, and the request renders the neutral fields. This is the
+    /// one place the rule is decided, so a wire never replays what another produced.
+    pub fn replay_items(&self, model: &str, wire: Wire, endpoint: &str) -> Option<&[Value]> {
+        (self.is_bound_to(model, wire, endpoint) && !self.items.is_empty())
+            .then_some(self.items.as_slice())
     }
 }
 
@@ -793,6 +881,10 @@ impl Usage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+// `Finished` carries the whole response, whose provider turn now holds the wire and the provider's
+// items (ADR 0097): one per call, and boxing it would break every consumer's pattern for a call
+// that costs a network round trip.
+#[allow(clippy::large_enum_variant)]
 pub enum ModelDelta {
     /// A piece of generated text.
     Text(String),
@@ -1156,18 +1248,21 @@ mod tests {
                 "reasoning": {"blocks": [{"text": "thought"}]},
             })
         );
-        assert!(provider.is_bound_to("gw-model", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("other", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("gw-model", "openai:fedcba9876543210"));
+        assert!(provider.is_bound_to("gw-model", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("other", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("gw-model", Wire::Chat, "openai:fedcba9876543210"));
         // Fail closed when either side is empty: an unstamped turn, or a client that does not
         // know its endpoint, matches nothing.
         assert!(
-            !ProviderTurn::new("", "openai:0123456789abcdef")
-                .is_bound_to("", "openai:0123456789abcdef")
+            !ProviderTurn::new("", "openai:0123456789abcdef").is_bound_to(
+                "",
+                Wire::Chat,
+                "openai:0123456789abcdef"
+            )
         );
-        assert!(!ProviderTurn::new("gw-model", "").is_bound_to("gw-model", ""));
-        assert!(!provider.is_bound_to("", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("gw-model", ""));
+        assert!(!ProviderTurn::new("gw-model", "").is_bound_to("gw-model", Wire::Chat, ""));
+        assert!(!provider.is_bound_to("", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("gw-model", Wire::Chat, ""));
     }
 
     #[test]
