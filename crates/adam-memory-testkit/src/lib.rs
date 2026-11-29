@@ -99,9 +99,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test kit asserts by unwrapping
 
 pub mod doubles;
+mod pass;
 mod promotion;
 mod reviewer;
 
+pub use pass::{
+    MakePass, PassFixture, PassStores, Say, Script, ScriptedReviewer, pass_cases, pass_doubles,
+};
 pub use promotion::{
     CandidatesFn, EvidenceFn, Rule, days_ago, lesson, promotion_cases, promotion_now, record,
     rule_doubles,
@@ -3082,5 +3086,67 @@ mod reviewer_tests {
     async fn the_test_reviewers_pass_the_cases_they_can() {
         reviewer_cases::a_verdict_always_has_a_bounded_reason(&RejectAll::default()).await;
         reviewer_cases::an_unreachable_reviewer_is_a_transient_error(&UnreachableReviewer).await;
+    }
+}
+
+#[cfg(test)]
+mod pass_tests {
+    use std::sync::Arc;
+
+    use adam_memory::DynPromotionPass;
+
+    use super::*;
+
+    fn builtin(fixture: &PassFixture, script: &Script) -> DynPromotionPass {
+        Arc::new(fixture.builtin(script))
+    }
+
+    mod reference_conforms {
+        use super::*;
+
+        promotion_pass_conformance!(builtin);
+    }
+
+    /// Run `case` against `make` on a task of its own: whether it panicked.
+    async fn fails<F, Fut>(case: F, make: MakePass) -> bool
+    where
+        F: FnOnce(MakePass) -> Fut,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::spawn(case(make)).await.is_err()
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_advances_on_a_failure_fails_the_failed_judge_case() {
+        fn make(fixture: &PassFixture, script: &Script) -> DynPromotionPass {
+            Arc::new(pass_doubles::WatermarkAlwaysAdvances(
+                fixture.builtin(script),
+            ))
+        }
+        assert!(fails(pass_cases::a_failed_judge_advances_nothing, make).await);
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_records_on_a_reject_fails_the_rejected_case() {
+        fn make(fixture: &PassFixture, script: &Script) -> DynPromotionPass {
+            Arc::new(pass_doubles::records_on_reject(fixture, script))
+        }
+        assert!(fails(pass_cases::a_rejected_candidate_is_never_served, make).await);
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_promotes_one_l1_scope_alone_fails_the_lone_scope_case() {
+        fn make(fixture: &PassFixture, script: &Script) -> DynPromotionPass {
+            Arc::new(pass_doubles::promotes_one_l1_scope_alone(fixture, script))
+        }
+        assert!(fails(pass_cases::one_l1_scope_alone_is_never_a_candidate, make).await);
+    }
+
+    #[tokio::test]
+    async fn a_pass_that_trusts_an_id_from_the_judge_fails_the_rule_case() {
+        fn make(fixture: &PassFixture, script: &Script) -> DynPromotionPass {
+            Arc::new(pass_doubles::TrustsAnyIdFromTheJudge::new(fixture, script))
+        }
+        assert!(fails(pass_cases::a_verdict_that_breaks_the_rule_is_refused, make).await);
     }
 }
