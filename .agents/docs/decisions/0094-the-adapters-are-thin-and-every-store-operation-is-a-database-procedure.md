@@ -7,7 +7,7 @@ and amends its decision 1.
 
 Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that commit; re-read them before a slice.
 
-**2026-11-29, phase E built** (MongoDB memory in one document, Q1 the pgmq path for the commit and the journal append: [section](#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29)). **2026-11-29, phase D built** (G1 MongoDB, D1 Redis, M1 for MongoDB, the SQLite claim fix: [section](#phase-d-mongodb-and-redis-built-2026-11-29)). **2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
+**2026-11-29, phase F** (the final B1 on PostgreSQL 18.7, release builds, the slice table closed: [section](#phase-f-the-final-b1-before-adr-0094-and-after-phase-e-2026-11-29)). **2026-11-29, phase E built** (MongoDB memory in one document, Q1 the pgmq path for the commit and the journal append: [section](#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29)). **2026-11-29, phase D built** (G1 MongoDB, D1 Redis, M1 for MongoDB, the SQLite claim fix: [section](#phase-d-mongodb-and-redis-built-2026-11-29)). **2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
 
 **2026-11-29, phase A built** (P3, P4, P5, K1 and the B1 harness, [measurements](#b1-measurements)): the rows of the survey
 below that name `commit_run`, `journal_put`, `commit_parts`, `write_body` and `plan_body` describe the code **before**
@@ -656,6 +656,241 @@ a multi-consumer case.
 lock keeps a duplicate from calling the function at all) and a second consumer on one queue (every conformance case already runs with
 several, and the function's compare is the L1 mutation list above, which `sixteen_queued_committers_have_one_winner` shares with the direct
 `concurrency.rs` case; that it fails the queued case too was not run).
+
+## Phase F: the final B1, before ADR 0094 and after phase E (2026-11-29)
+
+Every number here is **PostgreSQL 18.7** (the image of `compose.yaml`, pinned by digest, run in podman with
+`shared_preload_libraries=pg_stat_statements`), **MongoDB 8.0**, **Redis 8.2** (AOF on), SQLite bundled, all in a **release
+build** (`cargo test --release`; phase D found the debug SQLite misleading) on one 4 vCPU VM that other builds shared, so a p50 moves
+up to 2x between two runs. Each cell is the **best of two runs** (the lower p50, the lower min); read **min**, the fastest call, where
+the noise is high, and read a latency only where a count changed. The statements and commands do not depend on the load.
+
+* **Before** is `9ad5b053` (`main` before this branch; for SQLite `239d16df`, the harness and the trace hook on the unchanged store),
+  built from a `git archive` into its own target directory with the same harness files (PostgreSQL's from `cf1091a2` plus the min
+  column; the MongoDB and Redis harnesses are new in this phase and run on both trees). **After** is the branch at phase E.
+  The harnesses are `tests/baseline.rs` of each adapter, `crates/adam-store-mongodb/tests/memory_baseline.rs` and
+  `crates/adam-memory-redis/tests/baseline.rs`; `ADAM_B1_N` is 500 (PostgreSQL, SQLite) or 300 (MongoDB, Redis).
+* **PostgreSQL** counts the statements the server executes per call (`pg_stat_statements`, `track = top` set on the database: with
+  `track = all` a function's inner statements would be counted too). `ADAM_B1_ASSERT=1` passed: no operation is above one statement;
+  the `0` of the non-determinism row is one failed statement, which `pg_stat_statements` does not record. The suite runs with
+  `track = all` configured on the shared server, which is why the measurement used its own database.
+* **SQLite** counts the statements SQLite starts (`trace_v2`, `BEGIN` and `COMMIT` counted, a trigger's statements not).
+* **MongoDB** counts the commands the driver starts (command events, `hello`, `ping` and `endSessions` ignored).
+* **Redis** counts the calls the client sends (`evalsha` is one, whatever the script does inside) and, in the harness's own output, the
+  commands the server ran (a record is four inside its script: `HVALS`, `HSET` and the reads).
+
+### PostgreSQL (direct path)
+
+| operation | stmts before | stmts after | p50 before (µs) | p50 after (µs) | min before (µs) | min after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| create_run | 1 | 1 | 493 | 553 | 268 | 299 |
+| load_run | 1 | 1 | 109 | 114 | 91 | 91 |
+| load_head | 1 | 1 | 110 | 107 | 81 | 83 |
+| run_header | 1 | 1 | 109 | 99 | 91 | 88 |
+| open_run_for_conversation | 1 | 1 | 118 | 105 | 98 | 90 |
+| lease_until | 1 | 1 | 110 | 96 | 72 | 84 |
+| commit_run: headless | 1 | 1 | 641 | 602 | 291 | 336 |
+| commit_run: parked with a wake time | 1 | 1 | 710 | 712 | 299 | 390 |
+| commit_run: conflict (stale version) | 2 | 1 | 228 | 439 | 165 | 236 |
+| commit_run: missing run | 2 | 1 | 216 | 122 | 182 | 108 |
+| commit_run: with a head | 4 | 1 | 964 | 568 | 608 | 344 |
+| commit_run: head and first body (8 rows) | 7 | 1 | 1691 | 1036 | 1081 | 696 |
+| commit_run: head and body append (1 row) | 7 | 1 | 1721 | 1077 | 1078 | 681 |
+| commit_run: two blob references | 5 | 1 | 1185 | 819 | 704 | 441 |
+| journal_put: a new entry | 1 | 1 | 442 | 558 | 227 | 296 |
+| journal_put: a replay (same name) | 2 | 1 | 225 | 489 | 181 | 259 |
+| journal_put: another name (non-determinism) | 2 | 0 | 226 | 197 | 187 | 84 |
+| journal_get | 1 | 1 | 103 | 98 | 91 | 65 |
+| journal_list (all entries of the run) | 1 | 1 | 1185 | 1118 | 726 | 718 |
+| claim_due (limit 1) | 1 | 1 | 1296 | 1323 | 751 | 882 |
+| claim_due (pinned, limit 1) | 1 | 1 | 1300 | 1244 | 783 | 849 |
+| renew_lease | 1 | 1 | 400 | 449 | 226 | 209 |
+| release_lease | 1 | 1 | 105 | 109 | 81 | 78 |
+| activity | 1 | 1 | 898 | 1032 | 771 | 780 |
+| list_runs (prefix, page of 20) | 1 | 1 | 187 | 154 | 167 | 82 |
+| count_runs (prefix) | 1 | 1 | 123 | 44 | 94 | 38 |
+| push_put (replace) | 1 | 1 | 512 | 503 | 266 | 232 |
+| push_list | 1 | 1 | 99 | 26 | 89 | 21 |
+| push_claim_due (limit 1) | 1 | 1 | 582 | 800 | 361 | 410 |
+| push_commit | 1 | 1 | 476 | 668 | 285 | 337 |
+| push_delete | 1 | 1 | 295 | 465 | 166 | 143 |
+| put_blob (4 KiB, new) | 1 | 1 | 497 | 496 | 252 | 235 |
+| blob_stored | 1 | 1 | 100 | 60 | 71 | 21 |
+| get_blob (4 KiB) | 1 | 1 | 118 | 100 | 91 | 27 |
+| body_list (50 rows) | 1 | 1 | 165 | 166 | 138 | 102 |
+| gc_body (nothing to collect) | 1 | 1 | 121 | 367 | 94 | 160 |
+| purge_finished (5 finished runs per call) | 2 | 1 | 855 | 834 | 489 | 463 |
+| purge_blobs (nothing old enough) | 1 | 1 | 106 | 124 | 94 | 100 |
+| memory record (a new lesson) | – | 1 | – | 568 | – | 332 |
+| memory recall (one lesson) | – | 1 | – | 102 | – | 89 |
+| memory retire (already retired) | – | 1 | – | 503 | – | 295 |
+
+A commit with a head 4 to 1 statements and 0.61 to 0.34 ms min; with a head and a body 7 to 1 and 1.08 to 0.70 ms; with blob
+references 5 to 1; a stale or missing run 2 to 1; a replay 2 to 1; `purge_finished` 2 to 1. Every other count was one and stays one
+(R1 changed their form, not their count). Where the count did not move, the latency is within the noise (a p50 of a single-statement
+read moves from 99 to 114 µs both ways); the clear exceptions are that `gc_body` costs more (a function call and its `FOR` locks, 94
+to 160 µs min) and a headless commit's min is 0.29 to 0.34 ms (the row lock and the write key). Reads that are `STABLE` functions
+(`count_runs`, `push_list`, `blob_stored`, `get_blob`) read faster in this run; the cause is *unverified* (the plan is cached, the call
+is one `SELECT`), treat it as noise until a second machine confirms.
+
+### PostgreSQL, the queue path (Q1) against the direct path, the commit and the journal append only
+
+| operation | direct p50 (µs) | queue p50 (µs) | direct p99 (µs) | queue p99 (µs) | direct min (µs) | queue min (µs) | server statements, queue |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| commit_run: headless | 602 | 5095 | 1640 | 8536 | 336 | 3250 | 17 |
+| commit_run: parked with a wake time | 712 | 5198 | 1357 | 9610 | 390 | 3589 | 16 |
+| commit_run: conflict (stale version) | 439 | 4587 | 1038 | 7390 | 236 | 3351 | 18 |
+| commit_run: missing run | 122 | 4805 | 257 | 7997 | 108 | 3594 | 16 |
+| commit_run: with a head | 568 | 5043 | 1352 | 12396 | 344 | 3760 | 16 |
+| commit_run: head and first body (8 rows) | 1036 | 5843 | 2675 | 10831 | 696 | 4011 | 16 |
+| commit_run: head and body append (1 row) | 1077 | 5411 | 2441 | 9083 | 681 | 3763 | 16 |
+| commit_run: two blob references | 819 | 6339 | 2362 | 12635 | 441 | 3480 | 16 |
+| journal_put: a new entry | 558 | 5345 | 1164 | 10441 | 296 | 3391 | 17 |
+| journal_put: a replay (same name) | 489 | 5520 | 1562 | 17123 | 259 | 3739 | 16 |
+| journal_put: another name (non-determinism) | 197 | 5939 | 558 | 11707 | 84 | 3094 | 13 |
+
+Reading: **the queue adds 4 to 6 ms to the median (5 to 9x) and 3 to 3.5 ms to the fastest call**, and the p99 goes from 0.3-2.7 ms to
+7-17 ms. The server executes 13 to 18 statements per queued write (send, the poll, the consumer's read, the advisory lock, the answer
+check, the function, the answer insert, the archive, `BEGIN` and `COMMIT`) against one. The direct path is the default and passes the
+same conformance suite; what the queue buys is the order of arrival of one run's writes, which the row lock and the version compare
+already give, and it is the decision of the owner whether that is worth these numbers (decision 3 of the people page).
+
+### SQLite
+
+| operation | stmts before | stmts after | p50 before (µs) | p50 after (µs) | min before (µs) | min after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| create_run | 5 | 1 | 77 | 45 | 37 | 21 |
+| load_run | 1 | 1 | 27 | 21 | 15 | 7 |
+| load_head | 1 | 1 | 31 | 27 | 12 | 7 |
+| run_header | 1 | 1 | 29 | 25 | 10 | 7 |
+| open_run_for_conversation | 1 | 1 | 39 | 27 | 19 | 8 |
+| lease_until | 1 | 1 | 20 | 25 | 7 | 6 |
+| commit_run: headless | 5 | 1 | 71 | 57 | 42 | 29 |
+| commit_run: parked with a wake time | 5 | 1 | 74 | 59 | 36 | 29 |
+| commit_run: conflict (stale version) | 3 | 2 | 34 | 58 | 14 | 12 |
+| commit_run: missing run | 3 | 2 | 32 | 54 | 12 | 15 |
+| commit_run: with a head | 5 | 1 | 90 | 55 | 46 | 25 |
+| commit_run: head and first body (8 rows) | 15 | 5 | 224 | 151 | 89 | 53 |
+| commit_run: head and body append (1 row) | 8 | 5 | 287 | 404 | 67 | 74 |
+| commit_run: two blob references | 7 | 4 | 95 | 136 | 59 | 92 |
+| journal_put: a new entry | 3 | 1 | 34 | 66 | 15 | 48 |
+| journal_put: a replay (same name) | 4 | 1 | 35 | 52 | 14 | 15 |
+| journal_put: another name (non-determinism) | 4 | 2 | 37 | 35 | 15 | 15 |
+| journal_get | 1 | 1 | 30 | 24 | 9 | 5 |
+| journal_list (all entries of the run) | 1 | 1 | 676 | 480 | 383 | 402 |
+| claim_due (limit 1) | 5 | 1 | 86 | 169 | 38 | 90 |
+| claim_due (pinned, limit 1) | 5 | 1 | 96 | 163 | 55 | 91 |
+| renew_lease | 3 | 1 | 15 | 38 | 11 | 6 |
+| release_lease | 3 | 1 | 16 | 37 | 10 | 6 |
+| activity | 1 | 1 | 635 | 386 | 421 | 336 |
+| list_runs (prefix, page of 20) | 1 | 1 | 168 | 126 | 91 | 95 |
+| count_runs (prefix) | 1 | 1 | 43 | 19 | 18 | 8 |
+| push_put (replace) | 4 | 1 | 206 | 63 | 101 | 34 |
+| push_list | 1 | 1 | 29 | 36 | 14 | 19 |
+| push_claim_due (limit 1) | 5 | 1 | 95 | 130 | 48 | 77 |
+| push_commit | 3 | 1 | 97 | 38 | 55 | 18 |
+| push_delete | 3 | 1 | 36 | 26 | 18 | 12 |
+| put_blob (4 KiB, new) | 3 | 1 | 39 | 42 | 26 | 19 |
+| blob_stored | 1 | 1 | 13 | 29 | 7 | 5 |
+| get_blob (4 KiB) | 1 | 1 | 12 | 22 | 8 | 4 |
+| body_list (50 rows) | 1 | 1 | 49 | 103 | 40 | 45 |
+| gc_body (nothing to collect) | 3 | 1 | 16 | 33 | 13 | 31 |
+| purge_finished (5 finished runs per call) | 24 | 24 | 121 | 74 | 82 | 30 |
+| purge_blobs (nothing old enough) | 3 | 1 | 11 | 34 | 7 | 27 |
+
+Statements fell where the code spent them (create 5 to 1, headless commit 5 to 1, claim 5 to 1, a lease call 3 to 1, a push claim 5 to 1,
+a journal append 3 to 1, a first body 15 to 5). **A finding: in this run the claim got slower**, 38 to 90 µs min (`claim_due`) and 48 to 77
+(`push_claim_due`), although it is one statement instead of five: the claim now walks the due index past the leased rows (phase D's
+analysis) and the old five statements ran against a smaller scan. A due index that carries `lease_until` would skip them; it is a
+schema version and not done. `renew_lease` and `release_lease` read slower at p50 and equal or faster at min (the p50 of a 6 µs call is the
+machine). The p99 of a SQLite call is the WAL checkpoint.
+
+### MongoDB (store)
+
+| operation | cmds before | cmds after | p50 before (µs) | p50 after (µs) | min before (µs) | min after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| create_run | 1 | 1 | 223 | 214 | 165 | 162 |
+| load_run | 1 | 1 | 244 | 193 | 148 | 149 |
+| load_head | 2 | 2 | 483 | 395 | 365 | 308 |
+| run_header | 1 | 1 | 227 | 208 | 178 | 152 |
+| open_run_for_conversation | 1 | 1 | 226 | 212 | 157 | 154 |
+| lease_until | 1 | 1 | 196 | 216 | 130 | 85 |
+| commit_run: headless | 2 | 2 | 1579 | 1468 | 1098 | 954 |
+| commit_run: parked with a wake time | 2 | 2 | 1544 | 1345 | 1045 | 951 |
+| commit_run: conflict (stale version) | 1 | 1 | 675 | 543 | 391 | 325 |
+| commit_run: missing run | 1 | 1 | 546 | 451 | 278 | 265 |
+| commit_run: with a head | 2 | 2 | 1939 | 1272 | 1010 | 931 |
+| commit_run: head and first body (8 rows) | 4 | 4 | 3124 | 2637 | 2066 | 1721 |
+| commit_run: head and body append (1 row) | 4 | 4 | 2968 | 2311 | 1946 | 1453 |
+| commit_run: two blob references | 3 | 3 | 2126 | 1839 | 1423 | 1283 |
+| journal_put: a new entry | 2 | 2 | 1041 | 1216 | 567 | 855 |
+| journal_put: a replay (same name) | 2 | 1 | 945 | 497 | 479 | 292 |
+| journal_put: another name (non-determinism) | 2 | 1 | 605 | 358 | 404 | 294 |
+| journal_get | 1 | 1 | 184 | 166 | 148 | 134 |
+| journal_list (all entries of the run) | 2 | 2 | 3763 | 3737 | 2925 | 3016 |
+| claim_due (limit 1) | 3 | 1 | 2658 | 914 | 1625 | 585 |
+| claim_due (pinned, limit 1) | 3 | 1 | 2878 | 949 | 1738 | 583 |
+| renew_lease | 1 | 1 | 570 | 543 | 242 | 247 |
+| release_lease | 1 | 1 | 497 | 585 | 200 | 269 |
+| activity | 2 | 1 | 4138 | 3524 | 3234 | 3080 |
+| list_runs (prefix, page of 20) | 1 | 1 | 1193 | 1062 | 784 | 744 |
+| count_runs (prefix) | 1 | 1 | 944 | 889 | 640 | 594 |
+| push_put (replace) | 3 | 2 | 2072 | 1331 | 1228 | 599 |
+| push_list | 1 | 1 | 687 | 350 | 366 | 193 |
+| push_claim_due (limit 1) | 1 | 1 | 1585 | 1389 | 1053 | 972 |
+| push_commit | 1 | 1 | 801 | 691 | 435 | 407 |
+| push_delete | 1 | 1 | 200 | 358 | 157 | 158 |
+| put_blob (4 KiB, new) | 1 | 1 | 199 | 243 | 147 | 147 |
+| blob_stored | 1 | 1 | 189 | 284 | 151 | 149 |
+| get_blob (4 KiB) | 1 | 1 | 161 | 287 | 138 | 153 |
+| body_list (50 rows) | 1 | 1 | 1194 | 1298 | 696 | 797 |
+| gc_body (nothing to collect) | 1 | 1 | 398 | 242 | 197 | 191 |
+| purge_finished (5 finished runs per call) | 9 | 9 | 6159 | 6510 | 3086 | 3015 |
+| purge_blobs (nothing old enough) | 1 | 1 | 383 | 260 | 192 | 183 |
+
+The claim 3 to 1 commands (2.7 to 0.9 ms p50, 1.6 to 0.59 ms min), a journal replay and a non-determinism 2 to 1, `push_put` 3 to 2,
+`activity` 2 to 1. A new journal entry stays at two commands (the upsert, then the check that its run lives, never a transaction) and
+reads slower at min (0.57 to 0.86 ms: an update pipeline with an upsert costs more than a plain insert). `commit_run` is unchanged
+(the body's compensation stays, decision 4), as are `purge_finished` (a maintenance loop of nine commands per batch) and the reads.
+
+### MongoDB (memory)
+
+| operation | cmds before | cmds after | p50 before (µs) | p50 after (µs) | min before (µs) | min after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| record (a new lesson) | 2 | 1 | 739 | 1038 | 397 | 670 |
+| recall (one lesson) | 1 | 1 | 673 | 643 | 333 | 335 |
+| retire | 2 | 1 | 1192 | 957 | 689 | 568 |
+
+One command each (the lessons of an audience are one document, phase E). Latency: the record reads slower (0.40 to 0.67 ms min; one
+update pipeline over a document of lessons against an insert of a small one), the retire faster, the recall equal. The price of having
+no window is paid in the record, and it is the price the owner chose.
+
+### Redis (memory)
+
+| operation | round trips before | round trips after | p50 before (µs) | p50 after (µs) | min before (µs) | min after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| record (a new lesson) | 7 | 1 | 551 | 50 | 401 | 35 |
+| recall (one lesson) | 3 | 1 | 427 | 32 | 210 | 17 |
+| retire | 7 | 1 | 534 | 56 | 118 | 28 |
+
+A record, a retire and a recall are one client call each (the scripts), against 7, 7 and 3 round trips for the `WATCH`/`MULTI`/`EXEC`
+loop and its connection per call. The latency falls by a factor of 9 to 13 at p50. A stored lesson takes about 550 to 600 bytes
+(`used_memory` delta per record call, before: about 790), *unverified* across Redis versions.
+
+### Where the numbers do not support the design
+
+* SQLite `claim_due` and `push_claim_due` (above).
+* MongoDB `journal_put` of a new entry and the memory's `record` (a pipeline with an upsert is dearer than an insert).
+* The queue path (above).
+* `gc_body` on PostgreSQL (a function call for a statement that finds nothing).
+
+### Run in phase F
+
+On PostgreSQL 18.7, MongoDB 8.0 and Redis 8.2 with `ADAM_TEST_REQUIRE_DB=1`, in podman (the servers of the owner; this sandbox has no
+Docker): see the pull request for the exact results. The case `each_write_function_takes_the_weakest_lock_that_serialises_it` failed once in
+a full run on a loaded machine (its `at` was older than the configuration's due time, so the push claim found nothing to lock); it
+passes alone and now takes the time after the configuration exists. The pgmq SQL is `pgmq-extension/sql/pgmq.sql` of the tag `v1.13.2`,
+sha256 `35917a3c…93bf`, *verified 2026-11-29*, installed into a separate database.
 
 ## The survey: `adam-store-postgres`, operation by operation
 

@@ -130,16 +130,43 @@ flowchart LR
 
 ## Slices
 
-| Slice | What | Proof |
+| Slice | What | Status (2026-11-29) | What is left |
+|---|---|---|---|
+| P3 to P7, S1, S2 | 0082's unbuilt slices | **built** (PostgreSQL schema 13, SQLite schema 4) | nothing |
+| R1 | every read, create, lease call, push and blob call as a function | **built** | nothing |
+| K1 | the commit's write key and the recorded result | **built** in the three stores | an additive field of `RunUpdate`: implementers must store it |
+| L1 | the lock and ownership review of every function | **built** | nothing |
+| M1 | memory as functions, pipelines, scripts | **built** for PostgreSQL, MongoDB and Redis | the Evidence adapters, when they exist |
+| Q1 | the pgmq path | **built for the commit and the journal append only**, off by default | the other writes stay direct; no `LISTEN`/`NOTIFY` between processes; archive pruning is an operator job; the chart does not render `ADAM_STORE_WRITE_PATH`; ships only if the owner accepts its cost (below) |
+| L2, G1, D1 | SQLite prepared once; MongoDB one operation each; Redis scripts | **built** | MongoDB's journal append and push put stay at two operations (write, then check the run lives); no MongoDB transaction |
+| B1 | before and after | **built**, final numbers below | `ADAM_B1_ASSERT` is a manual gate: CI's PostgreSQL has no `pg_stat_statements` |
+
+### The final measurement
+
+Measured on 2026-11-29 on PostgreSQL 18.7, MongoDB 8.0 and Redis 8.2, in release builds, before this ADR (`9ad5b053`) and after phase E. Round trips are what the
+server is asked per call; times are the fastest call (min), because the machine was shared. The full tables, with the method, are on the
+[agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#phase-f-the-final-b1-before-adr-0094-and-after-phase-e-2026-11-29).
+
+| Operation | Before | After |
 |---|---|---|
-| P3 to P7, S1, S2 | 0082's unbuilt slices, as 0082 lists them | 0082's decisive cases and mutations |
-| R1 | every read, create, lease call, push put/list/delete and blob call as a function | `every_function_is_created_and_answers`; a statement count of 1 per operation |
-| K1 | the commit's write key and the recorded result | a retried commit lands once; a different commit at the same version is a `Conflict` |
-| L1 | the lock and ownership review of every function | the concurrency cases; each lock removed on purpose fails one |
-| M1 | memory (and later Evidence) as functions, pipelines, scripts | `memory_conformance!`, 16 writers on one audience stay within the limit |
-| Q1 | the pgmq path | the same suites with `queue`; a stalled consumer redelivered applies once |
-| L2, G1, D1 | SQLite prepared once; MongoDB one operation each; Redis scripts | the adapters' suites; the statement counts |
-| B1 | before and after | the table of statements and latencies in the pull request |
+| PostgreSQL commit with a head and a body | 7 statements, 1.08 ms | 1 statement, 0.70 ms |
+| PostgreSQL commit with a head | 4 statements, 0.61 ms | 1 statement, 0.34 ms |
+| PostgreSQL commit, stale version or missing run | 2 statements | 1 statement |
+| PostgreSQL journal replay | 2 statements | 1 statement |
+| every other PostgreSQL operation | 1 statement | 1 statement |
+| SQLite create, headless commit, claim | 5 statements each | 1 statement each |
+| SQLite lease call, journal append | 3 statements | 1 statement |
+| SQLite first body | 15 statements | 5 statements |
+| MongoDB claim | 3 commands, 1.6 ms | 1 command, 0.59 ms |
+| MongoDB journal replay, activity | 2 commands | 1 command |
+| MongoDB memory record, retire | 2 commands | 1 command |
+| Redis memory record, retire | 7 round trips, 0.40 ms | 1 round trip, 0.03 ms |
+| Redis memory recall | 3 round trips | 1 round trip |
+
+Not everything got faster. The SQLite claim is one statement instead of five but takes longer (0.09 ms against 0.04 ms, it walks leased
+rows in the due index), a new MongoDB journal entry and the MongoDB memory's record cost more (an update pipeline with an upsert), and
+**the pgmq path costs about 4 to 6 ms more per commit or journal append than the direct path (a headless commit: 0.6 ms to 5.1 ms median,
+1.6 ms to 8.5 ms p99)**. That last number is what the owner decides on: the queue is off by default and the shipped image does not build it.
 
 *Built 2026-11-29 (phase A):* P3, P4, P5 and K1, and the B1 harness with its first numbers; the proofs and the measurements are on the [agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#b1-measurements). 
 
@@ -171,3 +198,5 @@ flowchart LR
 - **The database's clock.** Unchanged from 0082.
 
 *Built 2026-11-29 (phase E, MongoDB memory and the pgmq path):* the owner asked for no assumption about time under races, so the MongoDB memory no longer has a second collection or a grace period: the lessons of an audience are **one document**, and `record`, `recall` and `retire` are each one atomic single-document operation (the limit and the upsert by root cause are decided in one update pipeline). Q1 is built as the smallest complete slice: `ADAM_STORE_WRITE_PATH=queue` (feature `pgmq`, off by default, refused at start without the feature or without pgmq in the database) sends **the commit and the journal append** through pgmq queues, a consumer applies each message in one transaction by calling the same function and records the answer, and the same conformance suite passes through it. The other writes stay direct. *Amended 2026-11-29:* decision 3's "whether the extension route needs a shared library is *unverified*" is **verified 2026-11-29** (pgmq 1.13.2's `pgmq.control`: `module_pathname = '$libdir/pgmq'`, so yes; the plain-SQL route needs none), and the consumer reads its message inside the apply transaction, so a consumer that dies leaves the message visible at once; the visibility timeout is the backstop for a consumer that commits its read and stalls. See the [agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29).
+
+*Built 2026-11-29 (phase F, the close):* the final B1 on PostgreSQL 18.7 (the table under *Slices*), the slice table above with what is left of each slice, and the READMEs of the touched crates. What is left is the owner's: whether Q1 ships (decision 3 says only if its cost is justified; the numbers are above), whether the chart renders `ADAM_STORE_WRITE_PATH`, and who prunes pgmq's archive tables. The facts about pgmq (its API, its `exactly once within a visibility timeout`) are *verified 2026-11-29* on the agent page; the behaviour under a transaction-mode pooler stays *unverified*.
