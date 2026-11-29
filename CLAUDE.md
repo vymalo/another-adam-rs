@@ -14,6 +14,17 @@ deployed by the chart in `deploy/coder`. Everything infrastructural is a trait w
 Start at `README.md`, then `docs/README.md`. This repository also **provides skills** to the repositories
 that integrate adam-rs.
 
+## How we work
+
+This repository follows AA-SSDLC. Load the `aa-ssdlc` skill before any change. It holds the
+gates, the risk tiers and the documentation rules. Install or update the skills with
+`npx skills add vaam-apps/aa-ssdlc`, pinned in `skills-lock.json`.
+
+Rules of this repository that override the skills:
+
+- ADRs use this repository's own format, not MADR's front matter and status values (see Rule 8).
+- Architecture stays in the single `docs/architecture.md`, not an arc42 folder (see Layout).
+
 ## Layout
 
 | Path | What |
@@ -95,10 +106,11 @@ hand (the coder workflow bumps it).
 Skills live in `.agents/skills/`. The vendored ones (`addyosmani/agent-skills`, `actionbook/rust-skills`,
 `leonardomso/rust-skills`, `docker/skills`) are pinned in `skills-lock.json`: update them with the skills CLI
 through `update-vendored-skills`, never by hand (licences: `third-party-notices.md`). **Precedence:** this
-file's *Rules* → first-party skills (`adam-*`) → vendored skills. Start with `using-agent-skills` if unsure.
+file's *Rules* → first-party skills (`adam-*`) → `aa-*` skills → vendored skills. Start with `using-agent-skills` if unsure.
 
 | When you are… | Use |
 |---|---|
+| Starting any change; the gates, risk tiers and change records | **`aa-ssdlc`** (it routes to the other `aa-*` skills) |
 | Writing or changing an agent that is only a folder | **`adam-agent-folder`** |
 | Hosting adam agents in a Rust program, adding a `#[tool]` | **`adam-embed`** |
 | Implementing or changing a `Store` or `Notifier` | **`adam-store-adapter`** |
