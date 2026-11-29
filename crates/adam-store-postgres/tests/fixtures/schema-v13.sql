@@ -147,7 +147,7 @@ CREATE OR REPLACE FUNCTION adam_claim_due(
                     AND (NOT in_pinned OR d.owner IS NULL OR d.owner = in_worker)
                   ORDER BY d.sched_at, d.id
                   LIMIT in_limit
-                  FOR UPDATE SKIP LOCKED
+                  FOR NO KEY UPDATE SKIP LOCKED
              ), claimed AS (
                  UPDATE adam_runs r
                     SET lease_owner = in_worker, lease_until = in_until,
@@ -173,6 +173,11 @@ CREATE OR REPLACE FUNCTION adam_journal_put(
          AS $fn$
          #variable_conflict use_column
          BEGIN
+             -- The run row first, in the weakest mode that keeps the run from being deleted under
+             -- the append (what the foreign key takes anyway): it conflicts with neither a commit's
+             -- `FOR NO KEY UPDATE` nor another append. A missing run falls through to the foreign
+             -- key's `23503`.
+             PERFORM 1 FROM adam_runs r WHERE r.id = in_run FOR KEY SHARE;
              INSERT INTO adam_journal AS j (run_id, seq, name, ok, payload, signature, recorded_at)
              VALUES (in_run, in_seq, in_name, in_ok, in_payload, in_signature, in_recorded_at)
              ON CONFLICT (run_id, seq) DO NOTHING
@@ -344,6 +349,12 @@ CREATE OR REPLACE FUNCTION adam_commit_run(
                     r.created_at, r.updated_at
                INTO id, agent, conversation_id, parent_id, status, wake_at, version, created_at,
                     updated_at;
+             IF NOT FOUND THEN
+                 -- The lock above makes this unreachable; if it ever is reached, the error rolls
+                 -- back the body rows and blob references this call wrote, which a quiet
+                 -- `conflict` answer would keep.
+                 RAISE EXCEPTION 'run % moved under its own lock', in_id USING ERRCODE = 'AD003';
+             END IF;
 
              IF in_has_body THEN
                  -- Superseded generations go after the update: a commit that lost named nothing.

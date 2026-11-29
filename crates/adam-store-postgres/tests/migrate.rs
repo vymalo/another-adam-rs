@@ -689,9 +689,11 @@ async fn a_version_7_schema_gets_the_served_column_without_a_rewrite() {
         .await
         .unwrap();
 
-    // Back to version 7: no served column.
+    // Back to version 7: no served column, and no `last_write_key` (version 12) either, so the
+    // upgrade adds both in their order.
     support::drop_sql_functions(&pool, &p).await;
     support::exec(&pool, &format!("ALTER TABLE {runs} DROP COLUMN served")).await;
+    support::exec(&pool, &format!("ALTER TABLE {runs} DROP COLUMN last_write_key")).await;
     support::exec(
         &pool,
         &format!("UPDATE {p}meta SET value = '7' WHERE key = 'schema_version'"),
