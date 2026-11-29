@@ -25,6 +25,7 @@ export const SECTIONS = Object.freeze({
   'Requests that are not a code change': { shared: false, why: 'names prepare_workspace, start_scratch, share_file and the scratch project: adam-only tools and features' },
   'What the person sees': { shared: false, why: "adam's working notes, turn_output, share_file and the steps panel: a product feature OpenCode does not have" },
   Tools: { shared: false, why: "the guide to adam's own tools, by name" },
+  Windows: { shared: false, why: "adam's window tools (open, look, act, close) from the orchestrator's MCP server, which the benchmark does not give OpenCode" },
   Helpers: { shared: false, why: "adam's explorer and reviewer subagents" },
   'Access tiers': { shared: false, why: "adam's access tiers (plan, edits, auto, bypass), which the benchmark does not set" },
   'How to work': { shared: true, owner: true, why: 'how to do the task: discover the checks, small steps, verify, fix, commit and open the pull request in one call' },
