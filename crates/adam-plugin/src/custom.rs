@@ -388,7 +388,7 @@ impl Pattern {
 /// What an observer wants to be told: the core catalogue, patterns, or nothing.
 ///
 /// A pattern is an exact name (`tool.completed`, `demo.published`), a namespace (`demo.*`) or
-/// everything (`*`). [`Subscriptions::core`], the default of [`Plugin::subscriptions`](crate::Plugin::subscriptions),
+/// everything (`*`). [`Subscriptions::core`], the default of `crate::Plugin::subscriptions`,
 /// is every event of the core catalogue and no custom one: an observer written before custom events
 /// existed receives what it always did, and a custom event reaches only an observer that asks.
 #[derive(Debug, Clone, PartialEq, Eq)]

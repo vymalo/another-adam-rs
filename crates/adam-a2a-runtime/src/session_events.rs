@@ -176,6 +176,12 @@ pub(crate) struct Seen {
     pub closing_round: bool,
     /// Closed on the wire (see `wire_state`).
     pub closed: bool,
+    /// The session was **deleted** ([ADR 0054], decision 10): it is gone from every listing, so the
+    /// only step that says it is the one built from its tombstone, and its `closed` event says
+    /// `deleted: true`.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub deleted: bool,
     /// What the session was started with (ADR 0054); `None` when it has no configuration.
     pub config: Option<adam_runtime::SessionConfig>,
 }
@@ -214,6 +220,10 @@ impl Seen {
         }
         if let Some(report) = report {
             object["report"] = json!(report.word());
+        }
+        // Only a deleted session's `closed` event says so; every other event leaves it out.
+        if self.deleted && event == Event::Closed {
+            object["deleted"] = json!(true);
         }
         object
     }
@@ -325,6 +335,10 @@ impl SessionsTracker {
         self.failed = false;
         let status = &quiet(status);
         let mut events = Vec::new();
+        // The sessions the listing still shows: a known one it no longer shows was deleted, and
+        // said so once, below.
+        let listed: std::collections::HashSet<RunId> =
+            now.iter().map(|cached| cached.seen.session).collect();
         for now in now {
             let prev = self.known.get(&now.seen.session).map(|c| c.seen.clone());
             // A round that was working and is gone from view (a newer one started) ended unseen:
@@ -353,6 +367,36 @@ impl SessionsTracker {
                 before = Some(step.clone());
             }
             self.known.insert(now.seen.session, now);
+        }
+        // A session the listing no longer shows was deleted ([ADR 0054] decision 10): its `closed`
+        // event says `deleted: true`, and it is forgotten, since no listing brings it back. A
+        // session that vanished for another reason (retention purging its rounds) is forgotten in
+        // silence, as before.
+        //
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        let vanished: Vec<RunId> = self
+            .known
+            .keys()
+            .filter(|session| !listed.contains(*session))
+            .copied()
+            .collect();
+        for session in vanished {
+            let Some(cached) = self.known.remove(&session) else {
+                continue;
+            };
+            if let Some(deleted) = backend.deleted(caller, context_id, &cached.seen).await {
+                for event in diff(Some(&cached.seen), &deleted) {
+                    events.push(TaskEvent::Status(TaskStatusUpdateEvent {
+                        task_id: task_id.to_owned(),
+                        context_id: context_id.to_owned(),
+                        status: status.clone(),
+                        metadata: Some(HashMap::from([(
+                            CHILD_SESSIONS_EXTENSION.to_owned(),
+                            deleted.event_object(event),
+                        )])),
+                    }));
+                }
+            }
         }
         events
     }
@@ -400,6 +444,27 @@ impl RuntimeTaskBackend {
         Some(out)
     }
 
+    /// The `Seen` of a session the listing no longer shows because it was **deleted** ([ADR 0054]
+    /// decision 10): the step that turns `prev` into a session that is closed and gone, whose
+    /// `closed` event says `deleted: true`. `None` when the session vanished for another reason (its
+    /// rounds purged by retention), which nothing is said of.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    async fn deleted(&self, caller: &Caller, context: &str, prev: &Seen) -> Option<Seen> {
+        if !self
+            .session_deleted(caller, context, prev.session)
+            .await
+            .ok()?
+        {
+            return None;
+        }
+        Some(Seen {
+            closed: true,
+            deleted: true,
+            ..prev.clone()
+        })
+    }
+
     async fn seen_of(&self, context: &str, s: &SessionSummary) -> Option<Seen> {
         let state = match s.state {
             // Only an open round can wait for the person, and only its view says so. A view that
@@ -430,6 +495,9 @@ impl RuntimeTaskBackend {
             state,
             closing_round: s.closing,
             closed: wire_state(s.state, s.closes()) == "closed",
+            // A listing never shows a deleted session (the runtime drops it), so a row it does
+            // show is one that was not deleted.
+            deleted: false,
         })
     }
 
@@ -477,6 +545,7 @@ mod tests {
             closing_round: false,
             closed,
             config: None,
+            deleted: false,
         }
     }
 
@@ -777,6 +846,21 @@ mod tests {
         fn init(&self, _input: Inbound) -> Result<Value, AgentError> {
             Ok(json!({}))
         }
+
+        /// A real helper's loop carries the session header the payload names into the round's state,
+        /// which is where a closing round's tombstone lands (`delete` included): this stub does the
+        /// same, so a round it starts reads as the round it is.
+        fn init_continuing(
+            &self,
+            input: Inbound,
+            _prior: &Value,
+            _prior_run: RunId,
+        ) -> Result<Value, AgentError> {
+            Ok(match input.payload.get(SESSION_STATE_KEY) {
+                Some(header) => json!({ SESSION_STATE_KEY: header }),
+                None => json!({}),
+            })
+        }
     }
 
     /// A session with one round of `status`, as `list_sessions` reads it: round 1 is the run whose
@@ -984,5 +1068,190 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["opened", "reported:blocked"], "{said:?}");
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // `close.delete`: the session is gone, and its `closed` event says so.
+    // ---------------------------------------------------------------------------------------
+
+    /// A `close` message that deletes the session, and the `Asked` the front reads from it (through
+    /// `asked`, so the wire form is exercised, not a hand-built value).
+    fn a_delete(backend: &RuntimeTaskBackend) -> (a2a::Message, crate::child_sessions::Asked) {
+        let mut message = a2a::Message::new(a2a::Role::User, vec![a2a::Part::text("close")]);
+        message.message_id = "msg-delete".into();
+        message.metadata = Some(HashMap::from([(
+            CHILD_SESSIONS_EXTENSION.to_owned(),
+            json!({"close": {"delete": true}}),
+        )]));
+        let sessions = backend
+            .child_sessions()
+            .expect("the backend serves sessions");
+        let asked = crate::child_sessions::asked(&message, sessions).expect("a close is read");
+        (message, asked)
+    }
+
+    /// The events `events` says, as `event` or `event:report`, with whether each says `deleted`.
+    fn said(events: &[TaskEvent]) -> Vec<(String, bool)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                TaskEvent::Status(update) => update
+                    .metadata
+                    .as_ref()
+                    .and_then(|m| m.get(CHILD_SESSIONS_EXTENSION))
+                    .map(|o| {
+                        let word = match o["report"].as_str() {
+                            Some(report) => {
+                                format!("{}:{report}", o["event"].as_str().unwrap_or("?"))
+                            }
+                            None => o["event"].as_str().unwrap_or("?").to_owned(),
+                        };
+                        (word, o["deleted"] == json!(true))
+                    }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A session closed with `delete` is **gone**: no longer in the sessions object, its `closed`
+    /// event says `deleted: true`, the answer's session object says it too, and a later message to
+    /// its context is `TaskNotFound` (the context is known and gone, not unknown).
+    ///
+    /// Both cases the front has: an idle session (a round that only closes it, whose header already
+    /// says `deleted`) and a working one (the round cancelled and tombstoned in one commit).
+    #[tokio::test]
+    async fn a_session_closed_with_delete_is_gone_and_says_deleted() {
+        for status in [RunStatus::Done, RunStatus::Runnable] {
+            let store: DynStore = Arc::new(MemoryStore::new());
+            let backend = backend(Runtime::builder(store.clone()));
+            let caller = Caller::new("alice");
+            let context = "ctx-1";
+            let session = a_session(&store, &encode_conversation("alice", context), status).await;
+            // The parent's stream knows the session before it is deleted.
+            let mut tracker = SessionsTracker::seed(&backend, &caller, context, 1)
+                .await
+                .expect("seed");
+            assert_eq!(
+                backend
+                    .sessions_object(&caller, context)
+                    .await
+                    .expect("a listing")["sessions"]
+                    .as_array()
+                    .map(Vec::len),
+                Some(1),
+                "{status:?}: the session is listed before the delete"
+            );
+
+            let (message, asked) = a_delete(&backend);
+            let answer = backend
+                .message_to_session(&caller, &message, None, context, session, &asked)
+                .await
+                .expect("the delete is answered");
+            let object = &answer.metadata.as_ref().expect("metadata")[CHILD_SESSIONS_EXTENSION];
+            assert_eq!(object["deleted"], json!(true), "{status:?}: {object}");
+            assert_eq!(object["state"], "closed", "{status:?}: {object}");
+
+            assert_eq!(
+                backend
+                    .sessions_object(&caller, context)
+                    .await
+                    .expect("a listing")["sessions"],
+                json!([]),
+                "{status:?}: a deleted session is never in the sessions object"
+            );
+            let events = tracker
+                .refresh(&backend, &caller, "task-1", context, 1, &working())
+                .await;
+            assert_eq!(
+                said(&events),
+                [("closed".to_owned(), true)],
+                "{status:?}: its closed event says deleted"
+            );
+            // Forgotten: a later listing says nothing of it again.
+            let events = tracker
+                .refresh(&backend, &caller, "task-1", context, 2, &working())
+                .await;
+            assert!(
+                said(&events).is_empty(),
+                "{status:?}: {}",
+                said(&events).len()
+            );
+
+            // The context is known and gone, which the contract tells from an unknown one.
+            let (message, asked) = a_delete(&backend);
+            let refused = backend
+                .message_to_session(&caller, &message, None, context, session, &asked)
+                .await
+                .expect_err("a deleted session takes no message");
+            assert!(
+                matches!(refused, adam_a2a::BackendError::TaskNotFound(_)),
+                "{status:?}: {refused:?}"
+            );
+            // Its rounds are gone with it: a read of the round the delete answered with is
+            // `TaskNotFound`, not a task.
+            let mut activated = Caller::new("alice");
+            activated.extensions = vec![CHILD_SESSIONS_EXTENSION.to_owned()];
+            assert!(
+                backend
+                    .locate(&activated, &answer.id)
+                    .await
+                    .expect("a read")
+                    .is_none(),
+                "{status:?}: a round of a deleted session is TaskNotFound"
+            );
+        }
+    }
+
+    /// The positive control for the test above: a session closed **without** `delete` is still
+    /// listed as closed, and its `closed` event does not say `deleted`.
+    #[tokio::test]
+    async fn a_session_closed_without_delete_stays_listed_and_says_nothing_of_deleted() {
+        let store: DynStore = Arc::new(MemoryStore::new());
+        let backend = backend(Runtime::builder(store.clone()));
+        let caller = Caller::new("alice");
+        let context = "ctx-1";
+        let session = a_session(
+            &store,
+            &encode_conversation("alice", context),
+            RunStatus::Done,
+        )
+        .await;
+        let mut tracker = SessionsTracker::seed(&backend, &caller, context, 1)
+            .await
+            .expect("seed");
+        let mut message = a2a::Message::new(a2a::Role::User, vec![a2a::Part::text("close")]);
+        message.message_id = "msg-close".into();
+        message.metadata = Some(HashMap::from([(
+            CHILD_SESSIONS_EXTENSION.to_owned(),
+            json!({"close": {}}),
+        )]));
+        let sessions = backend
+            .child_sessions()
+            .expect("the backend serves sessions");
+        let asked = crate::child_sessions::asked(&message, sessions).expect("a close is read");
+        backend
+            .message_to_session(&caller, &message, None, context, session, &asked)
+            .await
+            .expect("the close is answered");
+        let listed = backend
+            .sessions_object(&caller, context)
+            .await
+            .expect("a listing");
+        assert_eq!(
+            listed["sessions"][0]["state"], "closed",
+            "a closed session is still listed: {listed}"
+        );
+        assert!(
+            listed["sessions"][0].get("deleted").is_none(),
+            "a close that does not delete says nothing of it: {listed}"
+        );
+        let events = tracker
+            .refresh(&backend, &caller, "task-1", context, 1, &working())
+            .await;
+        let closed: Vec<_> = said(&events)
+            .into_iter()
+            .filter(|(event, _)| event == "closed")
+            .collect();
+        assert_eq!(closed, [("closed".to_owned(), false)], "{events:?}");
     }
 }

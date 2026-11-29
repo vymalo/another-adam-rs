@@ -508,6 +508,7 @@ where a store is involved (`crates/adam-llm-agent/tests/sessions.rs` holds the s
 * Files: `crates/adam-a2a-runtime/src/child_sessions.rs`, `session_events.rs`, `crates/adam-a2a` (the card's `agents[].config`).
 * Accepted when: `start.config`, `edit` and `close.delete` behave as the tools do, refusals are `InvalidParams` before any write,
   the session object and events carry `config` and `deleted`, and a deleted session's context is `TaskNotFound`.
+* *Built 2026-11-28 (ANR-227):* see the amendment at the end of this page.
 
 **11. The model** (new infrastructure: the deployment's alias facts). Depends on 1.
 * Files: `crates/adam-agent-fs/src/schema/agent.rs` (`models:`), `crates/adam-service/src/config.rs` (`MODEL_ALIASES`,
@@ -586,3 +587,41 @@ Slice 4 is built as decision 11 reads, with these decisions where it left a choi
    helper's *working* round does not read an edit mid-round — the options it takes (`timeLimit`, `maxRounds`) are next-round
    ones, so the edit waits in its inbox and the next round carries it; the A2A front still starts every round with the helper's
    `within` and does not read the session's own `timeLimit` (a gap that predates this slice).
+
+## Amended 2026-11-28 (slice 10, the A2A front)
+
+Slice 10 is built against the contract's amendment of 2026-11-28 (ANR-224, `vymalo/another-agentic-system` commit
+`c0cd2302`, `docs/api/child-sessions-v1.md`; *verified 2026-11-28* by reading that file at `origin/main`), with these
+decisions where it left a choice.
+
+1. **`close.delete` is the tools' delete, not a second one.** `delete: true` implies `cancel`; a working round is cancelled and
+   tombstoned **in one commit** (`Runtime::delete_session_round`, as `subagent_close` does), so the session is gone from every
+   listing the moment its round stops and no report of it is due; an idle or closed session gets a closing round whose header
+   already says `deleted`, which is also what the tool does. The answer is that round's task, and its session object is built
+   from the tombstone (`deleted: true`, `state: closed`, `closing: false`: the round is already cancelled and the session is
+   gone, so nothing is waited for), because no view reports the session any more.
+2. **The `closed` event of a deleted session says `deleted: true`.** The tracker only ever sees listings, and a deleted session
+   is dropped from every one, so a session it knew and no longer sees is read for its tombstone: if it was deleted, its `closed`
+   event is emitted with `deleted: true` and it is forgotten; a session that vanished for another reason (retention purging its
+   rounds) is forgotten in silence. `Runtime::session_deleted` is the read, and it states the "a tombstone on any round counts"
+   rule once, for the listing, the view and this.
+3. **`TaskNotFound` for a deleted session's context and rounds.** `session_view` answers `None` for a deleted session and for an
+   unknown one alike; the contract tells them apart (`TaskNotFound` for a context that is known and gone, `InvalidParams` for an
+   unknown one). The front asks `session_deleted` before it refuses, on a message to a child context, on a message naming a round
+   and on a read or cancel of one.
+4. **The card's `agents[].config` lists only what this build's front takes**, so a client that sends only what the card lists is
+   never refused: the ten members of `start.config` (`instructions`, `reportSchema`, `models` and `skills` belong to later
+   slices and are not listed). The bounds are the helper's `SessionBounds`, the same ones `admit` holds a request to: a range's
+   `max` is the bound and is absent where there is none (`timeLimit` with no folder limit) or where the deployment does not know
+   it (`contextWindow`, whose ceiling is the model's window); `contextWindow`'s `min` is the floor for the largest answer the
+   helper admits, so any window the card offers is admitted whatever `maxOutputTokens` the client sends beside it. A remote
+   helper lists only `timeLimit` and `maxRounds`. `tools` and `denyTools` are listed only when every name the helper can be
+   offered is known (a partial set would under-offer) and at most `MAX_SESSION_TOOL_ENTRIES` of them, since a longer set could
+   not be sent back whole. A helper whose bounds this process does not know lists no `config`, as it refuses every
+   `start.config`.
+5. **A malformed config is no config at all** (`adam_a2a::ChildSessionInfo::with_config` validates it against section 1: the
+   two forms per option, whole numbers to 2^53, `max` at least `min`, 1 to 256 names of 1 to 200 characters none blank, at most
+   32 options, an option the page does not name ignored and an empty object as none). The helper is still offered and a client
+   draws no form from it; nothing is removed (fail closed, ADR 0008).
+6. **Not changed here:** `start.config` still takes the ten members it took (this slice adds no option), and the front still
+   starts every round with the helper's `within` and does not read the session's own `timeLimit` (the gap recorded above).
