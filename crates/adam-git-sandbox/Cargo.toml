@@ -41,7 +41,7 @@ base64.workspace = true
 mimalloc = { workspace = true, optional = true }
 # `kill_process_group`, `umask` and `openat` as safe functions, so the crate stays `forbid(unsafe_code)`.
 # Already in the tree through `adam-service` and `adam-workspace`.
-rustix = { version = "1", default-features = false, features = ["fs", "process", "std"] }
+rustix = { workspace = true, features = ["fs", "process", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
