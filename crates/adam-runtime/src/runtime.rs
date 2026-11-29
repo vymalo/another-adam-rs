@@ -1401,9 +1401,7 @@ impl Runtime {
         for registered in self.inner.agents.values() {
             let (newest, oldest) = match registered {
                 Registered::Agent(agent) => (agent.replay_epoch(), agent.min_replay_epoch()),
-                Registered::Starter(starter) => {
-                    (starter.replay_epoch(), starter.replay_epoch())
-                }
+                Registered::Starter(starter) => (starter.replay_epoch(), starter.replay_epoch()),
             };
             range = Some(match range {
                 None => (newest, oldest),

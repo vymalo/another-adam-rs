@@ -2656,7 +2656,10 @@ pub mod cases {
         assert_eq!(activity.busy, 0);
         assert!(activity.next_due_at.is_none());
         assert!(
-            activity.open_runs.as_ref().is_none_or(|open| open.is_empty()),
+            activity
+                .open_runs
+                .as_ref()
+                .is_none_or(|open| open.is_empty()),
             "{:?}",
             activity.open_runs
         );
@@ -2672,7 +2675,13 @@ pub mod cases {
         let agent = agent();
         let agents = vec![agent.clone()];
         let t = now();
-        if store.activity(&agents, t).await.unwrap().open_runs.is_none() {
+        if store
+            .activity(&agents, t)
+            .await
+            .unwrap()
+            .open_runs
+            .is_none()
+        {
             assert!(
                 !projects_epochs,
                 "this adapter projects a run's journal epoch, and answered unknown"

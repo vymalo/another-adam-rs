@@ -44,8 +44,8 @@ pub mod memory;
 pub mod push;
 pub mod query;
 
-use std::collections::BTreeMap;
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
