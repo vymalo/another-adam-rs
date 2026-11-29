@@ -156,3 +156,20 @@ costs them.
 * **One generic wire with provider quirks.** That is today's `adam-model-openai` and it already carries four gateways' extensions; a fourth shape would make the quirks collide.
 * **One crate with three modules.** Simpler to publish, but a Responses change would rebuild and retest the other two, and a host could not leave the others out.
 * **Refuse a switch.** The person may have a good reason; informing is enough, and `MODEL_SWITCH_CONFIRM` is there for the deployment that disagrees.
+
+## Amended 2026-11-29: the owner's answers
+
+* **A switch asks first.** Asked what adam does by default when a person switches model or gateway mid-run, the owner
+  answered *"Require confirmation"*. Decision 5 changes: the warning is the same, but the run **waits for the person's
+  confirmation** before the first call on the new binding; a refusal keeps the run on its binding. `MODEL_SWITCH_CONFIRM`
+  (*proposed*) now defaults to `on`, and a deployment may set `off` to warn and proceed. A switch the person did not
+  choose (the locked-model fallback) still proceeds with the warning, since nobody is there to ask. The alternative
+  rejected *"Refuse a switch"* stands; W4 builds the confirmation.
+* **A group's or a mode's words move into the history.** Loading a group or changing the mode still appended its words
+  to the system prompt, which on Responses costs the cache of the whole input (W3's finding). The owner chose to *"Move
+  into history"*: those words become an in-history record at the point of the load or the change, like the tools
+  added (W3's `Message::ToolsAdded`), and the system prompt of a run never changes after its first call. A compaction
+  folds them back into the prompt. This is a slice of its own, W3b, after W3.
+* **Anthropic restricts by refusal.** For the Anthropic wire (W5) the owner chose *"auto + refusal"*: the tier and modes
+  never change `tool_choice` there (it stays `auto`), because a changed `tool_choice` invalidates Anthropic's messages
+  cache; the call-time refusal enforces the restriction.
