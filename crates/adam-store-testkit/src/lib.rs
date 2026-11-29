@@ -267,6 +267,25 @@ macro_rules! worker_leases_conformance {
     };
 }
 
+/// Generate the per-epoch activity case for a store that does or does not project a run's journal
+/// epoch yet: `activity_epoch_conformance!(make_store, true)` for a store that answers the counts,
+/// `false` for one that answers `None` until ANR-1575. A store that declares `true` and answers
+/// unknown **fails**, so a regression is not mistaken for an adapter that has not caught up.
+#[macro_export]
+macro_rules! activity_epoch_conformance {
+    ($make:path, $projects:literal) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn activity_counts_open_runs_by_epoch() {
+            let Some(store) = $make().await else {
+                $crate::skipped("activity_counts_open_runs_by_epoch: store not configured");
+                return;
+            };
+            store.migrate().await.expect("migrate");
+            $crate::cases::activity_counts_open_runs_by_epoch(store, $projects).await;
+        }
+    };
+}
+
 /// Generate one `#[tokio::test]` per activity conformance case. `$make` is a path to an
 /// `async fn() -> Option<DynStore>`, like [`store_conformance!`].
 ///
@@ -2617,22 +2636,71 @@ pub mod cases {
         );
         store.release_lease(run.id, "w1").await.unwrap();
         assert_eq!(store.activity(&agents, claim_at).await.unwrap().busy, 0);
-        assert_eq!(
-            store
-                .activity(&["another-agent".into()], claim_at)
-                .await
-                .unwrap(),
-            adam_core::StoreActivity::default(),
-            "another agent's runs are not counted"
+        let other = store
+            .activity(&["another-agent".into()], claim_at)
+            .await
+            .unwrap();
+        assert_eq!(other.busy, 0, "another agent's runs are not counted");
+        assert!(
+            other.open_runs.as_ref().is_none_or(|open| open.is_empty()),
+            "and they are in no epoch's count"
         );
     }
 
-    /// With no open run, `busy` is 0 and there is no next due time.
+    /// With no open run, `busy` is 0, there is no next due time, and the per-epoch view is empty —
+    /// `Some` of an empty map for a store that projects the epoch, `None` for one that cannot yet
+    /// (ANR-1575).
     pub async fn activity_is_empty_without_open_runs(store: DynStore) {
         let agents = vec![agent()];
+        let activity = store.activity(&agents, now()).await.unwrap();
+        assert_eq!(activity.busy, 0);
+        assert!(activity.next_due_at.is_none());
+        assert!(
+            activity.open_runs.as_ref().is_none_or(|open| open.is_empty()),
+            "{:?}",
+            activity.open_runs
+        );
+    }
+
+    /// Open runs are counted by the journal epoch they started on ([ADR 0076], ANR-1574): a run at
+    /// epoch 1 and one at epoch 2 give both counts, and a store with none gives an empty map. An
+    /// adapter that cannot project a run's epoch yet answers `None` — unknown, never "no open
+    /// runs" — and the case says which card adds it.
+    ///
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub async fn activity_counts_open_runs_by_epoch(store: DynStore, projects_epochs: bool) {
+        let agent = agent();
+        let agents = vec![agent.clone()];
+        let t = now();
+        if store.activity(&agents, t).await.unwrap().open_runs.is_none() {
+            assert!(
+                !projects_epochs,
+                "this adapter projects a run's journal epoch, and answered unknown"
+            );
+            crate::skipped(
+                "activity_counts_open_runs_by_epoch: this adapter does not project a run's journal \
+                 epoch yet (ANR-1575)",
+            );
+            return;
+        }
+        // A run carries its epoch in its state: the v4 envelope's `epoch`, which is where a run
+        // started before the head format existed keeps it too.
+        for epoch in [1, 2] {
+            store
+                .create_run(NewRun::new(&agent, json!({ "n": epoch, "epoch": epoch })))
+                .await
+                .unwrap();
+        }
+        let open = store
+            .activity(&agents, t)
+            .await
+            .unwrap()
+            .open_runs
+            .expect("projected above");
         assert_eq!(
-            store.activity(&agents, now()).await.unwrap(),
-            adam_core::StoreActivity::default()
+            open,
+            std::collections::BTreeMap::from([(1, 1), (2, 1)]),
+            "both epochs, one open run each"
         );
     }
 

@@ -4,6 +4,7 @@
 //! when no open run is waiting>}`. It carries no run content and no secret. The route sits behind
 //! the same bearer authentication as every route but `/healthz`.
 
+use std::sync::Arc;
 use adam_core::{DynStore, store::now};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -13,18 +14,24 @@ use serde_json::{Value, json};
 
 /// The route for `agents`, over `store`, with the journal epochs its agents replay
 /// ([`Runtime::epoch_range`](adam_runtime::Runtime::epoch_range)).
+///
+/// The range is a **function read per request**, not a value captured when the router is built: the
+/// answer must describe the registration as it is when the request is served, so a test can register
+/// a second agent between two calls and see the answer follow (ANR-1574).
 pub(crate) fn router(
     store: DynStore,
     agents: Vec<String>,
-    epochs: Option<(u32, u32)>,
+    epochs: impl Fn() -> Option<(u32, u32)> + Send + Sync + 'static,
 ) -> Router {
     Router::new()
         .route("/internal/activity", get(activity))
-        .with_state((store, agents, epochs))
+        .with_state((store, agents, Arc::new(epochs)))
 }
 
+type EpochSource = Arc<dyn Fn() -> Option<(u32, u32)> + Send + Sync>;
+
 async fn activity(
-    State((store, agents, epochs)): State<(DynStore, Vec<String>, Option<(u32, u32)>)>,
+    State((store, agents, epochs)): State<(DynStore, Vec<String>, EpochSource)>,
 ) -> Result<Json<Value>, StatusCode> {
     match store.activity(&agents, now()).await {
         Ok(activity) => {
@@ -44,7 +51,7 @@ async fn activity(
             // The range and the per-epoch counts are what a rolling deploy's drain reads
             // (ADR 0076): an absent `openRuns` means the store cannot project epochs, never "no
             // open runs".
-            if let Some((replay, min)) = epochs {
+            if let Some((replay, min)) = epochs() {
                 body["replayEpoch"] = json!(replay);
                 body["minReplayEpoch"] = json!(min);
             }

@@ -603,7 +603,10 @@ fn a2a_features(
         options = options.with_protected_routes(crate::activity::router(
             service.runtime.store().clone(),
             service.runtime.agent_names(),
-            service.runtime.epoch_range(),
+            {
+                let runtime = service.runtime.clone();
+                move || runtime.epoch_range()
+            },
         ));
     }
     let mut deliverer = None;
@@ -1106,7 +1109,10 @@ async fn run(
         crate::activity::router(
             service.runtime.store().clone(),
             service.runtime.agent_names(),
-            service.runtime.epoch_range(),
+            {
+                let runtime = service.runtime.clone();
+                move || runtime.epoch_range()
+            },
         )
     };
     // A worker's probe listener keeps the route only when it has no listener of its own.

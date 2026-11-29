@@ -476,7 +476,12 @@ async fn the_activity_route_needs_the_bearer_and_reports_an_idle_store() {
         .await
         .expect("an answer");
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body.trim(), r#"{"busy":0}"#);
+    assert_eq!(
+        body.trim(),
+        r#"{"busy":0,"replayEpoch":0,"minReplayEpoch":0}"#,
+        "the range is the agent's (0..=0 here), and `openRuns` is absent: this store does not \
+         project a run's epoch yet, which is unknown, not empty"
+    );
     running.finish().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -519,7 +524,12 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
         .await
         .expect("an answer");
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body.trim(), r#"{"busy":0}"#);
+    assert_eq!(
+        body.trim(),
+        r#"{"busy":0,"replayEpoch":0,"minReplayEpoch":0}"#,
+        "the same answer on the activity listener: the range, and no `openRuns` from a store \
+         that does not project the epoch yet"
+    );
     for token in [None, Some("wrong"), Some("serve-test-token")] {
         assert_eq!(
             get_with(own, "/internal/activity", token)
