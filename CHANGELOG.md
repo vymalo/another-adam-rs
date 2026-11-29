@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.9.0](https://github.com/vymalo/another-adam-rs/compare/v0.8.0...v0.9.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* only tokio::sync, no lock, once-cell or channel of std anywhere (ADR 0101) ([#702](https://github.com/vymalo/another-adam-rs/issues/702))
+
+### Features
+
+* **config:** every variable of adam-coder and adam-agent is a key, read through the loader (ADR 0099 C2) ([#704](https://github.com/vymalo/another-adam-rs/issues/704)) ([1c11641](https://github.com/vymalo/another-adam-rs/commit/1c116411f27a30d334199ecf6acfadb774d10650))
+* **model-anthropic:** the Anthropic Messages wire (ADR 0097 W5) ([#700](https://github.com/vymalo/another-adam-rs/issues/700)) ([74b9f36](https://github.com/vymalo/another-adam-rs/commit/74b9f3670f78dd6988545eb955255ea885a10cc7))
+
+
+### Bug Fixes
+
+* **ci:** main is green again: the bench pin moves, and the dev-stack scan reads the new docs folders ([#699](https://github.com/vymalo/another-adam-rs/issues/699)) ([e673c78](https://github.com/vymalo/another-adam-rs/commit/e673c78481f59a7482a65db7e9ee3908c7fd6563))
+* **ci:** the release gate waits for coder.yml's push job, and a check holds the name ([#706](https://github.com/vymalo/another-adam-rs/issues/706)) ([6cdb565](https://github.com/vymalo/another-adam-rs/commit/6cdb5658f8253345967d8a8e0a9bbcf115bbc7c1))
+* **store:** a refused commit writes nothing on SQLite and MongoDB ([#705](https://github.com/vymalo/another-adam-rs/issues/705)) ([366268c](https://github.com/vymalo/another-adam-rs/commit/366268ccfdeb52e13f96d9657073d9782e4850a7))
+
+
+### Refactoring
+
+* only tokio::sync, no lock, once-cell or channel of std anywhere (ADR 0101) ([#702](https://github.com/vymalo/another-adam-rs/issues/702)) ([60d1b7e](https://github.com/vymalo/another-adam-rs/commit/60d1b7ee43091d5445588b17ffb1d70160a39ec4))
+
+
+### Documentation
+
+* **decisions:** accept 0100 ([#697](https://github.com/vymalo/another-adam-rs/issues/697)) ([637c53e](https://github.com/vymalo/another-adam-rs/commit/637c53e4054437df785933a02bf3c7bd0b0f1ad6))
+
+
+### Tests
+
+* **store-testkit:** the reference model and store_properties! (ADR 0095 T1) ([#703](https://github.com/vymalo/another-adam-rs/issues/703)) ([a49f77a](https://github.com/vymalo/another-adam-rs/commit/a49f77aaf693d9146ff931d1afdd3d6278605696))
+* the scripted mocks speak the Responses wire ([#701](https://github.com/vymalo/another-adam-rs/issues/701)) ([cafcfb0](https://github.com/vymalo/another-adam-rs/commit/cafcfb00fdb87298dd5d786301313e6de6bf3a50))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-1c11641 ([ff05f8b](https://github.com/vymalo/another-adam-rs/commit/ff05f8b561fe7a153be51730975a85b294b24ca1))
+* **deploy:** bump coder to sha-3c02972 ([885c2e5](https://github.com/vymalo/another-adam-rs/commit/885c2e513ee04e446896a835829151cb6a307999))
+* **deploy:** bump coder to sha-74b9f36 ([7496fd2](https://github.com/vymalo/another-adam-rs/commit/7496fd259960e5db5a4db55f2e96ef21b432b2fd))
+* **deploy:** bump coder to sha-7d096b4 ([5ce08a4](https://github.com/vymalo/another-adam-rs/commit/5ce08a41f76c3ca3f1ea458ae1e0e36fc952186b))
+* **deploy:** bump coder to sha-cafcfb0 ([17035e4](https://github.com/vymalo/another-adam-rs/commit/17035e4824755c659addd8ad8f7596427de9ead5))
+* **deploy:** bump coder to sha-dc1c163 ([62d37d0](https://github.com/vymalo/another-adam-rs/commit/62d37d0c469cd0f1c67c88aa43383bb91f0a80b1))
+
 ## [0.8.0](https://github.com/vymalo/another-adam-rs/compare/v0.7.0...v0.8.0) (2026-11-29)
 
 
