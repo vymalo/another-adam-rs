@@ -90,16 +90,17 @@ pub mod doubles;
 
 use std::time::Duration;
 
-use adam_core::RunId;
 use adam_core::time::span_of;
+use adam_core::{RunId, Timestamp};
 use adam_error::{Classify, ErrorClass};
 use adam_memory::{
-    AttemptDraft, AttemptId, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings,
-    LessonState, Limits, Memory, MemoryError, Observation, Outcome, Problem, Provenance,
-    REDACTION_MARKER, Repository, Scope, Scrubber, Settings, SiMemory,
+    AttemptDraft, AttemptId, Evidence, EvidenceDraft, EvidenceLimits, EvidenceRecord,
+    EvidenceSettings, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings,
+    LessonState, Limits, Memory, MemoryError, Observation, Outcome, Problem, PromotionId,
+    Provenance, REDACTION_MARKER, Repository, Scope, Scrubber, Settings, SiMemory,
 };
 
-pub use adam_memory::{Audience, DynMemory, DynSiMemory, MemoryScope};
+pub use adam_memory::{Audience, DynEvidence, DynMemory, DynSiMemory, MemoryScope};
 
 /// A secret the suite's default scrubber replaces with [`REDACTION_MARKER`], so a text that holds
 /// it is refused.
@@ -1739,11 +1740,819 @@ macro_rules! memory_conformance {
     };
 }
 
+/// What one evidence conformance run writes with: the injected scrub and the bounds.
+///
+/// `EvidencePlan::default()` injects the same scrubber `Plan::default()` does, with the bounds of
+/// `EvidenceLimits::default()` except `records_per_scope`, which is 32 so the bound case fills a
+/// scope in a few writes instead of thousands.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct EvidencePlan {
+    /// The scrub and bounds the `$make` adapter is built with.
+    pub settings: EvidenceSettings,
+}
+
+impl EvidencePlan {
+    /// A plan with `scrubber` and the suite's bounds.
+    #[must_use]
+    pub fn new(scrubber: Scrubber) -> Self {
+        let mut limits = EvidenceLimits::default();
+        limits.records_per_scope = 32;
+        Self::with_limits(scrubber, limits)
+    }
+
+    /// A plan with `scrubber` and other bounds.
+    #[must_use]
+    pub fn with_limits(scrubber: Scrubber, limits: EvidenceLimits) -> Self {
+        Self {
+            settings: EvidenceSettings::new(scrubber).with_limits(limits),
+        }
+    }
+}
+
+impl Default for EvidencePlan {
+    fn default() -> Self {
+        Self::new(Scrubber::new(|text| {
+            text.replace(SECRET, REDACTION_MARKER).replace(TOKEN, "")
+        }))
+    }
+}
+
+/// An instant `millisecond` ms after the epoch, so a case controls what `gather(since)` compares.
+///
+/// # Panics
+///
+/// When the value is outside the timestamp range.
+#[must_use]
+pub fn at(millisecond: i64) -> Timestamp {
+    Timestamp::from_millisecond(millisecond).expect("a timestamp in range")
+}
+
+/// An evidence draft for `root_cause` and `audience` from the L1 scope labelled `l1_scope`: five
+/// successes from five runs and three conversations, the last three outcomes successes, first
+/// observed at [`at`]`(1_000)` and last at [`at`]`(2_000)`, with a remedy.
+#[must_use]
+pub fn evidence_draft(audience: &Audience, l1_scope: &str, root_cause: &str) -> EvidenceDraft {
+    EvidenceDraft::new(audience.clone(), l1_scope, root_cause, at(1_000), at(2_000))
+        .remedy("regenerate the lockfile")
+        .counts(5, 0, 5, 3)
+        .last_outcomes([Outcome::Success; 3])
+}
+
+/// The evidence cases, as plain functions for harnesses that do not use the macro.
+pub mod evidence_cases {
+    use super::*;
+
+    async fn submit(evidence: &DynEvidence, draft: EvidenceDraft) -> EvidenceRecord {
+        evidence
+            .submit(draft)
+            .await
+            .expect("valid evidence is stored")
+    }
+
+    /// Evidence comes back as it was written, with the promotion id of its root cause and audience.
+    ///
+    /// # Panics
+    ///
+    /// When a field of the stored record differs from the draft's, or `gather` does not return it.
+    pub async fn submit_then_gather_round_trips(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("round-trip");
+        let written = submit(
+            &evidence,
+            evidence_draft(&audience, "scope-a", "the lockfile is stale")
+                .counts(7, 2, 6, 4)
+                .last_outcomes([Outcome::Failure, Outcome::Success, Outcome::Success]),
+        )
+        .await;
+        assert_eq!(
+            written.promotion_id,
+            PromotionId::of("the lockfile is stale", &audience)
+        );
+        assert_eq!(written.l1_scope, "scope-a");
+        assert_eq!(written.audience, audience);
+        assert_eq!(written.root_cause, "the lockfile is stale");
+        assert_eq!(written.remedy, "regenerate the lockfile");
+        assert_eq!(
+            (
+                written.successes,
+                written.failures,
+                written.runs,
+                written.conversations
+            ),
+            (7, 2, 6, 4)
+        );
+        assert_eq!(
+            written.last_outcomes,
+            [Outcome::Failure, Outcome::Success, Outcome::Success],
+            "the last outcomes keep their order, newest first"
+        );
+        assert_eq!(written.first_observed, at(1_000));
+        assert_eq!(written.last_observed, at(2_000));
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(gathered, vec![written]);
+    }
+
+    /// Two configured scopes on one store never see each other's evidence, whether they submit or
+    /// gather, even for one promotion id and one L1 scope label.
+    ///
+    /// # Panics
+    ///
+    /// When the second scope gathers the first's evidence, or either overwrites the other's.
+    pub async fn two_scopes_never_see_each_other(
+        first: DynEvidence,
+        second: DynEvidence,
+        _plan: EvidencePlan,
+    ) {
+        let audience = audience("shared-audience");
+        submit(
+            &first,
+            evidence_draft(&audience, "scope-a", "the lockfile is stale"),
+        )
+        .await;
+        assert!(
+            second.gather(at(0)).await.unwrap().is_empty(),
+            "the second scope saw the first scope's evidence"
+        );
+
+        submit(
+            &second,
+            evidence_draft(&audience, "scope-a", "the lockfile is stale")
+                .counts(1, 1, 1, 1)
+                .last_outcomes([Outcome::Failure]),
+        )
+        .await;
+        let first_view = first.gather(at(0)).await.unwrap();
+        assert_eq!(first_view.len(), 1);
+        assert_eq!(
+            first_view[0].successes, 5,
+            "the second scope's submission replaced the first scope's evidence"
+        );
+        let second_view = second.gather(at(0)).await.unwrap();
+        assert_eq!(second_view.len(), 1);
+        assert_eq!(second_view[0].successes, 1);
+    }
+
+    /// The same evidence submitted twice is one record, and the second submission's counts win: a
+    /// submission is the L1 scope's current evidence, not an increment.
+    ///
+    /// # Panics
+    ///
+    /// When a retried submission stores a second record, adds to the first, or is ignored.
+    pub async fn the_same_evidence_twice_is_one_record(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("one-key");
+        let draft = evidence_draft(&audience, "scope-a", "the worker dies on a large input");
+        let first = submit(&evidence, draft.clone()).await;
+        let retried = submit(&evidence, draft).await;
+        assert_eq!(first.promotion_id, retried.promotion_id);
+        assert_eq!(evidence.gather(at(0)).await.unwrap().len(), 1);
+
+        let newer = submit(
+            &evidence,
+            evidence_draft(&audience, "scope-a", "the worker dies on a large input")
+                .remedy("stream the input instead")
+                .counts(8, 1, 7, 4)
+                .last_outcomes([Outcome::Failure, Outcome::Success, Outcome::Success]),
+        )
+        .await;
+        assert_eq!((newer.successes, newer.failures), (8, 1));
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(gathered.len(), 1, "an update does not open another record");
+        assert_eq!(
+            (
+                gathered[0].successes,
+                gathered[0].failures,
+                gathered[0].runs,
+                gathered[0].conversations
+            ),
+            (8, 1, 7, 4),
+            "the second submission's counts replace the first's, they are not added to them"
+        );
+        assert_eq!(gathered[0].remedy, "stream the input instead");
+        assert_eq!(
+            gathered[0].last_outcomes,
+            [Outcome::Failure, Outcome::Success, Outcome::Success]
+        );
+    }
+
+    /// One promotion id from two L1 scope labels is two records, and two spellings of one root
+    /// cause meet under one promotion id.
+    ///
+    /// # Panics
+    ///
+    /// When the second label replaces the first, or two spellings are two problems.
+    pub async fn a_different_l1_scope_is_a_second_record(
+        evidence: DynEvidence,
+        _plan: EvidencePlan,
+    ) {
+        let audience = audience("two-labels");
+        let a = submit(
+            &evidence,
+            evidence_draft(&audience, "scope-a", "the lockfile is stale"),
+        )
+        .await;
+        let b = submit(
+            &evidence,
+            evidence_draft(&audience, "scope-b", "  The  lockfile is\tSTALE ").counts(6, 0, 6, 3),
+        )
+        .await;
+        assert_eq!(
+            a.promotion_id, b.promotion_id,
+            "two spellings of one root cause meet under one id"
+        );
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(gathered.len(), 2, "two L1 scopes are two records");
+        let labels: Vec<&str> = gathered.iter().map(|r| r.l1_scope.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["scope-a", "scope-b"],
+            "ties order by L1 scope label"
+        );
+        assert_eq!(gathered[0].successes, 5);
+        assert_eq!(gathered[1].successes, 6);
+
+        // The audience is part of the id: another audience's evidence is another problem.
+        let other = submit(
+            &evidence,
+            evidence_draft(
+                &Audience::new("other-audience"),
+                "scope-a",
+                "the lockfile is stale",
+            ),
+        )
+        .await;
+        assert_ne!(other.promotion_id, a.promotion_id);
+        assert_eq!(evidence.gather(at(0)).await.unwrap().len(), 3);
+    }
+
+    /// `gather(since)` keeps the records whose last observation is at or after `since`, and serves
+    /// the freshest first.
+    ///
+    /// # Panics
+    ///
+    /// When an older record is gathered, the boundary is not inclusive, or the order is unstable.
+    pub async fn gather_excludes_older_records(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("since");
+        for (label, last) in [("old", 1_000), ("middle", 2_000), ("new", 3_000)] {
+            let draft = EvidenceDraft::new(
+                audience.clone(),
+                label,
+                "the tests flake",
+                at(500),
+                at(last),
+            )
+            .counts(5, 0, 5, 3);
+            submit(&evidence, draft).await;
+        }
+        let labels = |records: Vec<EvidenceRecord>| -> Vec<String> {
+            records.into_iter().map(|record| record.l1_scope).collect()
+        };
+        assert_eq!(
+            labels(evidence.gather(at(0)).await.unwrap()),
+            ["new", "middle", "old"],
+            "the freshest last observation first"
+        );
+        assert_eq!(
+            labels(evidence.gather(at(2_000)).await.unwrap()),
+            ["new", "middle"],
+            "a record observed exactly at `since` is kept, an older one is not"
+        );
+        assert_eq!(
+            labels(evidence.gather(at(3_001)).await.unwrap()),
+            Vec::<String>::new()
+        );
+    }
+
+    /// A text is scrubbed before it is stored.
+    ///
+    /// # Panics
+    ///
+    /// When the stored text still holds the token the plan scrubs.
+    pub async fn a_text_is_scrubbed_before_the_write(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("scrubbed");
+        let written = submit(
+            &evidence,
+            evidence_draft(&audience, "scope-a", &format!("fails with {TOKEN} set"))
+                .remedy(format!("retry with {TOKEN} and report")),
+        )
+        .await;
+        assert_eq!(written.root_cause, "fails with  set");
+        assert_eq!(written.remedy, "retry with  and report");
+        assert_eq!(
+            written.promotion_id,
+            PromotionId::of("fails with  set", &audience),
+            "the id is the hash of the scrubbed root cause"
+        );
+        assert!(
+            !evidence.gather(at(0)).await.unwrap()[0]
+                .remedy
+                .contains(TOKEN)
+        );
+    }
+
+    /// A text that still holds the redaction marker after the scrub is refused, and nothing is
+    /// stored.
+    ///
+    /// # Panics
+    ///
+    /// When the write succeeds, or the refusal stores a record.
+    pub async fn a_text_carrying_the_marker_is_refused(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("marker");
+        let error = evidence
+            .submit(
+                evidence_draft(&audience, "scope-a", "the command failed")
+                    .remedy(format!("retry with {SECRET}")),
+            )
+            .await
+            .expect_err("a text the scrub marked is refused");
+        assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
+        let error = evidence
+            .submit(evidence_draft(
+                &audience,
+                "scope-a",
+                &format!("the command failed with {SECRET}"),
+            ))
+            .await
+            .expect_err("a root cause the scrub marked is refused");
+        assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
+        let error = evidence
+            .submit(
+                evidence_draft(&audience, "scope-a", "the command failed")
+                    .remedy(REDACTION_MARKER.to_owned()),
+            )
+            .await
+            .expect_err("a text that already holds the marker is refused");
+        assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
+        let error = evidence
+            .submit(evidence_draft(
+                &audience,
+                &format!("scope-{REDACTION_MARKER}"),
+                "the command failed",
+            ))
+            .await
+            .expect_err("a label that holds the marker is refused");
+        assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
+        assert!(
+            evidence.gather(at(0)).await.unwrap().is_empty(),
+            "a refused write stores nothing"
+        );
+    }
+
+    /// Evidence refuses a repository, a path, a URL, a host and an e-mail address whatever its
+    /// audience (ADR 0081 decision 5), in the root cause and in the remedy, and a refusal stores
+    /// nothing.
+    ///
+    /// # Panics
+    ///
+    /// When evidence naming an address is stored.
+    pub async fn evidence_refuses_an_address(evidence: DynEvidence, _plan: EvidencePlan) {
+        let cases = [
+            ("repository", "github.com/vymalo/another-adam-rs"),
+            ("path", "/etc/passwd"),
+            ("URL", "https://example.com/x"),
+            ("host", "db.internal:5432"),
+            ("e-mail address", "someone@example.com"),
+        ];
+        let audience = audience("addresses");
+        for (index, (what, text)) in cases.iter().enumerate() {
+            let error = evidence
+                .submit(
+                    evidence_draft(&audience, "scope-a", &format!("problem {index}")).remedy(*text),
+                )
+                .await
+                .expect_err("evidence refuses an address in the remedy");
+            assert!(
+                matches!(error, MemoryError::NamesAddress { what: found, .. } if found == *what),
+                "{text:?}: {error}"
+            );
+            let error = evidence
+                .submit(evidence_draft(&audience, "scope-a", text))
+                .await
+                .expect_err("evidence refuses an address in the root cause");
+            assert!(
+                matches!(error, MemoryError::NamesAddress { what: found, .. } if found == *what),
+                "{text:?}: {error}"
+            );
+        }
+        assert!(
+            evidence.gather(at(0)).await.unwrap().is_empty(),
+            "the refusals stored nothing"
+        );
+    }
+
+    /// A text over its bound, and too many last outcomes, are refused; the root cause bound counts
+    /// characters.
+    ///
+    /// # Panics
+    ///
+    /// When the write succeeds over a bound, or a root cause the bound allows is refused.
+    pub async fn a_field_over_the_bound_is_refused(evidence: DynEvidence, plan: EvidencePlan) {
+        let audience = audience("field-bound");
+        let long = "a".repeat(plan.settings.limits.field_bytes + 1);
+        let error = evidence
+            .submit(evidence_draft(&audience, "scope-a", "the output is huge").remedy(long))
+            .await
+            .expect_err("a field over the bound is refused");
+        assert!(matches!(error, MemoryError::TooManyBytes { .. }), "{error}");
+        let error = evidence
+            .submit(
+                evidence_draft(&audience, "scope-a", "the output is huge")
+                    .counts(9, 0, 9, 9)
+                    .last_outcomes(vec![
+                        Outcome::Success;
+                        plan.settings.limits.last_outcomes + 1
+                    ]),
+            )
+            .await
+            .expect_err("too many last outcomes are refused, not truncated");
+        assert!(
+            matches!(error, MemoryError::TooManyOutcomes { .. }),
+            "{error}"
+        );
+        let long = "é".repeat(plan.settings.limits.root_cause_chars + 1);
+        let error = evidence
+            .submit(evidence_draft(&audience, "scope-a", &long))
+            .await
+            .expect_err("a root cause over the bound is refused");
+        assert!(matches!(error, MemoryError::TooManyChars { .. }), "{error}");
+        let accepted = "é".repeat(plan.settings.limits.root_cause_chars - 1);
+        assert!(accepted.len() > plan.settings.limits.root_cause_chars);
+        submit(&evidence, evidence_draft(&audience, "scope-a", &accepted)).await;
+        assert_eq!(
+            evidence.gather(at(0)).await.unwrap().len(),
+            1,
+            "only the accepted record is stored"
+        );
+    }
+
+    /// A scope that holds its limit refuses a new record and keeps every record it has; replacing
+    /// a stored record still works.
+    ///
+    /// # Panics
+    ///
+    /// When the bound is not enforced, a record is evicted, or a replacement is refused.
+    pub async fn a_full_scope_refuses_another_record(evidence: DynEvidence, plan: EvidencePlan) {
+        let audience = audience("scope-bound");
+        let limit = plan.settings.limits.records_per_scope;
+        for i in 0..limit {
+            submit(
+                &evidence,
+                evidence_draft(&audience, &format!("scope-{i:03}"), "the tests flake"),
+            )
+            .await;
+        }
+        let error = evidence
+            .submit(evidence_draft(
+                &audience,
+                "scope-one-too-many",
+                "the tests flake",
+            ))
+            .await
+            .expect_err("a full scope refuses a new record");
+        assert!(matches!(error, MemoryError::EvidenceFull { .. }), "{error}");
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(gathered.len(), limit, "a refusal evicts nothing");
+        assert!(
+            gathered.iter().any(|record| record.l1_scope == "scope-000"),
+            "the oldest record is still there"
+        );
+        let replaced = submit(
+            &evidence,
+            evidence_draft(&audience, "scope-000", "the tests flake").counts(9, 0, 9, 9),
+        )
+        .await;
+        assert_eq!(
+            replaced.successes, 9,
+            "a full scope still replaces a record"
+        );
+        assert_eq!(evidence.gather(at(0)).await.unwrap().len(), limit);
+    }
+
+    /// Counts and times that contradict each other are refused.
+    ///
+    /// # Panics
+    ///
+    /// When contradictory evidence is stored.
+    pub async fn inconsistent_evidence_is_refused(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("inconsistent");
+        let base = || evidence_draft(&audience, "scope-a", "the tests flake");
+        let drafts = [
+            (
+                "no observed attempt",
+                base().counts(0, 0, 0, 0).last_outcomes([]),
+            ),
+            (
+                "more runs than attempts",
+                base().counts(1, 1, 3, 1).last_outcomes([]),
+            ),
+            (
+                "more conversations than attempts",
+                base().counts(1, 1, 1, 3).last_outcomes([]),
+            ),
+            ("no run", base().counts(2, 0, 0, 1).last_outcomes([])),
+            (
+                "more last outcomes than attempts",
+                base()
+                    .counts(1, 0, 1, 1)
+                    .last_outcomes([Outcome::Success; 2]),
+            ),
+            ("last before first", {
+                let mut draft = base();
+                draft.last_observed = at(500);
+                draft
+            }),
+        ];
+        for (what, draft) in drafts {
+            let error = evidence
+                .submit(draft)
+                .await
+                .expect_err("contradictory evidence is refused");
+            assert!(
+                matches!(error, MemoryError::InconsistentEvidence { .. }),
+                "{what}: {error}"
+            );
+        }
+        assert!(evidence.gather(at(0)).await.unwrap().is_empty());
+    }
+
+    /// An empty audience, L1 scope label or root cause is refused before anything is stored.
+    ///
+    /// # Panics
+    ///
+    /// When an empty key is stored.
+    pub async fn an_empty_key_is_refused(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = audience("empty-key");
+        let cases = [
+            (
+                "audience",
+                evidence_draft(&Audience::new(""), "scope-a", "a problem"),
+            ),
+            (
+                "evidence l1 scope",
+                evidence_draft(&audience, " ", "a problem"),
+            ),
+            ("root cause", evidence_draft(&audience, "scope-a", "  ")),
+        ];
+        for (field, draft) in cases {
+            let error = evidence
+                .submit(draft)
+                .await
+                .expect_err("an empty key is refused");
+            assert!(
+                matches!(error, MemoryError::EmptyField { field: found } if found == field),
+                "{field}: {error}"
+            );
+        }
+        assert!(evidence.gather(at(0)).await.unwrap().is_empty());
+    }
+
+    /// An adapter built with an empty configured scope refuses `submit` and `gather`.
+    ///
+    /// # Panics
+    ///
+    /// When an empty configured scope is served instead of refused.
+    pub async fn an_empty_configured_scope_is_refused(evidence: DynEvidence, _plan: EvidencePlan) {
+        let refused = |error: MemoryError| {
+            assert!(
+                matches!(
+                    error,
+                    MemoryError::EmptyField {
+                        field: "memory scope"
+                    }
+                ),
+                "{error}"
+            );
+        };
+        refused(
+            evidence
+                .submit(evidence_draft(
+                    &audience("empty-scope"),
+                    "scope-a",
+                    "a problem",
+                ))
+                .await
+                .expect_err("submit refuses an empty scope"),
+        );
+        refused(
+            evidence
+                .gather(at(0))
+                .await
+                .expect_err("gather refuses an empty scope"),
+        );
+    }
+
+    /// Sixteen writers on one scope leave sixteen records: the port is `Send + Sync`.
+    ///
+    /// # Panics
+    ///
+    /// When a writer fails or a record is lost.
+    pub async fn sixteen_writers_share_one_scope(evidence: DynEvidence, _plan: EvidencePlan) {
+        let audience = std::sync::Arc::new(audience("writers"));
+        let mut writers = Vec::new();
+        for i in 0..16 {
+            let evidence = std::sync::Arc::clone(&evidence);
+            let audience = std::sync::Arc::clone(&audience);
+            writers.push(tokio::spawn(async move {
+                evidence
+                    .submit(evidence_draft(
+                        &audience,
+                        &format!("scope-{i:02}"),
+                        "the tests flake",
+                    ))
+                    .await
+                    .expect("a writer's submission is stored");
+            }));
+        }
+        for writer in writers {
+            writer.await.expect("a writer task does not panic");
+        }
+        assert_eq!(
+            evidence.gather(at(0)).await.unwrap().len(),
+            16,
+            "every writer's record is there"
+        );
+    }
+}
+
+/// Write the evidence conformance cases of ADR 0093 decision 3 into a `mod evidence_conformance` of
+/// the crate that calls it, for the evidence `$make` builds from an [`EvidencePlan`] and a
+/// [`MemoryScope`].
+///
+/// `$make` is a path to an `async fn(&EvidencePlan, &MemoryScope) -> DynEvidence`; in a test file
+/// of a crate, that is `crate::make`. The macro calls it with two scopes for
+/// [`evidence_cases::two_scopes_never_see_each_other`], so an adapter whose instances share one
+/// database must build both against it. Each case is a `#[tokio::test(flavor = "multi_thread")]`,
+/// so the calling crate needs `tokio` with `macros` and `rt-multi-thread` as a dev-dependency.
+///
+/// The second argument, `$available`, is optional: a path to a `fn() -> bool` (sync) whose `false`
+/// skips every test of the suite, as for [`memory_conformance!`].
+///
+/// ```ignore
+/// adam_memory_testkit::evidence_conformance!(crate::make);
+/// ```
+#[macro_export]
+macro_rules! evidence_conformance {
+    ($make:path $(, $available:path)?) => {
+        #[allow(missing_docs)]
+        mod evidence_conformance {
+            use super::*;
+            use $crate::{EvidencePlan, MemoryScope};
+
+            async fn make(plan: &EvidencePlan, scope: &MemoryScope) -> $crate::DynEvidence {
+                $make(plan, scope).await
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn submit_then_gather_round_trips() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::submit_then_gather_round_trips(
+                    make(&plan, &$crate::memory_scope("ev-round-trip")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn the_same_evidence_twice_is_one_record() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::the_same_evidence_twice_is_one_record(
+                    make(&plan, &$crate::memory_scope("ev-one-key")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_different_l1_scope_is_a_second_record() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::a_different_l1_scope_is_a_second_record(
+                    make(&plan, &$crate::memory_scope("ev-two-labels")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn gather_excludes_older_records() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::gather_excludes_older_records(
+                    make(&plan, &$crate::memory_scope("ev-since")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_text_is_scrubbed_before_the_write() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::a_text_is_scrubbed_before_the_write(
+                    make(&plan, &$crate::memory_scope("ev-scrubbed")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_text_carrying_the_marker_is_refused() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::a_text_carrying_the_marker_is_refused(
+                    make(&plan, &$crate::memory_scope("ev-marker")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn evidence_refuses_an_address() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::evidence_refuses_an_address(
+                    make(&plan, &$crate::memory_scope("ev-addresses")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_field_over_the_bound_is_refused() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::a_field_over_the_bound_is_refused(
+                    make(&plan, &$crate::memory_scope("ev-field-bound")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_full_scope_refuses_another_record() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::a_full_scope_refuses_another_record(
+                    make(&plan, &$crate::memory_scope("ev-scope-bound")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn inconsistent_evidence_is_refused() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::inconsistent_evidence_is_refused(
+                    make(&plan, &$crate::memory_scope("ev-inconsistent")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_empty_key_is_refused() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::an_empty_key_is_refused(
+                    make(&plan, &$crate::memory_scope("ev-empty-key")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_empty_configured_scope_is_refused() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::an_empty_configured_scope_is_refused(
+                    make(&plan, &$crate::memory_scope("")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn sixteen_writers_share_one_scope() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::sixteen_writers_share_one_scope(
+                    make(&plan, &$crate::memory_scope("ev-writers")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn two_scopes_never_see_each_other() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::two_scopes_never_see_each_other(
+                    make(&plan, &$crate::memory_scope("ev-scope-a")).await,
+                    make(&plan, &$crate::memory_scope("ev-scope-b")).await,
+                    plan,
+                ).await;
+            }
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
 
-    use adam_memory::{InProcessLessonStore, InProcessMemory, InProcessSiMemory};
+    use adam_memory::{
+        InProcessEvidence, InProcessEvidenceStore, InProcessLessonStore, InProcessMemory,
+        InProcessSiMemory,
+    };
 
     use super::*;
 
@@ -1889,6 +2698,107 @@ mod tests {
         assert!(
             rejects(double, cases::a_second_observation_is_ignored).await,
             "the suite accepted a double that stamps an attempt twice"
+        );
+    }
+    /// Run an evidence `case` against `double` in its own task: a failed assertion panics the task.
+    async fn rejects_evidence<F, Fut>(double: DynEvidence, case: F) -> bool
+    where
+        F: FnOnce(DynEvidence, EvidencePlan) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::spawn(case(double, EvidencePlan::default()))
+            .await
+            .is_err()
+    }
+
+    #[tokio::test]
+    async fn the_evidence_reference_passes_the_cases_the_doubles_fail() {
+        let plan = EvidencePlan::default();
+        let store = InProcessEvidenceStore::new();
+        let first: DynEvidence = Arc::new(InProcessEvidence::shared(
+            plan.settings.clone(),
+            memory_scope("scope-a"),
+            store.clone(),
+        ));
+        let second: DynEvidence = Arc::new(InProcessEvidence::shared(
+            plan.settings.clone(),
+            memory_scope("scope-b"),
+            store,
+        ));
+        evidence_cases::two_scopes_never_see_each_other(first, second, plan).await;
+        let reference = || -> DynEvidence {
+            Arc::new(InProcessEvidence::new(
+                EvidencePlan::default().settings,
+                memory_scope("reference"),
+            ))
+        };
+        evidence_cases::the_same_evidence_twice_is_one_record(reference(), EvidencePlan::default())
+            .await;
+        evidence_cases::gather_excludes_older_records(reference(), EvidencePlan::default()).await;
+        evidence_cases::a_full_scope_refuses_another_record(reference(), EvidencePlan::default())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_scope_blind_evidence_double_fails_the_two_scope_case() {
+        let plan = EvidencePlan::default();
+        let store = InProcessEvidenceStore::new();
+        let first: DynEvidence = Arc::new(doubles::ScopeBlindEvidence::new(
+            plan.settings.clone(),
+            store.clone(),
+        ));
+        let second: DynEvidence = Arc::new(doubles::ScopeBlindEvidence::new(
+            plan.settings.clone(),
+            store,
+        ));
+        let failed = tokio::spawn(async move {
+            evidence_cases::two_scopes_never_see_each_other(first, second, plan).await
+        })
+        .await
+        .is_err();
+        assert!(
+            failed,
+            "the suite accepted a double that ignores its configured scope"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_appending_evidence_double_fails_the_upsert_case() {
+        let double: DynEvidence = Arc::new(doubles::AppendingEvidence::new(
+            EvidencePlan::default().settings,
+            memory_scope("appending"),
+        ));
+        assert!(
+            rejects_evidence(
+                double,
+                evidence_cases::the_same_evidence_twice_is_one_record
+            )
+            .await,
+            "the suite accepted a double that appends instead of upserting"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_since_blind_evidence_double_fails_the_since_case() {
+        let double: DynEvidence = Arc::new(doubles::SinceBlindEvidence::new(
+            EvidencePlan::default().settings,
+            memory_scope("since-blind"),
+        ));
+        assert!(
+            rejects_evidence(double, evidence_cases::gather_excludes_older_records).await,
+            "the suite accepted a double that gathers records older than `since`"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_evicting_evidence_double_fails_the_bound_case() {
+        let double: DynEvidence = Arc::new(doubles::EvictingEvidence::new(
+            EvidencePlan::default().settings,
+            memory_scope("evicting"),
+        ));
+        assert!(
+            rejects_evidence(double, evidence_cases::a_full_scope_refuses_another_record).await,
+            "the suite accepted a double that evicts instead of refusing"
         );
     }
 }

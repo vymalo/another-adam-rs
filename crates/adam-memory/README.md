@@ -6,7 +6,8 @@ deployment gives the agent. **L2** is `Memory`: the lessons that held across L1 
 sessions and reached over the network, keyed within the adapter's configured scope by audience.
 
 [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
-decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b).
+decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b). The `Evidence`
+port is slice S2 of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## What is in it
 
@@ -37,6 +38,14 @@ decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adap
 | `LessonSettings`, `LessonLimits` | The injected scrub and the bounds an L2 adapter is built with. `prepare` is the adapter-facing half of `record`: the scope validation, the scrub, the marker, the address check and the bounds, so a database adapter enforces the same rules as the reference. `sort_lessons_newest_first` is the order a recall serves, exported for an adapter too. |
 | `InProcessMemory` | The in-process L2 reference the suite and a test use. |
 | `InProcessLessonStore` | The storage several `InProcessMemory` adapters share, so a test can put two scopes on one store. |
+| `Evidence` | The L2 evidence port, beside `Memory` and not part of it (a store may implement one without the other): `submit(EvidenceDraft) -> EvidenceRecord` and `gather(since) -> Vec<EvidenceRecord>`, both async. `Send + Sync + 'static`. **Nothing in it is ever served to an agent**; the promotion rule reads it, and only an approved `Lesson` reaches an agent. |
+| `DynEvidence` | `Arc<dyn Evidence>`, what a host or the promotion pass is given. |
+| `EvidenceDraft` | What a caller writes: one L1 scope's current evidence about one problem (audience, opaque L1 scope label, root cause, remedy, successes, failures, distinct runs, distinct conversations, the last outcomes newest first, first and last observation). Builder: `EvidenceDraft::new(..).remedy(..).counts(..).last_outcomes(..)`. |
+| `EvidenceRecord` | The draft as stored: scrubbed root cause and remedy, the `PromotionId` the adapter computed, and `submitted`. Keyed inside the `MemoryScope` by `(promotion_id, l1_scope)`. |
+| `PromotionId` | The full SHA-256, as 64 lowercase hex digits, of the *normalised* root cause (trimmed, whitespace collapsed to one space, lowercased), U+001F, and the audience: `PromotionId::of(root_cause, &audience)`. Every writer computes the same id. |
+| `EvidenceSettings`, `EvidenceLimits` | The injected scrub and the bounds: the text caps of `LessonLimits` (1 KiB a field, 200 characters a root cause), 3 last outcomes (the rule's "none of the last 3 failed") and 4096 records per `MemoryScope` (this slice's value: the ADR names none). `prepare_evidence` is the adapter-facing half of `submit`, and `sort_evidence_freshest_first` is the order of a gather. |
+| `InProcessEvidence` | The in-process evidence reference the suite and a test use. |
+| `InProcessEvidenceStore` | The storage several `InProcessEvidence` adapters share, so a test can put two scopes on one store. A store of its own, not a table of `InProcessLessonStore`: `Evidence` and `Memory` hold different values under different keys and one may be implemented without the other. |
 | `MemoryError::backend` | What an adapter wraps its storage failures in: class `Transient` (ADR 0081 decision 12). |
 
 The crate is the two ports, the values, L1's in-folder adapter and the two in-process references.
@@ -47,7 +56,7 @@ reached over the network is L2 (ADR 0081 decision 2). Adapters in other crates u
 public write-path pieces: `prepare`, `sort_lessons_newest_first`, `MemoryScope::validate`,
 `Audience::validate` and `MemoryError::backend`.
 
-Both ports are async, so the examples run on a Tokio runtime:
+The ports are async, so the examples run on a Tokio runtime:
 
 ```rust
 use adam_core::RunId;
@@ -119,6 +128,38 @@ async fn main() {
 }
 ```
 
+```rust
+use adam_core::Timestamp;
+use adam_memory::{
+    Audience, Evidence, EvidenceDraft, EvidenceSettings, InProcessEvidence, MemoryScope, Outcome,
+    Scrubber,
+};
+
+#[tokio::main]
+async fn main() {
+    let evidence = InProcessEvidence::new(
+        EvidenceSettings::new(Scrubber::new(|text| text.to_owned())),
+        MemoryScope::new("release-1"),
+    );
+    let now = Timestamp::now();
+    // One L1 scope's current evidence about one problem: totals over its window, not a delta.
+    let draft = EvidenceDraft::new(
+        Audience::new("adam-coder"),
+        "l1-scope-a",
+        "the lockfile was stale",
+        now,
+        now,
+    )
+    .remedy("regenerate the lockfile")
+    .counts(5, 0, 5, 3)
+    .last_outcomes([Outcome::Success; 3]);
+    evidence.submit(draft.clone()).await.expect("a valid write");
+    // A retried submission replaces the first: one record.
+    evidence.submit(draft).await.expect("a valid write");
+    assert_eq!(evidence.gather(now).await.expect("a readable store").len(), 1);
+}
+```
+
 ## The key
 
 `Scope` is `deployment`, `caller`, `agent` and `Kind`; the key does not name a worker. Two workers
@@ -141,6 +182,27 @@ than opening another, and a record for a retired lesson serves it again when a f
 The port keeps the audience opaque: the promotion pass computes it, and a lesson never widens inside
 an adapter.
 
+### The evidence key
+
+An `Evidence` adapter is configured with one `MemoryScope`, like a `Memory` one, and every key and
+query carries it: two scopes on one store never see each other's evidence. Inside the scope a record
+is keyed by `(promotion_id, l1_scope)`. The L1 scope label is opaque and is never an L1 key (a key
+could name a repository, ADR 0081 decision 5); like the audience it is a key, so it is validated and
+bounded and **never scrubbed** (one that holds the redaction marker is refused).
+
+`submit` is an **upsert**, and a submission is that L1 scope's *current* evidence: totals over its
+window, not an increment. A second submission for the same key replaces the first, counts included, so
+a retried promotion pass leaves one record and a newer pass wins. Two spellings of one root cause
+(`" The Lockfile  was stale"`, `"the lockfile was stale"`) have one `PromotionId`, so evidence from
+many L1 scopes meets under it. The adapter computes the id itself, from the *scrubbed* root cause, so
+a caller cannot file evidence under another problem's id.
+
+`gather(since)` returns the scope's records whose `last_observed` is at or after `since` (the boundary
+is inclusive), the freshest last observation first, then by promotion id, then by L1 scope label. It
+returns no other `MemoryScope`'s. A write is refused when its counts contradict each other: no
+observed attempt, more distinct runs or conversations than attempts, no run or conversation, more last
+outcomes than attempts, or a last observation before the first.
+
 ## Bounds
 
 `Limits::default()` is the ADR's: 64 problems per scope, 16 attempts per problem, 1 KiB a text
@@ -159,6 +221,13 @@ does not count, so retiring frees a slot, and a write that would make the audien
 the limit is refused. There is no time-based sweep at L2: a lesson's evidence turns and it is
 retired, not deleted.
 
+`EvidenceLimits::default()` gives 4096 records per `MemoryScope` (the ADR names no count: this slice's
+value, since every L1 scope of the deployment's scope files one record per problem), the lesson text
+caps (1 KiB a field, 200 characters a root cause) and 3 last outcomes. A write over a bound is refused
+(`EvidenceFull`, `TooManyOutcomes`, the byte and character errors), never evicted or truncated;
+replacing a stored record is allowed when the scope is full. There is no sweep yet: the promotion pass
+(slice S3 and later) decides when evidence ages out.
+
 ## Scrubbing and refusal
 
 Every text passes through the injected `Scrubber` before it is stored. A text that still holds
@@ -169,6 +238,10 @@ may. The detector knows these shapes: a scheme (`://`), an address with an `@` a
 a host with a dotted name or `localhost` (with or without a port), an absolute or relative path,
 a drive letter, a token with two or more slashes, and a token with a code extension. It is
 conservative: a false positive refuses a write, which decision 12 makes the safe side.
+
+An evidence record obeys the same text rules as a lesson, through the same helpers `prepare` uses: its
+root cause and remedy are scrubbed, refused with the marker (`Redacted`) and refused when they name an
+address (`NamesAddress`), whatever the audience.
 
 An L2 lesson's own text (its root cause, remedy, rationale and anchors) may not name any of those
 shapes **whatever its audience** (decision 5). The audience is a key, validated and bounded, never
@@ -184,8 +257,8 @@ so the two cannot drift.
 ## Errors
 
 `MemoryError` implements `adam_error::Classify`; a caller decides from the class, never from the
-variant. A refused text, a bound, an empty field or an address is `Invalid`; a full scope, problem or
-audience is `Rejected`; an unknown problem, attempt or lesson is `NotFound`; a file that does not
+variant. A refused text, a bound, an empty field, an address, or contradictory evidence is `Invalid`; a
+full scope, problem, audience or evidence scope is `Rejected`; an unknown problem, attempt or lesson is `NotFound`; a file that does not
 parse is `Corrupt`; a storage failure is `Transient` (ADR 0081 decision 12: an unreachable memory is
 a transient tool error). `MemoryError::backend` is public **for adapters**: a driver failure maps to
 `Backend`, whose class is `Transient`.
@@ -212,11 +285,15 @@ store so two configured scopes are two scopes on one store. The same suite runs 
 PostgreSQL adapter in [`adam-store-postgres`](../adam-store-postgres/README.md) (`tests/memory.rs`,
 feature `memory`).
 
-The unit tests cover the class table, the marker, the address detector, the slug and the digest.
+`cargo test -p adam-memory --test evidence` runs
+[`evidence_conformance!`](../adam-memory-testkit/README.md) against `InProcessEvidence`, over one shared
+store, likewise.
+
+The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest.
 
 ## A new required method
 
-`SiMemory` and `Memory` are ports: a new required method breaks every implementer. Say so in the
+`SiMemory`, `Memory` and `Evidence` are ports: a new required method breaks every implementer. Say so in the
 pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
 implementation.
 
@@ -235,3 +312,9 @@ broke both ports** (decisions 1 and 2), and every implementer must change:
 * `si_memory_conformance!` and `memory_conformance!` expand `#[tokio::test]` cases and take an `async fn`
   factory (the calling crate needs `tokio` as a dev-dependency, see
   [`adam-memory-testkit`](../adam-memory-testkit/README.md)).
+
+**Slice S2 of the same ADR added `Evidence`** (decision 3) and breaks nobody: `Memory` and `SiMemory` are
+unchanged, and an implementer outside this repository has nothing to change. `MemoryError` gained
+`EvidenceFull`, `TooManyOutcomes` and `InconsistentEvidence` (it is `#[non_exhaustive]`). `prepare`'s
+text helpers are now shared with `prepare_evidence` and its behaviour is unchanged. No database adapter
+implements `Evidence` yet (those are 0081's M7 and M8) and no binary wires it.
