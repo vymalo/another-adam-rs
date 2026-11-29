@@ -286,6 +286,27 @@ impl MongoStore {
         found.as_ref().map(commit_context_from_doc).transpose()
     }
 
+    /// The version to report when a live attempt of another writer holds a body slot this attempt
+    /// needs. That attempt has usually not moved the version yet (it inserted its rows and is about
+    /// to compare-and-set), and a `Conflict` that says "expected 3, found 3" names no writer that
+    /// moved anything. The version is read again, a bounded number of round trips, until it has
+    /// moved; if it never does (the other attempt died: its rows wait for the orphan grace) the
+    /// answer is the version it is, which is all there is to say.
+    async fn version_after_a_live_conflict(
+        &self,
+        id: RunId,
+        expected: u64,
+    ) -> StoreResult<Option<u64>> {
+        let mut seen = self.live_version(id).await?;
+        for _ in 0..LIVE_CONFLICT_READS {
+            if seen != Some(expected) {
+                break;
+            }
+            seen = self.live_version(id).await?;
+        }
+        Ok(seen)
+    }
+
     /// The version of a live run, or `None` if it is gone (or tombstoned by a purge): what a failed
     /// CAS reports, without reading the document.
     async fn live_version(&self, id: RunId) -> StoreResult<Option<u64>> {
@@ -365,6 +386,10 @@ fn date(t: Timestamp) -> Bson {
 fn opt_date(t: Option<Timestamp>) -> Bson {
     t.map(date).unwrap_or(Bson::Null)
 }
+
+/// How many times a refused attempt re-reads the version while a live attempt of another writer has
+/// not moved it yet (see `version_after_a_live_conflict`).
+const LIVE_CONFLICT_READS: usize = 200;
 
 fn journal_id(run: RunId, seq: u64) -> String {
     format!("{run}:{seq}")
@@ -1187,7 +1212,7 @@ impl Store for MongoStore {
             // this attempt's rows (if any landed) are not named by anything and go with the
             // conflict, the foreign attempt's stay. The version is read on the error path, so the
             // conflict reports where the run is now rather than echoing `expected`.
-            let actual = self.live_version(id).await?;
+            let actual = self.version_after_a_live_conflict(id, expected).await?;
             self.delete_loser(id, Some((plan.generation, plan.writer)), &[])
                 .await?;
             return match actual {
