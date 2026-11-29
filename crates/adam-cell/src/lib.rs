@@ -10,39 +10,30 @@
 //! on the same cell from inside its own closure deadlocks, as locking a mutex twice does.
 
 use std::fmt;
+use std::future::Future;
 use std::ops::Deref;
 
 pub use tokio::sync::OnceCell;
-use tokio::sync::{SetError, watch};
+use tokio::sync::watch;
 
 /// The value of `cell`, made by `init` the first time and never again: [`OnceCell::get_or_init`] for code with no
 /// `await` (a `static`, a plain getter).
 ///
-/// `init` must be idempotent: when two threads arrive together on an empty cell, both run it and the second
-/// value is dropped. A static that holds a compiled pattern, a generated key pair for a test or a temporary
-/// directory made with `create_dir_all` qualifies; a value that must exist once (a process-wide registration) is
-/// made by an `init` that checks for what it makes.
+/// `init` runs **at most once**, even when threads arrive together on an empty cell: the thread that wins runs it
+/// to completion (it has no await, so its first poll finishes), and the others yield until the value is there.
+/// `init` must not call `get_or_init` on the same cell (it would wait for itself).
 pub fn get_or_init<T>(cell: &OnceCell<T>, init: impl FnOnce() -> T) -> &T {
     if let Some(value) = cell.get() {
         return value;
     }
-    let mut ours = Some(init());
+    let mut future = std::pin::pin!(cell.get_or_init(|| async { init() }));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     loop {
-        if let Some(value) = cell.get() {
-            // set by us, or by a thread that arrived first: ours is dropped with `ours`
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut context) {
             return value;
         }
-        match ours.take().map(|value| cell.set(value)) {
-            // set: the next turn of the loop reads it
-            Some(Ok(())) | None => {}
-            Some(Err(SetError::AlreadyInitializedError(_))) => {}
-            // another thread is storing its value right now, a few instructions from done: keep ours and
-            // look again (the cell is empty to `get` until that store ends)
-            Some(Err(SetError::InitializingError(value))) => {
-                ours = Some(value);
-                std::thread::yield_now();
-            }
-        }
+        // another thread is running `init`: wait for it
+        std::thread::yield_now();
     }
 }
 
@@ -55,8 +46,7 @@ pub fn get_or_init<T>(cell: &OnceCell<T>, init: impl FnOnce() -> T) -> &T {
 /// assert_eq!(COUNT.get(), 1);
 /// ```
 ///
-/// The function must be idempotent, as for [`get_or_init`]: two threads that arrive together on an empty
-/// `Lazy` both run it, and the second value is dropped.
+/// The function runs at most once, as for [`get_or_init`].
 pub struct Lazy<T> {
     cell: OnceCell<T>,
     init: fn() -> T,
@@ -167,6 +157,30 @@ mod tests {
                 .map(|t| t.join().expect("a thread"))
                 .collect();
             assert!(seen.iter().all(|v| *v == seen[0]), "{seen:?}");
+        }
+    }
+
+    #[test]
+    fn concurrent_first_calls_run_the_closure_once() {
+        for _ in 0..200 {
+            let cell: Arc<OnceCell<usize>> = Arc::new(OnceCell::new());
+            let made = Arc::new(AtomicUsize::new(0));
+            let threads: Vec<_> = (0..16)
+                .map(|_| {
+                    let (cell, made) = (Arc::clone(&cell), Arc::clone(&made));
+                    std::thread::spawn(move || {
+                        *get_or_init(&cell, || {
+                            made.fetch_add(1, Ordering::SeqCst);
+                            std::thread::yield_now();
+                            5
+                        })
+                    })
+                })
+                .collect();
+            for t in threads {
+                assert_eq!(t.join().expect("a thread"), 5);
+            }
+            assert_eq!(made.load(Ordering::SeqCst), 1);
         }
     }
 

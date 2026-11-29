@@ -21,8 +21,8 @@ assert_eq!(seen.get(), vec!["a".to_owned()]);
 | `get()` | A copy of the state (`T: Clone`) |
 | `set(value)`, `replace(value)`, `take()` | Replace the state; `replace` returns the old one, `take` leaves the default |
 
-| `get_or_init(&once_cell, \|\| value)` | `OnceCell::get_or_init` for code with no `await`: the `init` runs at most once per winner and must be idempotent (see below) |
-| `Lazy::new(\|\| value)` | A `static` filled on first use (`static X: Lazy<Cell<u32>> = Lazy::new(\|\| Cell::new(0))`), read through `Deref`; the function must be idempotent, as for `get_or_init` |
+| `get_or_init(&once_cell, \|\| value)` | `OnceCell::get_or_init` for code with no `await`: the `init` runs at most once, even when threads arrive together |
+| `Lazy::new(\|\| value)` | A `static` filled on first use (`static X: Lazy<Cell<u32>> = Lazy::new(\|\| Cell::new(0))`), read through `Deref`; the function runs at most once, as for `get_or_init` |
 | `OnceCell` | `tokio::sync::OnceCell`, re-exported, for a `static` (`OnceCell::const_new()`) |
 
 ## Rules
@@ -32,12 +32,10 @@ assert_eq!(seen.get(), vec!["a".to_owned()]);
 - **`T: Send + Sync`.** A `watch` channel lends `&T` to readers on any thread. A value that is only `Send` (a
   database connection, a boxed future) goes behind an awaited `tokio::sync::Mutex`.
 - **No poisoning.** A panic in the closure leaves the state as the closure left it.
-- **`get_or_init` can run `init` twice.** When two threads arrive together on an empty `OnceCell`, both run
-  `init` and the loser's value is dropped, so `init` must be idempotent. A compiled pattern, a generated key
-  pair or a `create_dir_all` is; a process-wide registration is not (check for what it makes first).
-- **`get_or_init` may yield its thread, never block it.** A `tokio::sync::OnceCell` reads as empty for the few
-  instructions in which another thread is storing its value; the loser keeps its value and `yield_now`s until that store
-  ends. Nothing waits on a lock.
+- **`get_or_init` runs `init` at most once.** It is `OnceCell::get_or_init` over an `async` block that has no
+  await, polled by hand: the winner finishes on its first poll, and a thread that arrives meanwhile `yield_now`s
+  until the value is there. `init` must not call `get_or_init` on the same cell (it would wait for itself).
+  Nothing waits on a lock.
 - **No blocking.** There is no `blocking_lock` anywhere: `clippy.toml` refuses it.
 
 Tests: `cargo test -p adam-cell`.
