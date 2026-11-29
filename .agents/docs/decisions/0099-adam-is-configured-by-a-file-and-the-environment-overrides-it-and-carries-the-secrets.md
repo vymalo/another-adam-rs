@@ -402,3 +402,43 @@ C3's schema should say so. A secret list is written as one `${VAR}` element. Thr
 **For C3:** `config print` and `check` read `keys()` and `Settings::layer`; the schema comes from the same rows (`Kind`, `Secret`, `default`).
 **For C4:** nothing in the chart changed; the keys to render are the rows of the two tables, per-pod `WORKER_ID`, `ROLE` and `RUN_POD_INSTANCE` stay variables.
 
+## Slice C3 built (2026-11-29)
+
+The schema, `config print`, `config print --emit-file` and `config check` for `adam-coder` and `adam-agent`.
+
+| Piece | Where |
+|---|---|
+| Schema from the table (`generate`, `render`: keys sorted, so the golden does not depend on `serde_json`'s map order) | `crates/adam-config/src/schema.rs:36`, `:78` |
+| `effective` (YAML, `<redacted>`, `# layer`) and `emit_file` (`${VAR}`, `$${` escape) | `crates/adam-config/src/print.rs:106`, `:137` |
+| `Settings::is_secret`; a top-level `$schema` string is ignored | `crates/adam-config/src/lib.rs` (`is_secret`), `src/source.rs:124` |
+| The `config` command (`parse`, `run`, the exit codes 0, 64, 78, 71) | `crates/adam-service/src/config_cmd.rs:60`, `:134` |
+| Wiring before the logger starts; `SCHEMA_URL` | `bin/adam-coder/src/main.rs:91`, `bin/adam-agent/src/main.rs:106`, `config.rs` of each |
+| Committed schemas and examples | `docs/reference/adam-coder.config.schema.json`, `adam-agent.config.schema.json`, `docs/reference/config-examples/` |
+| The checks | `crates/adam-config/src/testkit.rs` (C3 section); `bin/*/tests/config_schema.rs`, `bin/*/tests/config_command.rs` |
+
+Proofs (the C3 row): `the_committed_schema_equals_the_generated_one` (`ADAM_UPDATE_GOLDEN=1` rewrites it),
+`every_example_file_validates_against_the_schema` (each example validates, loads with its references set, and the `.full.` one
+sets every key), `the_schema_agrees_with_the_loader_on_every_key` (right kind accepted, wrong kind, a literal secret and an unknown key
+refused), `config_print_redacts_every_secret_key`, `config_print_sources_names_the_layer`, `emit_file_writes_references_not_values`
+(and the adopted file loads to the same texts), `config_check_exits_78_with_every_problem`, `config_works_before_and_after_the_subcommand`,
+`no_command_prints_a_planted_secret` (the process: `print`, `print --sources`, `check`, `--emit-file` and `--help` over planted
+secrets in the environment and in a `${file:...}` reference).
+
+**Decisions and deviations.**
+
+* A schema for each binary, not one (the people page, Amended). The schema's descriptions are the first sentence of each variable's row
+  on `docs/reference/environment.md` (the table has no prose); a variable that shares a row shares its sentence.
+* No new dependency: `jsonschema` 0.58 is already in the lockfile (used by `adam-ui`, `adam-a2a`, `adam-runtime`,
+  `adam-llm-agent`) and is now an optional dependency of `adam-config`, behind `testkit`. `schemars` is not used, as the ADR said.
+* `config check` runs the loader and then the binary's own `Config::from_settings`, so it holds what a start holds (ranges, required
+  values, files that must exist). It reads no deprecated alias into the file's keys, as before.
+* `print` shows a value held as a secret as `"<redacted>"`: a secret key, a URL key (its password may be in it) and anything that came
+  from a `${...}` reference. A key no layer set is not printed. `--sources` is the ADR's flag; without it no layer is named.
+* `--emit-file` takes the keys the environment sets, and a URL key becomes `${VAR}` only when it carries a password. The names that have
+  no key (`WORKER_ID`'s siblings in `ENV_ONLY`, the deprecated aliases) are not written.
+* "The chart's values examples" of the C3 row are C4's: the chart does not render an `adam.yaml` yet.
+* The adam-upgrade rows are C5's (the skill has no ADR 0099 row yet); C3 changes nothing a consumer must migrate.
+
+**For C4:** `config check` is the check the chart's render test and `coder.yml` run on the rendered file
+(`adam-coder config check --config <file>` in the image); `docs/reference/config-examples/*.minimal.yaml` is the shape to render.
+

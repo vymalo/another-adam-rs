@@ -9,7 +9,11 @@ the table `adam_coder::config::keys()` and `adam_agent::config::keys()` (the sha
 a test keeps this page and those tables listing the same names; the other binaries (`run-signer`, `adam-egress`,
 `adam-git-sandbox`) stay environment only. A value that is a number or a word (`RUN_RETENTION_DAYS`, `COMMAND_MEMORY_MAX`,
 `MODEL_PARK_LIMIT`) is a string in the file: write `"30"`. Problems are reported all at once at startup
-(`invalid configuration`, exit 78). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
+(`invalid configuration`, exit 78). `adam-coder config print` and `adam-agent config print` show what is in force
+(`--sources` names each value's layer, every secret is `<redacted>`), `config print --emit-file` writes a file from the
+environment with `${VAR}` references, and `config check` validates without serving (exit 0 or 78). The JSON Schema of the
+file is [`adam-coder.config.schema.json`](adam-coder.config.schema.json) and [`adam-agent.config.schema.json`](adam-agent.config.schema.json),
+generated from the same tables, with examples in [`config-examples/`](config-examples/). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
 `bin/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
 `bin/adam-egress/src/config.rs`, `bin/run-signer/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
 row below `crates/adam-notify-postgres/src/lib.rs`.

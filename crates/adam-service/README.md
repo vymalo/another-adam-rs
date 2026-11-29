@@ -281,3 +281,10 @@ unit tests prove the refusals (`an_activity_address_without_its_own_tokens_is_re
 `lookup` and `log_in_force` are the start of a binary: take `--config`, load the file under the environment, read the
 parsers through the result (the deprecated aliases, `DEPRECATED_ALIASES`, stay environment only), and log the file and the
 key names it gave. `logging::env_filter_from` reads `RUST_LOG` through a lookup. `ConfigErrors` converts into `ConfigError` (exit 78).
+
+`config_cmd` is the `config` command both binaries share (ADR 0099, slice C3): `parse` takes the arguments after `--config`
+is taken off, `run` answers on the writers it is given and returns the exit code. `config print [--sources]` shows the
+configuration in force with every secret as `<redacted>`; `config print --emit-file [PATH]` writes a file with `${VAR}`
+references for the environment (to `PATH`, which must not exist, or to standard output); `config check` loads the file and
+runs the binary's own parser over the result, lists every problem and exits 78, or 0. A wrong command line is 64. Nothing in it
+starts a logger, a listener or a connection.
