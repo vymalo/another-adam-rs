@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
+# The smallest file that runs the coder, all roles in one process: the rest is the default or the environment.
+# Secrets are references: set DATABASE_URL, A2A_BEARER_TOKENS, GITHUB_TOKEN and MODEL_API_KEY in the environment.
+a2a:
+  bearer_tokens: ["${A2A_BEARER_TOKENS}"]
+  public_url: "https://coder.example.com/"
+database:
+  url: "${DATABASE_URL}"
+github:
+  token: "${GITHUB_TOKEN}"
+model:
+  alias: "coder-large"
+  api_key: "${MODEL_API_KEY}"
+  base_url: "https://gateway.example.com/v1"

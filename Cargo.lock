@@ -471,6 +471,7 @@ name = "adam-config"
 version = "0.9.0"
 dependencies = [
  "adam-error",
+ "jsonschema",
  "secrecy",
  "serde-saphyr 1.3.0",
  "serde_json",

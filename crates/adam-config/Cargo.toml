@@ -13,12 +13,13 @@ adam-error.workspace = true
 secrecy.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
+jsonschema = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [features]
 # The checks every binary's table must pass (`adam_config::testkit`), for the binaries' tests.
-testkit = ["dep:tempfile"]
+testkit = ["dep:tempfile", "dep:jsonschema"]
 
 [dev-dependencies]
 tempfile.workspace = true
