@@ -252,6 +252,69 @@ async fn a_signature_it_adds_verifies_against_the_runs_leaf() {
     assert_eq!(verified.kid, *keyring.current().await.unwrap().kid());
 }
 
+/// ADR 0097: the Responses wire posts to `/v1/responses`. The sidecar has one fallback route for
+/// every path, so the signature is the same kind over the request target it received and the exact
+/// body (a `store: false` body with its encrypted reasoning, which it never reads).
+#[tokio::test]
+async fn a_responses_request_is_signed_over_its_own_target_and_body() {
+    let upstream = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("ok"))
+        .expect(1)
+        .mount(&upstream)
+        .await;
+
+    let sidecar = Sidecar::start(&upstream.uri()).await;
+    let run = RunId::new();
+    let run_text = run.to_string();
+    let person = "person-1";
+    let prompt = statement(json!({"jti": "jti-1", "sub": person}));
+    let body = br#"{"model":"test","input":[{"type":"reasoning","encrypted_content":"gAAA=="}],"store":false,"include":["reasoning.encrypted_content"]}"#.to_vec();
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/v1/responses", sidecar.base))
+        .header("X-Run-Id", &run_text)
+        .header("Prompt-Statement", &prompt)
+        .header("Content-Type", "application/json")
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let seen = upstream.received_requests().await.unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        seen[0].body, body,
+        "the body was not forwarded byte for byte"
+    );
+    let jws = seen[0]
+        .headers
+        .get(TURN_SIGNATURE_HEADER)
+        .expect("the sidecar added no signature")
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let keyring = sidecar.keyrings.keyring(run, person).await.unwrap();
+    let set = keyring.key_set().await.unwrap();
+    let call = ModelCall {
+        run: &run_text,
+        method: "POST",
+        path: "/v1/responses",
+        body: &body,
+        prompt_jti: Some("jti-1"),
+    };
+    verify_request(&set, &jws, &call, Timestamp::now().as_second())
+        .expect("the signature does not verify over /v1/responses");
+    // The same signature does not verify for the chat path: the target is part of what is signed.
+    let chat = ModelCall {
+        path: "/v1/chat/completions",
+        ..call
+    };
+    assert!(verify_request(&set, &jws, &chat, Timestamp::now().as_second()).is_err());
+}
+
 /// The acceptance: no `X-Run-Id`, no signature, and nothing reaches the gateway.
 #[tokio::test]
 async fn a_request_without_a_run_id_is_refused_and_nothing_is_forwarded() {
