@@ -2677,9 +2677,15 @@ pub mod cases {
                 !projects_epochs,
                 "this adapter projects a run's journal epoch, and answered unknown"
             );
-            crate::skipped(
+            // Not a skip: the case ran and asserted what it can — the adapter answers unknown,
+            // and its declaration above was checked. `skipped` exists for a database that is not
+            // configured, and it panics under `ADAM_TEST_REQUIRE_DB=1`, which is the wrong answer
+            // for an adapter that has not caught up (ANR-1575): it would turn a capability gap
+            // into a red CI on every store that is not there yet, and this case is registered for
+            // exactly those stores on purpose.
+            eprintln!(
                 "activity_counts_open_runs_by_epoch: this adapter does not project a run's journal \
-                 epoch yet (ANR-1575)",
+                 epoch yet (ANR-1575)"
             );
             return;
         }
