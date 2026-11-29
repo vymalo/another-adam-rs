@@ -104,6 +104,8 @@ read direction. A store that keeps no bodies (`keeps_bodies()` is `false`, the d
 `body_list` empty and ignores both fields, exactly as before. **A hand-built `RunUpdate { .. }`
 literal stops compiling**: add `head: None, body: None` or use `RunUpdate::new`.
 
+`RunUpdate` has a third public field, `write_key: Option<WriteKey>` (the commit's idempotency key, [ADR 0094](../decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1): a store keeps the key of the run's last commit and, when a commit names that key at `expected + 1`, returns the recorded record instead of a `Conflict`. **A store that destructures `RunUpdate`, and a hand-built literal, stop compiling**: name the field or use `RunUpdate::new`. The testkit's two K1 cases prove it.
+
 Creating a run with a deterministic id gives idempotent "fire once" semantics, for example one run per
 cron tick across all replicas. A second message on a conversation that has an open run gets
 `ConversationBusy`; resume the open run instead.

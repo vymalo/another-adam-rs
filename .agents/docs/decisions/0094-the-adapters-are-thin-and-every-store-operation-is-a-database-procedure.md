@@ -7,6 +7,10 @@ and amends its decision 1.
 
 Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that commit; re-read them before a slice.
 
+**2026-11-29, phase A built** (P3, P4, P5, K1 and the B1 harness, [measurements](#b1-measurements)): the rows of the survey
+below that name `commit_run`, `journal_put`, `commit_parts`, `write_body` and `plan_body` describe the code **before**
+phase A; the functions are `sched_at_function`, `journal_put_function` and `commit_run_function` in the same file.
+
 ## State at the survey: what 0082 has built
 
 0082's people page says P0, P1, P2 are built and P3 to P7, S1, S2 are not. The code agrees:
@@ -14,9 +18,9 @@ Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that com
 | Slice | Status at `9ad5b053` | Evidence |
 |---|---|---|
 | P0, P1, P2 | built | `crates/adam-store-postgres/src/lib.rs:1034` (`claim_due_function` is the only function), the `served` column, floor 18 |
-| P3 `sched_at` + headless commit | **not built** | `commit_run` at `:1755`, `commit_conflict` at `:2343` still Rust |
-| P4 journal append | **not built** | `journal_put` at `:1845` |
-| P5 commit with head, body, refs | **not built** | `commit_parts` `:2387`, `write_body` `:2511`, `plan_body` `:1406`, `finish_commit` `:2366` |
+| P3 `sched_at` + headless commit | **built** (phase A, 2026-11-29, schema 12) | `sched_at_function`, `commit_run_function` in `crates/adam-store-postgres/src/lib.rs`; the create statement calls `sched_at` |
+| P4 journal append | **built** (phase A, schema 12) | `journal_put_function`; carries `signature` |
+| P5 commit with head, body, refs | **built** (phase A, schema 12) | the same `commit_run` function; `commit_parts`, `write_body`, `plan_body`, `finish_commit`, `commit_conflict` are gone; the collection of superseded generations runs inside it (best effort, an `EXCEPTION WHEN OTHERS` block). The `gc_body` trait method stays an inline statement until P7 |
 | P6 push claim and commit | **not built** | `push_claim_due` `:2109`, `push_commit` `:2142` |
 | P7 purge, sweep, body collection | **not built** | `purge_finished` `:2200`, `sweep_blobs` `:2323`, `gc_body` `:2250` |
 | S1, S2 SQLite | **not built** | `crates/adam-store-sqlite/src/lib.rs:327` (`migrate_statements`) holds no view or trigger of 0082's list |
@@ -46,6 +50,118 @@ function (P4) must carry the signature column.
 6. **Measurement (B1):** one fixed database (the compose PostgreSQL 18.7), the same operations before (at `9ad5b053`) and
    after: statements per operation and latency p50 and p99 over a fixed count; the table goes in the pull request and here.
    Until then the cost of a call is *unverified*.
+
+## B1 measurements
+
+The harness is `crates/adam-store-postgres/tests/baseline.rs` (`#[ignore]`d; `cargo test -p adam-store-postgres --test
+baseline -- --ignored --nocapture`, README of the crate). It uses only the public `Store` API, so the same file runs
+before and after a change. **Statements** are what the server executes per call, from `pg_stat_statements` (reset before
+one counted call per operation, then the sum of `calls`; `track = top`, so a statement inside a function is not counted
+and a function call is one). Latency is wall time per call over a fixed count after ten warm-up calls.
+
+How it was measured, 2026-11-29:
+
+* **Before:** the store code of `9ad5b053` (the ADR branch `01f5b261` adds only the ADR; the harness commit `cf1091a2` adds
+  only the test file), 200 timed calls per operation.
+* **After phase A:** the working tree of the commit that follows `cf1091a2` (`05fafac1`, schema version 12), 500 timed calls
+  per operation.
+* **Server: PostgreSQL 16.15, not 18.7.** This sandbox has no PostgreSQL 18 and no Docker; adding PGDG's apt repository, installing a build tool and a source
+  build were not permitted to the agent that ran this, so the suite ran on the distribution's 16.15 with a local, never
+  committed shim: `served` as `STORED` instead of `VIRTUAL` (a virtual generated column is 18 only) and the floor at 16.
+  Everything else (`BEGIN ATOMIC`, `FOR NO KEY UPDATE`, `jsonb`) is 14 or earlier. **The numbers are therefore indicative
+  only; the owner re-runs the harness against the compose PostgreSQL 18.7 to replace them.** The statement counts do not
+  depend on the server version.
+* **Machine:** a 4 vCPU Firecracker VM (Linux 6.18), the server on loopback TCP, `fsync = off`, `synchronous_commit = off`,
+  `shared_preload_libraries = pg_stat_statements`, a pool of 4 connections, one client task. **Latency noise between two
+  runs of the same code is up to 2x** (an operation this change does not touch moved from 1.1 ms to 3.1 ms p50 between
+  two runs), so read a latency only where the statements changed.
+
+| operation | stmts before | p50 before (µs) | p99 before (µs) | stmts after | p50 after (µs) | p99 after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| create_run | 1 | 373 | 4782 | 1 | 500 | 955 |
+| load_run | 1 | 212 | 2850 | 1 | 191 | 358 |
+| load_head | 1 | 317 | 4627 | 1 | 176 | 630 |
+| run_header | 1 | 217 | 1981 | 1 | 209 | 443 |
+| open_run_for_conversation | 1 | 89 | 370 | 1 | 223 | 629 |
+| lease_until | 1 | 88 | 257 | 1 | 184 | 379 |
+| commit_run: headless | 1 | 306 | 643 | 1 | 389 | 773 |
+| commit_run: parked with a wake time | 1 | 391 | 700 | 1 | 481 | 982 |
+| commit_run: conflict (stale version) | 2 | 480 | 5290 | 1 | 301 | 628 |
+| commit_run: missing run | 2 | 566 | 4809 | 1 | 239 | 523 |
+| commit_run: with a head | 4 | 998 | 4567 | 1 | 419 | 723 |
+| commit_run: head and first body (8 rows) | 7 | 1919 | 9273 | 1 | 1041 | 2445 |
+| commit_run: head and body append (1 row) | 7 | 2184 | 8621 | 1 | 2356 | 4468 |
+| commit_run: two blob references | 5 | 866 | 1312 | 1 | 559 | 1010 |
+| journal_put: a new entry | 1 | 367 | 630 | 1 | 241 | 660 |
+| journal_put: a replay (same name) | 2 | 213 | 607 | 1 | 257 | 490 |
+| journal_put: another name (non-determinism) | 2 | 206 | 2437 | 0 | 316 | 865 |
+| journal_get | 1 | 78 | 320 | 1 | 202 | 504 |
+| journal_list (all entries of the run) | 1 | 1141 | 1634 | 1 | 2587 | 3379 |
+| claim_due (limit 1) | 1 | 801 | 1732 | 1 | 1125 | 2645 |
+| claim_due (pinned, limit 1) | 1 | 753 | 4586 | 1 | 1103 | 3249 |
+| renew_lease | 1 | 185 | 383 | 1 | 219 | 744 |
+| release_lease | 1 | 63 | 171 | 1 | 157 | 313 |
+| activity | 1 | 574 | 760 | 1 | 1448 | 2303 |
+| list_runs (prefix, page of 20) | 1 | 630 | 1818 | 1 | 449 | 1122 |
+| count_runs (prefix) | 1 | 88 | 198 | 1 | 233 | 584 |
+| push_put (replace) | 1 | 250 | 4257 | 1 | 537 | 1024 |
+| push_list | 1 | 113 | 467 | 1 | 180 | 354 |
+| push_claim_due (limit 1) | 1 | 604 | 3442 | 1 | 442 | 880 |
+| push_commit | 1 | 373 | 3477 | 1 | 304 | 928 |
+| push_delete | 1 | 243 | 502 | 1 | 210 | 582 |
+| put_blob (4 KiB, new) | 1 | 464 | 3635 | 1 | 232 | 403 |
+| blob_stored | 1 | 200 | 408 | 1 | 143 | 194 |
+| get_blob (4 KiB) | 1 | 280 | 2189 | 1 | 156 | 244 |
+| body_list (50 rows) | 1 | 552 | 5083 | 1 | 317 | 579 |
+| gc_body (nothing to collect) | 1 | 173 | 352 | 1 | 375 | 675 |
+| purge_finished (5 finished runs per call) | 2 | 872 | 5749 | 2 | 531 | 1091 |
+| purge_blobs (nothing old enough) | 1 | 166 | 1301 | 1 | 164 | 336 |
+
+What changed, by statements: `commit_run` with a head 4 to 1, with a head and a body 7 to 1, with blob references 5 to 1,
+a stale or missing run 2 to 1; `journal_put` of a replay 2 to 1. The non-determinism case reads **0** after: the
+statement raised, and `pg_stat_statements` does not record a statement that failed (it read 2 before because the winner's
+read was a second, successful statement), so 0 means one failed statement, not none. `purge_finished` stays 2 (the batch
+loop and the blob sweep are P7). Every other operation was already one statement and stays one; R1 (reads and the rest as
+functions) does not change a count, only the form.
+
+Latency where the count fell: a commit with a head and a first body 1.9 ms to 1.0 ms p50, a body append 2.2 to about
+2.3 ms (the append is dominated by sending the full transcript each time, 9 to 500 rows in this run, which the old code
+also did), blob references 0.87 to 0.56 ms, a head 1.0 to 0.42 ms; a headless commit 0.31 to 0.39 ms (the function does a
+row lock and a second statement where the old code did one `UPDATE`; within the noise). Nothing got slower beyond the
+noise except possibly that headless commit.
+
+Statements counted are client round trips: the client sends each prepared statement as one pipelined message
+(`Bind`, `Execute`, `Sync`), and a transaction's `BEGIN` and `COMMIT` are two more round trips. The first use of a
+statement on a connection also needs a `Parse` round trip, which `pg_stat_statements` does not count and the harness
+warms away.
+
+### K1: what differs from the design above
+
+The design said the function stores `last_write_key` **and** `last_result_version`. Only the key is stored: a replay
+needs `version = expected + 1`, and at that version the run row **is** the recorded result (its status, wake time and
+`updated_at` are what the keyed commit wrote), so a second column would hold the version the row already has. A later
+commit replaces the key, so a replay is only ever the last commit's; a retry after another commit is a plain `Conflict`.
+The conformance cases are `commit_retry_after_a_lost_acknowledgement_lands_once` and
+`commit_different_write_same_version_conflicts`; `tests/commit_function.rs` adds the stored key, a retry carrying a body
+and blobs, and sixteen concurrent copies of one commit. The runtime does not set a key yet (not in phase A). The
+SQLite store is schema version 3 and MongoDB stores `last_write_key` on the run document.
+
+### Mutations run on the phase A functions (fresh prefix, PostgreSQL 16.15 with the shim)
+
+| Mutation | Failing cases |
+|---|---|
+| the key compare of `commit_run` replaced by `true` | `commit_different_write_same_version_conflicts` (1 of 83) |
+| the key not stored by the update | `the_key_is_stored_with_the_commit_and_replaced_by_the_next`, `a_retried_commit_with_a_body_and_blobs_writes_nothing_again`, `concurrent_retries_of_one_commit_land_once` |
+| `journal_put` not comparing the name | `journal_detects_nondeterminism` |
+| `sched_at` giving a parked run its update time | `the_sched_at_function_is_the_cores_rule` |
+| a live different body row adopted (`v_live > 0` replaced by `false`) | `a_live_foreign_row_with_a_different_message_is_a_conflict` |
+
+### What was not run in phase A
+
+The PostgreSQL 18 floor test, the version-12 fixture comparison and `a_version_7_schema_gets_the_served_column_without_a_rewrite`
+fail on the sandbox's 16 **because of the shim** (they assert the floor, the `VIRTUAL` text and `attgenerated = 'v'`); the
+fixture was regenerated from the unshimmed source. MongoDB was not run (not installed; its tests skip without
+`ADAM_TEST_MONGODB_URI`); its K1 code compiles and is exercised by CI's conformance job. `ADAM_TEST_REQUIRE_DB=1` was set for the PostgreSQL runs.
 
 ## The survey: `adam-store-postgres`, operation by operation
 

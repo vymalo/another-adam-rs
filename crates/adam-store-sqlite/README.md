@@ -79,7 +79,12 @@ conversation is a partial unique index. A listing is a keyset page on `(updated_
 does not know. It never lowers the stamp. Version 2 adds the journal's `signature` column
 ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2): SQLite has no
 `ADD COLUMN IF NOT EXISTS`, so the upgrade asks `PRAGMA table_info` and runs the `ALTER TABLE` only
-when the column is missing; a fresh file gets it from its `CREATE TABLE`.
+when the column is missing; a fresh file gets it from its `CREATE TABLE`. Version 3 adds
+`<prefix>runs.last_write_key TEXT`, the idempotency key of the run's last commit ([ADR
+0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+K1, `RunUpdate::write_key`): a commit that carries the key the run's last commit carried, at the
+next version, returns the recorded record and writes nothing. Both a fresh and an old file get it
+from the same `ALTER TABLE`, so the columns end in the same order.
 
 Time is truncated to milliseconds with `adam_core::truncate_ms` before it is written, as every
 store does; a value before 1970 is floored, never rounded toward zero. Every JSON value goes

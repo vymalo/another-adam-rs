@@ -307,6 +307,42 @@ or checks. A fresh database gets the column in its `CREATE TABLE`; a version 10 
 `ALTER TABLE .. ADD COLUMN IF NOT EXISTS signature TEXT`, additive and metadata-only, so a journal
 written before the feature replays with `None` and nothing is rewritten.
 
+## Schema version 12: the commit, the journal append and `sched_at` are functions; the write key
+
+Slices P3, P4 and P5 of [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
+and K1 of [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
+Three functions are created in the migration transaction, and `<prefix>runs` gains `last_write_key TEXT`
+(nullable; `ADD COLUMN IF NOT EXISTS`, after `served`, so a fresh and an upgraded table end with the same
+columns in the same order):
+
+| Function | Form | What it is |
+|---|---|---|
+| `<prefix>sched_at(status, wake_at, updated_at)` | `LANGUAGE sql`, `IMMUTABLE` | when a run is due, the rule of `adam_core::store::sched_at`; the create statement (`$8` is the caller's clock) and the commit function both call it, so the Rust copy is no longer bound |
+| `<prefix>journal_put(run, seq, name, ok, payload, signature, recorded_at)` | PL/pgSQL, `VOLATILE`, `SET search_path FROM CURRENT` | records a step once: the first writer of `(run, seq)` wins, a later one gets the winner's row (read by a second statement, so a fresh snapshot sees a commit that has just landed); a different name is `AD002` with the recorded name as `DETAIL`; the signature of schema version 11 is stored byte for byte |
+| `<prefix>commit_run(..)` | PL/pgSQL, `VOLATILE`, `SET search_path FROM CURRENT` | one commit, one call: locks the run `FOR NO KEY UPDATE`, answers `missing`, `conflict` (with the winning version) or `replayed` (the write key matched) **before writing anything**, then plans and writes the body (adopts an identical foreign row, collects an orphan older than five minutes, `AD004` for a live different one, `AD003` for a slot still occupied, `AD001` for a row out of place), adds the blob references, updates the run, and collects the generations it superseded after one hour (best effort) |
+
+A commit is now one statement from the client: `SELECT outcome, actual, <metadata> FROM
+<prefix>commit_run($1 .. $14)`. Before it was one statement for a commit without parts, and `BEGIN`, a
+context read, the body insert and check, the references, the `UPDATE`, `COMMIT` and a separate
+collection for one with a head, a body or references (4 to 7). The head and the body are patched, the
+generation is chosen and the rows after the head's `len` are written inside the function; the Rust side
+binds the rows as two parallel arrays (`int[]`, `jsonb[]`), calls, and maps the outcome and the `AD`
+codes. The row-equality of an adopted body row is `jsonb` equality, which treats `1` and `1.0` as equal
+where the former Rust compared `serde_json::Value`s; the stored row was decoded from `jsonb` either way.
+
+**The write key** (`RunUpdate::write_key`, see [`adam-core`](../adam-core/README.md#the-commits-write-key)):
+the key of a run's last commit is stored in `last_write_key` (replaced by every commit, `NULL` when the
+commit has none). A commit that finds the run at `expected + 1` with an equal key returns the run's
+current metadata as the recorded result (the run has not moved since, or the version would be higher) and
+writes nothing, not even the body rows or references it carries.
+
+A process of the previous release keeps committing with its own statements against the same rows: the
+new column is nullable and never read by it, and the rules are the same. A start on a version 11
+database creates the functions and the column and stamps 12. The functions read `runs`, `body` and
+`run_blob` columns: a migration that alters one drops and recreates the function in the same
+transaction (decision 10 of ADR 0082). The inline `insert_run` statement calls `<prefix>sched_at`, so a
+database must be migrated before a create (`tests/fixture.rs` inserts the old release's row by hand).
+
 ## Schema version and the owner column
 
 The owner column is schema version 2. Version 2 adds `<prefix>runs.owner TEXT`, the worker a pinned claim
@@ -372,8 +408,8 @@ serialization failure are `Transient`, a bad statement is `Internal` (needs the
 server), and an unreachable server is `Transient` (offline).
 `tests/fixtures/schema-v5.sql` is the schema exactly as the `sqlx` build emitted it: `tests/fixture.rs`
 applies it with `batch_execute`, opens the store and takes a create/load round trip with **no
-migration**, then migrates to the current version and commits a head and a body. `tests/fixtures/schema-v11.sql` is the
-current schema; a unit test (`the_statements_equal_the_version_11_fixture`) compares the live
+migration**, then migrates to the current version and commits a head and a body. `tests/fixtures/schema-v12.sql` is the
+current schema; a unit test (`the_statements_equal_the_version_12_fixture`) compares the live
 statements with it whitespace-normalised, so they cannot drift; `ADAM_WRITE_FIXTURE=1` regenerates it.
 The fixture is named for its version: a change to a statement, a function's included, without a bump
 of `SCHEMA_VERSION` shows as an edit of a released version's file.
@@ -383,7 +419,7 @@ one database included — and one explicit test that two scopes on one pool neve
 lessons; it reads `ADAM_TEST_POSTGRES_URL` through `adam_core::testing`, so `ADAM_TEST_REQUIRE_DB=1`
 makes a missing URL a failure.
 `tests/functions.rs` is ADR 0082's fresh-database test: it migrates a database of its own prefix,
-compares the functions in `pg_proc` with its list `FUNCTIONS` (the claim since P2; a slice that adds a
+compares the functions in `pg_proc` with its list `FUNCTIONS` (`sched_at`, the claim, `journal_put` and `commit_run`; a slice that adds a
 function adds it there with a call) and calls each; it also checks that the comparison reports an
 unlisted and a missing function, that a version 6 database gets the functions, and that a version 8
 database gets the claim function and claims through the store. A unit test
@@ -391,6 +427,7 @@ raises the floor above the server's own version and checks that `migrate()` is r
 with no object of the prefix left behind; `a_server_below_18_is_refused_before_any_ddl` does the same
 against a real older server when `ADAM_TEST_POSTGRES_BELOW_FLOOR_URL` names one (CI runs none, so
 it skips there).
+`tests/commit_function.rs` checks what the `Store` trait cannot see: the key is stored with the commit and cleared by the next, a retried commit that carries a body and blobs writes nothing again, sixteen concurrent copies of one commit land once, and `sched_at` equals the core\'s rule for every status. `tests/baseline.rs` is **not a test**: B1 of ADR 0094, an `#[ignore]`d measurement of every `Store` operation (statements the server executes per call, from `pg_stat_statements`, and p50/p99 latency over `ADAM_B1_N` calls, default 200); run `ADAM_TEST_POSTGRES_URL=.. cargo test -p adam-store-postgres --test baseline -- --ignored --nocapture`. It needs the module in `shared_preload_libraries` for the statement column (`n/a` without it).
 `tests/body_writers.rs` writes a foreign body row directly and proves the three resolutions (adopted,
 collected after the orphan grace, `Conflict`), and `tests/head_view.rs` counts the calls
 `Runtime::view` makes (one lease, one head, no body) and `Runtime::state`'s (one head, one body).

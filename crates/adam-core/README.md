@@ -22,7 +22,7 @@ database driver.
 |---|---|
 | `Store` (trait) | `migrate`, `create_run`, `load_run`, `load_head` (a run as an observer reads it: the head when it is current, else the state; defaults to `load_run`), `run_header` (a run without its state, from one projected read where the adapter can), `commit_run` (compare-and-swap on `version`), `open_run_for_conversation`, `journal_get`/`journal_put`/`journal_list`, `claim_due` (with a `ClaimScope` and the runs the caller is `busy` with), `renew_lease`, `release_lease`, `release_worker_leases` (every run lease a worker holds, so a restarted process claims its runs at once; defaults to a no-op), `lease_until` (when a run's lease ends, if it has one), `activity(agents, now)` (`StoreActivity`: how many open runs hold a live lease, the earliest due time of an open run nobody holds, and — where the adapter can project it — the open runs per journal epoch (`open_runs`, `None` for a store that cannot yet); no run content; defaults to an `Invalid` error, so it breaks no implementer; `activity_conformance!` proves it), `purge_finished` (also deletes the push configs, body rows and blob references of the runs it purges, and collects unreferenced blobs), `outlives_the_process` (whether the store outlives the process that writes it: `true` by default, `false` for `MemoryStore`; the engine reads it at start and refuses a durable store without turn keys, ADR 0068 decision 9), `list_runs` and `count_runs` (a caller's runs, newest update first, by keyset: `RunQuery`, `ConversationScope`), the five **push-notification** methods `push_put`, `push_list`, `push_delete`, `push_claim_due`, `push_commit` (see *Push configurations*), the five **blob** methods `keeps_blobs`, `blob_stored`, `put_blob`, `get_blob`, `purge_blobs` (see *File bytes*), and the three **body** methods `keeps_bodies`, `body_list`, `gc_body` (see *Transcripts*) |
 | `DynStore` | `Arc<dyn Store>`, the handle the runtime holds |
-| `RunRecord`, `NewRun`, `RunUpdate`, `RunStatus`, `RunId` | a run and how to create or advance one |
+| `RunRecord`, `NewRun`, `RunUpdate`, `WriteKey`, `RunStatus`, `RunId` | a run and how to create or advance one; `WriteKey` is a commit's idempotency key ([below](#the-commits-write-key)) |
 | `BodyRow`, `BodyWrite` | one transcript row (`idx`, `message`) and what a commit writes (`generation`, `rows`, `writer`), keyed `(run, generation, idx)` in the store (see *Transcripts*) |
 | `head_body`, `set_head_body` | the `(generation, len)` a v5 head's `body` names, and the store's write into it: the runtime leaves the generation `null` and the store resolves it |
 | `BlobId` | the content address of a file artifact's bytes: a SHA-256 as 64 lower-case hex, opaque in this crate (see *File bytes*) |
@@ -208,6 +208,27 @@ that writes a head to a store that keeps bodies, and the whole v4 state otherwis
 keeps no bodies keeps today's bytes exactly. A store does not decide the format.
 
 `purge_finished` keeps its signature and extends its contract: a run's body rows go with it.
+
+## The commit's write key
+
+[ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+K1. `RunUpdate` gained the public field `write_key: Option<WriteKey>`, set with `.write_key(WriteKey::new(..))`.
+A commit that landed and whose acknowledgement was lost is retried at the old version; without a
+key that is a `Conflict` with `actual = expected + 1`, indistinguishable from another writer's
+commit. With the key the store compares it with the key of the run's **last** commit: the same key
+at `expected + 1` is the same commit, and the store returns the record it recorded and writes
+nothing; a different or absent key at the same version is still a `Conflict`. A key names one
+intended commit, fixed across its retries (the attempt's id and the commit's version are a good
+key); reusing it for a different commit is the caller's bug. A commit without a key clears the
+previous one, so a replay is only ever the last commit's.
+
+**A break for implementers and for hand-built literals.** A `Store` that destructures `RunUpdate`
+no longer compiles until it names `write_key`, store it with the run (the key of the last commit, a
+nullable column or field), and return the recorded record when the run's version is `expected + 1`
+and the keys are equal. A caller that builds a `RunUpdate { .. }` literal adds `write_key: None`, or
+uses `RunUpdate::new(..)`, which sets it. `MemoryStore` does it; the testkit's
+`commit_retry_after_a_lost_acknowledgement_lands_once` and
+`commit_different_write_same_version_conflicts` are the cases. The runtime does not set a key yet.
 
 ## Turn keys and signatures
 

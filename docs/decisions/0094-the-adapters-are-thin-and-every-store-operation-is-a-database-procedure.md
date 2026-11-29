@@ -141,6 +141,8 @@ flowchart LR
 | L2, G1, D1 | SQLite prepared once; MongoDB one operation each; Redis scripts | the adapters' suites; the statement counts |
 | B1 | before and after | the table of statements and latencies in the pull request |
 
+*Built 2026-11-29 (phase A):* P3, P4, P5 and K1, and the B1 harness with its first numbers; the proofs and the measurements are on the [agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#b1-measurements). The rest of the slices follow in the same pull request.
+
 ## Consequences
 
 - **The adapters shrink to bind, call, map.** A reader finds every rule in the schema, an operator reads a function.

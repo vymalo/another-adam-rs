@@ -1,6 +1,6 @@
 # 0082. The SQL adapters keep their rules in the database
 
-Status: **Accepted** (2026-11-27). Slices P0, P1 and P2 are built (2026-11-27); P3–P7, S1 and S2 are not. The owner decided on 2026-11-27:
+Status: **Accepted** (2026-11-27). Slices P0, P1 and P2 are built (2026-11-27), P3, P4 and P5 on 2026-11-29; P6, P7, S1 and S2 are not. The owner decided on 2026-11-27:
 
 > *"If something can be done in SQL, we better use SQL rather than rust"*
 >
@@ -234,9 +234,9 @@ function unless decision 1 says it carries a rule.
 | P0 | the version 7 step, the SQLSTATE table, the refusal below 18, CI, compose and the chart on 18 | migrate a fresh database and call every function; a server below 18 is refused before any DDL | built 2026-11-27 |
 | P1 | the `served` column; the reads select it, inline | the listing cases and the body cases on which document a read serves | built 2026-11-27 |
 | P2 | the claim function; renewal and release stay inline | concurrent claims are exclusive; a pinned run never goes to another worker; an ended lease is taken over | built 2026-11-27 |
-| P3 | the `sched_at` function, the inline create, the headless commit | one winner among concurrent commits; a stale version and a missing run come back as outcomes | to do |
-| P4 | the journal append | non-determinism is detected; concurrent writers agree on the first entry | to do |
-| P5 | the commit with a head, a body and blob references | the body suite and the three body resolutions | to do |
+| P3 | the `sched_at` function, the inline create, the headless commit | one winner among concurrent commits; a stale version and a missing run come back as outcomes | built 2026-11-29 |
+| P4 | the journal append | non-determinism is detected; concurrent writers agree on the first entry | built 2026-11-29 |
+| P5 | the commit with a head, a body and blob references | the body suite and the three body resolutions | built 2026-11-29 |
 | P6 | the push claim and the push commit; put, list and delete stay inline | the push cases | to do |
 | P7 | purge, blob sweep, body collection | purge and sweep cases | to do |
 | S1 | SQLite: the view, the `sched_at` and digest triggers, version 2 | the store suite, and a version 1 file upgrades | to do |
@@ -259,6 +259,8 @@ For the owner: the migration's connection runs with `statement_timeout = 0` and 
 `ADD COLUMN` waits for its `ACCESS EXCLUSIVE` lock on the runs table for as long as a long transaction holds the
 table, and the store's other statements queue behind it meanwhile. This was already true of the earlier
 `ADD COLUMN` steps, and P1 leaves the code as it is.
+
+*2026-11-29, P3, P4 and P5 built:* schema version 12 creates `<prefix>sched_at`, `<prefix>journal_put` and `<prefix>commit_run` (one call for a commit with or without a head, a body and blob references; the journal's `signature` is carried) and adds `runs.last_write_key` for [0094](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)'s write key. A commit is one statement from the client where it was one to seven. The proofs and the mutations are on the [agent page](../../.agents/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md#p3-p4-and-p5-built-2026-11-29).
 
 *2026-11-27, P2 built:* schema version 9 creates `<prefix>claim_due(agents, worker, pinned, busy, now, until,
 max)`, a SQL-standard (`BEGIN ATOMIC`) function: the due runs not busy, with a free or ended lease and, when pinned,

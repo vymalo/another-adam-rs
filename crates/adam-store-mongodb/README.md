@@ -197,6 +197,15 @@ The runs the caller says it is stepping (`busy`, see
 filter with `_id: { $nin: busy }`; the `updateMany` then selects by the ids of the candidates, so it
 cannot take one either.
 
+## The commit's write key
+
+`RunUpdate::write_key` ([ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+K1; see [`adam-core`](../adam-core/README.md#the-commits-write-key)) is stored as the run
+document's `last_write_key` member (`null` for a commit without a key). `commit_run` reads it with
+the rest of the commit context: a commit whose key equals it, at `version = expected + 1`, returns
+the document's record and writes nothing. No migration: a document without the member reads as no
+key. **A break for code that destructures `RunUpdate`** (it must name the field).
+
 ## Errors
 
 Failures are `adam_core::StoreError` (see [`adam-core`](../adam-core/README.md#errors)

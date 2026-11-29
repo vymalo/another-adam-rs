@@ -5,7 +5,7 @@ which states the decision. This page holds the survey it was written from (every
 its `path:line`), the third-party facts with their sources, and what each slice must prove.
 
 Surveyed at `origin/main` `45abb141` on 2026-11-27. Line numbers are at that commit; re-read them before a slice.
-Slice P0 is built (2026-11-27): [its proofs](#p0-built-2026-11-27). Slice P1 is built (2026-11-27): [its proofs](#p1-built-2026-11-27). Slice P2 is built (2026-11-27): [its proofs](#p2-built-2026-11-27). The survey's `src/lib.rs` lines are still
+Slice P0 is built (2026-11-27): [its proofs](#p0-built-2026-11-27). Slice P1 is built (2026-11-27): [its proofs](#p1-built-2026-11-27). Slice P2 is built (2026-11-27): [its proofs](#p2-built-2026-11-27). Slices P3, P4 and P5 are built (2026-11-29, schema version 12): [their proofs](#p3-p4-and-p5-built-2026-11-29). The survey's `src/lib.rs` lines are still
 `45abb141`'s; P0 moved most of them down by about 150 lines.
 
 **Amended 2026-11-29:** see [0094, the evidence](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md); decision 1 is amended (reads become functions) and slices P3 to P7, S1, S2 are finished in the same pull request.
@@ -285,6 +285,39 @@ Server side only, in a `DO` loop on one connection of `postgres:18.7` (no round 
 1000 claims of one run took 1.32 s through the function and 1.48 s through the P1 statement; 100 claims of 50 runs
 took 284 ms through the function. A claim scans the due rows past those it leased, which is the same work either way.
 The cost of a call from a worker (one round trip either way) is *unverified*.
+
+## P3, P4 and P5, built (2026-11-29)
+
+Built on the ADR 0094 branch (phase A), schema version **12**, with K1 of ADR 0094. Measured and mutated on
+PostgreSQL 16.15 with a local shim (see [0094's B1 section](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#b1-measurements)):
+**re-run the suite on the pinned 18.7**.
+
+### What it is
+
+| Piece | Where | What |
+|---|---|---|
+| `sched_at` (P3) | `sched_at_function` | survey row 2. `LANGUAGE sql IMMUTABLE`, a `RETURN CASE`. The inline create calls it (`$8`, the caller's clock, is `created_at` and `updated_at`), so `create_run` no longer binds a `sched_at` |
+| `journal_put` (P4) | `journal_put_function` | survey row 12. PL/pgSQL `VOLATILE`, `SET search_path FROM CURRENT`; `INSERT .. ON CONFLICT DO NOTHING RETURNING`, else read the winner (a new statement, a new snapshot), `AD003` if it vanished, `AD002` with the recorded name as `DETAIL`; the `signature` column of version 11 is in the insert, the read and the result. A missing run is the foreign key's `23503`, mapped by `map_write_err`. The Rust call decodes the row, or maps the refusal with `refused` and `Call { step }` |
+| `commit_run` (P3 headless, P5 parts) | `commit_run_function` | survey rows 6 to 11. One function for every commit: `FOR NO KEY UPDATE` on the run, outcome `missing` / `conflict` (with `actual`) / `replayed` before any write, then the body plan, the body write, the references, the update and the collection of superseded generations. The Rust `plan_body`, `write_body`, `commit_parts`, `finish_commit`, `commit_conflict`, `CommitOutcome` and `BodyPlan` are deleted, with the statements `commit_run`, `commit_run_head`, `commit_context`, `body_insert`, `body_conflicts`, `body_collect`, `commit_blobs`, `load_version` and `journal_insert`; the grace periods are `interval '5 minutes'` and `interval '1 hour'` in the function. `gc_body` the trait method stays an inline statement (P7) |
+| The refusals | `refused`, `refusal`, `Call` | the `#[expect(dead_code)]` P0 put on them is gone: `AD001` (a row out of place, an append past the rows, a head without a `body` object), `AD003`, `AD004` are raised by `commit_run`, `AD002` and `AD003` by `journal_put` |
+| The version | `SCHEMA_VERSION = 12`, `tests/fixtures/schema-v12.sql` (`git mv` from v11, regenerated with `ADAM_WRITE_FIXTURE=1` twice), `the_statements_equal_the_version_12_fixture`, `tests/migrate.rs` | the 11 to 12 step adds `runs.last_write_key` and creates the three functions in the migration transaction |
+| The tests | `tests/functions.rs` (`FUNCTIONS` lists `sched_at`, `claim_due`, `journal_put`, `commit_run`), `tests/commit_function.rs`, the two K1 cases of `store_conformance!` | `tests/fixture.rs` now inserts the old release's row by hand: the new create needs the function, so a version 5 database cannot create through the store before it is migrated |
+
+### Two judgments to review
+
+* **The body rows are bound as two arrays** (`int[]` of indexes, `jsonb[]` of messages), the whole transcript, as the
+  runtime passes it; the function writes only the rows after the head's `len`. For a very long transcript that is a
+  large argument. The earlier code sent only the new rows (`rows[start..]`) because it computed `start` in Rust. Sending
+  only the new rows would need the caller to know `start`, which is the head's business; the B1 append case
+  (9 to 500 rows) shows the cost is not dominant at that size. *Unverified* for transcripts of thousands of rows.
+* **`jsonb` equality of an adopted row** (the page's "JSON equality in the body write"): the function keeps `jsonb`
+  equality, which treats `1` and `1.0` as equal where the former Rust `serde_json::Value` comparison did not. The stored
+  row was decoded from `jsonb` either way, so it can only adopt a row whose number is spelled differently.
+  `an_identical_foreign_row_is_adopted` and `a_live_foreign_row_with_a_different_message_is_a_conflict` hold the rest.
+
+### Broken on purpose
+
+See [0094's table](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#mutations-run-on-the-phase-a-functions-fresh-prefix-postgresql-1615-with-the-shim).
 
 ## Slice proofs
 
