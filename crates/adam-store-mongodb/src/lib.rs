@@ -1328,22 +1328,14 @@ impl Store for MongoStore {
             "signature": entry.signature.as_deref(),
         };
         // One upsert that returns what was there before: `null` means this call wrote the entry, a
-        // document means an earlier writer did (their entry is the one to compare and return). The
-        // pipeline fills each field only when the entry is not stored yet (`name` is never null),
-        // so a replay changes nothing; `$literal` keeps a payload from being read as an expression.
-        let absent = doc! { "$eq": [ { "$type": "$name" }, "missing" ] };
-        let keep = |field: &str, value: Bson| {
-            (
-                field.to_owned(),
-                Bson::Document(doc! {
-                    "$cond": [ absent.clone(), { "$literal": value }, format!("${field}") ]
-                }),
-            )
-        };
+        // document means an earlier writer did (their entry is the one to compare and return).
+        // `$setOnInsert` writes the fields only when the entry is not stored yet, so a replay
+        // changes nothing. It is not an update pipeline: a pipeline's `$cond` per field, evaluated
+        // by the server on every call, cost 0.3 ms more than an insert (phase G of ADR 0094).
         let set: Document = doc
             .iter()
             .filter(|(field, _)| field.as_str() != "_id")
-            .map(|(field, value)| keep(field, value.clone()))
+            .map(|(field, value)| (field.clone(), value.clone()))
             .collect();
         let mut before = None;
         for attempt in 0..2 {
@@ -1353,7 +1345,7 @@ impl Store for MongoStore {
                 .journal
                 .find_one_and_update(
                     doc! { "_id": &id },
-                    UpdateModifications::Pipeline(vec![doc! { "$set": set.clone() }]),
+                    UpdateModifications::Document(doc! { "$setOnInsert": set.clone() }),
                 )
                 .upsert(true)
                 .return_document(ReturnDocument::Before)
