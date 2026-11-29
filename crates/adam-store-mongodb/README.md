@@ -53,8 +53,7 @@ accept the poll latency.
 A commit reads the current document projected to the metadata it needs (`agent`, `conversation_id`,
 the version, the parent and the creation time, and only the head's `body` — not its agent or
 artifacts): it never reads the state it is about to replace.
-`journal_put` is one upsert whose update pipeline fills each field only when the entry is not stored
-(`$cond` on a missing `name`, values under `$literal`), asked for the document as it was **before**: `null`
+`journal_put` is one upsert whose `$setOnInsert` writes the fields only when the entry is not stored, asked for the document as it was **before**: `null`
 means this call wrote the entry, then one check that the run is neither gone nor being purged (and the
 entry is taken back out when it is); a document means an earlier writer won, and that one command is the
 whole replay. A new entry is two round trips (`findAndModify`, `find`), a replay one. The check after the

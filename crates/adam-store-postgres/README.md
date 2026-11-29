@@ -360,7 +360,8 @@ parameters, calls, and maps the columns and the `AD` codes; it holds no SQL logi
 | `push_claim_due` (P6) | `LANGUAGE sql`, `BEGIN ATOMIC` | the claim of the push configurations: due, active, lease free, `FOR NO KEY UPDATE SKIP LOCKED`, leased, returned in claim order |
 | `push_commit` (P6) | PL/pgSQL, `VOLATILE` | locks the configuration, answers `missing` or `conflict` (with the winning version) before writing, else updates and clears the lease; was an `UPDATE` and, on a miss, a second statement |
 | `purge_finished` (P7) | PL/pgSQL, `VOLATILE` | one batch: finished runs of an agent, then the blobs no run references any more (the second delete must see the first's references gone); both counts back |
-| `purge_blobs`, `gc_body` (P7) | `LANGUAGE sql`, `BEGIN ATOMIC` | one batch of the blob sweep; the body generations of a run other than the one kept (run row locked first) |
+| `purge_blobs` (P7) | `LANGUAGE sql`, `BEGIN ATOMIC` | one batch of the blob sweep |
+| `gc_body` (P7) | PL/pgSQL, `VOLATILE`, `SET search_path FROM CURRENT` | the body generations of a run other than the one kept; returns 0 without a lock when none is old enough, otherwise locks the run row first, then deletes |
 | `memory_recall` | `LANGUAGE sql`, `STABLE` | the active lessons of an audience, freshest first |
 | `memory_record`, `memory_retire` (M1) | PL/pgSQL, `VOLATILE` | take the audience's advisory lock, then **inside the one call** count what is served, refuse past the limit (`full`) and upsert; retire keeps `retired_at` of a retired lesson |
 

@@ -204,7 +204,7 @@ phase A's `commit_run` stay in `lib.rs`; the memory functions are created by `me
 | `push_commit` | the configuration `FOR NO KEY UPDATE`, before the version compare | `a_push_commit_locks_its_row_first`, `push_commits_and_claims_have_one_winner`; the mode case |
 | `push_claim_due` | the configurations `FOR NO KEY UPDATE SKIP LOCKED` | `tests/claim.rs`, `push_commits_and_claims_have_one_winner`; the mode case |
 | `purge_finished` | the runs `FOR UPDATE SKIP LOCKED` (a delete needs it), then the blobs | `a_purge_skips_a_run_another_transaction_holds` |
-| `gc_body` | run row `FOR NO KEY UPDATE` first | `gc_body_waits_for_the_run_row_lock` |
+| `gc_body` | run row `FOR NO KEY UPDATE` first, **when there is something to delete** (a call that finds nothing writes nothing, so it takes no lock: phase G) | `gc_body_waits_for_the_run_row_lock`, `gc_body_with_nothing_to_delete_does_not_take_the_run_row_lock` |
 | `memory_record`, `memory_retire` | advisory lock on `(scope, audience)` first (the rows may not exist yet), a fresh snapshot after it | `sixteen_writers_on_one_audience_stay_within_its_limit` |
 | `create_run`, `push_put`, `put_blob` | none of their own: the unique indexes and the primary keys serialise them | the conformance cases (`create_duplicate_id`, `conversation_race_single_winner`) |
 
@@ -450,7 +450,7 @@ Counted by `round_trip_tests` (`:2327`-`:2444`, the driver's command events, not
 |---|---|---|---|
 | `claim_due`, one run | `find`, `update`, `find` (up to 3 tries) | `findAndModify` | `:1401` |
 | `claim_due`, n runs | 3 per try, up to 3 tries | n `findAndModify` (the last may be a miss) | `:1401` |
-| `journal_put`, new | `insert`, `find` | `findAndModify` (upsert, pipeline), `find` | `:1301` |
+| `journal_put`, new | `insert`, `find` | `findAndModify` (upsert, `$setOnInsert` since phase G), `find` | `:1301` |
 | `journal_put`, replay | `insert` (duplicate key), `find` | `findAndModify` | `:1301` |
 | `push_put`, new or replaced | `find`, `findAndModify`, `insert` on a miss, `find` (3 or 4) | `findAndModify` (upsert), `find` | `:1578` |
 | `activity` | `count`, `find` | `aggregate` | `:1529` |
@@ -460,8 +460,8 @@ Counted by `round_trip_tests` (`:2327`-`:2444`, the driver's command events, not
   by `(sched_at, _id)` picks, re-checks the filter under the document's lock and returns the document, so exclusivity needs no
   token and no read-back. The cost is one operation per run claimed; a claim of one is one operation, the common case.
   `lease_token` is no longer written by a claim (the field stays created null and cleared by a release).
-* **Journal append: upsert, then check.** A pipeline update fills each field only where `name` is missing (`$cond`, values under
-  `$literal`), asked for the document *before*: `null` is a write by this call, a document is the earlier writer. Two first
+* **Journal append: upsert, then check.** `$setOnInsert` (phase G; phase D used a pipeline with `$cond` on a missing `name`, values under
+  `$literal`) fills the fields only when the entry is new, asked for the document *before*: `null` is a write by this call, a document is the earlier writer. Two first
   writers that both miss get a duplicate key on the upsert and go round once (documented MongoDB behaviour of concurrent
   upserts, *unverified* against the manual; the tests do not reach it). **A `$merge` from the runs collection was considered
   and refused:** it checks the run and writes in one stage, but the read and the write are not atomic, so a purge between them
@@ -891,6 +891,82 @@ Docker): see the pull request for the exact results. The case `each_write_functi
 a full run on a loaded machine (its `at` was older than the configuration's due time, so the push claim found nothing to lock); it
 passes alone and now takes the time after the configuration exists. The pgmq SQL is `pgmq-extension/sql/pgmq.sql` of the tag `v1.13.2`,
 sha256 `35917a3c…93bf`, *verified 2026-11-29*, installed into a separate database.
+
+## Phase G: the four regressions of phase F (2026-11-29)
+
+Phase F listed four operations that read slower than before the ADR. Each was measured in its own session on the same servers
+(release build, PostgreSQL 18.7, MongoDB 8.0, SQLite bundled; `ADAM_B1_N` 500 or 300, three runs each, the machine shared, so read
+**min**; a "before" is the code of phase F run in the same session as its "after"). Counts did not move: every operation is the
+statement or command count of phase F.
+
+| # | Operation | Phase F (min, µs) | Phase G (min, µs) | Verdict |
+|---|---|---:|---:|---|
+| 1 | SQLite `claim_due` | 90 (was 38 before the ADR) | 63 to 113 either way | **not fixed**, no variant is faster than the current index |
+| 2 | PostgreSQL `gc_body` | 160 (was 94) | 101 to 115, against 274 to 344 for the phase F function in the same session | **fixed** |
+| 3 | MongoDB new journal entry | 860 (was 570) | 632 to 721, against 757 to 824 in the same session | **improved by about 13 %**, not to 570 |
+| 4 | MongoDB memory `record` | 670 (was 400) | unchanged | **not fixed**, the trade-off is documented below |
+
+**1. SQLite `claim_due` (no change; schema stays 4).** The cost is not only the walk past leased rows. Measured on the harness's
+own database with the real statement (Python `sqlite3` 3.53.1 on a copy of the harness file, 700 due runs of one agent, 600 claims in
+a row, the min of each 100): the current index `(agent, sched_at, id)` goes 29, 35, 40, 47, 54, 60 µs as the leased rows pile up
+(about 0.05 µs a leased row, a table lookup each). A covering due index `(agent, sched_at, id, lease_until, owner)` (the phase F
+suggestion, schema 5 with a migration, the plan reads `COVERING INDEX`) goes 48, 55, 56, 58, 47, 50: flat but 19 µs dearer to
+start, because every claim, renewal and release now rewrites an index entry; it breaks even near 400 leased rows. The Rust harness
+agrees (claim min 76, 103, 90 µs against 103, 64, 80 for the old index in the same session; `renew_lease` 9 to 10 µs against
+6 to 7). A split into one partial index of unleased rows and one of leased rows by `lease_until`, with the claim a `UNION ALL` of the two,
+is flat at 82 µs and doubles `renew_lease` and `release_lease` (5 to 10 µs). The rest of the gap to the five-statement claim is
+the statement itself: the same single `UPDATE .. RETURNING` without the `RETURNING` clause is 24 µs against 46 (`RETURNING` buffers
+the rows it returns; `rowid IN` and `UPDATE .. FROM` forms measured the same). Phase F's own run walks 300 to 500 leased rows that are never released, which no worker
+does (a process holds a lease per run in flight, and a start clears every lease), so at a realistic few
+tens the covering index would only add its write cost. **Not built**; the claim stays one statement (a count of 1 against 3 before
+the ADR) and 60 to 110 µs against 40 µs. The covering index and the split are the two things to try if a deployment ever holds
+hundreds of leases: `tests/schema.rs` of that experiment checked `EXPLAIN QUERY PLAN` for `COVERING INDEX`; it was not kept.
+
+**2. PostgreSQL `gc_body` (fixed, two causes).** (a) The lock: `SELECT .. FOR NO KEY UPDATE` writes the tuple's `xmax`, which assigns a
+transaction id, writes WAL and flushes it at commit; a call that finds nothing became a write transaction (`pgbench` with
+`-M prepared` against the harness's schema: the bare lock `SELECT` 0.33 to 1.37 ms, a plain `SELECT` 0.04 ms, the plain `DELETE` 0.07 ms,
+the phase F function 0.64 to 1.34 ms). (b) A `LANGUAGE sql` function with a `BEGIN ATOMIC` body is planned again by every call; a
+CTE body with a `FOR` clause and a data-modifying CTE costs 0.16 ms of planning alone (`EXPLAIN (ANALYZE)`: planning 0.87 ms on a cold call, execution 0.016 ms;
+the same statement as a `LANGUAGE sql` function without the lock CTE, 0.13 to 0.18 ms). The fix is a PL/pgSQL function (plans are cached for the session, `SET search_path FROM CURRENT` like
+the other PL/pgSQL functions): it first asks whether a generation other than the kept one, older than the cutoff, exists (no lock, no
+write), returns 0 if not, otherwise locks the run row `FOR NO KEY UPDATE` and deletes. `pgbench`: 0.09 ms against 0.07 for the bare `DELETE`
+and 0.64 to 1.19 ms for phase F's function. Harness (3 runs each, same session): **101, 101, 115 µs min, 110 to 138 p50** against **274, 327, 344 min,
+487 to 646 p50** for the phase F function, with the read floor (`body_list`) at 130 to 155 µs that session.
+**The lock review's guarantee:** a write to a run still takes the run row first and waits for a transaction that holds it
+(`gc_body_waits_for_the_run_row_lock` now seeds a collectable generation, holds the row, and requires the call to wait, then to delete 1).
+What changed is that a call with nothing to delete takes no lock, because it writes nothing and so has no order to keep; it cannot delete
+a row it did not see, and every generation a concurrent commit supersedes was written before its commit. The new case
+`gc_body_with_nothing_to_delete_does_not_take_the_run_row_lock` holds the row and requires the call to return 0 within 5 s.
+Mutations: the lock `FOR NO KEY UPDATE` removed fails `gc_body_waits_for_the_run_row_lock`; the nothing-to-delete check disabled fails
+`gc_body_with_nothing_to_delete_does_not_take_the_run_row_lock`. Schema version 13 is unreleased (main is 11), so the function and the
+`schema-v13.sql` fixture are edited in place. Run: the whole `adam-store-postgres` suite with `--features memory`
+against 18.7. *Not changed, to verify:* the other `BEGIN ATOMIC` functions are planned by every call too; their cost was within the noise of
+phase F and they were left alone.
+
+**3. MongoDB new journal entry (improved).** The upsert is now `$setOnInsert` with the same fields and the same `ReturnDocument::Before`,
+not an update pipeline with a `$cond` per field. In the scratch measurement on one server (new `_id` per call, 400 calls, three
+rounds): the pipeline upsert 0.41 to 0.58 ms min, `$setOnInsert` 0.17 to 0.19, `insert_one` 0.13. The harness (`journal_put`, a new entry):
+**632, 692, 721 µs min, 740 to 1202 p50** against **757, 797, 824 min, 980 to 1058 p50** for the pipeline in the same session; the
+replay and the non-determinism cases are untouched (1 command). The second command, the check that the run lives, stays: it is
+the order phase D proved (the purge tombstones before it deletes, so the check follows the write), and a find on `_id` with a
+projection is already covered by the `_id` index (`load_run` is 86 to 142 µs min in the same session, the floor of the extra command).
+Reading the tombstone from the upsert's response is not possible, since the upsert touches the journal collection, not the run. The
+gap to the 0.57 ms of the insert-first code is the upsert against the insert; insert-first would put the replay back at two commands
+(an insert, a duplicate key, a `find`), which is the count phase F removed. Mutation: `$setOnInsert` replaced by `$set` (a replay overwrites)
+fails `journal_first_writer_wins` and `journal_concurrent_writers_agree` of the conformance suite (the only two). Run: the crate's suites with `memory` (unit 30, conformance 90, memory 22).
+
+**4. MongoDB memory `record` (not fixed; the trade-off).** The scratch measurement (new audience per call, one server, 400 calls, three
+rounds): `insert_one` of the document 0.13 ms min, a `$setOnInsert` upsert 0.17 to 0.19, a pipeline upsert with one trivial `$set`
+0.20 to 0.21, **the record's pipeline 0.34 to 0.58**. The cost is the expression, not the machinery: 0.2 ms of evaluation over a document
+that has no lessons. Two rewrites, both with the same results on a populated audience (a record into a full one refused, a root cause that serves
+replaced, the oldest retired lesson evicted, checked against each other) were no cheaper: one `$replaceWith` stage with `$let` (0.41 to 0.55) and one that computes the root cause's
+index once with `$indexOfArray` instead of three `$filter`s (0.40 to 0.41 against 0.34 to 0.41, and 0.74 to 0.79 against 0.72 to 0.77 ms min for a record into
+an audience of 50 lessons). The pipeline stays as phase E built it. Anything cheaper decides in the client or in two commands, which reopens
+the window the owner closed (sixteen writers must stay within the limit): **the record costs about 0.3 ms more than the insert it replaced, and that
+is the price of the limit without a window.** A `record` is a human-approved lesson (a few a day), not a step of a run.
+
+Not done and why: the SQLite claim (1), a record at the insert's price (4), the new journal entry at the insert-first price (3: a
+duplicate-key replay would be two commands again). The people page's table is unchanged except for the sentence on what is dearer.
 
 ## The survey: `adam-store-postgres`, operation by operation
 

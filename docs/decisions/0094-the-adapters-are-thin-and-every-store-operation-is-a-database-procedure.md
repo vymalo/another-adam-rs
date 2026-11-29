@@ -163,8 +163,10 @@ server is asked per call; times are the fastest call (min), because the machine 
 | Redis memory record, retire | 7 round trips, 0.40 ms | 1 round trip, 0.03 ms |
 | Redis memory recall | 3 round trips | 1 round trip |
 
-Not everything got faster. The SQLite claim is one statement instead of five but takes longer (0.09 ms against 0.04 ms, it walks leased
-rows in the due index), a new MongoDB journal entry and the MongoDB memory's record cost more (an update pipeline with an upsert), and
+Not everything got faster. The SQLite claim is one statement instead of five but takes longer (0.06 to 0.11 ms against 0.04 ms: the
+single `UPDATE .. RETURNING` costs more, and it walks leased rows in the due index; an index that avoids the walk costs as much in writes as it saves), a new MongoDB journal entry
+costs a little more (0.63 to 0.72 ms against 0.57: an upsert instead of an insert, so that a replay is one command) and the MongoDB memory's record
+costs 0.67 ms against 0.40 (an update pipeline decides the audience's limit in one atomic step, which is the price of having no window), and
 **the pgmq path costs about 4 to 6 ms more per commit or journal append than the direct path (a headless commit: 0.6 ms to 5.1 ms median,
 1.6 ms to 8.5 ms p99)**. That last number is what the owner decides on: the queue is off by default and the shipped image does not build it.
 
