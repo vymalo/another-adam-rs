@@ -12,10 +12,10 @@ rust-version.workspace = true
 [dependencies]
 adam-budget.workspace = true
 adam-error.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

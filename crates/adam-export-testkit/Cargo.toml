@@ -19,7 +19,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 adam-runtime.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

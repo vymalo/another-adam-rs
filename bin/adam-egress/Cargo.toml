@@ -28,7 +28,7 @@ async-trait.workspace = true
 httparse.workspace = true
 mimalloc.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "signal"] }
+tokio = { workspace = true }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

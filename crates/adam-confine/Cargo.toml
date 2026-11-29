@@ -14,14 +14,14 @@ async-trait.workspace = true
 # `setrlimit`, `getrlimit` and `setpriority` as safe functions: the only `unsafe` here is the
 # `pre_exec` call that runs them in the child.
 rustix = { workspace = true, features = ["process", "std"] }
-tokio = { workspace = true, features = ["process", "time"] }
+tokio = { workspace = true }
 tracing.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
 adam-confine-testkit = { path = "../adam-confine-testkit" }
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "process", "io-util"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true
