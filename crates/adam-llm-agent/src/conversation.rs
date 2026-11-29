@@ -1454,8 +1454,79 @@ impl Conversation {
     /// the transcript. [`join`](Self::join) puts the messages back, and the round trip re-encodes
     /// to the same bytes.
     pub fn split(&self) -> (Self, Vec<Value>) {
-        let mut head = self.clone();
-        let messages = std::mem::take(&mut head.messages);
+        // The head is every field but the history, cloned field by field: `self.clone()` would
+        // deep-copy the messages first and `std::mem::take` would then throw that copy away.
+        // Measured on 100 messages of ~1 KB (ANR-1698): the whole clone is 23 us of the 290 us a
+        // split costs, the JSON that follows it 267 us — so this removes the smaller half, and it
+        // is the half that is pure waste. The literal is deliberate: a field added to the struct
+        // fails to compile here until it is listed.
+        let head = Self {
+            messages: Vec::new(),
+            shortenings: self.shortenings.clone(),
+            loaded_servers: self.loaded_servers.clone(),
+            loaded: self.loaded.clone(),
+            loaders: self.loaders.clone(),
+            removed_tools: self.removed_tools.clone(),
+            event_budget: self.event_budget.clone(),
+            carried_tools: self.carried_tools.clone(),
+            tools_appended: self.tools_appended.clone(),
+            turns: self.turns.clone(),
+            tool_calls: self.tool_calls.clone(),
+            usage: self.usage.clone(),
+            spent: self.spent.clone(),
+            usage_totals: self.usage_totals.clone(),
+            sandbox_usage: self.sandbox_usage.clone(),
+            shortening_usage: self.shortening_usage.clone(),
+            kept_outputs: self.kept_outputs.clone(),
+            images: self.images.clone(),
+            pending_images: self.pending_images.clone(),
+            sent_images: self.sent_images.clone(),
+            journaled_image_bytes: self.journaled_image_bytes.clone(),
+            pending_calls: self.pending_calls.clone(),
+            ordered_calls: self.ordered_calls.clone(),
+            pending_wait: self.pending_wait.clone(),
+            model_wait: self.model_wait.clone(),
+            deferred: self.deferred.clone(),
+            artifacts: self.artifacts.clone(),
+            announced: self.announced.clone(),
+            announced_final: self.announced_final.clone(),
+            end_continuations: self.end_continuations.clone(),
+            approval: self.approval.clone(),
+            plan: self.plan.clone(),
+            thinking_cuts: self.thinking_cuts.clone(),
+            report_corrections: self.report_corrections.clone(),
+            output_cut: self.output_cut.clone(),
+            limit: self.limit.clone(),
+            repeats: self.repeats.clone(),
+            source_notes: self.source_notes.clone(),
+            continued_from: self.continued_from.clone(),
+            omitted_turns: self.omitted_turns.clone(),
+            context: self.context.clone(),
+            root_run: self.root_run.clone(),
+            model_run: self.model_run.clone(),
+            prompt_statement: self.prompt_statement.clone(),
+            root_step: self.root_step.clone(),
+            session: self.session.clone(),
+            round_config: self.round_config.clone(),
+            rounds_started: self.rounds_started.clone(),
+            read_ids: self.read_ids.clone(),
+            start_decided: self.start_decided.clone(),
+            last_prompt: self.last_prompt.clone(),
+            summary: self.summary.clone(),
+            compactions: self.compactions.clone(),
+            model_switch: self.model_switch.clone(),
+            overflow_turn: self.overflow_turn.clone(),
+            overflow_message: self.overflow_message.clone(),
+            compact_next: self.compact_next.clone(),
+            compact_failed: self.compact_failed.clone(),
+            pinned_calls: self.pinned_calls.clone(),
+            reported_rounds: self.reported_rounds.clone(),
+            sessions_open: self.sessions_open.clone(),
+            chain_started: self.chain_started.clone(),
+            request: self.request.clone(),
+            requests: self.requests.clone(),
+        };
+        let messages = &self.messages;
         let rows = messages
             .iter()
             // A `Message` is plain JSON: this cannot fail. If it ever did, the runtime's

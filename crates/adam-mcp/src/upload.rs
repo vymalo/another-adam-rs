@@ -181,22 +181,39 @@ pub enum UploadError {
 pub struct Uploader {
     allow_insecure: bool,
     put_timeout: Duration,
+    /// The client of every `PUT`: one per uploader, so a run's uploads share its connections and
+    /// its TLS setup instead of building a client per call (ANR-1669). `None` when reqwest could
+    /// not build it, which [`put`](Self::put) reports.
+    client: Option<reqwest::Client>,
 }
 
 impl Uploader {
     /// An uploader under `policy`: the URL of a slot follows its rules (https, or plain `http` to
     /// this machine unless the deployment allows more).
     pub fn new(policy: &McpPolicy) -> Self {
+        let put_timeout = DEFAULT_PUT_TIMEOUT;
         Self {
             allow_insecure: policy.insecure_allowed(),
-            put_timeout: DEFAULT_PUT_TIMEOUT,
+            put_timeout,
+            client: Self::client(put_timeout),
         }
+    }
+
+    /// The client of every `PUT` under `timeout`: no redirect (it could carry the bytes, and the
+    /// slot's headers, somewhere nobody named).
+    fn client(timeout: Duration) -> Option<reqwest::Client> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(timeout)
+            .build()
+            .ok()
     }
 
     /// Give the `PUT` this long instead of [`DEFAULT_PUT_TIMEOUT`].
     #[must_use]
     pub fn put_timeout(mut self, timeout: Duration) -> Self {
         self.put_timeout = timeout.max(Duration::from_millis(1));
+        self.client = Self::client(self.put_timeout);
         self
     }
 
@@ -249,11 +266,10 @@ impl Uploader {
             // reqwest's text names the URL: drop it, then scrub what is left.
             UploadError::PutFailed(redactor.scrub(&e.without_url().to_string()))
         };
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(self.put_timeout)
-            .build()
-            .map_err(fail)?;
+        let client = self
+            .client
+            .as_ref()
+            .ok_or_else(|| UploadError::PutFailed("cannot build an HTTP client".to_owned()))?;
         let mut put = client.put(&slot.url);
         for (name, value) in &slot.headers {
             // Validated when the slot was read.
