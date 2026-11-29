@@ -70,8 +70,10 @@ line numbers are at that commit, re-read them before a slice. Nothing is built.
    plan makes it a known, counted duplicate for providers that cannot be looked up, and asks for a lookup key where
    they can. It is not claimed away.
 3. **Signing binds one run.** `signed.rs:125-135` refuses a call with no run and the signature hashes the exact body,
-   so a batch file mixes nothing: one root run per batch (decision 7). A shared batch changes the verifier's contract
-   (ADR 0086) and is an open question, not a slice.
+   so today a batch file can only hold one run. The owner chose mixed batches (2026-11-29), so D11 adds a manifest:
+   the batch-level signature covers `(custom_id, run id, body hash)` per line, the verifier checks every line against
+   it and refuses the whole upload on one mismatch, and each run journals its own attempt id and job id. Until D11
+   lands, D4 and later batch one run per file.
 4. **The park limit equals the window.** `DEFAULT_MODEL_PARK_LIMIT` is 24 h (`model_wait.rs:23`) and a batch is 24 h:
    a `Bulk` park must have its own limit from `Serves` (window plus a margin), or every expired batch looks like a
    failed run at the same moment.
@@ -103,6 +105,7 @@ line numbers are at that commit, re-read them before a slice. Nothing is built.
 | D8 | the off-peak window is a setting; with none set, no run waits; a wake is the run's due time and survives a restart |
 | D9 | `bench/` reports cost and latency per mechanism from the owner's configuration (`bench/README.md`); nothing priced is committed |
 | D10 | each default of decision 10 has a test; a folder override works; an interactive turn is never deferred; `docs-check` stays green |
+| D11 | the verifier (`bin/run-signer`, ADR 0086) checks a manifest of `(custom_id, run, body hash)`; mutations: drop the hash check, drop the run check, accept a partial manifest; each makes a case fail |
 
 Gates for every slice: `cargo fmt --all --check`, the two `clippy` lines, `cargo nextest run` with the CI features,
 `cargo test --workspace --doc --locked`, `node tools/docs-check/check-docs.mjs` (*docs OK*), a README update for each

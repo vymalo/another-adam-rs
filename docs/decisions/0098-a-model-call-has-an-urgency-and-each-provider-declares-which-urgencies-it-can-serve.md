@@ -99,10 +99,16 @@ exist; this ADR joins them.
    error to the run: the urgency ladder takes it and submits again one level more immediate, recorded; only when the
    ladder is spent does it become a `Transient` error.
 
-7. **Requests stay signed.** A submit, an upload and each poll are HTTP requests to the gateway and carry the run's
-   signature and certificate chain like any model call (ADR 0086). Therefore **one batch holds one root run's
-   lines**: the verifier binds the request to the run in `X-Run-Id`, and a batch shared by runs would break it. A batch
-   of one is still half price. Sharing a batch between runs needs the verifier's answer (open question 2).
+7. **Requests stay signed, and a batch may mix runs.** A submit, an upload and each poll are HTTP requests to the
+   gateway and carry a signature and certificate chain like any model call (ADR 0086). The owner chose on 2026-11-29 to
+   let one batch carry the lines of many runs, *"Mix runs"*, so fewer, larger batches are sent. The signature then binds
+   the batch, not one run: the upload carries a **manifest** of its lines (each line's `custom_id`, which is the
+   attempt id, its run id, and the hash of its exact body), and the batch-level signature covers the manifest. The
+   verifier checks the manifest's signature, that every line's body matches its hash, and that every run named is one
+   the signing process may call for; one bad line refuses the whole upload (fail closed, Rule 4). Each run still
+   journals its own attempt id and the provider's job id, so a run's audit trail does not depend on the batch. A
+   manifest is a change to the verifier's contract (ADR 0086), so it is its own slice (D11) and the first batches,
+   until it lands, hold one run's lines.
 
 8. **Retention is a policy, not a surprise.** OpenAI says "Background mode temporarily stores response data even when
    you set `store` to `false` or use Zero Data Retention" (*verified 2026-11-29*). Each mechanism says in `Serves`
@@ -163,6 +169,7 @@ sequenceDiagram
 | D8 | off-peak scheduling: the next call waits for the window | the wake time is the run's due time (ADR 0060); peak hours are the deployment's setting, never built in |
 | D9 | the bench measures cost and latency per mechanism | a table in the bench report, from the owner's configuration |
 | D10 | the users above: memory, the reviewer, scheduled runs, export labelling | each default in a test; a folder overrides; an interactive turn is never deferred |
+| D11 | a batch mixes runs: the upload's manifest and its batch-level signature (ADR 0086) | a line whose body does not match its hash refuses the whole upload; a run the signer may not call for refuses it; each run journals its own job id |
 
 ## Consequences
 
@@ -183,12 +190,13 @@ sequenceDiagram
   and a person-facing turn could be deferred.
 * **Resubmit on a crash.** It pays twice and may produce two answers; the job id is journaled and polling resumes.
 * **Batch inside a streaming chat.** The chat waits for a day; the discount belongs to work nobody waits on.
-* **Share a batch between runs now.** It breaks the run binding of the request signature (ADR 0086).
+* **One run per batch for ever.** Simpler for the verifier, but the owner chose larger, mixed batches; a manifest keeps
+  every line bound to its run.
 
 ## Open questions for the owner
 
 1. Does the production gateway pass through the batch and files endpoints, `background`, `service_tier` and provider
    routing? (*unverified*)
-2. May a batch carry several runs' lines if the verifier in front of the model accepts a signature of the batch's
-   own?
+2. ~~May a batch carry several runs' lines?~~ Answered 2026-11-29: yes, signed as a whole through a manifest
+   (decision 7, slice D11).
 3. Is the `usage/v1` extension allowed to gain optional members for the urgency served and the discount?
