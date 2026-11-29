@@ -17,7 +17,7 @@ before a key is built or a connection opened: an empty one is refused, not read.
 is kept and no longer served (decision 10): nothing is deleted.
 
 `MEMORY_URL=redis://…` (or `rediss://…` over TLS) selects this adapter in `adam-agent` and `adam-coder`
-(scope: the agent's name); `open` only parses the URL and each call connects, so the deployment's Redis needs the
+(scope: the agent's name); `open` only parses the URL and the first call connects, so the deployment's Redis needs the
 durability settings below.
 
 ## Keys
@@ -38,14 +38,24 @@ prefix with `with_key_prefix` when one Redis is shared with other applications.
 `Memory` is an async port (ADR 0093 decision 1), and the adapter uses the client's async API (`redis`
 with `tokio-rustls-comp`) directly: it owns no runtime and blocks no thread.
 
-A write reads the audience's lessons, checks the bound that counts what is served, and writes one
-field, under WATCH/MULTI/EXEC: the key is watched, the write runs as one atomic pipeline, an EXEC that
-answers nil (the key changed under the write) retries the loop, and the loop gives up after 128
-attempts. Retirement is the same transaction, so a retried step lands once.
+`record` and `retire` are **one Lua script call each** ([ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+D1), atomic on the server: the script counts what the audience serves, checks the bound, keeps the creation
+time and writes one field, so there is no `WATCH`, no retry loop and no read-modify-write in Rust. The
+audience's hash is the script's only key, passed in `KEYS`, so the scripts are valid on a cluster. A script is
+hashed when the adapter is built and called with `EVALSHA`; a server without it (a restart, `SCRIPT FLUSH`)
+answers `NOSCRIPT`, the client runs `SCRIPT LOAD` and calls again. `FUNCTION` (Redis 7) is not used, so older
+servers and Valkey work (*unverified* for Valkey). `recall` is one `HVALS`. The scripts do not re-encode a
+lesson (Lua's JSON turns an empty list into an object): Rust sends the lesson's JSON, the script reads
+`state`, `created` and `updated` with `cjson` and edits the stored text by exact replacement, and the answer is
+parsed back into a `Lesson`. A script that does not find the text it expects answers `Corrupt`.
 
-A WATCH belongs to one connection, so the adapter opens **one connection per call** (a multiplexed async
-connection that call alone uses). That is a round trip's worth of cost per call and no more; a pool is a
-follow-up, and does not change what the suite proves.
+One connection is shared by every call: a multiplexed async connection opened by the first call and dropped
+after a connection error, so the next call opens another. (`redis` gains its `script` feature in the
+workspace manifest for `Script`.)
+
+Tests: `tests/conformance.rs` (the suite), `tests/redis.rs` (`sixteen_writers_on_one_audience_stay_within_its_limit`,
+`a_flushed_script_cache_is_loaded_again`, `the_scripts_keep_the_stored_lesson_whole`, and the adapter's own
+failure cases). Redis 7.0 was run.
 
 ## Usage
 

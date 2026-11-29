@@ -137,9 +137,10 @@ proptest = "1"
 quote = "1"
 # The Redis L2 memory adapter (adam-memory-redis): the async client (`tokio-rustls-comp`: the port is
 # async, ADR 0093). `tls-rustls-webpki-roots` lets a
-# deployment reach `rediss://` through bundled roots; the defaults (acl, streams, geospatial,
-# script, num-bigint) are command sets nothing here uses.
-redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots"] }
+# deployment reach `rediss://` through bundled roots; `script` is `EVALSHA` with the `NOSCRIPT` fallback
+# (ADR 0094 D1); the other defaults (acl, streams, geospatial, num-bigint) are command sets nothing
+# here uses.
+redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots", "script"] }
 # Client only, and only the transports adam-mcp uses; the crate picks its own features.
 rmcp = { version = "3.9", default-features = false }
 # `search_files` (adam-coder): a linear-time engine, with no backtracking and a size limit.

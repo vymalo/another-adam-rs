@@ -28,16 +28,24 @@
 //! [`Memory`] is an async port (ADR 0093 decision 1), and this adapter uses the client's async API
 //! (`redis` with `tokio-rustls-comp`) directly: it owns no runtime and blocks no thread.
 //!
-//! A write reads the audience's lessons, checks the bound that counts what is served, and writes
-//! one field, under WATCH/MULTI/EXEC: the key is watched, the write runs as one atomic pipeline, and
-//! an EXEC that answers nil (the key changed under the write) retries the loop, which gives up after
-//! 128 attempts. Retirement is the same transaction, so a retried step lands once and nothing is
-//! deleted (decision 10: a retired lesson is kept and no longer served).
+//! `record` and `retire` are **one Lua script call each** ([ADR 0094] D1), so a write is atomic on
+//! the server and there is no `WATCH`, no retry loop and no read-modify-write in Rust: the script
+//! counts what the audience serves, checks the bound, keeps the creation time and writes one field.
+//! The audience's hash is the script's only key, passed in `KEYS` (so the scripts stay valid on a
+//! cluster). Each script is hashed once when the adapter is built and called with `EVALSHA`; a
+//! server that does not have it answers `NOSCRIPT`, the client loads it (`SCRIPT LOAD`) and calls
+//! again, so a restart or a `SCRIPT FLUSH` costs one extra call. `FUNCTION` (Redis 7) is not used,
+//! so older servers and Valkey work. `recall` is one `HVALS`.
 //!
-//! A WATCH belongs to one connection, so the adapter opens **one connection per call** (a
-//! multiplexed async connection used by that call alone) rather than sharing one between callers.
-//! That is a round trip's worth of cost per call and no more; a pool is a follow-up, and does not
-//! change what the suite proves.
+//! The scripts do not re-encode a lesson (a Lua JSON encoder turns an empty list into an object):
+//! Rust sends the lesson's JSON, and the script reads the fields it needs with `cjson` and changes
+//! the stored text by exact replacement (`created`, and for a retirement `state`, `retired_at` and
+//! `updated`), which the next read parses as the lesson it is.
+//!
+//! One connection is shared by every call (a multiplexed async connection opened by the first call),
+//! and dropped after a connection error so the next call opens another.
+//!
+//! [ADR 0094]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md
 //!
 //! # Durability
 //!
@@ -50,26 +58,76 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
-use std::collections::HashMap;
-
 use adam_core::Timestamp;
 use adam_memory::{
-    Audience, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError, MemoryResult,
-    MemoryScope, prepare, sort_lessons_newest_first,
+    Audience, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult, MemoryScope,
+    prepare, sort_lessons_newest_first,
 };
 use async_trait::async_trait;
 use redis::aio::MultiplexedConnection;
-use redis::{Client, RedisError};
+use redis::{Client, RedisError, Script};
+use tokio::sync::Mutex;
 
 /// The key prefix a [`RedisMemory`] is built with when none is given.
 const DEFAULT_KEY_PREFIX: &str = "adam-memory:v1";
 
-/// How often a write retries the WATCH/MULTI/EXEC loop before it gives up as a backend failure.
-///
-/// The sixteen-writer conformance case contends on one audience's key, and each writer expects on
-/// the order of sixteen retries (one per competing writer), so 128 keeps a wide margin and removes
-/// a flake class; the loop is still bounded and gives up as a `Transient` failure.
-const WRITE_ATTEMPTS: u32 = 128;
+/// Replace the first plain occurrence of `from` in `s` by `to`; `nil` when it is not there.
+const LUA_SWAP: &str = r#"
+local function swap(s, from, to)
+  local i, j = string.find(s, from, 1, true)
+  if not i then return nil end
+  return string.sub(s, 1, i - 1) .. to .. string.sub(s, j + 1)
+end
+local function lesson_of(text)
+  local ok, value = pcall(cjson.decode, text)
+  if not ok or type(value) ~= 'table' then return nil end
+  return value
+end
+"#;
+
+/// `record`: KEYS[1] the audience's hash; ARGV: root cause, the lesson's JSON, the limit, the JSON
+/// text of the lesson's new `created`. Answers `{'ok', lesson}`, `{'full'}` or `{'corrupt', why}`.
+const RECORD: &str = r#"
+local served = 0
+for _, text in ipairs(redis.call('HVALS', KEYS[1])) do
+  local value = lesson_of(text)
+  if not value then return {'corrupt', 'a stored value is not a lesson'} end
+  if value.state == 'active' then served = served + 1 end
+end
+local lesson = ARGV[2]
+local already = false
+local current = redis.call('HGET', KEYS[1], ARGV[1])
+if current then
+  local held = lesson_of(current)
+  if not held or type(held.created) ~= 'string' then
+    return {'corrupt', 'a stored value is not a lesson'}
+  end
+  already = held.state == 'active'
+  lesson = swap(lesson, '"created":' .. ARGV[4], '"created":"' .. held.created .. '"')
+  if not lesson then return {'corrupt', 'the lesson to write has no creation time'} end
+end
+if not already and served >= tonumber(ARGV[3]) then return {'full'} end
+redis.call('HSET', KEYS[1], ARGV[1], lesson)
+return {'ok', lesson}
+"#;
+
+/// `retire`: KEYS[1] the audience's hash; ARGV: root cause, the JSON text of the time. Answers
+/// `{'ok', lesson}`, `{'notfound'}` or `{'corrupt', why}`. A retired lesson is answered as stored.
+const RETIRE: &str = r#"
+local stored = redis.call('HGET', KEYS[1], ARGV[1])
+if not stored then return {'notfound'} end
+local held = lesson_of(stored)
+if not held or type(held.state) ~= 'string' or type(held.updated) ~= 'string' then
+  return {'corrupt', 'a stored value is not a lesson'}
+end
+if held.state == 'retired' then return {'ok', stored} end
+local lesson = swap(stored, '"state":"' .. held.state .. '"', '"state":"retired"')
+if lesson then lesson = swap(lesson, '"retired_at":null', '"retired_at":' .. ARGV[2]) end
+if lesson then lesson = swap(lesson, '"updated":"' .. held.updated .. '"', '"updated":' .. ARGV[2]) end
+if not lesson then return {'corrupt', 'a stored lesson has an unexpected shape'} end
+redis.call('HSET', KEYS[1], ARGV[1], lesson)
+return {'ok', lesson}
+"#;
 
 /// The L2 [`Memory`] port on Redis: one configured scope, one hash per audience.
 ///
@@ -82,6 +140,10 @@ pub struct RedisMemory {
     scope: MemoryScope,
     client: Client,
     key_prefix: String,
+    /// The one connection every call shares, opened by the first.
+    connection: Mutex<Option<MultiplexedConnection>>,
+    record: Script,
+    retire: Script,
 }
 
 impl RedisMemory {
@@ -104,6 +166,9 @@ impl RedisMemory {
             scope,
             client,
             key_prefix: DEFAULT_KEY_PREFIX.to_owned(),
+            connection: Mutex::new(None),
+            record: Script::new(&format!("{LUA_SWAP}{RECORD}")),
+            retire: Script::new(&format!("{LUA_SWAP}{RETIRE}")),
         })
     }
 
@@ -137,55 +202,62 @@ impl RedisMemory {
         format!("{}:{}:{}:{}", self.key_prefix, scope.len(), scope, audience)
     }
 
-    /// A connection for one call: a WATCH belongs to its connection, so every call opens its own
-    /// instead of sharing one.
+    /// The shared connection, opened by the first call that needs it. A multiplexed connection is
+    /// a cheap handle: every call uses its own clone of one socket.
     async fn connection(&self, key: &str) -> MemoryResult<MultiplexedConnection> {
-        self.client
+        let mut slot = self.connection.lock().await;
+        if let Some(open) = slot.as_ref() {
+            return Ok(open.clone());
+        }
+        let opened = self
+            .client
             .get_multiplexed_async_connection()
             .await
-            .map_err(|error| storage(error, key))
+            .map_err(|error| storage(error, key))?;
+        *slot = Some(opened.clone());
+        Ok(opened)
     }
 
-    /// Every lesson the audience's hash holds.
-    async fn lessons(conn: &mut MultiplexedConnection, key: &str) -> MemoryResult<Vec<Lesson>> {
-        let all: HashMap<String, String> = redis::cmd("HGETALL")
-            .arg(key)
-            .query_async(conn)
-            .await
-            .map_err(|error| storage(error, key))?;
-        all.into_values()
-            .map(|value| {
-                serde_json::from_str(&value).map_err(|reason| MemoryError::Corrupt {
-                    path: key.to_owned(),
-                    reason: reason.to_string(),
-                })
+    /// Drop the shared connection after an error that says it is gone, so the next call opens one.
+    async fn forget(&self, error: &RedisError) {
+        if error.is_connection_dropped() || error.is_io_error() {
+            *self.connection.lock().await = None;
+        }
+    }
+
+    /// Run `script` on `key` with `args`: one `EVALSHA`, loaded on `NOSCRIPT`.
+    async fn run(&self, script: &Script, key: &str, args: &[&str]) -> MemoryResult<Vec<String>> {
+        let mut conn = self.connection(key).await?;
+        let mut call = script.key(key);
+        for arg in args {
+            call.arg(*arg);
+        }
+        match call.invoke_async(&mut conn).await {
+            Ok(reply) => Ok(reply),
+            Err(error) => {
+                self.forget(&error).await;
+                Err(storage(error, key))
+            }
+        }
+    }
+}
+
+/// A script's answer, as the adapter reads it.
+fn lesson_reply(reply: &[String], key: &str) -> MemoryResult<Lesson> {
+    match reply {
+        [tag, lesson] if tag == "ok" => {
+            serde_json::from_str(lesson).map_err(|reason| MemoryError::Corrupt {
+                path: key.to_owned(),
+                reason: reason.to_string(),
             })
-            .collect()
-    }
-
-    /// Write `lesson` under its root cause if `key` is unchanged since the WATCH: `false` when the
-    /// EXEC answered nil and the caller must retry.
-    async fn put(
-        conn: &mut MultiplexedConnection,
-        key: &str,
-        lesson: &Lesson,
-    ) -> MemoryResult<bool> {
-        let encoded = serde_json::to_string(lesson).map_err(MemoryError::backend)?;
-        let landed: Option<(usize,)> = redis::pipe()
-            .atomic()
-            .hset(key, &lesson.root_cause, encoded)
-            .query_async(conn)
-            .await
-            .map_err(|error| storage(error, key))?;
-        Ok(landed.is_some())
-    }
-
-    async fn watch(conn: &mut MultiplexedConnection, key: &str) -> MemoryResult<()> {
-        redis::cmd("WATCH")
-            .arg(key)
-            .query_async::<()>(conn)
-            .await
-            .map_err(|error| storage(error, key))
+        }
+        [tag, reason] if tag == "corrupt" => Err(MemoryError::Corrupt {
+            path: key.to_owned(),
+            reason: reason.clone(),
+        }),
+        other => Err(MemoryError::backend(std::io::Error::other(format!(
+            "an unexpected script answer: {other:?}"
+        )))),
     }
 }
 
@@ -194,39 +266,20 @@ impl Memory for RedisMemory {
     async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
         let prepared = prepare(&self.scope, draft, &self.settings, Timestamp::now())?;
         let key = self.key(&prepared.audience);
-        let mut conn = self.connection(&key).await?;
-        for _ in 0..WRITE_ATTEMPTS {
-            Self::watch(&mut conn, &key).await?;
-            let lessons = Self::lessons(&mut conn, &key).await?;
-            let served = lessons
-                .iter()
-                .filter(|lesson| lesson.state.is_served())
-                .count();
-            let already_served = lessons
-                .iter()
-                .any(|lesson| lesson.root_cause == prepared.root_cause && lesson.state.is_served());
-            if !already_served && served >= self.settings.limits.lessons_per_audience {
-                return Err(MemoryError::AudienceFull {
-                    limit: self.settings.limits.lessons_per_audience,
-                });
-            }
-            let mut lesson = prepared.clone();
-            if let Some(existing) = lessons
-                .iter()
-                .find(|existing| existing.root_cause == lesson.root_cause)
-            {
-                // An upsert keeps the creation time, and a fresh approval serves a retired
-                // lesson again when a slot is free.
-                lesson.created = existing.created;
-            }
-            if Self::put(&mut conn, &key, &lesson).await? {
-                return Ok(lesson);
-            }
-            // The key changed between WATCH and EXEC: retry.
+        let limit = self.settings.limits.lessons_per_audience;
+        let encoded = serde_json::to_string(&prepared).map_err(MemoryError::backend)?;
+        let created = serde_json::to_string(&prepared.created).map_err(MemoryError::backend)?;
+        let reply = self
+            .run(
+                &self.record,
+                &key,
+                &[&prepared.root_cause, &encoded, &limit.to_string(), &created],
+            )
+            .await?;
+        if reply.first().map(String::as_str) == Some("full") {
+            return Err(MemoryError::AudienceFull { limit });
         }
-        Err(MemoryError::backend(std::io::Error::other(
-            "the audience's lessons changed under every write attempt",
-        )))
+        lesson_reply(&reply, &key)
     }
 
     async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
@@ -234,7 +287,22 @@ impl Memory for RedisMemory {
         audience.validate()?;
         let key = self.key(audience);
         let mut conn = self.connection(&key).await?;
-        let mut lessons = Self::lessons(&mut conn, &key).await?;
+        let values: Vec<String> = match redis::cmd("HVALS").arg(&key).query_async(&mut conn).await {
+            Ok(values) => values,
+            Err(error) => {
+                self.forget(&error).await;
+                return Err(storage(error, &key));
+            }
+        };
+        let mut lessons = values
+            .iter()
+            .map(|value| {
+                serde_json::from_str::<Lesson>(value).map_err(|reason| MemoryError::Corrupt {
+                    path: key.clone(),
+                    reason: reason.to_string(),
+                })
+            })
+            .collect::<MemoryResult<Vec<_>>>()?;
         lessons.retain(|lesson| lesson.state.is_served());
         sort_lessons_newest_first(&mut lessons);
         Ok(lessons)
@@ -244,39 +312,12 @@ impl Memory for RedisMemory {
         self.scope.validate()?;
         audience.validate()?;
         let key = self.key(audience);
-        let mut conn = self.connection(&key).await?;
-        for _ in 0..WRITE_ATTEMPTS {
-            Self::watch(&mut conn, &key).await?;
-            let stored: Option<String> = redis::cmd("HGET")
-                .arg(&key)
-                .arg(root_cause)
-                .query_async(&mut conn)
-                .await
-                .map_err(|error| storage(error, &key))?;
-            let Some(stored) = stored else {
-                return Err(MemoryError::LessonNotFound(root_cause.to_owned()));
-            };
-            let mut lesson: Lesson =
-                serde_json::from_str(&stored).map_err(|reason| MemoryError::Corrupt {
-                    path: key.clone(),
-                    reason: reason.to_string(),
-                })?;
-            if lesson.state == LessonState::Retired {
-                // A retried step lands once: the retirement is already there.
-                return Ok(lesson);
-            }
-            let now = Timestamp::now();
-            lesson.state = LessonState::Retired;
-            lesson.retired_at = Some(now);
-            lesson.updated = now;
-            if Self::put(&mut conn, &key, &lesson).await? {
-                return Ok(lesson);
-            }
-            // The key changed between WATCH and EXEC: retry.
+        let at = serde_json::to_string(&Timestamp::now()).map_err(MemoryError::backend)?;
+        let reply = self.run(&self.retire, &key, &[root_cause, &at]).await?;
+        if reply.first().map(String::as_str) == Some("notfound") {
+            return Err(MemoryError::LessonNotFound(root_cause.to_owned()));
         }
-        Err(MemoryError::backend(std::io::Error::other(
-            "the audience's lessons changed under every retire attempt",
-        )))
+        lesson_reply(&reply, &key)
     }
 }
 
