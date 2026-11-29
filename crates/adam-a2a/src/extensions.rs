@@ -187,16 +187,153 @@ pub struct ChildSessionInfo {
     pub name: String,
     /// What the helper does, for a person to read.
     pub description: String,
+    /// The options that helper takes and the bound of each, as the contract's `agents[].config`
+    /// spells them: a **range** `{"min": 1, "max": 50}` of whole numbers (`max` absent when the
+    /// helper sets no upper bound), or a **set of names** for `tools`, `denyTools`, `models` and
+    /// `skills`. `None` when the helper takes no option a client may ask for, which leaves the
+    /// member off the card. A malformed one is **no config at all**, never a shorter one: the helper
+    /// is still offered and a client draws no form from it (fail closed, [ADR 0008]).
+    ///
+    /// [ADR 0008]: https://github.com/vymalo/another-agentic-system/blob/main/docs/decisions/0008-platform-integration-via-a2a-extension.md
+    pub config: Option<serde_json::Value>,
 }
 
 impl ChildSessionInfo {
-    /// A helper `name` with its `description`.
+    /// A helper `name` with its `description` and no `config`.
     pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             description: description.into(),
+            config: None,
         }
     }
+
+    /// The helper with the options it takes and their bounds, as its `config`.
+    #[must_use]
+    pub fn with_config(mut self, config: serde_json::Value) -> Self {
+        self.config = Some(config);
+        self
+    }
+}
+
+/// The most options one helper's `config` may list (the contract's bound).
+pub const MAX_SESSION_CONFIG_OPTIONS: usize = 32;
+
+/// The most names one set of `config` may hold (the contract's bound).
+pub const MAX_SESSION_CONFIG_NAMES: usize = 256;
+
+/// The most characters of one name in a set of `config` (the contract's bound).
+pub const MAX_SESSION_CONFIG_NAME_CHARS: usize = 200;
+
+/// The largest bound a range may carry: 2^53, the most a JSON number holds exactly.
+const MAX_CONFIG_BOUND: u64 = 1 << 53;
+
+/// The options the contract names, and whether each is a set of names (else a range of whole
+/// numbers). An option this list does not name is ignored, so a newer agent may add one without
+/// breaking an older client.
+const CONFIG_OPTIONS: [(&str, bool); 14] = [
+    ("maxTurns", false),
+    ("maxToolCalls", false),
+    ("maxOutputTokens", false),
+    ("contextWindow", false),
+    ("maxParallelToolCalls", false),
+    ("timeLimit", false),
+    ("maxRounds", false),
+    ("tokenBudget", false),
+    ("tools", true),
+    ("denyTools", true),
+    ("instructions", false),
+    ("reportSchema", false),
+    ("models", true),
+    ("skills", true),
+];
+
+/// `config` as the card carries it, or `None` when it is malformed or asks nothing (section 1 of
+/// the contract). A malformed one — a member that is not the form its option takes, a range whose
+/// numbers are not whole or past 2^53 or whose `max` is below its `min`, a range with another
+/// member, a set that is empty or holds a blank or over-long name, or more options than
+/// [`MAX_SESSION_CONFIG_OPTIONS`] — is no config at all, never a shorter one: the helper is still
+/// offered and a client draws no form from it (fail closed, [ADR 0008]).
+///
+/// The count can only trip once the page names more than 32 options (it names 14 today): the bound
+/// is the page's, kept for the day it grows.
+///
+/// [ADR 0008]: https://github.com/vymalo/another-agentic-system/blob/main/docs/decisions/0008-platform-integration-via-a2a-extension.md
+fn card_config(config: &serde_json::Value) -> Option<serde_json::Value> {
+    let object = config.as_object()?;
+    let mut kept = serde_json::Map::new();
+    for (option, bound) in object {
+        let Some((_, names)) = CONFIG_OPTIONS.iter().find(|(named, _)| named == option) else {
+            continue;
+        };
+        let bound = if *names {
+            name_set(bound)?
+        } else {
+            number_range(bound)?
+        };
+        kept.insert(option.clone(), bound);
+    }
+    if kept.is_empty() || kept.len() > MAX_SESSION_CONFIG_OPTIONS {
+        return None;
+    }
+    Some(serde_json::Value::Object(kept))
+}
+
+/// A range of whole numbers: `{"min": 1, "max": 50}`, `max` at least `min` and left out when the
+/// helper sets no upper bound, and no member other than the two.
+fn number_range(bound: &serde_json::Value) -> Option<serde_json::Value> {
+    let object = bound.as_object()?;
+    if object.keys().any(|key| key != "min" && key != "max") {
+        return None;
+    }
+    let min = whole(object.get("min")?)?;
+    let mut kept = serde_json::Map::new();
+    kept.insert("min".to_owned(), json!(min));
+    if let Some(max) = object.get("max") {
+        let max = whole(max)?;
+        if max < min {
+            return None;
+        }
+        kept.insert("max".to_owned(), json!(max));
+    }
+    Some(serde_json::Value::Object(kept))
+}
+
+/// A whole number from 0 to 2^53. A whole double such as `50.0` counts, as SDKs hand numbers back
+/// as doubles.
+fn whole(value: &serde_json::Value) -> Option<u64> {
+    let number = match value {
+        serde_json::Value::Number(number) => number,
+        _ => return None,
+    };
+    let whole = match number.as_u64() {
+        Some(whole) => whole,
+        None => {
+            let double = number.as_f64()?;
+            if double < 0.0 || double.fract() != 0.0 {
+                return None;
+            }
+            // A saturating cast: a double past 2^53 is refused by the bound below.
+            double as u64
+        }
+    };
+    (whole <= MAX_CONFIG_BOUND).then_some(whole)
+}
+
+/// A set of names: 1 to [`MAX_SESSION_CONFIG_NAMES`] of them, each 1 to
+/// [`MAX_SESSION_CONFIG_NAME_CHARS`] characters and not blank.
+fn name_set(bound: &serde_json::Value) -> Option<serde_json::Value> {
+    let names = bound.as_array()?;
+    if names.is_empty() || names.len() > MAX_SESSION_CONFIG_NAMES {
+        return None;
+    }
+    for name in names {
+        let name = name.as_str()?;
+        if name.trim().is_empty() || name.chars().count() > MAX_SESSION_CONFIG_NAME_CHARS {
+            return None;
+        }
+    }
+    Some(serde_json::Value::Array(names.clone()))
 }
 
 /// One command of the card's `commands/v1` entry.
@@ -423,7 +560,9 @@ impl ExtensionConfig {
     /// The `child-sessions/v1` extension: `params.agents` lists the helpers (in the order given,
     /// each name once) and `params.maxOpen` the most sessions open in one parent context. `None`
     /// when there is no helper or `max_open` is 0 (the contract needs both): such an agent does not
-    /// list the extension. A repeated name keeps its first entry.
+    /// list the extension. A repeated name keeps its first entry. A helper's `config` lists the
+    /// options it takes and their bounds; a malformed one is left out and the helper stays offered
+    /// (fail closed).
     pub fn child_sessions(agents: &[ChildSessionInfo], max_open: u32) -> Option<Self> {
         if max_open == 0 {
             return None;
@@ -432,7 +571,13 @@ impl ExtensionConfig {
         let listed: Vec<serde_json::Value> = agents
             .iter()
             .filter(|a| !a.name.trim().is_empty() && seen.insert(a.name.as_str()))
-            .map(|a| json!({"name": a.name, "description": a.description}))
+            .map(|a| {
+                let mut entry = json!({"name": a.name, "description": a.description});
+                if let Some(config) = a.config.as_ref().and_then(card_config) {
+                    entry["config"] = config;
+                }
+                entry
+            })
             .collect();
         if listed.is_empty() {
             return None;
@@ -681,6 +826,7 @@ mod tests {
         let info = |n: &str, d: &str| ChildSessionInfo {
             name: n.into(),
             description: d.into(),
+            config: None,
         };
         let e = ExtensionConfig::child_sessions(
             &[
@@ -711,14 +857,136 @@ mod tests {
         let one = [ChildSessionInfo {
             name: "p".into(),
             description: String::new(),
+            config: None,
         }];
         assert!(ExtensionConfig::child_sessions(&[], 16).is_none());
         assert!(ExtensionConfig::child_sessions(&one, 0).is_none());
         let blank = [ChildSessionInfo {
             name: "  ".into(),
             description: String::new(),
+            config: None,
         }];
         assert!(ExtensionConfig::child_sessions(&blank, 4).is_none());
+    }
+
+    /// The card says what each helper takes and the bound of each (the contract's `agents[].config`,
+    /// section 1): a range of whole numbers, `max` absent when the helper sets no ceiling, and a set
+    /// of names for the four options whose values are names. A whole double counts; an option the
+    /// page does not name is ignored, and an empty object is the same as no config.
+    #[test]
+    fn a_helpers_config_is_the_contracts_two_forms() {
+        let card = |config: serde_json::Value| {
+            ExtensionConfig::child_sessions(
+                &[ChildSessionInfo::new("planner", "Plans.").with_config(config)],
+                16,
+            )
+            .expect("listed")
+            .params
+            .get("agents")
+            .and_then(|agents| agents[0].get("config").cloned())
+        };
+        let listed = card(json!({
+            "maxTurns": {"min": 1, "max": 50},
+            "maxOutputTokens": {"min": 256, "max": 4096},
+            "contextWindow": {"min": 28000},
+            "timeLimit": {"min": 1, "max": 30.0},
+            "tokenBudget": {"min": 1000, "max": 9007199254740991u64},
+            "tools": ["read_output", "github__*"],
+            "denyTools": ["write_file"],
+            "skills": ["review"],
+            "models": ["alias-a"],
+            "instructions": {"min": 1, "max": 4000},
+            "reportSchema": {"min": 1, "max": 16384},
+            // An option this page does not name is ignored, not refused.
+            "somethingNew": {"min": 1},
+        }))
+        .expect("a config");
+        assert_eq!(
+            listed,
+            json!({
+                "maxTurns": {"min": 1, "max": 50},
+                "maxOutputTokens": {"min": 256, "max": 4096},
+                "contextWindow": {"min": 28000},
+                "timeLimit": {"min": 1, "max": 30},
+                "tokenBudget": {"min": 1000, "max": 9007199254740991u64},
+                "tools": ["read_output", "github__*"],
+                "denyTools": ["write_file"],
+                "skills": ["review"],
+                "models": ["alias-a"],
+                "instructions": {"min": 1, "max": 4000},
+                "reportSchema": {"min": 1, "max": 16384},
+            }),
+            "the two forms, the whole double as a whole number, and the unknown member dropped"
+        );
+        assert_eq!(
+            card(json!({})),
+            None,
+            "an empty object is the same as no config"
+        );
+    }
+
+    /// A **malformed** config is no config at all, never a shorter one: the helper stays offered and
+    /// a client draws no form from it (fail closed, ADR 0008). Each case here is one the page names.
+    #[test]
+    fn a_malformed_config_leaves_the_helper_offered_with_none() {
+        let offered = |config: serde_json::Value| {
+            ExtensionConfig::child_sessions(
+                &[
+                    ChildSessionInfo::new("planner", "Plans.").with_config(config),
+                    ChildSessionInfo::new("researcher", "Looks things up."),
+                ],
+                16,
+            )
+            .expect("the helper stays offered")
+            .params
+        };
+        let long_name = "x".repeat(MAX_SESSION_CONFIG_NAME_CHARS + 1);
+        let mut over_256 = Vec::new();
+        for at in 0..=MAX_SESSION_CONFIG_NAMES {
+            over_256.push(format!("tool{at}"));
+        }
+        let malformed = [
+            // A member that is neither form.
+            json!({"maxTurns": 50}),
+            json!({"maxTurns": "50"}),
+            // A range whose numbers are not whole, past 2^53, or whose `max` is below its `min`.
+            json!({"maxTurns": {"min": 1.5, "max": 50}}),
+            json!({"maxTurns": {"min": -1, "max": 50}}),
+            json!({"maxTurns": {"min": 1, "max": 9007199254740993u64}}),
+            json!({"maxTurns": {"min": 10, "max": 5}}),
+            // A range with a member other than the two.
+            json!({"maxTurns": {"min": 1, "max": 5, "step": 1}}),
+            json!({"maxTurns": {"atMost": 5}}),
+            // A set that is empty, or holds a blank or over-long name.
+            json!({"tools": []}),
+            json!({"tools": ["  "] }),
+            json!({"tools": [long_name]}),
+            json!({"tools": [7]}),
+            json!({"tools": over_256}),
+            // A set where the option's values are numbers, and a range where they are names.
+            json!({"maxTurns": ["a"]}),
+            json!({"models": {"min": 1, "max": 2}}),
+            // A config that is not an object at all.
+            json!([{"min": 1}]),
+            json!("maxTurns"),
+        ];
+        for config in malformed {
+            let params = offered(config.clone());
+            let agents = params["agents"].as_array().expect("the helpers");
+            assert_eq!(agents.len(), 2, "the helper stays offered: {config}");
+            assert_eq!(agents[0]["name"], "planner", "{config}");
+            assert!(
+                agents[0].get("config").is_none(),
+                "no config at all, never a shorter one: {config} -> {agents:?}"
+            );
+        }
+        // The positive control: the same card with a well-formed config lists it.
+        let params = offered(json!({"maxTurns": {"min": 1, "max": 50}}));
+        assert_eq!(
+            params["agents"][0]["config"],
+            json!({"maxTurns": {"min": 1, "max": 50}})
+        );
+        assert!(params["agents"][1].get("config").is_none());
     }
 
     #[test]

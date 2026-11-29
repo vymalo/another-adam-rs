@@ -784,15 +784,27 @@ async fn session_settings_reach_the_agent_the_process_serves() {
         assert_eq!(line["max_working"], 2, "{role}: the file lowers 3: {line}");
         assert_eq!(line["max_rounds"], 10, "{role}: {line}");
         assert_eq!(line["idle_days"], 2, "{role}: {line}");
-        // The card lists the helper with the effective `maxOpen`, from the same limits.
+        // The card lists the helper with the effective `maxOpen`, from the same limits, and the
+        // options it takes with their bounds (the contract's `agents[].config`, ANR-227).
         let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
+        let entry = child_sessions_entry(&common::json_of(&card)).expect("the entry");
+        let mut named = entry.clone();
+        named["agents"][0]
+            .as_object_mut()
+            .expect("a helper")
+            .remove("config");
         assert_eq!(
-            child_sessions_entry(&common::json_of(&card)),
-            Some(serde_json::json!({
+            named,
+            serde_json::json!({
                 "agents": [{"name": "helper", "description": "Helps."}],
                 "maxOpen": 8
-            })),
+            }),
             "{role}: {card}"
+        );
+        let config = &entry["agents"][0]["config"];
+        assert!(
+            config["maxTurns"]["min"].is_u64() && config["maxRounds"]["min"].is_u64(),
+            "{role}: the helper says which options it takes: {entry}"
         );
         if role == "all" {
             let warned = p

@@ -1926,8 +1926,9 @@ impl Runtime {
 
     /// One session of `parent_conversation`, read from its rounds: `None` when `session` is not
     /// the first round of a session of that conversation (an unknown id, another conversation's
-    /// session, a run that merely spells a session's conversation id). The only way to a session
-    /// by its id; the caller needs no agent name, because round 1 says it.
+    /// session, a run that merely spells a session's conversation id), or when it was deleted
+    /// ([`session_deleted`](Self::session_deleted)). The only way to a session by its id; the caller
+    /// needs no agent name, because round 1 says it.
     ///
     /// # Errors
     ///
@@ -1940,6 +1941,54 @@ impl Runtime {
         parent_conversation: &str,
         session: RunId,
     ) -> Result<Option<SessionView>, RuntimeError> {
+        let Some(rounds) = self.session_rounds(parent_conversation, session).await? else {
+            return Ok(None);
+        };
+        Ok(SessionView::from_rounds(
+            session,
+            rounds,
+            self.inner.clock.now(),
+            self.inner.cfg.session_idle_ttl,
+        ))
+    }
+
+    /// Whether `session` of `parent_conversation` was **deleted** ([ADR 0054] decision 10): one of
+    /// its rounds carries the session's tombstone, which is why [`session_view`](Self::session_view)
+    /// answers `None`, exactly as it does for an unknown session. `false` for a session that does
+    /// not exist at all, and for a conversation that is not the session's.
+    ///
+    /// The contract tells the two apart: a request about a deleted session's context or one of its
+    /// rounds is `TaskNotFound`, an unknown context is `InvalidParams`
+    /// (`docs/api/child-sessions-v1.md`, section 7).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::TooManyRounds`] when the session has more than
+    /// [`MAX_SESSION_ROUNDS_SCANNED`](crate::MAX_SESSION_ROUNDS_SCANNED) rounds, and the store's
+    /// errors.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    #[tracing::instrument(skip(self))]
+    pub async fn session_deleted(
+        &self,
+        parent_conversation: &str,
+        session: RunId,
+    ) -> Result<bool, RuntimeError> {
+        let Some(rounds) = self.session_rounds(parent_conversation, session).await? else {
+            return Ok(false);
+        };
+        Ok(crate::session::rounds_deleted(&rounds))
+    }
+
+    /// The rounds of `session`, in the store's order, or `None` when `session` is not the first
+    /// round of a session of `parent_conversation`. The read [`session_view`](Self::session_view)
+    /// and [`session_deleted`](Self::session_deleted) share, so both agree on which rounds a
+    /// session has.
+    async fn session_rounds(
+        &self,
+        parent_conversation: &str,
+        session: RunId,
+    ) -> Result<Option<Vec<RunRecord>>, RuntimeError> {
         const SCAN_PAGE: usize = 200;
         let Some(first) = self.inner.store.load_run(session).await? else {
             return Ok(None);
@@ -1975,12 +2024,7 @@ impl Runtime {
                 _ => break,
             }
         }
-        Ok(SessionView::from_rounds(
-            session,
-            rounds,
-            self.inner.clock.now(),
-            self.inner.cfg.session_idle_ttl,
-        ))
+        Ok(Some(rounds))
     }
 
     /// The record of a new run. With `prior` (the run continued and its stored agent state) the

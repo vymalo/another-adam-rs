@@ -46,7 +46,7 @@ url.workspace = true
 adam-admission-local.workspace = true
 proptest.workspace = true
 # Enables the `test-util` feature for this crate's own tests.
-adam-workspace = { workspace = true, features = ["test-util"] }
+adam-workspace = { workspace = true, default-features = true, features = ["test-util"] }
 tokio = { workspace = true }
 tracing-subscriber.workspace = true
 wiremock.workspace = true

@@ -68,62 +68,6 @@
         },
         {
           "type": "generic",
-          "path": "crates/adam-a2a-runtime/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-assembly/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-code-tools-testkit/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-code-tools/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-confine-testkit/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-confine/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-engine/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-llm-agent/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-notify-postgres/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-runtime/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam-ui/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "crates/adam/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "bin/adam-agent/Cargo.toml"
-        },
-        {
-          "type": "generic",
-          "path": "bin/adam-coder/Cargo.toml"
-        },
-        {
-          "type": "generic",
           "path": "deploy/coder/Chart.yaml"
         }
       ]

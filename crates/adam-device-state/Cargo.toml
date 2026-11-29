@@ -9,7 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dev-dependencies]
-adam-device-state-testkit = { path = "../adam-device-state-testkit" }
+adam-device-state-testkit = { workspace = true }
 
 [lints]
 workspace = true
