@@ -13,7 +13,7 @@ adam-device-state.workspace = true
 adam-error.workspace = true
 async-trait.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true
