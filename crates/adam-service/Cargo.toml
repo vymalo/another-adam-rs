@@ -14,6 +14,9 @@ rust-version.workspace = true
 # in-process notifier (ADR 0053, decision 3).
 default = ["store-postgres", "store-sqlite", "store-mongodb"]
 store-postgres = ["dep:adam-notify-postgres", "dep:adam-postgres", "dep:adam-store-postgres"]
+# `ADAM_STORE_WRITE_PATH=queue`: the pgmq write path of the Postgres store (ADR 0094 decision 3). Off
+# by default: without it, `queue` is refused at start.
+pgmq = ["store-postgres", "adam-store-postgres/pgmq"]
 store-sqlite = ["dep:adam-store-sqlite"]
 store-mongodb = ["dep:adam-store-mongodb"]
 # `McpSettings`: the deployment's policy for the MCP servers of an agent folder (`MCP_ALLOW_*`).

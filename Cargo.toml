@@ -140,9 +140,10 @@ proptest = "1"
 quote = "1"
 # The Redis L2 memory adapter (adam-memory-redis): the async client (`tokio-rustls-comp`: the port is
 # async, ADR 0093). `tls-rustls-webpki-roots` lets a
-# deployment reach `rediss://` through bundled roots; the defaults (acl, streams, geospatial,
-# script, num-bigint) are command sets nothing here uses.
-redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots"] }
+# deployment reach `rediss://` through bundled roots; `script` is `EVALSHA` with the `NOSCRIPT` fallback
+# (ADR 0094 D1); the other defaults (acl, streams, geospatial, num-bigint) are command sets nothing
+# here uses.
+redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots", "script"] }
 # Client only, and only the transports adam-mcp uses; the crate picks its own features.
 rmcp = { version = "3.9", default-features = false }
 # `search_files` (adam-coder): a linear-time engine, with no backtracking and a size limit.
@@ -150,7 +151,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "stream", "json", "query"] }
 # The SQLite store (adam-store-sqlite): bundled SQLite, on the minor cratestack-rusqlite uses
 # (0.41.1), so an application that links both has one libsqlite3-sys (ADR 0053 decision 2).
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "cache", "trace"] }
 # The process-wide TLS provider (adam-env-kubernetes): kube builds its TLS configuration with it, and a binary whose tree enables both providers
 # (the coder's does) has to name one. Already in the tree under rustls.
 rustix = { version = "1", default-features = false }

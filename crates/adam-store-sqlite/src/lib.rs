@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::store::{
-    add_ttl, head_body, now, sched_at, set_head_body, storable, storable_owned, truncate_ms,
+    add_ttl, head_body, now, set_head_body, storable, storable_owned, truncate_ms,
 };
 use adam_core::time::Timestamp;
 use adam_core::{
@@ -71,28 +71,20 @@ use uuid::Uuid;
 ///   journal written before it replays as it is. SQLite has no `ADD COLUMN IF NOT EXISTS`, so a
 ///   file of an earlier version gets the column from an `ALTER TABLE` when it is missing; a fresh
 ///   file gets it from its `CREATE TABLE`.
-pub const SCHEMA_VERSION: i32 = 2;
+/// * 3: `<prefix>runs.last_write_key`, the idempotency key of a run's last commit ([ADR
+///   0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+///   K1), nullable. Added by `ALTER TABLE` to a fresh file as to an old one, so both end with the
+///   same columns in the same order.
+/// * 4: the rules move into the database ([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
+///   decision 8, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+///   S1, S2): the view `<prefix>runs_served` and the triggers that set `sched_at`, refuse a
+///   version that is not the next, collect superseded body generations, refuse a journal entry
+///   of another name, a body slot a live attempt holds and a blob digest that is not hex. A file
+///   of an earlier version gets them from the migration; no data changes.
+pub const SCHEMA_VERSION: i32 = 4;
 
-/// How old a foreign attempt's body row must be before a commit may collect it: the insert→CAS gap
-/// is milliseconds, and the runtime's default lease is 30 s, so five minutes separates a dead
-/// attempt from a live one.
-const BODY_ORPHAN_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
-
-/// How old a superseded body generation must be before a commit collects it.
-const BODY_GC_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
-
-/// Purge deletes in batches of this many runs.
-const PURGE_BATCH: i64 = 500;
-
-const RUN_COLUMNS: &str = "id, agent, conversation_id, parent_id, status, \
-    CASE WHEN json_type(head) = 'object' \
-              AND (head_version = version OR state = 'null') \
-         THEN head ELSE state END AS state, \
-    wake_at, version, created_at, updated_at";
-const RUN_METADATA_COLUMNS: &str =
-    "id, agent, conversation_id, parent_id, status, wake_at, version, created_at, updated_at";
-const RUN_HEADER_COLUMNS: &str = "id, agent, conversation_id, parent_id, status, wake_at, version, created_at, updated_at, lease_until";
-const PUSH_COLUMNS: &str = "run_id, id, agent, owner, config, cursor, state, attempts, last_error, next_attempt_at, version, created_at, updated_at";
+/// Statements the connection keeps prepared: about fifty a store, for a handful of prefixes.
+const STATEMENT_CACHE: usize = 512;
 
 /// A [`Store`] backed by one SQLite file.
 #[derive(Clone)]
@@ -142,6 +134,8 @@ impl SqliteStore {
         })?;
         // A foreign key is what deletes a run's journal, push configurations, body rows and blob
         // references with it, and what refuses a journal entry or push configuration of no run.
+        // Every statement is prepared once: the cache holds all of them, for a few prefixes.
+        conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
         conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;")
             .map_err(|e| {
                 let what = format!("setting the pragmas of {}: {e}", path.display());
@@ -194,12 +188,40 @@ impl SqliteStore {
     ///
     /// The connection is gone or SQLite refuses the probe.
     pub async fn ping(&self) -> StoreResult<()> {
-        self.blocking(|conn, _| {
-            query_optional(conn, "SELECT 1", &[], |row| {
+        self.blocking(|conn, sql| {
+            query_optional(conn, &sql.ping, &[], |row| {
                 row.get::<_, i64>(0).map_err(classify)
             })?
             .map(|_| ())
             .ok_or_else(|| StoreError::internal(std::io::Error::other("SQLite answered no row")))
+        })
+        .await
+    }
+
+    /// Count every top-level statement the connection starts from now on into `counter`: the
+    /// measurement of ADR 0094 (B1). A statement a trigger runs is not counted (SQLite marks its
+    /// text with a leading `--`), and `BEGIN` and `COMMIT` are, as they are round trips of the
+    /// other stores. Replaces an earlier counter.
+    ///
+    /// # Errors
+    ///
+    /// SQLite refuses the callback.
+    pub async fn trace_statements(
+        &self,
+        counter: Arc<std::sync::atomic::AtomicU64>,
+    ) -> StoreResult<()> {
+        self.blocking(move |conn, _| {
+            conn.trace_v2(
+                rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                    if let rusqlite::trace::TraceEvent::Stmt(_, text) = event
+                        && !text.starts_with("--")
+                    {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }),
+            )
+            .map_err(classify)
         })
         .await
     }
@@ -295,7 +317,8 @@ fn lock_file(path: &Path) -> StoreResult<File> {
     }
 }
 
-/// The SQL text of one store, with the table names baked in.
+/// The SQL text of one store: the table names baked in, every statement built **once** (here) and
+/// prepared once per connection (`prepare_cached`, ADR 0094 L2).
 struct Sql {
     prefix: String,
     meta: String,
@@ -305,26 +328,316 @@ struct Sql {
     blob: String,
     run_blob: String,
     body: String,
+    served: String,
     open_conversation_index: String,
+    // The statements. One name per store operation; a few operations have a second statement for
+    // the path where the first one answered nothing.
+    ping: String,
+    create_run: String,
+    load_run: String,
+    run_header: String,
+    open_run: String,
+    commit_run: String,
+    commit_context: String,
+    commit_state: String,
+    conversation_of: String,
+    run_exists: String,
+    body_put: String,
+    run_blob_put: String,
+    journal_get: String,
+    journal_put: String,
+    journal_list: String,
+    /// Indexed by `variant & 2` (one agent) and `variant & 1` (no busy runs), see `claim_due`.
+    claim_due: [String; 4],
+    renew_lease: String,
+    release_lease: String,
+    release_worker: String,
+    lease_until: String,
+    list_exact: String,
+    list_prefix: String,
+    count_exact: String,
+    count_prefix: String,
+    /// The list of agents, then one agent ([`agent_match`]).
+    activity: [String; 2],
+    push_put: String,
+    push_list: String,
+    push_delete: String,
+    /// The list of agents, then one agent ([`agent_match`]).
+    push_claim: [String; 2],
+    push_commit: String,
+    push_version: String,
+    purge_runs: String,
+    sweep_blobs: String,
+    body_list: String,
+    gc_body: String,
+    put_blob: String,
+    blob_stored: String,
+    get_blob: String,
 }
+
+/// The served document: the head when it is current (`head_version = version`, or the state is
+/// the tombstone) and the whole state otherwise (ADR 0055). The view and the claim's `RETURNING`
+/// are the two places that say it.
+const SERVED_STATE: &str = "CASE WHEN json_type(head) = 'object' \
+        AND (head_version = version OR state = 'null') THEN head ELSE state END";
+
+/// The columns of a run without its state.
+const METADATA: &str =
+    "id, agent, conversation_id, parent_id, status, wake_at, version, created_at, updated_at";
+
+/// The agents argument of a claim or of the activity: the bare name when there is one agent
+/// (`agent = ?`, statement `[1]`), the JSON array otherwise (`json_each`, statement `[0]`). The
+/// planner cannot see a single agent through `json_each`, and then reads and sorts every due row
+/// where the index already has them in order.
+fn agent_match(agents: &[String]) -> StoreResult<(usize, String)> {
+    match agents {
+        [one] => Ok((1, one.clone())),
+        many => Ok((
+            0,
+            serde_json::to_string(many).map_err(StoreError::internal)?,
+        )),
+    }
+}
+
+const PUSH_COLUMNS: &str = "run_id, id, agent, owner, config, cursor, state, attempts, last_error, \
+    next_attempt_at, version, created_at, updated_at";
+
+const JOURNAL_COLUMNS: &str = "seq, name, ok, payload, signature, recorded_at";
+
+/// The filters a listing and a count share: a status list, a lower bound on `updated_at` and the
+/// keyset position. A parameter that is NULL filters nothing.
+const RUN_FILTERS: &str = "(?3 IS NULL OR status IN (SELECT value FROM json_each(?3)))
+       AND (?4 IS NULL OR updated_at >= ?4)";
+const RUN_AFTER: &str = "AND (?5 IS NULL OR updated_at < ?5 OR (updated_at = ?5 AND id < ?6))";
+const SCOPE_EXACT: &str = "conversation_id = ?2";
+/// Every conversation id that starts with `?2`: the range keeps the index, the `substr` the
+/// exactness. `char(1114111)` is U+10FFFF, above every text that starts with the prefix.
+const SCOPE_PREFIX: &str = "conversation_id >= ?2 AND conversation_id < ?2 || char(1114111)
+       AND substr(conversation_id, 1, length(?2)) = ?2";
 
 impl Sql {
     fn new(prefix: &str) -> Self {
+        let p = prefix;
+        let runs = format!("{p}runs");
+        let journal = format!("{p}journal");
+        let push = format!("{p}push");
+        let blob = format!("{p}blob");
+        let run_blob = format!("{p}run_blob");
+        let body = format!("{p}body");
+        let served = format!("{p}runs_served");
+        let state_columns = "id, agent, conversation_id, parent_id, status, state, wake_at, version, \
+                             created_at, updated_at";
+        let list = |scope: &str| {
+            format!(
+                "SELECT {state_columns} FROM {served}
+                  WHERE agent = ?1 AND {scope} AND {RUN_FILTERS} {RUN_AFTER}
+                  ORDER BY updated_at DESC, id DESC LIMIT ?7"
+            )
+        };
+        let count = |scope: &str| {
+            format!("SELECT count(*) FROM {runs} WHERE agent = ?1 AND {scope} AND {RUN_FILTERS}")
+        };
         Self {
             prefix: prefix.to_owned(),
-            meta: format!("{prefix}meta"),
-            runs: format!("{prefix}runs"),
-            journal: format!("{prefix}journal"),
-            push: format!("{prefix}push"),
-            blob: format!("{prefix}blob"),
-            run_blob: format!("{prefix}run_blob"),
-            body: format!("{prefix}body"),
-            open_conversation_index: format!("{prefix}runs_open_conversation"),
+            meta: format!("{p}meta"),
+            open_conversation_index: format!("{p}runs_open_conversation"),
+            ping: "SELECT 1".to_owned(),
+            create_run: format!(
+                "INSERT INTO {runs} (id, agent, conversation_id, parent_id, status, state, wake_at,
+                                     version, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 1, ?8, ?8)
+                 RETURNING {METADATA}"
+            ),
+            load_run: format!("SELECT {state_columns} FROM {served} WHERE id = ?1"),
+            run_header: format!("SELECT {METADATA}, lease_until FROM {runs} WHERE id = ?1"),
+            open_run: format!(
+                "SELECT {state_columns} FROM {served}
+                  WHERE agent = ?1 AND conversation_id = ?2 AND status IN ('runnable', 'parked')"
+            ),
+            // The compare-and-swap is the `WHERE`; a miss is told apart by `commit_state`. The
+            // triggers set `sched_at`, collect the superseded body generations and refuse a
+            // version that is not the next one.
+            commit_run: format!(
+                "UPDATE {runs}
+                    SET status = ?1, state = ?2, wake_at = ?3, version = version + 1,
+                        updated_at = ?4, last_write_key = ?5,
+                        head = COALESCE(?6, head),
+                        head_version = CASE WHEN ?6 IS NULL THEN head_version ELSE ?8 + 1 END
+                  WHERE id = ?7 AND version = ?8
+                 RETURNING {METADATA}"
+            ),
+            commit_context: format!(
+                "SELECT head, head_version FROM {runs} WHERE id = ?1 AND version = ?2"
+            ),
+            commit_state: format!("SELECT {METADATA}, last_write_key FROM {runs} WHERE id = ?1"),
+            run_exists: format!("SELECT 1 FROM {runs} WHERE id = ?1"),
+            conversation_of: format!("SELECT agent, conversation_id FROM {runs} WHERE id = ?1"),
+            // The rows of one body write, in one statement: a free slot is written, one the same
+            // writer or the same message holds is kept, one an older attempt left (the slot trigger
+            // lets only that case through) is taken over.
+            body_put: format!(
+                "INSERT INTO {body} (run_id, generation, idx, message, writer, written_at)
+                 SELECT ?1, ?2, j.key + ?6, j.value, ?3, ?4 FROM json_each(?5) j WHERE true
+                 ON CONFLICT (run_id, generation, idx) DO UPDATE
+                    SET message = excluded.message, writer = excluded.writer,
+                        written_at = excluded.written_at
+                  WHERE {body}.writer <> excluded.writer AND {body}.message <> excluded.message"
+            ),
+            run_blob_put: format!(
+                "INSERT INTO {run_blob} (run_id, digest)
+                 SELECT ?1, j.value FROM json_each(?2) j WHERE true
+                 ON CONFLICT (run_id, digest) DO NOTHING"
+            ),
+            journal_get: format!(
+                "SELECT {JOURNAL_COLUMNS} FROM {journal} WHERE run_id = ?1 AND seq = ?2"
+            ),
+            // The trigger refuses another name at a taken position; the same name answers the
+            // stored entry (a no-op update, so that `RETURNING` has a row).
+            journal_put: format!(
+                "INSERT INTO {journal} (run_id, seq, name, ok, payload, signature, recorded_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (run_id, seq) DO UPDATE SET name = name
+                 RETURNING {JOURNAL_COLUMNS}"
+            ),
+            journal_list: format!(
+                "SELECT {JOURNAL_COLUMNS} FROM {journal} WHERE run_id = ?1 ORDER BY seq"
+            ),
+            // One statement: the candidates are chosen, leased and returned together. `?3` is 1
+            // for a pinned claim (a run with an owner goes to its owner only, and the claim sets
+            // the owner), 0 otherwise.
+            claim_due: std::array::from_fn(|variant| {
+                let (one, no_busy) = (variant & 2 != 0, variant & 1 != 0);
+                let agent = if one {
+                    "agent = ?4"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?4))"
+                };
+                let busy = if no_busy {
+                    ""
+                } else {
+                    "AND id NOT IN (SELECT value FROM json_each(?6))"
+                };
+                format!(
+                    "UPDATE {runs}
+                        SET lease_owner = ?1, lease_until = ?2,
+                            owner = CASE WHEN ?3 = 1 THEN COALESCE(owner, ?1) ELSE owner END
+                      WHERE id IN (
+                            SELECT id FROM {runs}
+                             WHERE {agent}
+                               AND sched_at IS NOT NULL AND sched_at <= ?5
+                               AND (lease_until IS NULL OR lease_until <= ?5)
+                               AND (?3 = 0 OR owner IS NULL OR owner = ?1)
+                               {busy}
+                             ORDER BY sched_at, id LIMIT ?7)
+                     RETURNING id, agent, conversation_id, parent_id, status,
+                               {SERVED_STATE} AS state, wake_at, version, created_at, updated_at,
+                               sched_at"
+                )
+            }),
+            renew_lease: format!(
+                "UPDATE {runs} SET lease_until = ?1
+                  WHERE id = ?2 AND lease_owner = ?3 AND lease_until > ?4"
+            ),
+            release_lease: format!(
+                "UPDATE {runs} SET lease_owner = NULL, lease_until = NULL
+                  WHERE id = ?1 AND lease_owner = ?2"
+            ),
+            // The owner is not touched: a released pinned run comes back only to the same worker.
+            release_worker: format!(
+                "UPDATE {runs} SET lease_owner = NULL, lease_until = NULL WHERE lease_owner = ?1"
+            ),
+            lease_until: format!("SELECT lease_until FROM {runs} WHERE id = ?1"),
+            list_exact: list(SCOPE_EXACT),
+            list_prefix: list(SCOPE_PREFIX),
+            count_exact: count(SCOPE_EXACT),
+            count_prefix: count(SCOPE_PREFIX),
+            activity: [false, true].map(|one| {
+                let agent = if one {
+                    "agent = ?2"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?2))"
+                };
+                format!(
+                    "SELECT coalesce(sum(lease_until > ?1), 0) AS busy,
+                            min(CASE WHEN lease_until IS NULL OR lease_until <= ?1
+                                     THEN sched_at END) AS next_due_at
+                       FROM {runs}
+                      WHERE sched_at IS NOT NULL AND {agent}"
+                )
+            }),
+            // The foreign key refuses a configuration of no run.
+            push_put: format!(
+                "INSERT INTO {push} (run_id, id, agent, owner, config, cursor, state, attempts,
+                                     last_error, next_attempt_at, version, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'active', 0, NULL, ?7, 1, ?7, ?7)
+                 ON CONFLICT (run_id, id) DO UPDATE
+                    SET agent = excluded.agent, owner = excluded.owner,
+                        config = excluded.config, cursor = excluded.cursor,
+                        state = 'active', attempts = 0, last_error = NULL,
+                        next_attempt_at = excluded.next_attempt_at,
+                        lease_owner = NULL, lease_until = NULL,
+                        version = {push}.version + 1, updated_at = excluded.updated_at
+                 RETURNING {PUSH_COLUMNS}"
+            ),
+            push_list: format!("SELECT {PUSH_COLUMNS} FROM {push} WHERE run_id = ?1 ORDER BY id"),
+            push_delete: format!("DELETE FROM {push} WHERE run_id = ?1 AND id = ?2"),
+            push_claim: [false, true].map(|one| {
+                let agent = if one {
+                    "agent = ?3"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?3))"
+                };
+                format!(
+                    "UPDATE {push} SET lease_owner = ?1, lease_until = ?2
+                      WHERE (run_id, id) IN (
+                            SELECT run_id, id FROM {push}
+                             WHERE {agent} AND state = 'active'
+                               AND next_attempt_at <= ?4
+                               AND (lease_until IS NULL OR lease_until <= ?4)
+                             ORDER BY next_attempt_at, run_id, id LIMIT ?5)
+                     RETURNING {PUSH_COLUMNS}"
+                )
+            }),
+            push_commit: format!(
+                "UPDATE {push} SET state = ?1, cursor = ?2, attempts = ?3, last_error = ?4,
+                                  next_attempt_at = ?5, version = version + 1, updated_at = ?6,
+                                  lease_owner = NULL, lease_until = NULL
+                  WHERE run_id = ?7 AND id = ?8 AND version = ?9
+                 RETURNING {PUSH_COLUMNS}"
+            ),
+            push_version: format!("SELECT version FROM {push} WHERE run_id = ?1 AND id = ?2"),
+            purge_runs: format!(
+                "DELETE FROM {runs}
+                  WHERE agent = ?1 AND status IN ('done', 'failed') AND updated_at < ?2"
+            ),
+            sweep_blobs: format!(
+                "DELETE FROM {blob}
+                  WHERE created_at < ?1 AND digest NOT IN (SELECT digest FROM {run_blob})"
+            ),
+            body_list: format!(
+                "SELECT idx, message FROM {body} WHERE run_id = ?1 AND generation = ?2 ORDER BY idx"
+            ),
+            gc_body: format!(
+                "DELETE FROM {body} WHERE run_id = ?1 AND generation <> ?2 AND written_at < ?3"
+            ),
+            put_blob: format!(
+                "INSERT INTO {blob} (digest, bytes, size, created_at)
+                 VALUES (?1, ?2, length(?2), ?3) ON CONFLICT (digest) DO NOTHING"
+            ),
+            blob_stored: format!("SELECT 1 FROM {blob} WHERE digest = ?1"),
+            get_blob: format!("SELECT bytes FROM {blob} WHERE digest = ?1"),
+            runs,
+            journal,
+            push,
+            blob,
+            run_blob,
+            body,
+            served,
         }
     }
 
-    /// The whole schema, idempotent. `foreign_keys` is on, so the references are enforced.
-    fn migrate_statements(&self) -> Vec<String> {
+    /// The tables, idempotent. `foreign_keys` is on, so the references are enforced.
+    fn table_statements(&self) -> Vec<String> {
         let Self {
             meta,
             runs,
@@ -453,10 +766,109 @@ impl Sql {
             format!("CREATE INDEX IF NOT EXISTS {body}_written ON {body} (written_at)"),
         ]
     }
+
+    /// The rules the database holds (schema version 4, ADR 0082 decision 8 and ADR 0094): the
+    /// served view and the triggers. Dropped and created again whole by a migration, so a change
+    /// to one is a version bump. A trigger refuses with `RAISE(ABORT, 'adam:<code>')`, which
+    /// [`rule`] reads back.
+    fn rule_statements(&self) -> Vec<String> {
+        let Self {
+            runs,
+            journal,
+            blob,
+            body,
+            served,
+            ..
+        } = self;
+        // `sched_at`: when a run is next due, from its status, wake time and update time (the
+        // caller's clock, never the database's): the core's `sched_at` function.
+        let sched = format!(
+            "UPDATE {runs}
+                SET sched_at = CASE NEW.status
+                                 WHEN 'runnable' THEN COALESCE(NEW.wake_at, NEW.updated_at)
+                                 WHEN 'parked' THEN NEW.wake_at END
+              WHERE id = NEW.id;"
+        );
+        let mut statements = Vec::new();
+        for (kind, name) in [
+            ("VIEW", served),
+            ("TRIGGER", &format!("{runs}_sched_insert")),
+            ("TRIGGER", &format!("{runs}_sched_update")),
+            ("TRIGGER", &format!("{runs}_version_step")),
+            ("TRIGGER", &format!("{runs}_gc_body")),
+            ("TRIGGER", &format!("{journal}_determinism")),
+            ("TRIGGER", &format!("{body}_slot")),
+            ("TRIGGER", &format!("{blob}_digest")),
+        ] {
+            statements.push(format!("DROP {kind} IF EXISTS {name}"));
+        }
+        statements.extend([
+            format!(
+                "CREATE VIEW {served} AS
+                 SELECT id, agent, conversation_id, parent_id, status, {SERVED_STATE} AS state,
+                        wake_at, sched_at, version, created_at, updated_at, lease_owner,
+                        lease_until, owner
+                   FROM {runs}"
+            ),
+            format!(
+                "CREATE TRIGGER {runs}_sched_insert AFTER INSERT ON {runs}
+                 BEGIN {sched} END"
+            ),
+            format!(
+                "CREATE TRIGGER {runs}_sched_update AFTER UPDATE OF status, wake_at, updated_at ON {runs}
+                 BEGIN {sched} END"
+            ),
+            // Versions form 1, 2, 3 without a gap and never go back.
+            format!(
+                "CREATE TRIGGER {runs}_version_step BEFORE UPDATE OF version ON {runs}
+                 WHEN NEW.version <> OLD.version + 1
+                 BEGIN SELECT RAISE(ABORT, 'adam:version_step'); END"
+            ),
+            // A superseded body generation, written before the commit's time less an hour, goes
+            // with the commit that moves the head to a newer one (the generation the head names
+            // is never collected here).
+            format!(
+                "CREATE TRIGGER {runs}_gc_body AFTER UPDATE OF head_version ON {runs}
+                 WHEN NEW.head_version IS NOT OLD.head_version AND json_valid(NEW.head)
+                      AND json_type(NEW.head, '$.body.generation') = 'text'
+                 BEGIN
+                   DELETE FROM {body}
+                    WHERE run_id = NEW.id
+                      AND generation <> json_extract(NEW.head, '$.body.generation')
+                      AND written_at < NEW.updated_at - 3600000;
+                 END"
+            ),
+            // The journal is deterministic: a position holds one name for ever.
+            format!(
+                "CREATE TRIGGER {journal}_determinism BEFORE INSERT ON {journal}
+                 WHEN EXISTS (SELECT 1 FROM {journal} j
+                               WHERE j.run_id = NEW.run_id AND j.seq = NEW.seq AND j.name <> NEW.name)
+                 BEGIN SELECT RAISE(ABORT, 'adam:nondeterminism'); END"
+            ),
+            // A body slot a live attempt holds with another message is not taken: older than five
+            // minutes (the caller's clock) it is an attempt that died, and the insert takes it over.
+            format!(
+                "CREATE TRIGGER {body}_slot BEFORE INSERT ON {body}
+                 WHEN EXISTS (SELECT 1 FROM {body} b
+                               WHERE b.run_id = NEW.run_id AND b.generation = NEW.generation
+                                 AND b.idx = NEW.idx AND b.writer <> NEW.writer
+                                 AND b.message <> NEW.message
+                                 AND b.written_at >= NEW.written_at - 300000)
+                 BEGIN SELECT RAISE(ABORT, 'adam:body_conflict'); END"
+            ),
+            // A digest is lower-case hex (the length is a `CHECK`).
+            format!(
+                "CREATE TRIGGER {blob}_digest BEFORE INSERT ON {blob}
+                 WHEN NEW.digest GLOB '*[^0-9a-f]*'
+                 BEGIN SELECT RAISE(ABORT, 'adam:blob_digest'); END"
+            ),
+        ]);
+        statements
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
-// The Store implementation
+// The Store implementation: bind, call, map
 // ---------------------------------------------------------------------------------------------
 
 #[async_trait]
@@ -467,14 +879,11 @@ impl Store for SqliteStore {
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(classify)?;
-            execute(
-                &tx,
-                &format!(
-                    "CREATE TABLE IF NOT EXISTS {} (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
-                    sql.meta
-                ),
-                &[],
-            )?;
+            tx.execute_batch(&format!(
+                "CREATE TABLE IF NOT EXISTS {} (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                sql.meta
+            ))
+            .map_err(classify)?;
             let stored: Option<String> = query_optional(
                 &tx,
                 &format!(
@@ -501,7 +910,7 @@ impl Store for SqliteStore {
                     path.display()
                 )));
             }
-            for statement in sql.migrate_statements() {
+            for statement in sql.table_statements() {
                 tx.execute_batch(&statement).map_err(classify)?;
             }
             // Schema version 2 (ADR 0068): a journal entry's signature. SQLite has no `ADD COLUMN
@@ -510,32 +919,47 @@ impl Store for SqliteStore {
             // both end with the same columns in the same order), so the column is asked for and
             // added only when it is missing.
             if !has_column(&tx, &sql.journal, "signature")? {
-                execute(
-                    &tx,
-                    &format!("ALTER TABLE {} ADD COLUMN signature TEXT", sql.journal),
-                    &[],
-                )?;
+                tx.execute_batch(&format!(
+                    "ALTER TABLE {} ADD COLUMN signature TEXT",
+                    sql.journal
+                ))
+                .map_err(classify)?;
             }
-            execute(
-                &tx,
+            // Schema version 3 (ADR 0094, K1): the key of a run's last commit.
+            if !has_column(&tx, &sql.runs, "last_write_key")? {
+                tx.execute_batch(&format!(
+                    "ALTER TABLE {} ADD COLUMN last_write_key TEXT",
+                    sql.runs
+                ))
+                .map_err(classify)?;
+            }
+            // Schema version 4 (ADR 0094 S1, S2): the view and the triggers, created again whole
+            // by a file of an earlier version (a start on a current file runs no DDL for them).
+            if stored.is_none_or(|version| version < SCHEMA_VERSION) {
+                for statement in sql.rule_statements() {
+                    tx.execute_batch(&statement).map_err(classify)?;
+                }
+            }
+            tx.execute(
                 &format!(
-                    "INSERT INTO {} (key, value) VALUES ('schema_version', ?)
+                    "INSERT INTO {} (key, value) VALUES ('schema_version', ?1)
                      ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                     sql.meta
                 ),
-                &[Value::Text(SCHEMA_VERSION.to_string())],
-            )?;
+                [SCHEMA_VERSION.to_string()],
+            )
+            .map_err(classify)?;
             // The file lock proves no other process is alive: every lease it finds belongs to a
             // predecessor that died, so its runs are claimable at once.
-            execute(
-                &tx,
+            tx.execute(
                 &format!(
                     "UPDATE {} SET lease_owner = NULL, lease_until = NULL
                       WHERE lease_until IS NOT NULL",
                     sql.runs
                 ),
-                &[],
-            )?;
+                [],
+            )
+            .map_err(classify)?;
             tx.commit().map_err(classify)
         })
         .await
@@ -544,97 +968,76 @@ impl Store for SqliteStore {
     async fn create_run(&self, new: NewRun) -> StoreResult<RunRecord> {
         let t = now();
         let wake_at = new.wake_at.map(truncate_ms);
-        let sched = sched_at(new.status, wake_at, t);
-        let mut new = new;
-        let state = json_text_owned(std::mem::take(&mut new.state))?;
+        let state = json_text_owned(new.state.clone())?;
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let exists: bool = query_optional(
-                &tx,
-                &format!("SELECT 1 FROM {} WHERE id = ?", sql.runs),
-                &[Value::Text(new.id.to_string())],
-                |row| row.get::<_, i64>(0).map_err(classify),
-            )?
-            .is_some();
-            if exists {
-                return Err(StoreError::AlreadyExists(new.id));
+            let params = [
+                Value::Text(new.id.to_string()),
+                Value::Text(new.agent.clone()),
+                opt_text(new.conversation_id.as_deref()),
+                opt_text(new.parent_id.map(|id| id.to_string()).as_deref()),
+                Value::Text(new.status.as_str().to_owned()),
+                Value::Text(state),
+                opt_integer(wake_at.map(to_ms)),
+                Value::Integer(to_ms(t)),
+            ];
+            match query_optional(conn, &sql.create_run, &params, metadata_from_row) {
+                Ok(Some(record)) => Ok(record),
+                Ok(None) => Err(StoreError::Corrupt(format!(
+                    "run {} was inserted and not returned",
+                    new.id
+                ))),
+                Err(Failed::Driver(e)) if primary_key_violation(&e) => {
+                    Err(StoreError::AlreadyExists(new.id))
+                }
+                // SQLite names the conversation's index first when both refuse: a run of that id
+                // is what the caller needs to hear of.
+                Err(Failed::Driver(e)) if unique_violation(&e) => {
+                    let exists = query_optional(
+                        conn,
+                        &sql.run_exists,
+                        &[Value::Text(new.id.to_string())],
+                        |row| row.get::<_, i64>(0).map_err(classify),
+                    )?
+                    .is_some();
+                    Err(match new.conversation_id {
+                        _ if exists => StoreError::AlreadyExists(new.id),
+                        Some(conversation_id) => StoreError::ConversationBusy {
+                            agent: new.agent,
+                            conversation_id,
+                        },
+                        None => classify(e),
+                    })
+                }
+                Err(e) => Err(e.into()),
             }
-            let result = execute_raw(
-                &tx,
-                &format!(
-                    "INSERT INTO {} (id, agent, conversation_id, parent_id, status, state, wake_at,
-                                     sched_at, version, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
-                    sql.runs
-                ),
-                &[
-                    Value::Text(new.id.to_string()),
-                    Value::Text(new.agent.clone()),
-                    opt_text(new.conversation_id.as_deref()),
-                    opt_text(new.parent_id.map(|id| id.to_string()).as_deref()),
-                    Value::Text(new.status.as_str().to_owned()),
-                    Value::Text(state),
-                    opt_integer(wake_at.map(to_ms)),
-                    opt_integer(sched.map(to_ms)),
-                    Value::Integer(to_ms(t)),
-                    Value::Integer(to_ms(t)),
-                ],
-            );
-            if let Err(e) = result {
-                return Err(map_create_error(e, &new));
-            }
-            let record = query_optional(
-                &tx,
-                &format!(
-                    "SELECT {RUN_METADATA_COLUMNS} FROM {} WHERE id = ?",
-                    sql.runs
-                ),
-                &[Value::Text(new.id.to_string())],
-                metadata_from_row,
-            )?
-            .ok_or_else(|| {
-                StoreError::Corrupt(format!("run {} vanished after its insert", new.id))
-            })?;
-            tx.commit().map_err(classify)?;
-            Ok(record)
         })
         .await
     }
 
     async fn load_run(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
         self.blocking(move |conn, sql| {
-            query_optional(
+            Ok(query_optional(
                 conn,
-                &format!("SELECT {RUN_COLUMNS} FROM {} WHERE id = ?", sql.runs),
+                &sql.load_run,
                 &[Value::Text(id.to_string())],
                 run_from_row,
-            )
+            )?)
         })
         .await
     }
 
     async fn load_head(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
-        self.blocking(move |conn, sql| {
-            query_optional(
-                conn,
-                &format!("SELECT {RUN_COLUMNS} FROM {} WHERE id = ?", sql.runs),
-                &[Value::Text(id.to_string())],
-                run_from_row,
-            )
-        })
-        .await
+        self.load_run(id).await
     }
 
     async fn run_header(&self, id: RunId) -> StoreResult<Option<RunHeader>> {
         self.blocking(move |conn, sql| {
-            query_optional(
+            Ok(query_optional(
                 conn,
-                &format!("SELECT {RUN_HEADER_COLUMNS} FROM {} WHERE id = ?", sql.runs),
+                &sql.run_header,
                 &[Value::Text(id.to_string())],
                 run_header_from_row,
-            )
+            )?)
         })
         .await
     }
@@ -654,169 +1057,147 @@ impl Store for SqliteStore {
             body,
             blobs,
             wake_at,
+            write_key,
         } = update;
         let wake_at = wake_at.map(truncate_ms);
-        let sched = sched_at(status, wake_at, t);
         let state = json_text_owned(state)?;
+        let write_key = write_key.map(|key| key.as_str().to_owned());
         let status = status.as_str().to_owned();
+        let blobs = if blobs.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::to_string(&blobs.iter().map(BlobId::as_str).collect::<Vec<_>>())
+                    .map_err(StoreError::internal)?,
+            )
+        };
+        let needs_transaction = body.is_some() || blobs.is_some();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let context = query_optional(
-                &tx,
-                &format!(
-                    "SELECT version, agent, conversation_id, head, head_version
-                       FROM {} WHERE id = ?",
-                    sql.runs
-                ),
-                &[Value::Text(id.to_string())],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>("version").map_err(classify)?,
-                        row.get::<_, String>("agent").map_err(classify)?,
-                        row.get::<_, Option<String>>("conversation_id")
-                            .map_err(classify)?,
-                        row.get::<_, Option<String>>("head").map_err(classify)?,
-                        row.get::<_, Option<i64>>("head_version")
-                            .map_err(classify)?,
-                    ))
-                },
-            )?;
-            let Some((version, agent, conversation_id, current_head, head_version)) = context
-            else {
-                return Err(StoreError::NotFound(id));
-            };
-            if version != expected_i64 {
-                return Err(StoreError::Conflict {
-                    run: id,
-                    expected,
-                    actual: u64::try_from(version).unwrap_or(0),
-                });
-            }
-            let current_head = current_head.as_deref().map(json_value).transpose()?;
-            let mut head = head;
-            let plan = body
-                .map(|body| {
-                    plan_body(
+            // The commit's statements, on a connection or on a transaction over it.
+            let run = move |conn: &Connection| -> StoreResult<RunRecord> {
+                let mut head = head;
+                if let Some(body) = body {
+                    let context = query_optional(
+                        conn,
+                        &sql.commit_context,
+                        &[Value::Text(id.to_string()), Value::Integer(expected_i64)],
+                        |row| {
+                            Ok((
+                                row.get::<_, Option<String>>("head").map_err(classify)?,
+                                row.get::<_, Option<i64>>("head_version")
+                                    .map_err(classify)?,
+                            ))
+                        },
+                    )?;
+                    // No row at this version: the commit lost (or the run is gone, or this is a retry).
+                    let Some((current_head, head_version)) = context else {
+                        return commit_miss(conn, sql, id, expected, write_key.as_deref());
+                    };
+                    let current_head = current_head.as_deref().map(json_value).transpose()?;
+                    let plan = plan_body(
                         &mut head,
                         current_head.as_ref(),
                         head_version,
                         expected_i64,
                         body,
-                        t,
-                    )
-                })
-                .transpose()?;
-            if let Some(plan) = &plan {
-                write_body(&tx, sql, id, plan, expected)?;
-            }
-            if !blobs.is_empty() {
-                let mut seen = std::collections::HashSet::new();
-                for digest in blobs.iter().filter(|digest| seen.insert(digest.as_str())) {
-                    execute(
-                        &tx,
-                        &format!(
-                            "INSERT OR IGNORE INTO {} (run_id, digest) VALUES (?, ?)",
-                            sql.run_blob
-                        ),
+                    )?;
+                    let rows = plan.rows[plan.start..]
+                        .iter()
+                        .map(|row| json_text(&row.message))
+                        .collect::<StoreResult<Vec<_>>>()?;
+                    let start = i64::try_from(plan.start)
+                        .map_err(|_| StoreError::InvalidInput("body start exceeds i64".into()))?;
+                    let put = execute(
+                        conn,
+                        &sql.body_put,
                         &[
                             Value::Text(id.to_string()),
-                            Value::Text(digest.as_str().to_owned()),
+                            Value::Text(plan.generation.to_string()),
+                            Value::Text(plan.writer.to_string()),
+                            Value::Integer(to_ms(t)),
+                            Value::Text(
+                                serde_json::to_string(&rows).map_err(StoreError::internal)?,
+                            ),
+                            Value::Integer(start),
                         ],
+                    );
+                    match put {
+                        Ok(_) => {}
+                        // A live attempt wrote a different row of this slot.
+                        Err(Failed::Driver(e)) if rule(&e) == Some("body_conflict") => {
+                            return Err(StoreError::Conflict {
+                                run: id,
+                                expected,
+                                actual: expected,
+                            });
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+                if let Some(blobs) = &blobs {
+                    execute(
+                        conn,
+                        &sql.run_blob_put,
+                        &[Value::Text(id.to_string()), Value::Text(blobs.clone())],
                     )?;
                 }
-            }
-            let head_text = head.as_ref().map(json_text).transpose()?;
-            let updated = execute_raw(
-                &tx,
-                &match head_text {
-                    Some(_) => format!(
-                        "UPDATE {} SET status = ?, state = ?, wake_at = ?, sched_at = ?,
-                                      version = version + 1, updated_at = ?, head = ?,
-                                      head_version = ?
-                          WHERE id = ? AND version = ?",
-                        sql.runs
-                    ),
-                    None => format!(
-                        "UPDATE {} SET status = ?, state = ?, wake_at = ?, sched_at = ?,
-                                      version = version + 1, updated_at = ?
-                          WHERE id = ? AND version = ?",
-                        sql.runs
-                    ),
-                },
-                &match &head_text {
-                    Some(head) => vec![
-                        Value::Text(status.clone()),
-                        Value::Text(state.clone()),
-                        opt_integer(wake_at.map(to_ms)),
-                        opt_integer(sched.map(to_ms)),
-                        Value::Integer(to_ms(t)),
-                        Value::Text(head.clone()),
-                        Value::Integer(expected_i64 + 1),
-                        Value::Text(id.to_string()),
-                        Value::Integer(expected_i64),
-                    ],
-                    None => vec![
-                        Value::Text(status.clone()),
-                        Value::Text(state.clone()),
-                        opt_integer(wake_at.map(to_ms)),
-                        opt_integer(sched.map(to_ms)),
-                        Value::Integer(to_ms(t)),
-                        Value::Text(id.to_string()),
-                        Value::Integer(expected_i64),
-                    ],
-                },
-            );
-            match updated {
-                Ok(0) => {
-                    return Err(StoreError::Conflict {
-                        run: id,
-                        expected,
-                        actual: u64::try_from(version).unwrap_or(0),
-                    });
-                }
-                Ok(_) => {}
-                Err(e) if unique_violation(&e) => {
-                    return Err(match conversation_id {
-                        Some(conversation_id) => StoreError::ConversationBusy {
-                            agent,
-                            conversation_id,
-                        },
-                        None => classify(e),
-                    });
-                }
-                Err(e) => return Err(classify(e)),
-            }
-            let record = query_optional(
-                &tx,
-                &format!(
-                    "SELECT {RUN_METADATA_COLUMNS} FROM {} WHERE id = ?",
-                    sql.runs
-                ),
-                &[Value::Text(id.to_string())],
-                metadata_from_row,
-            )?
-            .ok_or_else(|| StoreError::Corrupt(format!("run {id} vanished after its commit")))?;
-            tx.commit().map_err(classify)?;
-            // A superseded generation is collected after the CAS, an hour of grace; the generation
-            // the commit names is never collected here.
-            if let Some(plan) = plan {
-                let cutoff = to_ms(t - BODY_GC_GRACE);
-                let _ = execute(
+                let head_text = head.as_ref().map(json_text).transpose()?;
+                let updated = query_optional(
                     conn,
-                    &format!(
-                        "DELETE FROM {} WHERE run_id = ? AND generation <> ? AND written_at < ?",
-                        sql.body
-                    ),
+                    &sql.commit_run,
                     &[
+                        Value::Text(status),
+                        Value::Text(state),
+                        opt_integer(wake_at.map(to_ms)),
+                        Value::Integer(to_ms(t)),
+                        opt_text(write_key.as_deref()),
+                        opt_text(head_text.as_deref()),
                         Value::Text(id.to_string()),
-                        Value::Text(plan.generation.to_string()),
-                        Value::Integer(cutoff),
+                        Value::Integer(expected_i64),
                     ],
+                    metadata_from_row,
                 );
+                let record = match updated {
+                    Ok(Some(record)) => record,
+                    Ok(None) => return commit_miss(conn, sql, id, expected, write_key.as_deref()),
+                    // The run would be the second open one of its conversation.
+                    Err(Failed::Driver(e)) if unique_violation(&e) => {
+                        let owner = query_optional(
+                            conn,
+                            &sql.conversation_of,
+                            &[Value::Text(id.to_string())],
+                            |row| {
+                                Ok((
+                                    row.get::<_, String>("agent").map_err(classify)?,
+                                    row.get::<_, Option<String>>("conversation_id")
+                                        .map_err(classify)?,
+                                ))
+                            },
+                        )?;
+                        return Err(match owner {
+                            Some((agent, Some(conversation_id))) => StoreError::ConversationBusy {
+                                agent,
+                                conversation_id,
+                            },
+                            _ => classify(e),
+                        });
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                Ok(record)
+            };
+            // A commit with no rows and no blob references is one statement, atomic by itself; the
+            // others are a transaction around two or three.
+            if needs_transaction {
+                let tx = conn
+                    .transaction_with_behavior(TransactionBehavior::Immediate)
+                    .map_err(classify)?;
+                let record = run(&tx)?;
+                tx.commit().map_err(classify)?;
+                Ok(record)
+            } else {
+                run(conn)
             }
-            Ok(record)
         })
         .await
     }
@@ -829,17 +1210,12 @@ impl Store for SqliteStore {
         let agent = agent.to_owned();
         let conversation_id = conversation_id.to_owned();
         self.blocking(move |conn, sql| {
-            query_optional(
+            Ok(query_optional(
                 conn,
-                &format!(
-                    "SELECT {RUN_COLUMNS} FROM {}
-                      WHERE agent = ? AND conversation_id = ?
-                        AND status IN ('runnable', 'parked')",
-                    sql.runs
-                ),
+                &sql.open_run,
                 &[Value::Text(agent), Value::Text(conversation_id)],
                 run_from_row,
-            )
+            )?)
         })
         .await
     }
@@ -849,16 +1225,12 @@ impl Store for SqliteStore {
             return Ok(None);
         };
         self.blocking(move |conn, sql| {
-            query_optional(
+            Ok(query_optional(
                 conn,
-                &format!(
-                    "SELECT seq, name, ok, payload, signature, recorded_at FROM {}
-                      WHERE run_id = ? AND seq = ?",
-                    sql.journal
-                ),
+                &sql.journal_get,
                 &[Value::Text(run.to_string()), Value::Integer(seq)],
                 entry_from_row,
-            )
+            )?)
         })
         .await
     }
@@ -866,86 +1238,65 @@ impl Store for SqliteStore {
     async fn journal_put(&self, run: RunId, entry: JournalEntry) -> StoreResult<JournalEntry> {
         let seq = to_i64(entry.seq, "journal seq")?;
         let recorded_at = truncate_ms(entry.recorded_at);
-        let payload = json_text_owned(entry.payload)?;
-        let name = entry.name.clone();
+        let payload = json_text_owned(entry.payload.clone())?;
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let inserted = execute_raw(
-                &tx,
-                &format!(
-                    "INSERT INTO {} (run_id, seq, name, ok, payload, signature, recorded_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    sql.journal
-                ),
+            let stored = query_optional(
+                conn,
+                &sql.journal_put,
                 &[
                     Value::Text(run.to_string()),
                     Value::Integer(seq),
-                    Value::Text(name.clone()),
+                    Value::Text(entry.name.clone()),
                     Value::Integer(i64::from(entry.ok)),
-                    Value::Text(payload.clone()),
+                    Value::Text(payload),
                     match &entry.signature {
                         Some(signature) => Value::Text(signature.clone()),
                         None => Value::Null,
                     },
                     Value::Integer(to_ms(recorded_at)),
                 ],
-            );
-            match inserted {
-                Ok(_) => {
-                    let stored = JournalEntry {
-                        seq: entry.seq,
-                        name,
-                        ok: entry.ok,
-                        payload: json_value(&payload)?,
-                        recorded_at,
-                        signature: entry.signature.clone(),
-                    };
-                    tx.commit().map_err(classify)?;
-                    return Ok(stored);
-                }
-                Err(e) if unique_violation(&e) => {}
-                Err(e) if foreign_key_violation(&e) => return Err(StoreError::NotFound(run)),
-                Err(e) => return Err(classify(e)),
-            }
-            let existing = query_optional(
-                &tx,
-                &format!(
-                    "SELECT seq, name, ok, payload, signature, recorded_at FROM {}
-                      WHERE run_id = ? AND seq = ?",
-                    sql.journal
-                ),
-                &[Value::Text(run.to_string()), Value::Integer(seq)],
                 entry_from_row,
-            )?
-            .ok_or_else(|| StoreError::Corrupt(format!("journal entry {run}/{seq} vanished")))?;
-            if existing.name != entry.name {
-                return Err(StoreError::NonDeterminism {
-                    run,
-                    seq: entry.seq,
-                    recorded: existing.name,
-                    requested: entry.name,
-                });
+            );
+            match stored {
+                Ok(Some(stored)) => Ok(stored),
+                Ok(None) => Err(StoreError::Corrupt(format!(
+                    "journal entry {run}/{seq} was written and not returned"
+                ))),
+                // Another name at this position: the winner is read to say which.
+                Err(Failed::Driver(e)) if rule(&e) == Some("nondeterminism") => {
+                    let recorded = query_optional(
+                        conn,
+                        &sql.journal_get,
+                        &[Value::Text(run.to_string()), Value::Integer(seq)],
+                        entry_from_row,
+                    )?
+                    .ok_or_else(|| {
+                        StoreError::Corrupt(format!("journal entry {run}/{seq} vanished"))
+                    })?;
+                    Err(StoreError::NonDeterminism {
+                        run,
+                        seq: entry.seq,
+                        recorded: recorded.name,
+                        requested: entry.name,
+                    })
+                }
+                Err(Failed::Driver(e)) if foreign_key_violation(&e) => {
+                    Err(StoreError::NotFound(run))
+                }
+                Err(e) => Err(e.into()),
             }
-            tx.commit().map_err(classify)?;
-            Ok(existing)
         })
         .await
     }
 
     async fn journal_list(&self, run: RunId) -> StoreResult<Vec<JournalEntry>> {
         self.blocking(move |conn, sql| {
-            query_all(
+            Ok(query_all(
                 conn,
-                &format!(
-                    "SELECT seq, name, ok, payload, signature, recorded_at FROM {}
-                      WHERE run_id = ? ORDER BY seq",
-                    sql.journal
-                ),
+                &sql.journal_list,
                 &[Value::Text(run.to_string())],
                 entry_from_row,
-            )
+            )?)
         })
         .await
     }
@@ -961,112 +1312,54 @@ impl Store for SqliteStore {
         ttl: Duration,
         limit: usize,
     ) -> StoreResult<Vec<Lease>> {
-        if agents.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
         let now = truncate_ms(now);
         let until = add_ttl(now, ttl);
-        let agents = agents.to_vec();
+        let (one, agents) = agent_match(agents)?;
+        // The statements without the busy list leave `?6` out; it is bound to NULL.
+        let (no_busy, busy) = if busy.is_empty() {
+            (1, Value::Null)
+        } else {
+            let ids = busy.iter().map(RunId::to_string).collect::<Vec<_>>();
+            (
+                0,
+                Value::Text(serde_json::to_string(&ids).map_err(StoreError::internal)?),
+            )
+        };
+        let variant = one * 2 + no_busy;
         let worker = worker.to_owned();
-        let busy: Vec<String> = busy.iter().map(RunId::to_string).collect();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        // Closed on purpose: a new scope must say here what it binds.
+        let pinned = match scope {
+            ClaimScope::Any => 0,
+            ClaimScope::Pinned => 1,
+        };
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let mut params = Vec::new();
-            let mut placeholders = String::new();
-            for (index, agent) in agents.iter().enumerate() {
-                if index > 0 {
-                    placeholders.push_str(", ");
-                }
-                placeholders.push('?');
-                params.push(Value::Text(agent.clone()));
-            }
-            params.push(Value::Integer(to_ms(now)));
-            params.push(Value::Integer(to_ms(now)));
-            if scope == ClaimScope::Pinned {
-                params.push(Value::Text(worker.clone()));
-            }
-            let busy_clause = if busy.is_empty() {
-                String::new()
-            } else {
-                let mut clause = String::from(" AND id NOT IN (");
-                for (index, id) in busy.iter().enumerate() {
-                    if index > 0 {
-                        clause.push_str(", ");
-                    }
-                    clause.push('?');
-                    params.push(Value::Text(id.clone()));
-                }
-                clause.push(')');
-                clause
-            };
-            let owner_clause = if scope == ClaimScope::Pinned {
-                " AND (owner IS NULL OR owner = ?)"
-            } else {
-                ""
-            };
-            let ids = query_all(
-                &tx,
-                &format!(
-                    "SELECT id FROM {} WHERE agent IN ({placeholders})
-                       AND sched_at IS NOT NULL AND sched_at <= ?
-                       AND (lease_until IS NULL OR lease_until <= ?){owner_clause}{busy_clause}
-                     ORDER BY sched_at, id LIMIT ?",
-                    sql.runs
-                ),
-                &{
-                    let mut all = params.clone();
-                    all.push(Value::Integer(limit));
-                    all
+            let mut leases = query_all(
+                conn,
+                &sql.claim_due[variant],
+                &[
+                    Value::Text(worker.clone()),
+                    Value::Integer(to_ms(until)),
+                    Value::Integer(pinned),
+                    Value::Text(agents),
+                    Value::Integer(to_ms(now)),
+                    busy,
+                    Value::Integer(limit),
+                ],
+                |row| {
+                    Ok((
+                        time_col(row, "sched_at")?,
+                        Lease {
+                            run: run_from_row(row)?,
+                            worker: worker.clone(),
+                            until,
+                        },
+                    ))
                 },
-                |row| row.get::<_, String>(0).map_err(classify),
             )?;
-            if ids.is_empty() {
-                tx.commit().map_err(classify)?;
-                return Ok(Vec::new());
-            }
-            let mut update = format!("UPDATE {} SET lease_owner = ?, lease_until = ?", sql.runs);
-            if scope == ClaimScope::Pinned {
-                update.push_str(", owner = COALESCE(owner, ?)");
-            }
-            update.push_str(" WHERE id IN (");
-            let mut update_params = vec![Value::Text(worker.clone()), Value::Integer(to_ms(until))];
-            if scope == ClaimScope::Pinned {
-                update_params.push(Value::Text(worker.clone()));
-            }
-            for (index, id) in ids.iter().enumerate() {
-                if index > 0 {
-                    update.push_str(", ");
-                }
-                update.push('?');
-                update_params.push(Value::Text(id.clone()));
-            }
-            update.push(')');
-            execute(&tx, &update, &update_params)?;
-            let mut select = format!(
-                "SELECT {RUN_COLUMNS}, sched_at FROM {} WHERE id IN (",
-                sql.runs
-            );
-            let mut select_params = Vec::new();
-            for (index, id) in ids.iter().enumerate() {
-                if index > 0 {
-                    select.push_str(", ");
-                }
-                select.push('?');
-                select_params.push(Value::Text(id.clone()));
-            }
-            select.push_str(") ORDER BY sched_at, id");
-            let leases = query_all(&tx, &select, &select_params, |row| {
-                Ok(Lease {
-                    run: run_from_row(row)?,
-                    worker: worker.clone(),
-                    until,
-                })
-            })?;
-            tx.commit().map_err(classify)?;
-            Ok(leases)
+            // `RETURNING` has no order.
+            leases.sort_by_key(|(sched, lease)| (*sched, lease.run.id));
+            Ok(leases.into_iter().map(|(_, lease)| lease).collect())
         })
         .await
     }
@@ -1082,16 +1375,9 @@ impl Store for SqliteStore {
         let until = add_ttl(now, ttl);
         let worker = worker.to_owned();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
             let changed = execute(
-                &tx,
-                &format!(
-                    "UPDATE {} SET lease_until = ?
-                      WHERE id = ? AND lease_owner = ? AND lease_until > ?",
-                    sql.runs
-                ),
+                conn,
+                &sql.renew_lease,
                 &[
                     Value::Integer(to_ms(until)),
                     Value::Text(id.to_string()),
@@ -1099,7 +1385,6 @@ impl Store for SqliteStore {
                     Value::Integer(to_ms(now)),
                 ],
             )?;
-            tx.commit().map_err(classify)?;
             Ok(changed == 1)
         })
         .await
@@ -1108,19 +1393,12 @@ impl Store for SqliteStore {
     async fn release_lease(&self, id: RunId, worker: &str) -> StoreResult<()> {
         let worker = worker.to_owned();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
             execute(
-                &tx,
-                &format!(
-                    "UPDATE {} SET lease_owner = NULL, lease_until = NULL
-                      WHERE id = ? AND lease_owner = ?",
-                    sql.runs
-                ),
+                conn,
+                &sql.release_lease,
                 &[Value::Text(id.to_string()), Value::Text(worker)],
             )?;
-            tx.commit().map_err(classify)
+            Ok(())
         })
         .await
     }
@@ -1128,20 +1406,8 @@ impl Store for SqliteStore {
     async fn release_worker_leases(&self, worker: &str) -> StoreResult<()> {
         let worker = worker.to_owned();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            // The owner is not touched: a released pinned run comes back only to the same worker.
-            execute(
-                &tx,
-                &format!(
-                    "UPDATE {} SET lease_owner = NULL, lease_until = NULL
-                      WHERE lease_owner = ?",
-                    sql.runs
-                ),
-                &[Value::Text(worker)],
-            )?;
-            tx.commit().map_err(classify)
+            execute(conn, &sql.release_worker, &[Value::Text(worker)])?;
+            Ok(())
         })
         .await
     }
@@ -1150,16 +1416,12 @@ impl Store for SqliteStore {
         self.blocking(move |conn, sql| {
             query_optional(
                 conn,
-                &format!("SELECT lease_until FROM {} WHERE id = ?", sql.runs),
+                &sql.lease_until,
                 &[Value::Text(id.to_string())],
-                |row| {
-                    row.get::<_, Option<i64>>(0)
-                        .map_err(classify)?
-                        .map(from_ms)
-                        .transpose()
-                },
+                |row| opt_time_col(row, "lease_until"),
             )
             .map(Option::flatten)
+            .map_err(StoreError::from)
         })
         .await
     }
@@ -1167,45 +1429,26 @@ impl Store for SqliteStore {
     async fn list_runs(&self, query: &RunQuery) -> StoreResult<Vec<RunRecord>> {
         let query = query.clone();
         self.blocking(move |conn, sql| {
-            let mut params = Vec::new();
-            let mut clauses = vec![String::from("agent = ?")];
-            params.push(Value::Text(query.agent.clone()));
-            push_scope(&query.scope, &mut clauses, &mut params);
-            if !push_filters(&query, &mut clauses, &mut params, true)? {
-                return Ok(Vec::new());
-            }
-            let text = format!(
-                "SELECT {RUN_COLUMNS} FROM {} WHERE {} ORDER BY updated_at DESC, id DESC LIMIT ?",
-                sql.runs,
-                clauses.join(" AND ")
-            );
+            let (text, scope) = match &query.scope {
+                ConversationScope::Exact(exact) => (&sql.list_exact, exact),
+                ConversationScope::Prefix(prefix) => (&sql.list_prefix, prefix),
+            };
+            let mut params = run_filters(&query, scope)?;
             let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
             params.push(Value::Integer(limit));
-            query_all(conn, &text, &params, run_from_row)
+            Ok(query_all(conn, text, &params, run_from_row)?)
         })
         .await
     }
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let at = to_ms(now);
-        if agents.is_empty() {
-            return Ok(StoreActivity::default());
-        }
-        let agents = agents.to_vec();
+        let (one, agents) = agent_match(agents)?;
         self.blocking(move |conn, sql| {
-            let placeholders = vec!["?"; agents.len()].join(", ");
-            let mut params = vec![Value::Integer(at), Value::Integer(at)];
-            params.extend(agents.iter().map(|a| Value::Text(a.clone())));
             query_optional(
                 conn,
-                &format!(
-                    "SELECT coalesce(sum(lease_until > ?), 0) AS busy,
-                            min(CASE WHEN lease_until IS NULL OR lease_until <= ?
-                                     THEN sched_at END) AS next_due_at
-                       FROM {} WHERE sched_at IS NOT NULL AND agent IN ({placeholders})",
-                    sql.runs
-                ),
-                &params,
+                &sql.activity[one],
+                &[Value::Integer(at), Value::Text(agents)],
                 |row| {
                     let busy: i64 = row.get("busy").map_err(classify)?;
                     Ok(StoreActivity {
@@ -1225,24 +1468,14 @@ impl Store for SqliteStore {
     async fn count_runs(&self, query: &RunQuery) -> StoreResult<u64> {
         let query = query.clone();
         self.blocking(move |conn, sql| {
-            let mut params = Vec::new();
-            let mut clauses = vec![String::from("agent = ?")];
-            params.push(Value::Text(query.agent.clone()));
-            push_scope(&query.scope, &mut clauses, &mut params);
-            if !push_filters(&query, &mut clauses, &mut params, false)? {
-                return Ok(0);
-            }
-            let count: i64 = query_optional(
-                conn,
-                &format!(
-                    "SELECT count(*) FROM {} WHERE {}",
-                    sql.runs,
-                    clauses.join(" AND ")
-                ),
-                &params,
-                |row| row.get(0).map_err(classify),
-            )?
-            .ok_or_else(|| StoreError::Corrupt("count returned no row".into()))?;
+            let (text, scope) = match &query.scope {
+                ConversationScope::Exact(exact) => (&sql.count_exact, exact),
+                ConversationScope::Prefix(prefix) => (&sql.count_prefix, prefix),
+            };
+            let params = run_filters(&query, scope)?;
+            let count: i64 =
+                query_optional(conn, text, &params[..4], |row| row.get(0).map_err(classify))?
+                    .ok_or_else(|| StoreError::Corrupt("count returned no row".into()))?;
             u64::try_from(count).map_err(|_| StoreError::Corrupt(format!("negative count {count}")))
         })
         .await
@@ -1254,67 +1487,42 @@ impl Store for SqliteStore {
         let cursor = json_text_owned(new.cursor)?;
         let run = new.run;
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let exists: bool = query_optional(
-                &tx,
-                &format!("SELECT 1 FROM {} WHERE id = ?", sql.runs),
-                &[Value::Text(run.to_string())],
-                |row| row.get::<_, i64>(0).map_err(classify),
-            )?
-            .is_some();
-            if !exists {
-                return Err(StoreError::NotFound(run));
-            }
-            let record = query_optional(
-                &tx,
-                &format!(
-                    "INSERT INTO {} (run_id, id, agent, owner, config, cursor, state, attempts,
-                                     last_error, next_attempt_at, version, created_at, updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, 'active', 0, NULL, ?, 1, ?, ?)
-                     ON CONFLICT (run_id, id) DO UPDATE
-                        SET agent = excluded.agent, owner = excluded.owner,
-                            config = excluded.config, cursor = excluded.cursor,
-                            state = 'active', attempts = 0, last_error = NULL,
-                            next_attempt_at = excluded.next_attempt_at,
-                            lease_owner = NULL, lease_until = NULL,
-                            version = {push}.version + 1, updated_at = excluded.updated_at
-                     RETURNING {PUSH_COLUMNS}",
-                    sql.push,
-                    push = sql.push
-                ),
+            let stored = query_optional(
+                conn,
+                &sql.push_put,
                 &[
                     Value::Text(run.to_string()),
-                    Value::Text(new.id.clone()),
-                    Value::Text(new.agent.clone()),
-                    Value::Text(new.owner.clone()),
+                    Value::Text(new.id),
+                    Value::Text(new.agent),
+                    Value::Text(new.owner),
                     Value::Text(config),
                     Value::Text(cursor),
                     Value::Integer(to_ms(t)),
-                    Value::Integer(to_ms(t)),
-                    Value::Integer(to_ms(t)),
                 ],
                 push_from_row,
-            )?
-            .ok_or_else(|| StoreError::Corrupt(format!("push config of run {run} vanished")))?;
-            tx.commit().map_err(classify)?;
-            Ok(record)
+            );
+            match stored {
+                Ok(Some(record)) => Ok(record),
+                Ok(None) => Err(StoreError::Corrupt(format!(
+                    "push config of run {run} was written and not returned"
+                ))),
+                Err(Failed::Driver(e)) if foreign_key_violation(&e) => {
+                    Err(StoreError::NotFound(run))
+                }
+                Err(e) => Err(e.into()),
+            }
         })
         .await
     }
 
     async fn push_list(&self, run: RunId) -> StoreResult<Vec<PushRecord>> {
         self.blocking(move |conn, sql| {
-            query_all(
+            Ok(query_all(
                 conn,
-                &format!(
-                    "SELECT {PUSH_COLUMNS} FROM {} WHERE run_id = ? ORDER BY id",
-                    sql.push
-                ),
+                &sql.push_list,
                 &[Value::Text(run.to_string())],
                 push_from_row,
-            )
+            )?)
         })
         .await
     }
@@ -1322,15 +1530,11 @@ impl Store for SqliteStore {
     async fn push_delete(&self, run: RunId, id: &str) -> StoreResult<bool> {
         let id = id.to_owned();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
             let changed = execute(
-                &tx,
-                &format!("DELETE FROM {} WHERE run_id = ? AND id = ?", sql.push),
+                conn,
+                &sql.push_delete,
                 &[Value::Text(run.to_string()), Value::Text(id)],
             )?;
-            tx.commit().map_err(classify)?;
             Ok(changed == 1)
         })
         .await
@@ -1344,79 +1548,25 @@ impl Store for SqliteStore {
         ttl: Duration,
         limit: usize,
     ) -> StoreResult<Vec<PushRecord>> {
-        if agents.is_empty() || limit == 0 {
-            return Ok(Vec::new());
-        }
         let now = truncate_ms(now);
         let until = add_ttl(now, ttl);
-        let agents = agents.to_vec();
+        let (one, agents) = agent_match(agents)?;
         let worker = worker.to_owned();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let mut params = Vec::new();
-            let mut placeholders = String::new();
-            for (index, agent) in agents.iter().enumerate() {
-                if index > 0 {
-                    placeholders.push_str(", ");
-                }
-                placeholders.push('?');
-                params.push(Value::Text(agent.clone()));
-            }
-            params.push(Value::Integer(to_ms(now)));
-            params.push(Value::Integer(to_ms(now)));
-            params.push(Value::Integer(limit));
-            let due = query_all(
-                &tx,
-                &format!(
-                    "SELECT run_id, id FROM {}
-                      WHERE agent IN ({placeholders}) AND state = 'active'
-                        AND next_attempt_at <= ?
-                        AND (lease_until IS NULL OR lease_until <= ?)
-                      ORDER BY next_attempt_at, run_id, id LIMIT ?",
-                    sql.push
-                ),
-                &params,
-                |row| {
-                    Ok((
-                        row.get::<_, String>("run_id").map_err(classify)?,
-                        row.get::<_, String>("id").map_err(classify)?,
-                    ))
-                },
+            let mut records = query_all(
+                conn,
+                &sql.push_claim[one],
+                &[
+                    Value::Text(worker),
+                    Value::Integer(to_ms(until)),
+                    Value::Text(agents),
+                    Value::Integer(to_ms(now)),
+                    Value::Integer(limit),
+                ],
+                push_from_row,
             )?;
-            let mut records = Vec::with_capacity(due.len());
-            for (run_id, id) in due {
-                execute(
-                    &tx,
-                    &format!(
-                        "UPDATE {} SET lease_owner = ?, lease_until = ?
-                          WHERE run_id = ? AND id = ?",
-                        sql.push
-                    ),
-                    &[
-                        Value::Text(worker.clone()),
-                        Value::Integer(to_ms(until)),
-                        Value::Text(run_id.clone()),
-                        Value::Text(id.clone()),
-                    ],
-                )?;
-                let record = query_optional(
-                    &tx,
-                    &format!(
-                        "SELECT {PUSH_COLUMNS} FROM {} WHERE run_id = ? AND id = ?",
-                        sql.push
-                    ),
-                    &[Value::Text(run_id), Value::Text(id)],
-                    push_from_row,
-                )?
-                .ok_or_else(|| {
-                    StoreError::Corrupt("a claimed push configuration vanished".into())
-                })?;
-                records.push(record);
-            }
-            tx.commit().map_err(classify)?;
+            // `RETURNING` has no order.
             records.sort_by(|a, b| {
                 (a.next_attempt_at, a.run, &a.id).cmp(&(b.next_attempt_at, b.run, &b.id))
             });
@@ -1442,19 +1592,9 @@ impl Store for SqliteStore {
         let updated = now();
         let id = id.to_owned();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
             let record = query_optional(
-                &tx,
-                &format!(
-                    "UPDATE {} SET state = ?, cursor = ?, attempts = ?, last_error = ?,
-                                  next_attempt_at = ?, version = version + 1, updated_at = ?,
-                                  lease_owner = NULL, lease_until = NULL
-                      WHERE run_id = ? AND id = ? AND version = ?
-                     RETURNING {PUSH_COLUMNS}",
-                    sql.push
-                ),
+                conn,
+                &sql.push_commit,
                 &[
                     Value::Text(state),
                     Value::Text(cursor),
@@ -1469,15 +1609,11 @@ impl Store for SqliteStore {
                 push_from_row,
             )?;
             if let Some(record) = record {
-                tx.commit().map_err(classify)?;
                 return Ok(record);
             }
             let actual: Option<i64> = query_optional(
-                &tx,
-                &format!(
-                    "SELECT version FROM {} WHERE run_id = ? AND id = ?",
-                    sql.push
-                ),
+                conn,
+                &sql.push_version,
                 &[Value::Text(run.to_string()), Value::Text(id)],
                 |row| row.get(0).map_err(classify),
             )?;
@@ -1495,36 +1631,21 @@ impl Store for SqliteStore {
 
     async fn purge_finished(&self, agent: &str, before: Timestamp) -> StoreResult<u64> {
         let agent = agent.to_owned();
-        let before = truncate_ms(before);
+        let before = to_ms(before);
         self.blocking(move |conn, sql| {
+            // The runs (their journal, push configurations, body rows and blob references go with
+            // them by foreign key), then the blobs nothing references any more.
             let tx = conn
                 .transaction_with_behavior(TransactionBehavior::Immediate)
                 .map_err(classify)?;
-            let mut total = 0_u64;
-            loop {
-                let done = execute(
-                    &tx,
-                    &format!(
-                        "DELETE FROM {runs} WHERE id IN (
-                            SELECT id FROM {runs}
-                             WHERE agent = ? AND status IN ('done', 'failed') AND updated_at < ?
-                             LIMIT ?)",
-                        runs = sql.runs
-                    ),
-                    &[
-                        Value::Text(agent.clone()),
-                        Value::Integer(to_ms(before)),
-                        Value::Integer(PURGE_BATCH),
-                    ],
-                )?;
-                total += done as u64;
-                if (done as i64) < PURGE_BATCH {
-                    break;
-                }
-            }
-            sweep_blobs(&tx, sql, before)?;
+            let purged = execute(
+                &tx,
+                &sql.purge_runs,
+                &[Value::Text(agent), Value::Integer(before)],
+            )?;
+            execute(&tx, &sql.sweep_blobs, &[Value::Integer(before)])?;
             tx.commit().map_err(classify)?;
-            Ok(total)
+            Ok(purged as u64)
         })
         .await
     }
@@ -1535,13 +1656,9 @@ impl Store for SqliteStore {
 
     async fn body_list(&self, run: RunId, generation: Uuid) -> StoreResult<Vec<BodyRow>> {
         self.blocking(move |conn, sql| {
-            query_all(
+            Ok(query_all(
                 conn,
-                &format!(
-                    "SELECT idx, message FROM {}
-                      WHERE run_id = ? AND generation = ? ORDER BY idx",
-                    sql.body
-                ),
+                &sql.body_list,
                 &[
                     Value::Text(run.to_string()),
                     Value::Text(generation.to_string()),
@@ -1555,7 +1672,7 @@ impl Store for SqliteStore {
                         message: json_value(&row.get::<_, String>("message").map_err(classify)?)?,
                     })
                 },
-            )
+            )?)
         })
         .await
     }
@@ -1566,24 +1683,17 @@ impl Store for SqliteStore {
         keep_generation: Uuid,
         before: Timestamp,
     ) -> StoreResult<u64> {
-        let before = truncate_ms(before);
+        let before = to_ms(before);
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
             let changed = execute(
-                &tx,
-                &format!(
-                    "DELETE FROM {} WHERE run_id = ? AND generation <> ? AND written_at < ?",
-                    sql.body
-                ),
+                conn,
+                &sql.gc_body,
                 &[
                     Value::Text(run.to_string()),
                     Value::Text(keep_generation.to_string()),
-                    Value::Integer(to_ms(before)),
+                    Value::Integer(before),
                 ],
             )?;
-            tx.commit().map_err(classify)?;
             Ok(changed as u64)
         })
         .await
@@ -1598,25 +1708,16 @@ impl Store for SqliteStore {
         let bytes = bytes.to_vec();
         let created = now();
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let size = to_i64(bytes.len() as u64, "blob size")?;
             execute(
-                &tx,
-                &format!(
-                    "INSERT OR IGNORE INTO {} (digest, bytes, size, created_at)
-                     VALUES (?, ?, ?, ?)",
-                    sql.blob
-                ),
+                conn,
+                &sql.put_blob,
                 &[
                     Value::Text(digest),
                     Value::Blob(bytes),
-                    Value::Integer(size),
                     Value::Integer(to_ms(created)),
                 ],
             )?;
-            tx.commit().map_err(classify)
+            Ok(())
         })
         .await
     }
@@ -1624,13 +1725,12 @@ impl Store for SqliteStore {
     async fn blob_stored(&self, id: &BlobId) -> StoreResult<bool> {
         let digest = id.as_str().to_owned();
         self.blocking(move |conn, sql| {
-            Ok(query_optional(
-                conn,
-                &format!("SELECT 1 FROM {} WHERE digest = ?", sql.blob),
-                &[Value::Text(digest)],
-                |row| row.get::<_, i64>(0).map_err(classify),
-            )?
-            .is_some())
+            Ok(
+                query_optional(conn, &sql.blob_stored, &[Value::Text(digest)], |row| {
+                    row.get::<_, i64>(0).map_err(classify)
+                })?
+                .is_some(),
+            )
         })
         .await
     }
@@ -1638,25 +1738,21 @@ impl Store for SqliteStore {
     async fn get_blob(&self, id: &BlobId) -> StoreResult<Option<Vec<u8>>> {
         let digest = id.as_str().to_owned();
         self.blocking(move |conn, sql| {
-            query_optional(
+            Ok(query_optional(
                 conn,
-                &format!("SELECT bytes FROM {} WHERE digest = ?", sql.blob),
+                &sql.get_blob,
                 &[Value::Text(digest)],
                 |row| row.get::<_, Vec<u8>>(0).map_err(classify),
-            )
+            )?)
         })
         .await
     }
 
     async fn purge_blobs(&self, before: Timestamp) -> StoreResult<u64> {
-        let before = truncate_ms(before);
+        let before = to_ms(before);
         self.blocking(move |conn, sql| {
-            let tx = conn
-                .transaction_with_behavior(TransactionBehavior::Immediate)
-                .map_err(classify)?;
-            let changed = sweep_blobs(&tx, sql, before)?;
-            tx.commit().map_err(classify)?;
-            Ok(changed)
+            let changed = execute(conn, &sql.sweep_blobs, &[Value::Integer(before)])?;
+            Ok(changed as u64)
         })
         .await
     }
@@ -1666,68 +1762,107 @@ impl Store for SqliteStore {
 // Rows, JSON, time and errors
 // ---------------------------------------------------------------------------------------------
 
-fn push_scope(scope: &ConversationScope, clauses: &mut Vec<String>, params: &mut Vec<Value>) {
-    match scope {
-        ConversationScope::Prefix(prefix) => {
-            clauses.push(
-                "conversation_id >= ? AND conversation_id < ? AND substr(conversation_id, 1, ?) = ?"
-                    .into(),
-            );
-            params.push(Value::Text(prefix.clone()));
-            params.push(Value::Text(prefix_end(prefix)));
-            params.push(Value::Integer(prefix.chars().count() as i64));
-            params.push(Value::Text(prefix.clone()));
-        }
-        ConversationScope::Exact(exact) => {
-            clauses.push("conversation_id = ?".into());
-            params.push(Value::Text(exact.clone()));
+/// The parameters a listing and a count share (`?1` the agent, `?2` the scope's text, `?3` the
+/// status list as JSON, `?4` the lower bound on the update time; a listing adds `?5` and `?6`, the
+/// keyset position, and `?7`, the limit). NULL filters nothing.
+fn run_filters(query: &RunQuery, scope: &str) -> StoreResult<Vec<Value>> {
+    let statuses = match &query.statuses {
+        Some(statuses) => Value::Text(
+            serde_json::to_string(&statuses.iter().map(|s| s.as_str()).collect::<Vec<_>>())
+                .map_err(StoreError::internal)?,
+        ),
+        None => Value::Null,
+    };
+    let (after_at, after_id) = match query.after {
+        Some((at, id)) => (Value::Integer(to_ms(at)), Value::Text(id.to_string())),
+        None => (Value::Null, Value::Null),
+    };
+    Ok(vec![
+        Value::Text(query.agent.clone()),
+        Value::Text(scope.to_owned()),
+        statuses,
+        opt_integer(query.updated_since.map(to_ms)),
+        after_at,
+        after_id,
+    ])
+}
+
+/// What a statement can fail with: the driver (a constraint a caller maps) or a row that could
+/// not be read.
+enum Failed {
+    Driver(rusqlite::Error),
+    Store(StoreError),
+}
+
+impl From<rusqlite::Error> for Failed {
+    fn from(err: rusqlite::Error) -> Self {
+        Self::Driver(err)
+    }
+}
+
+impl From<StoreError> for Failed {
+    fn from(err: StoreError) -> Self {
+        Self::Store(err)
+    }
+}
+
+impl From<Failed> for StoreError {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Driver(err) => classify(err),
+            Failed::Store(err) => err,
         }
     }
 }
 
-/// The status and time filters, and (when `with_after`) the keyset position. `false` means no row
-/// can match (an empty status list).
-fn push_filters(
-    query: &RunQuery,
-    clauses: &mut Vec<String>,
-    params: &mut Vec<Value>,
-    with_after: bool,
-) -> StoreResult<bool> {
-    if let Some(statuses) = &query.statuses {
-        if statuses.is_empty() {
-            return Ok(false);
+/// A commit that changed no row: the run is gone, the commit is the retry of one that landed
+/// (the next version, under the same key: the recorded run), or another commit won.
+fn commit_miss(
+    conn: &Connection,
+    sql: &Sql,
+    id: RunId,
+    expected: u64,
+    write_key: Option<&str>,
+) -> StoreResult<RunRecord> {
+    let current = query_optional(
+        conn,
+        &sql.commit_state,
+        &[Value::Text(id.to_string())],
+        |row| {
+            Ok((
+                metadata_from_row(row)?,
+                row.get::<_, Option<String>>("last_write_key")
+                    .map_err(classify)?,
+            ))
+        },
+    )?;
+    match current {
+        None => Err(StoreError::NotFound(id)),
+        Some((record, last_key))
+            if record.version == expected + 1
+                && write_key.is_some()
+                && write_key == last_key.as_deref() =>
+        {
+            Ok(record)
         }
-        let mut clause = String::from("status IN (");
-        for (index, status) in statuses.iter().enumerate() {
-            if index > 0 {
-                clause.push_str(", ");
-            }
-            clause.push('?');
-            params.push(Value::Text(status.as_str().to_owned()));
-        }
-        clause.push(')');
-        clauses.push(clause);
+        Some((record, _)) => Err(StoreError::Conflict {
+            run: id,
+            expected,
+            actual: record.version,
+        }),
     }
-    if let Some(since) = query.updated_since {
-        clauses.push("updated_at >= ?".into());
-        params.push(Value::Integer(to_ms(since)));
-    }
-    if let Some((at, id)) = query.after
-        && with_after
-    {
-        clauses.push("(updated_at < ? OR (updated_at = ? AND id < ?))".into());
-        params.push(Value::Integer(to_ms(at)));
-        params.push(Value::Integer(to_ms(at)));
-        params.push(Value::Text(id.to_string()));
-    }
-    Ok(true)
 }
 
-/// The first text above every text that starts with `prefix`, in byte order.
-fn prefix_end(prefix: &str) -> String {
-    let mut end = prefix.to_owned();
-    end.push(char::MAX);
-    end
+/// The code of a trigger's refusal (`RAISE(ABORT, 'adam:<code>')`).
+fn rule(err: &rusqlite::Error) -> Option<&str> {
+    match err {
+        rusqlite::Error::SqliteFailure(e, Some(message))
+            if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER =>
+        {
+            message.strip_prefix("adam:")
+        }
+        _ => None,
+    }
 }
 
 fn run_from_row(row: &Row) -> StoreResult<RunRecord> {
@@ -1896,101 +2031,68 @@ fn to_i64(n: u64, what: &str) -> StoreResult<i64> {
     i64::try_from(n).map_err(|_| StoreError::InvalidInput(format!("{what} {n} exceeds i64::MAX")))
 }
 
+/// The first row of a statement, prepared once per connection.
 fn query_optional<T>(
     conn: &Connection,
     text: &str,
     params: &[Value],
     read: impl FnOnce(&Row<'_>) -> StoreResult<T>,
-) -> StoreResult<Option<T>> {
-    let mut statement = conn.prepare(text).map_err(classify)?;
-    let mut rows = statement
-        .query(params_from_iter(params.iter()))
-        .map_err(classify)?;
-    match rows.next().map_err(classify)? {
+) -> Result<Option<T>, Failed> {
+    let mut statement = conn.prepare_cached(text)?;
+    let mut rows = statement.query(params_from_iter(params.iter()))?;
+    match rows.next()? {
         Some(row) => Ok(Some(read(row)?)),
         None => Ok(None),
     }
 }
 
+/// Every row of a statement, prepared once per connection.
 fn query_all<T>(
     conn: &Connection,
     text: &str,
     params: &[Value],
     mut read: impl FnMut(&Row<'_>) -> StoreResult<T>,
-) -> StoreResult<Vec<T>> {
-    let mut statement = conn.prepare(text).map_err(classify)?;
-    let mut rows = statement
-        .query(params_from_iter(params.iter()))
-        .map_err(classify)?;
+) -> Result<Vec<T>, Failed> {
+    let mut statement = conn.prepare_cached(text)?;
+    let mut rows = statement.query(params_from_iter(params.iter()))?;
     let mut out = Vec::new();
-    while let Some(row) = rows.next().map_err(classify)? {
+    while let Some(row) = rows.next()? {
         out.push(read(row)?);
     }
     Ok(out)
 }
 
-fn execute(conn: &Connection, text: &str, params: &[Value]) -> StoreResult<usize> {
-    execute_raw(conn, text, params).map_err(classify)
+/// A statement that returns no row, prepared once per connection: the rows it changed.
+fn execute(conn: &Connection, text: &str, params: &[Value]) -> Result<usize, Failed> {
+    let mut statement = conn.prepare_cached(text)?;
+    Ok(statement.execute(params_from_iter(params.iter()))?)
 }
 
-/// [`execute`] with the driver error unmapped, for a statement whose constraint decides the
-/// answer (`AlreadyExists`, `ConversationBusy`, first-writer-wins).
-fn execute_raw(conn: &Connection, text: &str, params: &[Value]) -> Result<usize, rusqlite::Error> {
-    conn.execute(text, params_from_iter(params.iter()))
+fn constraint(err: &rusqlite::Error, extended: i32) -> bool {
+    matches!(
+        err,
+        rusqlite::Error::SqliteFailure(e, _)
+            if e.code == ErrorCode::ConstraintViolation && e.extended_code == extended
+    )
 }
 
-fn sweep_blobs(conn: &Connection, sql: &Sql, before: Timestamp) -> StoreResult<u64> {
-    let changed = execute(
-        conn,
-        &format!(
-            "DELETE FROM {} WHERE created_at < ?
-               AND digest NOT IN (SELECT digest FROM {})",
-            sql.blob, sql.run_blob
-        ),
-        &[Value::Integer(to_ms(before))],
-    )?;
-    Ok(changed as u64)
+fn primary_key_violation(err: &rusqlite::Error) -> bool {
+    constraint(err, rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY)
 }
 
 fn unique_violation(err: &rusqlite::Error) -> bool {
-    matches!(
-        err,
-        rusqlite::Error::SqliteFailure(e, _)
-            if e.code == ErrorCode::ConstraintViolation
-                && matches!(
-                    e.extended_code,
-                    rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-                        | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
-                )
-    )
+    constraint(err, rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE)
 }
 
 fn foreign_key_violation(err: &rusqlite::Error) -> bool {
-    matches!(
-        err,
-        rusqlite::Error::SqliteFailure(e, _)
-            if e.code == ErrorCode::ConstraintViolation
-                && e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY
-    )
-}
-
-fn map_create_error(err: rusqlite::Error, new: &NewRun) -> StoreError {
-    if unique_violation(&err) {
-        return match (&new.conversation_id, new.status.is_open()) {
-            (Some(conversation_id), true) => StoreError::ConversationBusy {
-                agent: new.agent.clone(),
-                conversation_id: conversation_id.clone(),
-            },
-            _ => StoreError::AlreadyExists(new.id),
-        };
-    }
-    if foreign_key_violation(&err) {
-        return StoreError::NotFound(new.id);
-    }
-    classify(err)
+    constraint(err, rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY)
 }
 
 fn classify(err: rusqlite::Error) -> StoreError {
+    // A trigger's refusal no caller mapped: a write the schema does not allow.
+    if let Some(code) = rule(&err) {
+        return StoreError::InvalidInput(format!("the database refused the write: {code}"));
+    }
     let class = match &err {
         rusqlite::Error::SqliteFailure(e, _) => match e.code {
             ErrorCode::DatabaseBusy
@@ -2020,13 +2122,13 @@ fn classify(err: rusqlite::Error) -> StoreError {
     }
 }
 
-/// The rows one commit writes and where they go, resolved inside its transaction.
+/// The rows one commit writes and where they go: the one piece of control flow the database
+/// cannot hold, since SQLite has no procedures (ADR 0094 S10).
 struct BodyPlan {
     generation: Uuid,
     start: usize,
     writer: Uuid,
     rows: Vec<BodyRow>,
-    written_at: Timestamp,
 }
 
 /// Resolve the generation and the rows a commit writes, and patch the head it carries.
@@ -2036,7 +2138,6 @@ fn plan_body(
     head_version: Option<i64>,
     expected: i64,
     body: BodyWrite,
-    written_at: Timestamp,
 ) -> StoreResult<BodyPlan> {
     let BodyWrite {
         generation,
@@ -2082,123 +2183,7 @@ fn plan_body(
         start,
         writer,
         rows,
-        written_at,
     })
-}
-
-/// Write the rows of one body plan inside the commit's transaction, resolving a slot another
-/// writer left: an identical message is adopted, one older than [`BODY_ORPHAN_GRACE`] is
-/// collected (once), anything else is a `Conflict`.
-fn write_body(
-    conn: &Connection,
-    sql: &Sql,
-    id: RunId,
-    plan: &BodyPlan,
-    expected: u64,
-) -> StoreResult<()> {
-    let rows = &plan.rows[plan.start..];
-    if rows.is_empty() {
-        return Ok(());
-    }
-    let written_at = to_ms(plan.written_at);
-    let from = i64::try_from(plan.start)
-        .map_err(|_| StoreError::InvalidInput("body start exceeds i64".into()))?;
-    let to = i64::try_from(plan.rows.len())
-        .map_err(|_| StoreError::InvalidInput("a transcript is longer than i64".into()))?;
-    for pass in 0..2 {
-        for row in rows {
-            execute(
-                conn,
-                &format!(
-                    "INSERT OR IGNORE INTO {} (run_id, generation, idx, message, writer, written_at)
-                     VALUES (?, ?, ?, ?, ?, ?)",
-                    sql.body
-                ),
-                &[
-                    Value::Text(id.to_string()),
-                    Value::Text(plan.generation.to_string()),
-                    Value::Integer(i64::from(row.idx)),
-                    Value::Text(json_text(&row.message)?),
-                    Value::Text(plan.writer.to_string()),
-                    Value::Integer(written_at),
-                ],
-            )?;
-        }
-        let conflicts = query_all(
-            conn,
-            &format!(
-                "SELECT idx, message, written_at FROM {}
-                  WHERE run_id = ? AND generation = ? AND idx >= ? AND idx < ?
-                    AND writer <> ?",
-                sql.body
-            ),
-            &[
-                Value::Text(id.to_string()),
-                Value::Text(plan.generation.to_string()),
-                Value::Integer(from),
-                Value::Integer(to),
-                Value::Text(plan.writer.to_string()),
-            ],
-            |row| {
-                Ok((
-                    row.get::<_, i64>("idx").map_err(classify)?,
-                    row.get::<_, String>("message").map_err(classify)?,
-                    row.get::<_, i64>("written_at").map_err(classify)?,
-                ))
-            },
-        )?;
-        if conflicts.is_empty() {
-            return Ok(());
-        }
-        let cutoff = plan.written_at - BODY_ORPHAN_GRACE;
-        let mut orphans = Vec::new();
-        for (index, message, at) in conflicts {
-            let position = usize::try_from(index)
-                .map_err(|_| StoreError::Corrupt(format!("negative body index {index}")))?;
-            let expected_row = plan.rows.get(position).ok_or_else(|| {
-                StoreError::Corrupt(format!("body row {index} is outside the transcript"))
-            })?;
-            let message = json_value(&message)?;
-            if &message == storable(&expected_row.message).as_ref() {
-                continue;
-            }
-            if from_ms(at)? < cutoff {
-                orphans.push(index);
-            } else {
-                return Err(StoreError::Conflict {
-                    run: id,
-                    expected,
-                    actual: expected,
-                });
-            }
-        }
-        if orphans.is_empty() {
-            return Ok(());
-        }
-        if pass == 1 {
-            return Err(StoreError::Corrupt(format!(
-                "body generation {} of run {id}: a collected slot is still occupied",
-                plan.generation
-            )));
-        }
-        for index in orphans {
-            execute(
-                conn,
-                &format!(
-                    "DELETE FROM {} WHERE run_id = ? AND generation = ? AND idx = ?
-                      AND writer <> ?",
-                    sql.body
-                ),
-                &[
-                    Value::Text(id.to_string()),
-                    Value::Text(plan.generation.to_string()),
-                    Value::Integer(index),
-                    Value::Text(plan.writer.to_string()),
-                ],
-            )?;
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

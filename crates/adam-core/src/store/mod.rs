@@ -294,6 +294,36 @@ pub struct BodyWrite {
     pub writer: Uuid,
 }
 
+/// The idempotency key of one commit ([ADR 0094](../../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+/// K1): the caller's name for the **intended** commit, fixed across its retries.
+///
+/// A commit that landed and whose acknowledgement was lost is retried at the old version. Without a
+/// key that is a [`StoreError::Conflict`] with `actual = expected + 1`, indistinguishable from
+/// another writer's commit. With the key the store compares it with the one the run's last commit
+/// carried: the same key at the next version is the same commit, and the store returns what it
+/// recorded and writes nothing; a different or absent key at the same version is still a
+/// `Conflict`. A key names one intended commit: reusing it for a different one is the caller's bug.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WriteKey(String);
+
+impl WriteKey {
+    /// A key from any text the caller keeps stable across the retries of one commit (for example
+    /// the attempt's id and the commit's version).
+    pub fn new(key: impl Into<String>) -> Self {
+        Self(key.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for WriteKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Input for [`Store::commit_run`]: the next state of the run.
 ///
 /// The returned record does not echo `state` ([`Store::commit_run`]): the caller wrote it, and a
@@ -326,6 +356,13 @@ pub struct RunUpdate {
     /// stores no blobs behaves exactly as before.
     pub blobs: Vec<BlobId>,
     pub wake_at: Option<Timestamp>,
+    /// The commit's idempotency key, or `None` for a commit that is never retried as such (see
+    /// [`WriteKey`]). The store keeps the key of the run's **last** commit.
+    ///
+    /// **A break for implementers** (ADR 0094, K1): a store that destructures `RunUpdate` no longer
+    /// compiles until it names this field. Build the update with [`RunUpdate::new`], never by
+    /// literal, so the next field breaks no caller.
+    pub write_key: Option<WriteKey>,
 }
 
 impl RunUpdate {
@@ -337,7 +374,15 @@ impl RunUpdate {
             body: None,
             blobs: Vec::new(),
             wake_at: None,
+            write_key: None,
         }
+    }
+
+    /// Key this commit so a retry after a lost acknowledgement lands once (see [`WriteKey`]).
+    #[must_use]
+    pub fn write_key(mut self, key: WriteKey) -> Self {
+        self.write_key = Some(key);
+        self
     }
 
     /// Write `head` with this commit (see [`head`](Self::head)).

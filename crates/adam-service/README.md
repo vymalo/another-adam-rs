@@ -62,6 +62,7 @@ an agent does.
 |---|---|---|
 | `ROLE` | `all`, `control-plane` or `worker` (`adam_host::Role`) | `all` |
 | `DATABASE_URL` | the run store: `postgres://`/`postgresql://`, `mongodb://`/`mongodb+srv://` or `sqlite://<path>`; any other scheme, and `sqlite://` with a split role, is exit 78 ([environment](../../docs/reference/environment.md#the-store-database_url-selects)) | required |
+| `ADAM_STORE_WRITE_PATH` | **Postgres only** ([ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) Q1): `direct` or `queue` (the commit and the journal append become pgmq messages a consumer applies with the same database function). `queue` needs the `pgmq` feature below and pgmq in the database, else exit 78; any other value is exit 78. The chart does not render it yet | `direct` |
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens (fail closed: none = no server) | required by `all` and `control-plane` |
 | `PUBLIC_URL` | where clients reach the JSON-RPC endpoint (agent card) | required by `all` and `control-plane` |
 | `LISTEN_ADDR` | bind address: the A2A server, or a worker's `/healthz` listener | `0.0.0.0:8080` |
@@ -195,6 +196,7 @@ from a worker not a 69.
 |---|---|---|
 | `mcp` | no | `McpSettings` (brings `adam-mcp` for `McpPolicy`) |
 | `export` | no | the `export` module (brings `adam-export`) |
+| `pgmq` | no | `ADAM_STORE_WRITE_PATH=queue` (turns on `adam-store-postgres/pgmq`); the shipped binaries and the image do not enable it |
 
 ## Tests
 

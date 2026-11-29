@@ -8,7 +8,9 @@
 //! scrubbed of this process's secrets by the coder's redactor. The deployment's L2 (`MEMORY_URL`)
 //! is the store the coder already built for a repository's approved lessons: the same
 //! [`LessonMemory`], not a second connection, is added to the handle so `si_recall` shows the
-//! audience's lessons after the L1 problems.
+//! audience's lessons after the L1 problems. The handle also asks for the outcome observer: a
+//! check `run_checks` runs stamps the attempts the run recorded before it (a success when it
+//! passed, a failure when it failed and did not fail on the base too).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -56,6 +58,8 @@ pub fn with_si_memory(
             return def;
         }
     };
+    // The outcome observer (ADR 0081 decision 7): `run_checks` reports each check it runs, and the
+    // attempts the run recorded before it are stamped from that, never from the model's words.
     let mut handle = adam_llm_agent::SiMemoryHandle::new(
         memory,
         adam_memory::Scope::agent(AGENT_NAME, "-", AGENT_NAME),
@@ -67,6 +71,7 @@ pub fn with_si_memory(
                 .unwrap_or_else(|| "-".to_owned())
         },
     );
+    handle = handle.with_outcomes();
     if let Some(l2) = l2 {
         handle = handle.with_l2(l2.memory(), adam_memory::Audience::new(AGENT_NAME));
     }
