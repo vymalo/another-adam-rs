@@ -2656,7 +2656,10 @@ pub mod cases {
         assert_eq!(activity.busy, 0);
         assert!(activity.next_due_at.is_none());
         assert!(
-            activity.open_runs.as_ref().is_none_or(|open| open.is_empty()),
+            activity
+                .open_runs
+                .as_ref()
+                .is_none_or(|open| open.is_empty()),
             "{:?}",
             activity.open_runs
         );
@@ -2672,14 +2675,24 @@ pub mod cases {
         let agent = agent();
         let agents = vec![agent.clone()];
         let t = now();
-        if store.activity(&agents, t).await.unwrap().open_runs.is_none() {
+        if store
+            .activity(&agents, t)
+            .await
+            .unwrap()
+            .open_runs
+            .is_none()
+        {
             assert!(
                 !projects_epochs,
                 "this adapter projects a run's journal epoch, and answered unknown"
             );
-            crate::skipped(
+            // Not a skip: the database is there, and the adapter declared (`projects_epochs` is
+            // false) that it does not project epochs yet. `ADAM_TEST_REQUIRE_DB=1` forbids a missing
+            // database, not a capability the adapter says it lacks; one that declares it and
+            // answers unknown fails above.
+            eprintln!(
                 "activity_counts_open_runs_by_epoch: this adapter does not project a run's journal \
-                 epoch yet (ANR-1575)",
+                 epoch yet (ANR-1575); nothing more to check"
             );
             return;
         }

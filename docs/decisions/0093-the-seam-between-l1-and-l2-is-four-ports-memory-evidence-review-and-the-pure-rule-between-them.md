@@ -9,6 +9,10 @@ keyed by the attempt, and every adapter, tool and suite in this repository has m
 a runtime. An implementer of either port outside this repository must change too (the crate READMEs say how). S2 to S4 are
 not built.
 
+**Amended 2026-11-29: S2 is built.** `Evidence` exists beside `Memory`, with `InProcessEvidence` and `evidence_conformance!`;
+nothing in it is served to an agent, `Memory` did not change, and no binary or database adapter uses it yet. A caller submits
+an `EvidenceDraft` and the adapter stamps the promotion id itself, so two writers cannot disagree on it. S3 and S4 are not built.
+
 Amends [ADR 0081](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md):
 it changes the two ports 0081 built and gives decisions 7 to 9 the ports they need. It does not change what 0081 decided
 about the tiers, the scopes, the bounds or the states.

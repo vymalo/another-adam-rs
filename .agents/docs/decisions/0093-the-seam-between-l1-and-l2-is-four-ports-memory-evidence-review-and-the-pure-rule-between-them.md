@@ -34,6 +34,51 @@ The testkit's own tests run each double against its cases and assert the case pa
 (`an_attempt_blind_double_fails_the_by_attempt_cases`, `a_restamping_double_fails_the_second_observation_case`).
 The tables below are what S1 changed; rows that name `block_on`, sync signatures or root-cause `observe` describe the code before S1.
 
+## Amended 2026-11-29: S2 is built
+
+Slice S2 (decision 3) is in: the `Evidence` port, its in-process reference and its suite. No rule, no reviewer, no database
+adapter and no wiring (S3, S4 and 0081's M7 and M8).
+
+| Change | Where | Proof |
+|---|---|---|
+| `Evidence` (`#[async_trait]`, `Send + Sync + 'static`): `submit(EvidenceDraft) -> MemoryResult<EvidenceRecord>` and `gather(since) -> MemoryResult<Vec<EvidenceRecord>>`; `DynEvidence`; the `Arc<T>` forwarding impl. `Memory` is untouched | `crates/adam-memory/src/lib.rs` | `cargo test -p adam-memory` |
+| `EvidenceDraft` (builder), `EvidenceRecord`, `PromotionId`, `EvidenceLimits`, `EvidenceSettings`, `prepare_evidence`, `sort_evidence_freshest_first` | `crates/adam-memory/src/evidence.rs` | unit tests of the id; the suite |
+| `InProcessEvidence` over a shareable `InProcessEvidenceStore`, keyed `memory scope -> (promotion id, L1 scope label)` | `crates/adam-memory/src/evidence_memory.rs` | `crates/adam-memory/tests/evidence.rs` (`evidence_conformance!`, one shared store) |
+| `MemoryError::{EvidenceFull (Rejected), TooManyOutcomes (Invalid), InconsistentEvidence (Invalid)}` | `crates/adam-memory/src/error.rs` | the exhaustive class test |
+| `prepare`'s text helpers became `pub(crate)` and take the scrubber and a bound instead of `LessonSettings`: `root_cause_text`, `body_text`, `key_text`. `prepare` behaves as before | `crates/adam-memory/src/lesson.rs` | the L2 suite and the PostgreSQL, MongoDB and Redis suites compile against it unchanged |
+| `evidence_conformance!`, `evidence_cases`, `EvidencePlan`, `evidence_draft`, `at`; four doubles | `crates/adam-memory-testkit/src/lib.rs`, `doubles.rs` | the testkit's own tests |
+
+Decisions the slice made where the ADR was open:
+
+* **A draft, not a record, is submitted.** The agent page above sketched `submit(record) -> ()`. `submit` takes an
+  `EvidenceDraft` and returns the stored `EvidenceRecord`, as `Memory::record(LessonDraft) -> Lesson` does. The adapter
+  computes `PromotionId::of(scrubbed root cause, audience)` and stamps `submitted`, so a caller cannot file evidence under
+  another problem's id and a scrub cannot make two writers disagree. S3's `evidence()` therefore produces drafts.
+* **The id** is the full SHA-256 (64 lowercase hex digits) of `normalise(root cause)`, U+001F and the audience, where
+  `normalise` trims, collapses every whitespace run to one space and lowercases. The audience is not normalised: it is a key.
+* **The upsert key** is `(promotion id, L1 scope label)` inside the `MemoryScope`; the second submission **replaces** the
+  first, counts and texts included (a submission is the L1 scope's current totals, not a delta). `gather` keeps
+  `last_observed >= since` and orders freshest first, then promotion id, then L1 scope label.
+* **Bounds**: `EvidenceLimits` (not `LessonLimits`, whose audience bound does not fit): 4096 records per `MemoryScope`
+  (this slice's value), 1 KiB a text field, 200 characters a root cause, 3 last outcomes. Over a bound is refused, never
+  evicted or truncated; replacing a stored record in a full scope is allowed.
+* **Keys**: the audience and the L1 scope label are validated and bounded, never scrubbed; a label holding the redaction marker is
+  refused. No address check on the label (it is opaque, chosen by the pass).
+* **Consistency**: a record is refused when no attempt was observed, when runs or conversations are zero or exceed the
+  observed attempts, when it holds more last outcomes than attempts, or when `last_observed < first_observed`.
+* `InProcessEvidenceStore` is its own store, not a table of `InProcessLessonStore`: a store may implement `Evidence` alone.
+
+The suite (`evidence_cases`, written by `evidence_conformance!`) and the double that fails each case, proven by the
+testkit's own tests:
+
+| Case | The double that fails it |
+|---|---|
+| `two_scopes_never_see_each_other` | `doubles::ScopeBlindEvidence` (one constant scope over the shared store) |
+| `the_same_evidence_twice_is_one_record` | `doubles::AppendingEvidence` (appends instead of upserting) |
+| `gather_excludes_older_records` | `doubles::SinceBlindEvidence` (`gather` ignores `since`) |
+| `a_full_scope_refuses_another_record` | `doubles::EvictingEvidence` (evicts the oldest when full) |
+| `submit_then_gather_round_trips`, `a_different_l1_scope_is_a_second_record`, `a_text_is_scrubbed_before_the_write`, `a_text_carrying_the_marker_is_refused`, `evidence_refuses_an_address`, `a_field_over_the_bound_is_refused`, `inconsistent_evidence_is_refused`, `an_empty_key_is_refused`, `an_empty_configured_scope_is_refused`, `sixteen_writers_share_one_scope` | the reference passes them; the rules are `prepare_evidence`'s |
+
 ## What exists today
 
 | Fact | Where |

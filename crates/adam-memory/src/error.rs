@@ -74,6 +74,27 @@ pub enum MemoryError {
         /// The bound.
         limit: usize,
     },
+    /// The scope already held as many evidence records as it may.
+    #[error("the scope holds {limit} evidence records already")]
+    EvidenceFull {
+        /// The bound.
+        limit: usize,
+    },
+    /// An evidence record carried more last outcomes than it may.
+    #[error("an evidence record carries {outcomes} last outcomes, over the bound of {limit}")]
+    TooManyOutcomes {
+        /// How many it carried.
+        outcomes: usize,
+        /// The bound.
+        limit: usize,
+    },
+    /// An evidence record's counts or times contradict each other (for example more distinct runs
+    /// than observations, or a last observation before the first).
+    #[error("inconsistent evidence: {reason}")]
+    InconsistentEvidence {
+        /// What contradicts what.
+        reason: &'static str,
+    },
     /// No lesson with this root cause is in the audience.
     #[error("no lesson {0:?} for this audience")]
     LessonNotFound(String),
@@ -138,10 +159,13 @@ impl Classify for MemoryError {
             | Self::EmptyScope { .. }
             | Self::EmptyField { .. }
             | Self::TooManyAnchors { .. }
-            | Self::TooManySources { .. } => ErrorClass::Invalid,
-            Self::ScopeFull { .. } | Self::ProblemFull { .. } | Self::AudienceFull { .. } => {
-                ErrorClass::Rejected
-            }
+            | Self::TooManySources { .. }
+            | Self::TooManyOutcomes { .. }
+            | Self::InconsistentEvidence { .. } => ErrorClass::Invalid,
+            Self::ScopeFull { .. }
+            | Self::ProblemFull { .. }
+            | Self::AudienceFull { .. }
+            | Self::EvidenceFull { .. } => ErrorClass::Rejected,
             Self::ProblemNotFound(_) | Self::AttemptNotFound(..) | Self::LessonNotFound(_) => {
                 ErrorClass::NotFound
             }
@@ -202,6 +226,18 @@ mod tests {
             (MemoryError::ScopeFull { limit: 1 }, ErrorClass::Rejected),
             (MemoryError::ProblemFull { limit: 1 }, ErrorClass::Rejected),
             (MemoryError::AudienceFull { limit: 1 }, ErrorClass::Rejected),
+            (MemoryError::EvidenceFull { limit: 1 }, ErrorClass::Rejected),
+            (
+                MemoryError::TooManyOutcomes {
+                    outcomes: 2,
+                    limit: 1,
+                },
+                ErrorClass::Invalid,
+            ),
+            (
+                MemoryError::InconsistentEvidence { reason: "r" },
+                ErrorClass::Invalid,
+            ),
             (
                 MemoryError::TooManyAnchors {
                     anchors: 2,

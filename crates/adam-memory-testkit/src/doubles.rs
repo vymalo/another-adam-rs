@@ -4,16 +4,21 @@
 //! proves. [`ScopeBlindSiMemory`] answers the first scope it saw, whatever scope is asked;
 //! [`DoubleWritingSiMemory`] writes the attempt twice; [`AttemptBlindSiMemory`] stamps the first
 //! attempt it holds, whatever attempt the observation names; [`RestampingSiMemory`] lets a second
-//! observation overwrite the first. The testkit's own tests run the suite's
-//! cases against them and assert they fail.
+//! observation overwrite the first. For L2 evidence, [`ScopeBlindEvidence`] ignores its configured
+//! scope, [`AppendingEvidence`] appends a submission instead of replacing the stored one,
+//! [`SinceBlindEvidence`] ignores the `since` of a gather and [`EvictingEvidence`] evicts the oldest
+//! record when full instead of refusing. The testkit's own tests run the suite's cases against
+//! them and assert they fail.
 
 use std::sync::{Mutex, PoisonError};
 
 use adam_core::Timestamp;
 use adam_memory::{
-    AttemptDraft, AttemptId, Audience, InProcessLessonStore, InProcessMemory, InProcessSiMemory,
-    Lesson, LessonDraft, LessonSettings, Memory, MemoryResult, MemoryScope, Observation, Problem,
-    Scope, Settings, SiMemory,
+    AttemptDraft, AttemptId, Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings,
+    InProcessEvidence, InProcessEvidenceStore, InProcessLessonStore, InProcessMemory,
+    InProcessSiMemory, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult,
+    MemoryScope, Observation, Problem, Scope, Settings, SiMemory, prepare_evidence,
+    sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
 
@@ -319,5 +324,169 @@ impl SiMemory for RestampingSiMemory {
 
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
+    }
+}
+
+/// An evidence adapter that writes every submission into one bucket, whatever scope its instances
+/// are configured with: it ignores the scope, the way a table without a scope column would.
+///
+/// Its instances share one store, so two of them are two configured scopes on one database. It
+/// passes every other case and fails [`crate::evidence_cases::two_scopes_never_see_each_other`].
+pub struct ScopeBlindEvidence {
+    inner: InProcessEvidence,
+}
+
+impl ScopeBlindEvidence {
+    /// A double over `store`, configured with one constant scope it ignores.
+    #[must_use]
+    pub fn new(settings: EvidenceSettings, store: InProcessEvidenceStore) -> Self {
+        Self {
+            inner: InProcessEvidence::shared(settings, MemoryScope::new("scope-blind"), store),
+        }
+    }
+}
+
+#[async_trait]
+impl Evidence for ScopeBlindEvidence {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        self.inner.submit(draft).await
+    }
+
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        self.inner.gather(since).await
+    }
+}
+
+/// An evidence adapter that appends every submission instead of upserting by (promotion id, L1
+/// scope label): a retried submission, or a newer one, leaves a second record.
+///
+/// It passes every case that submits each key once and fails
+/// [`crate::evidence_cases::the_same_evidence_twice_is_one_record`].
+pub struct AppendingEvidence {
+    settings: EvidenceSettings,
+    scope: MemoryScope,
+    records: Mutex<Vec<EvidenceRecord>>,
+}
+
+impl AppendingEvidence {
+    /// A double with `settings`' scrub and bounds, configured with `scope`.
+    #[must_use]
+    pub fn new(settings: EvidenceSettings, scope: MemoryScope) -> Self {
+        Self {
+            settings,
+            scope,
+            records: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl Evidence for AppendingEvidence {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
+        let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+        if records.len() >= self.settings.limits.records_per_scope {
+            return Err(MemoryError::EvidenceFull {
+                limit: self.settings.limits.records_per_scope,
+            });
+        }
+        records.push(record.clone());
+        Ok(record)
+    }
+
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        self.scope.validate()?;
+        let mut records: Vec<EvidenceRecord> = self
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|record| record.last_observed >= since)
+            .cloned()
+            .collect();
+        sort_evidence_freshest_first(&mut records);
+        Ok(records)
+    }
+}
+
+/// An evidence adapter whose `gather` ignores `since` and serves every record.
+///
+/// It passes every case that gathers from the epoch and fails
+/// [`crate::evidence_cases::gather_excludes_older_records`].
+pub struct SinceBlindEvidence {
+    inner: InProcessEvidence,
+}
+
+impl SinceBlindEvidence {
+    /// A double with `settings`' scrub and bounds, configured with `scope`.
+    #[must_use]
+    pub fn new(settings: EvidenceSettings, scope: MemoryScope) -> Self {
+        Self {
+            inner: InProcessEvidence::new(settings, scope),
+        }
+    }
+}
+
+#[async_trait]
+impl Evidence for SinceBlindEvidence {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        self.inner.submit(draft).await
+    }
+
+    async fn gather(&self, _since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        self.inner.gather(Timestamp::default()).await
+    }
+}
+
+/// An evidence adapter that makes room for a new record by evicting the oldest one instead of
+/// refusing it.
+///
+/// It passes every case that stays under the bound and fails
+/// [`crate::evidence_cases::a_full_scope_refuses_another_record`].
+pub struct EvictingEvidence {
+    settings: EvidenceSettings,
+    scope: MemoryScope,
+    records: Mutex<Vec<EvidenceRecord>>,
+}
+
+impl EvictingEvidence {
+    /// A double with `settings`' scrub and bounds, configured with `scope`.
+    #[must_use]
+    pub fn new(settings: EvidenceSettings, scope: MemoryScope) -> Self {
+        Self {
+            settings,
+            scope,
+            records: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl Evidence for EvictingEvidence {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
+        let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
+        records.retain(|held| {
+            !(held.promotion_id == record.promotion_id && held.l1_scope == record.l1_scope)
+        });
+        if records.len() >= self.settings.limits.records_per_scope {
+            records.remove(0);
+        }
+        records.push(record.clone());
+        Ok(record)
+    }
+
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        self.scope.validate()?;
+        let mut records: Vec<EvidenceRecord> = self
+            .records
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|record| record.last_observed >= since)
+            .cloned()
+            .collect();
+        sort_evidence_freshest_first(&mut records);
+        Ok(records)
     }
 }

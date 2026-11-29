@@ -1,13 +1,15 @@
 # adam-memory-testkit
 
 The conformance suites of [`adam_memory::SiMemory`](../adam-memory/README.md) and
-[`adam_memory::Memory`](../adam-memory/README.md), as the `si_memory_conformance!` and
-`memory_conformance!` macros, and the doubles the suites must reject. Not published
+[`adam_memory::Memory`](../adam-memory/README.md) and [`adam_memory::Evidence`](../adam-memory/README.md), as the
+`si_memory_conformance!`, `memory_conformance!` and `evidence_conformance!` macros, and the doubles the suites must
+reject. Not published
 (`publish = false`): it is test code.
 
 [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 4, 5 and 10; slices M1 and M2a: a double that answers another scope, or writes twice for
-one key, fails the suite.
+one key, fails the suite. The evidence suite is slice S2 of
+[ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## Using it
 
@@ -60,7 +62,34 @@ adam_memory_testkit::memory_conformance!(crate::make);
 case with the case's scope, and twice with two scopes for `two_scopes_never_see_each_other`; an
 adapter whose instances share one database must build both against it.
 
-Both suites also take an optional second path, to a `fn() -> bool` whose `false` skips every test
+For L2 evidence, the same shape as `memory_conformance!`:
+
+```rust
+use std::sync::{Arc, OnceLock};
+
+use adam_memory::{DynEvidence, InProcessEvidence, InProcessEvidenceStore, MemoryScope};
+use adam_memory_testkit::EvidencePlan;
+
+fn store() -> &'static InProcessEvidenceStore {
+    static STORE: OnceLock<InProcessEvidenceStore> = OnceLock::new();
+    STORE.get_or_init(InProcessEvidenceStore::new)
+}
+
+async fn make(plan: &EvidencePlan, scope: &MemoryScope) -> DynEvidence {
+    Arc::new(InProcessEvidence::shared(
+        plan.settings.clone(),
+        scope.clone(),
+        InProcessEvidenceStore::clone(store()),
+    ))
+}
+
+adam_memory_testkit::evidence_conformance!(crate::make);
+```
+
+`$make` is an `async fn(&EvidencePlan, &MemoryScope) -> DynEvidence`, called once per case with the case's
+scope and twice for `two_scopes_never_see_each_other`.
+
+All three suites take an optional second path, to a `fn() -> bool` whose `false` skips every test
 of the suite. This is the hook for a database adapter, whose store is not always reachable: build
 it on `adam_core::testing::test_env`, so an unset variable skips the suite and
 `ADAM_TEST_REQUIRE_DB=1` fails it instead (the CI switch).
@@ -73,7 +102,7 @@ fn available() -> bool {
 adam_memory_testkit::memory_conformance!(crate::make, crate::available);
 ```
 
-Both suites assume the store holds nothing under their fixed scopes and audiences. A persistent
+The suites assume the store holds nothing under their fixed scopes and audiences. A persistent
 adapter must clear those keys before the run, or prefix every scope the macro hands it with a
 per-run value.
 
@@ -92,6 +121,12 @@ valid draft with a remedy, a rationale and a prediction.
 and `LessonPlan::with_limits` give one of your own. `audience(name)` is an audience,
 `memory_scope(name)` a configured scope, and `lesson_draft(&audience, root_cause)` a valid draft
 with a remedy, a rationale and two sources.
+
+`EvidencePlan::default()` injects the same scrubber with `EvidenceLimits::default()` except
+`records_per_scope`, which is 32 so the bound case fills a scope in a few writes. `at(ms)` is an instant `ms`
+milliseconds after the epoch, and `evidence_draft(&audience, l1_scope, root_cause)` a valid draft (five successes
+from five runs and three conversations, three successful last outcomes, observed between `at(1_000)` and
+`at(2_000)`, with a remedy).
 
 ## What the L1 cases prove
 
@@ -134,6 +169,25 @@ with a remedy, a rationale and two sources.
 | `an_empty_configured_scope_is_refused` | an adapter built with an empty scope refuses `record`, `recall` and `retire` (the macro builds this case's adapter with `memory_scope("")`, which a fixed-scope suite cannot see) |
 | `sixteen_writers_share_one_audience` | the port is `Send + Sync` and one audience keeps every writer's lesson |
 
+## What the evidence cases prove
+
+| Case | What it proves |
+|---|---|
+| `submit_then_gather_round_trips` | every field of the record comes back as written, with the promotion id of the root cause and audience |
+| `two_scopes_never_see_each_other` | two configured scopes on one store never see or overwrite each other's evidence, even for one promotion id and one L1 label — the decisive case of S2 |
+| `the_same_evidence_twice_is_one_record` | a retried submission is one record, and the second submission's counts replace the first's (not added to them) |
+| `a_different_l1_scope_is_a_second_record` | one promotion id from two L1 scope labels is two records, two spellings of a root cause meet under one id, another audience is another id |
+| `gather_excludes_older_records` | `gather(since)` keeps a record observed exactly at `since` and drops an older one, freshest first |
+| `a_text_is_scrubbed_before_the_write` | the stored text no longer holds what the scrubber removed, and the id is the hash of the scrubbed root cause |
+| `a_text_carrying_the_marker_is_refused` | a secret (a text the scrub marked), a marker already in the text, or a label holding the marker is refused and stores nothing |
+| `evidence_refuses_an_address` | a repository, a path, a URL, a host and an e-mail address are refused in the root cause and the remedy |
+| `a_field_over_the_bound_is_refused` | a text over its byte bound, too many last outcomes and a root cause over its character bound (counted in characters) are refused, not truncated |
+| `a_full_scope_refuses_another_record` | a scope at its limit refuses a new record, evicts nothing, and still replaces a stored record |
+| `inconsistent_evidence_is_refused` | no observed attempt, more runs or conversations than attempts, no run, more outcomes than attempts, and a last observation before the first are refused |
+| `an_empty_key_is_refused` | an empty audience, L1 scope label or root cause is refused |
+| `an_empty_configured_scope_is_refused` | an adapter built with an empty scope refuses `submit` and `gather` |
+| `sixteen_writers_share_one_scope` | the port is `Send + Sync` and one scope keeps every writer's record |
+
 ## The doubles
 
 The suites ship implementations that are correct but for one rule, so the case that fails names
@@ -145,17 +199,25 @@ exactly what it proves:
 | `doubles::DoubleWritingSiMemory` | it writes every attempt twice, the second under a derived id | `a_record_lands_once_for_one_key` |
 | `doubles::ScopeBlindMemory` | it writes every lesson into one bucket whatever scope its adapters are configured with | `two_scopes_never_see_each_other` |
 | `doubles::DoubleWritingMemory` | it writes every lesson twice, the second under a derived root cause | `a_record_lands_once_for_one_key` |
+| `doubles::AttemptBlindSiMemory` | it stamps the first attempt of the scope, whatever attempt the observation names | `an_observation_finds_its_problem_by_the_attempt`, `an_attempt_the_scope_does_not_hold_is_not_found` |
+| `doubles::RestampingSiMemory` | a second observation overwrites the first | `a_second_observation_is_ignored` |
+| `doubles::ScopeBlindEvidence` | it writes every record into one bucket whatever scope its adapters are configured with | `two_scopes_never_see_each_other` (evidence) |
+| `doubles::AppendingEvidence` | it appends a submission instead of replacing the stored one | `the_same_evidence_twice_is_one_record` |
+| `doubles::SinceBlindEvidence` | its `gather` ignores `since` | `gather_excludes_older_records` |
+| `doubles::EvictingEvidence` | it evicts the oldest record when full instead of refusing | `a_full_scope_refuses_another_record` |
 
 The testkit's own tests prove them: `ScopeBlindSiMemory` fails
 `recall_answers_only_its_scope`, `DoubleWritingSiMemory` and `DoubleWritingMemory` fail
 `a_record_lands_once_for_one_key`, and `ScopeBlindMemory` fails
-`two_scopes_never_see_each_other`. Two L1 and two L2 cases are shown able to fail, not the whole
-suite. The same cases pass against `InProcessSiMemory` and against two `InProcessMemory` adapters on
-one `InProcessLessonStore`. This is M1's and M2a's proof: the suites are not ones that any
+`two_scopes_never_see_each_other`; for evidence, `ScopeBlindEvidence`, `AppendingEvidence`,
+`SinceBlindEvidence` and `EvictingEvidence` fail the cases in the table. Some cases of each suite are
+shown able to fail, not the whole suite. The same cases pass against `InProcessSiMemory`, against two
+`InProcessMemory` adapters on one `InProcessLessonStore` and against two `InProcessEvidence` adapters on one
+`InProcessEvidenceStore`. This is M1's, M2a's and S2's proof: the suites are not ones that any
 implementation passes.
 
 ## Tests
 
 `cargo test -p adam-memory-testkit` runs the doubles' rejection tests and the reference's passing
 cases. The suites themselves run in `adam-memory` (`tests/in_process.rs`, `tests/folder.rs`,
-`tests/lesson.rs`).
+`tests/lesson.rs`, `tests/evidence.rs`).

@@ -31,6 +31,12 @@
 //! [`sort_lessons_newest_first`] orders a recall. The suite is `adam-memory-testkit`'s
 //! `memory_conformance!`.
 //!
+//! L2 also keeps [`Evidence`], a port of its own beside `Memory` (ADR 0093 decision 3): what each L1
+//! scope observed of each problem, in counts, for the promotion rule to judge. It takes the same
+//! [`MemoryScope`], upserts by promotion id and L1 scope label, and is never served to an agent.
+//! [`InProcessEvidence`] is the in-process reference, and the suite is `adam-memory-testkit`'s
+//! `evidence_conformance!`.
+//!
 //! ```
 //! use adam_memory::{
 //!     Audience, InProcessMemory, LessonDraft, LessonProvenance, LessonSettings, Memory,
@@ -92,11 +98,44 @@
 //! assert_eq!(problems[0].attempts[0].observed.as_ref().expect("an observation").outcome, Outcome::Success);
 //! # }
 //! ```
+//!
+//! ```
+//! use adam_core::Timestamp;
+//! use adam_memory::{
+//!     Audience, Evidence, EvidenceDraft, EvidenceSettings, InProcessEvidence, MemoryScope,
+//!     Outcome, Scrubber,
+//! };
+//!
+//! # #[tokio::main]
+//! # async fn main() {
+//! let evidence = InProcessEvidence::new(
+//!     EvidenceSettings::new(Scrubber::new(|text| text.to_owned())),
+//!     MemoryScope::new("release-1"),
+//! );
+//! let now = Timestamp::now();
+//! // One L1 scope's current evidence about one problem: totals over its window, not a delta.
+//! let draft = EvidenceDraft::new(
+//!     Audience::new("adam-coder"),
+//!     "l1-scope-a",
+//!     "the lockfile was stale",
+//!     now,
+//!     now,
+//! )
+//! .remedy("regenerate the lockfile")
+//! .counts(5, 0, 5, 3)
+//! .last_outcomes([Outcome::Success; 3]);
+//! evidence.submit(draft.clone()).await.expect("the write is valid");
+//! evidence.submit(draft).await.expect("a retried submission replaces the first");
+//! assert_eq!(evidence.gather(now).await.expect("a readable store").len(), 1);
+//! # }
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod error;
+mod evidence;
+mod evidence_memory;
 mod folder;
 mod lesson;
 mod lesson_memory;
@@ -107,6 +146,11 @@ mod types;
 mod validate;
 
 pub use error::{MemoryError, MemoryResult};
+pub use evidence::{
+    EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSettings, PromotionId, prepare_evidence,
+    sort_evidence_freshest_first,
+};
+pub use evidence_memory::{InProcessEvidence, InProcessEvidenceStore};
 pub use folder::FolderSiMemory;
 pub use lesson::{
     Audience, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings, LessonState,
@@ -274,6 +318,64 @@ impl<T: Memory + ?Sized> Memory for Arc<T> {
 
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         (**self).retire(audience, root_cause).await
+    }
+}
+
+/// The L2 evidence port: what each L1 scope observed of each problem, for the promotion rule.
+///
+/// An adapter is configured with one [`MemoryScope`] and never serves another's evidence; every key
+/// and query carries it (ADR 0093 decision 3, after ADR 0081 decision 4). A record is keyed, inside
+/// the scope, by its [`PromotionId`] and the opaque label of the L1 scope that observed it.
+///
+/// **Nothing in `Evidence` is ever served to an agent.** It is read by the promotion rule alone; only
+/// a [`Lesson`] the reviewer approved, recorded through [`Memory`], reaches an agent. `Evidence` is a
+/// port of its own, so a store may implement one without the other and `Memory`'s implementers are
+/// not broken again.
+///
+/// A new required method breaks every implementer, so say so in the pull request and the crate
+/// README (CLAUDE.md rule 2).
+#[async_trait]
+pub trait Evidence: Send + Sync + 'static {
+    /// Submit one L1 scope's current evidence about one problem, and return the record as stored.
+    ///
+    /// Every text is scrubbed first; the adapter computes the [`PromotionId`] from the scrubbed
+    /// root cause and the audience, and stamps the submission time. A text that still holds
+    /// [`REDACTION_MARKER`], a text over a bound, a text that names a repository, a path, a URL, a
+    /// host or an e-mail address (whatever the audience), counts that contradict each other, or a
+    /// new key in a scope that holds its limit of records, is refused and nothing is written.
+    ///
+    /// The write is an **upsert by `(promotion id, L1 scope label)`**: a submission is that L1
+    /// scope's current evidence (totals over its window), not an increment, so a second submission
+    /// for the key **replaces** the first, counts included, and a retried pass leaves one record.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError`], whose class says whether to retry (a backend failure) or not (a refusal).
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord>;
+
+    /// Every L1 scope's records in this [`MemoryScope`] whose last observation is at or after
+    /// `since`, and no other scope's.
+    ///
+    /// The order is stable: the freshest last observation first, then by promotion id, then by L1
+    /// scope label ([`sort_evidence_freshest_first`]). Nothing is deleted by reading.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::Corrupt`] when a stored record does not parse, or a backend failure.
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>>;
+}
+
+/// An [`Evidence`] held behind an `Arc`: what a host or the promotion pass is given.
+pub type DynEvidence = Arc<dyn Evidence>;
+
+#[async_trait]
+impl<T: Evidence + ?Sized> Evidence for Arc<T> {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        (**self).submit(draft).await
+    }
+
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        (**self).gather(since).await
     }
 }
 
