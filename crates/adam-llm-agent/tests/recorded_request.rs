@@ -402,7 +402,7 @@ async fn tools_that_change_mid_run_record_one_request_per_change() {
 fn a_state_from_before_decodes_and_writes_the_same_bytes() {
     // What a build before the field wrote: the same members, none of them `request`.
     let old = serde_json::to_value(Conversation {
-        messages: vec![Message::user_text("hi")],
+        messages: Arc::new(vec![Message::user_text("hi")]),
         turns: 2,
         ..Conversation::default()
     })

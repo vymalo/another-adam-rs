@@ -992,21 +992,45 @@ fn not_sent(image: &ImageRef, limits: Option<&ImageLimits>) -> Option<String> {
     None
 }
 
+/// Whether `message` names an image that [`not_sent`] gives a line for, which is exactly what
+/// [`rewrite_images`] rewrites: the same test `for_sending` must make before copying anything.
+fn rewrites_an_image(message: &adam_model::Message, limits: Option<&ImageLimits>) -> bool {
+    use adam_model::{ContentPart, Message};
+    let parts = |content: &[ContentPart]| {
+        content.iter().any(|part| match part {
+            ContentPart::Image(image) => not_sent(image, limits).is_some(),
+            _ => false,
+        })
+    };
+    match message {
+        Message::User { content } | Message::Assistant { content, .. } => parts(content),
+        Message::Tool { images, .. } => {
+            images.iter().any(|image| not_sent(image, limits).is_some())
+        }
+    }
+}
+
 /// The history as a request sends it: an image the deployment's settings **now** do not let reach
 /// this model (its source is not sent, it is over the byte limit, the model does not see) is said in
 /// a line that gives the true reason. A pure function of the references and the settings, recorded
 /// nowhere: while the settings stay, every request says the same, and a change of settings changes
 /// the request once.
+///
+/// Returns the **same** `Arc` when no image is rewritten, so a request that sends the history as it
+/// is copies nothing; only a rewritten history is copied, once.
 pub(crate) fn for_sending(
-    messages: &[adam_model::Message],
+    messages: &Arc<Vec<adam_model::Message>>,
     limits: Option<&ImageLimits>,
-) -> Vec<adam_model::Message> {
-    let mut out = messages.to_vec();
+) -> Arc<Vec<adam_model::Message>> {
+    if !messages.iter().any(|m| rewrites_an_image(m, limits)) {
+        return Arc::clone(messages);
+    }
+    let mut out = messages.as_slice().to_vec();
     rewrite_images(&mut out, &|image| {
         not_sent(image, limits)
             .map(|why| SystemLine::NotShown.line(&format!("{}: {why}", image.label())))
     });
-    out
+    Arc::new(out)
 }
 
 /// The name of the journaled step that admits the images of the inbound message `id`: a digest of
@@ -1498,17 +1522,22 @@ mod tests {
         let mcp = named("a", ImageOrigin::Mcp, 100);
         let big = named("b", ImageOrigin::Person, 2 * 1024 * 1024);
         let fine = named("c", ImageOrigin::Person, 100);
-        let history = vec![
+        let history = Arc::new(vec![
             adam_model::Message::user_with_images("look", vec![mcp.clone(), fine.clone()]),
             adam_model::Message::tool_result_with_images("t1", "seen", vec![big.clone()]),
-        ];
+        ]);
         let sent = |limits: Option<&ImageLimits>| for_sending(&history, limits);
         let all = ImageLimits {
             sources: BTreeSet::from([ImageOrigin::Person, ImageOrigin::Mcp]),
             max_bytes: 4 * 1024 * 1024,
             ..limits()
         };
-        assert_eq!(sent(Some(&all)), history, "all is sent as it is");
+        // Nothing to rewrite: the same allocation comes back, not a copy.
+        assert!(
+            Arc::ptr_eq(&sent(Some(&all)), &history),
+            "all is sent as it is"
+        );
+        assert_eq!(*sent(Some(&all)), *history, "all is sent as it is");
         // `mcp` is no longer a source.
         let no_mcp = ImageLimits {
             sources: BTreeSet::from([ImageOrigin::Person]),

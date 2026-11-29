@@ -104,8 +104,7 @@ async fn every_call_carries_a_signature_of_the_request_as_sent() {
             )));
         for words in ["one", "two"] {
             let mut req = ModelRequest::new("gw-model");
-            req.messages
-                .push(Message::user_text(format!("{words} é 😀")));
+            Arc::make_mut(&mut req.messages).push(Message::user_text(format!("{words} é 😀")));
             req.run = Some(ROOT.to_owned());
             req.prompt_statement = Some(PromptStatement::new(statement("jti-9"), None).unwrap());
             if streaming {
@@ -144,7 +143,7 @@ async fn the_retry_after_a_401_is_signed_anew() {
             keys,
         )));
     let mut req = ModelRequest::new("m");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     req.run = Some(ROOT.to_owned());
     client.complete(req).await.unwrap();
     let requests = server.received_requests().await.unwrap();
@@ -168,7 +167,7 @@ async fn a_call_it_cannot_sign_is_not_sent() {
             <dyn TurnKeys>::ephemeral().unwrap(),
         )));
     let mut req = ModelRequest::new("m");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     assert!(client.complete(req).await.is_err());
     assert!(server.received_requests().await.unwrap().is_empty());
 }

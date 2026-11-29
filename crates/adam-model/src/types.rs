@@ -14,9 +14,11 @@ pub struct ModelRequest {
     /// System prompt, sent ahead of `messages`.
     #[serde(default)]
     pub system: Option<String>,
-    /// Conversation so far.
+    /// Conversation so far, shared with the caller's history rather than copied: a request clones
+    /// this `Arc` (one refcount), so a retry, a child round or a second call of a turn never copies
+    /// the history. It still reads as a slice at every adapter (an `Arc<Vec<T>>` derefs to `[T]`).
     #[serde(default)]
-    pub messages: Vec<Message>,
+    pub messages: Arc<Vec<Message>>,
     /// Tools the model may call.
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
@@ -891,11 +893,11 @@ mod tests {
     fn request_roundtrip() {
         let mut req = ModelRequest::new("gpt");
         req.system = Some("be brief".into());
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("hi"),
             Message::assistant_text("hello"),
             Message::tool_result("c", "ok"),
-        ];
+        ]);
         req.tools = vec![ToolSpec {
             name: "weather".into(),
             description: "Get weather".into(),
@@ -908,6 +910,26 @@ mod tests {
         req.metadata.insert("run".into(), "r1".into());
         roundtrip(req);
         roundtrip(ModelRequest::default());
+    }
+
+    /// `messages` is shared behind an `Arc`: a retried request clones one refcount, not the history,
+    /// and it still goes on the wire as a plain array, so a body built from it is the bytes it
+    /// always was and a request written before the change still reads.
+    #[test]
+    fn a_request_shares_its_history_and_writes_a_plain_array() {
+        let history = Arc::new(vec![Message::user_text("hi")]);
+        let mut req = ModelRequest::new("m");
+        req.messages = Arc::clone(&history);
+        let retried = req.clone();
+        assert!(
+            Arc::ptr_eq(&retried.messages, &history),
+            "a clone shares the history, it does not copy it"
+        );
+        let wire = json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}]);
+        assert_eq!(serde_json::to_value(&retried).unwrap()["messages"], wire);
+        let old: ModelRequest =
+            serde_json::from_value(json!({"model": "m", "messages": wire})).unwrap();
+        assert_eq!(old.messages.as_slice(), history.as_slice());
     }
 
     #[test]

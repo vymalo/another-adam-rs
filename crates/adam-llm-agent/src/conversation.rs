@@ -607,8 +607,12 @@ pub struct Conversation {
     /// A run that continues another starts from a bounded copy of the earlier history instead
     /// ([`Conversation::continued`]: old tool outputs shortened, and as a last resort old turns left
     /// out).
+    /// Shared behind an `Arc` so that a model request carries this history without copying it: the
+    /// request clones the `Arc`, and a turn that appends copies once (`Arc::make_mut`), which is the
+    /// only copy left. It reads as a slice through `Deref` and serializes as a `Vec` (the wire shape
+    /// did not change).
     #[serde(default)]
-    pub messages: Vec<Message>,
+    pub messages: Arc<Vec<Message>>,
     /// The turns (the value of [`turns`](Self::turns) when the model was asked) at whose request the
     /// history was shortened ([`messages`](Self::messages)): the only requests of a run that do not
     /// start with the one before. Absent from state written before it existed, and not written
@@ -1425,7 +1429,7 @@ impl Conversation {
     /// A conversation that starts with one user message.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            messages: vec![Message::user_text(text)],
+            messages: Arc::new(vec![Message::user_text(text)]),
             ..Self::default()
         }
     }
@@ -1479,7 +1483,10 @@ impl Conversation {
                 AgentError::permanent("a transcript row does not decode as a message")
                     .with_source(e)
             })?;
-        Ok(Self { messages, ..head })
+        Ok(Self {
+            messages: messages.into(),
+            ..head
+        })
     }
 
     /// Merge the `update` of one inbound message into [`context`](Self::context): a key it sets
@@ -1893,7 +1900,7 @@ impl Conversation {
             return false;
         }
         let swap = |image: &adam_model::ImageRef| fresh.contains(&image.sha256).then(|| say(image));
-        crate::images::rewrite_images(&mut self.messages, &swap);
+        crate::images::rewrite_images(Arc::make_mut(&mut self.messages), &swap);
         crate::images::rewrite_images(&mut self.deferred, &swap);
         self.drop_unnamed_images();
         true
@@ -1923,7 +1930,7 @@ impl Conversation {
     }
 
     fn continued_within(&self, text: impl Into<String>, from: RunId, cap: usize) -> Self {
-        let mut prior = self.messages.clone();
+        let mut prior = self.messages.as_slice().to_vec();
         answer_owed_calls(&mut prior);
         // The deferred messages and the new one are the tail: counted, never cut, and not turns of
         // the prior, so the newest turn that is protected is the prior's own.
@@ -1932,7 +1939,7 @@ impl Conversation {
         let summary = self.summary.as_deref().filter(|_| self.omitted_turns > 0);
         let (messages, omitted_turns) = carry(prior, self.omitted_turns, tail, cap, summary);
         Self {
-            messages,
+            messages: messages.into(),
             omitted_turns,
             summary: summary.filter(|_| omitted_turns > 0).map(str::to_owned),
             continued_from: Some(from),
@@ -2303,9 +2310,7 @@ mod tests {
     #[test]
     fn the_state_forgets_the_images_no_message_names() {
         let mut state = with_images(&["a", "b", "c"]);
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
         state
             .deferred
             .push(Message::user_with_images("later", vec![shot("b")]));
@@ -2318,10 +2323,8 @@ mod tests {
     #[test]
     fn a_continued_run_keeps_the_bytes_of_the_images_it_carries() {
         let mut prior = with_images(&["a", "b", "c"]);
-        prior
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
-        prior.messages.push(Message::assistant_text("seen"));
+        Arc::make_mut(&mut prior.messages).push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut prior.messages).push(Message::assistant_text("seen"));
         prior
             .deferred
             .push(Message::user_with_images("later", vec![shot("b")]));
@@ -2336,10 +2339,8 @@ mod tests {
     #[test]
     fn the_image_count_includes_the_deferred_messages() {
         let mut state = Conversation::new("x");
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
-        state.messages.push(Message::tool_result_with_images(
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::tool_result_with_images(
             "c1",
             "seen",
             vec![shot("b"), shot("c")],
@@ -2375,10 +2376,8 @@ mod tests {
     #[test]
     fn only_images_no_request_carried_are_replaced() {
         let mut state = with_images(&["a", "b"]);
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
-        state.messages.push(Message::tool_result_with_images(
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::tool_result_with_images(
             "c1",
             "seen",
             vec![shot("b")],
@@ -2402,9 +2401,7 @@ mod tests {
         assert!(!state.replace_unsent_images(&[a.clone(), b], &say));
         // An image the request did not carry is never blamed.
         let mut other = with_images(&["a"]);
-        other
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut other.messages).push(Message::user_with_images("one", vec![shot("a")]));
         assert!(!other.replace_unsent_images(&[], &say));
         assert_eq!(other.messages[1].images().len(), 1);
     }
@@ -2413,9 +2410,7 @@ mod tests {
     #[test]
     fn sent_images_are_remembered_only_while_named() {
         let mut state = Conversation::new("x");
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
         state.note_images_sent(vec!["a".repeat(64), "z".repeat(64)]);
         assert_eq!(state.sent_images.len(), 1);
         assert!(state.sent_images.contains(&"a".repeat(64)));
@@ -2445,19 +2440,19 @@ mod tests {
             })],
         };
         let conversation = Conversation {
-            messages: vec![image],
+            messages: Arc::new(vec![image]),
             ..Conversation::default()
         };
         assert_eq!(conversation.task(), Some(""));
         // A compaction keeps the task as the first part (the marker follows it); a continued run
         // carries the message.
         let compacted = Conversation {
-            messages: vec![Message::User {
+            messages: Arc::new(vec![Message::User {
                 content: vec![
                     adam_model::ContentPart::text("the task"),
                     adam_model::ContentPart::text("[marker]"),
                 ],
-            }],
+            }]),
             ..Conversation::default()
         };
         assert_eq!(compacted.task(), Some("the task"));
@@ -2471,24 +2466,24 @@ mod tests {
             Message::assistant_text("the model spoke first"),
         ] {
             let conversation = Conversation {
-                messages: vec![first],
+                messages: Arc::new(vec![first]),
                 ..Conversation::default()
             };
             assert_eq!(conversation.task(), None);
         }
         // The keyword in a later message is not the task: the first part of the first message is.
         let mut later = Conversation::new("fix the typo");
-        later.messages.push(Message::assistant_text("done"));
-        later.messages.push(Message::user_text("now read the docs"));
+        Arc::make_mut(&mut later.messages).push(Message::assistant_text("done"));
+        Arc::make_mut(&mut later.messages).push(Message::user_text("now read the docs"));
         assert_eq!(later.task(), Some("fix the typo"));
         // A first message with several text parts: the first is the task, the rest are not.
         let several = Conversation {
-            messages: vec![Message::User {
+            messages: Arc::new(vec![Message::User {
                 content: vec![
                     adam_model::ContentPart::text("fix the typo"),
                     adam_model::ContentPart::text("and read the docs"),
                 ],
-            }],
+            }]),
             ..Conversation::default()
         };
         assert_eq!(several.task(), Some("fix the typo"));
@@ -2639,6 +2634,20 @@ mod tests {
             json!({"call_id": "c1", "tool": "ask", "question": "which environment?"})
         );
         assert_eq!(serde_json::from_value::<Conversation>(stored).unwrap(), c);
+    }
+
+    /// A conversation as an older version stored it, before `messages` was shared behind an `Arc`:
+    /// the wire shape is still a plain array, so it loads and writes the same bytes again.
+    const STORED_BEFORE_A_SHARED_HISTORY: &str = r#"{"messages":[{"role":"user","content":[{"type":"text","text":"deploy"}]},{"role":"assistant","content":[{"type":"text","text":"on it"}]}],"turns":2}"#;
+
+    #[test]
+    fn a_conversation_stored_before_a_shared_history_round_trips_byte_for_byte() {
+        let c: Conversation = serde_json::from_str(STORED_BEFORE_A_SHARED_HISTORY).unwrap();
+        assert_eq!(c.messages.len(), 2);
+        assert_eq!(
+            serde_json::to_string(&c).unwrap(),
+            STORED_BEFORE_A_SHARED_HISTORY
+        );
     }
 
     #[test]
@@ -2823,9 +2832,9 @@ mod tests {
     #[test]
     fn a_continuation_carries_the_history_and_starts_the_counters_again() {
         let mut prior = Conversation::new("first task");
-        prior.messages.push(calls(&["c1"]));
-        prior.messages.push(Message::tool_result("c1", "out"));
-        prior.messages.push(Message::assistant_text("done"));
+        Arc::make_mut(&mut prior.messages).push(calls(&["c1"]));
+        Arc::make_mut(&mut prior.messages).push(Message::tool_result("c1", "out"));
+        Arc::make_mut(&mut prior.messages).push(Message::assistant_text("done"));
         prior.turns = 7;
         prior.tool_calls = 5;
         prior.usage = Usage::new(10, 20);
@@ -2839,9 +2848,9 @@ mod tests {
 
         let next = prior.continued("second task", run);
 
-        let mut expected = prior.messages.clone();
+        let mut expected = prior.messages.as_slice().to_vec();
         expected.push(Message::user_text("second task"));
-        assert_eq!(next.messages, expected);
+        assert_eq!(next.messages.as_slice(), expected);
         assert_eq!(next.continued_from, Some(run));
         // A fresh run: its own limits and its own summary of what it produced.
         assert_eq!((next.turns, next.tool_calls), (0, 0));
@@ -2901,7 +2910,7 @@ mod tests {
     #[test]
     fn user_messages_that_were_waiting_behind_a_result_come_before_the_new_one() {
         let mut prior = Conversation::new("first task");
-        prior.messages.push(Message::assistant_text("done"));
+        Arc::make_mut(&mut prior.messages).push(Message::assistant_text("done"));
         prior.deferred = vec![
             Message::user_text("also this"),
             Message::user_text("and this"),
@@ -2909,7 +2918,7 @@ mod tests {
         let next = prior.continued("second task", RunId::new());
         // In the order they arrived, as the parts of the one user message that follows the answer.
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [
                 Message::user_text("first task"),
                 Message::assistant_text("done"),
@@ -2929,10 +2938,10 @@ mod tests {
         // Nothing came back at all (the run was cancelled right after the model's turn): the model
         // keeps its calls and is told each was stopped, and the new message follows them.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
         let next = c.continued("more", run);
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1", "c2"]),
@@ -2945,8 +2954,8 @@ mod tests {
 
         // Some results came back, not all: they stay, and only the owed one is stopped.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
-        c.messages.push(Message::tool_result("c1", "partial"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "partial"));
         assert_eq!(
             c.continued("more", run).messages,
             [
@@ -2960,8 +2969,8 @@ mod tests {
 
         // A result that arrived for the second call only: the first is the one owed.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
-        c.messages.push(Message::tool_result("c2", "late"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c2", "late"));
         assert_eq!(
             c.continued("more", run).messages,
             [
@@ -2976,7 +2985,7 @@ mod tests {
         // Parked on a question the run never got an answer to: the call is stopped, and the wait
         // goes.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1"]));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1"]));
         c.pending_calls = vec![call("c1")];
         c.pending_wait = Some(PendingWait::Question(PendingQuestion {
             call_id: "c1".into(),
@@ -2987,19 +2996,19 @@ mod tests {
         }));
         let next = c.continued("more", run);
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [user("task"), calls(&["c1"]), stopped("c1"), user("more")]
         );
         assert!(next.pending_calls.is_empty() && next.pending_wait.is_none());
 
         // Earlier, finished exchanges stay as they are; only the last, unfinished one is stopped.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1"]));
-        c.messages.push(Message::tool_result("c1", "out"));
-        c.messages.push(calls(&["c2"]));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "out"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c2"]));
         let next = c.continued("more", run);
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1"]),
@@ -3013,10 +3022,10 @@ mod tests {
 
         // Answered calls are history, whatever came after them: nothing is added.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
-        c.messages.push(Message::tool_result("c1", "one"));
-        c.messages.push(Message::tool_error("c2", "two"));
-        c.messages.push(Message::assistant_text("done"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "one"));
+        Arc::make_mut(&mut c.messages).push(Message::tool_error("c2", "two"));
+        Arc::make_mut(&mut c.messages).push(Message::assistant_text("done"));
         let next = c.continued("more", run);
         assert_eq!(next.messages.len(), 6);
         assert!(!next.messages.contains(&stopped("c1")) && !next.messages.contains(&stopped("c2")));
@@ -3038,7 +3047,7 @@ mod tests {
 
     fn convo(messages: Vec<Message>) -> Conversation {
         Conversation {
-            messages,
+            messages: messages.into(),
             ..Conversation::default()
         }
     }
@@ -3209,9 +3218,7 @@ mod tests {
 
         // The rework ran, and is as big; second rework.
         let mut worked = second.clone();
-        worked
-            .messages
-            .extend(big_run("x", "b").into_iter().skip(1));
+        Arc::make_mut(&mut worked.messages).extend(big_run("x", "b").into_iter().skip(1));
         let third = worked.continued("and once more", RunId::new());
         // The big rework is the newest turn, so its outputs are shortened last: the first run's
         // body (already at its floor) is what goes first, as one turn, and the task stays.
@@ -3262,7 +3269,7 @@ mod tests {
             last_omitted = next.omitted_turns;
             // The rework runs: a tool exchange with a big output and an answer.
             c = next;
-            c.messages.push(calls(&[&format!("r{round}")]));
+            Arc::make_mut(&mut c.messages).push(calls(&[&format!("r{round}")]));
             c.messages
                 .push(Message::tool_result(format!("r{round}"), "y".repeat(2_000)));
             c.messages
@@ -3275,7 +3282,7 @@ mod tests {
     fn compacted(body: &str) -> Conversation {
         let marker = omission_marker(3, Some(body)).text();
         Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::User {
                     content: vec![
                         adam_model::ContentPart::text("task"),
@@ -3283,7 +3290,7 @@ mod tests {
                     ],
                 },
                 Message::assistant_text("carry on"),
-            ],
+            ]),
             omitted_turns: 3,
             summary: Some(body.to_owned()),
             ..Conversation::default()
@@ -3310,7 +3317,7 @@ mod tests {
         // Carried over a tight cap, the turns that go are counted and the summary stays.
         let mut long = prior.clone();
         for round in 0..4 {
-            long.messages.push(Message::user_text(format!("q{round}")));
+            Arc::make_mut(&mut long.messages).push(Message::user_text(format!("q{round}")));
             long.messages
                 .push(Message::assistant_text("a".repeat(2_000)));
         }
@@ -3491,14 +3498,14 @@ mod tests {
         let run = RunId::new();
         // The prior ended on a user message that nothing answered (failed before the model did).
         let next = convo(vec![Message::user_text("task")]).continued("more", run);
-        assert_eq!(next.messages, [user_of(&["task", "more"])]);
+        assert_eq!(next.messages.as_slice(), [user_of(&["task", "more"])]);
         assert_alternating(&next.messages);
 
         // A prior that ends with results and leftover user messages (a question never answered,
         // messages that arrived meanwhile).
         let mut c = convo(vec![Message::user_text("task"), calls(&["c1"])]);
-        c.messages.push(Message::tool_result("c1", "out"));
-        c.messages.push(calls(&["c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "out"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c2"]));
         c.deferred = vec![Message::user_text("d1"), Message::user_text("d2")];
         let next = c.continued("more", run);
         assert_alternating(&next.messages);
@@ -3678,7 +3685,7 @@ mod tests {
         assert!(!next.is_omission_marker(0, 1));
 
         // Turns have to go: the marker is the real one, and the count says how many.
-        let mut messages = prior.messages.clone();
+        let mut messages = prior.messages.as_slice().to_vec();
         messages.extend(turns(5, 1_000));
         let cut = convo(messages).continued_within("more", run, 1_200);
         assert!(cut.omitted_turns > 0);

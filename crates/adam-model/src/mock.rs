@@ -267,7 +267,7 @@ mod tests {
             Err(ModelError::Auth("nope".into())),
         ]);
         let mut req = ModelRequest::new("m");
-        req.messages.push(Message::user_text("hi"));
+        Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
 
         assert_eq!(
             mock.complete(req.clone()).await.unwrap().message.text(),

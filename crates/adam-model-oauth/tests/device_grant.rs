@@ -394,7 +394,7 @@ async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
     .with_credentials(Arc::new(grant));
 
     let mut req = ModelRequest::new("m");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     let resp = client.complete(req).await.unwrap();
 
     assert_eq!(resp.message.text(), "hello");

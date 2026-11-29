@@ -62,7 +62,7 @@ async fn head_sent(vars: &[(&str, &str)]) -> String {
     let config = ModelConfig::parse(&|name| all.get(name).cloned(), &mut problems);
     assert!(problems.is_empty(), "{problems:?}");
     let mut request = ModelRequest::new("m");
-    request.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut request.messages).push(Message::user_text("hi"));
     request.run = Some("run-root-1".into());
     config.client().unwrap().complete(request).await.unwrap();
     head.await.unwrap()
@@ -174,7 +174,7 @@ async fn the_model_endpoint_is_reached_only_with_model_ca_file() {
         assert!(problems.is_empty(), "{problems:?}");
         async move {
             let mut request = ModelRequest::new("m");
-            request.messages.push(Message::user_text("hi"));
+            Arc::make_mut(&mut request.messages).push(Message::user_text("hi"));
             config.client().unwrap().complete(request).await
         }
     };

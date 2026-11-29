@@ -32,7 +32,7 @@ fn client(server: &MockServer) -> OpenAiCompatible {
 
 fn request(run: Option<&str>) -> ModelRequest {
     let mut req = ModelRequest::new("gw-model");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     req.run = run.map(str::to_owned);
     req
 }
