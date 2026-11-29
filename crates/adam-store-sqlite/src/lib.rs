@@ -347,7 +347,8 @@ struct Sql {
     journal_get: String,
     journal_put: String,
     journal_list: String,
-    claim_due: String,
+    /// Indexed by `variant & 2` (one agent) and `variant & 1` (no busy runs), see `claim_due`.
+    claim_due: [String; 4],
     renew_lease: String,
     release_lease: String,
     release_worker: String,
@@ -356,11 +357,13 @@ struct Sql {
     list_prefix: String,
     count_exact: String,
     count_prefix: String,
-    activity: String,
+    /// The list of agents, then one agent ([`agent_match`]).
+    activity: [String; 2],
     push_put: String,
     push_list: String,
     push_delete: String,
-    push_claim: String,
+    /// The list of agents, then one agent ([`agent_match`]).
+    push_claim: [String; 2],
     push_commit: String,
     push_version: String,
     purge_runs: String,
@@ -381,6 +384,20 @@ const SERVED_STATE: &str = "CASE WHEN json_type(head) = 'object' \
 /// The columns of a run without its state.
 const METADATA: &str =
     "id, agent, conversation_id, parent_id, status, wake_at, version, created_at, updated_at";
+
+/// The agents argument of a claim or of the activity: the bare name when there is one agent
+/// (`agent = ?`, statement `[1]`), the JSON array otherwise (`json_each`, statement `[0]`). The
+/// planner cannot see a single agent through `json_each`, and then reads and sorts every due row
+/// where the index already has them in order.
+fn agent_match(agents: &[String]) -> StoreResult<(usize, String)> {
+    match agents {
+        [one] => Ok((1, one.clone())),
+        many => Ok((
+            0,
+            serde_json::to_string(many).map_err(StoreError::internal)?,
+        )),
+    }
+}
 
 const PUSH_COLUMNS: &str = "run_id, id, agent, owner, config, cursor, state, attempts, last_error, \
     next_attempt_at, version, created_at, updated_at";
@@ -488,22 +505,35 @@ impl Sql {
             // One statement: the candidates are chosen, leased and returned together. `?3` is 1
             // for a pinned claim (a run with an owner goes to its owner only, and the claim sets
             // the owner), 0 otherwise.
-            claim_due: format!(
-                "UPDATE {runs}
-                    SET lease_owner = ?1, lease_until = ?2,
-                        owner = CASE WHEN ?3 = 1 THEN COALESCE(owner, ?1) ELSE owner END
-                  WHERE id IN (
-                        SELECT id FROM {runs}
-                         WHERE agent IN (SELECT value FROM json_each(?4))
-                           AND sched_at IS NOT NULL AND sched_at <= ?5
-                           AND (lease_until IS NULL OR lease_until <= ?5)
-                           AND (?3 = 0 OR owner IS NULL OR owner = ?1)
-                           AND id NOT IN (SELECT value FROM json_each(?6))
-                         ORDER BY sched_at, id LIMIT ?7)
-                 RETURNING id, agent, conversation_id, parent_id, status,
-                           {SERVED_STATE} AS state, wake_at, version, created_at, updated_at,
-                           sched_at"
-            ),
+            claim_due: std::array::from_fn(|variant| {
+                let (one, no_busy) = (variant & 2 != 0, variant & 1 != 0);
+                let agent = if one {
+                    "agent = ?4"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?4))"
+                };
+                let busy = if no_busy {
+                    ""
+                } else {
+                    "AND id NOT IN (SELECT value FROM json_each(?6))"
+                };
+                format!(
+                    "UPDATE {runs}
+                        SET lease_owner = ?1, lease_until = ?2,
+                            owner = CASE WHEN ?3 = 1 THEN COALESCE(owner, ?1) ELSE owner END
+                      WHERE id IN (
+                            SELECT id FROM {runs}
+                             WHERE {agent}
+                               AND sched_at IS NOT NULL AND sched_at <= ?5
+                               AND (lease_until IS NULL OR lease_until <= ?5)
+                               AND (?3 = 0 OR owner IS NULL OR owner = ?1)
+                               {busy}
+                             ORDER BY sched_at, id LIMIT ?7)
+                     RETURNING id, agent, conversation_id, parent_id, status,
+                               {SERVED_STATE} AS state, wake_at, version, created_at, updated_at,
+                               sched_at"
+                )
+            }),
             renew_lease: format!(
                 "UPDATE {runs} SET lease_until = ?1
                   WHERE id = ?2 AND lease_owner = ?3 AND lease_until > ?4"
@@ -521,13 +551,20 @@ impl Sql {
             list_prefix: list(SCOPE_PREFIX),
             count_exact: count(SCOPE_EXACT),
             count_prefix: count(SCOPE_PREFIX),
-            activity: format!(
-                "SELECT coalesce(sum(lease_until > ?1), 0) AS busy,
-                        min(CASE WHEN lease_until IS NULL OR lease_until <= ?1
-                                 THEN sched_at END) AS next_due_at
-                   FROM {runs}
-                  WHERE sched_at IS NOT NULL AND agent IN (SELECT value FROM json_each(?2))"
-            ),
+            activity: [false, true].map(|one| {
+                let agent = if one {
+                    "agent = ?2"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?2))"
+                };
+                format!(
+                    "SELECT coalesce(sum(lease_until > ?1), 0) AS busy,
+                            min(CASE WHEN lease_until IS NULL OR lease_until <= ?1
+                                     THEN sched_at END) AS next_due_at
+                       FROM {runs}
+                      WHERE sched_at IS NOT NULL AND {agent}"
+                )
+            }),
             // The foreign key refuses a configuration of no run.
             push_put: format!(
                 "INSERT INTO {push} (run_id, id, agent, owner, config, cursor, state, attempts,
@@ -544,16 +581,23 @@ impl Sql {
             ),
             push_list: format!("SELECT {PUSH_COLUMNS} FROM {push} WHERE run_id = ?1 ORDER BY id"),
             push_delete: format!("DELETE FROM {push} WHERE run_id = ?1 AND id = ?2"),
-            push_claim: format!(
-                "UPDATE {push} SET lease_owner = ?1, lease_until = ?2
-                  WHERE (run_id, id) IN (
-                        SELECT run_id, id FROM {push}
-                         WHERE agent IN (SELECT value FROM json_each(?3)) AND state = 'active'
-                           AND next_attempt_at <= ?4
-                           AND (lease_until IS NULL OR lease_until <= ?4)
-                         ORDER BY next_attempt_at, run_id, id LIMIT ?5)
-                 RETURNING {PUSH_COLUMNS}"
-            ),
+            push_claim: [false, true].map(|one| {
+                let agent = if one {
+                    "agent = ?3"
+                } else {
+                    "agent IN (SELECT value FROM json_each(?3))"
+                };
+                format!(
+                    "UPDATE {push} SET lease_owner = ?1, lease_until = ?2
+                      WHERE (run_id, id) IN (
+                            SELECT run_id, id FROM {push}
+                             WHERE {agent} AND state = 'active'
+                               AND next_attempt_at <= ?4
+                               AND (lease_until IS NULL OR lease_until <= ?4)
+                             ORDER BY next_attempt_at, run_id, id LIMIT ?5)
+                     RETURNING {PUSH_COLUMNS}"
+                )
+            }),
             push_commit: format!(
                 "UPDATE {push} SET state = ?1, cursor = ?2, attempts = ?3, last_error = ?4,
                                   next_attempt_at = ?5, version = version + 1, updated_at = ?6,
@@ -1270,9 +1314,18 @@ impl Store for SqliteStore {
     ) -> StoreResult<Vec<Lease>> {
         let now = truncate_ms(now);
         let until = add_ttl(now, ttl);
-        let agents = serde_json::to_string(agents).map_err(StoreError::internal)?;
-        let busy = serde_json::to_string(&busy.iter().map(RunId::to_string).collect::<Vec<_>>())
-            .map_err(StoreError::internal)?;
+        let (one, agents) = agent_match(agents)?;
+        // The statements without the busy list leave `?6` out; it is bound to NULL.
+        let (no_busy, busy) = if busy.is_empty() {
+            (1, Value::Null)
+        } else {
+            let ids = busy.iter().map(RunId::to_string).collect::<Vec<_>>();
+            (
+                0,
+                Value::Text(serde_json::to_string(&ids).map_err(StoreError::internal)?),
+            )
+        };
+        let variant = one * 2 + no_busy;
         let worker = worker.to_owned();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         // Closed on purpose: a new scope must say here what it binds.
@@ -1283,14 +1336,14 @@ impl Store for SqliteStore {
         self.blocking(move |conn, sql| {
             let mut leases = query_all(
                 conn,
-                &sql.claim_due,
+                &sql.claim_due[variant],
                 &[
                     Value::Text(worker.clone()),
                     Value::Integer(to_ms(until)),
                     Value::Integer(pinned),
                     Value::Text(agents),
                     Value::Integer(to_ms(now)),
-                    Value::Text(busy),
+                    busy,
                     Value::Integer(limit),
                 ],
                 |row| {
@@ -1390,11 +1443,11 @@ impl Store for SqliteStore {
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let at = to_ms(now);
-        let agents = serde_json::to_string(agents).map_err(StoreError::internal)?;
+        let (one, agents) = agent_match(agents)?;
         self.blocking(move |conn, sql| {
             query_optional(
                 conn,
-                &sql.activity,
+                &sql.activity[one],
                 &[Value::Integer(at), Value::Text(agents)],
                 |row| {
                     let busy: i64 = row.get("busy").map_err(classify)?;
@@ -1497,13 +1550,13 @@ impl Store for SqliteStore {
     ) -> StoreResult<Vec<PushRecord>> {
         let now = truncate_ms(now);
         let until = add_ttl(now, ttl);
-        let agents = serde_json::to_string(agents).map_err(StoreError::internal)?;
+        let (one, agents) = agent_match(agents)?;
         let worker = worker.to_owned();
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.blocking(move |conn, sql| {
             let mut records = query_all(
                 conn,
-                &sql.push_claim,
+                &sql.push_claim[one],
                 &[
                     Value::Text(worker),
                     Value::Integer(to_ms(until)),

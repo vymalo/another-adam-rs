@@ -317,11 +317,8 @@ workspace manifest (`hashlink` joins `Cargo.lock`; the probe's lockfile already 
   the harness reads 24 for five runs both before and after.
 * **The superseded generation is collected inside the commit's statement** (a trigger), not after its transaction and
   ignoring errors as before: it is one indexed `DELETE`.
-* **Latency of `claim_due` and `list_runs` rose in this workload.** With `agent IN (SELECT value FROM json_each(?))` SQLite
-  cannot see a single agent, so it reads every due row of the agent and sorts (`USE TEMP B-TREE FOR ORDER BY`), where
-  `agent IN ('a')` walked the index in order and stopped at the first run not leased. The harness holds about 300 due runs for
-  the claiming agent, so the effect is exaggerated; a deployment's due set is small. Not changed: it would need a statement
-  per list length or a second statement for the one-agent case (a finding for the owner).
+* **Latency of `claim_due` and `list_runs` read as higher in this workload** (a debug build, p50, a loaded VM); investigated
+  in phase D, [below](#phase-d-sqlite-the-claim-regression-2026-11-29).
 
 ### Tests
 
@@ -412,6 +409,36 @@ noise or slower on the planner's choice). The p99 of a SQLite call is dominated 
 `cargo test -p adam-store-sqlite --no-fail-fast`: unit 1, conformance 84, process 2 (+1 child, ignored), rules 13, schema 4,
 all pass; the baseline is `#[ignore]`d. SQLite is bundled, so nothing was skipped. The `tools/sqlite-probe` build and the
 embedded-deps check are in the pull request's gates.
+
+## Phase D: SQLite, the claim regression (2026-11-29)
+
+The phase C table read `claim_due` 235 to 685 µs, `list_runs` 336 to 660, `activity` 721 to 942, `renew_lease` 36 to 53 and
+`release_lease` 29 to 50 (p50). Investigation:
+
+* **The plan.** `EXPLAIN QUERY PLAN` of the claim's inner select: with `agent IN (SELECT value FROM json_each(?))` SQLite
+  searches `{p}runs_due` by `agent=? AND sched_at<?` and then adds `USE TEMP B-TREE FOR ORDER BY` (it cannot see one agent);
+  `agent = ?` walks the index in order, no sort. `id NOT IN (SELECT value FROM json_each(?))` adds a `LIST SUBQUERY` and a bloom
+  filter whose probe runs for every row the scan visits, even with an empty list.
+* **Deterministic measure.** SQLite's VM step count (`sqlite3_stmt_status(VM_STEP)`) of the claim of one run for an agent that
+  already has 150 leased runs (the scan skips leased rows, which stay in the due index): `json_each` agents and busy list 2417,
+  `agent = ?` and the busy list 2374, `agent = ?` and no busy list 1166. The activity and the push claim read the same either
+  way (4391 against 4375; 53 against 37).
+* **The fix.** `Sql::claim_due` holds four texts (one agent or a list, a busy list or none), `activity` and `push_claim` two
+  (one agent or a list); `agent_match` chooses by the argument. The rules stay in the statement, the statement count stays 1.
+  Case: `one_agent_and_many_agents_claim_and_count_alike`.
+* **`renew_lease` and `release_lease` did not regress.** Same single `UPDATE` by id as before, minus the `BEGIN`/`COMMIT`; run
+  side by side with the unchanged `239d16df` build they are equal or faster (release build, fastest of 400 calls: 6 against 30 µs
+  and 7 against 27; debug build 11 to 17 against 30 to 66). The 36 to 70 of the first reading was the loaded machine.
+* **What the measurements say.** The harness runs in a debug build, where the bundled SQLite is compiled with
+  `-O0` (cargo's `OPT_LEVEL` reaches `cc`), so a plan that runs more opcodes shows 2 to 3 times larger there than in a release
+  build. In a **release build** the fastest call (the harness prints a `min` column since phase D; a p50 moves 2x with the
+  other agents' builds on the VM) of the phase C store was already below the pre-C one for `claim_due` (155 against 235-296 µs),
+  `list_runs` (117-131 against 146-160), `activity` (263 against 318-330) and `push_claim` (120-134 against 161-232); with the
+  fix `claim_due` is 140-160, `push_claim` 93-180, `list_runs` 92-99 (that statement is unchanged: noise of about 20%).
+  In a debug build the claim stays slower than before phase C (fastest of 400: 340 to 450 against 150 to 190 µs) whatever the
+  statement: the 150 leased rows are walked through the index with a table row each, and the form of the `UPDATE` does not
+  change that (`id IN (subquery)`, `id = (subquery)`, `UPDATE .. FROM` and the two-step form are equal on the same file). A due
+  index that carries `lease_until` would skip them; it is a schema version and not done here (a finding for the owner).
 
 ## The survey: `adam-store-postgres`, operation by operation
 

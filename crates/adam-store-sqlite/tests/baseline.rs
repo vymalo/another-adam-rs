@@ -33,7 +33,7 @@ const WARMUP: usize = 10;
 struct Bench {
     counter: Arc<AtomicU64>,
     n: usize,
-    rows: Vec<(String, u64, Duration, Duration)>,
+    rows: Vec<(String, u64, Duration, Duration, Duration)>,
 }
 
 impl Bench {
@@ -67,7 +67,9 @@ impl Bench {
         times.sort();
         let p50 = times[times.len() / 2];
         let p99 = times[(times.len() * 99 / 100).min(times.len() - 1)];
-        self.rows.push((name.to_owned(), statements, p50, p99));
+        // The fastest call is the figure that survives a loaded machine; the p50 does not.
+        self.rows
+            .push((name.to_owned(), statements, p50, p99, times[0]));
     }
 }
 
@@ -594,13 +596,14 @@ async fn store_baseline() {
         adam_store_sqlite::SCHEMA_VERSION
     );
     println!();
-    println!("| operation | statements | p50 (µs) | p99 (µs) |");
-    println!("|---|---:|---:|---:|");
-    for (name, statements, p50, p99) in &b.rows {
+    println!("| operation | statements | p50 (µs) | p99 (µs) | min (µs) |");
+    println!("|---|---:|---:|---:|---:|");
+    for (name, statements, p50, p99, min) in &b.rows {
         println!(
-            "| {name} | {statements} | {} | {} |",
+            "| {name} | {statements} | {} | {} | {} |",
             p50.as_micros(),
-            p99.as_micros()
+            p99.as_micros(),
+            min.as_micros()
         );
     }
     if std::env::var_os("ADAM_B1_KEEP").is_some() {

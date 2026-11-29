@@ -592,3 +592,82 @@ fn every_statement_is_prepared_through_the_cache() {
     );
     assert!(source.matches("prepare_cached(").count() >= 3);
 }
+
+/// A claim and the activity read one agent as `agent = ?` and several as a JSON list, and a claim
+/// without busy runs leaves the list out: the four claim statements and the two activity ones
+/// answer alike.
+#[tokio::test]
+async fn one_agent_and_many_agents_claim_and_count_alike() {
+    let (store, _path) = store("agents").await;
+    let ttl = std::time::Duration::from_secs(60);
+    let mut ids = Vec::new();
+    for agent in ["x", "y", "z"] {
+        for _ in 0..2 {
+            let run = store
+                .create_run(NewRun::new(agent, json!({})))
+                .await
+                .unwrap();
+            ids.push((agent, run.id));
+        }
+    }
+    let agents = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    // One agent, no busy list.
+    let got = store
+        .claim_due(&agents(&["x"]), "w", ClaimScope::Any, &[], now(), ttl, 10)
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 2);
+    assert!(got.iter().all(|l| l.run.agent == "x"));
+    // One agent, a busy list that holds one of its runs.
+    let y: Vec<_> = ids.iter().filter(|(a, _)| *a == "y").collect();
+    let got = store
+        .claim_due(
+            &agents(&["y"]),
+            "w",
+            ClaimScope::Any,
+            &[y[0].1],
+            now(),
+            ttl,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].run.id, y[1].1);
+    // Several agents, with and without a busy list: only z's two runs and y's busy one are left.
+    let got = store
+        .claim_due(
+            &agents(&["y", "z"]),
+            "w",
+            ClaimScope::Any,
+            &[y[0].1],
+            now(),
+            ttl,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 2);
+    assert!(got.iter().all(|l| l.run.agent == "z"));
+    let got = store
+        .claim_due(
+            &agents(&["x", "y", "z"]),
+            "w",
+            ClaimScope::Any,
+            &[],
+            now(),
+            ttl,
+            10,
+        )
+        .await
+        .unwrap();
+    assert_eq!(got.len(), 1, "the one run nobody leased");
+    assert_eq!(got[0].run.id, y[0].1);
+    // The activity: x's two runs are leased, none is due.
+    let one = store.activity(&agents(&["x"]), now()).await.unwrap();
+    assert_eq!((one.busy, one.next_due_at), (2, None));
+    let many = store.activity(&agents(&["x", "y"]), now()).await.unwrap();
+    assert_eq!((many.busy, many.next_due_at), (4, None));
+    let none = store.activity(&[], now()).await.unwrap();
+    assert_eq!(none.busy, 0);
+}
