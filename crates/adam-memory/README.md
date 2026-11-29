@@ -46,16 +46,19 @@ port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port 
 | `EvidenceSettings`, `EvidenceLimits` | The injected scrub and the bounds: the text caps of `LessonLimits` (1 KiB a field, 200 characters a root cause), 3 last outcomes (the rule's "none of the last 3 failed") and 4096 records per `MemoryScope` (this slice's value: the ADR names none). `prepare_evidence` is the adapter-facing half of `submit`, and `sort_evidence_freshest_first` is the order of a gather. |
 | `InProcessEvidence` | The in-process evidence reference the suite and a test use. |
 | `InProcessEvidenceStore` | The storage several `InProcessEvidence` adapters share, so a test can put two scopes on one store. A store of its own, not a table of `InProcessLessonStore`: `Evidence` and `Memory` hold different values under different keys and one may be implemented without the other. |
-| `PromotionPolicy` | The rule's thresholds, deployment settings; `Default` is ADR 0081's draft: `window` 30 days, `min_successes` 5, `min_runs` 5, `min_conversations` 3, `min_l1_scopes` 2 (a value below 2 is read as 2), `min_wilson_lower_bound` 0.6 at `wilson_z` 1.96 (95%), `recent_failures_window` 3. `#[non_exhaustive]`: set a field, or chain `.window(..)`, `.min_runs(..)` and so on. |
+| `PromotionPolicy` | The rule's thresholds, deployment settings; `Default` is ADR 0081's draft: `window` 30 days, `min_successes` 5, `min_runs` 5, `min_conversations` 3, `min_l1_scopes` 2 (a value below 2 is read as 2), `min_score` 0.6 of `score`, a `WilsonLowerBound` at z 1.96 (95%), `recent_failures_window` 3. `#[non_exhaustive]`: set a field, or chain `.window(..)`, `.min_runs(..)`, `.min_score(..)`, `.score(..)` and so on. `Clone` and `Debug` (the scorer is an `Arc<dyn SuccessScore>`); **not `PartialEq`**, as two scorers cannot be compared: compare the fields you mean. |
+| `SuccessScore` | The swappable confidence test (ADR 0093, amended 2026-11-29): `fn score(&self, successes: u64, total: u64) -> f64`, `Send + Sync + Debug`, in `0.0..=1.0`, compared with `min_score`. **Fail closed**: NaN or out of range is not a candidate. It replaces only that test; one L1 scope alone, the last-outcomes failure rule, lessons and the count thresholds still hold. Plug one in with `PromotionPolicy::score(..)` (example below). |
+| `WilsonLowerBound { z }` | The default scorer: the Wilson lower bound at `z` (default 1.96); 6 clean successes are the least that pass 0.6. |
+| `PlainRate` | A second scorer, `successes / total` (0 for no attempt), no allowance for a small sample: the count thresholds then decide how much evidence is enough. |
 | `evidence(problems, audience, l1_scope, &policy, &limits, now)` | Pure: one L1 scope's problems to `Vec<EvidenceDraft>` (counts of the attempts *observed* within the window), what the pass `submit`s. Never a draft `submit` refuses. |
 | `candidates(records, lessons, &policy, now)` | Pure: every L1 scope's evidence and L2's lessons to `Vec<Candidate>`, in promotion id order. |
-| `Candidate` | A value, not a stored record: promotion id, the one audience, root cause and remedy, summed successes, failures, runs and conversations, the sorted labels of the L1 scopes that contributed, the Wilson lower bound. |
+| `Candidate` | A value, not a stored record: promotion id, the one audience, root cause and remedy, summed successes, failures, runs and conversations, the sorted labels of the L1 scopes that contributed, and `score`, the policy's `SuccessScore` of the group (the Wilson lower bound by default). |
 | `Reviewer` | The reviewer port, `#[async_trait]`: `review(&Candidate) -> Result<Verdict, ReviewError>`. `Send + Sync + 'static`. It answers a verdict or an error and **never writes L2**; it needs no state between two reviews. No agent-backed implementation yet (0081's M8): the test reviewers are in `adam-memory-testkit`. |
 | `DynReviewer` | `Arc<dyn Reviewer>`, what the promotion pass is given. |
 | `Verdict` | **Closed** (CLAUDE.md rule 3): `Approve { reason }` or `Reject { reason }`, with `is_approved()` and `reason()`. Build it with `Verdict::approve(reason)` or `Verdict::reject(reason)`, which check the reason (non-blank, at most `MAX_REASON_BYTES` = 1024 = a lesson field's bound) and return `ReviewError` otherwise; a value built by hand is checked with `validate()`. |
 | `ReviewError` | `Unavailable` (the reviewer could not answer: `Transient`), `EmptyReason`, `ReasonTooLong` and `Malformed` (it answered badly: `Invalid`); `#[non_exhaustive]`, `Classify`. **A reviewer that cannot answer is an error, never a `Reject`**: a rejection is recorded as a decision, an error is retried. `ReviewError::unavailable(err)` wraps a reviewer's own error. |
 | `lesson_draft(&candidate, &verdict, reviewer)` | Pure: `Some(LessonDraft)` for an `Approve` whose reason passes `validate()`, `None` for a `Reject`. The draft carries the candidate's audience, root cause and remedy (rationale empty), the candidate's L1 scope labels as sources and `reviewer` alone as the review label. The pass records it with `Memory::record`; the lesson is then `Active`. |
-| `wilson_lower_bound(successes, total, z)` | The lower end of the Wilson score interval; 0 for no trial, no success or a bad `z`. |
+| `wilson_lower_bound(successes, total, z)` | The lower end of the Wilson score interval, what `WilsonLowerBound` calls; 0 for no trial, no success or a bad `z`. |
 | `MemoryError::backend` | What an adapter wraps its storage failures in: class `Transient` (ADR 0081 decision 12). |
 
 The crate is the two ports, the values, L1's in-folder adapter and the two in-process references.
@@ -257,8 +260,8 @@ implementation of them to the same cases. A group of records (one promotion id) 
    never a candidate, and a scope that only failed is not a second one;
 3. the successes sum to `min_successes`, and the runs and conversations of those scopes sum to `min_runs` and
    `min_conversations` (each L1 scope is keyed by caller, so a run lives in one);
-4. the Wilson lower bound of `successes / (successes + failures)` at `wilson_z` is at least
-   `min_wilson_lower_bound`;
+4. the policy's `SuccessScore` of `successes` out of `successes + failures` (the Wilson lower bound at
+   z = 1.96 by default) is in `0.0..=1.0` and at least `min_score`; a NaN or out-of-range answer fails;
 5. none of the newest `recent_failures_window` outcomes of **any** live record is a failure. A record does
    not date its outcomes, so two scopes' outcomes cannot be ordered: one scope's recent failure blocks the
    problem, whatever the others did;
@@ -267,10 +270,27 @@ implementation of them to the same cases. A group of records (one promotion id) 
 
 A lesson never widens (ADR 0081 decision 10): the promotion id hashes the audience, and `candidates` also
 groups by audience, so evidence for two audiences never makes one candidate and a candidate has exactly its
-records' audience. Mind the defaults together: 5 clean successes have a Wilson lower bound of 0.5655, under
+records' audience. A scorer replaces only rule 4, never the others. Mind the defaults together: 5 clean successes have a Wilson lower bound of 0.5655, under
 0.6; **6 clean successes** (0.6097) are the least that pass. `evidence` keeps a problem whose root cause or
 remedy names an address or holds the redaction marker in L1 (no draft), cuts the remedy to the byte bound,
 and takes the remedy of the latest successful attempt (the latest attempt when none succeeded).
+
+To plug in another score (the doctest of `SuccessScore` runs this):
+
+```rust
+use adam_memory::{PromotionPolicy, SuccessScore};
+
+#[derive(Debug)]
+struct Laplace; // (successes + 1) / (total + 2)
+
+impl SuccessScore for Laplace {
+    fn score(&self, successes: u64, total: u64) -> f64 {
+        (successes.min(total) as f64 + 1.0) / (total as f64 + 2.0)
+    }
+}
+
+let policy = PromotionPolicy::default().score(Laplace).min_score(0.8);
+```
 
 ### The reviewer
 
@@ -390,7 +410,7 @@ through an explicit `Rule` (how a host's wrapper is held to the cases). No datab
 `reviewer.rs` prove that a rejected candidate never yields a draft, that an approved one's draft is recorded
 as one active lesson (also after a retried pass), and the `ReviewError` class table.
 
-The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
+The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound and `WilsonLowerBound` against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
 
 ## A new required method
 
@@ -415,6 +435,8 @@ broke both ports** (decisions 1 and 2), and every implementer must change:
   [`adam-memory-testkit`](../adam-memory-testkit/README.md)).
 
 **Slice S4 of the same ADR added `Reviewer`** (decision 5) and breaks nobody: a new port, `Verdict`, `ReviewError` and `lesson_draft`; no existing trait or value changed.
+
+**Amended 2026-11-29: the score is pluggable.** `PromotionPolicy::min_wilson_lower_bound` and `wilson_z` are now `min_score` and `score` (a `SuccessScore`, `WilsonLowerBound { z: 1.96 }` by default), `Candidate::wilson_lower_bound` is `Candidate::score`, and `PromotionPolicy` is no longer `PartialEq`. Nothing was in production; defaults and behaviour are unchanged.
 
 **Slice S3 of the same ADR added the pure rule** (`PromotionPolicy`, `evidence`, `candidates`, `Candidate`, `wilson_lower_bound`) and breaks nobody: no trait and no existing value changed.
 

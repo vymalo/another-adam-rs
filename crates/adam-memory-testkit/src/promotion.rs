@@ -14,9 +14,9 @@ use adam_core::{RunId, Timestamp};
 use adam_memory::{
     AttemptDraft, AttemptId, Audience, Candidate, Evidence, EvidenceDraft, EvidenceLimits,
     EvidenceRecord, EvidenceSettings, InProcessEvidence, InProcessSiMemory, Lesson, LessonDraft,
-    LessonProvenance, LessonSettings, LessonState, Observation, Outcome, Problem, PromotionId,
-    PromotionPolicy, Provenance, Scope, Scrubber, SiMemory, prepare, prepare_evidence,
-    wilson_lower_bound,
+    LessonProvenance, LessonSettings, LessonState, Observation, Outcome, PlainRate, Problem,
+    PromotionId, PromotionPolicy, Provenance, Scope, Scrubber, SiMemory, SuccessScore, prepare,
+    prepare_evidence, wilson_lower_bound,
 };
 
 use crate::{Plan, at, audience, memory_scope, repository_scope, scope};
@@ -151,9 +151,9 @@ fn passing(audience: &Audience) -> Vec<EvidenceRecord> {
     ]
 }
 
-/// The default policy with the Wilson test off, so one case can test one threshold.
+/// The default policy with the score test off, so one case can test one threshold.
 fn lenient() -> PromotionPolicy {
-    PromotionPolicy::default().min_wilson_lower_bound(0.0)
+    PromotionPolicy::default().min_score(0.0)
 }
 
 fn candidates_of(
@@ -163,6 +163,16 @@ fn candidates_of(
     policy: &PromotionPolicy,
 ) -> Vec<Candidate> {
     (rule.candidates)(records, lessons, policy, promotion_now())
+}
+
+/// A scorer that answers one number whatever it is asked: the simplest custom [`SuccessScore`].
+#[derive(Debug)]
+struct Fixed(f64);
+
+impl SuccessScore for Fixed {
+    fn score(&self, _successes: u64, _total: u64) -> f64 {
+        self.0
+    }
 }
 
 /// The cases, as plain functions for harnesses that do not use the macro.
@@ -182,8 +192,10 @@ pub mod promotion_cases {
         assert_eq!(policy.min_runs, 5);
         assert_eq!(policy.min_conversations, 3);
         assert_eq!(policy.min_l1_scopes, 2);
-        assert!((policy.min_wilson_lower_bound - 0.6).abs() < f64::EPSILON);
-        assert!((policy.wilson_z - 1.96).abs() < f64::EPSILON);
+        assert!((policy.min_score - 0.6).abs() < f64::EPSILON);
+        let wilson = |successes, total| policy.score.score(successes, total);
+        assert!((wilson(6, 6) - wilson_lower_bound(6, 6, 1.96)).abs() < 1e-9);
+        assert!((wilson(5, 5) - wilson_lower_bound(5, 5, 1.96)).abs() < 1e-9);
         assert_eq!(policy.recent_failures_window, 3);
     }
 
@@ -216,7 +228,7 @@ pub mod promotion_cases {
             (6, 0, 5, 3)
         );
         assert_eq!(candidate.l1_scopes, ["l1-a", "l1-b"]);
-        assert!((candidate.wilson_lower_bound - wilson_lower_bound(6, 6, 1.96)).abs() < 1e-9);
+        assert!((candidate.score - wilson_lower_bound(6, 6, 1.96)).abs() < 1e-9);
 
         // Successes: 5 of 5 is exactly the threshold once the Wilson test is off.
         let five = [
@@ -226,8 +238,7 @@ pub mod promotion_cases {
         assert_eq!(candidates_of(&rule, &five, &[], &lenient()).len(), 1);
 
         // Wilson: a minimum equal to the bound the evidence has is met (the test is `>=`).
-        let exact =
-            PromotionPolicy::default().min_wilson_lower_bound(wilson_lower_bound(6, 6, 1.96));
+        let exact = PromotionPolicy::default().min_score(wilson_lower_bound(6, 6, 1.96));
         assert_eq!(candidates_of(&rule, &passing(&a), &[], &exact).len(), 1);
 
         // The window: a record last observed exactly `window` ago still counts.
@@ -263,7 +274,7 @@ pub mod promotion_cases {
             .min_successes(0)
             .min_runs(0)
             .min_conversations(0)
-            .min_wilson_lower_bound(0.0);
+            .min_score(0.0);
         assert!(
             candidates_of(&rule, &alone, &[], &wide_open).is_empty(),
             "a policy asking for fewer than two scopes is read as two"
@@ -522,15 +533,184 @@ pub mod promotion_cases {
             record(&a, "l1-b", ROOT, (2, 0, 2, 1), &clean[..2], 2),
         ];
         assert!(candidates_of(&rule, &records, &[], &PromotionPolicy::default()).is_empty());
-        let met = PromotionPolicy::default().min_wilson_lower_bound(0.55);
+        let met = PromotionPolicy::default().min_score(0.55);
         assert_eq!(
             candidates_of(&rule, &records, &[], &met).len(),
             1,
             "0.5655 >= 0.55"
         );
-        let above = PromotionPolicy::default()
-            .min_wilson_lower_bound(wilson_lower_bound(6, 6, 1.96) + 1e-6);
+        let above = PromotionPolicy::default().min_score(wilson_lower_bound(6, 6, 1.96) + 1e-6);
         assert!(candidates_of(&rule, &passing(&a), &[], &above).is_empty());
+    }
+
+    /// A custom scorer changes which groups pass the confidence test and nothing else: 5 clean
+    /// successes (0.5655 by Wilson, not a candidate) are one under a plain rate or a scorer that
+    /// always answers 1.0, a scorer that answers 0 refuses the 6 clean successes the default
+    /// accepts, and the score reaches the candidate.
+    ///
+    /// # Panics
+    ///
+    /// When a scorer is not what decides the confidence test.
+    pub fn a_custom_score_decides_the_confidence_test(rule: Rule) {
+        let a = audience("adam-coder");
+        let clean = [Outcome::Success; 3];
+        let five = [
+            record(&a, "l1-a", ROOT, (3, 0, 3, 2), &clean, 1),
+            record(&a, "l1-b", ROOT, (2, 0, 2, 1), &clean[..2], 2),
+        ];
+        assert!(candidates_of(&rule, &five, &[], &PromotionPolicy::default()).is_empty());
+
+        let plain = PromotionPolicy::default().score(PlainRate);
+        let found = candidates_of(&rule, &five, &[], &plain);
+        assert_eq!(found.len(), 1, "5 of 5 is a rate of 1.0");
+        assert!(
+            (found[0].score - 1.0).abs() < 1e-9,
+            "the candidate has the policy's score"
+        );
+
+        let always = PromotionPolicy::default().score(Fixed(1.0));
+        assert_eq!(candidates_of(&rule, &five, &[], &always).len(), 1);
+
+        let never = PromotionPolicy::default().score(Fixed(0.0));
+        assert!(candidates_of(&rule, &passing(&a), &[], &never).is_empty());
+        // Equal to the minimum is met, as for Wilson.
+        let at_min = PromotionPolicy::default().score(Fixed(0.5)).min_score(0.5);
+        assert_eq!(candidates_of(&rule, &passing(&a), &[], &at_min).len(), 1);
+
+        // A plain rate sees the failures: 6 of 10 is 0.6, 5 of 10 is under it.
+        let mixed = |failures: u32| {
+            [
+                record(
+                    &a,
+                    "l1-a",
+                    ROOT,
+                    (3, failures, 3, 2),
+                    &[Outcome::Success; 3],
+                    1,
+                ),
+                record(&a, "l1-b", ROOT, (3, 0, 2, 1), &[Outcome::Success; 3], 2),
+            ]
+        };
+        assert_eq!(
+            candidates_of(&rule, &mixed(4), &[], &plain).len(),
+            1,
+            "6 of 10 >= 0.6"
+        );
+        assert!(
+            candidates_of(&rule, &mixed(5), &[], &plain).is_empty(),
+            "6 of 11 < 0.6"
+        );
+    }
+
+    /// A scorer can relax the confidence test and never bypass another rule: with a scorer that
+    /// always answers 1.0, one L1 scope alone, a failure among the last outcomes, an active lesson
+    /// and each count threshold still keep a group from being a candidate.
+    ///
+    /// # Panics
+    ///
+    /// When a permissive scorer lets a group past another rule.
+    pub fn a_custom_score_never_bypasses_the_other_rules(rule: Rule) {
+        let a = audience("adam-coder");
+        let clean = [Outcome::Success; 3];
+        let policy = PromotionPolicy::default().score(Fixed(1.0));
+        let control = passing(&a);
+        assert_eq!(candidates_of(&rule, &control, &[], &policy).len(), 1);
+
+        let alone = [record(&a, "l1-a", ROOT, (100, 0, 100, 100), &clean, 1)];
+        assert!(
+            candidates_of(&rule, &alone, &[], &policy).is_empty(),
+            "one scope"
+        );
+        let wide_open = PromotionPolicy::default()
+            .score(Fixed(1.0))
+            .min_l1_scopes(1)
+            .min_successes(0)
+            .min_runs(0)
+            .min_conversations(0);
+        assert!(
+            candidates_of(&rule, &alone, &[], &wide_open).is_empty(),
+            "read as two scopes"
+        );
+
+        let failed = [
+            record(
+                &a,
+                "l1-a",
+                ROOT,
+                (3, 1, 3, 2),
+                &[Outcome::Failure, Outcome::Success, Outcome::Success],
+                1,
+            ),
+            record(&a, "l1-b", ROOT, (3, 0, 2, 1), &clean, 2),
+        ];
+        assert!(
+            candidates_of(&rule, &failed, &[], &policy).is_empty(),
+            "a recent failure"
+        );
+
+        assert!(
+            candidates_of(
+                &rule,
+                &control,
+                &[lesson(&a, ROOT, LessonState::Active)],
+                &policy
+            )
+            .is_empty(),
+            "an active lesson"
+        );
+
+        let few_runs = [
+            record(&a, "l1-a", ROOT, (3, 0, 2, 2), &clean, 1),
+            record(&a, "l1-b", ROOT, (3, 0, 2, 1), &clean, 2),
+        ];
+        assert!(
+            candidates_of(&rule, &few_runs, &[], &policy).is_empty(),
+            "4 runs"
+        );
+        let few_conversations = [
+            record(&a, "l1-a", ROOT, (3, 0, 3, 1), &clean, 1),
+            record(&a, "l1-b", ROOT, (3, 0, 2, 1), &clean, 2),
+        ];
+        assert!(
+            candidates_of(&rule, &few_conversations, &[], &policy).is_empty(),
+            "2 conversations"
+        );
+        let few_successes = [
+            record(&a, "l1-a", ROOT, (2, 1, 3, 2), &clean[..2], 1),
+            record(&a, "l1-b", ROOT, (2, 0, 2, 1), &clean[..2], 2),
+        ];
+        assert!(
+            candidates_of(&rule, &few_successes, &[], &policy).is_empty(),
+            "4 successes"
+        );
+    }
+
+    /// A scorer that answers NaN, a negative number, a number above 1 or an infinity fails closed:
+    /// the group is not a candidate, even with the minimum at 0.
+    ///
+    /// # Panics
+    ///
+    /// When a score outside `0.0..=1.0` makes a candidate.
+    pub fn a_score_outside_zero_to_one_fails_closed(rule: Rule) {
+        let a = audience("adam-coder");
+        let records = passing(&a);
+        for bad in [f64::NAN, -0.1, 1.000_001, f64::INFINITY, f64::NEG_INFINITY] {
+            for min in [0.0, 0.6] {
+                let policy = PromotionPolicy::default().score(Fixed(bad)).min_score(min);
+                assert!(
+                    candidates_of(&rule, &records, &[], &policy).is_empty(),
+                    "a score of {bad} at a minimum of {min}"
+                );
+            }
+        }
+        for good in [0.0, 1.0] {
+            let policy = PromotionPolicy::default().score(Fixed(good)).min_score(0.0);
+            assert_eq!(
+                candidates_of(&rule, &records, &[], &policy).len(),
+                1,
+                "{good}"
+            );
+        }
     }
 
     /// An active lesson with the same key blocks the candidate, also spelled differently, and a
@@ -1141,7 +1321,7 @@ pub mod rule_doubles {
         Rule::new(adam_memory::evidence, candidates)
     }
 
-    /// Ignores every count threshold and the Wilson test. Fails the `below_the_*` cases.
+    /// Ignores every count threshold and the score test. Fails the `below_the_*` cases.
     #[must_use]
     pub fn threshold_blind() -> Rule {
         fn candidates(
@@ -1155,8 +1335,30 @@ pub mod rule_doubles {
                 .min_successes(0)
                 .min_runs(0)
                 .min_conversations(0)
-                .min_wilson_lower_bound(0.0);
+                .min_score(0.0);
             reference_candidates(r, l, &loose, n)
+        }
+        Rule::new(adam_memory::evidence, candidates)
+    }
+
+    /// Replaces the policy's scorer with one that answers 1.0, so a score outside `0.0..=1.0` and
+    /// a scorer that refuses are ignored. Fails the custom-score cases.
+    #[must_use]
+    pub fn score_blind() -> Rule {
+        #[derive(Debug)]
+        struct One;
+        impl SuccessScore for One {
+            fn score(&self, _successes: u64, _total: u64) -> f64 {
+                1.0
+            }
+        }
+        fn candidates(
+            r: &[EvidenceRecord],
+            l: &[Lesson],
+            p: &PromotionPolicy,
+            n: Timestamp,
+        ) -> Vec<Candidate> {
+            reference_candidates(r, l, &p.clone().score(One), n)
         }
         Rule::new(adam_memory::evidence, candidates)
     }
@@ -1225,6 +1427,9 @@ macro_rules! promotion_conformance {
                 below_the_successes_threshold_is_not_a_candidate
                 below_the_scopes_threshold_is_not_a_candidate
                 below_the_wilson_threshold_is_not_a_candidate
+                a_custom_score_decides_the_confidence_test
+                a_custom_score_never_bypasses_the_other_rules
+                a_score_outside_zero_to_one_fails_closed
                 an_active_lesson_with_the_key_blocks_it
                 candidates_come_in_a_stable_order
             );
