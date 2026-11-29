@@ -134,3 +134,13 @@ side. The doubles that must fail it, to be written first: `WatermarkAlwaysAdvanc
 * The delegate's cost bound (candidates a pass, tokens) is the delegate's; the pass only bounds what it sends.
 * Whether a delegate may suggest rewritten text: rejected for now, a later decision.
 * Whether two stores sharing one L2 need a lease for the judge half: costed, not built.
+
+## Amended 2026-11-29: the delegate may suggest the lesson's text
+
+The owner answered *"May suggest text"* (people page, the amendment of the same date). For P3 (the A2A adapter) and the
+conformance suite: the verdict entry gains optional `remedy` and `rationale`; validation runs `lesson_draft`'s scrubber
+and the size bounds on them, and refuses a suggestion whose root cause, audience or promotion id differs from the
+candidate's; a refused suggestion is that verdict's `rejected` (`suggestion_refused`), not the whole answer's `Invalid`;
+`Lesson.review` records the delegate as the author of the text. Mutations to see red: skip the scrubber on a
+suggestion; accept a changed root cause; make a refused suggestion refuse the whole answer. The 6-hour default
+schedule is confirmed.
