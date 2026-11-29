@@ -36,7 +36,7 @@ async fn an_undecodable_row_is_corrupt_and_not_retryable() {
     // Hand-alter the row's shape: `created_at` is read as a timestamp. (`state` is no longer the
     // column a read always decodes — the contract's `load_run` reads the head when it is current —
     // so a type change there would fail to plan, not to decode.)
-    support::drop_claim_function(&pool, &prefix).await;
+    support::drop_sql_functions(&pool, &prefix).await;
     support::exec(
         &pool,
         &format!(
@@ -45,6 +45,23 @@ async fn an_undecodable_row_is_corrupt_and_not_retryable() {
     )
     .await;
 
+    // The read is a function now: the stand-in answers with the column as it is, text, where the
+    // store decodes a timestamp.
+    support::exec(
+        &pool,
+        &format!(
+            "CREATE FUNCTION {prefix}load_run(in_id uuid)
+             RETURNS TABLE (id uuid, agent text, conversation_id text, parent_id uuid, status text,
+                            served jsonb, wake_at timestamptz, version bigint, created_at text,
+                            updated_at timestamptz)
+             LANGUAGE plpgsql AS $$ BEGIN
+                 RETURN QUERY SELECT r.id, r.agent, r.conversation_id, r.parent_id, r.status,
+                                     r.state, r.wake_at, r.version, r.created_at, r.updated_at
+                                FROM {prefix}runs r WHERE r.id = in_id;
+             END $$"
+        ),
+    )
+    .await;
     let err = store.load_run(run.id).await.unwrap_err();
     let (class, retryable) = (err.class(), err.is_retryable());
     let source_is_driver = std::error::Error::source(&err)

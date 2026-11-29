@@ -166,7 +166,7 @@ async fn a_version_1_schema_migrates_to_the_current_one_and_keeps_its_runs() {
         "an upgraded journal has a fresh one's columns, in order"
     );
     assert_eq!(version(&pool, &p).await, SCHEMA_VERSION.to_string());
-    assert_eq!(SCHEMA_VERSION, 12);
+    assert_eq!(SCHEMA_VERSION, 13);
     // The push table exists now (a missing table would be a backend error), and so does the L2
     // memory table schema version 10 adds to every migration (ADR 0081).
     assert!(has_table(&pool, &format!("{p}memory_lesson")).await);
@@ -520,6 +520,7 @@ async fn a_version_4_schema_gets_the_blob_tables_and_keeps_its_runs() {
         .unwrap();
 
     // Back to version 4: no blob tables, the version 4 listing index still there.
+    support::drop_sql_functions(&pool, &p).await;
     support::exec(&pool, &format!("DROP TABLE {p}run_blob, {p}blob")).await;
     support::exec(
         &pool,
@@ -587,8 +588,8 @@ async fn a_version_5_schema_gets_the_head_and_the_body_and_keeps_its_runs() {
         .unwrap();
 
     // Back to version 5: no head columns, no body table, no served column (which reads the head).
+    support::drop_sql_functions(&pool, &p).await;
     support::exec(&pool, &format!("DROP TABLE {p}body")).await;
-    support::drop_claim_function(&pool, &p).await;
     support::exec(
         &pool,
         &format!(
@@ -689,7 +690,7 @@ async fn a_version_7_schema_gets_the_served_column_without_a_rewrite() {
         .unwrap();
 
     // Back to version 7: no served column.
-    support::drop_claim_function(&pool, &p).await;
+    support::drop_sql_functions(&pool, &p).await;
     support::exec(&pool, &format!("ALTER TABLE {runs} DROP COLUMN served")).await;
     support::exec(
         &pool,

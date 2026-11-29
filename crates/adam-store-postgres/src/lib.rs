@@ -27,18 +27,19 @@
 //!
 //! # Concurrency
 //!
-//! * Commits are a single `UPDATE .. WHERE version = $expected`; one that carries blob references
-//!   writes them in the same transaction, so a commit that loses the version check writes none.
-//! * Claiming uses `FOR UPDATE SKIP LOCKED`, so concurrent workers split the due
-//!   runs between them instead of queueing on the same rows. A pinned claim adds
-//!   `owner IS NULL OR owner = $worker` and sets `owner` in the same statement.
-//! * "One open run per conversation" is a partial unique index, so it holds
-//!   even across processes.
-//! * Journal writes are `INSERT .. ON CONFLICT DO NOTHING`, then a read of the
-//!   winner.
-//! * Push configurations are claimed like runs (`FOR UPDATE SKIP LOCKED`, one statement) and
-//!   written with `UPDATE .. WHERE version = $expected`; putting an id again is one
-//!   `INSERT .. ON CONFLICT DO UPDATE` that bumps the version.
+//! * Every store operation is one call of a database function ([ADR
+//!   0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)):
+//!   the Rust side binds the parameters, calls, and maps the columns and the error codes.
+//! * A commit locks the run row (`FOR NO KEY UPDATE`) before it compares the version, so two commits
+//!   of one version serialise there: one wins, the others get `Conflict` with the winner's version
+//!   and write nothing. Blob references and body rows are written in the same call.
+//! * Claiming uses `FOR NO KEY UPDATE SKIP LOCKED`, so concurrent workers split the due runs between
+//!   them instead of queueing on the same rows. A pinned claim adds `owner IS NULL OR owner =
+//!   $worker` and sets `owner` in the same statement. A lease call names its owner.
+//! * "One open run per conversation" is a partial unique index, so it holds even across processes.
+//! * A journal append is `INSERT .. ON CONFLICT DO NOTHING`, then a read of the winner, in one call.
+//! * Push configurations are claimed like runs (`SKIP LOCKED`) and committed under their own row lock
+//!   and version; putting an id again is one upsert that bumps the version.
 //! * A blob is written once (`INSERT .. ON CONFLICT DO NOTHING`): the bytes behind a digest never
 //!   change, so a retried put is one no-op.
 //!
@@ -52,6 +53,8 @@
 //! `adam_core::time::Timestamp` directly through `postgres-types`' `with-jiff-0_2`, and the
 //! migration and the notification listener take a connection out of the pool (`Object::take`)
 //! so a session lock or a `LISTEN` never returns to it.
+
+mod functions;
 
 #[cfg(feature = "memory")]
 mod memory;
@@ -128,7 +131,14 @@ use uuid::Uuid;
 ///   (the append, the winner's read and the non-determinism check) and `<prefix>commit_run` (the
 ///   version compare, the body plan and write, the blob references, the update and the collection
 ///   of superseded generations, in one call).
-pub const SCHEMA_VERSION: i32 = 12;
+/// * 13: the rest of [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)'s
+///   functions: every read, the create, the lease calls, the listings, the push configuration
+///   calls, the blob calls (R1), the push claim and commit (P6), the purge batch, the blob sweep
+///   batch and the body collection (P7), and the memory's record, recall and retire (M1);
+///   `commit_run` takes the first row's index (`in_body_from`), so a commit sends only the rows
+///   after the run's body length, and answers `need_rows` to a hint that was too high. No table
+///   changes.
+pub const SCHEMA_VERSION: i32 = 13;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the
 /// floor of [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
@@ -213,6 +223,54 @@ pub struct PgStore {
     direct: Option<PgConfig>,
     /// `SET LOCAL statement_timeout` in each transaction, milliseconds; `0` sets none.
     statement_timeout_ms: u64,
+    /// The body length this store last saw per run: a hint of where a commit's new rows start.
+    body_hints: BodyHints,
+}
+
+/// The transcript length (`body.len`) this store last wrote or read for a run, so a commit sends
+/// only the rows after it. **A hint, never a fact**: the commit function computes the real start
+/// under the run's lock and refuses a hint that is too high (`need_rows`), so a stale or missing
+/// entry costs bytes, never correctness. Bounded: a full map is emptied.
+#[derive(Clone, Debug, Default)]
+struct BodyHints(Arc<std::sync::Mutex<std::collections::HashMap<Uuid, usize>>>);
+
+impl BodyHints {
+    const MAX: usize = 4096;
+
+    fn map(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<Uuid, usize>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn get(&self, run: Uuid) -> Option<usize> {
+        self.map().get(&run).copied()
+    }
+
+    fn set(&self, run: Uuid, len: usize) {
+        let mut map = self.map();
+        if map.len() >= Self::MAX && !map.contains_key(&run) {
+            map.clear();
+        }
+        map.insert(run, len);
+    }
+
+    fn forget(&self, run: Uuid) {
+        self.map().remove(&run);
+    }
+
+    /// Learn from a record a reader was served: a head names `body.len`.
+    fn learn(&self, record: &RunRecord) {
+        let len = record
+            .state
+            .get("body")
+            .and_then(|body| body.get("len"))
+            .and_then(Value::as_u64)
+            .and_then(|len| usize::try_from(len).ok());
+        if let Some(len) = len {
+            self.set(record.id.0, len);
+        }
+    }
 }
 
 /// A pooled connection that applies the store's statement timeout per transaction.
@@ -416,6 +474,7 @@ impl PgStore {
             sql,
             direct,
             statement_timeout_ms,
+            body_hints: BodyHints::default(),
         }
     }
 
@@ -706,8 +765,9 @@ pub(crate) fn migrate_lock_key(p: &str) -> String {
     format!("adam-rs:migrate:{p}")
 }
 
-/// The DDL of `<prefix>memory_lesson` (schema version 10, ADR 0081's L2): the table of L2 lessons
-/// and the partial index a recall scans. In **every** migration ([`Sql::migrate`]), whatever the
+/// The DDL of `<prefix>memory_lesson` (schema version 10, ADR 0081's L2): the table of L2 lessons,
+/// the partial index a recall scans, and (schema version 13, ADR 0094 M1) the functions that read
+/// and write it. In **every** migration ([`Sql::migrate`]), whatever the
 /// `memory` feature says, and run alone by `PgMemory::migrate` (feature `memory`), under
 /// [`migrate_lock_key`]'s lock. Every constraint and the index carry the table prefix, like the
 /// rest of the schema.
@@ -739,6 +799,7 @@ pub(crate) fn memory_lesson_ddl(p: &str) -> Vec<Arc<str>> {
         ),
     ]
     .into_iter()
+    .chain(functions::memory_functions(p))
     .map(Arc::from)
     .collect()
 }
@@ -793,7 +854,6 @@ struct Sql {
     push_delete: Arc<str>,
     push_claim: Arc<str>,
     push_commit: Arc<str>,
-    push_version: Arc<str>,
     put_blob: Arc<str>,
     get_blob: Arc<str>,
     blob_exists: Arc<str>,
@@ -1011,13 +1071,19 @@ impl Sql {
         migrate.push(Arc::from(format!(
             "ALTER TABLE {runs} ADD COLUMN IF NOT EXISTS last_write_key TEXT"
         )));
+        // The version 12 contract of `commit_run` (no `in_body_from`) was never released; an
+        // upgraded development database must not keep it beside the new one.
+        migrate.push(Arc::from(format!(
+            "DROP FUNCTION IF EXISTS {p}commit_run(uuid, bigint, text, jsonb, timestamptz, timestamptz, text, jsonb, boolean, uuid, uuid, int[], jsonb[], text[])"
+        )));
         let migrate_functions: Vec<Arc<str>> = vec![
             Arc::from(sched_at_function(p)),
             Arc::from(claim_due_function(p, &runs)),
-            Arc::from(journal_put_function(p, &journal)),
+            Arc::from(journal_put_function(p, &runs, &journal)),
             Arc::from(commit_run_function(p, &runs, &body, &run_blob)),
         ];
         migrate.extend(migrate_functions);
+        migrate.extend(functions::run_store_functions(p).into_iter().map(Arc::from));
         // Schema version 10 (ADR 0081's L2): the memory lesson table, in every migration whatever
         // the `memory` feature says (see [`memory_lesson_ddl`]), before the version row. A fresh
         // database and an upgrade end with the same tables.
@@ -1057,43 +1123,33 @@ impl Sql {
             schema_version: Arc::from(format!(
                 "SELECT value FROM {meta} WHERE key = 'schema_version'"
             )),
+            // Every store operation is one call of a database function (ADR 0094, decision 1;
+            // the functions are `functions.rs` and, for the four of ADR 0082, this file). The
+            // statement names the columns the Rust side decodes and nothing else.
             insert_run: Arc::from(format!(
-                // `sched_at` is the database's rule (schema version 12, ADR 0082 slice P3), the
-                // one the commit function applies too; `$8` is the caller's clock.
-                "INSERT INTO {runs} (id, agent, conversation_id, parent_id, status, state, wake_at,
-                                     sched_at, version, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz,
-                         {p}sched_at($5::text, $7::timestamptz, $8::timestamptz), 1, $8, $8)
-                 RETURNING {RUN_METADATA_COLUMNS}"
+                "SELECT {RUN_METADATA_COLUMNS} FROM {p}create_run($1, $2, $3, $4, $5, $6, $7, $8)"
             )),
             load_run: Arc::from(format!(
-                "SELECT {} FROM {runs} WHERE id = $1",
+                "SELECT {} FROM {p}load_run($1)",
                 served_columns("")
             )),
-            // The observer's read: the same document as `load_run` (the head when it is current,
-            // the whole state otherwise), kept as its own statement so a later release can make the
-            // observer cheaper than the worker without touching this one. Never a body row.
+            // The observer's read: the same document as `load_run`, its own function so a later
+            // release can make the observer cheaper than the worker. Never a body row.
             load_head: Arc::from(format!(
-                "SELECT {} FROM {runs} WHERE id = $1",
+                "SELECT {} FROM {p}load_head($1)",
                 served_columns("")
             )),
             run_header: Arc::from(format!(
-                "SELECT {RUN_HEADER_COLUMNS} FROM {runs} WHERE id = $1"
+                "SELECT {RUN_HEADER_COLUMNS} FROM {p}run_header($1)"
             )),
-            body_list: Arc::from(format!(
-                "SELECT idx, message FROM {body} WHERE run_id = $1 AND generation = $2
-                  ORDER BY idx"
-            )),
-            gc_body: Arc::from(format!(
-                "DELETE FROM {body} WHERE run_id = $1 AND generation <> $2 AND written_at < $3"
-            )),
+            body_list: Arc::from(format!("SELECT idx, message FROM {p}body_list($1, $2)")),
+            gc_body: Arc::from(format!("SELECT {p}gc_body($1, $2, $3)")),
             open_run: Arc::from(format!(
-                "SELECT {} FROM {runs}
-                  WHERE agent = $1 AND conversation_id = $2 AND status IN ('runnable', 'parked')",
+                "SELECT {} FROM {p}open_run($1, $2)",
                 served_columns("")
             )),
             journal_get: Arc::from(format!(
-                "SELECT seq, name, ok, payload, signature, recorded_at FROM {journal} WHERE run_id = $1 AND seq = $2"
+                "SELECT seq, name, ok, payload, signature, recorded_at FROM {p}journal_get($1, $2)"
             )),
             // The append is a function (schema version 12, slice P4): the insert, the winner's
             // read and the non-determinism check are one call.
@@ -1106,108 +1162,53 @@ impl Sql {
             // collection of superseded generations are one call.
             commit_run: Arc::from(format!(
                 "SELECT outcome, actual, {RUN_METADATA_COLUMNS}
-                   FROM {p}commit_run($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
+                   FROM {p}commit_run($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
             )),
             journal_list: Arc::from(format!(
-                "SELECT seq, name, ok, payload, signature, recorded_at FROM {journal} WHERE run_id = $1 ORDER BY seq"
+                "SELECT seq, name, ok, payload, signature, recorded_at FROM {p}journal_list($1)"
             )),
             claim_due: Arc::from(format!(
                 "SELECT {} FROM {p}claim_due($1, $2, $3, $4, $5, $6, $7)",
                 served_columns("")
             )),
-            renew_lease: Arc::from(format!(
-                "UPDATE {runs} SET lease_until = $4
-                  WHERE id = $1 AND lease_owner = $2 AND lease_until > $3"
-            )),
-            release_lease: Arc::from(format!(
-                "UPDATE {runs} SET lease_owner = NULL, lease_until = NULL
-                  WHERE id = $1 AND lease_owner = $2"
-            )),
-            lease_until: Arc::from(format!("SELECT lease_until FROM {runs} WHERE id = $1")),
+            renew_lease: Arc::from(format!("SELECT {p}renew_lease($1, $2, $3, $4) AS renewed")),
+            release_lease: Arc::from(format!("SELECT {p}release_lease($1, $2)")),
+            lease_until: Arc::from(format!("SELECT {p}lease_until($1) AS lease_until")),
             activity: Arc::from(format!(
-                "SELECT count(*) FILTER (WHERE lease_until > $1) AS busy,
-                        min(sched_at) FILTER (WHERE lease_until IS NULL OR lease_until <= $1)
-                            AS next_due_at
-                   FROM {runs} WHERE sched_at IS NOT NULL AND agent = ANY($2)"
+                "SELECT busy, next_due_at FROM {p}activity($2, $1)"
             )),
-            // Batched so a large backlog never becomes one huge transaction.
-            // SKIP LOCKED lets concurrent sweepers share the work.
             purge: Arc::from(format!(
-                "DELETE FROM {runs}
-                  WHERE id IN (
-                    SELECT id FROM {runs}
-                     WHERE agent = $1 AND status IN ('done', 'failed') AND updated_at < $2
-                     LIMIT $3
-                     FOR UPDATE SKIP LOCKED
-                  )"
+                "SELECT purged_runs, purged_blobs FROM {p}purge_finished($1, $2, $3)"
             )),
-            list_prefix: Arc::from(list_sql(&runs, Scope::Prefix)),
-            list_exact: Arc::from(list_sql(&runs, Scope::Exact)),
-            count_prefix: Arc::from(count_sql(&runs, Scope::Prefix)),
-            count_exact: Arc::from(count_sql(&runs, Scope::Exact)),
+            list_prefix: Arc::from(format!(
+                "SELECT {} FROM {p}list_runs_prefix($1, $2, $3, $4, $5, $6, $7, $8)",
+                served_columns("")
+            )),
+            list_exact: Arc::from(format!(
+                "SELECT {} FROM {p}list_runs_exact($1, $2, $3, $4, $5, $6, $7)",
+                served_columns("")
+            )),
+            count_prefix: Arc::from(format!(
+                "SELECT {p}count_runs_prefix($1, $2, $3, $4, $5) AS count"
+            )),
+            count_exact: Arc::from(format!(
+                "SELECT {p}count_runs_exact($1, $2, $3, $4) AS count"
+            )),
             push_put: Arc::from(format!(
-                "INSERT INTO {push} (run_id, id, agent, owner, config, cursor, state, attempts,
-                                    last_error, next_attempt_at, version, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, 'active', 0, NULL, $7, 1, $7, $7)
-                 ON CONFLICT (run_id, id) DO UPDATE
-                    SET agent = EXCLUDED.agent, owner = EXCLUDED.owner, config = EXCLUDED.config,
-                        cursor = EXCLUDED.cursor, state = 'active', attempts = 0, last_error = NULL,
-                        next_attempt_at = EXCLUDED.next_attempt_at, lease_owner = NULL,
-                        lease_until = NULL, version = {push}.version + 1,
-                        updated_at = EXCLUDED.updated_at
-                 RETURNING {PUSH_COLUMNS}"
+                "SELECT {PUSH_COLUMNS} FROM {p}push_put($1, $2, $3, $4, $5, $6, $7)"
             )),
-            push_list: Arc::from(format!(
-                "SELECT {PUSH_COLUMNS} FROM {push} WHERE run_id = $1 ORDER BY id"
-            )),
-            push_delete: Arc::from(format!("DELETE FROM {push} WHERE run_id = $1 AND id = $2")),
+            push_list: Arc::from(format!("SELECT {PUSH_COLUMNS} FROM {p}push_list($1)")),
+            push_delete: Arc::from(format!("SELECT {p}push_delete($1, $2) AS deleted")),
             push_claim: Arc::from(format!(
-                "WITH due AS (
-                    SELECT run_id, id FROM {push}
-                     WHERE agent = ANY($1) AND state = 'active' AND next_attempt_at <= $2
-                       AND (lease_until IS NULL OR lease_until <= $2)
-                     ORDER BY next_attempt_at, run_id, id
-                     LIMIT $3
-                     FOR UPDATE SKIP LOCKED
-                 )
-                 UPDATE {push} p SET lease_owner = $4, lease_until = $5
-                   FROM due
-                  WHERE p.run_id = due.run_id AND p.id = due.id
-                 RETURNING p.run_id, p.id, p.agent, p.owner, p.config, p.cursor, p.state,
-                           p.attempts, p.last_error, p.next_attempt_at, p.version, p.created_at,
-                           p.updated_at"
+                "SELECT {PUSH_COLUMNS} FROM {p}push_claim_due($1, $2, $3, $4, $5)"
             )),
             push_commit: Arc::from(format!(
-                "UPDATE {push}
-                    SET state = $4, cursor = $5, attempts = $6, last_error = $7,
-                        next_attempt_at = $8, version = version + 1, updated_at = $9,
-                        lease_owner = NULL, lease_until = NULL
-                  WHERE run_id = $1 AND id = $2 AND version = $3
-                 RETURNING {PUSH_COLUMNS}"
+                "SELECT outcome, actual, {PUSH_COLUMNS} FROM {p}push_commit($1, $2, $3, $4, $5, $6, $7, $8, $9)"
             )),
-            push_version: Arc::from(format!(
-                "SELECT version FROM {push} WHERE run_id = $1 AND id = $2"
-            )),
-            put_blob: Arc::from(format!(
-                "INSERT INTO {blob} (digest, bytes, size, created_at)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (digest) DO NOTHING"
-            )),
-            get_blob: Arc::from(format!("SELECT bytes FROM {blob} WHERE digest = $1")),
-            blob_exists: Arc::from(format!(
-                "SELECT EXISTS(SELECT 1 FROM {blob} WHERE digest = $1)"
-            )),
-            // Unreferenced blobs older than the cutoff, in batches so a backlog never becomes one
-            // huge transaction. `NOT EXISTS` on the digest index is the whole question.
-            purge_blobs: Arc::from(format!(
-                "DELETE FROM {blob}
-                  WHERE digest IN (
-                    SELECT b.digest FROM {blob} b
-                     WHERE b.created_at < $1
-                       AND NOT EXISTS (SELECT 1 FROM {run_blob} r WHERE r.digest = b.digest)
-                     LIMIT $2
-                  )"
-            )),
+            put_blob: Arc::from(format!("SELECT {p}put_blob($1, $2, $3)")),
+            get_blob: Arc::from(format!("SELECT {p}get_blob($1) AS bytes")),
+            blob_exists: Arc::from(format!("SELECT {p}blob_stored($1) AS exists")),
+            purge_blobs: Arc::from(format!("SELECT {p}purge_blobs($1, $2) AS purged")),
             runs_pkey,
             open_conversation_index,
         }
@@ -1247,7 +1248,7 @@ fn claim_due_function(p: &str, runs: &str) -> String {
                     AND (NOT in_pinned OR d.owner IS NULL OR d.owner = in_worker)
                   ORDER BY d.sched_at, d.id
                   LIMIT in_limit
-                  FOR UPDATE SKIP LOCKED
+                  FOR NO KEY UPDATE SKIP LOCKED
              ), claimed AS (
                  UPDATE {runs} r
                     SET lease_owner = in_worker, lease_until = in_until,
@@ -1290,7 +1291,7 @@ fn sched_at_function(p: &str) -> String {
 /// statement, which takes a fresh snapshot, so a write another transaction has just committed is
 /// seen. A missing run is the foreign key's `23503`, which the caller maps to `NotFound`. The
 /// signature is stored byte for byte (ADR 0068).
-fn journal_put_function(p: &str, journal: &str) -> String {
+fn journal_put_function(p: &str, runs: &str, journal: &str) -> String {
     format!(
         "CREATE OR REPLACE FUNCTION {p}journal_put(
              in_run uuid, in_seq bigint, in_name text, in_ok boolean, in_payload jsonb,
@@ -1302,6 +1303,11 @@ fn journal_put_function(p: &str, journal: &str) -> String {
          AS $fn$
          #variable_conflict use_column
          BEGIN
+             -- The run row first, in the weakest mode that keeps the run from being deleted under
+             -- the append (what the foreign key takes anyway): it conflicts with neither a commit's
+             -- `FOR NO KEY UPDATE` nor another append. A missing run falls through to the foreign
+             -- key's `23503`.
+             PERFORM 1 FROM {runs} r WHERE r.id = in_run FOR KEY SHARE;
              INSERT INTO {journal} AS j (run_id, seq, name, ok, payload, signature, recorded_at)
              VALUES (in_run, in_seq, in_name, in_ok, in_payload, in_signature, in_recorded_at)
              ON CONFLICT (run_id, seq) DO NOTHING
@@ -1341,7 +1347,9 @@ fn journal_put_function(p: &str, journal: &str) -> String {
 /// * with a body (`in_has_body`): the rows' indexes must be their positions and the append must not
 ///   start past the rows (`AD001`); the generation is the caller's, else the current head's when
 ///   the head is current, else a new one; only the rows after the head's `len` are written (a new
-///   generation writes all); a row another attempt left at a slot is adopted when it holds the same
+///   generation writes all). The caller sends only the rows from `in_body_from` (its hint of that
+///   `len`, `0` to send all): a start below the hint is the outcome `need_rows` with the start in
+///   `actual`, nothing written, and the caller sends again from there; a row another attempt left at a slot is adopted when it holds the same
 ///   message (`jsonb` equality), collected once when it is older than five minutes, and a fresh
 ///   different one is `AD004` (the rows written so far roll back with the statement); a slot still
 ///   occupied after a collection is `AD003`; the head's `body` is patched to `{generation, len}`
@@ -1362,7 +1370,7 @@ fn commit_run_function(p: &str, runs: &str, body: &str, run_blob: &str) -> Strin
              in_id uuid, in_expected bigint, in_status text, in_state jsonb,
              in_wake_at timestamptz, in_now timestamptz, in_write_key text, in_head jsonb,
              in_has_body boolean, in_body_generation uuid, in_writer uuid,
-             in_body_idx int[], in_body_messages jsonb[], in_blobs text[])
+             in_body_from int, in_body_idx int[], in_body_messages jsonb[], in_blobs text[])
          RETURNS TABLE (outcome text, actual bigint, id uuid, agent text, conversation_id text,
                         parent_id uuid, status text, wake_at timestamptz, version bigint,
                         created_at timestamptz, updated_at timestamptz)
@@ -1414,10 +1422,10 @@ fn commit_run_function(p: &str, runs: &str, body: &str, run_blob: &str) -> Strin
              END IF;
 
              IF in_has_body THEN
-                 v_n := COALESCE(cardinality(in_body_idx), 0);
-                 SELECT t.pos - 1, t.idx INTO v_bad_pos, v_bad_idx
+                 v_n := COALESCE(in_body_from, 0) + COALESCE(cardinality(in_body_idx), 0);
+                 SELECT COALESCE(in_body_from, 0) + t.pos - 1, t.idx INTO v_bad_pos, v_bad_idx
                    FROM unnest(in_body_idx) WITH ORDINALITY AS t(idx, pos)
-                  WHERE t.idx <> t.pos - 1 ORDER BY t.pos LIMIT 1;
+                  WHERE t.idx <> COALESCE(in_body_from, 0) + t.pos - 1 ORDER BY t.pos LIMIT 1;
                  IF FOUND THEN
                      RAISE EXCEPTION 'body row % has index %', v_bad_pos, v_bad_idx
                            USING ERRCODE = 'AD001';
@@ -1436,6 +1444,14 @@ fn commit_run_function(p: &str, runs: &str, body: &str, run_blob: &str) -> Strin
                  IF v_start > v_n THEN
                      RAISE EXCEPTION 'the body append starts at %, past the % rows given',
                            v_start, v_n USING ERRCODE = 'AD001';
+                 END IF;
+                 IF v_start < COALESCE(in_body_from, 0) THEN
+                     -- The caller sent rows from its hint and the run needs earlier ones: nothing
+                     -- is written, and `actual` names the first row the caller must send.
+                     outcome := 'need_rows';
+                     actual := v_start;
+                     RETURN NEXT;
+                     RETURN;
                  END IF;
                  IF v_head IS NOT NULL THEN
                      IF jsonb_typeof(v_head -> 'body') IS DISTINCT FROM 'object' THEN
@@ -1496,6 +1512,12 @@ fn commit_run_function(p: &str, runs: &str, body: &str, run_blob: &str) -> Strin
                     r.created_at, r.updated_at
                INTO id, agent, conversation_id, parent_id, status, wake_at, version, created_at,
                     updated_at;
+             IF NOT FOUND THEN
+                 -- The lock above makes this unreachable; if it ever is reached, the error rolls
+                 -- back the body rows and blob references this call wrote, which a quiet
+                 -- `conflict` answer would keep.
+                 RAISE EXCEPTION 'run % moved under its own lock', in_id USING ERRCODE = 'AD003';
+             END IF;
 
              IF in_has_body THEN
                  -- Superseded generations go after the update: a commit that lost named nothing.
@@ -1513,55 +1535,6 @@ fn commit_run_function(p: &str, runs: &str, body: &str, run_blob: &str) -> Strin
          END
          $fn$"
     )
-}
-
-#[derive(Clone, Copy)]
-enum Scope {
-    Prefix,
-    Exact,
-}
-
-/// The listing statement. `$1` agent, `$2` statuses (or `NULL`), `$3` updated since (or `NULL`),
-/// `$4` and `$5` the position to continue after (or `NULL`), `$6` the limit, `$7` the scope (the
-/// prefix, or the conversation) and `$8` the first text above every text that starts with the
-/// prefix (`NULL` for an exact scope). The prefix is a range over the index **and** an exact
-/// `starts_with`, so the range may be wide but never wrong.
-fn list_sql(runs: &str, scope: Scope) -> String {
-    let columns = served_columns("");
-    format!(
-        "SELECT {columns} FROM {runs}
-          WHERE agent = $1
-            AND {}
-            AND ($2::text[] IS NULL OR status = ANY($2))
-            AND ($3::timestamptz IS NULL OR updated_at >= $3)
-            AND ($4::timestamptz IS NULL OR (updated_at, id) < ($4, $5::uuid))
-          ORDER BY updated_at DESC, id DESC
-          LIMIT $6",
-        scope_sql(scope, "$7", "$8")
-    )
-}
-
-/// The counting statement: `$1` agent, `$2` statuses, `$3` updated since, `$4` the scope, `$5` the
-/// bound of a prefix (as in [`list_sql`], without the position and the limit).
-fn count_sql(runs: &str, scope: Scope) -> String {
-    format!(
-        "SELECT count(*) FROM {runs}
-          WHERE agent = $1
-            AND {}
-            AND ($2::text[] IS NULL OR status = ANY($2))
-            AND ($3::timestamptz IS NULL OR updated_at >= $3)",
-        scope_sql(scope, "$4", "$5")
-    )
-}
-
-fn scope_sql(scope: Scope, text: &str, bound: &str) -> String {
-    match scope {
-        Scope::Prefix => format!(
-            "conversation_id COLLATE \"C\" >= {text} AND conversation_id COLLATE \"C\" < {bound}
-             AND starts_with(conversation_id, {text})"
-        ),
-        Scope::Exact => format!("conversation_id COLLATE \"C\" = {text} AND {bound}::text IS NULL"),
-    }
 }
 
 /// The first text above every text that starts with `prefix` in the "C" collation (byte order):
@@ -1807,13 +1780,17 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.load_run)
             .await
             .map_err(classify)?;
-        client
+        let record = client
             .query_opt(&stmt, &[&id.0])
             .await
             .map_err(classify)?
             .as_ref()
             .map(run_from_row)
-            .transpose()
+            .transpose()?;
+        if let Some(record) = &record {
+            self.body_hints.learn(record);
+        }
+        Ok(record)
     }
 
     async fn load_head(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
@@ -1824,13 +1801,17 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.load_head)
             .await
             .map_err(classify)?;
-        client
+        let record = client
             .query_opt(&stmt, &[&id.0])
             .await
             .map_err(classify)?
             .as_ref()
             .map(run_from_row)
-            .transpose()
+            .transpose()?;
+        if let Some(record) = &record {
+            self.body_hints.learn(record);
+        }
+        Ok(record)
     }
 
     async fn run_header(&self, id: RunId) -> StoreResult<Option<RunHeader>> {
@@ -1873,75 +1854,107 @@ impl Store for PgStore {
         let head_sql = head.as_ref().map(storable);
         let write_key = write_key.as_ref().map(|key| key.as_str());
         // The rows are bound as two parallel arrays; the function checks that an index is its
-        // position, so a wrong one is refused there (`AD001`), not here.
+        // position, so a wrong one is refused there (`AD001`), not here. Only the rows after the
+        // body length this store last saw for the run are sent (`from`, a hint: the function
+        // computes the real start under the run's lock and answers `need_rows` when the hint was
+        // too high), so a long run does not ship its whole transcript on every commit.
         let has_body = body.is_some();
-        let (generation, writer, idx, messages) = match &body {
-            Some(body) => {
-                let idx = body
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        i32::try_from(row.idx).map_err(|_| {
-                            StoreError::InvalidInput(format!(
-                                "body index {} exceeds i32::MAX",
-                                row.idx
-                            ))
-                        })
-                    })
-                    .collect::<StoreResult<Vec<i32>>>()?;
-                let messages: Vec<Value> = body
-                    .rows
-                    .iter()
-                    .map(|row| storable(&row.message).into_owned())
-                    .collect();
-                (body.generation, Some(body.writer), idx, messages)
+        let rows_len = body.as_ref().map_or(0, |body| body.rows.len());
+        let mut from = match &body {
+            Some(body) if body.generation.is_none() => {
+                self.body_hints.get(id.0).map_or(0, |len| len.min(rows_len))
             }
-            None => (None, None, Vec::new(), Vec::new()),
+            _ => 0,
         };
+        let generation = body.as_ref().and_then(|body| body.generation);
+        let writer = body.as_ref().map(|body| body.writer);
         let digests: Vec<&str> = blobs.iter().map(BlobId::as_str).collect();
-        let params: &[&(dyn ToSql + Sync)] = &[
-            &id.0,
-            &expected_i64,
-            &status_sql,
-            state_sql.as_ref(),
-            &wake_at,
-            &now_sql,
-            &write_key,
-            &head_sql.as_ref().map(AsRef::as_ref),
-            &has_body,
-            &generation,
-            &writer,
-            &idx,
-            &messages,
-            &digests,
-        ];
-        let result = {
-            let mut client = self.conn().await?;
-            let stmt = client
-                .prepare_cached(&self.sql.commit_run)
-                .await
-                .map_err(classify)?;
-            client.query_one(&stmt, params).await
-        };
-        let row = match result {
-            Ok(row) => row,
-            Err(err) => {
-                let call = Call {
-                    run: id,
-                    expected,
-                    step: None,
-                };
-                return Err(match refused(err, call) {
-                    Ok(refusal) => refusal,
-                    Err(err) => self.commit_error(err, id).await?,
-                });
+        let mut attempt = 0;
+        let (row, outcome) = loop {
+            let (idx, messages) = match &body {
+                Some(body) => {
+                    let idx = body.rows[from..]
+                        .iter()
+                        .map(|row| {
+                            i32::try_from(row.idx).map_err(|_| {
+                                StoreError::InvalidInput(format!(
+                                    "body index {} exceeds i32::MAX",
+                                    row.idx
+                                ))
+                            })
+                        })
+                        .collect::<StoreResult<Vec<i32>>>()?;
+                    let messages: Vec<Value> = body.rows[from..]
+                        .iter()
+                        .map(|row| storable(&row.message).into_owned())
+                        .collect();
+                    (idx, messages)
+                }
+                None => (Vec::new(), Vec::new()),
+            };
+            let from_sql = i32::try_from(from).map_err(|_| {
+                StoreError::InvalidInput("a transcript is longer than i32::MAX".into())
+            })?;
+            let params: &[&(dyn ToSql + Sync)] = &[
+                &id.0,
+                &expected_i64,
+                &status_sql,
+                state_sql.as_ref(),
+                &wake_at,
+                &now_sql,
+                &write_key,
+                &head_sql.as_ref().map(AsRef::as_ref),
+                &has_body,
+                &generation,
+                &writer,
+                &from_sql,
+                &idx,
+                &messages,
+                &digests,
+            ];
+            let result = {
+                let mut client = self.conn().await?;
+                let stmt = client
+                    .prepare_cached(&self.sql.commit_run)
+                    .await
+                    .map_err(classify)?;
+                client.query_one(&stmt, params).await
+            };
+            let row = match result {
+                Ok(row) => row,
+                Err(err) => {
+                    self.body_hints.forget(id.0);
+                    let call = Call {
+                        run: id,
+                        expected,
+                        step: None,
+                    };
+                    return Err(match refused(err, call) {
+                        Ok(refusal) => refusal,
+                        Err(err) => self.commit_error(err, id).await?,
+                    });
+                }
+            };
+            let outcome: String = decode(&row, "outcome")?;
+            if outcome == "need_rows" && attempt == 0 {
+                // The hint was ahead of the run: send from the start the function named.
+                let actual: i64 = decode(&row, "actual")?;
+                from = usize::try_from(actual).unwrap_or(0).min(from);
+                attempt += 1;
+                continue;
             }
+            break (row, outcome);
         };
-        let outcome: String = decode(&row, "outcome")?;
         match outcome.as_str() {
-            "ok" | "replayed" => run_metadata_from_row(&row),
+            "ok" | "replayed" => {
+                if has_body {
+                    self.body_hints.set(id.0, rows_len);
+                }
+                run_metadata_from_row(&row)
+            }
             "missing" => Err(StoreError::NotFound(id)),
             "conflict" => {
+                self.body_hints.forget(id.0);
                 let actual: i64 = decode(&row, "actual")?;
                 Err(StoreError::Conflict {
                     run: id,
@@ -2098,8 +2111,8 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.renew_lease)
             .await
             .map_err(classify)?;
-        let done = client.execute(&stmt, params).await.map_err(classify)?;
-        Ok(done == 1)
+        let row = client.query_one(&stmt, params).await.map_err(classify)?;
+        decode(&row, "renewed")
     }
 
     async fn release_lease(&self, id: RunId, worker: &str) -> StoreResult<()> {
@@ -2121,14 +2134,8 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.lease_until)
             .await
             .map_err(classify)?;
-        client
-            .query_opt(&stmt, &[&id.0])
-            .await
-            .map_err(classify)?
-            .as_ref()
-            .map(|row| opt_time(row, "lease_until"))
-            .transpose()
-            .map(Option::flatten)
+        let row = client.query_one(&stmt, &[&id.0]).await.map_err(classify)?;
+        opt_time(&row, "lease_until")
     }
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
@@ -2165,7 +2172,7 @@ impl Store for PgStore {
         let after = query.after.map(|(at, _)| sql_time(truncate_ms(at)));
         let after_id = query.after.map(|(_, id)| id.0);
         let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
-        let params: &[&(dyn ToSql + Sync)] = &[
+        let mut params: Vec<&(dyn ToSql + Sync)> = vec![
             &query.agent,
             &statuses,
             &updated_since,
@@ -2173,8 +2180,12 @@ impl Store for PgStore {
             &after_id,
             &limit,
             &scope,
-            &upper,
         ];
+        // The exact function takes no upper bound: one argument fewer.
+        if let Some(upper) = &upper {
+            params.push(upper);
+        }
+        let params = params.as_slice();
         let mut client = self.conn().await?;
         let stmt = client.prepare_cached(statement).await.map_err(classify)?;
         let rows = client.query(&stmt, params).await.map_err(classify)?;
@@ -2193,8 +2204,13 @@ impl Store for PgStore {
             .as_ref()
             .map(|s| s.iter().map(|s| s.as_str().to_owned()).collect());
         let updated_since = query.updated_since.map(truncate_ms).map(sql_time);
-        let params: &[&(dyn ToSql + Sync)] =
-            &[&query.agent, &statuses, &updated_since, &scope, &upper];
+        let mut params: Vec<&(dyn ToSql + Sync)> =
+            vec![&query.agent, &statuses, &updated_since, &scope];
+        // The exact function takes no upper bound: one argument fewer.
+        if let Some(upper) = &upper {
+            params.push(upper);
+        }
+        let params = params.as_slice();
         let mut client = self.conn().await?;
         let stmt = client.prepare_cached(statement).await.map_err(classify)?;
         let row = client.query_one(&stmt, params).await.map_err(classify)?;
@@ -2243,11 +2259,11 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.push_delete)
             .await
             .map_err(classify)?;
-        let done = client
-            .execute(&stmt, &[&run.0, &id])
+        let row = client
+            .query_one(&stmt, &[&run.0, &id])
             .await
             .map_err(classify)?;
-        Ok(done == 1)
+        decode(&row, "deleted")
     }
 
     async fn push_claim_due(
@@ -2272,15 +2288,8 @@ impl Store for PgStore {
             .await
             .map_err(classify)?;
         let rows = client.query(&stmt, params).await.map_err(classify)?;
-        // RETURNING order is unspecified; restore the claim order.
-        let mut claimed = rows
-            .iter()
-            .map(push_from_row)
-            .collect::<StoreResult<Vec<_>>>()?;
-        claimed.sort_by(|a, b| {
-            (a.next_attempt_at, a.run, &a.id).cmp(&(b.next_attempt_at, b.run, &b.id))
-        });
-        Ok(claimed)
+        // The function returns them in claim order.
+        rows.iter().map(push_from_row).collect()
     }
 
     async fn push_commit(
@@ -2315,33 +2324,30 @@ impl Store for PgStore {
             .await
             .map_err(classify)?;
         let row = client
-            .query_opt(&stmt, params)
+            .query_one(&stmt, params)
             .await
             .map_err(|e| self.map_write_err(e, run, "", None))?;
-        if let Some(row) = row {
-            return push_from_row(&row);
-        }
-        let stmt = client
-            .prepare_cached(&self.sql.push_version)
-            .await
-            .map_err(classify)?;
-        let actual: Option<i64> = client
-            .query_opt(&stmt, &[&run.0, &id])
-            .await
-            .map_err(classify)?
-            .map(|row| decode_at(&row, 0))
-            .transpose()?;
-        match actual {
-            None => Err(StoreError::NotFound(run)),
-            Some(actual) => Err(StoreError::Conflict {
-                run,
-                expected: expected as u64,
-                actual: actual as u64,
-            }),
+        let outcome: String = decode(&row, "outcome")?;
+        match outcome.as_str() {
+            "ok" => push_from_row(&row),
+            "missing" => Err(StoreError::NotFound(run)),
+            "conflict" => {
+                let actual: i64 = decode(&row, "actual")?;
+                Err(StoreError::Conflict {
+                    run,
+                    expected: expected as u64,
+                    actual: u64::try_from(actual).unwrap_or(0),
+                })
+            }
+            other => Err(StoreError::Corrupt(format!(
+                "push_commit answered the unknown outcome {other:?}"
+            ))),
         }
     }
 
     async fn purge_finished(&self, agent: &str, before: Timestamp) -> StoreResult<u64> {
+        // One call is one batch of finished runs and one of unreferenced blobs; the loop that
+        // repeats it commits between batches, so it stays here (ADR 0082, decision 6).
         let mut total = 0;
         let mut client = self.conn().await?;
         let stmt = client
@@ -2350,19 +2356,17 @@ impl Store for PgStore {
             .map_err(classify)?;
         let before_sql = sql_time(before);
         loop {
-            let done = client
-                .execute(&stmt, &[&agent, &before_sql, &PURGE_BATCH])
+            let row = client
+                .query_one(&stmt, &[&agent, &before_sql, &PURGE_BATCH])
                 .await
                 .map_err(classify)?;
-            total += done;
-            if done < PURGE_BATCH as u64 {
-                break;
+            let runs: i64 = decode(&row, "purged_runs")?;
+            let blobs: i64 = decode(&row, "purged_blobs")?;
+            total += u64::try_from(runs).unwrap_or(0);
+            if runs < PURGE_BATCH && blobs < PURGE_BATCH {
+                return Ok(total);
             }
         }
-        // The run's refs cascaded with it; a digest no surviving run references and that was
-        // written before the cutoff goes in the same sweep.
-        self.sweep_blobs(&mut client, before).await?;
-        Ok(total)
     }
 
     fn keeps_bodies(&self) -> bool {
@@ -2403,10 +2407,12 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.gc_body)
             .await
             .map_err(classify)?;
-        client
-            .execute(&stmt, &[&run.0, &keep_generation, &before])
+        let row = client
+            .query_one(&stmt, &[&run.0, &keep_generation, &before])
             .await
-            .map_err(classify)
+            .map_err(classify)?;
+        let gone: i64 = decode_at(&row, 0)?;
+        Ok(u64::try_from(gone).unwrap_or(0))
     }
 
     fn keeps_blobs(&self) -> bool {
@@ -2414,11 +2420,9 @@ impl Store for PgStore {
     }
 
     async fn put_blob(&self, id: &BlobId, bytes: &[u8]) -> StoreResult<()> {
-        // Idempotent: `ON CONFLICT DO NOTHING` keeps the first bytes of a digest, and the CHECK on
-        // `size` refuses a row whose two columns disagree.
-        let size = to_i64(bytes.len() as u64, "blob size")?;
+        // Idempotent: the function keeps the first bytes of a digest and computes the size itself.
         let created = sql_time(now());
-        let params: &[&(dyn ToSql + Sync)] = &[&id.as_str(), &bytes, &size, &created];
+        let params: &[&(dyn ToSql + Sync)] = &[&id.as_str(), &bytes, &created];
         let mut client = self.conn().await?;
         let stmt = client
             .prepare_cached(&self.sql.put_blob)
@@ -2447,13 +2451,11 @@ impl Store for PgStore {
             .prepare_cached(&self.sql.get_blob)
             .await
             .map_err(classify)?;
-        client
-            .query_opt(&stmt, &[&id.as_str()])
+        let row = client
+            .query_one(&stmt, &[&id.as_str()])
             .await
-            .map_err(classify)?
-            .as_ref()
-            .map(|row| decode(row, "bytes"))
-            .transpose()
+            .map_err(classify)?;
+        decode(&row, "bytes")
     }
 
     async fn purge_blobs(&self, before: Timestamp) -> StoreResult<u64> {
@@ -2463,7 +2465,7 @@ impl Store for PgStore {
 }
 
 impl PgStore {
-    /// Delete unreferenced blobs older than `before` in batches; returns how many.
+    /// Delete unreferenced blobs older than `before`, a batch per call; returns how many.
     async fn sweep_blobs(&self, client: &mut Conn, before: Timestamp) -> StoreResult<u64> {
         let stmt = client
             .prepare_cached(&self.sql.purge_blobs)
@@ -2472,12 +2474,13 @@ impl PgStore {
         let before = sql_time(before);
         let mut total = 0;
         loop {
-            let done = client
-                .execute(&stmt, &[&before, &PURGE_BATCH])
+            let row = client
+                .query_one(&stmt, &[&before, &PURGE_BATCH])
                 .await
                 .map_err(classify)?;
-            total += done;
-            if done < PURGE_BATCH as u64 {
+            let done: i64 = decode(&row, "purged")?;
+            total += u64::try_from(done).unwrap_or(0);
+            if done < PURGE_BATCH {
                 return Ok(total);
             }
         }
@@ -2640,9 +2643,9 @@ mod tests {
     /// fixture: a start on a current schema runs no DDL, so such a change would never reach a
     /// database (ADR 0082, decision 10).
     #[test]
-    fn the_statements_equal_the_version_12_fixture() {
+    fn the_statements_equal_the_version_13_fixture() {
         assert_eq!(
-            SCHEMA_VERSION, 12,
+            SCHEMA_VERSION, 13,
             "a new version gets a fixture of its own"
         );
         let sql = Sql::new("adam_");
@@ -2651,16 +2654,16 @@ mod tests {
             "the fixture must hold the whole migration"
         );
         let mut generated = String::from(
-            "-- The schema version 12 that adam-store-postgres emits.\n\
-             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_12_fixture\n",
+            "-- The schema version 13 that adam-store-postgres emits.\n\
+             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_13_fixture\n",
         );
         generated.push_str(&sql.migrate.join(";\n\n"));
         generated.push_str(";\n");
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v12.sql");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v13.sql");
         if std::env::var_os("ADAM_WRITE_FIXTURE").is_some() {
             std::fs::write(path, &generated).expect("write the fixture");
         }
-        let fixture = include_str!("../tests/fixtures/schema-v12.sql");
+        let fixture = include_str!("../tests/fixtures/schema-v13.sql");
         assert_eq!(
             normalise(&(sql.migrate.join("; ") + ";")),
             normalise(fixture)

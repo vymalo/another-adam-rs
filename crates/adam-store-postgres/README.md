@@ -33,7 +33,7 @@ store alone (the one table the feature needs is still in the schema, below).
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
-* `PgStore::pool()`, `SCHEMA_VERSION` (11), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
+* `PgStore::pool()`, `SCHEMA_VERSION` (13), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and the state is the largest column, so a `RETURNING` that echoed it would parse it back on
   every transition. `load_run`, `load_head`, the claim, `open_run_for_conversation` and the listings
@@ -52,8 +52,8 @@ store alone (the one table the feature needs is still in the schema, below).
   does not delegate silently reads the whole state and loses the head. The wrappers in
   [`adam-store-testkit`](../adam-store-testkit/README.md) forward them.
 * `commit_run` writes the head, the body rows and the blob references **in the same transaction as
-  the version CAS** (the run row is locked `FOR UPDATE` first). A commit that writes none of them is
-  the single `UPDATE` it always was, so a delivery or a cancel pays no `BEGIN`.
+  the version CAS**, in one function call (the run row is locked `FOR NO KEY UPDATE` first). It sends only
+  the body rows after the length this store last saw for the run (a hint the function verifies).
 * The `Store` implementation: call `migrate()` once at boot (idempotent, safe
   from every replica). On a schema that is already current it runs no DDL and takes no table
   lock, so a start cannot deadlock with live traffic (see "Schema version 3").
@@ -263,7 +263,7 @@ condition is its `WHERE`. A start on a version 8 database creates the function a
 process of the earlier release keeps claiming with its own statement against the same rows, by the
 same rules. The function reads `created_at`, `updated_at`, `status` and the other columns it
 returns: a migration that alters one of them must drop and recreate it in the same transaction
-(a test that alters one calls `support::drop_claim_function` first).
+(a test that alters one calls `support::drop_sql_functions` first).
 
 ## Schema version 10: the L2 memory's lessons (feature `memory`)
 
@@ -343,6 +343,42 @@ database creates the functions and the column and stamps 12. The functions read 
 transaction (decision 10 of ADR 0082). The inline `insert_run` statement calls `<prefix>sched_at`, so a
 database must be migrated before a create (`tests/fixture.rs` inserts the old release's row by hand).
 
+## Schema version 13: every operation is one function call
+
+Slices R1, P6, P7, L1 and M1 of [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
+Every `Store` operation, reads included, is now **one** call of a function of the migration
+(`SELECT .. FROM <prefix>name($1 ..)`), and `PgMemory`'s three calls are functions too. The Rust side binds the
+parameters, calls, and maps the columns and the `AD` codes; it holds no SQL logic. No table changes.
+
+| Function | Form | What it is |
+|---|---|---|
+| `load_run`, `load_head`, `run_header`, `open_run`, `journal_get`, `journal_list`, `body_list`, `push_list`, `activity` | `LANGUAGE sql`, `BEGIN ATOMIC`, `STABLE` | the reads, naming every column they return |
+| `lease_until`, `blob_stored`, `get_blob`, `count_runs_prefix`, `count_runs_exact` | `LANGUAGE sql`, `RETURN`, `STABLE` | a scalar |
+| `list_runs_prefix`, `list_runs_exact` | `LANGUAGE sql`, `STABLE` | `ListTasks`: two functions (a prefix is an index range and an exact `starts_with`, an exact scope one equality) so each keeps its own plan; the bound of a prefix is an argument |
+| `create_run`, `push_put`, `put_blob` | `LANGUAGE sql`, `BEGIN ATOMIC` | one insert; a duplicate id or a second open run of a conversation is the server's unique violation, which the Rust side maps by the constraint; `put_blob` computes the size itself |
+| `renew_lease`, `release_lease`, `push_delete` | `LANGUAGE sql`, `BEGIN ATOMIC` | one `UPDATE` or `DELETE` that names its owner; `renew_lease` also checks the expiry |
+| `push_claim_due` (P6) | `LANGUAGE sql`, `BEGIN ATOMIC` | the claim of the push configurations: due, active, lease free, `FOR NO KEY UPDATE SKIP LOCKED`, leased, returned in claim order |
+| `push_commit` (P6) | PL/pgSQL, `VOLATILE` | locks the configuration, answers `missing` or `conflict` (with the winning version) before writing, else updates and clears the lease; was an `UPDATE` and, on a miss, a second statement |
+| `purge_finished` (P7) | PL/pgSQL, `VOLATILE` | one batch: finished runs of an agent, then the blobs no run references any more (the second delete must see the first's references gone); both counts back |
+| `purge_blobs`, `gc_body` (P7) | `LANGUAGE sql`, `BEGIN ATOMIC` | one batch of the blob sweep; the body generations of a run other than the one kept (run row locked first) |
+| `memory_recall` | `LANGUAGE sql`, `STABLE` | the active lessons of an audience, freshest first |
+| `memory_record`, `memory_retire` (M1) | PL/pgSQL, `VOLATILE` | take the audience's advisory lock, then **inside the one call** count what is served, refuse past the limit (`full`) and upsert; retire keeps `retired_at` of a retired lesson |
+
+* **`commit_run` sends only the new rows.** It takes `in_body_from`, the index of the first row sent, and the arrays hold
+  the rows from there. The store keeps a small bounded map of each run's last known body length (learnt from its own
+  commits and from the heads it serves); the function computes the real start under the run's lock and answers
+  `need_rows` (nothing written) when the hint was too high, and the store sends again from the start it names. A
+  missing or low hint costs bytes, never correctness; a cold store sends the whole transcript once.
+* **The sweep loop stays in Rust** (ADR 0082 decision 6): a procedure that commits between batches cannot run inside the
+  transaction the statement timeout opens, and `tests/purge.rs` shows both sides. A purge is one call per batch of
+  500 runs (and 500 blobs) instead of two statements.
+* **The locks** (L1): a write to a run locks the run row first, `FOR NO KEY UPDATE`; a journal append takes `FOR KEY SHARE`
+  (the run must exist; it blocks neither a commit nor another append); a write to a push configuration locks that row;
+  every claim is `SKIP LOCKED`; a lease call is one `UPDATE` that names its owner. `tests/concurrency.rs` holds each.
+* A migration that alters a column these functions name drops and recreates them: a test that alters one calls
+  `support::drop_sql_functions` first. The old, never released version 12 signature of `commit_run` is dropped by the
+  migration.
+
 ## Schema version and the owner column
 
 The owner column is schema version 2. Version 2 adds `<prefix>runs.owner TEXT`, the worker a pinned claim
@@ -408,8 +444,8 @@ serialization failure are `Transient`, a bad statement is `Internal` (needs the
 server), and an unreachable server is `Transient` (offline).
 `tests/fixtures/schema-v5.sql` is the schema exactly as the `sqlx` build emitted it: `tests/fixture.rs`
 applies it with `batch_execute`, opens the store and takes a create/load round trip with **no
-migration**, then migrates to the current version and commits a head and a body. `tests/fixtures/schema-v12.sql` is the
-current schema; a unit test (`the_statements_equal_the_version_12_fixture`) compares the live
+migration**, then migrates to the current version and commits a head and a body. `tests/fixtures/schema-v13.sql` is the
+current schema; a unit test (`the_statements_equal_the_version_13_fixture`) compares the live
 statements with it whitespace-normalised, so they cannot drift; `ADAM_WRITE_FIXTURE=1` regenerates it.
 The fixture is named for its version: a change to a statement, a function's included, without a bump
 of `SCHEMA_VERSION` shows as an edit of a released version's file.
@@ -419,7 +455,7 @@ one database included — and one explicit test that two scopes on one pool neve
 lessons; it reads `ADAM_TEST_POSTGRES_URL` through `adam_core::testing`, so `ADAM_TEST_REQUIRE_DB=1`
 makes a missing URL a failure.
 `tests/functions.rs` is ADR 0082's fresh-database test: it migrates a database of its own prefix,
-compares the functions in `pg_proc` with its list `FUNCTIONS` (`sched_at`, the claim, `journal_put` and `commit_run`; a slice that adds a
+compares the functions in `pg_proc` with its list `FUNCTIONS` (every function of the schema, `every_function_is_created_and_answers`; a slice that adds a
 function adds it there with a call) and calls each; it also checks that the comparison reports an
 unlisted and a missing function, that a version 6 database gets the functions, and that a version 8
 database gets the claim function and claims through the store. A unit test
@@ -428,7 +464,7 @@ with no object of the prefix left behind; `a_server_below_18_is_refused_before_a
 against a real older server when `ADAM_TEST_POSTGRES_BELOW_FLOOR_URL` names one (CI runs none, so
 it skips there).
 `tests/commit_function.rs` checks what the `Store` trait cannot see: the key is stored with the commit and cleared by the next, a retried commit that carries a body and blobs writes nothing again, sixteen concurrent copies of one commit land once, and `sched_at` equals the core\'s rule for every status. `tests/baseline.rs` is **not a test**: B1 of ADR 0094, an `#[ignore]`d measurement of every `Store` operation (statements the server executes per call, from `pg_stat_statements`, and p50/p99 latency over `ADAM_B1_N` calls, default 200); run `ADAM_TEST_POSTGRES_URL=.. cargo test -p adam-store-postgres --test baseline -- --ignored --nocapture`. It needs the module in `shared_preload_libraries` for the statement column (`n/a` without it).
-`tests/body_writers.rs` writes a foreign body row directly and proves the three resolutions (adopted,
+`tests/concurrency.rs` (L1): sixteen commits of one version, one winner and no rows from the losers; sixteen claimers of one run, one owner; a claim that skips a locked run; a commit that waits at the run lock before it writes; the lock mode of every write function by a `NOWAIT` probe; a lease call that checks its owner; the same for the push commit and claim. `tests/purge.rs`: the batch functions, the loop, and why a committing procedure is not used. `tests/memory.rs` adds sixteen writers on one audience that stay within its limit. `tests/body_writers.rs` writes a foreign body row directly and proves the three resolutions (adopted,
 collected after the orphan grace, `Conflict`), and `tests/head_view.rs` counts the calls
 `Runtime::view` makes (one lease, one head, no body) and `Runtime::state`'s (one head, one body).
 `tests/migrate.rs` builds a version 1 schema by hand with a legacy run, migrates it and checks the
