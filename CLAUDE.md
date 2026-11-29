@@ -76,7 +76,7 @@ cargo test -p adam --test ui              # `#[tool]` compile tests; the rustc-w
 docker compose up -d --wait               # the databases and mocks the tests use (docs/guides/testing.md)
 npm --prefix tools/docs-check ci          # once per clone
 node tools/docs-check/check-docs.mjs
-git config core.hooksPath .githooks       # once per clone: the local Conventional Commits hook
+git config core.hooksPath .githooks       # once per clone: the local hooks (Conventional Commits; cargo fmt --check on a commit that stages Rust)
 ```
 
 MSRV is `rust-version` in `Cargo.toml` (CI job `msrv`). Database suites need `ADAM_TEST_POSTGRES_URL` and
