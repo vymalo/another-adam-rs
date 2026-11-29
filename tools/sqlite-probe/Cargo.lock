@@ -3,9 +3,17 @@
 version = 4
 
 [[package]]
+name = "adam-cell"
+version = "0.7.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "adam-core"
 version = "0.7.0"
 dependencies = [
+ "adam-cell",
  "adam-error",
  "async-trait",
  "base64 0.22.1",
