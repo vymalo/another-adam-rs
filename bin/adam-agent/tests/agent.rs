@@ -1655,6 +1655,8 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
     let model = adam_service::ModelConfig {
         base_url: "not a url".into(),
         wire: adam_model::Wire::Responses,
+        anthropic_auth: adam_service::AnthropicAuth::ApiKey,
+        anthropic_version: adam_service::ANTHROPIC_VERSION.into(),
         api_key: String::new().into(),
         device_grant: None,
         injected_run: false,

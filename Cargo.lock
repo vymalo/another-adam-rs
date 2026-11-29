@@ -1163,6 +1163,7 @@ dependencies = [
  "adam-llm-agent",
  "adam-mcp",
  "adam-model",
+ "adam-model-anthropic",
  "adam-model-oauth",
  "adam-model-openai",
  "adam-model-responses",

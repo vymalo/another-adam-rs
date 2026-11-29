@@ -99,7 +99,7 @@ check "modelEchoReasoning and extraEnv MODEL_ECHO_REASONING together are refused
 # The model wire (ADR 0097): MODEL_WIRE is rendered only when config.modelWire is set, so every existing
 # value renders what it did (the default render equals the golden above).
 check "by default no MODEL_WIRE is rendered" lacks 'MODEL_WIRE'
-for wire in responses chat; do
+for wire in responses chat anthropic; do
   helm_reasoning --set config.modelWire=$wire > "$out"
   check "config.modelWire=$wire becomes MODEL_WIRE in the StatefulSet's env" \
     dhas StatefulSet "name: MODEL_WIRE"
@@ -111,6 +111,25 @@ check "modelWire other than responses, chat or anthropic is refused" \
   fails helm_reasoning --set config.modelWire=grpc
 check "modelWire and extraEnv MODEL_WIRE together are refused" \
   fails helm_reasoning --set config.modelWire=chat --set-string config.extraEnv.MODEL_WIRE=chat
+# The settings of the anthropic wire: rendered only when set, and only beside modelWire=anthropic.
+helm_reasoning --set config.modelWire=anthropic > "$out"
+check "modelWire=anthropic alone renders no MODEL_ANTHROPIC_* (the binary's defaults)" lacks 'MODEL_ANTHROPIC'
+helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=bearer \
+  --set-string config.modelAnthropicVersion=2023-06-01 > "$out"
+check "config.modelAnthropicAuth becomes MODEL_ANTHROPIC_AUTH" dhas StatefulSet "name: MODEL_ANTHROPIC_AUTH"
+check "... with its value" dhas StatefulSet 'value: "bearer"'
+check "config.modelAnthropicVersion becomes MODEL_ANTHROPIC_VERSION" dhas StatefulSet "name: MODEL_ANTHROPIC_VERSION"
+check "... with its value" dhas StatefulSet 'value: "2023-06-01"'
+helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=bearer --set config.role=control-plane > "$out"
+check "a control plane runs no model: it renders no MODEL_ANTHROPIC_*" lacks 'MODEL_ANTHROPIC'
+check "modelAnthropicAuth other than x-api-key or bearer is refused" \
+  fails helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=basic
+check "modelAnthropicAuth without modelWire anthropic is refused" \
+  fails helm_reasoning --set config.modelAnthropicAuth=bearer
+check "modelAnthropicVersion on the chat wire is refused" \
+  fails helm_reasoning --set config.modelWire=chat --set-string config.modelAnthropicVersion=2023-06-01
+check "modelAnthropicAuth and extraEnv MODEL_ANTHROPIC_AUTH together are refused" \
+  fails helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=bearer --set-string config.extraEnv.MODEL_ANTHROPIC_AUTH=bearer
 # The model's context window (ADR 0032 and ADR 0088 of adam-rs): DEFAULT_MODEL_CONTEXT_WINDOW, a count of
 # tokens, nothing by default. It rendered MODEL_CONTEXT_WINDOW, now the binary's deprecated alias, before.
 # envval <name> <value>: the StatefulSet sets the variable to that literal.
