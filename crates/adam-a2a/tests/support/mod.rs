@@ -2,9 +2,10 @@
 //! `InMemoryBackend`, the official client, and a webhook that records what it is sent.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{
@@ -297,11 +298,11 @@ impl Received {
 
 #[derive(Default)]
 struct WebhookState {
-    received: Mutex<Vec<Received>>,
-    script: Mutex<VecDeque<u16>>,
-    default_status: Mutex<Option<u16>>,
+    received: Cell<Vec<Received>>,
+    script: Cell<VecDeque<u16>>,
+    default_status: Cell<Option<u16>>,
     /// How long to hold each request before answering it.
-    delay: Mutex<Duration>,
+    delay: Cell<Duration>,
 }
 
 /// A local webhook: records every request, answers from a script and then a default status.
@@ -314,7 +315,7 @@ pub struct Webhook {
 impl Webhook {
     pub async fn start() -> Self {
         let state = Arc::new(WebhookState::default());
-        *state.default_status.lock().unwrap() = Some(200);
+        state.default_status.set(Some(200));
         let app = Router::new()
             .route("/hook", post(record))
             .route("/other/{id}", post(record))
@@ -333,21 +334,21 @@ impl Webhook {
 
     /// Answer every request that is not scripted with `status`.
     pub fn answer_with(&self, status: u16) {
-        *self.state.default_status.lock().unwrap() = Some(status);
+        self.state.default_status.set(Some(status));
     }
 
     /// Hold every request for `delay` before answering it (a slow webhook).
     pub fn answer_after(&self, delay: Duration) {
-        *self.state.delay.lock().unwrap() = delay;
+        self.state.delay.set(delay);
     }
 
     /// Answer the next requests with these statuses, then the default.
     pub fn script(&self, statuses: impl IntoIterator<Item = u16>) {
-        self.state.script.lock().unwrap().extend(statuses);
+        self.state.script.with(|state| state.extend(statuses));
     }
 
     pub fn all(&self) -> Vec<Received> {
-        self.state.received.lock().unwrap().clone()
+        self.state.received.get()
     }
 
     /// The requests the webhook accepted (answered 2xx), in order.
@@ -386,22 +387,23 @@ async fn record(
     headers: HeaderMap,
     body: Bytes,
 ) -> StatusCode {
-    let answered = state
-        .script
-        .lock()
-        .unwrap()
-        .pop_front()
-        .or(*state.default_status.lock().unwrap())
-        .unwrap_or(200);
-    let delay = *state.delay.lock().unwrap();
+    let answered = state.script.with(|inner| {
+        inner
+            .pop_front()
+            .or(state.default_status.get())
+            .unwrap_or(200)
+    });
+    let delay = state.delay.get();
     // Recorded on arrival, answered after the delay: a request in flight is already counted.
-    state.received.lock().unwrap().push(Received {
-        headers: headers
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("<binary>").to_owned()))
-            .collect(),
-        body: serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
-        answered,
+    state.received.with(|state| {
+        state.push(Received {
+            headers: headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_str().unwrap_or("<binary>").to_owned()))
+                .collect(),
+            body: serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null),
+            answered,
+        })
     });
     tokio::time::sleep(delay).await;
     StatusCode::from_u16(answered).unwrap()

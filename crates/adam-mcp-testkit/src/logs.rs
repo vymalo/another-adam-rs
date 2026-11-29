@@ -1,16 +1,17 @@
 //! Helpers for the tests of a client: what was logged, and waiting for a condition.
 
+use adam_cell::Cell;
 use std::cell::RefCell;
 use std::future::Future;
 use std::io::Write;
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The most a [`wait_until`] waits.
 const DEADLINE: Duration = Duration::from_secs(20);
 
 #[derive(Clone, Default)]
-struct Buffer(Arc<Mutex<Vec<u8>>>);
+struct Buffer(Arc<Cell<Vec<u8>>>);
 
 thread_local! {
     /// Where this thread's log lines go while a [`LogCapture`] lives on it.
@@ -26,11 +27,7 @@ impl Write for PerThread {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         CURRENT.with(|current| {
             if let Some(buffer) = current.borrow().as_ref() {
-                buffer
-                    .0
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .extend_from_slice(buf);
+                buffer.0.with(|state| state.extend_from_slice(buf));
             }
         });
         Ok(buf.len())
@@ -63,8 +60,9 @@ pub struct LogCapture {
 impl LogCapture {
     /// Start capturing on this thread.
     pub fn start() -> Self {
-        static INSTALL: Once = Once::new();
-        INSTALL.call_once(|| {
+        static INSTALL: adam_cell::OnceCell<()> = adam_cell::OnceCell::const_new();
+        // Installing twice is harmless (the second `set_global_default` is refused), as `get_or_init` needs.
+        adam_cell::get_or_init(&INSTALL, || {
             // A test binary that installed its own global subscriber keeps it; captures are then
             // empty, and the tests that read them fail loudly rather than pass silently.
             let _ = tracing::subscriber::set_global_default(
@@ -82,8 +80,7 @@ impl LogCapture {
 
     /// What was logged so far.
     pub fn text(&self) -> String {
-        String::from_utf8_lossy(&self.buffer.0.lock().unwrap_or_else(PoisonError::into_inner))
-            .into_owned()
+        String::from_utf8_lossy(&self.buffer.0.get()).into_owned()
     }
 }
 

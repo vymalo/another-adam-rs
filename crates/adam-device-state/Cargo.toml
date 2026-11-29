@@ -11,5 +11,8 @@ rust-version.workspace = true
 [dev-dependencies]
 adam-device-state-testkit = { workspace = true }
 
+[dependencies]
+adam-cell.workspace = true
+
 [lints]
 workspace = true

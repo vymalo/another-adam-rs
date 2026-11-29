@@ -89,6 +89,7 @@
 //! code the gate has seen. On an accepted red check the update is noted in a comment on the pull
 //! request. A branch that moved on the remote is not overwritten.
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -413,7 +414,7 @@ pub struct ToolEnv {
     pub inline_upload_threshold: u64,
     /// What a tool wants to add to its own result without being the one that builds it (a slot
     /// made while reading: which commit it holds): by call, taken by [`Gated`] when the call ends.
-    notices: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+    notices: Cell<std::collections::HashMap<String, Vec<String>>>,
 }
 
 impl ToolEnv {
@@ -441,7 +442,7 @@ impl ToolEnv {
             commands: Commands::new(),
             language_table: ServerTable::production(),
             inline_upload_threshold: adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
-            notices: std::sync::Mutex::default(),
+            notices: Cell::default(),
         }
     }
 
@@ -811,20 +812,13 @@ impl ToolEnv {
     /// helper learned that the tool's own text does not carry (see [`references::check_out`]).
     pub(crate) fn tell(&self, ctx: &ToolCtx, line: String) {
         self.notices
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(Self::call_key(ctx))
-            .or_default()
-            .push(line);
+            .with(|state| state.entry(Self::call_key(ctx)).or_default().push(line));
     }
 
     /// What was [`tell`](Self::tell)ed for the call `ctx` is running, once.
     fn told(&self, ctx: &ToolCtx) -> Vec<String> {
         self.notices
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&Self::call_key(ctx))
-            .unwrap_or_default()
+            .with(|state| state.remove(&Self::call_key(ctx)).unwrap_or_default())
     }
 
     /// The slot of the run's workspace that a tool **looks at**, or the message to give the model:

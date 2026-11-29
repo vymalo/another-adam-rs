@@ -10,10 +10,11 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use a2a::{Artifact, Message, Part, Role, Task, TaskState, TaskStatus};
@@ -126,7 +127,7 @@ fn last_tool_result(request: &ModelRequest, id: &str) -> (String, bool) {
     }
 }
 
-type Seen = Arc<Mutex<Vec<Option<String>>>>;
+type Seen = Arc<Cell<Vec<Option<String>>>>;
 
 /// An A2A server on a local port, behind bearer authentication, that notes the `Authorization`
 /// header of every request it gets.
@@ -164,7 +165,7 @@ impl Server {
                         .headers()
                         .get(axum::http::header::AUTHORIZATION)
                         .map(|v| v.to_str().unwrap().to_owned());
-                    seen.lock().unwrap().push(header);
+                    seen.with(|state| state.push(header));
                     next.run(request).await
                 },
             ));
@@ -187,7 +188,7 @@ impl Server {
 /// else completes it with the artifact `done: <text>`.
 #[derive(Clone)]
 struct Scripted {
-    state: Arc<Mutex<ScriptState>>,
+    state: Arc<Cell<ScriptState>>,
     /// The `GetTask` on which a task ends; the count of `usize::MAX` means never.
     done_after: Arc<AtomicUsize>,
     /// Hand back the task a repeated message id already made, as `adam-a2a-runtime` does.
@@ -228,15 +229,15 @@ impl Scripted {
     }
 
     fn submits(&self) -> Vec<Submit> {
-        self.state.lock().unwrap().submits.clone()
+        self.state.with(|state| state.submits.clone())
     }
 
     fn tasks(&self) -> usize {
-        self.state.lock().unwrap().tasks.len()
+        self.state.with(|state| state.tasks.len())
     }
 
     fn gets(&self) -> usize {
-        self.state.lock().unwrap().gets
+        self.state.with(|state| state.gets)
     }
 }
 
@@ -259,39 +260,40 @@ impl TaskBackend for Scripted {
     ) -> Result<Task, BackendError> {
         let text = message.text().unwrap_or_default().to_owned();
         let task = {
-            let mut state = self.state.lock().unwrap();
-            state.submits.push(Submit {
-                message_id: message.message_id.clone(),
-                text: text.clone(),
-                subject: caller.subject.clone(),
-            });
-            let known = state.by_message.get(&message.message_id).cloned();
-            match known.filter(|_| self.dedupe) {
-                Some(id) => state.tasks[&id].task.clone(),
-                None => {
-                    let id = a2a::new_task_id();
-                    let task = Task {
-                        id: id.clone(),
-                        context_id: a2a::new_context_id(),
-                        status: status(TaskState::Working, None),
-                        artifacts: None,
-                        history: None,
-                        metadata: None,
-                    };
-                    state
-                        .by_message
-                        .insert(message.message_id.clone(), id.clone());
-                    state.tasks.insert(
-                        id,
-                        Entry {
-                            task: task.clone(),
-                            text,
-                            gets: 0,
-                        },
-                    );
-                    task
+            self.state.with(|state| {
+                state.submits.push(Submit {
+                    message_id: message.message_id.clone(),
+                    text: text.clone(),
+                    subject: caller.subject.clone(),
+                });
+                let known = state.by_message.get(&message.message_id).cloned();
+                match known.filter(|_| self.dedupe) {
+                    Some(id) => state.tasks[&id].task.clone(),
+                    None => {
+                        let id = a2a::new_task_id();
+                        let task = Task {
+                            id: id.clone(),
+                            context_id: a2a::new_context_id(),
+                            status: status(TaskState::Working, None),
+                            artifacts: None,
+                            history: None,
+                            metadata: None,
+                        };
+                        state
+                            .by_message
+                            .insert(message.message_id.clone(), id.clone());
+                        state.tasks.insert(
+                            id,
+                            Entry {
+                                task: task.clone(),
+                                text,
+                                gets: 0,
+                            },
+                        );
+                        task
+                    }
                 }
-            }
+            })
         };
         if self.lose_first_response.swap(false, SeqCst) {
             return Err(BackendError::unavailable("the response was lost"));
@@ -300,54 +302,55 @@ impl TaskBackend for Scripted {
     }
 
     async fn get(&self, _caller: &Caller, task_id: &str) -> Result<Option<Task>, BackendError> {
-        let mut state = self.state.lock().unwrap();
-        state.gets += 1;
-        let Some(entry) = state.tasks.get_mut(task_id) else {
-            return Ok(None);
-        };
-        entry.gets += 1;
-        if entry.gets >= self.done_after.load(SeqCst)
-            && entry.task.status.state == TaskState::Working
-        {
-            if entry.text.contains("[fail]") {
-                entry.task.status = status(TaskState::Failed, Some("out of budget"));
-            } else if entry.text.contains("[file]") {
-                // A browser's answer: a line and a screenshot, the file `share_file` would make.
-                let mut shot = Part::raw(PNG.to_vec());
-                shot.filename = Some("page.png".into());
-                shot.media_type = Some("image/png".into());
-                entry.task.status = status(TaskState::Completed, None);
-                entry.task.artifacts = Some(vec![
-                    Artifact {
+        self.state.with(|state| {
+            state.gets += 1;
+            let Some(entry) = state.tasks.get_mut(task_id) else {
+                return Ok(None);
+            };
+            entry.gets += 1;
+            if entry.gets >= self.done_after.load(SeqCst)
+                && entry.task.status.state == TaskState::Working
+            {
+                if entry.text.contains("[fail]") {
+                    entry.task.status = status(TaskState::Failed, Some("out of budget"));
+                } else if entry.text.contains("[file]") {
+                    // A browser's answer: a line and a screenshot, the file `share_file` would make.
+                    let mut shot = Part::raw(PNG.to_vec());
+                    shot.filename = Some("page.png".into());
+                    shot.media_type = Some("image/png".into());
+                    entry.task.status = status(TaskState::Completed, None);
+                    entry.task.artifacts = Some(vec![
+                        Artifact {
+                            artifact_id: a2a::new_artifact_id(),
+                            name: None,
+                            description: None,
+                            parts: vec![Part::text("The page is blank.")],
+                            metadata: None,
+                            extensions: None,
+                        },
+                        Artifact {
+                            artifact_id: a2a::new_artifact_id(),
+                            name: Some("page.png".into()),
+                            description: None,
+                            parts: vec![shot],
+                            metadata: None,
+                            extensions: None,
+                        },
+                    ]);
+                } else {
+                    entry.task.status = status(TaskState::Completed, None);
+                    entry.task.artifacts = Some(vec![Artifact {
                         artifact_id: a2a::new_artifact_id(),
                         name: None,
                         description: None,
-                        parts: vec![Part::text("The page is blank.")],
+                        parts: vec![Part::text(format!("done: {}", entry.text))],
                         metadata: None,
                         extensions: None,
-                    },
-                    Artifact {
-                        artifact_id: a2a::new_artifact_id(),
-                        name: Some("page.png".into()),
-                        description: None,
-                        parts: vec![shot],
-                        metadata: None,
-                        extensions: None,
-                    },
-                ]);
-            } else {
-                entry.task.status = status(TaskState::Completed, None);
-                entry.task.artifacts = Some(vec![Artifact {
-                    artifact_id: a2a::new_artifact_id(),
-                    name: None,
-                    description: None,
-                    parts: vec![Part::text(format!("done: {}", entry.text))],
-                    metadata: None,
-                    extensions: None,
-                }]);
+                    }]);
+                }
             }
-        }
-        Ok(Some(entry.task.clone()))
+            Ok(Some(entry.task.clone()))
+        })
     }
 
     async fn cancel(&self, _caller: &Caller, task_id: &str) -> Result<Task, BackendError> {
@@ -509,7 +512,7 @@ async fn a_remote_subagent_is_called_polled_and_its_answer_comes_back() {
         );
 
         // Every request said who it was: the card, the send, each poll.
-        let seen = server.authorization.lock().unwrap().clone();
+        let seen = server.authorization.get();
         assert!(seen.len() >= 3, "{backend}: {seen:?}");
         for header in &seen {
             assert_eq!(header.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
@@ -646,7 +649,7 @@ async fn a_blank_prompt_is_an_error_result_and_sends_nothing() {
     .await;
     assert!(scripted.submits().is_empty());
     assert!(
-        server.authorization.lock().unwrap().is_empty(),
+        server.authorization.read(|state| state.is_empty()),
         "not even the card was fetched"
     );
 }
@@ -761,7 +764,7 @@ async fn a_card_that_points_the_token_at_another_origin_is_refused_before_anythi
     )
     .await;
     assert!(scripted.submits().is_empty(), "nothing was sent");
-    let seen = server.authorization.lock().unwrap().clone();
+    let seen = server.authorization.get();
     assert!(
         seen.iter()
             .all(|h| h.as_deref() == Some(&format!("Bearer {TOKEN}"))),
@@ -1243,7 +1246,7 @@ async fn a_local_subagent_calls_a_remote_subagent_declared_in_its_own_directory(
             child_run_id(child, "r1").to_string(),
             "{backend}"
         );
-        for header in server.authorization.lock().unwrap().iter() {
+        for header in server.authorization.get() {
             assert_eq!(header.as_deref(), Some(format!("Bearer {TOKEN}").as_str()));
         }
     }

@@ -17,10 +17,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
+use adam_cell::Cell;
 use adam_workspace::{
     EnvError, EnvProgress, EnvSession, EnvStep, EnvStepState, Environment, RunWorkspace,
 };
@@ -82,71 +83,49 @@ pub(crate) struct Inner {
     watch_warned: AtomicBool,
     /// Makes the ids of commands unique across restarts of the coder.
     pub(crate) epoch: String,
-    locks: StdMutex<HashMap<String, Arc<Mutex<()>>>>,
+    locks: Cell<HashMap<String, Arc<Mutex<()>>>>,
     /// When a command last used the pod of a run, in this process.
-    used: StdMutex<HashMap<String, Instant>>,
+    used: Cell<HashMap<String, Instant>>,
     /// The image each run chose, when one did (`use_repository_environment`, ADR 0052): `Some(None)`
     /// is a run sent back to the deployment's image. The pod's annotation is the durable record;
     /// this is what this process has read or been told.
-    images: StdMutex<HashMap<String, Option<String>>>,
+    images: Cell<HashMap<String, Option<String>>>,
 }
 
 impl Inner {
     /// Note that the pod of `run` is in use now.
     pub(crate) fn touch(&self, run: &str) {
         self.used
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(run.to_owned(), Instant::now());
+            .with(|state| state.insert(run.to_owned(), Instant::now()));
     }
 
     fn lock_of(&self, run: &str) -> Arc<Mutex<()>> {
-        Arc::clone(
-            self.locks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .entry(run.to_owned())
-                .or_default(),
-        )
+        self.locks
+            .with(|state| Arc::clone(state.entry(run.to_owned()).or_default()))
     }
 
     /// What this process holds of a run that is over: its lock, its clock and its image choice.
     fn forget(&self, run: &str) {
         self.forget_pod(run);
-        self.images
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(run);
+        self.images.with(|state| state.remove(run));
     }
 
     /// What this process holds of a run whose pod is gone and whose run is not (the idle sweep):
     /// the image choice is the run's and outlives the pod, so it stays.
     fn forget_pod(&self, run: &str) {
-        self.locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(run);
-        self.used
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(run);
+        self.locks.with(|state| state.remove(run));
+        self.used.with(|state| state.remove(run));
     }
 
     /// The image this process knows `run` chose: `Some(None)` is the deployment's image, and `None`
     /// is "not read yet" (a run this process has not made a pod for).
     fn wanted_image(&self, run: &str) -> Option<Option<String>> {
-        self.images
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(run)
-            .cloned()
+        self.images.read(|state| state.get(run).cloned())
     }
 
     fn remember_image(&self, run: &str, image: Option<String>) {
         self.images
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(run.to_owned(), image);
+            .with(|state| state.insert(run.to_owned(), image));
     }
 
     /// Say that the watch of the run pod cannot be kept: the first one at `warn`, so a missing
@@ -162,12 +141,12 @@ impl Inner {
 
     /// How long the pod of `run` has not been used, counting from now when it was never seen.
     fn idle_for(&self, run: &str) -> Duration {
-        self.used
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .entry(run.to_owned())
-            .or_insert_with(Instant::now)
-            .elapsed()
+        self.used.with(|state| {
+            state
+                .entry(run.to_owned())
+                .or_insert_with(Instant::now)
+                .elapsed()
+        })
     }
 
     async fn delete(&self, name: &str) -> Result<(), EnvError> {
@@ -312,9 +291,9 @@ impl KubeEnvironment {
                 counter: AtomicU64::new(1),
                 watch_warned: AtomicBool::new(false),
                 epoch,
-                locks: StdMutex::default(),
-                used: StdMutex::default(),
-                images: StdMutex::default(),
+                locks: Cell::default(),
+                used: Cell::default(),
+                images: Cell::default(),
             }),
         }
     }

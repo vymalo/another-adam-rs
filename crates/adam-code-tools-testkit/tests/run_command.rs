@@ -7,9 +7,10 @@
 //! (`output` is unit-tested in `adam_code_tools::output`.)
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use adam_code_tools::inspect::run_command;
 use adam_code_tools::shell::MissingTool;
@@ -33,7 +34,7 @@ struct Scripted {
     verdict: Result<Settled, String>,
     /// What the workspace says of a missing tool.
     missing: Option<String>,
-    guarded: Mutex<Vec<Guarding>>,
+    guarded: Cell<Vec<Guarding>>,
     after_runs: AtomicUsize,
 }
 
@@ -43,7 +44,7 @@ impl Scripted {
             inner: DirWorkspace::new([SECRET]).place("work", dir).unwrap(),
             verdict,
             missing: None,
-            guarded: Mutex::default(),
+            guarded: Cell::default(),
             after_runs: AtomicUsize::new(0),
         }
     }
@@ -112,7 +113,7 @@ impl CommandWorkspace for Scripted {
         _place: &Place,
         guarding: Guarding,
     ) -> Result<Box<dyn CommandGuard>, String> {
-        self.guarded.lock().unwrap().push(guarding);
+        self.guarded.with(|state| state.push(guarding));
         self.verdict
             .clone()
             .map(|settled| Box::new(Guard(settled)) as Box<dyn CommandGuard>)
@@ -236,7 +237,7 @@ async fn an_unchanged_or_unwatched_look_is_the_result_with_no_note() {
             "{verdict:?}"
         );
         assert_eq!(said, ["running: echo hi"], "{verdict:?}");
-        assert_eq!(*ws.guarded.lock().unwrap(), [Guarding::Look]);
+        assert_eq!(ws.guarded.get(), [Guarding::Look]);
         assert_eq!(ws.after_runs.load(Ordering::SeqCst), 0);
     }
 }
@@ -344,7 +345,7 @@ async fn a_refusal_before_the_guard_has_no_note() {
         assert!(out.content.contains(said), "{said}: {}", out.content);
         assert!(!out.content.contains(NOTE), "{said}: {}", out.content);
     }
-    assert!(ws.guarded.lock().unwrap().is_empty());
+    assert!(ws.guarded.read(|state| state.is_empty()));
     assert!(progress(&sink).is_empty());
 }
 

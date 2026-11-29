@@ -1,10 +1,11 @@
 //! Worktree behaviour against local bare repositories (no network).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use adam_error::Classify;
 use adam_workspace::{
@@ -342,11 +343,11 @@ struct Logs {
 }
 
 #[derive(Clone, Default)]
-struct Sink(Arc<Mutex<Vec<u8>>>);
+struct Sink(Arc<Cell<Vec<u8>>>);
 
 impl std::io::Write for Sink {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        self.0.with(|state| state.extend_from_slice(bytes));
         Ok(bytes.len())
     }
 
@@ -381,7 +382,7 @@ impl Logs {
 
     /// What was logged since the last call.
     fn take(&self) -> String {
-        String::from_utf8_lossy(&std::mem::take(&mut *self.sink.0.lock().unwrap())).into_owned()
+        String::from_utf8_lossy(&self.sink.0.take()).into_owned()
     }
 }
 
@@ -1561,13 +1562,13 @@ async fn credentials_errors_propagate() {
 /// Counts how often the token is requested, and for whom.
 #[derive(Default)]
 struct Spy {
-    asked: std::sync::Mutex<Vec<String>>,
+    asked: Cell<Vec<String>>,
 }
 
 #[async_trait::async_trait]
 impl GitCredentials for Spy {
     async fn token_for(&self, repo: &RepoRef) -> Result<secrecy::SecretString, WorkspaceError> {
-        self.asked.lock().unwrap().push(repo.url.clone());
+        self.asked.with(|state| state.push(repo.url.clone()));
         Ok(secrecy::SecretString::from(TOKEN.to_owned()))
     }
 }
@@ -1633,9 +1634,9 @@ async fn token_is_never_sent_to_a_host_outside_the_allowlist() {
         "the evil host must not be contacted at all"
     );
     assert!(
-        spy.asked.lock().unwrap().is_empty(),
+        spy.asked.read(|state| state.is_empty()),
         "the token must not even be requested for a refused host: {:?}",
-        spy.asked.lock().unwrap()
+        spy.asked.get()
     );
     assert!(
         !root.join("git").exists(),
@@ -1756,7 +1757,7 @@ async fn local_paths_are_refused_unless_allowed() {
         .await
         .unwrap();
     assert!(
-        spy.asked.lock().unwrap().is_empty(),
+        spy.asked.read(|state| state.is_empty()),
         "local remotes get no credentials"
     );
 }
@@ -1795,7 +1796,7 @@ fn check_repository_is_the_policy_alone() {
         "{err}"
     );
     assert!(
-        spy.asked.lock().unwrap().is_empty(),
+        spy.asked.read(|state| state.is_empty()),
         "no credential was asked for"
     );
     assert!(!root.exists(), "nothing was created");

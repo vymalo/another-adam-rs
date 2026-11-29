@@ -66,6 +66,7 @@ mod memory;
 #[cfg(feature = "memory")]
 pub use memory::PgMemory;
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -283,31 +284,26 @@ pub struct PgStore {
 /// under the run's lock and refuses a hint that is too high (`need_rows`), so a stale or missing
 /// entry costs bytes, never correctness. Bounded: a full map is emptied.
 #[derive(Clone, Debug, Default)]
-struct BodyHints(Arc<std::sync::Mutex<std::collections::HashMap<Uuid, usize>>>);
+struct BodyHints(Arc<Cell<std::collections::HashMap<Uuid, usize>>>);
 
 impl BodyHints {
     const MAX: usize = 4096;
 
-    fn map(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<Uuid, usize>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
     fn get(&self, run: Uuid) -> Option<usize> {
-        self.map().get(&run).copied()
+        self.0.read(|state| state.get(&run).copied())
     }
 
     fn set(&self, run: Uuid, len: usize) {
-        let mut map = self.map();
-        if map.len() >= Self::MAX && !map.contains_key(&run) {
-            map.clear();
-        }
-        map.insert(run, len);
+        self.0.with(|map| {
+            if map.len() >= Self::MAX && !map.contains_key(&run) {
+                map.clear();
+            }
+            map.insert(run, len);
+        })
     }
 
     fn forget(&self, run: Uuid) {
-        self.map().remove(&run);
+        self.0.with(|state| state.remove(&run));
     }
 
     /// Learn from a record a reader was served: a head names `body.len`.

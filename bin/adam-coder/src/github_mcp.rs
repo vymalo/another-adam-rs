@@ -336,7 +336,8 @@ fn ask_for_one_account(target: &Target) -> ToolError {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
 
     use adam_workspace::{GitCredentials, HostScoped, ScopedToken, StaticToken, WorkspaceError};
     use secrecy::ExposeSecret as _;
@@ -362,15 +363,15 @@ mod tests {
     /// Credentials that remember what they were asked for and answer with a token that names it.
     #[derive(Default)]
     struct Recording {
-        asked: Mutex<Vec<String>>,
-        fail: Mutex<Option<WorkspaceError>>,
+        asked: Cell<Vec<String>>,
+        fail: Cell<Option<WorkspaceError>>,
     }
 
     #[async_trait]
     impl GitCredentials for Recording {
         async fn token_for(&self, repo: &RepoRef) -> Result<SecretString, WorkspaceError> {
-            self.asked.lock().unwrap().push(repo.url.clone());
-            match self.fail.lock().unwrap().take() {
+            self.asked.with(|state| state.push(repo.url.clone()));
+            match self.fail.with(|state| state.take()) {
                 Some(e) => Err(e),
                 None => Ok(SecretString::from(format!("ghs_token_for_{}", repo.url))),
             }
@@ -424,7 +425,7 @@ mod tests {
         assert_eq!(token_of, "ghs_token_for_https://github.com/acme/-");
         // The arguments are the model's: nothing outside [A-Za-z0-9._-] is put into a URL, and the
         // host is never the model's to choose.
-        creds.asked.lock().unwrap().clear();
+        creds.asked.with(|state| state.clear());
         for (owner, name) in [
             ("evil.example/x", "r"),
             ("a", "b?c=d"),
@@ -439,7 +440,7 @@ mod tests {
             )
             .await;
         }
-        let asked = creds.asked.lock().unwrap().clone();
+        let asked = creds.asked.get();
         assert_eq!(
             asked, ["https://github.com/-/-"; 5],
             "an unusable name falls back to the placeholder, on the configured host"
@@ -585,7 +586,7 @@ mod tests {
                 false,
             ),
         ] {
-            *creds.fail.lock().unwrap() = Some(failure);
+            creds.fail.set(Some(failure));
             let err = bearer
                 .for_call("get_file_contents", &args(call.clone()))
                 .await
@@ -634,9 +635,9 @@ mod tests {
             );
         }
         assert!(
-            creds.asked.lock().unwrap().is_empty(),
+            creds.asked.read(|state| state.is_empty()),
             "the credentials were not asked: {:?}",
-            creds.asked.lock().unwrap()
+            creds.asked.get()
         );
         // One account, however it is named, is served from that account's installation.
         for (tool, arguments, url) in [
@@ -673,9 +674,9 @@ mod tests {
             );
         }
         // A refusal of the credentials (not installed, not on the list) is the model's to read.
-        *creds.fail.lock().unwrap() = Some(WorkspaceError::Auth(
+        creds.fail.set(Some(WorkspaceError::Auth(
             "the GitHub App `x` is not installed on `acme`".to_owned(),
-        ));
+        )));
         let err = bearer
             .for_call(
                 "list_branches",
@@ -707,7 +708,7 @@ mod tests {
             why.contains("not a user") && why.contains("GitHub App"),
             "{why}"
         );
-        assert!(creds.asked.lock().unwrap().is_empty());
+        assert!(creds.asked.read(|state| state.is_empty()));
         // With a token or a pinned installation it is asked for like the rest.
         let one = bearer(&creds, false);
         assert_eq!(

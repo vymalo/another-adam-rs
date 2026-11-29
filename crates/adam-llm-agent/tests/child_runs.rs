@@ -7,8 +7,9 @@
 //! wait for a state with a deadline.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::OnceCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, JournalEntry, MemoryStore, NewRun, RunId, RunStatus};
@@ -87,7 +88,7 @@ fn spec(name: &str) -> ToolSpec {
     }
 }
 
-type RtCell = Arc<OnceLock<Runtime>>;
+type RtCell = Arc<OnceCell<Runtime>>;
 
 /// A gate a step waits at until the test lets it go.
 #[derive(Default)]

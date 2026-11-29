@@ -40,7 +40,7 @@
 //!
 //! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
 
-use std::sync::OnceLock;
+use adam_cell::OnceCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adam_core::turn::{
@@ -439,7 +439,7 @@ impl Sealer {
 /// key the others refuse.
 #[derive(Default)]
 pub(crate) struct SignatureCache {
-    set: OnceLock<KeySet>,
+    set: OnceCell<KeySet>,
     /// A signed entry is in the run's journal: one this transition wrote, or one a list found.
     /// Only ever raised.
     signed: AtomicBool,
@@ -459,7 +459,7 @@ impl SignatureCache {
             return Ok(set);
         }
         let set = sealer.key_set().await?;
-        Ok(self.set.get_or_init(|| set))
+        Ok(adam_cell::get_or_init(&self.set, || set))
     }
 
     /// Whether the run's journal is known to hold a signed entry, or `None` when it has not been

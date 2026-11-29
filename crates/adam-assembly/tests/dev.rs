@@ -8,10 +8,11 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task, TaskState, TaskStatus};
@@ -776,12 +777,12 @@ async fn vars_and_state_from_code_are_applied_on_every_load() {
     assert!(matches!(error, Error::Build { .. }), "{error}");
 
     let env = Arc::new(Env);
-    let tone = Arc::new(Mutex::new("formal".to_owned()));
+    let tone = Arc::new(Cell::new("formal".to_owned()));
     let live = builder(dir.path(), &model)
         .tools(tools())
         .configure({
             let (n, tone) = (name.clone(), tone.clone());
-            move |def| def.agent_var(&n, "tone", tone.lock().unwrap().clone())
+            move |def| def.agent_var(&n, "tone", tone.get())
         })
         .configure_bound(move |bound| bound.state(env.clone()))
         .load()
@@ -789,7 +790,7 @@ async fn vars_and_state_from_code_are_applied_on_every_load() {
     assert_eq!(live.info()[0].prompt, "Answer in a formal style.");
 
     // The value is read again on a reload, and so is the state (the build would fail without it).
-    *tone.lock().unwrap() = "casual".into();
+    tone.set("casual".into());
     edit(dir.path(), FILE, &file("Speak in a {{tone}} way."));
     live.reload().unwrap();
     assert_eq!(live.info()[0].prompt, "Speak in a casual way.");
@@ -799,7 +800,7 @@ async fn vars_and_state_from_code_are_applied_on_every_load() {
 
 const VAR: &str = "BILLING_AGENT_TOKEN";
 
-type Seen = Arc<Mutex<Vec<Option<String>>>>;
+type Seen = Arc<Cell<Vec<Option<String>>>>;
 
 /// An A2A server behind bearer authentication that notes the `Authorization` header of every
 /// request.
@@ -828,7 +829,7 @@ impl Server {
                         .headers()
                         .get(axum::http::header::AUTHORIZATION)
                         .map(|v| v.to_str().unwrap().to_owned());
-                    seen.lock().unwrap().push(header);
+                    seen.with(|state| state.push(header));
                     next.run(request).await
                 },
             ));
@@ -1002,12 +1003,12 @@ async fn a_reload_keeps_the_remote_round_agent_and_its_token_until_a_restart() {
     let store: DynStore = Arc::new(MemoryStore::new());
     let dir = tempfile::tempdir().unwrap();
     write_all(dir.path(), &remote_root(&name, "Root.", &server.card_url()));
-    let token = Arc::new(Mutex::new("old-token-0000".to_owned()));
+    let token = Arc::new(Cell::new("old-token-0000".to_owned()));
     let model = Arc::new(MockModel::new());
     let live = builder(dir.path(), &model)
         .configure({
             let token = token.clone();
-            move |def| def.env(VAR, token.lock().unwrap().clone())
+            move |def| def.env(VAR, token.get())
         })
         .configure_bound(|bound| bound.wait_poll(Duration::from_millis(30)))
         .load()
@@ -1032,7 +1033,7 @@ async fn a_reload_keeps_the_remote_round_agent_and_its_token_until_a_restart() {
 
     // The reload binds with the new token, and the round agent of the first load still sends
     // the old one.
-    *token.lock().unwrap() = "new-token-1111".into();
+    token.set("new-token-1111".into());
     live.reload().unwrap();
     model
         .push_tool_calls(vec![ask_billing("c2")])
@@ -1041,7 +1042,7 @@ async fn a_reload_keeps_the_remote_round_agent_and_its_token_until_a_restart() {
     wait_done(&rt, run).await;
     worker.stop().await;
     assert!(report(3).contains("report: failed"), "{}", report(3));
-    let seen = server.authorization.lock().unwrap().clone();
+    let seen = server.authorization.get();
     assert!(
         seen.iter()
             .all(|h| h.as_deref() == Some("Bearer old-token-0000")),

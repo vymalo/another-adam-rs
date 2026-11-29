@@ -573,6 +573,8 @@ jobs:
   # pushes that, only on main (ANR-1696). The image that ran the smoke tests and the e2e is the one
   # whose layers this rebuild reuses.
   image-push:
+    # This name is a contract: release.yml's gate waits for a job so named on the tag's commit, and
+    # tools/release/check-gate-job.sh (ci.yml) fails when the two differ. Rename both together.
     name: push the image once the checks pass
     needs: [image, helm, dockerfile, scripts]
     if: needs.image.outputs.ready == 'true'

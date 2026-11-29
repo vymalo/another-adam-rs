@@ -3,9 +3,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 #![cfg(all(feature = "github", feature = "test-util"))]
 
+use adam_cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_error::{Classify, ErrorClass};
@@ -30,19 +31,19 @@ fn repo() -> RepoRef {
 
 /// A clock a test moves.
 #[derive(Clone)]
-struct TestClock(Arc<Mutex<Timestamp>>);
+struct TestClock(Arc<Cell<Timestamp>>);
 
 impl TestClock {
     fn at(rfc3339: &str) -> Self {
-        Self(Arc::new(Mutex::new(rfc3339.parse::<Timestamp>().unwrap())))
+        Self(Arc::new(Cell::new(rfc3339.parse::<Timestamp>().unwrap())))
     }
 
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap()
+        self.0.get()
     }
 
     fn advance(&self, by: SignedDuration) {
-        *self.0.lock().unwrap() += by;
+        self.0.with(|state| *state += by);
     }
 
     fn as_fn(&self) -> impl Fn() -> Timestamp + Send + Sync + 'static {
@@ -58,7 +59,7 @@ struct Mint {
     clock: TestClock,
     minted: Arc<AtomicUsize>,
     /// The claims of every JWT it accepted.
-    claims: Arc<Mutex<Vec<Value>>>,
+    claims: Arc<Cell<Vec<Value>>>,
     delay: Duration,
 }
 
@@ -72,7 +73,7 @@ impl Respond for Mint {
             .unwrap_or_default();
         match self.key.verify_jwt(jwt) {
             Ok(claims) => {
-                self.claims.lock().unwrap().push(claims);
+                self.claims.with(|state| state.push(claims));
                 let n = self.minted.fetch_add(1, Ordering::SeqCst) + 1;
                 ResponseTemplate::new(201)
                     .set_delay(self.delay)
@@ -94,7 +95,7 @@ struct Rig {
     key: Arc<TestAppKey>,
     clock: TestClock,
     minted: Arc<AtomicUsize>,
-    claims: Arc<Mutex<Vec<Value>>>,
+    claims: Arc<Cell<Vec<Value>>>,
 }
 
 impl Rig {
@@ -107,7 +108,7 @@ impl Rig {
         let key = Arc::new(TestAppKey::generate());
         let clock = TestClock::at("2026-10-01T12:00:00Z");
         let minted = Arc::new(AtomicUsize::new(0));
-        let claims = Arc::new(Mutex::new(Vec::new()));
+        let claims = Arc::new(Cell::new(Vec::new()));
         Mock::given(method("POST"))
             .and(path(MINT_PATH))
             .and(header("accept", "application/vnd.github+json"))
@@ -190,20 +191,21 @@ async fn a_token_is_minted_with_a_jwt_the_apps_key_signed_and_is_what_the_rest_a
     // The listing and the creation both used the one token; one JWT was traded for it, signed with
     // the App's key (the mock checked the signature), saying what GitHub asks for.
     assert_eq!(rig.minted.load(Ordering::SeqCst), 1);
-    let claims = rig.claims.lock().unwrap();
-    assert_eq!(claims.len(), 1);
-    let now = rig.clock.now().as_second();
-    assert_eq!(claims[0]["iss"], 12345);
-    assert_eq!(
-        claims[0]["iat"],
-        now - 60,
-        "a minute ago, against clock drift"
-    );
-    assert_eq!(
-        claims[0]["exp"],
-        now + 540,
-        "nine minutes ahead: at most ten"
-    );
+    rig.claims.with(|claims| {
+        assert_eq!(claims.len(), 1);
+        let now = rig.clock.now().as_second();
+        assert_eq!(claims[0]["iss"], 12345);
+        assert_eq!(
+            claims[0]["iat"],
+            now - 60,
+            "a minute ago, against clock drift"
+        );
+        assert_eq!(
+            claims[0]["exp"],
+            now + 540,
+            "nine minutes ahead: at most ten"
+        );
+    })
 }
 
 #[tokio::test]
@@ -218,7 +220,10 @@ async fn a_client_id_is_the_issuer_as_a_string_and_a_pkcs8_key_signs_too() {
     .unwrap()
     .with_clock(rig.clock.as_fn());
     assert_eq!(rig.token(&app).await, "ghs_mock1");
-    assert_eq!(rig.claims.lock().unwrap()[0]["iss"], "Iv23liClientId");
+    assert_eq!(
+        rig.claims.with(|state| state[0]["iss"].clone()),
+        "Iv23liClientId"
+    );
 }
 
 #[tokio::test]
@@ -236,9 +241,10 @@ async fn a_token_is_kept_until_five_minutes_before_it_expires_and_then_replaced(
     assert_eq!(rig.token(&app).await, "ghs_mock2");
     assert_eq!(rig.minted.load(Ordering::SeqCst), 2);
     {
-        let claims = rig.claims.lock().unwrap();
-        assert_eq!(claims[1]["iat"], rig.clock.now().as_second() - 60);
-        assert_ne!(claims[0]["iat"], claims[1]["iat"]);
+        rig.claims.with(|claims| {
+            assert_eq!(claims[1]["iat"], rig.clock.now().as_second() - 60);
+            assert_ne!(claims[0]["iat"], claims[1]["iat"]);
+        })
     }
     // And the new one is kept in its turn.
     rig.clock.advance(SignedDuration::from_mins(30));
@@ -423,7 +429,7 @@ async fn a_failed_mint_is_tried_again_and_the_jwt_is_never_in_the_error() {
     struct Echo {
         key: Arc<TestAppKey>,
         calls: Arc<AtomicUsize>,
-        seen: Arc<Mutex<Vec<String>>>,
+        seen: Arc<Cell<Vec<String>>>,
     }
     impl Respond for Echo {
         fn respond(&self, request: &Request) -> ResponseTemplate {
@@ -434,7 +440,7 @@ async fn a_failed_mint_is_tried_again_and_the_jwt_is_never_in_the_error() {
                 .and_then(|v| v.strip_prefix("Bearer "))
                 .unwrap_or_default()
                 .to_owned();
-            self.seen.lock().unwrap().push(jwt.clone());
+            self.seen.with(|state| state.push(jwt.clone()));
             assert!(self.key.verify_jwt(&jwt).is_ok());
             if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 // A server that repeats what it was sent.
@@ -450,7 +456,7 @@ async fn a_failed_mint_is_tried_again_and_the_jwt_is_never_in_the_error() {
     }
     let server = MockServer::start().await;
     let key = Arc::new(TestAppKey::generate());
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     Mock::given(method("POST"))
         .and(path(MINT_PATH))
         .respond_with(Echo {
@@ -468,7 +474,7 @@ async fn a_failed_mint_is_tried_again_and_the_jwt_is_never_in_the_error() {
     )
     .unwrap();
     let err = app.token_for(&repo()).await.unwrap_err();
-    let jwt = seen.lock().unwrap()[0].clone();
+    let jwt = seen.with(|state| state[0].clone());
     assert!(!jwt.is_empty());
     assert!(matches!(err, WorkspaceError::Auth(_)), "{err:?}");
     assert!(
@@ -479,7 +485,7 @@ async fn a_failed_mint_is_tried_again_and_the_jwt_is_never_in_the_error() {
     // The next call is a new try, and succeeds.
     let token = app.token_for(&repo()).await.unwrap();
     assert_eq!(token.expose_secret(), "ghs_second");
-    assert_eq!(seen.lock().unwrap().len(), 2);
+    assert_eq!(seen.read(|state| state.len()), 2);
 }
 
 #[tokio::test]
@@ -572,7 +578,7 @@ struct State {
 struct Fake {
     key: Arc<TestAppKey>,
     clock: TestClock,
-    state: Arc<Mutex<State>>,
+    state: Arc<Cell<State>>,
     lookup_delay: Duration,
     mint_delay: Duration,
 }
@@ -597,7 +603,7 @@ impl Respond for Fake {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.strip_prefix("Bearer "))
             .unwrap_or_default();
-        let mut state = self.state.lock().unwrap();
+        self.state.with(|state| {
         let path = request.url.path().to_owned();
         state.log.push(format!("{} {path}", request.method));
         match self.key.verify_jwt(jwt) {
@@ -664,6 +670,7 @@ impl Respond for Fake {
             }
             _ => ResponseTemplate::new(404),
         }
+    })
     }
 }
 
@@ -671,7 +678,7 @@ struct World {
     server: MockServer,
     key: Arc<TestAppKey>,
     clock: TestClock,
-    state: Arc<Mutex<State>>,
+    state: Arc<Cell<State>>,
 }
 
 fn repo_of(owner: &str) -> RepoRef {
@@ -687,7 +694,7 @@ impl World {
         let server = MockServer::start().await;
         let key = Arc::new(TestAppKey::generate());
         let clock = TestClock::at("2026-10-03T12:00:00Z");
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Cell::new(State::default()));
         Mock::given(wiremock::matchers::any())
             .respond_with(Fake {
                 key: key.clone(),
@@ -723,19 +730,21 @@ impl World {
     }
 
     fn install_as(&self, name: &str, kind: Kind, id: u64, login: &str) {
-        self.state.lock().unwrap().installs.insert(
-            name.to_ascii_lowercase(),
-            Install {
-                kind,
-                id,
-                login: login.to_owned(),
-                suspended: false,
-            },
-        );
+        self.state.with(|state| {
+            state.installs.insert(
+                name.to_ascii_lowercase(),
+                Install {
+                    kind,
+                    id,
+                    login: login.to_owned(),
+                    suspended: false,
+                },
+            )
+        });
     }
 
     fn with_state<T>(&self, f: impl FnOnce(&mut State) -> T) -> T {
-        f(&mut self.state.lock().unwrap())
+        self.state.with(f)
     }
 
     fn log(&self) -> Vec<String> {

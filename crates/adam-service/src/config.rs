@@ -2535,6 +2535,7 @@ fn parse_max_call_secs(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec
 
 #[cfg(test)]
 mod tests {
+    use adam_cell::Cell;
     use std::collections::HashMap;
 
     use secrecy::ExposeSecret;
@@ -3989,10 +3990,10 @@ mod tests {
     /// The `warn`-and-above logs of the current thread while `f` runs.
     fn warnings_of<T>(f: impl FnOnce() -> T) -> (T, String) {
         #[derive(Clone, Default)]
-        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        struct Sink(std::sync::Arc<Cell<Vec<u8>>>);
         impl std::io::Write for Sink {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
+                self.0.with(|state| state.extend_from_slice(buf));
                 Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -4012,7 +4013,7 @@ mod tests {
             .with_ansi(false)
             .finish();
         let out = tracing::subscriber::with_default(subscriber, f);
-        let logs = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        let logs = String::from_utf8_lossy(&sink.0.get()).into_owned();
         (out, logs)
     }
 

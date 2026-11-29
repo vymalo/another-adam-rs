@@ -8589,7 +8589,7 @@ async fn sealing_rig() -> (Rig, Arc<common::FakeEnvironment>) {
 
 /// What the environment was asked to seal: the run, and the slots the workspace had by then.
 fn sealed(fake: &common::FakeEnvironment) -> Vec<(String, Vec<String>)> {
-    fake.sealed.lock().unwrap().clone()
+    fake.sealed.get()
 }
 
 /// The directory name of the slot a repository added by `prepare` gets.
@@ -8670,12 +8670,12 @@ async fn publish_scratch_seals_the_environment_after_it_adds_the_repositorys_slo
 #[tokio::test]
 async fn a_seal_that_cannot_be_done_now_is_told_in_the_result_and_the_slot_stays() {
     let (rig, fake) = sealing_rig().await;
-    *fake.seal_fails.lock().unwrap() = Some(|| {
+    fake.seal_fails.set(Some(|| {
         EnvError::Unavailable(format!(
             "the run's workspace has a slot its pod does not mount, and a command is running in the pod; key {}",
             common::MODEL_KEY
         ))
-    });
+    }));
 
     let out = rig.prepare().await;
     assert!(!out.is_error, "the worktree was made: {}", out.content);

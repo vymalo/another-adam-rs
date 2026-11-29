@@ -10,6 +10,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,7 +36,7 @@ struct Rig {
     ctx: ToolCtx,
     /// The context of each call, made once: the call of a step that runs again is the same call (the
     /// same run id in its key, so the same output id).
-    calls: std::sync::Mutex<std::collections::HashMap<String, ToolCtx>>,
+    calls: Cell<std::collections::HashMap<String, ToolCtx>>,
 }
 
 impl Rig {
@@ -52,7 +53,7 @@ impl Rig {
         let rig = Self {
             fx,
             ctx,
-            calls: std::sync::Mutex::default(),
+            calls: Cell::default(),
         };
         rig.prepare().await;
         rig
@@ -85,12 +86,12 @@ impl Rig {
 
     /// Another call of the same run.
     fn call_ctx(&self, call: &str) -> ToolCtx {
-        self.calls
-            .lock()
-            .unwrap()
-            .entry(call.to_owned())
-            .or_insert_with(|| Self::ctx_of(&self.fx, call).with_root_run(self.ctx.run_id()))
-            .clone()
+        self.calls.with(|state| {
+            state
+                .entry(call.to_owned())
+                .or_insert_with(|| Self::ctx_of(&self.fx, call).with_root_run(self.ctx.run_id()))
+                .clone()
+        })
     }
 
     fn run(&self) -> String {
@@ -544,7 +545,7 @@ async fn a_restarted_worker_says_gone_and_kills_by_exec_id() {
     assert!(!started.is_error, "{}", started.content);
     let id = rig.id_of("start-1");
     let pid = rig.pid_of(&id);
-    let exec = fake.session.prepared.lock().unwrap()[0].clone();
+    let exec = fake.session.prepared.with(|state| state[0].clone());
     assert!(exec.is_background(), "{exec}");
     // The worker is gone: it has not beat for ten minutes.
     age(&rig, &id);
@@ -567,7 +568,7 @@ async fn a_restarted_worker_says_gone_and_kills_by_exec_id() {
         "{listed}"
     );
     assert!(
-        fake.session.killed.lock().unwrap().contains(&exec),
+        fake.session.killed.read(|state| state.contains(&exec)),
         "its exec id was killed in the environment"
     );
     until("the process this machine held to be gone", || !alive(pid)).await;
@@ -594,19 +595,19 @@ async fn a_pod_command_is_stopped_through_adam_exec_kill() {
         .await;
     assert!(!started.is_error, "{}", started.content);
     let id = rig.id_of("start-1");
-    let exec = fake.session.prepared.lock().unwrap()[0].clone();
+    let exec = fake.session.prepared.with(|state| state[0].clone());
     assert!(exec.as_str().starts_with("bg-"), "{exec}");
     assert!(
-        fake.session.specs.lock().unwrap()[0].background,
+        fake.session.specs.with(|state| state[0].background),
         "the spec says it outlives its call"
     );
     let pid = rig.pid_of(&id);
     let stopped = rig.stop(&id).await;
     assert!(!stopped.is_error, "{}", stopped.content);
     assert!(
-        fake.session.killed.lock().unwrap().contains(&exec),
+        fake.session.killed.read(|state| state.contains(&exec)),
         "{:?}",
-        fake.session.killed.lock().unwrap()
+        fake.session.killed.get()
     );
     until("the client to be gone", || !alive(pid)).await;
 }
@@ -1271,7 +1272,7 @@ async fn a_cancelled_run_is_reached_by_the_sweep() {
 async fn three_identical_reads_of_a_quiet_command_are_refused() {
     let fx = Fixture::new().await;
     let url = fx.remote_url();
-    let id = Arc::new(std::sync::Mutex::new(String::new()));
+    let id = Arc::new(Cell::new(String::new()));
     let driven = Driven::new(&fx, |m| {
         m.push_tool_calls(vec![call(
             "c1",
@@ -1290,13 +1291,13 @@ async fn three_identical_reads_of_a_quiet_command_are_refused() {
         fx.env.commands.running_count(&run_id) == 1
     })
     .await;
-    *id.lock().unwrap() = adam_llm_agent::output_id(&run_id, "c2");
+    id.set(adam_llm_agent::output_id(&run_id, "c2"));
     // The model reads the quiet command three times with the same arguments.
     let read = |n: u32| {
         call(
             &format!("r{n}"),
             "read_output",
-            json!({"id": id.lock().unwrap().clone(), "offset": 2}),
+            json!({"id": id.get(), "offset": 2}),
         )
     };
     driven.mock.push_tool_calls(vec![read(1)]);
@@ -1379,11 +1380,11 @@ async fn a_command_that_ends_by_itself_is_still_killed_in_the_environment() {
         .start("start-1", json!({"command": "echo done", "wait": 20}))
         .await;
     assert!(out.content.contains("exit code 0"), "{}", out.content);
-    let exec = fake.session.prepared.lock().unwrap()[0].clone();
+    let exec = fake.session.prepared.with(|state| state[0].clone());
     assert!(
-        fake.session.killed.lock().unwrap().contains(&exec),
+        fake.session.killed.read(|state| state.contains(&exec)),
         "{:?}",
-        fake.session.killed.lock().unwrap()
+        fake.session.killed.get()
     );
 }
 
@@ -2386,7 +2387,7 @@ async fn a_pid_is_only_killed_on_the_machine_that_the_record_names() {
         "a record with no host"
     );
     // The exec id is killed through the environment all the same.
-    let killed = fake.session.killed.lock().unwrap().clone();
+    let killed = fake.session.killed.get();
     for name in ["elsewhere", "nowhere", "here"] {
         assert!(
             killed

@@ -26,6 +26,7 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 adam-model-testkit.workspace = true
 tokio.workspace = true
 wiremock.workspace = true

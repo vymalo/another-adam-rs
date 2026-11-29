@@ -39,11 +39,12 @@
 //!   descriptor, a link unlinked and never followed), so a command that made `outputs` a link to the
 //!   workspaces makes the janitor remove nothing (and the log says "not removed", with no path).
 
+use adam_cell::{Cell, Lazy};
 use std::collections::HashSet;
 use std::io::{self, BufReader, Write as _};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use adam_llm_agent::paging::{PageError, page_lines};
@@ -93,7 +94,7 @@ fn complete_len(file: &std::fs::File, size: u64) -> io::Result<u64> {
 const STALE_TMP: Duration = Duration::from_secs(600);
 
 /// One check-then-write at a time in this process.
-static KEEP_LOCK: Mutex<()> = Mutex::new(());
+static KEEP_LOCK: Lazy<Cell<()>> = Lazy::new(|| Cell::new(()));
 
 /// Kept outputs as files under `<root>/outputs`.
 #[derive(Debug, Clone)]
@@ -102,7 +103,7 @@ pub struct FileKept {
     redactor: Redactor,
     /// The outputs this process is writing now (`(run, id)`): a page of one ends with
     /// `[running: ...]` and not `[end: ...]`, because more lines are coming.
-    live: Arc<Mutex<HashSet<(String, String)>>>,
+    live: Arc<Cell<HashSet<(String, String)>>>,
     /// The most bytes a run keeps ([`RUN_KEPT_MAX`] unless [`with_run_max`](Self::with_run_max)).
     run_max: u64,
 }
@@ -192,19 +193,18 @@ fn remove_contents(dir: &Dir, depth: usize) -> io::Result<bool> {
 
 /// The runs whose removal went wrong, so that the log says it once for a run in a process and not at
 /// every sweep.
-static WARNED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static WARNED: Lazy<Cell<Vec<String>>> = Lazy::new(|| Cell::new(Vec::new()));
 
 fn warn_once(run: &str, what: &str) {
-    let mut warned = WARNED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if !warned.iter().any(|r| r == run) {
-        if warned.len() >= 1024 {
-            warned.clear();
+    WARNED.with(|warned| {
+        if !warned.iter().any(|r| r == run) {
+            if warned.len() >= 1024 {
+                warned.clear();
+            }
+            warned.push(run.to_owned());
+            tracing::warn!(%run, problem = %what, "a kept output could not be written");
         }
-        warned.push(run.to_owned());
-        tracing::warn!(%run, problem = %what, "a kept output could not be written");
-    }
+    })
 }
 
 /// A blocking task that did not finish: a fixed text, since the text of a panic can hold anything.
@@ -289,9 +289,7 @@ impl FileKept {
     /// Whether this process is writing the output `id` of `run` now.
     pub fn is_live(&self, run: &str, id: &str) -> bool {
         self.live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(run.to_owned(), id.to_owned()))
+            .read(|state| state.contains(&(run.to_owned(), id.to_owned())))
     }
 
     /// Make the file of the output `id` of `run` (replacing the one an earlier try left: a start step
@@ -330,18 +328,14 @@ impl FileKept {
         )
         .map_err(|e| io_error(&e))?;
         self.live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert((run.to_owned(), id.to_owned()));
+            .with(|state| state.insert((run.to_owned(), id.to_owned())));
         Ok(file)
     }
 
     /// The output `id` of `run` is not being written any more.
     pub fn end_live(&self, run: &str, id: &str) {
         self.live
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&(run.to_owned(), id.to_owned()));
+            .with(|state| state.remove(&(run.to_owned(), id.to_owned())));
     }
 
     /// What the run's files take now, the output `id` not counted: for a writer that checks the
@@ -597,61 +591,60 @@ impl FileKept {
             self.redactor.margin(),
         );
         let (prepared, cut) = prepare(&scrubbed, omitted);
-        let _one_at_a_time = KEEP_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let dir = self.dir_of(run, true)?;
-        let name = format!("{id}.txt");
-        // What the run holds already: the files this process names, not counting what this id held
-        // (a call that runs again replaces its own file). Leftover temporary files are cleaned.
-        let mut used = 0u64;
-        for (entry, meta) in dir.entries().map_err(|e| io_error(&e))? {
-            let entry_name = entry.to_string_lossy();
-            if is_ours(&entry_name) && *entry_name != *name && meta.is_file() {
-                used += meta.size();
-            } else if is_tmp(&entry_name) && meta.is_file() {
-                let now = SystemTime::now()
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs());
-                let age = now.saturating_sub(u64::try_from(meta.mtime_secs()).unwrap_or(now));
-                if age > STALE_TMP.as_secs() {
-                    let _ = dir.unlink(&entry);
+        KEEP_LOCK.with(|_one_at_a_time| {
+            let dir = self.dir_of(run, true)?;
+            let name = format!("{id}.txt");
+            // What the run holds already: the files this process names, not counting what this id held
+            // (a call that runs again replaces its own file). Leftover temporary files are cleaned.
+            let mut used = 0u64;
+            for (entry, meta) in dir.entries().map_err(|e| io_error(&e))? {
+                let entry_name = entry.to_string_lossy();
+                if is_ours(&entry_name) && *entry_name != *name && meta.is_file() {
+                    used += meta.size();
+                } else if is_tmp(&entry_name) && meta.is_file() {
+                    let now = SystemTime::now()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    let age = now.saturating_sub(u64::try_from(meta.mtime_secs()).unwrap_or(now));
+                    if age > STALE_TMP.as_secs() {
+                        let _ = dir.unlink(&entry);
+                    }
                 }
             }
-        }
-        if used + prepared.len() as u64 > self.run_max {
-            return Err(KeptError::Refused(format!(
-                "a run keeps at most {} of output, and this run holds {} already",
-                size_text(self.run_max),
-                size_text(used)
-            )));
-        }
-        let tmp = format!(
-            ".{id}.{}.{}.tmp",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        );
-        let tmp_name = std::ffi::OsString::from(&tmp);
-        let written = dir.create_new(&tmp_name).and_then(|mut file| {
-            #[cfg(unix)]
-            file.set_permissions(
-                <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
-            )?;
-            file.write_all(prepared.as_bytes())?;
-            file.flush()
-        });
-        if let Err(e) = written {
-            let _ = dir.unlink(&tmp_name);
-            return Err(io_error(&e));
-        }
-        if let Err(e) = dir.rename(&tmp_name, std::ffi::OsStr::new(&name)) {
-            let _ = dir.unlink(&tmp_name);
-            return Err(io_error(&e));
-        }
-        Ok(KeptInfo {
-            bytes: prepared.len() as u64,
-            lines: count_lines(&prepared),
-            cut,
+            if used + prepared.len() as u64 > self.run_max {
+                return Err(KeptError::Refused(format!(
+                    "a run keeps at most {} of output, and this run holds {} already",
+                    size_text(self.run_max),
+                    size_text(used)
+                )));
+            }
+            let tmp = format!(
+                ".{id}.{}.{}.tmp",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            );
+            let tmp_name = std::ffi::OsString::from(&tmp);
+            let written = dir.create_new(&tmp_name).and_then(|mut file| {
+                #[cfg(unix)]
+                file.set_permissions(
+                    <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
+                )?;
+                file.write_all(prepared.as_bytes())?;
+                file.flush()
+            });
+            if let Err(e) = written {
+                let _ = dir.unlink(&tmp_name);
+                return Err(io_error(&e));
+            }
+            if let Err(e) = dir.rename(&tmp_name, std::ffi::OsStr::new(&name)) {
+                let _ = dir.unlink(&tmp_name);
+                return Err(io_error(&e));
+            }
+            Ok(KeptInfo {
+                bytes: prepared.len() as u64,
+                lines: count_lines(&prepared),
+                cut,
+            })
         })
     }
 
@@ -1286,18 +1279,29 @@ mod tests {
 
     /// The check of the bound and the write are one step: a keep waits while another holds the lock.
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // holding it across the wait is the test
     async fn a_keep_waits_for_the_lock_that_makes_the_check_and_the_write_one_step() {
         let root = tempfile::tempdir().unwrap();
         let store = FileKept::new(root.path(), Redactor::default());
-        let held = KEEP_LOCK.lock().unwrap();
+        // A blocking thread holds the lock until it is told to let go: a thread waits on a runtime
+        // handle, never on a lock of `std`'s (ADR 0101).
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let handle = tokio::runtime::Handle::current();
+        let held = tokio::task::spawn_blocking(move || {
+            KEEP_LOCK.with(|_one_at_a_time| {
+                let _ = held_tx.send(());
+                let _ = handle.block_on(release_rx);
+            });
+        });
+        held_rx.await.unwrap();
         let task = {
             let store = store.clone();
             tokio::spawn(async move { store.keep(RUN, &id("a"), "x\n", 0).await })
         };
         tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(!task.is_finished(), "the keep did not wait for the lock");
-        drop(held);
+        release_tx.send(()).unwrap();
+        held.await.unwrap();
         task.await.unwrap().unwrap();
     }
 
@@ -1328,11 +1332,11 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Sink(Arc<Mutex<Vec<u8>>>);
+    struct Sink(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Sink {
         fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
         fn flush(&mut self) -> io::Result<()> {
@@ -1358,7 +1362,7 @@ mod tests {
     }
 
     fn logged(sink: &Sink) -> String {
-        String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned()
+        String::from_utf8_lossy(&sink.0.get()).into_owned()
     }
 
     /// A secret of 150 KiB, longer than any margin that is only assumed: it starts 100 KiB before the

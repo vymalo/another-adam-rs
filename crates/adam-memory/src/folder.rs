@@ -1,11 +1,12 @@
 //! [`FolderSiMemory`]: L1's only adapter, plain JSON files in a directory the deployment gives the
 //! agent.
 
+use adam_cell::Cell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use adam_core::Timestamp;
 use async_trait::async_trait;
@@ -46,7 +47,7 @@ pub struct FolderSiMemory {
 struct Folder {
     root: PathBuf,
     settings: Settings,
-    gate: Mutex<()>,
+    gate: Cell<()>,
 }
 
 impl FolderSiMemory {
@@ -62,7 +63,7 @@ impl FolderSiMemory {
             inner: Arc::new(Folder {
                 root,
                 settings,
-                gate: Mutex::new(()),
+                gate: Cell::new(()),
             }),
         })
     }
@@ -93,10 +94,6 @@ impl FolderSiMemory {
 }
 
 impl Folder {
-    fn gate(&self) -> MutexGuard<'_, ()> {
-        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn scope_dir(&self, scope: &Scope) -> PathBuf {
         self.root
             .join(format!("{}-{}", scope.slug(), digest(&scope.key())))
@@ -210,43 +207,44 @@ impl Folder {
         scope.validate()?;
         let now = Timestamp::now();
         let prepared = prepare(scope, draft, &self.settings, now)?;
-        let _gate = self.gate();
-        let path = self.problem_path(scope, &prepared.root_cause);
-        let stored = self.read_stored(&path)?;
-        if let Some(stored) = &stored {
-            self.owned(stored, scope, &path)?;
-            if stored.problem.root_cause != prepared.root_cause {
-                return Err(MemoryError::Corrupt {
-                    path: path.display().to_string(),
-                    reason: "the file holds another root cause".to_owned(),
+        self.gate.with(|_gate| {
+            let path = self.problem_path(scope, &prepared.root_cause);
+            let stored = self.read_stored(&path)?;
+            if let Some(stored) = &stored {
+                self.owned(stored, scope, &path)?;
+                if stored.problem.root_cause != prepared.root_cause {
+                    return Err(MemoryError::Corrupt {
+                        path: path.display().to_string(),
+                        reason: "the file holds another root cause".to_owned(),
+                    });
+                }
+                if stored
+                    .problem
+                    .attempts
+                    .iter()
+                    .any(|attempt| attempt.id == prepared.attempt.id)
+                {
+                    return Ok(stored.problem.clone());
+                }
+            } else if self.count(scope)? >= self.settings.limits.problems_per_scope {
+                return Err(MemoryError::ScopeFull {
+                    limit: self.settings.limits.problems_per_scope,
                 });
             }
-            if stored
-                .problem
-                .attempts
-                .iter()
-                .any(|attempt| attempt.id == prepared.attempt.id)
-            {
-                return Ok(stored.problem.clone());
-            }
-        } else if self.count(scope)? >= self.settings.limits.problems_per_scope {
-            return Err(MemoryError::ScopeFull {
-                limit: self.settings.limits.problems_per_scope,
-            });
-        }
-        let mut problem = stored.map_or_else(
-            || Problem::new(prepared.root_cause.clone(), now),
-            |stored| stored.problem,
-        );
-        problem.push(prepared.attempt, &self.settings.limits, now)?;
-        self.write_stored(
-            &path,
-            &StoredProblem {
-                scope: scope.clone(),
-                problem: problem.clone(),
-            },
-        )?;
-        Ok(problem)
+            let mut problem = stored.map_or_else(
+                || Problem::new(prepared.root_cause.clone(), now),
+                |stored| stored.problem,
+            );
+            problem.push(prepared.attempt, &self.settings.limits, now)?;
+            self.write_stored(
+                &path,
+                &StoredProblem {
+                    scope: scope.clone(),
+                    problem: problem.clone(),
+                },
+            )?;
+            Ok(problem)
+        })
     }
 
     /// Find the problem in `scope` that holds `attempt`, and stamp it.
@@ -259,77 +257,80 @@ impl Folder {
         scope.validate()?;
         let now = Timestamp::now();
         let observation = prepare_observation(scope, observation, &self.settings)?;
-        let _gate = self.gate();
-        let Some((path, mut problem)) = self
-            .list_stored(scope)?
-            .into_iter()
-            .find(|(_, problem)| problem.attempts.iter().any(|stored| stored.id == *attempt))
-        else {
-            return Err(MemoryError::AttemptNotFound(attempt.to_string()));
-        };
-        if let Some(stored) = problem
-            .attempts
-            .iter_mut()
-            .find(|stored| stored.id == *attempt)
-            .filter(|stored| stored.observed.is_none())
-        {
-            stored.observed = Some(observation);
-            stored.observed_at = Some(now);
-            problem.updated = now;
-            self.write_stored(
-                &path,
-                &StoredProblem {
-                    scope: scope.clone(),
-                    problem: problem.clone(),
-                },
-            )?;
-        }
-        Ok(problem)
-    }
-
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
-        scope.validate()?;
-        let _gate = self.gate();
-        let mut problems: Vec<Problem> = self
-            .list_stored(scope)?
-            .into_iter()
-            .map(|(_, problem)| problem)
-            .collect();
-        crate::sort_newest_first(&mut problems);
-        Ok(problems)
-    }
-
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
-        scope.validate()?;
-        let _gate = self.gate();
-        let mut removed = 0_u64;
-        for (path, mut problem) in self.list_stored(scope)? {
-            let kept = problem.attempts.len();
-            problem
+        self.gate.with(|_gate| {
+            let Some((path, mut problem)) = self
+                .list_stored(scope)?
+                .into_iter()
+                .find(|(_, problem)| problem.attempts.iter().any(|stored| stored.id == *attempt))
+            else {
+                return Err(MemoryError::AttemptNotFound(attempt.to_string()));
+            };
+            if let Some(stored) = problem
                 .attempts
-                .retain(|attempt| attempt.recorded >= before);
-            let gone = kept - problem.attempts.len();
-            if gone == 0 {
-                continue;
-            }
-            removed += gone as u64;
-            if problem.attempts.is_empty() {
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(MemoryError::backend(error)),
-                }
-            } else {
+                .iter_mut()
+                .find(|stored| stored.id == *attempt)
+                .filter(|stored| stored.observed.is_none())
+            {
+                stored.observed = Some(observation);
+                stored.observed_at = Some(now);
+                problem.updated = now;
                 self.write_stored(
                     &path,
                     &StoredProblem {
                         scope: scope.clone(),
-                        problem,
+                        problem: problem.clone(),
                     },
                 )?;
             }
-        }
-        Ok(removed)
+            Ok(problem)
+        })
+    }
+
+    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        scope.validate()?;
+        self.gate.with(|_gate| {
+            let mut problems: Vec<Problem> = self
+                .list_stored(scope)?
+                .into_iter()
+                .map(|(_, problem)| problem)
+                .collect();
+            crate::sort_newest_first(&mut problems);
+            Ok(problems)
+        })
+    }
+
+    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        scope.validate()?;
+        self.gate.with(|_gate| {
+            let mut removed = 0_u64;
+            for (path, mut problem) in self.list_stored(scope)? {
+                let kept = problem.attempts.len();
+                problem
+                    .attempts
+                    .retain(|attempt| attempt.recorded >= before);
+                let gone = kept - problem.attempts.len();
+                if gone == 0 {
+                    continue;
+                }
+                removed += gone as u64;
+                if problem.attempts.is_empty() {
+                    match fs::remove_file(&path) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(MemoryError::backend(error)),
+                    }
+                } else {
+                    self.write_stored(
+                        &path,
+                        &StoredProblem {
+                            scope: scope.clone(),
+                            problem,
+                        },
+                    )?;
+                }
+            }
+            Ok(removed)
+        })
     }
 }
 

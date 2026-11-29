@@ -11,11 +11,12 @@
 //! rename). Counting is keyed by tool call id, so replaying a call never counts
 //! a failure twice.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 #[cfg(unix)]
@@ -1248,12 +1249,12 @@ pub struct NotesStore {
     dir: PathBuf,
     /// One lock per run, shared by every clone of the store: what makes [`update`](Self::update) one
     /// step for the calls of a turn that run at the same time.
-    locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    locks: Arc<Cell<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
     /// The parsed notes of each run, keyed by the file they were parsed from. A turn reads them
     /// several times (the tier before a call, the instructions, the check counters) and the file
     /// changes only when a call or the agent writes it, so parsing them again per call is the cost
     /// of a stat.
-    cache: Arc<Mutex<HashMap<String, Cached>>>,
+    cache: Arc<Cell<HashMap<String, Cached>>>,
     /// How many notes files this store read and parsed: the tests count a turn's parses.
     #[cfg(test)]
     parses: Arc<std::sync::atomic::AtomicUsize>,
@@ -1302,14 +1303,14 @@ impl NotesStore {
         };
         let meta = file.metadata().await?;
         let stamp = Stamp::of(&meta);
-        if let Some(hit) = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(run)
-            && hit.stamp == stamp
-        {
-            return Ok(Some(Arc::clone(&hit.notes)));
+        let hit = self.cache.read(|state| {
+            state
+                .get(run)
+                .filter(|hit| hit.stamp == stamp)
+                .map(|hit| Arc::clone(&hit.notes))
+        });
+        if let Some(notes) = hit {
+            return Ok(Some(notes));
         }
         let mut bytes = Vec::new();
         let mut file = file;
@@ -1387,11 +1388,8 @@ impl NotesStore {
     ) -> io::Result<R> {
         self.path(run)?;
         let lock = {
-            let mut locks = self
-                .locks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            locks.entry(run.to_owned()).or_default().clone()
+            self.locks
+                .with(|locks| locks.entry(run.to_owned()).or_default().clone())
         };
         let _held = lock.lock().await;
         let mut notes = self.load(run).await?;
@@ -1439,22 +1437,17 @@ impl NotesStore {
 
     /// Keep `notes` as the parse of the file `stamp` describes.
     fn remember(&self, run: &str, stamp: Stamp, notes: Arc<RunNotes>) {
-        let mut cache = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cache.len() >= MAX_CACHED_NOTES && !cache.contains_key(run) {
-            cache.clear();
-        }
-        cache.insert(run.to_owned(), Cached { stamp, notes });
+        self.cache.with(|cache| {
+            if cache.len() >= MAX_CACHED_NOTES && !cache.contains_key(run) {
+                cache.clear();
+            }
+            cache.insert(run.to_owned(), Cached { stamp, notes });
+        })
     }
 
     /// Drop what was parsed for `run`: the file is not what the cache says any more.
     fn forget(&self, run: &str) {
-        self.cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(run);
+        self.cache.with(|state| state.remove(run));
     }
 }
 

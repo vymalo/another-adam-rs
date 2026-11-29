@@ -2,7 +2,9 @@
 //! the chain, and a run that is nobody's child is its own root.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -39,7 +41,7 @@ impl Tool for Spawn {
 
 /// Records the run and the root run a call sees.
 struct Probe {
-    seen: Arc<Mutex<Vec<(String, RunId, RunId)>>>,
+    seen: Arc<Cell<Vec<(String, RunId, RunId)>>>,
     agent: String,
 }
 
@@ -50,9 +52,7 @@ impl Tool for Probe {
     }
     async fn call(&self, ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
         self.seen
-            .lock()
-            .unwrap()
-            .push((self.agent.clone(), ctx.run_id(), ctx.root_run_id()));
+            .with(|state| state.push((self.agent.clone(), ctx.run_id(), ctx.root_run_id())));
         Ok(ToolOutput::text("seen"))
     }
 }
@@ -87,7 +87,7 @@ async fn conversation(rt: &Runtime, view: &RunView) -> Conversation {
 #[tokio::test]
 async fn a_child_of_a_child_sees_the_top_run_and_a_top_run_sees_itself() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let probe = |agent: &str| Probe {
         seen: seen.clone(),
         agent: agent.into(),
@@ -154,7 +154,7 @@ async fn a_child_of_a_child_sees_the_top_run_and_a_top_run_sees_itself() {
     let _ = stop.send(());
     worker.await.unwrap().unwrap();
 
-    let mut seen = seen.lock().unwrap().clone();
+    let mut seen = seen.get();
     seen.sort_by_key(|(agent, ..)| ["top", "mid", "leaf"].iter().position(|a| a == agent));
     assert_eq!(
         seen,
@@ -197,7 +197,7 @@ fn a_detached_context_is_its_own_root() {
 /// A source that records the run, the root run and the tier of the context each model turn of its
 /// agent sees.
 struct Watch {
-    seen: Arc<Mutex<Vec<Seen>>>,
+    seen: Arc<Cell<Vec<Seen>>>,
 }
 
 /// The run, its root and the tier in its context.
@@ -206,12 +206,14 @@ type Seen = (RunId, RunId, Option<Value>);
 #[async_trait]
 impl adam_llm_agent::ToolSource for Watch {
     async fn specs(&self, ctx: &adam_llm_agent::SourceCtx) -> Vec<ToolSpec> {
-        self.seen.lock().unwrap().push((
-            ctx.run_id(),
-            ctx.root_run_id(),
-            ctx.context(adam_llm_agent::ACCESS_TIER_CONTEXT_KEY)
-                .cloned(),
-        ));
+        self.seen.with(|state| {
+            state.push((
+                ctx.run_id(),
+                ctx.root_run_id(),
+                ctx.context(adam_llm_agent::ACCESS_TIER_CONTEXT_KEY)
+                    .cloned(),
+            ))
+        });
         Vec::new()
     }
     async fn call(&self, _: &ToolCtx, _: &str, _: Value) -> Option<Result<ToolOutput, ToolError>> {
@@ -224,7 +226,7 @@ impl adam_llm_agent::ToolSource for Watch {
 #[tokio::test]
 async fn a_child_starts_with_the_limits_of_its_parent_and_a_source_sees_the_root() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let (top_model, mid_model, leaf_model) = (
         Arc::new(MockModel::new()),
         Arc::new(MockModel::new()),
@@ -297,7 +299,7 @@ async fn a_child_starts_with_the_limits_of_its_parent_and_a_source_sees_the_root
         "a subagent of a firing knows nobody answers it (ADR 0060)"
     );
     assert!(!leaf_state.context.contains_key("other"));
-    let seen = seen.lock().unwrap().clone();
+    let seen = seen.get();
     for (run, root, got) in seen {
         assert_eq!(root, top, "{run} serves the top run");
         assert_eq!(got, Some(tier.clone()), "{run} holds the tier");

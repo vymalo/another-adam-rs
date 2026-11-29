@@ -45,10 +45,11 @@ pub use hooks::{Hook, on_checkpoint};
 
 #[cfg(any(test, feature = "test-util"))]
 mod hooks {
+    use adam_cell::{Cell, Lazy};
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+    use std::sync::Arc;
 
     thread_local! {
         /// The hooks whose closure this thread is running: a checkpoint reached from inside one
@@ -56,22 +57,19 @@ mod hooks {
         static RUNNING: RefCell<Vec<*const Registered>> = const { RefCell::new(Vec::new()) };
     }
 
-    type Callback = Box<dyn FnMut(&'static str, usize) + Send>;
+    type Callback = Box<dyn FnMut(&'static str, usize) + Send + Sync>;
 
     struct Registered {
-        callback: Mutex<Callback>,
+        callback: Cell<Callback>,
         /// How often each checkpoint was reached while this hook was registered.
-        reached: Mutex<HashMap<&'static str, usize>>,
+        reached: Cell<HashMap<&'static str, usize>>,
     }
 
-    type Registry = Mutex<HashMap<PathBuf, Vec<Arc<Registered>>>>;
+    type Registry = Cell<HashMap<PathBuf, Vec<Arc<Registered>>>>;
 
-    fn registry() -> MutexGuard<'static, HashMap<PathBuf, Vec<Arc<Registered>>>> {
-        static REGISTRY: OnceLock<Registry> = OnceLock::new();
-        REGISTRY
-            .get_or_init(Registry::default)
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn registry() -> &'static Registry {
+        static REGISTRY: Lazy<Registry> = Lazy::new(Registry::default);
+        &REGISTRY
     }
 
     /// The registration of a closure; dropping it removes the closure.
@@ -87,23 +85,20 @@ mod hooks {
         pub fn reached(&self, at: &str) -> usize {
             self.inner
                 .reached
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(at)
-                .copied()
-                .unwrap_or(0)
+                .read(|state| state.get(at).copied().unwrap_or(0))
         }
     }
 
     impl Drop for Hook {
         fn drop(&mut self) {
-            let mut registry = registry();
-            if let Some(hooks) = registry.get_mut(&self.slot) {
-                hooks.retain(|h| !Arc::ptr_eq(h, &self.inner));
-                if hooks.is_empty() {
-                    registry.remove(&self.slot);
+            registry().with(|registry| {
+                if let Some(hooks) = registry.get_mut(&self.slot) {
+                    hooks.retain(|h| !Arc::ptr_eq(h, &self.inner));
+                    if hooks.is_empty() {
+                        registry.remove(&self.slot);
+                    }
                 }
-            }
+            });
         }
     }
 
@@ -112,15 +107,20 @@ mod hooks {
     /// where to act: `|at, n| if at == "write" && n == 0 { ... }`.
     ///
     /// Keep the returned [`Hook`] for as long as the closure is to be called.
-    pub fn on_checkpoint(slot: &Path, f: impl FnMut(&'static str, usize) + Send + 'static) -> Hook {
+    pub fn on_checkpoint(
+        slot: &Path,
+        f: impl FnMut(&'static str, usize) + Send + Sync + 'static,
+    ) -> Hook {
         let inner = Arc::new(Registered {
-            callback: Mutex::new(Box::new(f)),
-            reached: Mutex::new(HashMap::new()),
+            callback: Cell::new(Box::new(f)),
+            reached: Cell::new(HashMap::new()),
         });
-        registry()
-            .entry(slot.to_owned())
-            .or_default()
-            .push(Arc::clone(&inner));
+        registry().with(|registry| {
+            registry
+                .entry(slot.to_owned())
+                .or_default()
+                .push(Arc::clone(&inner));
+        });
         Hook {
             slot: slot.to_owned(),
             inner,
@@ -132,23 +132,23 @@ mod hooks {
         // checkpoint may be reached from inside one. That checkpoint is counted, and the closure
         // already running on this thread is not called again for it (its own lock would never be
         // free); another thread waits for it.
-        let hooks: Vec<Arc<Registered>> = registry().get(slot).cloned().unwrap_or_default();
+        let hooks: Vec<Arc<Registered>> =
+            registry().read(|registry| registry.get(slot).cloned().unwrap_or_default());
         for hook in hooks {
             let n = {
-                let mut reached = hook.reached.lock().unwrap_or_else(PoisonError::into_inner);
-                let count = reached.entry(at).or_insert(0);
-                let before = *count;
-                *count += 1;
-                before
+                hook.reached.with(|reached| {
+                    let count = reached.entry(at).or_insert(0);
+                    let before = *count;
+                    *count += 1;
+                    before
+                })
             };
             let id = Arc::as_ptr(&hook);
             if RUNNING.with(|running| running.borrow().contains(&id)) {
                 continue;
             }
             RUNNING.with(|running| running.borrow_mut().push(id));
-            let mut callback = hook.callback.lock().unwrap_or_else(PoisonError::into_inner);
-            (*callback)(at, n);
-            drop(callback);
+            hook.callback.with(|callback| (*callback)(at, n));
             RUNNING.with(|running| running.borrow_mut().retain(|r| *r != id));
         }
     }
@@ -158,14 +158,14 @@ mod hooks {
 mod tests {
     use super::{checkpoint, on_checkpoint};
     use std::path::Path;
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
     /// A closure that reaches a checkpoint of its own slot returns: the inner checkpoint is
     /// counted and does not call the closure again (before, it waited for its own lock forever).
-    #[test]
-    fn a_checkpoint_reached_from_inside_its_own_closure_returns() {
+    #[tokio::test]
+    async fn a_checkpoint_reached_from_inside_its_own_closure_returns() {
         let slot = Path::new("/race-test/reentrant");
         let calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::clone(&calls);
@@ -175,13 +175,13 @@ mod tests {
                 checkpoint(Path::new("/race-test/reentrant"), "inner");
             }
         });
-        let (done, wait) = mpsc::channel();
-        std::thread::spawn(move || {
+        let reached = tokio::task::spawn_blocking(move || {
             checkpoint(Path::new("/race-test/reentrant"), "outer");
-            let _ = done.send(());
         });
-        wait.recv_timeout(Duration::from_secs(10))
-            .expect("a checkpoint reached from inside its own closure must not wait forever");
+        tokio::time::timeout(Duration::from_secs(10), reached)
+            .await
+            .expect("a checkpoint reached from inside its own closure must not wait forever")
+            .expect("the checkpoint's thread ends");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!((hook.reached("outer"), hook.reached("inner")), (1, 1));
     }

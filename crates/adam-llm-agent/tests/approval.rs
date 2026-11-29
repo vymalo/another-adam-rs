@@ -7,8 +7,9 @@
 //! goes on.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -215,7 +216,7 @@ impl Plugin for Marks {
 /// A side effect: counts its runs and keeps the arguments it ran with.
 struct Effect {
     runs: Arc<AtomicUsize>,
-    ran_with: Arc<Mutex<Vec<Value>>>,
+    ran_with: Arc<Cell<Vec<Value>>>,
 }
 
 #[async_trait]
@@ -226,7 +227,7 @@ impl Tool for Effect {
 
     async fn call(&self, _ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         self.runs.fetch_add(1, SeqCst);
-        self.ran_with.lock().unwrap().push(args);
+        self.ran_with.with(|state| state.push(args));
         Ok(ToolOutput::text("effect-out"))
     }
 }
@@ -257,7 +258,7 @@ struct Rig {
     mock: Arc<MockModel>,
     asked: Arc<AtomicUsize>,
     runs: Arc<AtomicUsize>,
-    ran_with: Arc<Mutex<Vec<Value>>>,
+    ran_with: Arc<Cell<Vec<Value>>>,
 }
 
 impl Rig {
@@ -266,7 +267,7 @@ impl Rig {
             mock: Arc::new(MockModel::new()),
             asked: Arc::new(AtomicUsize::new(0)),
             runs: Arc::new(AtomicUsize::new(0)),
-            ran_with: Arc::new(Mutex::new(Vec::new())),
+            ran_with: Arc::new(Cell::new(Vec::new())),
         }
     }
 
@@ -353,7 +354,7 @@ async fn an_approved_call_runs_once_across_a_crash() {
         "the call that was never recorded ran again"
     );
     assert_eq!(
-        rig.ran_with.lock().unwrap().as_slice(),
+        rig.ran_with.get(),
         &[json!({"path": "a.txt", "marked": true})],
         "the approved call ran with the arguments the hooks left"
     );

@@ -5,10 +5,11 @@
 //! the run with no watermark.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use adam_cell::Cell;
 use adam_core::time::Timestamp;
 use adam_core::{ConversationScope, DynStore, MemoryStore, RunQuery, RunRecord, RunStatus};
 use adam_error::ErrorClass;
@@ -36,23 +37,20 @@ enum Do {
 /// A pass that records what it was given and does what the test says next.
 #[derive(Default)]
 struct Scripted {
-    inputs: Mutex<Vec<PassInput>>,
-    fail: Mutex<bool>,
-    hang: Mutex<bool>,
+    inputs: Cell<Vec<PassInput>>,
+    fail: Cell<bool>,
+    hang: Cell<bool>,
     calls: AtomicUsize,
 }
 
 impl Scripted {
     fn set(&self, what: Do) {
-        *self.fail.lock().unwrap() = matches!(what, Do::Fail);
-        *self.hang.lock().unwrap() = matches!(what, Do::Hang);
+        self.fail.set(matches!(what, Do::Fail));
+        self.hang.set(matches!(what, Do::Hang));
     }
 
     fn inputs(&self) -> Vec<PassInput> {
-        self.inputs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.inputs.get()
     }
 }
 
@@ -60,14 +58,11 @@ impl Scripted {
 impl PromotionPass for Scripted {
     async fn run(&self, input: &PassInput) -> Result<PassReport, PassError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
-        self.inputs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(input.clone());
-        if *self.hang.lock().unwrap() {
+        self.inputs.with(|inputs| inputs.push(input.clone()));
+        if self.hang.get() {
             std::future::pending::<()>().await;
         }
-        if *self.fail.lock().unwrap() {
+        if self.fail.get() {
             return Err(PassError::from(MemoryError::backend(
                 std::io::Error::other("L2 is down"),
             )));

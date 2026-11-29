@@ -4,7 +4,7 @@
 //! for `apply_patch`, in a git repository the test makes.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::Mutex;
+use adam_cell::Cell;
 
 use adam_code_tools::files::{apply_patch, edit_file, write_file};
 use adam_code_tools::{CodeWorkspace, Intent, Outcome, Place, Redactor};
@@ -15,7 +15,7 @@ use async_trait::async_trait;
 /// `DirWorkspace` with a hook that records what it was told and answers as set.
 struct Recording {
     inner: DirWorkspace,
-    calls: Mutex<Vec<Vec<String>>>,
+    calls: Cell<Vec<Vec<String>>>,
     fails: bool,
     gives_read_only: bool,
 }
@@ -26,14 +26,14 @@ impl Recording {
             inner: DirWorkspace::new(["s3cret-recording"])
                 .place("work", dir)
                 .unwrap(),
-            calls: Mutex::default(),
+            calls: Cell::default(),
             fails: false,
             gives_read_only: false,
         }
     }
 
     fn calls(&self) -> Vec<Vec<String>> {
-        self.calls.lock().unwrap().clone()
+        self.calls.get()
     }
 }
 
@@ -65,7 +65,7 @@ impl CodeWorkspace for Recording {
         _place: &Place,
         paths: &[String],
     ) -> Result<String, ToolError> {
-        self.calls.lock().unwrap().push(paths.to_vec());
+        self.calls.with(|state| state.push(paths.to_vec()));
         if self.fails {
             Err(ToolError::Transient("the hook failed".into()))
         } else {

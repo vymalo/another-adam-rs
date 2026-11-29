@@ -29,6 +29,7 @@ server = [
 test-util = ["dep:tokio-stream"]
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 # The reasoning vocabulary (`ReasoningEffort`, ADR 0063): one closed list of seven words, not a

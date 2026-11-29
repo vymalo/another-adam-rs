@@ -25,8 +25,8 @@ name: release
 # The image is built again here, from the tag's commit, with the build arguments coder.yml uses. It is
 # not a retag of coder.yml's `sha-<7>`: that image is loaded into the runner's Docker and pushed with
 # `docker push`, which carries no provenance or SBOM, and those exist only when buildx builds and pushes
-# the image itself. So the release (1) waits for coder.yml's image job to pass on this very commit (the
-# smoke tests and every compose scenario), (2) builds with the cache main wrote and pushes the result by
+# the image itself. So the release (1) waits for coder.yml's `image-push` job to pass on this very commit (it runs
+# only after the build, smoke tests and every compose scenario passed), (2) builds with the cache main wrote and pushes the result by
 # digest only, with no tag, (3) runs the container smoke tests on that digest, (4) signs it, and only
 # then (5) names it X.Y.Z and X.Y. A tag therefore only ever points at a signed, smoke-tested digest.
 # The release digest is not the digest of `sha-<7>`.
@@ -104,7 +104,9 @@ jobs:
       - name: Wait for coder.yml's image job to pass on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB: build, smoke-test and push the image
+          # The job that pushes the image, after the checks. Its name is a contract with coder.yml
+          # (tools/release/check-gate-job.sh fails CI when coder.yml has no job so named).
+          JOB: push the image once the checks pass
         run: |
           set -eu
           deadline=$(( $(date +%s) + 140 * 60 ))

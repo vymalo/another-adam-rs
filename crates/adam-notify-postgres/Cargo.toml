@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 adam-postgres.workspace = true

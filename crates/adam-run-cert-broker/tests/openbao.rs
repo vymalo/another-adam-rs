@@ -4,12 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
+use adam_cell::OnceCell;
 use adam_core::turn::run_cert::{CertificateRequest, RunCertError, RunCertIssuer};
 use adam_run_cert_broker::{OpenBaoConfig, OpenBaoIssuer};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
-use std::sync::OnceLock;
 use url::Url;
 
 use adam_core::turn::DynRunCertIssuer;
@@ -294,8 +294,8 @@ impl Respond for DynamicOpenBao {
 }
 
 fn conformance_server() -> &'static MockServer {
-    static SERVER: OnceLock<MockServer> = OnceLock::new();
-    SERVER.get_or_init(|| {
+    static SERVER: OnceCell<MockServer> = OnceCell::const_new();
+    adam_cell::get_or_init(&SERVER, || {
         // A thread of its own: `make()` runs inside the suite's `#[tokio::test]`, and blocking a
         // runtime from within one is a panic.
         std::thread::spawn(|| {

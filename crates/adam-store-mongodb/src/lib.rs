@@ -154,11 +154,11 @@ pub struct MongoStore {
     body: Collection<Document>,
     /// A test-only hook, shared by clones, run after the rows/refs and before the CAS.
     #[cfg(test)]
-    before_cas: std::sync::Arc<std::sync::Mutex<Option<BeforeCas>>>,
+    before_cas: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
     /// A test-only hook, shared by clones, run after the commit context is read and before the
     /// body rows are inserted: a test can let a winner commit in that gap.
     #[cfg(test)]
-    before_body_insert: std::sync::Arc<std::sync::Mutex<Option<BeforeCas>>>,
+    before_body_insert: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
 }
 
 impl MongoStore {
@@ -215,29 +215,23 @@ impl MongoStore {
             run_blobs,
             body,
             #[cfg(test)]
-            before_cas: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            before_cas: std::sync::Arc::new(adam_cell::Cell::new(None)),
             #[cfg(test)]
-            before_body_insert: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            before_body_insert: std::sync::Arc::new(adam_cell::Cell::new(None)),
         }
     }
 
     /// Install the test-only hook that runs after a commit's rows and refs and before its CAS.
     #[cfg(test)]
     fn set_before_cas(&self, hook: BeforeCas) {
-        *self
-            .before_cas
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+        self.before_cas.set(Some(hook));
     }
 
     /// Install the test-only hook that runs after the commit context is read and before the body
     /// rows are inserted.
     #[cfg(test)]
     fn set_before_body_insert(&self, hook: BeforeCas) {
-        *self
-            .before_body_insert
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+        self.before_body_insert.set(Some(hook));
     }
 
     /// Whether the run exists and is not being purged.
@@ -309,11 +303,14 @@ impl MongoStore {
 
     /// Append the blob references of `run`, ignoring the digests it already references: the set is
     /// append-only, and a commit that is retried writes each row once.
-    async fn insert_run_blobs(&self, run: RunId, digests: &[BlobId]) -> StoreResult<()> {
+    async fn insert_run_blobs(&self, run: RunId, digests: &[BlobId]) -> StoreResult<Vec<BlobId>> {
         let mut seen = HashSet::new();
-        let docs: Vec<Document> = digests
+        let fresh: Vec<&BlobId> = digests
             .iter()
             .filter(|digest| seen.insert(digest.as_str()))
+            .collect();
+        let docs: Vec<Document> = fresh
+            .iter()
             .map(|digest| {
                 doc! {
                     "_id": run_blob_id(run, digest),
@@ -323,8 +320,22 @@ impl MongoStore {
             })
             .collect();
         match self.run_blobs.insert_many(docs).ordered(false).await {
-            Ok(_) => Ok(()),
-            Err(err) if only_duplicate_keys(&err) => Ok(()),
+            Ok(_) => Ok(fresh.into_iter().cloned().collect()),
+            Err(err) if only_duplicate_keys(&err) => {
+                // The references that were already there are not this commit's to remove again.
+                let existing: HashSet<usize> = match err.kind.as_ref() {
+                    ErrorKind::InsertMany(e) => {
+                        e.write_errors.iter().flatten().map(|w| w.index).collect()
+                    }
+                    _ => (0..fresh.len()).collect(),
+                };
+                Ok(fresh
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(at, _)| !existing.contains(at))
+                    .map(|(_, digest)| digest.clone())
+                    .collect())
+            }
             Err(err) => Err(classify(err)),
         }
     }
@@ -1136,13 +1147,30 @@ impl Store for MongoStore {
                 written_at: t,
             });
         }
+        // Every refusal that needs no write (a state or a version that cannot be stored) comes
+        // before the first one: a refused commit writes nothing.
+        let mut set = doc! {
+            "status": status.as_str(),
+            "state": json_to_bson(&state)?,
+            "wake_at": opt_date(wake_at),
+            "sched_at": opt_date(sched_at(status, wake_at, t)),
+            "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
+            "updated_at": date(t),
+            "last_write_key": write_key.map_or(Bson::Null, Bson::String),
+        };
+        // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
+        // the filter cannot reach the arithmetic.
+        let expected_i = to_i64(expected, "version")?;
+        if let Some(head) = head {
+            let head_version = expected_i.checked_add(1).ok_or_else(|| {
+                StoreError::InvalidInput(format!("version {expected} of run {id} cannot advance"))
+            })?;
+            set.insert("head", json_to_bson(&storable(&head))?);
+            set.insert("head_version", head_version);
+        }
         #[cfg(test)]
         if body_plan.is_some() {
-            let hook = self
-                .before_body_insert
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = self.before_body_insert.with(|state| state.take());
             if let Some(BeforeCas(hook)) = hook {
                 hook().await;
             }
@@ -1172,35 +1200,16 @@ impl Store for MongoStore {
         // The refs go first, as the head that names them would: there is no multi-document
         // transaction, so a commit that loses the CAS deletes them. They are ignored by every
         // reader and deleted with the run's purge.
-        if !blobs.is_empty() {
-            self.insert_run_blobs(id, &blobs).await?;
-        }
-        let mut set = doc! {
-            "status": status.as_str(),
-            "state": json_to_bson(&state)?,
-            "wake_at": opt_date(wake_at),
-            "sched_at": opt_date(sched_at(status, wake_at, t)),
-            "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
-            "updated_at": date(t),
-            "last_write_key": write_key.map_or(Bson::Null, Bson::String),
+        // What this commit added is what a refusal removes: a reference an earlier commit made
+        // stays.
+        let added = if blobs.is_empty() {
+            Vec::new()
+        } else {
+            self.insert_run_blobs(id, &blobs).await?
         };
-        // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
-        // the filter cannot reach the arithmetic.
-        let expected_i = to_i64(expected, "version")?;
-        if let Some(head) = head {
-            let head_version = expected_i.checked_add(1).ok_or_else(|| {
-                StoreError::InvalidInput(format!("version {expected} of run {id} cannot advance"))
-            })?;
-            set.insert("head", json_to_bson(&storable(&head))?);
-            set.insert("head_version", head_version);
-        }
         #[cfg(test)]
         {
-            let hook = self
-                .before_cas
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = self.before_cas.with(|state| state.take());
             if let Some(BeforeCas(hook)) = hook {
                 hook().await;
             }
@@ -1260,12 +1269,7 @@ impl Store for MongoStore {
                     // The loser removes its own rows and refs, but never a row or a digest the
                     // winner's head names. A commit with refs but no body (a v4 commit) cleans
                     // its refs too.
-                    if let Some(plan) = &body_plan {
-                        self.delete_loser(id, Some((plan.generation, plan.writer)), &blobs)
-                            .await?;
-                    } else if !blobs.is_empty() {
-                        self.delete_loser(id, None, &blobs).await?;
-                    }
+                    self.undo_refused(id, body_plan.as_ref(), &added).await?;
                     Err(StoreError::Conflict {
                         run: id,
                         expected,
@@ -1273,11 +1277,21 @@ impl Store for MongoStore {
                     })
                 }
             },
-            Err(err) if is_duplicate_key(&err) => Err(StoreError::ConversationBusy {
-                agent: current.agent,
-                conversation_id: current.conversation_id.unwrap_or_default(),
-            }),
-            Err(err) => Err(classify(err)),
+            // Re-opening would give the conversation a second open run: refused, and a refused
+            // write changes nothing (ADR 0094 decision 2), so the rows and refs written before
+            // the CAS go, as they do for a lost one.
+            Err(err) if is_duplicate_key(&err) => {
+                self.undo_refused(id, body_plan.as_ref(), &added).await?;
+                Err(StoreError::ConversationBusy {
+                    agent: current.agent,
+                    conversation_id: current.conversation_id.unwrap_or_default(),
+                })
+            }
+            Err(err) => {
+                // Any other refusal after the writes leaves them behind the same way.
+                let _ = self.undo_refused(id, body_plan.as_ref(), &added).await;
+                Err(classify(err))
+            }
         }
     }
 
@@ -1897,6 +1911,25 @@ impl Store for MongoStore {
 }
 
 impl MongoStore {
+    /// Take back what a refused commit wrote before its compare-and-set: the rows of its `writer`
+    /// and the references it added, never what the current head names. Nothing is written for a
+    /// commit that carried no rows and no new reference, so a refusal of that kind costs nothing.
+    async fn undo_refused(
+        &self,
+        id: RunId,
+        plan: Option<&BodyPlan>,
+        added: &[BlobId],
+    ) -> StoreResult<()> {
+        match plan {
+            Some(plan) => {
+                self.delete_loser(id, Some((plan.generation, plan.writer)), added)
+                    .await
+            }
+            None if !added.is_empty() => self.delete_loser(id, None, added).await,
+            None => Ok(()),
+        }
+    }
+
     /// Delete the rows a losing commit inserted (its `writer`), and the references it added,
     /// except what the current head names. The head is read whether or not it is current: in the
     /// expand release its artifacts still name the state's file bytes, and its `body` names the
@@ -2269,7 +2302,7 @@ mod classify_tests {
 
 #[cfg(test)]
 mod round_trip_tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use mongodb::event::EventHandler;
     use mongodb::event::command::CommandEvent;
@@ -2280,15 +2313,15 @@ mod round_trip_tests {
 
     /// A store whose client reports every command it starts, so a test can count the round trips
     /// of one operation. The callback runs on the operation's own task, so nothing races.
-    async fn counted() -> Option<(MongoStore, Arc<Mutex<Vec<String>>>)> {
+    async fn counted() -> Option<(MongoStore, Arc<adam_cell::Cell<Vec<String>>>)> {
         let uri = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI")?;
         let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(adam_cell::Cell::new(Vec::new()));
         let sink = Arc::clone(&seen);
         let mut options = ClientOptions::parse(&uri).await.expect("options");
         options.command_event_handler = Some(EventHandler::callback(move |event: CommandEvent| {
             if let CommandEvent::Started(event) = event {
-                sink.lock().unwrap().push(event.command_name);
+                sink.with(|state| state.push(event.command_name));
             }
         }));
         let client = Client::with_options(options).expect("client");
@@ -2297,19 +2330,20 @@ mod round_trip_tests {
 
     /// The commands a store operation sent since the last call, ignoring the driver's own
     /// handshakes.
-    fn sent(seen: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
-        let mut names = seen.lock().unwrap();
-        let taken = names.clone();
-        names.clear();
-        taken
-            .into_iter()
-            .filter(|name| {
-                !matches!(
-                    name.as_str(),
-                    "hello" | "isMaster" | "ismaster" | "ping" | "endSessions"
-                )
-            })
-            .collect()
+    fn sent(seen: &Arc<adam_cell::Cell<Vec<String>>>) -> Vec<String> {
+        seen.with(|names| {
+            let taken = names.clone();
+            names.clear();
+            taken
+                .into_iter()
+                .filter(|name| {
+                    !matches!(
+                        name.as_str(),
+                        "hello" | "isMaster" | "ismaster" | "ping" | "endSessions"
+                    )
+                })
+                .collect()
+        })
     }
 
     /// A journaled step is `journal_get` (one read) plus `journal_put`. `journal_put` used to cost
@@ -3844,7 +3878,7 @@ mod body_loser_tests {
     /// run still carries is not transferred. The driver's command monitor is the witness.
     #[tokio::test(flavor = "current_thread")]
     async fn load_head_projects_the_head_and_never_the_state() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
 
         use mongodb::Client;
         use mongodb::event::EventHandler;
@@ -3856,15 +3890,12 @@ mod body_loser_tests {
         };
         let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
         let prefix = format!("head_proj_{}_", &Uuid::new_v4().simple().to_string()[..12]);
-        let seen: Arc<Mutex<Vec<Document>>> = Arc::default();
+        let seen: Arc<adam_cell::Cell<Vec<Document>>> = Arc::default();
         let recorder = seen.clone();
         let mut options = ClientOptions::parse(&uri).await.expect("options");
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             if let CommandEvent::Started(started) = event {
-                recorder
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(started.command);
+                recorder.with(|state| state.push(started.command));
             }
         }));
         let client = Client::with_options(options).expect("client");
@@ -3896,9 +3927,7 @@ mod body_loser_tests {
             .await
             .expect("commit");
 
-        seen.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        seen.with(|state| state.clear());
         let served = store
             .load_head(run.id)
             .await
@@ -3909,23 +3938,22 @@ mod body_loser_tests {
         // Take the guard, copy what the assertions need, and release it before the await below
         // (the command handler locks the same mutex).
         let (finds, state, head, head_version) = {
-            let commands = seen
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let runs = format!("{prefix}runs");
-            let finds: Vec<&Document> = commands
-                .iter()
-                .filter(|c| c.get_str("find").ok() == Some(runs.as_str()))
-                .collect();
-            let projection = finds
-                .first()
-                .and_then(|c| c.get_document("projection").ok());
-            (
-                finds.len(),
-                projection.and_then(|p| p.get_i32("state").ok()),
-                projection.and_then(|p| p.get_i32("head").ok()),
-                projection.and_then(|p| p.get_i32("head_version").ok()),
-            )
+            seen.with(|commands| {
+                let runs = format!("{prefix}runs");
+                let finds: Vec<&Document> = commands
+                    .iter()
+                    .filter(|c| c.get_str("find").ok() == Some(runs.as_str()))
+                    .collect();
+                let projection = finds
+                    .first()
+                    .and_then(|c| c.get_document("projection").ok());
+                (
+                    finds.len(),
+                    projection.and_then(|p| p.get_i32("state").ok()),
+                    projection.and_then(|p| p.get_i32("head").ok()),
+                    projection.and_then(|p| p.get_i32("head_version").ok()),
+                )
+            })
         };
         assert_eq!(finds, 1, "one find for the current head");
         assert_eq!(state, None, "state is never asked for");
