@@ -773,11 +773,13 @@ dependencies = [
  "adam-core",
  "adam-error",
  "adam-memory-testkit",
+ "async-trait",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]
@@ -788,8 +790,10 @@ dependencies = [
  "adam-error",
  "adam-memory",
  "adam-memory-testkit",
+ "async-trait",
  "redis",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -797,7 +801,10 @@ name = "adam-memory-testkit"
 version = "0.7.0"
 dependencies = [
  "adam-core",
+ "adam-error",
  "adam-memory",
+ "async-trait",
+ "tokio",
 ]
 
 [[package]]
@@ -1868,7 +1875,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
 dependencies = [
  "bytes",
+ "futures-core",
  "memchr",
+ "pin-project-lite",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]
@@ -4818,13 +4829,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c85db9332bbc47e826283f0a6058d747c478ed2278976279cefd22154d541b98"
 dependencies = [
  "arcstr",
+ "async-lock",
+ "bytes",
+ "cfg-if",
  "combine",
+ "futures-util",
  "itoa",
  "percent-encoding",
+ "pin-project-lite",
  "rustls",
  "rustls-native-certs",
  "ryu",
  "socket2",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
  "url",
  "webpki-roots",
  "xxhash-rust",

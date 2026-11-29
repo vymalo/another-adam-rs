@@ -168,7 +168,11 @@ impl Keyrings {
 
     /// How many keyrings are held now.
     pub async fn len(&self) -> usize {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).entries.len()
+        self.state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entries
+            .len()
     }
 
     /// Whether no keyring is held at all.

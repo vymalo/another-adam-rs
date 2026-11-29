@@ -37,6 +37,8 @@
 //!     MemoryScope, Scrubber,
 //! };
 //!
+//! # #[tokio::main]
+//! # async fn main() {
 //! let memory = InProcessMemory::new(
 //!     LessonSettings::new(Scrubber::new(|text| text.to_owned())),
 //!     MemoryScope::new("release-1"),
@@ -48,12 +50,14 @@
 //!     LessonProvenance::new(["scope-a", "scope-b"], "the reviewer"),
 //! )
 //! .remedy("regenerate the lockfile");
-//! memory.record(draft).expect("the write is valid");
-//! assert_eq!(memory.recall(&audience).expect("a readable memory").len(), 1);
+//! memory.record(draft).await.expect("the write is valid");
+//! assert_eq!(memory.recall(&audience).await.expect("a readable memory").len(), 1);
 //! memory
 //!     .retire(&audience, "the lockfile was stale")
+//!     .await
 //!     .expect("the lesson is there");
-//! assert!(memory.recall(&audience).expect("a readable memory").is_empty());
+//! assert!(memory.recall(&audience).await.expect("a readable memory").is_empty());
+//! # }
 //! ```
 //!
 //! ```
@@ -63,6 +67,8 @@
 //!     Scrubber, Settings, SiMemory,
 //! };
 //!
+//! # #[tokio::main]
+//! # async fn main() {
 //! let memory = InProcessSiMemory::new(Settings::new(Scrubber::new(|text| text.to_owned())));
 //! let scope = Scope::agent("deployment", "caller", "adam-coder");
 //! let draft = AttemptDraft::new(
@@ -72,18 +78,19 @@
 //! )
 //! .remedy("regenerate the lockfile")
 //! .predicted("the build resolves its dependencies");
-//! memory.record(&scope, draft).expect("the write is valid");
-//! let problem = &memory.recall(&scope).expect("a readable folder")[0];
-//! let attempt = &problem.attempts[0];
+//! memory.record(&scope, draft).await.expect("the write is valid");
+//! // The observer knows the attempt it was told about, not the problem's root cause.
 //! memory
 //!     .observe(
 //!         &scope,
-//!         &problem.root_cause,
-//!         &attempt.id,
+//!         &AttemptId::new("run-1/tool:call-1"),
 //!         Observation::new(Outcome::Success, "the build passed"),
 //!     )
+//!     .await
 //!     .expect("the attempt is there");
-//! assert_eq!(memory.recall(&scope).expect("a readable folder")[0].attempts[0].observed.as_ref().expect("an observation").outcome, Outcome::Success);
+//! let problems = memory.recall(&scope).await.expect("a readable folder");
+//! assert_eq!(problems[0].attempts[0].observed.as_ref().expect("an observation").outcome, Outcome::Success);
+//! # }
 //! ```
 
 #![forbid(unsafe_code)]
@@ -116,6 +123,7 @@ pub use types::{
 use std::sync::Arc;
 
 use adam_core::Timestamp;
+use async_trait::async_trait;
 
 /// The L1 self-improvement memory port.
 ///
@@ -124,7 +132,10 @@ use adam_core::Timestamp;
 /// decision 2).
 ///
 /// A new required method breaks every implementer, so say so in the pull request and the crate
-/// README (CLAUDE.md rule 2).
+/// README (CLAUDE.md rule 2). Both ports are `#[async_trait]`, like `adam_core::Store`, so an
+/// adapter that reaches a database awaits it directly and one that touches files moves that work
+/// to a blocking thread itself (ADR 0093 decision 1).
+#[async_trait]
 pub trait SiMemory: Send + Sync + 'static {
     /// Open the problem named by `draft.root_cause`, or extend it with the draft's attempt.
     ///
@@ -136,22 +147,21 @@ pub trait SiMemory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError`], whose class says whether to retry (a backend failure) or not (a refusal).
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem>;
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem>;
 
     /// Stamp what an observer saw for one attempt.
     ///
-    /// `root_cause` is the problem's stored root cause, as [`record`](Self::record) returned it
-    /// (the scrubbed text). The first observation is the record: a second one is ignored, so a
-    /// replayed event does not move the outcome. The observation's text is scrubbed like every
-    /// other.
+    /// The attempt is the key: the adapter finds the problem in `scope` that holds it, so an
+    /// observer needs no root cause (ADR 0093 decision 2). The first observation is the record: a
+    /// second one is ignored, so a replayed event does not move the outcome. The observation's
+    /// text is scrubbed like every other.
     ///
     /// # Errors
     ///
-    /// [`MemoryError::ProblemNotFound`], [`MemoryError::AttemptNotFound`], or a refusal.
-    fn observe(
+    /// [`MemoryError::AttemptNotFound`] when no problem in `scope` holds `attempt`, or a refusal.
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem>;
@@ -161,7 +171,7 @@ pub trait SiMemory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::Corrupt`] when a stored problem does not parse, or a backend failure.
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>>;
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>>;
 
     /// Remove the attempts recorded before `before`, and the problems they leave empty; return how
     /// many attempts went.
@@ -169,33 +179,33 @@ pub trait SiMemory: Send + Sync + 'static {
     /// # Errors
     ///
     /// A backend failure.
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64>;
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64>;
 }
 
 /// A [`SiMemory`] held behind an `Arc`: what a host or a tool is given.
 pub type DynSiMemory = Arc<dyn SiMemory>;
 
+#[async_trait]
 impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
-        (**self).record(scope, draft)
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        (**self).record(scope, draft).await
     }
 
-    fn observe(
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem> {
-        (**self).observe(scope, root_cause, attempt, observation)
+        (**self).observe(scope, attempt, observation).await
     }
 
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
-        (**self).recall(scope)
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        (**self).recall(scope).await
     }
 
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
-        (**self).sweep(scope, before)
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        (**self).sweep(scope, before).await
     }
 }
 
@@ -208,6 +218,7 @@ impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
 ///
 /// A new required method breaks every implementer, so say so in the pull request and the crate
 /// README (CLAUDE.md rule 2).
+#[async_trait]
 pub trait Memory: Send + Sync + 'static {
     /// Record a lesson the reviewer approved, or update the one its audience already holds under
     /// the same root cause.
@@ -223,7 +234,7 @@ pub trait Memory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError`], whose class says whether to retry (a backend failure) or not (a refusal).
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson>;
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson>;
 
     /// The audience's active lessons, the freshest first, and no other audience's or scope's.
     ///
@@ -232,7 +243,7 @@ pub trait Memory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::Corrupt`] when a stored lesson does not parse, or a backend failure.
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>>;
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>>;
 
     /// Retire the lesson its audience holds under `root_cause`, and return it as stored.
     ///
@@ -245,23 +256,24 @@ pub trait Memory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::LessonNotFound`], or a backend failure.
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson>;
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson>;
 }
 
 /// A [`Memory`] held behind an `Arc`: what a host or a tool is given.
 pub type DynMemory = Arc<dyn Memory>;
 
+#[async_trait]
 impl<T: Memory + ?Sized> Memory for Arc<T> {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
-        (**self).record(draft)
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+        (**self).record(draft).await
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
-        (**self).recall(audience)
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+        (**self).recall(audience).await
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
-        (**self).retire(audience, root_cause)
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+        (**self).retire(audience, root_cause).await
     }
 }
 

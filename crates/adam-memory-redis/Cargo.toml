@@ -11,6 +11,7 @@ rust-version.workspace = true
 [dependencies]
 adam-core.workspace = true
 adam-memory.workspace = true
+async-trait.workspace = true
 serde_json.workspace = true
 redis.workspace = true
 
@@ -19,6 +20,7 @@ redis.workspace = true
 adam-error.workspace = true
 adam-core.workspace = true
 adam-memory-testkit.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
