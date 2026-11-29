@@ -22,6 +22,8 @@ This ADR is adam-rs's half: the PostgreSQL store, the PostgreSQL notifier and th
 and the platform's SQL adapters are decided in their own repositories. The survey, row by row, with the code each row
 stands on, is the agent page: [0082, the evidence](../../.agents/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md).
 
+**Amended 2026-11-29:** [0094](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) amends decision 1: every PostgreSQL store operation, reads included, becomes a function, and 0082's unbuilt slices (P3 to P7, S1, S2) are finished in the pull request that carries it. The rest of this ADR stands.
+
 ## Context
 
 adam-rs has three SQL adapters and one shared connection crate:
