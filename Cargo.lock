@@ -1098,10 +1098,13 @@ version = "0.7.0"
 dependencies = [
  "adam-agent-fs",
  "adam-core",
+ "adam-error",
+ "adam-memory",
  "adam-runtime",
  "adam-store-testkit",
  "async-trait",
  "jiff",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.10.9",

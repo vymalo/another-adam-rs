@@ -307,6 +307,30 @@ spec:
                   name: {{ .Values.config.memory.urlSecret.name }}
                   key: {{ .Values.config.memory.urlSecret.key }}
             {{- end }}
+            {{- /* The promotion pass (ADR 0096): config.memoryPromotion.mode (MEMORY_PROMOTION), .schedule, .url, .timeout, and the delegate's token from a Secret, never a literal. Nothing renders while the mode is empty. */}}
+            {{- with include "coder.memoryPromotionMode" . }}
+            - name: MEMORY_PROMOTION
+              value: {{ . | quote }}
+            {{- with $.Values.config.memoryPromotion.schedule }}
+            - name: MEMORY_PROMOTION_SCHEDULE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with $.Values.config.memoryPromotion.timeout }}
+            - name: MEMORY_PROMOTION_TIMEOUT
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if eq . "a2a" }}
+            - name: MEMORY_PROMOTION_URL
+              value: {{ $.Values.config.memoryPromotion.url | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if include "coder.memoryPromotionTokenSecret" . }}
+            - name: MEMORY_PROMOTION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.memoryPromotion.tokenSecret.name }}
+                  key: {{ .Values.config.memoryPromotion.tokenSecret.key }}
+            {{- end }}
             {{- end }}
             {{- if include "coder.references" . }}
             {{- /* config.references: the read-only repositories file. */}}

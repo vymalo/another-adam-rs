@@ -303,6 +303,42 @@ impl BuiltinPass {
     }
 }
 
+/// The opaque label an L1 scope is filed under in L2 evidence (ADR 0096 decision 5): `l1:` and the
+/// first 16 hexadecimal digits of HMAC-SHA-256 of the scope's serialised key under `key`.
+///
+/// A delegate (or anyone reading L2) can tell that two scopes differ and count how many agreed,
+/// and cannot recover the key, the deployment, the caller or the agent from it. The same key and
+/// scope always give the same label, so a resubmission is an upsert; another `key` gives other
+/// labels, so a deployment that rotates it simply files new evidence. An empty `key` is allowed
+/// (the hash is then unkeyed); a deployment gives a real one, see `adam-schedule`'s settings.
+#[must_use]
+pub fn l1_label(key: &[u8], scope: &Scope) -> String {
+    let text = serde_json::to_vec(scope).unwrap_or_default();
+    let mac = hmac_sha256(key, &text);
+    let hex: String = mac.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("l1:{hex}")
+}
+
+/// HMAC-SHA-256 (RFC 2104), by hand: the one place this crate needs a MAC, over the `sha2` it has.
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+    let mut block = [0_u8; BLOCK];
+    if key.len() > BLOCK {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(block.map(|b| b ^ 0x36));
+    inner.update(message);
+    let inner = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(block.map(|b| b ^ 0x5c));
+    outer.update(inner);
+    outer.finalize().into()
+}
+
 /// The problems L1 resubmits: every problem that shares a promotion id with a problem having an
 /// attempt observed at or after the watermark, so a record's totals are never made of part of a
 /// problem. No watermark selects all.
@@ -425,6 +461,41 @@ mod tests {
         ];
         for (error, expected) in cases {
             assert_eq!(error.class(), expected, "{error}");
+        }
+    }
+
+    /// RFC 4231 test cases 2 and 6.
+    #[test]
+    fn the_mac_is_hmac_sha256() {
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        let long = [0xaa_u8; 131];
+        let mac = hmac_sha256(
+            &long,
+            b"Test Using Larger Than Block-Size Key - Hash Key First",
+        );
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn a_label_is_stable_keyed_and_holds_no_scope_text() {
+        let a = Scope::agent("deployment-x", "caller-y", "agent-z");
+        let b = Scope::agent("deployment-x", "caller-y", "agent-w");
+        let label = l1_label(b"k1", &a);
+        assert_eq!(label, l1_label(b"k1", &a));
+        assert_ne!(label, l1_label(b"k1", &b));
+        assert_ne!(label, l1_label(b"k2", &a));
+        assert!(label.starts_with("l1:") && label.len() == 3 + 16);
+        for part in ["deployment-x", "caller-y", "agent-z"] {
+            assert!(!label.contains(part));
         }
     }
 

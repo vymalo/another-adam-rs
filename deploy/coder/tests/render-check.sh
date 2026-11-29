@@ -2250,6 +2250,47 @@ check "a relative config.siMemoryDir is refused" fails helm template coder "$cha
 check "a config.siMemoryClaim with no folder is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.siMemoryClaim=c
 check "a MEMORY_URL Secret without its key is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.memory.urlSecret.name=m
 
+# The promotion pass (adam ADR 0096 decision 7): an empty mode renders nothing (the default render is the golden),
+# the delegate's token comes from a Secret and is never a literal, and a bad value is refused as the binary would.
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "by default no promotion variable is rendered" lacks 'MEMORY_PROMOTION'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.schedule='0 3 * * *' > "$out"
+check "a url and a schedule beside an empty mode render nothing" lacks 'MEMORY_PROMOTION'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/var/lib/adam/memory \
+  --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.schedule='0 3 * * *' \
+  --set config.memoryPromotion.timeout=30m > "$out"
+check "mode builtin renders MEMORY_PROMOTION" dhas StatefulSet 'name: MEMORY_PROMOTION$'
+check "... with its value" dhas StatefulSet 'name: MEMORY_PROMOTION$|value: "builtin"'
+check "... and its schedule" dhas StatefulSet 'name: MEMORY_PROMOTION_SCHEDULE$|value: "0 3 \* \* \*"'
+check "... and its timeout" dhas StatefulSet 'name: MEMORY_PROMOTION_TIMEOUT$|value: "30m"'
+check "... and no delegate url or token" dlacks StatefulSet 'MEMORY_PROMOTION_(URL|TOKEN)'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/var/lib/adam/memory \
+  --set config.memoryPromotion.mode=a2a --set config.memoryPromotion.url=https://judge.example/a2a \
+  --set config.memoryPromotion.tokenSecret.name=judge --set config.memoryPromotion.tokenSecret.key=token > "$out"
+check "mode a2a renders the delegate's url" dhas StatefulSet 'name: MEMORY_PROMOTION_URL$|value: "https://judge.example/a2a"'
+check "... and its token from a Secret's key" dhas StatefulSet 'name: MEMORY_PROMOTION_TOKEN$|name: judge|key: token'
+check "... never as a literal value" dlacks StatefulSet 'name: MEMORY_PROMOTION_TOKEN\n *value:'
+check "... and no schedule while it is empty (the binary's default applies)" dlacks StatefulSet 'MEMORY_PROMOTION_(SCHEDULE|TIMEOUT)'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split \
+  --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/var/lib/adam/memory \
+  --set config.memoryPromotion.mode=builtin > "$out"
+check "a split render gives the workers the promotion" dhas StatefulSet 'name: MEMORY_PROMOTION$'
+check "... and the control plane none of it" dlacks Deployment 'MEMORY_PROMOTION'
+pr="helm template coder $chart --set image.tag=sha-abc1234"
+check "a mode that is not off, builtin or a2a is refused" fails $pr --set config.memoryPromotion.mode=sometimes
+check "a pass with no L2 is refused" fails $pr --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin
+check "a pass with no L1 folder is refused" fails $pr --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.memoryPromotion.mode=builtin
+a2a="$pr --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=a2a"
+check "a2a without a url is refused" fails $a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a2a without a token Secret is refused" fails $a2a --set config.memoryPromotion.url=https://judge.example
+check "a2a with a plain http url off loopback is refused" fails $a2a --set config.memoryPromotion.url=http://judge.example --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a2a with a loopback http url is accepted" $a2a --set config.memoryPromotion.url=http://127.0.0.1:9000/a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a token Secret without its key is refused" fails $a2a --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.tokenSecret.name=j
+check "a delegate url beside mode builtin is refused" fails $pr --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.url=https://judge.example
+
 # The turn key (adam ADR 0068): from the ExternalSecret only, mounted as a file, in every role.
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
 check "by default no turn key is rendered" lacks 'TURN_SIGNING|TURN_VERIFY|turn-signing'
