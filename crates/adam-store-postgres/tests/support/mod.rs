@@ -26,7 +26,7 @@ pub async fn exec(pool: &Pool, sql: &str) {
         .expect("connection")
         .batch_execute(sql)
         .await
-        .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        .unwrap_or_else(|e| panic!("{sql}: {e} {:?}", e.as_db_error()));
 }
 
 /// The first column of the single row `sql` returns.
@@ -55,14 +55,22 @@ where
         .map(|row| row.get(0))
 }
 
-/// Drop the claim function (schema version 9) of the store with this table prefix. A test that
-/// alters or drops a column the function names must do it first: PostgreSQL refuses the change
-/// while a function's body depends on the column (ADR 0082, decision 10).
-pub async fn drop_claim_function(pool: &Pool, prefix: &str) {
+/// Drop every function of the store with this table prefix whose body is SQL-standard (`BEGIN
+/// ATOMIC` or `RETURN`: PostgreSQL records what such a body names, ADR 0082 decision 10). A test
+/// that alters or drops a column the functions name must do it first: PostgreSQL refuses the
+/// change while a function's body depends on the column.
+pub async fn drop_sql_functions(pool: &Pool, prefix: &str) {
     exec(
         pool,
         &format!(
-            "DROP FUNCTION IF EXISTS {prefix}claim_due(text[], text, boolean, uuid[], timestamptz, timestamptz, bigint)"
+            "DO $$ DECLARE f text; names text[]; BEGIN
+                 SELECT array_agg(p.oid::regprocedure::text) INTO names FROM pg_proc p
+                  WHERE p.pronamespace = to_regnamespace(current_schema())
+                    AND starts_with(p.proname::text, '{prefix}') AND p.prosqlbody IS NOT NULL;
+                 FOREACH f IN ARRAY COALESCE(names, '{{}}') LOOP
+                     EXECUTE 'DROP FUNCTION IF EXISTS ' || f || ' CASCADE';
+                 END LOOP;
+             END $$"
         ),
     )
     .await;

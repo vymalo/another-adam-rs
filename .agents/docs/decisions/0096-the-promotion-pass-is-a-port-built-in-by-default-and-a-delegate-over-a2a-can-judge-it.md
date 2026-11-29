@@ -2,7 +2,7 @@
 
 For people: [0096. The promotion pass is a port](../../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
 which states the decision. This page holds what it was checked against (*verified 2026-11-29 at `23505043`*, branch
-`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Nothing is built.
+`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slice P1 is built (below); P2 to P5 are not.
 
 ## What exists, and what the pass reuses
 
@@ -144,3 +144,35 @@ candidate's; a refused suggestion is that verdict's `rejected` (`suggestion_refu
 `Lesson.review` records the delegate as the author of the text. Mutations to see red: skip the scrubber on a
 suggestion; accept a changed root cause; make a refused suggestion refuse the whole answer. The 6-hour default
 schedule is confirmed.
+
+## Slice P1 built (2026-11-29)
+
+`PromotionPass`, `PassInput`, `PassReport`, `PassError`, `Deferral`, `DynPromotionPass` and `BuiltinPass` are in
+`crates/adam-memory/src/pass.rs` (`PromotionPass` `:187`, `BuiltinPass` `:221`, its `run` `:334`). The testkit side is
+`crates/adam-memory-testkit/src/pass.rs`: `Script`, `PassFixture`, `pass_cases` (`:350`), `promotion_pass_conformance!`
+(`:666`), `pass_doubles` (`:717`); the doubles are proven failing in `pass_tests` (`crates/adam-memory-testkit/src/lib.rs:3093`);
+the real adapter runs the suite in `crates/adam-memory/tests/pass.rs`. The cases of the ADR's table are all there, plus
+`the_watermark_selects_what_l1_resubmits`.
+
+**Deviations from the shapes above (decided in P1):**
+
+* `PassInput` has no `memory_scope`: the L2 scope is the `Evidence` and `Memory` the adapter is built with (they are
+  already configured with one), so the input cannot name a scope the adapter does not hold. It is `{ audience, now,
+  watermark, policy }`, `#[non_exhaustive]` with `new` and setters, so P3 can add fields.
+* `Deferral` has a fourth variant, `Refused(String)`, for a verdict with a bad reason or a lesson `Memory::record`
+  refuses (not the judge saying no). `PassError` is `Memory`, `Judge` and `Adapter { class, source }` (P3's delegate
+  errors map onto `Adapter` or get variants; the enum is `#[non_exhaustive]`).
+* Decision 4 says a `Transient` reviewer error defers the candidate; the conformance case says a failed judge advances
+  nothing. Reconciled: one candidate's error defers it; a reviewer that answers **none** of the candidates (at least one
+  asked) fails the pass with `PassError::Judge`, class of its first error. All reviews run before the first write.
+* A retryable `Memory::record` error fails the pass (earlier writes stay, idempotent); a refusal defers the candidate.
+* The judge half recalls the lessons of every audience the gathered evidence holds; `PassInput::audience` is the L1 half's.
+* `next_watermark` is `max(input.watermark, input.now)`. L1 resubmits every problem sharing a promotion id with one
+  observed at or after the watermark, so a record is never made of half a problem.
+* The L1 label is a constructor argument (`BuiltinPass::new`); the keyed hash of ADR 0096 is P2's.
+
+**Mutations seen red** (on `pass.rs`, `cargo nextest run -p adam-memory --test pass`): the judge reading `since =
+watermark` fails `a_deferred_candidate_is_judged_again`; swallowing the judge failure as `Ok` fails
+`a_failed_judge_advances_nothing`; recording the lesson of a rejection fails `a_rejected_candidate_is_never_served`;
+ignoring the watermark in `select` fails `the_watermark_selects_what_l1_resubmits` and `a_deferred_candidate_is_judged_again`;
+dropping the held lessons from the rule fails `the_same_evidence_twice_is_one_lesson` and the deferred case.
