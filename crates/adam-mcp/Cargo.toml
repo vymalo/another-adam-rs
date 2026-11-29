@@ -31,7 +31,7 @@ url.workspace = true
 [dev-dependencies]
 wiremock.workspace = true
 adam-error.workspace = true
-adam-mcp-testkit = { path = "../adam-mcp-testkit" }
+adam-mcp-testkit = { workspace = true }
 tokio = { workspace = true }
 
 [lints]

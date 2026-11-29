@@ -12,7 +12,7 @@ rust-version.workspace = true
 [dependencies]
 # No default feature: `include_agent!` needs none, and the defaults would turn `remote` back on in
 # adam-assembly's own test builds without it (this crate is one of its dev-dependencies).
-adam = { path = "../adam", default-features = false }
+adam = { workspace = true }
 
 [dev-dependencies]
 tempfile.workspace = true

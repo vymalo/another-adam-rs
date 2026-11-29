@@ -65,7 +65,7 @@ url.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 a2a-client-lf.workspace = true
 # `generate_signing_key_pem`, for the tests of the card-signing settings.
-adam-a2a = { workspace = true, features = ["test-util"] }
+adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
 # The Postgres tests use the store directly, whatever features the library is built with.
 adam-store-postgres.workspace = true
 # The TLS server of the `MODEL_CA_FILE` test; already in the tree under reqwest.
