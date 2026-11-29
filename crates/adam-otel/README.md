@@ -214,3 +214,8 @@ The workspace takes the crate with `default-features = false`, so each member na
 * `adam-coder` and `adam-agent` take `aws-lc`, so they can export over `https`.
 
 The integration test `tests/export.rs` needs `sdk`.
+
+## Reading through a lookup
+
+`Settings::from_lookup` and `init_with` read the two variables through a lookup (the configuration file under the
+environment, ADR 0099); `from_env` and `init` are as before. A variable that is not UTF-8 is unset through a lookup.

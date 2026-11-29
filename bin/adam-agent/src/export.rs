@@ -40,7 +40,19 @@ pub enum ExportFailure {
 /// [`ExportFailure`]; [`exit_code`](crate::exit_code) maps it like serving's errors (78 for the
 /// configuration and the files, 69 for a store that is down).
 pub async fn run(args: &ExportArgs) -> Result<Summary, ExportFailure> {
-    let lookup = |name: &str| std::env::var(name).ok();
+    run_with(args, |name: &str| std::env::var(name).ok()).await
+}
+
+/// [`run`] reading its variables through `lookup`: the configuration in force (the file under the
+/// process environment, ADR 0099), as `adam-agent` serves with it.
+///
+/// # Errors
+///
+/// As [`run`].
+pub async fn run_with(
+    args: &ExportArgs,
+    lookup: impl Fn(&str) -> Option<String>,
+) -> Result<Summary, ExportFailure> {
     let mut problems = Vec::new();
     let agent_dir = config::parse_agent_dir(&lookup, &mut problems);
     let database_url = database_url(&lookup, &mut problems);
@@ -49,7 +61,11 @@ pub async fn run(args: &ExportArgs) -> Result<Summary, ExportFailure> {
         adam::EXTRA_MCP_FILE_ENV,
         &mut problems,
     );
-    let key = match export::pseudonym_key(std::env::var_os(PSEUDONYM_KEY_ENV)) {
+    // The environment first, as bytes (a key need not be UTF-8), then the file's value.
+    let key = match export::pseudonym_key(
+        std::env::var_os(PSEUDONYM_KEY_ENV)
+            .or_else(|| lookup(PSEUDONYM_KEY_ENV).map(OsString::from)),
+    ) {
         Ok(key) => key,
         Err(e) => {
             problems.extend(e.problems);

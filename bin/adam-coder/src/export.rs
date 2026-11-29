@@ -42,7 +42,19 @@ const SECRET_WORDS: [&str; 8] = [
 /// The configuration (78), the agent files (78), the store (69 when it is down), the output file
 /// (71), as [`exit_code`](crate::exit_code) maps them.
 pub async fn run(args: &ExportArgs) -> anyhow::Result<Summary> {
-    let lookup = |name: &str| std::env::var(name).ok();
+    run_with(args, |name: &str| std::env::var(name).ok()).await
+}
+
+/// [`run`] reading its variables through `lookup`: the configuration in force (the file under the
+/// process environment, ADR 0099), as `adam-coder` serves with it.
+///
+/// # Errors
+///
+/// As [`run`].
+pub async fn run_with(
+    args: &ExportArgs,
+    lookup: impl Fn(&str) -> Option<String> + Copy,
+) -> anyhow::Result<Summary> {
     let get = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
     let mut problems = Vec::new();
     let agent_dir = crate::config::parse_agent_dir(&get, &mut problems);
@@ -54,7 +66,11 @@ pub async fn run(args: &ExportArgs) -> anyhow::Result<Summary> {
         }
     };
     let extra_mcp_file = adam_service::parse_file(&get, adam::EXTRA_MCP_FILE_ENV, &mut problems);
-    let key = match export::pseudonym_key(std::env::var_os(PSEUDONYM_KEY_ENV)) {
+    // The environment first, as bytes (a key need not be UTF-8), then the file's value.
+    let key = match export::pseudonym_key(
+        std::env::var_os(PSEUDONYM_KEY_ENV)
+            .or_else(|| lookup(PSEUDONYM_KEY_ENV).map(OsString::from)),
+    ) {
         Ok(key) => key,
         Err(e) => {
             problems.extend(e.problems);

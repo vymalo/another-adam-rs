@@ -44,6 +44,7 @@ adam-llm-agent.workspace = true
 # database adapters, built from `MEMORY_URL` exactly as `bin/adam-agent` builds them.
 adam-memory.workspace = true
 adam-model.workspace = true
+adam-config.workspace = true
 adam-otel = { workspace = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 # The files' schedules: the scheduler and its `schedules` component (ADR 0060).
@@ -81,6 +82,9 @@ adam-confine.workspace = true
 adam-agent-fs = { workspace = true, features = ["build"] }
 
 [dev-dependencies]
+# The reference page lists both binaries' variables: its names must be in the two tables.
+adam-agent = { path = "../adam-agent" }
+adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true
 adam-mcp-testkit.workspace = true

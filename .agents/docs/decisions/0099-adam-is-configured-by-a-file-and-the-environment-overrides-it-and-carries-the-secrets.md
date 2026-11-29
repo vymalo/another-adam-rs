@@ -371,3 +371,34 @@ not `strsim`. Verified 2026-11-29 in the `serde-saphyr` 1.3.0 source: `Options` 
 through `Settings` as their lookup; folding `ConfigErrors` into the binaries' `ConfigError` (it is `Invalid`, so
 `exit_code` already gives 78); moving the load before logging in `main`; `--config` parsing in the binaries;
 `adam-otel` and `adam-notify-postgres` taking a lookup; the startup log line (file, `file_keys()`).
+
+## Slice C2 built (2026-11-29)
+
+The tables and the start of `adam-coder` and `adam-agent`. The three sidecars stay environment only (the owner's answer 4).
+
+| Piece | Where |
+|---|---|
+| Shared table, 98 rows, deprecated aliases | `crates/adam-service/src/keys.rs` (`KEYS`, `DEPRECATED_ALIASES`) |
+| Coder table (`keys()`: shared + 42 own = 140 rows) and `ENV_ONLY` (14 removed names) | `bin/adam-coder/src/config.rs` (`CODER_KEYS`, `keys`, `ENV_ONLY`, `Config::from_settings`) |
+| Agent table (`keys()`: shared + 1 = 99 rows) | `bin/adam-agent/src/config.rs` (`AGENT_KEYS`, `keys`, `Config::from_settings`) |
+| `--config`, load, lookup, startup line, `ConfigErrors` into `ConfigError` | `crates/adam-service/src/settings.rs` |
+| Load before logger and traces, exit 78 on standard error | `bin/adam-coder/src/main.rs`, `bin/adam-agent/src/main.rs` |
+| `RUST_LOG`, `otel.*`, `NOTIFY_LOCAL_ONLY`, export key through a lookup | `logging.rs` (`env_filter_from`), `adam-otel` (`Settings::from_lookup`, `init_with`), `adam-notify-postgres` (`PgNotify::with_lookup`), `export.rs` (`run_with`) of each binary |
+| The checks | `crates/adam-config/src/testkit.rs`; `bin/adam-coder/tests/config_table.rs`, `bin/adam-agent/tests/config_table.rs` |
+
+Proofs: `every_variable_a_parser_asks_for_is_in_the_table_once` (recording lookup over role, auth, run-pod, App, promotion, push and hooks
+scenarios; the reverse inside `assert_complete`), `the_reference_lists_the_tables_names` (both directions, over the sections
+from `## Both binaries` to `### Removed`), `each_key_alone_in_a_file_equals_its_variable_alone`, `a_default_in_the_table_is_what_the_parser_assumes`
+(no file: the parser over the loader equals the parser over the bare map), `a_deprecated_alias_has_no_key`.
+
+**Deviations.** Keys are snake_case (the owner's answer 1). Variables added since the survey got keys: `MODEL_WIRE` `model.wire`,
+`ADAM_STORE_WRITE_PATH` `store.write_path`, `MEMORY_PROMOTION*` `memory.promotion.{mode,schedule,url,token,timeout,label_key}`
+(`token` and `label_key` are secrets). `ADAM_REFERENCES_FILE` is `agent.references_file`, coder only. Defaults are in the table only where
+the equivalence test proved them: none for the two aliased database settings, `DEFAULT_MODEL_CONTEXT_WINDOW`, `SESSION_MAX_WORKING`
+(cut down from `SESSION_MAX_OPEN`), the four `MODEL_IMAGE_*` and `RUN_CERT_RENEW_FRACTION` (setting any of them changes validation).
+`RUST_LOG` and `EXPORT_PSEUDONYM_KEY` are `allow_empty` (blank was a value). A number-or-word setting is a string key (write `"30"`);
+C3's schema should say so. A secret list is written as one `${VAR}` element. Through a lookup a non-UTF-8 `OTEL_*` is unset (it was a warning).
+
+**For C3:** `config print` and `check` read `keys()` and `Settings::layer`; the schema comes from the same rows (`Kind`, `Secret`, `default`).
+**For C4:** nothing in the chart changed; the keys to render are the rows of the two tables, per-pod `WORKER_ID`, `ROLE` and `RUN_POD_INSTANCE` stay variables.
+
