@@ -1534,6 +1534,8 @@ impl Store for MongoStore {
         Ok(StoreActivity {
             busy,
             next_due_at: next.map_or(Ok(None), |d| get_date(&d, "sched_at"))?,
+            // ANR-1575 groups the open runs by epoch here; until then the answer says unknown.
+            open_runs: None,
         })
     }
 
