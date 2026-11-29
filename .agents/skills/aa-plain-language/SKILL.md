@@ -1,6 +1,6 @@
 ---
 name: aa-plain-language
-description: Plain-language writing rules for documentation and for any text an agent writes for people, such as docs, READMEs, pull request descriptions, commit bodies, comments and ADRs. The rules follow the Google developer documentation style guide and plain-language practice - lead with the answer, active voice, one idea per sentence, a set vocabulary - and add a cutting pass for the dense text models tend to write. Includes a prose checker script. Load before you write or review prose.
+description: Plain-language writing rules for documentation and for any text an agent writes for people, such as docs, READMEs, pull request descriptions, commit bodies, comments and ADRs. The rules follow the Google developer documentation style guide and plain-language practice - lead with the answer, active voice, one idea per sentence, a set vocabulary - and add a cutting pass for the dense text models tend to write. Includes a prose checker script. Load before you write or review prose, and when you add the prose check to CI.
 license: Apache-2.0
 ---
 
@@ -46,12 +46,30 @@ Before you finish, delete:
 ## Check it
 
 ```sh
-node <skill-dir>/scripts/prose-check.mjs --strict docs/**/*.md README.md
+node <skill-dir>/scripts/prose-check.mjs --strict docs/how-to/new-page.md
+node <skill-dir>/scripts/prose-check.mjs --strict --diff origin/main docs/reference/big-page.md
 ```
 
 [prose-check.mjs](scripts/prose-check.mjs) reports sentences over 25 words (`--max-words` to
 change it), words from the vocabulary's "Not" column, and likely passive voice. Passive
 voice is advisory: fix it unless the actor is unknown or irrelevant. Under `--strict`, long
-sentences and vocabulary words exit 1, so CI can run it.
+sentences and vocabulary words exit 1, so CI can run it. `--summary` prints one line per
+file and the totals. `--no-passive` drops the advisories.
+
+## What must pass
+
+- **A new page** passes `--strict` whole.
+- **An edited page** passes `--strict` on the paragraphs your change touched. Do not rewrite
+  the rest to fix one link: a rule that makes a big page costly to touch makes agents avoid
+  fixing it. Fix the untouched paragraphs when you are there for another reason, or in a
+  change of their own.
+- `--diff REF` applies this: it runs `git diff -U0 REF -- FILE`, and checks only the
+  paragraphs that overlap the changed lines. A file that is new since `REF` is checked whole.
+
+In CI, use it as a ratchet that untouched pages never fail:
+
+```sh
+node <skill-dir>/scripts/prose-check.mjs --strict --diff origin/main <the changed .md files>
+```
 
 A tool cannot judge clarity. Read the page once as its reader would, then fix what stops you.
