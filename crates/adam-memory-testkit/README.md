@@ -235,18 +235,21 @@ from five runs and three conversations, three successful last outcomes, observed
 ## What the promotion cases prove
 
 The baseline is two L1 scopes with 5 runs, 3 conversations and 6 clean successes: exactly at three thresholds
-and a Wilson lower bound of 0.6097.
+and a Wilson lower bound of 0.6097 (the default `SuccessScore`; the score cases plug in others, as `PromotionPolicy::default().score(PlainRate)` does).
 
 | Case | What it proves |
 |---|---|
 | `the_default_policy_matches_adr_0081` | the defaults are 30 days, 5 successes, 5 runs, 3 conversations, 2 scopes, 0.6 at z 1.96, last 3 |
-| `exactly_at_each_threshold_is_a_candidate` | each threshold is `>=`: runs, conversations, scopes, successes, Wilson, and a record exactly one window old; the candidate carries the sums, the sorted labels, the bound and the freshest record's text |
+| `exactly_at_each_threshold_is_a_candidate` | each threshold is `>=`: runs, conversations, scopes, successes, the score (Wilson by default), and a record exactly one window old; the candidate carries the sums, the sorted labels, the score and the freshest record's text |
 | `one_l1_scope_alone_is_never_a_candidate` | 100 successes in one scope, a policy asking for one scope, and a second scope that only failed all make none |
 | `the_same_evidence_twice_is_one_candidate` | a repeated record, or an older submission of one scope, counts once, in any order; one scope twice is still one scope |
 | `a_failure_among_the_last_three_blocks_it` | a failure at any of the three positions blocks, also from a scope with no success; an older failure or a narrower window does not |
 | `a_lesson_never_widens` | two audiences' evidence never makes one candidate, the candidate's audience and sources are its records', and a forged promotion id does not merge audiences |
 | `evidence_outside_the_window_counts_for_nothing` | a record observed 31 days ago is not read, a wider window reads it |
 | `below_the_runs_threshold_is_not_a_candidate`, `below_the_conversations_threshold_is_not_a_candidate`, `below_the_successes_threshold_is_not_a_candidate`, `below_the_scopes_threshold_is_not_a_candidate`, `below_the_wilson_threshold_is_not_a_candidate` | one case per threshold; the Wilson one shows 5 clean successes (0.5655) under 0.6 and a minimum just above the bound refusing it |
+| `a_custom_score_decides_the_confidence_test` | a `SuccessScore` of the policy decides the test: 5 clean successes (0.5655 by Wilson) pass under `PlainRate` or a scorer answering 1.0, a scorer answering 0 refuses 6, the minimum is `>=`, and the candidate's `score` is the scorer's |
+| `a_custom_score_never_bypasses_the_other_rules` | with a scorer answering 1.0, one scope alone, a recent failure, an active lesson and each of the runs, conversations and successes thresholds still make no candidate |
+| `a_score_outside_zero_to_one_fails_closed` | a scorer answering NaN, below 0, above 1 or an infinity makes no candidate, whatever the minimum; 0.0 and 1.0 are valid |
 | `an_active_lesson_with_the_key_blocks_it` | an active or proposed lesson of the audience and root cause (also re-spelled) blocks; retired, another audience's and another root cause's do not |
 | `candidates_come_in_a_stable_order` | promotion id order, whatever the input order |
 | `evidence_counts_the_observed_attempts_in_the_window` | `evidence()` counts observed attempts only, distinct runs and conversations of those, the last outcomes newest first, the remedy of the latest success, and nothing outside the window |
@@ -282,7 +285,8 @@ exactly what it proves:
 | `rule_doubles::lone_scope_counted_twice()` | each record is read as from two scopes | `one_l1_scope_alone_is_never_a_candidate` |
 | `rule_doubles::widening()` | every record is filed under the first one's audience and id | `a_lesson_never_widens` |
 | `rule_doubles::lesson_blind()` | the lessons are ignored | `an_active_lesson_with_the_key_blocks_it` |
-| `rule_doubles::threshold_blind()` | no count threshold, no Wilson test | the `below_the_*` cases |
+| `rule_doubles::threshold_blind()` | no count threshold, no score test | the `below_the_*` cases |
+| `rule_doubles::score_blind()` | the policy's scorer is replaced by one answering 1.0, so a bad score or a refusing scorer is ignored | `a_custom_score_decides_the_confidence_test`, `a_score_outside_zero_to_one_fails_closed` |
 | `rule_doubles::window_blind_evidence()` | `evidence()` counts attempts of any age | `evidence_counts_the_observed_attempts_in_the_window` |
 
 The testkit's own tests prove them: `ScopeBlindSiMemory` fails

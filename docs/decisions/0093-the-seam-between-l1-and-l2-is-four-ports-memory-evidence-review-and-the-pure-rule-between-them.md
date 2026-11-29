@@ -19,6 +19,13 @@ implementation to the same cases, with no adapter. Nothing calls it yet: no revi
 M7 and M8). Mind the defaults together: five clean successes score 0.5655, under the 0.6 bound, so six are the least that
 promote. S4 is not built.
 
+**Amended 2026-11-29: the score is pluggable.** The owner decided (the owner, 2026-11-29: "Keep 6. I hope that we can easily swap the algo used here (Wilson lower bound) so that another developer can choose something else.") The success score is now a strategy: the
+`SuccessScore` trait, held by `PromotionPolicy` (`score`, compared with `min_score`), with `WilsonLowerBound` (z = 1.96) as the
+default and `PlainRate` as a second one. The defaults are unchanged, so six clean successes stay the effective minimum. A
+scorer replaces only the confidence test: one L1 scope alone is never a candidate, a recent failure and an active lesson
+still block, and the thresholds on successes, runs and conversations still hold; a score that is NaN or outside 0 to 1 is not
+a candidate. `PromotionPolicy` is no longer `PartialEq` (a trait object cannot be compared). Nothing was in production.
+
 **Amended 2026-11-29: S4 is built.** The seam (S1 to S4) is complete: a `Reviewer` port answers a closed `Verdict` for a
 `Candidate`, an unreachable reviewer is an error of class `Transient` and never a rejection, and `lesson_draft` is the only step
 from an approval to a lesson (a rejection yields nothing). What remains is 0081's: the M5 observer, the M7 and M8 pass and the
