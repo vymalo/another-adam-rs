@@ -1478,6 +1478,7 @@ impl Conversation {
             loaded: self.loaded.clone(),
             loaders: self.loaders.clone(),
             removed_tools: self.removed_tools.clone(),
+            fixed_tools: self.fixed_tools.clone(),
             event_budget: self.event_budget.clone(),
             carried_tools: self.carried_tools.clone(),
             tools_appended: self.tools_appended.clone(),
