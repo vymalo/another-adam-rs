@@ -83,13 +83,10 @@ async fn memory_baseline() {
         // warm-up: ten calls, one counted
         let mut times = Vec::new();
         let mut commands = 0;
-        for i in 0..n + 11 {
-            let audience = &audiences[i];
-            if op != 0 || i >= 11 {
+        for (i, audience) in audiences.iter().enumerate() {
+            if op != 0 {
                 // setup for recall and retire: the lesson exists
-                if op != 0 {
-                    memory.record(draft(audience, "root")).await.unwrap();
-                }
+                memory.record(draft(audience, "root")).await.unwrap();
             }
             let before = counter.load(Ordering::Relaxed);
             let started = Instant::now();
