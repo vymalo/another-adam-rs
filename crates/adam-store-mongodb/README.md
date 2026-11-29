@@ -173,9 +173,12 @@ journaled steps replay, so no model call or tool side effect is repeated. A run 
 binary is cancelled by an operator. Any other write error, and any **write-concern** error (the write
 may or may not have landed), aborts before the CAS — a head never names a generation that is missing
 a row. The refs go next, then the CAS, then the GC: the superseded generations of the run written
-more than an hour ago are deleted. A commit that loses the CAS deletes the rows and refs its
-`writer` added (but never a row or digest the winner's head names), so a loser cannot poison the
-next append. `load_head` is one **projected** `find_one` (the head and the record's own fields,
+more than an hour ago are deleted. A commit that loses the CAS, or is refused with `ConversationBusy`
+(a duplicate `open_key`), deletes the rows and refs its `writer` added (the references this commit
+inserted, not the ones an earlier commit made, and never a row or digest the winner's head names),
+so a loser cannot poison the next append and a refused write changes nothing. The cleanup runs on
+the refusal only: the commit that succeeds makes no extra call. Every refusal that needs no write
+(a stale version, a missing run, an unstorable state or version) is decided before the first row. `load_head` is one **projected** `find_one` (the head and the record's own fields,
 never `state`) when `head_version == version`; a stale, absent or null head falls back to a second,
 full read, which serves the state when it is a v4 envelope and the head when the state is the
 tombstone (a run a pre-S3 process failed).

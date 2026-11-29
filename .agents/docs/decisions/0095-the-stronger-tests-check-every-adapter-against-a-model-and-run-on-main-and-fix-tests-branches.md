@@ -366,3 +366,20 @@ The races (T2), the fault sweep, the proxy, kills and skew (T3), the budgets (T4
 issue automation (T5; the `stronger` feature exists but `.config/nextest.toml` and CI do not build it yet), the models of
 `Memory`, `SiMemory` and `Evidence` (T6), `Load` for the existing race cases (T7). The two adapter bugs above need their fix
 pull requests, on `fix/tests/*` branches; a regression case is the seed.
+
+## Fix (2026-11-29): the refused commits
+
+Branch `fix/tests/store-commit-refusals`, from the T1 branch. Tier **medium** (the behaviour of an adapter on a refusal; no public API, schema or contract changes; the answer SQLite gives is the one the trait already documents). The two bugs of T1 are fixed, and each has a regression case in the conformance suites, so every adapter must agree.
+
+| Bug | Root cause | Fix | Regression (red before, green after) |
+|---|---|---|---|
+| SQLite: `commit_run` to a missing run that names blobs answered `Backend` | `run_blob_put` ran before the compare-and-set (`crates/adam-store-sqlite/src/lib.rs`, in `commit_run`), and the foreign key to the run refused it | the references are written after the compare-and-set, in the same `BEGIN IMMEDIATE` transaction; the miss path (`commit_miss`) answers `NotFound`, `Conflict` or the replay | `blob_a_commit_to_a_missing_run_records_no_reference` (SQLite red, the others green) |
+| MongoDB: `ConversationBusy` left rows and references | the duplicate-key arm of the compare-and-set returned the error without the cleanup the lost-CAS arm runs | `undo_refused` on that arm and on any other error of the CAS; it removes the rows of the attempt's `writer` and **only the references this commit inserted** (`insert_run_blobs` now returns them) | `body_a_commit_refused_as_busy_writes_no_row`, `blob_a_commit_refused_as_busy_records_no_reference_and_drops_none` (MongoDB red, the others green) |
+
+A third defect, found while fixing the second: the cleanup of a lost compare-and-set deleted **every** digest the commit named, unless the head named it, including a reference an earlier commit had made (a state that keeps no head names none). The sweep would then collect a blob a live run references. `insert_run_blobs` now reports which references it inserted and the cleanup removes only those; `blob_a_commit_refused_as_busy_records_no_reference_and_drops_none` pins it (the refused commit names a digest the run already held).
+
+**The other refusal paths.** PostgreSQL: one SQL function call is one transaction; every refusal rolls back (the new cases pass unchanged). SQLite: a stale version with rows or references is rolled back with its transaction (the stale case is green before and after); a busy refusal likewise. MongoDB: a stale version, a missing run and an out-of-order row are decided from the commit context **before** the first write; the unstorable state and the version that cannot advance (`InvalidInput`) were decided **after** the rows, so the construction of the `$set` moved before them (not reachable through the trait with a real run, so no separate case). A lease lost is not a commit refusal: `commit_run` never touches the lease.
+
+**Cost.** None on the success path: the order of the statements is unchanged for MongoDB, and SQLite runs the same statements in the other order. A refused MongoDB commit now runs the cleanup (one read of the head, one delete of the rows, one delete of the references: the same as a lost compare-and-set already did). No phase-D harness run was needed: the harnesses measure the success path, and its round trips are the same. The rows and references of a refused MongoDB commit are visible for the span between their insert and the cleanup, as a lost commit's always were; every reader ignores rows the head does not name, and the sweep keeps a blob alive for that span only.
+
+**Left as it was.** Two commits of one run racing with the same digest, one of them inserting it and the other skipping it as present: if the inserter loses and cleans up, the winner's reference is gone. It needs a transaction MongoDB does not have; the winner's head names no digest only for a v4 run. Recorded for T2 (the races).
