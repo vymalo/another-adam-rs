@@ -8,6 +8,8 @@ Surveyed at `origin/main` `45abb141` on 2026-11-27. Line numbers are at that com
 Slice P0 is built (2026-11-27): [its proofs](#p0-built-2026-11-27). Slice P1 is built (2026-11-27): [its proofs](#p1-built-2026-11-27). Slice P2 is built (2026-11-27): [its proofs](#p2-built-2026-11-27). The survey's `src/lib.rs` lines are still
 `45abb141`'s; P0 moved most of them down by about 150 lines.
 
+**Amended 2026-11-29:** see [0094, the evidence](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md); decision 1 is amended (reads become functions) and slices P3 to P7, S1, S2 are finished in the same pull request.
+
 ## How to check a slice against this page
 
 1. Every row of the PostgreSQL survey is marked with its form, by decision 1's rule: **function** (the rule moves

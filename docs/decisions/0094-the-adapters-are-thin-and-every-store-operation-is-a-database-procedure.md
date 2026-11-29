@@ -1,0 +1,163 @@
+# 0094. The adapters are thin: every store operation is a database procedure, and writes are serialized in the database
+
+Status: **Accepted** (2026-11-29). It **amends [0082](0082-the-sql-adapters-keep-their-rules-in-the-database.md) decision 1**
+(0082's decisions otherwise stand) and extends its scope from the SQL adapters to every adapter. The owner decided on
+2026-11-29:
+
+> *"We need to redo all tests but stronger. And for that, we need somewhat optimisation first: less operation shall stay in code; Postgres can do procedures, queues… I guess mongo too, I'm not sure for SQLite, but it's so tiny that it shouldn't matter if there's only a single pooled connection. I want the adapters to be improved and speeded up before we renew all tests. I want the adapter layers, project wide, as thin as possible"*
+>
+> *"Finish 0082 in one PR, then extend it in the same PR, then merge it. Store operations, read included, are optimised database procedures in their respective adapters"*
+>
+> *"I was thinking about queuing write operations to avoid errors or ordering. I come from financial sector and we need to ensure no missing or wrong information due to race conditions right ? So if pgmq, why not, but here it's just a writing queue I'm talking about"*
+>
+> *"pgmq or not: I think we can do both; we write one adapter having pure sql, another one with pgmq. Cool because the built-in is the one without, a feature flag enables the pgmq. Then we lock in the first alternative by row locks, version, ownership and voila"*
+
+The survey (every operation of every adapter, with its code), the facts and their sources, and the gates are the agent
+page: [0094, the evidence](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
+
+## Context
+
+0082 moved the rules that need several statements into PostgreSQL and left the reads, the lease calls, the create and
+the blob calls as inline statements, because one statement is already atomic and a function would cost a migration. The
+owner now wants more: the adapter's Rust is to hold no logic, the database does the work in one round trip, and a
+write must never be lost or applied twice. The stronger tests come after, so the adapters are made fast and thin first.
+
+Two things stand in the way. MongoDB and Redis have no stored procedures in PostgreSQL's sense, and the MongoDB store is
+built for a standalone `mongod`, which has no multi-document transaction. Those limits shape decision 4.
+
+## Decision
+
+1. **PostgreSQL: every store operation, reads included, is one function call.** This amends 0082 decision 1, which kept
+   reads, creates and lease calls inline. Which kind of function:
+   - **`LANGUAGE sql`, `BEGIN ATOMIC` or `RETURN`**, for an operation that is plain SQL: reads (`STABLE`, so the
+     planner may treat them as reads), the create, the lease calls, claims, listings, put/list/delete of a push
+     configuration, blob put and get, a purge batch. The body is parsed when the function is created, so a renamed
+     column fails the migration, not a request.
+   - **PL/pgSQL, `VOLATILE`**, only where it needs control flow, a `RAISE`, or a **fresh snapshot between two
+     statements**: a commit with a head and a body, the journal append, the push commit. A `VOLATILE` function takes a
+     fresh snapshot for each query it runs, which is what reports the winning version of a lost race.
+   - Kept from 0082: `SECURITY INVOKER`; `SET search_path FROM CURRENT` on PL/pgSQL; names carry the table prefix; a
+     migration under the advisory lock; a changed function bumps the schema version, a changed contract takes a new
+     name; the caller's clock is an argument; a lost race is an outcome, a refusal is a classed `RAISE` (`AD001`–`AD004`,
+     more as needed).
+   - **What 0082 held against functions for reads, and the answer.** *`EXPLAIN` visibility:* `pg_stat_statements` with
+     `track = all` and `auto_explain.log_nested_statements` show the statements inside a function; the deployment
+     enables them, and the chart documents it. *Plan caching:* a call is one prepared `SELECT * FROM fn($1…)`, prepared
+     once per connection as today; the plans inside a function are cached by the server. *A migration per change:*
+     accepted, it is the price of the owner's decision; every function lives in one list that a migration re-creates
+     whole when a column under it changes. Whether the planner inlines a simple `LANGUAGE sql` function into the
+     calling query is *unverified*, and nothing here depends on it.
+   - A procedure (`CALL`) is used only where an operation must commit inside itself (a sweep's batch loop), and only
+     after a test shows it works through the driver; until then that loop stays in Rust (0082 decision 6).
+2. **Writes are serialized in the database, the built-in way.** No queue, no lock outside PostgreSQL:
+   - **Row locks.** A write to a run locks its row (`FOR NO KEY UPDATE`, or `FOR UPDATE` where a key column changes)
+     inside the function; claims use `SKIP LOCKED`. The lock order is always the run row first, then its children.
+   - **The version compare-and-swap.** A commit names the version it read; a different version is refused with
+     `Conflict` and the version that won.
+   - **Ownership.** A lease belongs to one worker: renewal and release name it, and a pinned run goes to its owner only.
+   - **Idempotency keys.** A write carries a key, so a retry of a write that landed returns the recorded result and does
+     not apply again. Most writes already have a natural key (the run id, the journal `(run, seq)`, a blob's digest, a
+     push `(run, id)`, a lesson's root cause); the commit gets an explicit one (decision 5).
+   - **A conflicting write is refused with a classed error** (`Conflict`, class `Conflict`); it is never merged and
+     never dropped.
+
+   The invariants, written as properties the stronger test suite will check: **no lost write** (an acknowledged commit is
+   in the store after any later sequence of operations); **no double apply** (a retried write changes the store once);
+   **a defined order per run** (versions form 1, 2, 3 without a gap; two commits never share a version); **one open run
+   per conversation**; **one owner per lease**; **a refused write changes nothing**.
+3. **A second PostgreSQL write path over pgmq, behind a feature flag, off by default.**
+   - **Where.** The feature `pgmq` of `adam-store-postgres`, not a new crate: it shares the schema, the functions and
+     the migration, and a second crate would copy them. The built-in path (decisions 1 and 2) is the default and the
+     reference; the flag only adds a path and a setting (`ADAM_STORE_WRITE_PATH=direct|queue`, `direct` by default).
+   - **What the queue serializes.** Writes only, never reads. A write is a message `{operation, arguments, write key}` on
+     one of N queues chosen by a hash of the run id (the aggregate), so one run's writes are in one queue, in arrival order.
+   - **Who consumes.** One consumer task per queue, in each store process, taking one message at a time, applying it by
+     calling **the same function of decision 1**, writing the outcome into a results table, and archiving the message,
+     all in one transaction. The queue never replaces the rules: the function still takes the row lock and compares the
+     version, so a second consumer, a redelivery or a process that bypasses the queue cannot break order or apply twice.
+   - **How the caller learns the outcome.** `Store` is request and answer, so the call enqueues and then waits for its
+     result row (a poll, with `LISTEN`/`NOTIFY` only to wake it sooner, Rule 5), and returns exactly what the direct path
+     would. A wait that times out is an ambiguous outcome: the caller retries with the same write key and receives the
+     recorded result.
+   - **Why this is not where order is lost.** pgmq documents "exactly once" only *within a visibility timeout*, so a
+     consumer that stalls past it is redelivered; the write key and the row rules make the second application a no-op.
+   - **Deployment.** pgmq installs as an extension or, by its README, as plain SQL on an existing instance (*verified
+     2026-11-29*); whether the extension route needs a shared library is *unverified*. The deployment installs it; the
+     store refuses to start in `queue` mode without it (fail closed, Rule 4).
+   - **Proof.** It passes the same `store_conformance!` and the concurrency suite as the direct path, and ships only if
+     its measured cost is justified; the owner decides after the numbers.
+4. **The other adapters follow the principle as far as the backend allows.** In every adapter the Rust layer builds the
+   parameters, makes the call, and maps rows and error codes to classed errors, and does nothing else.
+   - **SQLite.** No procedures. The logic is in constraints, views and triggers (0082 decision 8, finished here); every
+     statement is prepared once (`prepare_cached`, as the PostgreSQL adapter does). The one connection behind a lock is
+     kept: one process, one writer, so there is nothing to serialize beyond it.
+   - **MongoDB.** No stored procedures (*unverified*, and server-side JavaScript is not used). Thin means **one server
+     operation per store operation**: `findOneAndUpdate` with an update pipeline, `updateMany`, `bulkWrite`, an
+     aggregation. The standalone `mongod` stays supported, so no multi-document transaction: a commit with a body keeps
+     its compensation (today's design), and moving it into a transaction is a question for the owner, since it would
+     require a replica set.
+   - **Redis** (`adam-memory-redis`). Lua scripts (`EVALSHA`, loaded once) replace the `WATCH`/`MULTI`/`EXEC` retry
+     loop: one atomic call, no retry, no connection per call. `FUNCTION` (Redis 7) is not adopted, to keep older servers
+     and Valkey working (*unverified*).
+   - **Memory and Evidence** (`PgMemory`, `MongoMemory`, `RedisMemory`, and the Evidence adapters when built) follow the
+     rule of their backend: PostgreSQL functions (`record`, `recall`, `retire`, `submit`, `gather`), a pipeline update, a
+     script. The audience limit is checked inside the one operation.
+5. **Order and scope: one pull request, then the stronger tests.**
+   - **(a) Finish 0082:** P3 (`sched_at`, the headless commit), P4 (journal), P5 (commit with head, body and blob
+     references), P6 (push claim and commit), P7 (purge, blob sweep, body collection), S1 and S2 (SQLite).
+   - **(b) Extend, same pull request:** reads and the remaining inline statements as functions (R1); the commit's write
+     key (K1, an additive field of `RunUpdate`, announced as a break for implementers); memory functions (M1); the
+     direct-path invariants in the database (the row-lock and ownership review, L1); the pgmq path (Q1); SQLite prepared
+     once (L2); MongoDB one-operation-each (G1); Redis scripts (D1); the measurement (B1). Evidence adapters join when
+     they exist.
+   - **(c) The stronger tests come after and are their own ADR (0095)**: property tests against the in-memory
+     reference, concurrency, fault injection, and performance budgets, run on `main` and `fix/tests/*` only. This ADR
+     fixes only the invariants they check (decision 2).
+   - **"Speeded up" is measured** by statements (round trips) per operation and latency per operation (p50, p99), on one
+     fixed database, before at `9ad5b053` and after, recorded in the pull request and the agent page. A count that rises
+     is a finding, not a pass.
+
+```mermaid
+flowchart LR
+    C["Caller: Store trait"] --> A["Adapter (Rust): bind, call, map errors"]
+    A -->|direct, default| F["One database function"]
+    A -->|"queue (feature pgmq)"| Q["pgmq queue per run hash"]
+    Q --> K["Consumer: same function"]
+    K --> F
+    F --> R["Row lock + version + owner + write key"]
+    R --> T[("Tables")]
+```
+
+## Slices
+
+| Slice | What | Proof |
+|---|---|---|
+| P3 to P7, S1, S2 | 0082's unbuilt slices, as 0082 lists them | 0082's decisive cases and mutations |
+| R1 | every read, create, lease call, push put/list/delete and blob call as a function | `every_function_is_created_and_answers`; a statement count of 1 per operation |
+| K1 | the commit's write key and the recorded result | a retried commit lands once; a different commit at the same version is a `Conflict` |
+| L1 | the lock and ownership review of every function | the concurrency cases; each lock removed on purpose fails one |
+| M1 | memory (and later Evidence) as functions, pipelines, scripts | `memory_conformance!`, 16 writers on one audience stay within the limit |
+| Q1 | the pgmq path | the same suites with `queue`; a stalled consumer redelivered applies once |
+| L2, G1, D1 | SQLite prepared once; MongoDB one operation each; Redis scripts | the adapters' suites; the statement counts |
+| B1 | before and after | the table of statements and latencies in the pull request |
+
+## Consequences
+
+- **The adapters shrink to bind, call, map.** A reader finds every rule in the schema, an operator reads a function.
+- **Fewer round trips**, which is what a transaction-mode pooler (0092) wants: one call is one statement.
+- **Migrations get heavier.** More functions depend on more columns; the re-created list is the price.
+- **A new required piece for the queue path** (pgmq), only for those who turn it on.
+- **A break for implementers of `RunUpdate`** when K1 adds a field; the PR and the READMEs say so.
+- **MongoDB stays thinner than PostgreSQL** by design: it keeps no transaction.
+- **The numbers are unknown until B1**; the cost of a call is *unverified* (0082 said the same).
+
+## Alternatives rejected
+
+- **Reads stay inline (0082).** Rejected by the owner's decision of 2026-11-29.
+- **Procedures for everything.** A procedure cannot be selected from and returns at most one row.
+- **A queue only, no row locks.** A queue gives an order of arrival, not safety: redelivery, a second consumer and a
+  writer outside the queue break it. The row rules are the lock; the queue is an option on top.
+- **A queue instead of the built-in path.** The owner chose both, with the built-in as default.
+- **Multi-document transactions for MongoDB now.** They need a replica set; the standalone `mongod` stops working.
+- **`FUNCTION` for Redis.** It needs Redis 7 and loading on every failover.
+- **The database's clock.** Unchanged from 0082.
