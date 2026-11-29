@@ -334,7 +334,7 @@ async fn a_level_the_agent_takes_reaches_the_wire_of_a_responses_client() {
         .mount(&server)
         .await;
     let profiles = ModelProfiles::parse_json(&format!(
-        r#"{{"profiles": {{"{OWN}": {{"reasoningEfforts": ["low", "high"]}}}}}}"#
+        r#"{{"profiles": {{"{OWN}": {{"reasoningEfforts": ["low", "high"], "reasoningWire": "reasoning_effort"}}}}}}"#
     ))
     .expect("valid profiles");
     let client = ResponsesClient::new(ResponsesConfig::new(
