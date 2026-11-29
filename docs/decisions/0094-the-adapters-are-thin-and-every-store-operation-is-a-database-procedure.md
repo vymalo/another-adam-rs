@@ -82,7 +82,7 @@ built for a standalone `mongod`, which has no multi-document transaction. Those 
    - **Why this is not where order is lost.** pgmq documents "exactly once" only *within a visibility timeout*, so a
      consumer that stalls past it is redelivered; the write key and the row rules make the second application a no-op.
    - **Deployment.** pgmq installs as an extension or, by its README, as plain SQL on an existing instance (*verified
-     2026-11-29*); whether the extension route needs a shared library is *unverified*. The deployment installs it; the
+     2026-11-29*); whether the extension route needs a shared library was *unverified*, and is verified in phase E below (it does). The deployment installs it; the
      store refuses to start in `queue` mode without it (fail closed, Rule 4).
    - **Proof.** It passes the same `store_conformance!` and the concurrency suite as the direct path, and ships only if
      its measured cost is justified; the owner decides after the numbers.
@@ -169,3 +169,5 @@ flowchart LR
 - **Multi-document transactions for MongoDB now.** They need a replica set; the standalone `mongod` stops working.
 - **`FUNCTION` for Redis.** It needs Redis 7 and loading on every failover.
 - **The database's clock.** Unchanged from 0082.
+
+*Built 2026-11-29 (phase E, MongoDB memory and the pgmq path):* the owner asked for no assumption about time under races, so the MongoDB memory no longer has a second collection or a grace period: the lessons of an audience are **one document**, and `record`, `recall` and `retire` are each one atomic single-document operation (the limit and the upsert by root cause are decided in one update pipeline). Q1 is built as the smallest complete slice: `ADAM_STORE_WRITE_PATH=queue` (feature `pgmq`, off by default, refused at start without the feature or without pgmq in the database) sends **the commit and the journal append** through pgmq queues, a consumer applies each message in one transaction by calling the same function and records the answer, and the same conformance suite passes through it. The other writes stay direct. *Amended 2026-11-29:* decision 3's "whether the extension route needs a shared library is *unverified*" is **verified 2026-11-29** (pgmq 1.13.2's `pgmq.control`: `module_pathname = '$libdir/pgmq'`, so yes; the plain-SQL route needs none), and the consumer reads its message inside the apply transaction, so a consumer that dies leaves the message visible at once; the visibility timeout is the backstop for a consumer that commits its read and stalls. See the [agent page](../../.agents/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29).

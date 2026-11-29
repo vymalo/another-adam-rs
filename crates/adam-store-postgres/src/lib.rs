@@ -55,6 +55,10 @@
 //! so a session lock or a `LISTEN` never returns to it.
 
 mod functions;
+#[cfg(feature = "pgmq")]
+mod queued;
+#[cfg(feature = "pgmq")]
+pub use queued::WriteQueueSettings;
 
 #[cfg(feature = "memory")]
 mod memory;
@@ -213,6 +217,43 @@ const RUN_METADATA_COLUMNS: &str =
 /// What [`Store::run_header`] reads: the record's metadata and the lease, never `state`.
 const RUN_HEADER_COLUMNS: &str = "id, agent, conversation_id, parent_id, status, wake_at, version, created_at, updated_at, lease_until";
 
+/// How a store applies the writes the queue path carries (the commit and the journal append).
+///
+/// `Direct`, the default, calls the database function from the caller's task. `Queue` (feature
+/// `pgmq`, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+/// decision 3) sends the write as a pgmq message that a consumer applies by calling **the same
+/// function**; the store refuses to prepare (`migrate`) without pgmq in the database. The host reads
+/// `ADAM_STORE_WRITE_PATH` and passes the value; this crate reads no environment variable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WritePath {
+    /// The caller's task calls the function.
+    #[default]
+    Direct,
+    /// The write is a message on a pgmq queue.
+    Queue,
+}
+
+impl WritePath {
+    /// `direct` or `queue`, in any letter case; `None` for anything else.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "direct" => Some(Self::Direct),
+            "queue" => Some(Self::Queue),
+            _ => None,
+        }
+    }
+
+    /// The setting's text.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Direct => "direct",
+            Self::Queue => "queue",
+        }
+    }
+}
+
 /// A [`Store`] backed by PostgreSQL ([18 or later](MIN_SERVER_VERSION_NUM)).
 #[derive(Clone, Debug)]
 pub struct PgStore {
@@ -225,6 +266,16 @@ pub struct PgStore {
     statement_timeout_ms: u64,
     /// The body length this store last saw per run: a hint of where a commit's new rows start.
     body_hints: BodyHints,
+    /// The table-name prefix (`adam_` by default): the queue path names its queues after it.
+    #[cfg(feature = "pgmq")]
+    prefix: String,
+    /// How the commit and the journal append are applied.
+    write_path: WritePath,
+    /// The pgmq path, when `write_path` is [`WritePath::Queue`].
+    #[cfg(feature = "pgmq")]
+    queue: Option<queued::Queued>,
+    #[cfg(feature = "pgmq")]
+    queue_settings: WriteQueueSettings,
 }
 
 /// The transcript length (`body.len`) this store last wrote or read for a run, so a commit sends
@@ -449,12 +500,93 @@ impl PgStore {
     /// allowed, starting with a letter or underscore.
     pub fn with_table_prefix(self, prefix: &str) -> StoreResult<Self> {
         check_table_prefix(prefix)?;
-        Ok(Self::build(
+        let path = self.write_path;
+        #[cfg(feature = "pgmq")]
+        let settings = self.queue_settings;
+        let store = Self::build(
             self.pool,
             prefix.to_owned(),
             self.direct,
             self.statement_timeout_ms,
-        ))
+        );
+        #[cfg(feature = "pgmq")]
+        let store = store.with_write_queue(settings)?;
+        store.with_write_path(path)
+    }
+
+    /// Choose how the commit and the journal append are applied (see [`WritePath`]). Call it after
+    /// [`with_table_prefix`](Self::with_table_prefix) and `from_settings` (the queues are named
+    /// after the prefix; `with_table_prefix` keeps the choice).
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for [`WritePath::Queue`] in a build without the `pgmq` feature
+    /// (fail closed: the setting is never silently ignored).
+    pub fn with_write_path(mut self, path: WritePath) -> StoreResult<Self> {
+        match path {
+            WritePath::Direct => {
+                self.write_path = WritePath::Direct;
+                #[cfg(feature = "pgmq")]
+                {
+                    self.queue = None;
+                }
+                Ok(self)
+            }
+            WritePath::Queue => {
+                #[cfg(feature = "pgmq")]
+                {
+                    self.queue = Some(queued::Queued::new(
+                        self.pool.clone(),
+                        &self.prefix,
+                        self.queue_settings,
+                        self.statement_timeout_ms,
+                        &self.sql.commit_run,
+                        &self.sql.journal_put,
+                    )?);
+                    self.write_path = WritePath::Queue;
+                    Ok(self)
+                }
+                #[cfg(not(feature = "pgmq"))]
+                {
+                    Err(StoreError::InvalidInput(
+                        "ADAM_STORE_WRITE_PATH=queue needs a build with the `pgmq` feature of \
+                         adam-store-postgres"
+                            .into(),
+                    ))
+                }
+            }
+        }
+    }
+
+    /// The write path this store applies.
+    #[must_use]
+    pub fn write_path(&self) -> WritePath {
+        self.write_path
+    }
+
+    /// The pgmq queue a run's commits and journal appends go to (a hash of the run id, the same in
+    /// every process), or `None` on the direct path. For an operator who reads the queue and for
+    /// the tests that send a message by hand.
+    #[cfg(feature = "pgmq")]
+    #[must_use]
+    pub fn write_queue_of(&self, run: RunId) -> Option<String> {
+        self.queue.as_ref().map(|queue| queue.name_of(run))
+    }
+
+    /// The queue path's settings: how many queues, the visibility timeout and how long a caller
+    /// waits. Rebuilds the queue path when it is on.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError::InvalidInput`] for a setting out of range.
+    #[cfg(feature = "pgmq")]
+    pub fn with_write_queue(mut self, settings: WriteQueueSettings) -> StoreResult<Self> {
+        settings.validate()?;
+        self.queue_settings = settings;
+        if self.write_path == WritePath::Queue {
+            return self.with_write_path(WritePath::Queue);
+        }
+        Ok(self)
     }
 
     /// The pool this store uses, e.g. to build the notification publisher on it.
@@ -472,9 +604,16 @@ impl PgStore {
         Self {
             pool,
             sql,
+            #[cfg(feature = "pgmq")]
+            prefix,
             direct,
             statement_timeout_ms,
             body_hints: BodyHints::default(),
+            write_path: WritePath::Direct,
+            #[cfg(feature = "pgmq")]
+            queue: None,
+            #[cfg(feature = "pgmq")]
+            queue_settings: WriteQueueSettings::default(),
         }
     }
 
@@ -655,33 +794,54 @@ impl PgStore {
         agent: &str,
         conversation: Option<&str>,
     ) -> StoreError {
-        if let Some(db) = err.as_db_error() {
-            let code = db.code().code();
-            let constraint = db.constraint().unwrap_or_default();
-            if code == "23505" {
-                if constraint == self.sql.open_conversation_index {
-                    return StoreError::ConversationBusy {
-                        agent: agent.to_owned(),
-                        conversation_id: conversation.unwrap_or_default().to_owned(),
-                    };
-                }
-                if constraint == self.sql.runs_pkey {
-                    return StoreError::AlreadyExists(run);
-                }
-            }
-            if code == "23503" {
-                return StoreError::NotFound(run);
-            }
-            if matches!(code, "22P05" | "22021") {
-                return StoreError::InvalidInput(
-                    "PostgreSQL cannot store a character of this value (a NUL in JSONB, or a \
-                     character the database encoding cannot hold): a NUL is a bug, since \
-                     adam_core::storable replaces it before every write"
-                        .into(),
-                );
-            }
+        if let Some(db) = err.as_db_error()
+            && let Some(mapped) = self.map_write_code(
+                db.code().code(),
+                db.constraint().unwrap_or_default(),
+                run,
+                agent,
+                conversation,
+            )
+        {
+            return mapped;
         }
         classify(err)
+    }
+
+    /// The store's own error for a SQLSTATE and constraint name a write can raise, `None` for any
+    /// other (the caller classifies the driver's error). Shared by the direct path, which has the
+    /// driver's error, and the queue path, which has what a consumer recorded.
+    fn map_write_code(
+        &self,
+        code: &str,
+        constraint: &str,
+        run: RunId,
+        agent: &str,
+        conversation: Option<&str>,
+    ) -> Option<StoreError> {
+        if code == "23505" {
+            if constraint == self.sql.open_conversation_index {
+                return Some(StoreError::ConversationBusy {
+                    agent: agent.to_owned(),
+                    conversation_id: conversation.unwrap_or_default().to_owned(),
+                });
+            }
+            if constraint == self.sql.runs_pkey {
+                return Some(StoreError::AlreadyExists(run));
+            }
+        }
+        if code == "23503" {
+            return Some(StoreError::NotFound(run));
+        }
+        if matches!(code, "22P05" | "22021") {
+            return Some(StoreError::InvalidInput(
+                "PostgreSQL cannot store a character of this value (a NUL in JSONB, or a \
+                 character the database encoding cannot hold): a NUL is a bug, since \
+                 adam_core::storable replaces it before every write"
+                    .into(),
+            ));
+        }
+        None
     }
 }
 
@@ -1743,7 +1903,14 @@ impl Store for PgStore {
     /// Create or upgrade the schema. Refuses a server older than PostgreSQL 18
     /// ([`MIN_SERVER_VERSION_NUM`]) with [`StoreError::InvalidInput`] before any lock or DDL.
     async fn migrate(&self) -> StoreResult<()> {
-        self.migrate_with_floor(MIN_SERVER_VERSION_NUM).await
+        self.migrate_with_floor(MIN_SERVER_VERSION_NUM).await?;
+        // The queue path comes after the schema: it needs pgmq (refused when it is missing), then
+        // makes its results table and queues and starts its consumers.
+        #[cfg(feature = "pgmq")]
+        if let Some(queue) = &self.queue {
+            queue.prepare().await?;
+        }
+        Ok(())
     }
 
     async fn create_run(&self, new: NewRun) -> StoreResult<RunRecord> {
@@ -1912,6 +2079,53 @@ impl Store for PgStore {
                 &messages,
                 &digests,
             ];
+            #[cfg(feature = "pgmq")]
+            if let Some(queue) = &self.queue {
+                let args = queued::CommitArgs {
+                    id: id.0,
+                    expected: expected_i64,
+                    status: status_sql.to_owned(),
+                    state: state_sql.clone().into_owned(),
+                    wake_at,
+                    now: now_sql,
+                    write_key: write_key.map(str::to_owned),
+                    head_set: head_sql.is_some(),
+                    head: head_sql
+                        .as_ref()
+                        .map_or(Value::Null, |h| h.clone().into_owned()),
+                    has_body,
+                    generation,
+                    writer,
+                    from: from_sql,
+                    idx,
+                    messages,
+                    blobs: digests.iter().map(|d| (*d).to_owned()).collect(),
+                };
+                let args = serde_json::to_value(&args)
+                    .map_err(|e| StoreError::InvalidInput(e.to_string()))?;
+                let answer = queue.call(queued::Op::Commit, id, args).await;
+                let row = match answer {
+                    Ok(Ok(row)) => row,
+                    Ok(Err(recorded)) => {
+                        self.body_hints.forget(id.0);
+                        return Err(self.recorded_commit_error(&recorded, id, expected).await?);
+                    }
+                    Err(err) => {
+                        // The outcome is unknown (a timeout) or the queue failed: the hint may be
+                        // wrong whichever it was.
+                        self.body_hints.forget(id.0);
+                        return Err(err);
+                    }
+                };
+                let outcome: String = decode(&row, "outcome")?;
+                if outcome == "need_rows" && attempt == 0 {
+                    let actual: i64 = decode(&row, "actual")?;
+                    from = usize::try_from(actual).unwrap_or(0).min(from);
+                    attempt += 1;
+                    continue;
+                }
+                break (row, outcome);
+            }
             let result = {
                 let mut client = self.conn().await?;
                 let stmt = client
@@ -2018,6 +2232,31 @@ impl Store for PgStore {
             &entry.signature,
             &recorded_at,
         ];
+        #[cfg(feature = "pgmq")]
+        if let Some(queue) = &self.queue {
+            let args = queued::JournalArgs {
+                run: run.0,
+                seq,
+                name: entry.name.clone(),
+                ok: entry.ok,
+                payload: payload.clone().into_owned(),
+                signature: entry.signature.clone(),
+                recorded_at,
+            };
+            let args =
+                serde_json::to_value(&args).map_err(|e| StoreError::InvalidInput(e.to_string()))?;
+            return match queue.call(queued::Op::Journal, run, args).await? {
+                Ok(row) => entry_from_row(&row),
+                Err(recorded) => {
+                    let call = Call {
+                        run,
+                        expected: 0,
+                        step: Some((entry.seq, entry.name.as_str())),
+                    };
+                    Err(self.recorded_write_error(&recorded, call))
+                }
+            };
+        }
         let result = {
             let mut client = self.conn().await?;
             let stmt = client
@@ -2484,6 +2723,58 @@ impl PgStore {
                 return Ok(total);
             }
         }
+    }
+
+    /// The store's error for a refusal a queue consumer recorded: the same table as the direct
+    /// path's `refused` and `map_write_err`, from the recorded SQLSTATE instead of the driver's
+    /// error.
+    #[cfg(feature = "pgmq")]
+    fn recorded_write_error(&self, recorded: &queued::RecordedError, call: Call<'_>) -> StoreError {
+        let internal = || StoreError::Backend {
+            class: ErrorClass::Internal,
+            source: format!("{}: {}", recorded.code, recorded.message).into(),
+        };
+        if let Some(state) = AdamSqlState::from_code(&recorded.code) {
+            return refusal(state, &recorded.message, recorded.detail.as_deref(), call)
+                .unwrap_or_else(internal);
+        }
+        self.map_write_code(
+            &recorded.code,
+            recorded.constraint.as_deref().unwrap_or_default(),
+            call.run,
+            "",
+            None,
+        )
+        .unwrap_or_else(internal)
+    }
+
+    /// [`recorded_write_error`](Self::recorded_write_error) for a commit: a unique violation is the
+    /// open-conversation index, and the run tells which conversation is busy.
+    #[cfg(feature = "pgmq")]
+    async fn recorded_commit_error(
+        &self,
+        recorded: &queued::RecordedError,
+        id: RunId,
+        expected: u64,
+    ) -> StoreResult<StoreError> {
+        let call = Call {
+            run: id,
+            expected,
+            step: None,
+        };
+        if recorded.code == "23505" {
+            let run = self.load_run(id).await?.ok_or(StoreError::NotFound(id))?;
+            return Ok(self
+                .map_write_code(
+                    &recorded.code,
+                    recorded.constraint.as_deref().unwrap_or_default(),
+                    id,
+                    &run.agent,
+                    run.conversation_id.as_deref(),
+                )
+                .unwrap_or_else(|| self.recorded_write_error(recorded, call)));
+        }
+        Ok(self.recorded_write_error(recorded, call))
     }
 
     /// A failed `commit_run`: a unique violation is the open-conversation index, and the run tells

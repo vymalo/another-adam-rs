@@ -554,6 +554,47 @@ jobs:
           --workspace-remap "$GITHUB_WORKSPACE" --profile ci
           -E 'package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)'
 
+  # ADR 0094 Q1: the pgmq write path. pgmq is installed into the service's database as plain SQL
+  # (pgmq 1.13.2, `pgmq-extension/sql/pgmq.sql` at the release tag, checked by hash; *verified
+  # 2026-11-29*), then the queue cases and the whole store conformance run through the queue
+  # (`ADAM_STORE_WRITE_PATH=queue`). The feature is off in every other job, so the default build never
+  # sees it.
+  postgres-pgmq:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        # The same pinned image as every Postgres of CI (see `conformance`).
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: adam_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/adam_test
+      ADAM_TEST_REQUIRE_DB: "1"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install pgmq as plain SQL
+        run: |
+          set -eu
+          curl -fsSL -o "$RUNNER_TEMP/pgmq.sql" https://raw.githubusercontent.com/pgmq/pgmq/v1.13.2/pgmq-extension/sql/pgmq.sql
+          echo "35917a3c256ff13bbeced16852f92cbbc81531529a7ca611bef4376093d593bf  $RUNNER_TEMP/pgmq.sql" | sha256sum -c -
+          PGPASSWORD=postgres psql -h localhost -U postgres -d adam_test -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/pgmq.sql"
+      - name: The queue cases
+        run: cargo test -p adam-store-postgres --features pgmq --locked --test queue
+      - name: The store conformance through the queue
+        env:
+          ADAM_STORE_WRITE_PATH: queue
+        run: cargo test -p adam-store-postgres --features pgmq --locked --test conformance
+
   # Line coverage of the whole workspace against the newest servers. The lcov
   # file is an artifact; the summary is on the run page; the gate ratchets.
   # Main only: on a pull request this was a third full workspace run (after the

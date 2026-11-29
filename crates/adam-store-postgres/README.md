@@ -379,6 +379,41 @@ parameters, calls, and maps the columns and the `AD` codes; it holds no SQL logi
   `support::drop_sql_functions` first. The old, never released version 12 signature of `commit_run` is dropped by the
   migration.
 
+## The pgmq write path (feature `pgmq`, off by default)
+
+[ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) decision 3, slice
+Q1. `PgStore::with_write_path(WritePath::Queue)` (the host reads `ADAM_STORE_WRITE_PATH=direct|queue`, `direct` by default; this
+crate reads no variable) sends **the commit and the journal append** as messages on N [pgmq](https://github.com/pgmq/pgmq) queues
+(`<prefix>w0` to `<prefix>wN-1`, N from `WriteQueueSettings::queues`, 4 by default, chosen by a hash of the run id). The other
+writes (`create_run`, the lease calls, the push configuration, the purge, the blobs) and every read stay direct.
+
+* **A consumer** per queue in each store process reads one message, and **in one transaction** takes an advisory lock on the
+  message's key, calls **the same function** the direct path calls (`commit_run`, `journal_put`), writes the outcome (the
+  function's row, or the refusal it raised) into `<prefix>write_result` and archives the message. A message whose key already has
+  an answer is only archived. A failure that is not a refusal commits only the read (its
+  `read_ct` and visibility timeout), so the message is tried again later; after five reads the failure is recorded as the answer
+  (class `Internal`), so a poison message cannot hold a caller for ever.
+* **The caller** sends and polls its result row (2 ms, doubling to 50 ms; a consumer of the same process wakes it at once; a
+  notification is never the truth). A wait past `WriteQueueSettings::wait_timeout` (30 s) is an **ambiguous** `Transient` error:
+  the write may still land. Retry with the same write key; the function answers the recorded result (`replayed`).
+* **What keeps the order is the function**, not the queue: it takes the run's row lock, compares the version and honours the write
+  key. A second consumer, a duplicate message, a redelivery or a writer that bypasses the queue cannot apply twice.
+* **Fail closed.** `with_write_path(Queue)` without the feature is `InvalidInput` (the host exits 78), and `migrate()` in queue mode
+  is `InvalidInput` when pgmq is not in the database (`pgmq.send`, `read`, `archive` and `create` must exist): the deployment
+  installs pgmq (its extension, which needs a shared library, or `pgmq-extension/sql/pgmq.sql` as plain SQL, which does not). A
+  queued write on a store that was not migrated is refused.
+* **Schema.** The schema version stays 13: `migrate()` in queue mode, after the migration, creates `<prefix>write_result` (key,
+  operation, run, result or error, creation time; rows older than an hour are deleted by the first consumer) and the queues, under an
+  advisory lock, and starts the consumers. A direct store has exactly the schema it had.
+* **Left direct, by design of this slice:** `create_run`, `claim_due`, the lease calls, the push calls, `purge_*`, the blob calls and
+  `gc_body`. **Not built:** `LISTEN`/`NOTIFY` between processes (a caller in another process than the consumer polls at 50 ms).
+* Public API: `WritePath`, `PgStore::with_write_path`, `write_path`, `with_write_queue(WriteQueueSettings)` and `write_queue_of(run)`
+  (feature `pgmq`). **Not a breaking change** for implementers of `Store`; `PgStore` gains private fields.
+* Tests: `tests/queue.rs` (12 cases: the fail-closed start, the answer equal to the direct path's, the refusals, sixteen committers
+  and sixteen appenders, an ambiguous timeout and its retry, a consumer killed mid-write, two deliveries of one key); the whole
+  `tests/conformance.rs` with `ADAM_STORE_WRITE_PATH=queue`. They need pgmq in `ADAM_TEST_POSTGRES_URL`'s database and skip
+  without it unless `ADAM_TEST_REQUIRE_DB=1`; CI job `postgres-pgmq` installs pgmq 1.13.2 as plain SQL first.
+
 ## Schema version and the owner column
 
 The owner column is schema version 2. Version 2 adds `<prefix>runs.owner TEXT`, the worker a pinned claim
@@ -430,7 +465,7 @@ PostgreSQL manual's error-code appendix, recalled from memory, not re-checked.
 
 ## TLS
 
-There are no Cargo features: TLS is always `rustls` on `aws-lc-rs`, and `DATABASE_URL` chooses the
+The only Cargo features are `memory` and `pgmq` (above): TLS is always `rustls` on `aws-lc-rs`, and `DATABASE_URL` chooses the
 mode (`sslmode`, `sslrootcert`, `sslcert`, `sslkey`; see
 [`adam-postgres`](../adam-postgres/README.md#tls)). The old `tls-rustls`/`tls-native-tls` features
 are gone with `sqlx`; a consumer that set them must remove the line.

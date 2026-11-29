@@ -7,7 +7,7 @@ and amends its decision 1.
 
 Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that commit; re-read them before a slice.
 
-**2026-11-29, phase D built** (G1 MongoDB, D1 Redis, M1 for MongoDB, the SQLite claim fix: [section](#phase-d-mongodb-and-redis-built-2026-11-29)). **2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
+**2026-11-29, phase E built** (MongoDB memory in one document, Q1 the pgmq path for the commit and the journal append: [section](#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29)). **2026-11-29, phase D built** (G1 MongoDB, D1 Redis, M1 for MongoDB, the SQLite claim fix: [section](#phase-d-mongodb-and-redis-built-2026-11-29)). **2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
 
 **2026-11-29, phase A built** (P3, P4, P5, K1 and the B1 harness, [measurements](#b1-measurements)): the rows of the survey
 below that name `commit_run`, `journal_put`, `commit_parts`, `write_body` and `plan_body` describe the code **before**
@@ -474,9 +474,9 @@ Counted by `round_trip_tests` (`:2327`-`:2444`, the driver's command events, not
   `push_commit` (one on success).
 * Floors: pipeline updates and `$set` in them need MongoDB 4.2, `$merge` is not used; the CI matrix runs 5.0 and 8.0. Run here: 8.0.4.
 
-### M1 for MongoDB: the audience limit (`crates/adam-store-mongodb/src/memory.rs`) (replaced in phase E)
+### M1 for MongoDB: the audience limit (`crates/adam-store-mongodb/src/memory.rs`)
 
-Phase D's design (slots in a second collection, a 60 s `SLOT_GRACE`, a seed and a reconcile) is **gone**; see [phase E](#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29) for the layout that replaced it. The phase D mutation rows that name the grace, the seed and the reconcile are history.
+**Replaced in phase E.** Phase D's design (slots in a second collection, a 60 s `SLOT_GRACE`, a seed and a reconcile) is **gone**; see [phase E](#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29) for the layout that replaced it. The phase D mutation rows that name the grace, the seed and the reconcile are history.
 
 ### D1: `adam-memory-redis` (`crates/adam-memory-redis/src/lib.rs`)
 
@@ -572,6 +572,90 @@ Mutations (each alone, then `cargo test -p adam-store-mongodb --features memory 
 
 Run: `cargo test -p adam-store-mongodb --features memory`: unit 30, conformance 90, memory 22, all pass, five repeats of the memory
 suite. Floor: pipeline updates (4.2); **5.0 not run**, CI does.
+
+### Q1: the pgmq write path (`crates/adam-store-postgres/src/queued.rs`, feature `pgmq`)
+
+**Built: the commit and the journal append through the queue; the rest direct.** The smallest complete slice, by the brief: the two
+writes that carry a run's life (every step is a journal append, every turn a commit), with the whole machinery (settings, fail-closed
+start, results, consumers, wait, retry), so a further write is one `Op` variant, one args struct and one decode line.
+**Left direct, and what it would take:** `create_run`, `claim_due`, `renew_lease`, `release_lease`, `push_put`, `push_delete`,
+`push_claim_due`, `push_commit`, `purge_finished`, `purge_blobs`, `put_blob`, `gc_body`. The claim and the leases are
+latency-sensitive and use `SKIP LOCKED` already (a queue in front of a claim would add a hop for no order it lacks); `create_run` is
+the next write to move (one statement, the same decode as a commit's metadata, `AlreadyExists` and `ConversationBusy` through the
+shared `map_write_code`).
+
+| Piece | As built |
+|---|---|
+| Setting | `PgStore::with_write_path(WritePath::{Direct,Queue})`; the host (`adam-service`, `database.rs`) reads `ADAM_STORE_WRITE_PATH` (`direct` default; another value is a configuration problem, exit 78); `adam-service`'s feature `pgmq` passes the crate feature through, and the shipped binaries do not enable it |
+| Fail closed | `Queue` without the crate feature is `InvalidInput` at `with_write_path` (exit 78); `migrate()` in queue mode is `InvalidInput` when `pgmq.send`, `read`, `archive` or `create` is missing; a queued write on a store never migrated is `InvalidInput` |
+| Queues | `<prefix>w0`..`<prefix>w{N-1}`, N = `WriteQueueSettings::queues` (default 4, 1 to 16), `pgmq.create` (idempotent) under an advisory lock at `migrate`; queue = `(hi64 ^ lo64 of the run id) % N`, the same in every process |
+| Message | `{op: "commit"|"journal", key: <uuid v4 per call>, run, args}`; `args` are the function's arguments (`CommitArgs`, `JournalArgs`; an absent head is `head_set: false`, not a JSON `null`) |
+| Consumer | one tokio task per queue per store process (weak reference to the store; aborted when the last clone drops). **One transaction:** `pgmq.read(queue, vt, 1)`, `pg_advisory_xact_lock` of the key, `SELECT 1` from the results (an answered key is only archived), a **savepoint** around the call of **the same statement the direct path runs** (wrapped in `to_jsonb`), the answer inserted (`ON CONFLICT DO NOTHING`) and `pgmq.archive`. A refusal (an `AD` code, `23505`, `23503`, `22P05`, `22021`) is recorded as the answer after the savepoint rolls back; any other error rolls back the savepoint and **commits the read** (so `read_ct` counts and the message waits out its visibility timeout), and the fifth read records it (`ADQ00`, class `Internal`) |
+| Results | `<prefix>write_result (key uuid pk, op, run_id, result jsonb, error jsonb, created_at)`, a check that exactly one of `result`, `error` is set; made at `migrate` in queue mode, **not** by the schema migration (schema version 13 and every golden unchanged); rows older than an hour are deleted by queue 0's consumer every five minutes |
+| Caller | `pgmq.send`, then poll the result row joined to `jsonb_to_record(result)`, which gives a real `tokio_postgres::Row`, so `run_metadata_from_row`, `entry_from_row` and `decode(&row, "outcome")` are the direct path's own code; 2 ms doubling to 50 ms, woken at once by a consumer of the same process (`Notify`, `enable()` before the poll); `wait_timeout` (30 s) is an ambiguous `Transient` backend error |
+| Errors | a recorded refusal is mapped by `recorded_write_error` (`refusal` for `AD` codes, `map_write_code` for the rest, shared with `map_write_err`, which is the direct path's mapping refactored, not changed) |
+
+**Deviations from the survey above (2026-11-29).** (1) **The read is inside the apply transaction**, not a committed read followed
+by a second transaction. The survey's form leaves a message invisible for the visibility timeout whenever a consumer dies between
+its read and its transaction (a test runtime that ends, a restart), which stalls the caller for 30 s; read-inside rolls the read back
+with the write (a failure that is not a refusal is the exception: it commits the read on purpose, to count it), so a killed consumer's message is visible again at once, and the row lock `pgmq.read` takes (`FOR UPDATE SKIP
+LOCKED`) keeps a second consumer off it meanwhile. The visibility timeout (`WriteQueueSettings::visibility_timeout`, 30 s) is the
+backstop for a consumer that is not this crate's, or that commits its read and stalls. (2) **The result key is per call, not the write
+key.** A caller that times out retries with the same write key, which sends a second message; the function answers `replayed` (K1)
+with the recorded record, and a commit with no write key is the version's compare (`conflict`). The result table needs no
+write-key lookup, and a reused write key can never read an older answer. (3) **No `LISTEN`/`NOTIFY`** between processes: the poll
+is the truth and answers within 50 ms; only a consumer in the same process wakes a waiter early. (4) No FIFO or message-group read:
+`pgmq.read_grouped` exists in 1.13.2 but is unneeded (the order is the function's).
+
+**pgmq facts.** *Verified 2026-11-29*, source `https://github.com/pgmq/pgmq` at the tag `v1.13.2`, `pgmq-extension/sql/pgmq.sql`
+(sha256 `35917a3c256ff13bbeced16852f92cbbc81531529a7ca611bef4376093d593bf`, identical to `main` that day), its `README.md` and
+`pgmq-extension/pgmq.control`, and by running it:
+
+* SQL-only install is `psql -f pgmq-extension/sql/pgmq.sql` (README, "SQL Only"); the file creates the schema `pgmq` when the extension
+  is absent. **The extension route needs a shared library** (`module_pathname = '$libdir/pgmq'`, `default_version = '1.13.2'`), which
+  settles the ADR's open question; the SQL-only route needs none.
+* The calls used: `pgmq.create(queue text)` (idempotent: the second call raises NOTICEs "already exists, skipping", observed);
+  `pgmq.send(queue text, msg jsonb)` returns the message id (`bigint`); `pgmq.read(queue text, vt integer, qty integer, conditional
+  jsonb DEFAULT '{}')` selects `WHERE vt <= clock_timestamp() ... ORDER BY msg_id LIMIT qty FOR UPDATE SKIP LOCKED`, sets `vt = now + vt
+  seconds` and `read_ct + 1`, and returns `msg_id, read_ct, enqueued_at, last_read_at, vt, message, headers`; `pgmq.archive(queue text,
+  msg_id bigint)` returns a boolean (a second archive of an id is `false`) and moves the row to `pgmq.a_<queue>`; the tables are
+  `pgmq.q_<queue>` and `pgmq.a_<queue>`, the name lower-cased, `$ ; -- '` refused. Queue names are used up to 43 characters here (the
+  prefix is at most 40 plus `w` and two digits); pgmq's own limit was not read.
+* "Guaranteed 'exactly once' delivery of messages to a consumer within a visibility timeout" is the README's wording (its line 17 and
+  the vt section): a message not archived within the timeout is read again.
+* Run on **PostgreSQL 16.15** here (the local server, with the schema shim of the earlier phases). **Not run on 18.7**: the CI job
+  `postgres-pgmq` does it. The README names `ghcr.io/pgmq/pg18-pgmq` images, which suggests 18 is supported (*unverified* beyond that).
+* *Unverified:* the behaviour of the queue path under a transaction-mode pooler (ADR 0092): everything is inside one transaction, which
+  a pooler keeps on one server connection, but nothing here ran through one; the advisory lock is the transaction-scoped form for this
+  reason.
+
+**Tests.** `tests/queue.rs` and `tests/conformance.rs` with `ADAM_STORE_WRITE_PATH=queue` (CI job `postgres-pgmq`: pgmq 1.13.2 installed
+from the tag by hash, then both). Cases: `the_queue_path_refuses_to_start_without_pgmq` (a fresh database without pgmq: `migrate` is
+`InvalidInput` naming pgmq, and a queued write before it is refused), `a_queued_write_answers_what_the_direct_path_answers`,
+`a_refusal_is_the_direct_paths_error` (`NonDeterminism`, `NotFound` for both writes, `Conflict`),
+`sixteen_queued_committers_have_one_winner` (five rounds), `sixteen_queued_appenders_agree_on_the_first_entry`,
+`a_timeout_is_ambiguous_and_the_retry_gets_the_recorded_result` (the run's row lock holds the consumer inside the function; the caller's
+400 ms wait ends `Transient`; after the lock goes, the retry with the same write key is `version 2` and the run stays at 2),
+`a_consumer_killed_mid_write_is_redelivered_and_the_write_applies_once` (the test holds the key's advisory lock, so a consumer reads the
+message and stalls; `pg_terminate_backend` kills it twice; the message comes back each time; after the lock is released the journal
+has one entry and one answer), `a_duplicate_delivery_applies_once` (the same key sent again carrying a *different* write: archived, not
+applied) and `two_copies_of_one_message_race_and_apply_once` (five rounds), `a_message_that_keeps_failing_is_given_up_after_five_reads` (a status the table's check rejects, `visibility_timeout` 1 s: the answer is
+`ADQ00`, `read_ct` 5, the run unchanged), plus the setting cases. The conformance cases of every
+`*_conformance!` macro run through the queue; each test's own store starts its own consumers on the same queues, so every case is also
+a multi-consumer case.
+
+**Mutations (each alone, then `cargo test -p adam-store-postgres --features pgmq --test queue`):**
+
+| Mutation | Failing cases |
+|---|---|
+| the answered-key check removed (a duplicate calls the function) | `a_duplicate_delivery_applies_once` |
+| the message not archived | `a_queued_write_answers_what_the_direct_path_answers`, `a_duplicate_delivery_applies_once` |
+| the answer not inserted | eight of eleven (every case that waits for an answer) |
+
+*Not run as a mutation:* removing the advisory lock (the function's own rules make a concurrent duplicate a no-op, so the cases pass; the
+lock keeps a duplicate from calling the function at all) and a second consumer on one queue (every conformance case already runs with
+several, and the function's compare is the L1 mutation list above, which `sixteen_queued_committers_have_one_winner` shares with the direct
+`concurrency.rs` case; that it fails the queued case too was not run).
 
 ## The survey: `adam-store-postgres`, operation by operation
 
