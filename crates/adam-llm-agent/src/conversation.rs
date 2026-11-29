@@ -675,7 +675,7 @@ pub struct Conversation {
     /// (ADR 0097, decision 4): every request of the run sends these tools, in this order, byte
     /// for byte. What the run was given later is not here but in the history, as
     /// [`Message::ToolsAdded`] where it happened ([`added_tools`](Self::added_tools)); a
-    /// compaction folds those back into this list ([`fold_added_tools`](Self::fold_added_tools)).
+    /// compaction folds those back into this list (`fold_added_tools`).
     /// A tool the access tier or a mode restricts is **in** it: the restriction is the call's
     /// refusal and the request's allowed set, not an edit. Empty before the first call, and in
     /// state written before it existed (the run's next call then fixes it, once). A run that
