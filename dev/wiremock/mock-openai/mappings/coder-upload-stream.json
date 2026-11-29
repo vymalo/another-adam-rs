@@ -1,157 +1,157 @@
 {
- "mappings": [
-  {
-   "name": "coder upload 0: start_scratch (stream)",
-   "priority": 0,
-   "request": {
-    "method": "POST",
-    "urlPathPattern": "(/v1)?/chat/completions",
-    "bodyPatterns": [
-     {
-      "matchesJsonPath": {
-       "expression": "$.model",
-       "equalTo": "mock-coder"
+  "mappings": [
+    {
+      "name": "coder upload 0: start_scratch (stream)",
+      "priority": 0,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.model",
+              "equalTo": "mock-coder"
+            }
+          },
+          {
+            "contains": "[mock:upload]"
+          },
+          {
+            "doesNotContain": "up-call-1"
+          },
+          {
+            "matchesJsonPath": {
+              "expression": "$.stream",
+              "equalTo": "true"
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache"
+        },
+        "body": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc-up-call-1\",\"call_id\":\"up-call-1\",\"name\":\"start_scratch\",\"arguments\":\"\",\"status\":\"in_progress\"}}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-1\",\"output_index\":0,\"delta\":\"{\\\"name\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-1\",\"output_index\":0,\"delta\":\"\\\":\\\"upl\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-1\",\"output_index\":0,\"delta\":\"oad\\\"}\"}\n\nevent: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc-up-call-1\",\"output_index\":0,\"arguments\":\"{\\\"name\\\":\\\"upload\\\"}\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc-up-call-1\",\"call_id\":\"up-call-1\",\"name\":\"start_scratch\",\"arguments\":\"{\\\"name\\\":\\\"upload\\\"}\",\"status\":\"completed\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc-up-call-1\",\"call_id\":\"up-call-1\",\"name\":\"start_scratch\",\"arguments\":\"{\\\"name\\\":\\\"upload\\\"}\",\"status\":\"completed\"}],\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120}}}\n\n",
+        "transformers": [
+          "response-template"
+        ]
       }
-     },
-     {
-      "contains": "[mock:upload]"
-     },
-     {
-      "doesNotContain": "up-call-1"
-     },
-     {
-      "matchesJsonPath": {
-       "expression": "$.stream",
-       "equalTo": "true"
-      }
-     }
-    ]
-   },
-   "response": {
-    "status": 200,
-    "headers": {
-     "Content-Type": "text/event-stream; charset=utf-8",
-     "Cache-Control": "no-cache"
     },
-    "body": "data: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"up-call-1\",\"type\":\"function\",\"function\":{\"name\":\"start_scratch\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"name\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\":\\\"upl\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"oad\\\"}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120}}\n\ndata: [DONE]\n\n",
-    "transformers": [
-     "response-template"
-    ]
-   }
-  },
-  {
-   "name": "coder upload 1: write_file (stream)",
-   "priority": 0,
-   "request": {
-    "method": "POST",
-    "urlPathPattern": "(/v1)?/chat/completions",
-    "bodyPatterns": [
-     {
-      "matchesJsonPath": {
-       "expression": "$.model",
-       "equalTo": "mock-coder"
+    {
+      "name": "coder upload 1: write_file (stream)",
+      "priority": 0,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.model",
+              "equalTo": "mock-coder"
+            }
+          },
+          {
+            "contains": "up-call-1"
+          },
+          {
+            "doesNotContain": "up-call-2"
+          },
+          {
+            "matchesJsonPath": {
+              "expression": "$.stream",
+              "equalTo": "true"
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache"
+        },
+        "body": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc-up-call-2\",\"call_id\":\"up-call-2\",\"name\":\"write_file\",\"arguments\":\"\",\"status\":\"in_progress\"}}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"delta\":\"{\\\"path\\\":\\\"report.md\\\",\\\"content\\\":\\\"1: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n2: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n3: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n4: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n5: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n6: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n7: the coder shares this file by refer\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"delta\":\"ence, and the bucket holds exactly these bytes.\\\\n8: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n9: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n10: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n11: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n12: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n13: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n14: the coder sh\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"delta\":\"ares this file by reference, and the bucket holds exactly these bytes.\\\\n15: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n16: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n17: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n18: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n19: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n20: the coder shares this file by reference, and the bucket holds exactly these\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"delta\":\" bytes.\\\\n21: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n22: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n23: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n24: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n25: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n26: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n27: the coder shares this file by reference, and the b\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"delta\":\"ucket holds exactly these bytes.\\\\n28: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n29: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n30: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n31: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n32: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n33: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n34: the coder shares this fil\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"delta\":\"e by reference, and the bucket holds exactly these bytes.\\\\n35: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n36: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n37: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n38: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n39: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n40: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n\\\"}\"}\n\nevent: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc-up-call-2\",\"output_index\":0,\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"content\\\":\\\"1: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n2: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n3: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n4: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n5: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n6: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n7: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n8: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n9: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n10: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n11: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n12: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n13: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n14: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n15: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n16: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n17: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n18: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n19: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n20: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n21: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n22: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n23: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n24: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n25: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n26: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n27: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n28: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n29: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n30: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n31: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n32: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n33: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n34: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n35: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n36: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n37: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n38: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n39: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n40: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n\\\"}\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc-up-call-2\",\"call_id\":\"up-call-2\",\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"content\\\":\\\"1: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n2: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n3: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n4: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n5: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n6: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n7: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n8: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n9: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n10: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n11: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n12: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n13: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n14: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n15: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n16: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n17: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n18: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n19: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n20: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n21: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n22: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n23: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n24: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n25: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n26: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n27: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n28: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n29: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n30: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n31: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n32: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n33: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n34: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n35: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n36: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n37: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n38: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n39: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n40: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n\\\"}\",\"status\":\"completed\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc-up-call-2\",\"call_id\":\"up-call-2\",\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"content\\\":\\\"1: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n2: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n3: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n4: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n5: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n6: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n7: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n8: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n9: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n10: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n11: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n12: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n13: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n14: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n15: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n16: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n17: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n18: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n19: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n20: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n21: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n22: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n23: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n24: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n25: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n26: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n27: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n28: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n29: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n30: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n31: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n32: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n33: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n34: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n35: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n36: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n37: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n38: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n39: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n40: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n\\\"}\",\"status\":\"completed\"}],\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120}}}\n\n",
+        "transformers": [
+          "response-template"
+        ]
       }
-     },
-     {
-      "contains": "up-call-1"
-     },
-     {
-      "doesNotContain": "up-call-2"
-     },
-     {
-      "matchesJsonPath": {
-       "expression": "$.stream",
-       "equalTo": "true"
-      }
-     }
-    ]
-   },
-   "response": {
-    "status": 200,
-    "headers": {
-     "Content-Type": "text/event-stream; charset=utf-8",
-     "Cache-Control": "no-cache"
     },
-    "body": "data: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"up-call-2\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"content\\\":\\\"1: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n2: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n3: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n4: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n5: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n6: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n7: the coder shares this file by refer\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ence, and the bucket holds exactly these bytes.\\\\n8: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n9: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n10: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n11: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n12: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n13: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n14: the coder sh\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ares this file by reference, and the bucket holds exactly these bytes.\\\\n15: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n16: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n17: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n18: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n19: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n20: the coder shares this file by reference, and the bucket holds exactly these\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\" bytes.\\\\n21: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n22: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n23: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n24: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n25: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n26: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n27: the coder shares this file by reference, and the b\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ucket holds exactly these bytes.\\\\n28: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n29: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n30: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n31: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n32: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n33: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n34: the coder shares this fil\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"e by reference, and the bucket holds exactly these bytes.\\\\n35: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n36: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n37: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n38: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n39: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n40: the coder shares this file by reference, and the bucket holds exactly these bytes.\\\\n\\\"}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120}}\n\ndata: [DONE]\n\n",
-    "transformers": [
-     "response-template"
-    ]
-   }
-  },
-  {
-   "name": "coder upload 2: share_file (stream)",
-   "priority": 0,
-   "request": {
-    "method": "POST",
-    "urlPathPattern": "(/v1)?/chat/completions",
-    "bodyPatterns": [
-     {
-      "matchesJsonPath": {
-       "expression": "$.model",
-       "equalTo": "mock-coder"
+    {
+      "name": "coder upload 2: share_file (stream)",
+      "priority": 0,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.model",
+              "equalTo": "mock-coder"
+            }
+          },
+          {
+            "contains": "up-call-2"
+          },
+          {
+            "doesNotContain": "up-call-3"
+          },
+          {
+            "matchesJsonPath": {
+              "expression": "$.stream",
+              "equalTo": "true"
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache"
+        },
+        "body": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc-up-call-3\",\"call_id\":\"up-call-3\",\"name\":\"share_file\",\"arguments\":\"\",\"status\":\"in_progress\"}}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-3\",\"output_index\":0,\"delta\":\"{\\\"path\\\":\\\"repor\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-3\",\"output_index\":0,\"delta\":\"t.md\\\",\\\"name\\\":\\\"\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc-up-call-3\",\"output_index\":0,\"delta\":\"Upload proof\\\"}\"}\n\nevent: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"item_id\":\"fc-up-call-3\",\"output_index\":0,\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"name\\\":\\\"Upload proof\\\"}\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc-up-call-3\",\"call_id\":\"up-call-3\",\"name\":\"share_file\",\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"name\\\":\\\"Upload proof\\\"}\",\"status\":\"completed\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc-up-call-3\",\"call_id\":\"up-call-3\",\"name\":\"share_file\",\"arguments\":\"{\\\"path\\\":\\\"report.md\\\",\\\"name\\\":\\\"Upload proof\\\"}\",\"status\":\"completed\"}],\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120}}}\n\n",
+        "transformers": [
+          "response-template"
+        ]
       }
-     },
-     {
-      "contains": "up-call-2"
-     },
-     {
-      "doesNotContain": "up-call-3"
-     },
-     {
-      "matchesJsonPath": {
-       "expression": "$.stream",
-       "equalTo": "true"
-      }
-     }
-    ]
-   },
-   "response": {
-    "status": 200,
-    "headers": {
-     "Content-Type": "text/event-stream; charset=utf-8",
-     "Cache-Control": "no-cache"
     },
-    "body": "data: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"index\":0,\"id\":\"up-call-3\",\"type\":\"function\",\"function\":{\"name\":\"share_file\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"path\\\":\\\"repor\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"t.md\\\",\\\"name\\\":\\\"\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"Upload proof\\\"}\"}}]},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120}}\n\ndata: [DONE]\n\n",
-    "transformers": [
-     "response-template"
-    ]
-   }
-  },
-  {
-   "name": "coder upload 3: final answer (stream)",
-   "priority": 0,
-   "request": {
-    "method": "POST",
-    "urlPathPattern": "(/v1)?/chat/completions",
-    "bodyPatterns": [
-     {
-      "matchesJsonPath": {
-       "expression": "$.model",
-       "equalTo": "mock-coder"
+    {
+      "name": "coder upload 3: final answer (stream)",
+      "priority": 0,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.model",
+              "equalTo": "mock-coder"
+            }
+          },
+          {
+            "contains": "up-call-3"
+          },
+          {
+            "matchesJsonPath": {
+              "expression": "$.stream",
+              "equalTo": "true"
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache"
+        },
+        "body": "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"in_progress\",\"output\":[]}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg-upload\",\"status\":\"in_progress\",\"role\":\"assistant\",\"content\":[]}}\n\nevent: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg-upload\",\"output_index\":0,\"content_index\":0,\"delta\":\"The report is shared: report.md went to the bucket by reference, and its artifact names the upload.\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg-upload\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"The report is shared: report.md went to the bucket by reference, and its artifact names the upload.\",\"annotations\":[]}]}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp-upload\",\"object\":\"response\",\"created_at\":1700000000,\"model\":\"mock-coder\",\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"id\":\"msg-upload\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"The report is shared: report.md went to the bucket by reference, and its artifact names the upload.\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":100,\"output_tokens\":20,\"total_tokens\":120}}}\n\n",
+        "transformers": [
+          "response-template"
+        ]
       }
-     },
-     {
-      "contains": "up-call-3"
-     },
-     {
-      "matchesJsonPath": {
-       "expression": "$.stream",
-       "equalTo": "true"
-      }
-     }
-    ]
-   },
-   "response": {
-    "status": 200,
-    "headers": {
-     "Content-Type": "text/event-stream; charset=utf-8",
-     "Cache-Control": "no-cache"
-    },
-    "body": "data: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"The report is shared: report.md went to the bucket by reference, and its artifact names the upload.\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: {\"id\":\"chatcmpl-upload\",\"object\":\"chat.completion.chunk\",\"created\":1700000000,\"model\":\"mock-coder\",\"system_fingerprint\":\"fp_mock\",\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20,\"total_tokens\":120}}\n\ndata: [DONE]\n\n",
-    "transformers": [
-     "response-template"
-    ]
-   }
-  }
- ]
+    }
+  ]
 }

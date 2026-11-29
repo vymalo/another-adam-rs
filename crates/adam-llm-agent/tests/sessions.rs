@@ -3869,7 +3869,7 @@ mod cases {
     /// Every id the loop invents for a tool call is one every provider accepts
     /// (`^[a-zA-Z0-9_-]{1,64}$`). The loop invents one: the read that waits at the end of a turn
     /// (`wait_<turn>`); a model's own ids are the provider's (and `call_<16 hex>` when a provider
-    /// gives none, in `adam-model-openai`).
+    /// gives none, in the model clients).
     pub async fn the_ids_the_loop_invents_are_ones_every_provider_accepts(store: DynStore) {
         let rig = Rig::new().holding(0);
         rig.child_mock.push_text("late answer");

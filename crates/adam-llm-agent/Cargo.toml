@@ -56,7 +56,7 @@ proptest.workspace = true
 adam-store-mongodb = { workspace = true }
 adam-store-postgres = { workspace = true }
 adam-store-testkit.workspace = true
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 secrecy.workspace = true
 wiremock.workspace = true
 tempfile.workspace = true

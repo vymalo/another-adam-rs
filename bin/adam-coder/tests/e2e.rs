@@ -24,7 +24,7 @@ use adam_llm_agent::{Conversation, DynTool, Tool, ToolCtx, ToolError, ToolOutput
 use adam_model::{
     DynModel, MockModel, ModelClient, ModelDelta, ModelError, ModelRequest, ModelResponse, ToolSpec,
 };
-use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_runtime::{BroadcastSink, RetryPolicy, RunView, Runtime};
 use async_trait::async_trait;
 use common::{Fixture, PR_URL, call, happy_script, pg, text_reply, tool_reply};
@@ -3320,7 +3320,7 @@ async fn run_message(server: &Server, message: Message) -> Seen {
 
 // ------------------------------------------------------------ rate limits
 
-/// A model gateway (`POST /chat/completions`) that answers its first request
+/// A model gateway (`POST /responses`) that answers its first request
 /// with `429` and `Retry-After: <hint_secs>`, then replies by *turn* (the
 /// number of tool results in the conversation, so a retried request gets the
 /// same answer). Every request is logged with its arrival time and status.
@@ -3333,12 +3333,14 @@ struct RateLimitedOnce {
 impl Respond for RateLimitedOnce {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
-        let turn = body["messages"]
-            .as_array()
-            .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
-        self.log.with(|log| {
-            let (status, template) = if log.is_empty() {
-                (
+        let turn = body["input"].as_array().map_or(0, |m| {
+            m.iter()
+                .filter(|m| m["type"] == "function_call_output")
+                .count()
+        });
+        let first = self.log.read(Vec::is_empty);
+        let (status, template) = if first {
+            (
                 429,
                 ResponseTemplate::new(429)
                     .insert_header("Retry-After", self.hint_secs.to_string().as_str())
@@ -3346,18 +3348,17 @@ impl Respond for RateLimitedOnce {
                         json!({"error": {"message": "slow down", "type": "rate_limit_exceeded"}}),
                     ),
             )
-            } else {
-                match self.replies.get(turn) {
-                    Some(reply) => (200, common::chat_response(request, reply)),
-                    None => (
-                        500,
-                        ResponseTemplate::new(500).set_body_string("script exhausted"),
-                    ),
-                }
-            };
-            log.push((Instant::now(), status));
-            template
-        })
+        } else {
+            match self.replies.get(turn) {
+                Some(reply) => (200, common::model_response(request, reply)),
+                None => (
+                    500,
+                    ResponseTemplate::new(500).set_body_string("script exhausted"),
+                ),
+            }
+        };
+        self.log.with(|log| log.push((Instant::now(), status)));
+        template
     }
 }
 
@@ -3400,7 +3401,7 @@ async fn rate_limited_model_backs_off_and_completes(store: DynStore) {
     let log = Arc::new(Cell::new(Vec::new()));
     let gateway = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/chat/completions"))
+        .and(path("/responses"))
         .respond_with(RateLimitedOnce {
             hint_secs: HINT.as_secs(),
             replies,
@@ -3409,7 +3410,7 @@ async fn rate_limited_model_backs_off_and_completes(store: DynStore) {
         .mount(&gateway)
         .await;
     let model: DynModel = Arc::new(
-        OpenAiCompatible::new(OpenAiConfig::new(
+        ResponsesClient::new(ResponsesConfig::new(
             gateway.uri(),
             SecretString::from("test-key"),
         ))
@@ -5319,15 +5320,15 @@ struct Scripted(Cell<std::collections::VecDeque<serde_json::Value>>);
 
 impl Respond for Scripted {
     fn respond(&self, request: &Request) -> ResponseTemplate {
-        match self.0.with(|state| state.pop_front()) {
-            Some(reply) => common::chat_response(request, &reply),
+        match self.0.with(|q| q.pop_front()) {
+            Some(reply) => common::model_response(request, &reply),
             None => ResponseTemplate::new(500).set_body_string("script exhausted"),
         }
     }
 }
 
 /// `reply` with the usage of `prompt` and `completion` tokens, of which `cached` were read from the
-/// gateway's cache and `reasoning` spent on reasoning, as OpenAI's API says them.
+/// gateway's cache and `reasoning` spent on reasoning, as the Responses API says them.
 fn with_usage(
     mut reply: serde_json::Value,
     prompt: u64,
@@ -5336,15 +5337,15 @@ fn with_usage(
     reasoning: u64,
 ) -> serde_json::Value {
     reply["usage"] = json!({
-        "prompt_tokens": prompt, "completion_tokens": completion,
+        "input_tokens": prompt, "output_tokens": completion,
         "total_tokens": prompt + completion,
-        "prompt_tokens_details": {"cached_tokens": cached},
-        "completion_tokens_details": {"reasoning_tokens": reasoning},
+        "input_tokens_details": {"cached_tokens": cached},
+        "output_tokens_details": {"reasoning_tokens": reasoning},
     });
     reply
 }
 
-/// `usage/v1` end to end, offline: the coder over the OpenAI-compatible client against a scripted
+/// `usage/v1` end to end, offline: the coder over the Responses client against a scripted
 /// gateway whose answers say their usage (streamed, so the usage is the last chunk's), and its
 /// shipped `explorer`. A client that activated the extension reads one report per model call, on a
 /// `working` status with no message: the coder's own calls with no step, the explorer's under the
@@ -5374,12 +5375,12 @@ async fn the_tokens_of_the_coder_and_its_explorer_reach_an_activated_client() {
         with_usage(text_reply("The README says hello."), 1100, 12, 1000, 0),
     ];
     Mock::given(method("POST"))
-        .and(path("/chat/completions"))
+        .and(path("/responses"))
         .respond_with(Scripted(Cell::new(script.into())))
         .mount(&gateway)
         .await;
     let model: DynModel = Arc::new(
-        OpenAiCompatible::new(OpenAiConfig::new(
+        ResponsesClient::new(ResponsesConfig::new(
             gateway.uri(),
             SecretString::from("test-key"),
         ))
