@@ -1,8 +1,17 @@
 //! `GET /internal/activity`: what the run store says about the work of this service's agents.
 //!
 //! The body is `{"busy": <runs a worker holds a live lease on>, "nextDueAt": <RFC 3339, omitted
-//! when no open run is waiting>}`. It carries no run content and no secret. The route sits behind
-//! the same bearer authentication as every route but `/healthz`.
+//! when no open run is waiting>, "replayEpoch": <newest journal epoch the agents replay>,
+//! "minReplayEpoch": <oldest they still replay>, "openRuns": {"<epoch>": <count>}}`. It carries no
+//! run content and no secret. The route sits behind the same bearer authentication as every route
+//! but `/healthz`.
+//!
+//! `replayEpoch` and `minReplayEpoch` are **declarations** of the registered agents
+//! ([`Runtime::epoch_range`](adam_runtime::Runtime::epoch_range)), read per request; they are
+//! omitted when nothing is registered or the registrations do not intersect. `openRuns` is a
+//! **fact** of the store, counted by the epoch each open run started on (ADR 0076), and it is
+//! **omitted** — not empty — when the store cannot project a run's epoch yet: a drain reads a
+//! missing count as "keep the old workload", and an empty map as "nothing left to finish".
 
 use std::sync::Arc;
 use adam_core::{DynStore, store::now};
