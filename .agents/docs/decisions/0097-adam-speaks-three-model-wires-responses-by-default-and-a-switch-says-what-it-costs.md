@@ -202,3 +202,24 @@ What this means for the slices:
 * **W7 adds a live probe** (`tests/live.rs` of `adam-model-responses`, run against the real gateway pair): a reasoning
   turn whose encrypted item is replayed, an `allowed_tools` turn, an `additional_tools` turn, and `prompt_cache_key`, each
   checked by its effect (cached tokens, a refused tool not chosen), because the docs do not say.
+
+## W3 fix (2026-11-29): the stored tools keep their bytes on PostgreSQL
+
+CI's `conformance (5.0)` on the W6 branch failed three `sessions` cases on the PostgreSQL arm only
+(`postgres::a_session_report_keeps_the_prefix`, `reports_during_a_turn_keep_the_prefix`,
+`the_specs_are_byte_stable`): the tools array of a resumed run had the same bytes in another key order. PostgreSQL keeps
+run state, the journal and body messages as `jsonb`, and `jsonb` re-orders object keys (shorter keys first, then by
+bytes), so a `ToolSpec.parameters` object written in the run's order came back in `jsonb`'s. MongoDB and SQLite keep the
+order, which is why only that arm failed. Before W3 no tools were stored; W3 stores them in three places.
+
+The fix writes each stored tool's `parameters` as JSON **text**: `adam_model::stored_tools` (and `stored_tools::optional`)
+in `crates/adam-model/src/types.rs`, applied to `Message::ToolsAdded::tools`, `Conversation::fixed_tools`
+(`crates/adam-llm-agent/src/conversation.rs`) and the model-call step's `fixed` and `added` (`Recorded` in
+`crates/adam-llm-agent/src/agent.rs`). Reading accepts an object as well. `ToolSpec`'s own serde (requests, recorded
+request blobs) is unchanged.
+
+Tests: `adam-model` `a_stored_tool_keeps_its_bytes_through_a_store_that_reorders_keys` (re-orders as `jsonb` does and
+asserts the stored `parameters` is text; red with the attribute removed, also in a build without `serde_json`'s
+`preserve_order`, where map order alone hides the bug) and `a_stored_tool_reads_parameters_written_as_an_object`; the
+three `sessions` cases above pass on PostgreSQL 18, MongoDB 8.0 and memory locally. The first two places alone were not
+enough: the journal step is replayed on resume, so the fix covers all three.

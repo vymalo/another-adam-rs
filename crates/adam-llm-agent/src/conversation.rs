@@ -679,8 +679,13 @@ pub struct Conversation {
     /// A tool the access tier or a mode restricts is **in** it: the restriction is the call's
     /// refusal and the request's allowed set, not an edit. Empty before the first call, and in
     /// state written before it existed (the run's next call then fixes it, once). A run that
-    /// continues this one carries it.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// continues this one carries it. Stored with each `parameters` as JSON text
+    /// ([`adam_model::stored_tools`]): PostgreSQL keeps state as `jsonb`, which re-orders keys.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
     pub fixed_tools: Vec<ToolSpec>,
     /// Model calls made so far.
     #[serde(default)]
