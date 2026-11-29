@@ -30,12 +30,13 @@ All services and mocks: [the local stack](../reference/dev-stack.md).
 
 ## Two stacks side by side
 
-`compose.yaml` pins no project `name:`: Compose names the project after the checkout's directory, so
-each git worktree gets its own containers, network and volumes (`another-adam-rs` in the main clone,
-`wt-a` for `/tmp/wt-a`). `docker compose down -v` in one worktree removes only its own volumes.
-Host ports are shared: start the second stack with other ports, for example
+`compose.yaml` pins no project `name:`. Compose names the project after the checkout's directory, so
+each git worktree gets its own containers, network and volumes. The main clone is `another-adam-rs` and `/tmp/wt-a`
+is `wt-a`. `docker compose down -v` in one worktree removes only its own volumes.
+
+Host ports are shared, so start the second stack with other ports, for example
 `POSTGRES_PORT=15432 MONGODB_PORT=37017 CODER_PORT=18080 docker compose up -d --wait`.
-`sh tools/check-compose-project.sh` checks that two checkouts give two names (also in CI).
+`sh tools/check-compose-project.sh` checks that two checkouts give two names. CI runs it too.
 
 ## Send the coder a task
 
@@ -48,15 +49,21 @@ curl -N http://127.0.0.1:8080/ \
 ```
 
 You get an SSE stream of status updates, steps and artifacts, ending in `TASK_STATE_COMPLETED` with a
-`pull_request` artifact. The coder's model is scripted, so the run goes: prepare a worktree, ask the mock
-GitHub MCP for the branches, write `hello.txt` with the file tools, run the repository's checks,
-push a branch to the git server, open a pull request on the mock GitHub. The agent card is at
-`http://127.0.0.1:8080/.well-known/agent-card.json`, public like `/healthz`; Swagger UI is at
-`http://127.0.0.1:8080/docs` (press **Authorize** and paste the bearer token to try the calls).
+`pull_request` artifact. The coder's model is scripted, so the run goes in this order:
 
-To talk to an agent from a terminal instead, `dev/chat.sh` (the general agent) or `dev/chat.sh http://127.0.0.1:8080`
-(the coder) keeps one conversation, prints the steps as they come and the answer when the task stops; on a real
-model with `-f dev/compose.real-model.yaml`: [Try the agents](try-the-agents.md).
+1. Prepare a worktree.
+2. Ask the mock GitHub MCP for the branches.
+3. Write `hello.txt` with the file tools.
+4. Run the repository's checks.
+5. Push a branch to the git server.
+6. Open a pull request on the mock GitHub.
+
+The agent card is at `http://127.0.0.1:8080/.well-known/agent-card.json`, public like `/healthz`. Swagger UI is at
+`http://127.0.0.1:8080/docs`: press **Authorize** and paste the bearer token to try the calls.
+
+To talk to an agent from a terminal instead, run `dev/chat.sh` (the general agent) or `dev/chat.sh http://127.0.0.1:8080`
+(the coder). It keeps one conversation, prints the steps as they come and prints the answer when the task stops. For a
+real model, add `-f dev/compose.real-model.yaml`: [Try the agents](../tutorials/try-the-agents.md).
 
 Say "hi" to either agent and it greets you from its own instructions. The other scenarios (a scratch project,
 a second repository, a repository created on request, a GitHub App) are scripts:

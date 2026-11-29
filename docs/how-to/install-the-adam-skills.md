@@ -1,6 +1,6 @@
 # Agent skills
 
-For agents: [skills.md](../.agents/docs/skills.md), on how the skills are installed, pinned and written.
+For agents: [skills.md](../../.agents/docs/how-to/install-the-adam-skills.md), on how the skills are installed, pinned and written.
 
 This repository provides six skills to the repositories that integrate adam-rs. A skill is a set of instructions a
 coding agent loads when the task matches. Install one into your repository with the [skills CLI](https://github.com/vercel-labs/skills):

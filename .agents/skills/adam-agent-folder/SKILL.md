@@ -98,7 +98,7 @@ before you rely on a detail here.
    at most 16; no credentials in the `url`) names repositories the **coder** may read beside the one it works on and never
    write; a deployment adds more with `ADAM_REFERENCES_FILE` (a name both declare is exit 78) and `adam-agent` has no
    workspace to read them in. A subagent's `references:` is ignored.
-   Formats: `docs/reference/agent-files.md`; the short version is `docs/guides/write-an-agent.md`.
+   Formats: `docs/reference/agent-files.md`; the short version is `docs/how-to/write-an-agent.md`.
 4. **Built-in tools** the agent has without writing any: `ask_user`, `show`, `ui_catalog` and the plan,
    `plan_work`, `plan_check`, `plan_add` (`crates/adam-ui/README.md`; a checklist of at most 50 items kept in the
    conversation's state: tell the agent to plan work of three or more steps; a folder with `tools:` must list `plan_*`
@@ -217,7 +217,7 @@ before you rely on a detail here.
 
 ## See also
 
-* `bin/adam-agent/README.md`, `docs/guides/write-an-agent.md`, `docs/reference/agent-files.md`, `crates/adam-mcp/README.md` (MCP rules),
+* `bin/adam-agent/README.md`, `docs/how-to/write-an-agent.md`, `docs/reference/agent-files.md`, `crates/adam-mcp/README.md` (MCP rules),
   `crates/adam-ui/README.md` (the built-in tools).
 * `adam-embed` (agents with Rust tools), `adam-a2a-extensions` (what the card announces),
   `adam-upgrade` (changing the image pin).

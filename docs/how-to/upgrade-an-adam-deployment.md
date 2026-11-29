@@ -1,20 +1,20 @@
 # Upgrade an adam deployment
 
-For agents: [the evidence and the commands](../../.agents/docs/guides/upgrade-an-adam-deployment.md)
+For agents: [the evidence and the commands](../../.agents/docs/how-to/upgrade-an-adam-deployment.md)
 
-You run the coder (or a folder agent) on Kubernetes and want a newer build. This page is the path for a person:
-what to read first, what can bite, how the new image reaches the pods, and how the database follows. It does not
-cover moving a Rust program's git dependency on adam: that is the `adam-upgrade` skill
+You run the coder (or a folder agent) on Kubernetes and want a newer build. This page is the path for a person. It covers what to
+read first, what can bite, how the new image reaches the pods, and how the database follows. It does not cover moving a
+Rust program's git dependency on adam. That is the `adam-upgrade` skill
 ([`SKILL.md`](../../.agents/skills/adam-upgrade/SKILL.md)), whose steps this page follows for a deployment.
 
 ## How the tag moves
 
 There are two kinds of tag. A **release** is `X.Y.Z`: the image `ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z` and the
 chart `oci://ghcr.io/vymalo/another-adam-rs/charts/coder` at the same version, signed, with a changelog
-([Releases](releases.md)). A **development** image is `sha-<7>`, the first seven characters of a commit of `main`
-([how a change reaches the chart](deploy-the-coder.md#how-a-change-reaches-the-chart)): CI pushes it only after its smoke
-tests pass, then commits `chore(deploy): bump coder to sha-<7>` to the chart's `image.tag`. A deployment moves in one of
-three ways:
+([Deploy and check a release](releases.md)). A **development** image is `sha-<7>`, the first seven characters of a
+commit of `main` ([how a change reaches the chart](deploy-the-coder.md#how-a-change-reaches-the-chart)). CI pushes it
+only after its smoke tests pass, then commits `chore(deploy): bump coder to sha-<7>` to the chart's `image.tag`. A
+deployment moves in one of three ways:
 
 | You | The tag moves when |
 |---|---|
@@ -52,9 +52,9 @@ sequenceDiagram
     P->>K: read the agent card, send one task
 ```
 
-1. **Name A and B.** A is the tag running now. B is a release ([Releases](releases.md)) or a commit of `main` whose
-   image exists: not every commit has one, and a commit whose subject only says `chore(deploy): bump coder` changes
-   nothing itself. Between two releases, read `CHANGELOG.md` first.
+1. **Name A and B.** A is the tag running now. B is a release ([Deploy and check a release](releases.md)) or a commit of
+   `main` whose image exists. Not every commit has one, and a commit whose subject only says
+   `chore(deploy): bump coder` changes nothing itself. Between two releases, read `CHANGELOG.md` first.
 2. **Read what changed.** Look at the commits between A and B that touch `deploy`, `docker`, `bin`, `crates` and
    `docs/decisions`. A subject with `!` says it breaks. The pages that change with the code are
    [the chart](../../deploy/coder/README.md), [Deploy the coder](deploy-the-coder.md),
@@ -83,7 +83,8 @@ sequenceDiagram
 
 ## What the database does
 
-Finished runs older than 90 days are deleted by default (`RUN_RETENTION_DAYS`; [environment](../reference/environment.md)): an upgrade does not change that, and a run you want to keep needs the variable set to `off` first.
+Finished runs older than 90 days are deleted by default (`RUN_RETENTION_DAYS`; [environment](../reference/environment.md)).
+An upgrade does not change that. A run you want to keep needs the variable set to `off` first.
 
 Every process runs the store's `migrate` at start, whatever its role, so the first new pod migrates and the others find nothing to do. A migration is
 idempotent and takes a lock, so several replicas starting together are safe. It writes a `schema_version` row and **only raises
@@ -96,9 +97,10 @@ it**. If the store cannot be reached the pod exits 69; a migration that fails ex
 | MongoDB | 5 |
 | SQLite | 1, and a file stamped newer than the binary is refused |
 
-**A rollback is not the reverse of an upgrade.** An older image leaves the schema where it is. It may start, and it may not read what the newer
-one wrote: the one case the docs spell out is that a run committed under the contract release can only be read by a binary
-that knows it, and the older one fails it. Treat a rollback past a schema bump as unsafe; the backup is the way back (*unverified* beyond that case).
+**A rollback is not the reverse of an upgrade.** An older image leaves the schema where it is. It may start, and it may
+not read what the newer one wrote. The one case the docs spell out: a run committed under the contract release
+can only be read by a binary that knows it. The older one fails it. Treat a rollback past a schema bump as unsafe.
+The backup is the way back (*unverified* beyond that case).
 
 ## The pod's life during a rollout
 
@@ -118,7 +120,7 @@ stateDiagram-v2
     Ready --> Serving
 ```
 
-A rollout loses no run: a run is durable, and a step that was cut short is run again from the last commit, as its
-journal says, so a tool must be safe to repeat ([the worker](../architecture.md#the-worker-claim-step-journal-commit)).
+A rollout loses no run. A run is durable. A step that was cut short is run again from the last commit, as its
+journal says. A tool must therefore be safe to repeat ([the worker](../architecture.md#the-worker-claim-step-journal-commit)).
 The lease is 30 seconds by default, so another worker takes a cut step within about that time.
 If a run seems stuck afterwards, [read its state](read-a-stuck-run.md).

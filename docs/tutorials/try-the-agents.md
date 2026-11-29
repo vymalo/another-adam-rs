@@ -1,8 +1,8 @@
 # Try the agents
 
-Talk to every adam agent on your own machine: the chat-only Assistant, Adam the coder, an agent with tools
-from an MCP server, and one you write yourself. First on the scripted mocks (no credential), then on a real
-model. Everything runs in Docker; nothing leaves the machine except, on a real model, the model calls.
+Talk to every adam agent on your own machine. There are four: the chat-only Assistant, Adam the coder, an agent with tools
+from an MCP server, and one you write yourself. You start on the scripted mocks (no credential), then move to a real
+model. Everything runs in Docker. Nothing leaves the machine except, on a real model, the model calls.
 
 You need Docker with Compose v2, `curl` and `jq`. The first build compiles the workspace: allow several minutes.
 
@@ -40,8 +40,8 @@ you: In http://git-server:8080/local/sandbox.git (base branch main), add hello.t
 ```
 
 The lines starting with `·` are Adam's steps (files written, checks run). The task ends with a `branch` and
-a `pull_request` artifact: the branch is on the local git server (`git clone http://127.0.0.1:8083/local/sandbox.git`),
-the pull request on the mock GitHub. Say `hi` instead and Adam greets you and asks what to do.
+a `pull_request` artifact. The branch is on the local git server (`git clone http://127.0.0.1:8083/local/sandbox.git`)
+and the pull request is on the mock GitHub. Say `hi` instead and Adam greets you and asks what to do.
 
 ## 4. An agent with tools: the Painter
 
@@ -67,7 +67,7 @@ dev/chat.sh http://127.0.0.1:8084 hi
 ```
 
 A restart, no rebuild: the folder is read when the process starts. Skills, subagents, commands and MCP servers
-are more files in the same folder: [Write an agent](write-an-agent.md), [the agent files](../reference/agent-files.md).
+are more files in the same folder: [Write an agent](../how-to/write-an-agent.md), [the agent files](../reference/agent-files.md).
 
 ## 6. On a real model
 
@@ -82,8 +82,8 @@ dev/chat.sh                                # now a real conversation
 ```
 
 **An endpoint that takes tokens from a sign-in** instead of a key (an OAuth 2.0 issuer with the device grant): set
-`MODEL_AUTH=device` and the issuer instead of the key. Each agent asks for its own code; open the link in its log
-line, sign in and allow it. The token is renewed by itself; a restart asks for a new code.
+`MODEL_AUTH=device` and the issuer. Leave the key out. Each agent asks for its own code. Open the link in its log
+line, sign in and allow it. The token is renewed by itself, and a restart asks for a new code.
 
 ```sh
 export MODEL_BASE_URL=https://your-gateway.example/v1 MODEL=your-model
@@ -92,12 +92,17 @@ docker compose -f compose.yaml -f dev/compose.real-model.yaml --profile app up -
 docker compose logs agent coder | grep "sign in"   # one code and link per agent
 ```
 
-[`dev/compose.real-model.yaml`](../../dev/compose.real-model.yaml) changes only the model: Adam still pushes to
-the local git server and opens pull requests on the mock GitHub, so try real tasks on `local/sandbox.git` or ask
-it to start a new project (it creates repositories for the owner `scratch` after asking). The Painter keeps its
-mock image server. Things worth trying with Adam: a function with a test, a fix to the sandbox's failing check, a
-follow-up on the same pull request ("now rename it"), a question with options (it asks with a form, which the
-terminal shows as text).
+[`dev/compose.real-model.yaml`](../../dev/compose.real-model.yaml) changes only the model. Adam still pushes to
+the local git server and opens pull requests on the mock GitHub. Try real tasks on `local/sandbox.git`, or ask
+it to start a new project. It creates repositories for the owner `scratch` after asking. The Painter keeps its
+mock image server.
+
+Things worth trying with Adam:
+
+* a function with a test;
+* a fix to the sandbox's failing check;
+* a follow-up on the same pull request ("now rename it");
+* a question with options (it asks with a form, which the terminal shows as text).
 
 Leaving the override out (`docker compose --profile app up -d --wait`) goes back to the mocks.
 
@@ -107,9 +112,9 @@ Leaving the override out (`docker compose --profile app up -d --wait`) goes back
 dev/gateway-usage-check.sh
 ```
 
-The Assistant answers one message with `usage/v1` and `reasoning/v1` activated, and the script prints
-adam's report for each model call — the call id, input, output, total, the reasoning and cached counts when
-the provider gave them, the context window, and the reasoning level the call named — then what to compare in
+The Assistant answers one message with `usage/v1` and `reasoning/v1` activated. The script prints
+adam's report for each model call. The report has the call id, input, output and total. It adds the reasoning and cached counts when the provider gave them,
+the context window, and the reasoning level the call named. Then it shows what to compare in
 the model gateway's own usage log. It runs green on the mocks, where the scripted model returns a fixed
 usage block.
 
@@ -121,9 +126,9 @@ MODEL=deepseek-v4.1-flash EFFORT=high dev/gateway-usage-check.sh
 ```
 
 With `GATEWAY_URL` and `GATEWAY_KEY` set, the script also makes **one** direct call to the gateway with the
-same model and effort and prints the gateway's own `usage` object beside adam's numbers: that is the
-comparison ANR-75 asks for (are `cached_tokens` and `reasoning_tokens` returned at all, and do the counts
-agree). `EFFORT` must be a level the agent's card lists; a deployment whose model has no profile lists no
+same model and effort. It prints the gateway's own `usage` object beside adam's numbers. That is the
+comparison ANR-75 asks for. Are `cached_tokens` and `reasoning_tokens` returned at all, and do the counts
+agree? `EFFORT` must be a level the card of the agent lists. A deployment whose model has no profile lists no
 `reasoning/v1`, and the script says so instead of guessing.
 
 ## 8. Stop
@@ -143,5 +148,5 @@ docker compose --profile app down -v       # forget everything
 | the task fails at once on a real model | wrong endpoint, key or model name | `docker compose logs agent` (or `coder`) says which call failed and why |
 | the task fails with `404 off_script` | the scripted model got a message it has no script for | expected on the mocks: free conversation needs a real model |
 
-More: [Run it locally](run-locally.md#troubleshooting), [the local stack](../reference/dev-stack.md),
+More: [Run it locally](../how-to/run-locally.md#troubleshooting), [the local stack](../reference/dev-stack.md),
 [the environment variables](../reference/environment.md).

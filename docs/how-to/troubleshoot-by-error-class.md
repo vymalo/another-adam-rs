@@ -1,10 +1,11 @@
 # Troubleshoot by error class
 
-For agents: [where each row comes from](../../.agents/docs/guides/troubleshoot-by-error-class.md)
+For agents: [where each row comes from](../../.agents/docs/how-to/troubleshoot-by-error-class.md)
 
-Something failed: a pod exited, a task came back `failed`, a client got an error. Every error in adam has a **class**, and the class says what to do before the
-message does. This page goes from a class to an action. The full tree of variants, the A2A codes and the exit codes are in
-[Errors](../reference/errors.md); this page is the one to open on a bad day.
+Something failed: a pod exited, a task came back `failed`, a client got an error. Every error in adam has a **class**,
+and the class says what to do before the message does. This page goes from a class to an action. The full tree of
+variants, the A2A codes and the exit codes are in [Errors](../reference/errors.md). This page is the one to open on a
+bad day.
 
 ## Find the class
 
@@ -32,8 +33,8 @@ A client is told a fixed sentence, never the cause: the cause chain is in the lo
 | `Corrupt` | stored or received data breaks an invariant | `-32603` "internal error" | 70 | **Do not retry; tell someone.** The run is failed on purpose, because a row that can never be read must not be leased for ever. Keep the log line, check the store and the volume, and [report it](#when-it-is-a-bug) |
 | `Internal` | a bug, or an error nobody classified | `-32603` "internal error" | 70 | **Alert and collect:** the log line with its cause chain, the run id and the journal's last step: [report it](#when-it-is-a-bug) |
 
-`Corrupt` and `Internal` are the two that alert. The three retryable classes (`Transient`, `RateLimited`, `Conflict`) all reach a client as the same
-sentence, and all exit 69 at boot, so the log is how you tell them apart.
+`Corrupt` and `Internal` are the two that alert. The three retryable classes (`Transient`, `RateLimited`, `Conflict`)
+all reach a client as the same sentence, and all exit 69 at boot. The log is how you tell them apart.
 
 ## Exit codes of a pod
 
@@ -85,10 +86,14 @@ stateDiagram-v2
     Failed --> [*]
 ```
 
-A step retries five times by default, waiting one second and doubling up to a minute; a tool or a folder can set its own policy
-([retry](../reference/errors.md#retry)). A store error met while stepping is decided by class too: `Corrupt` and `Invalid` fail the run, any other leaves it to its lease. In the coder a permanent **tool** failure is not a failed run: the model is told, and goes on.
+A step retries five times by default, waiting one second and doubling up to a minute. A tool or a folder can set its own
+policy ([retry](../reference/errors.md#retry)). A store error met while stepping is decided by class too: `Corrupt` and
+`Invalid` fail the run, and any other leaves it to its lease. In the coder a permanent **tool** failure is not a failed
+run: the model is told, and goes on.
 
 ## When it is a bug
 
-For `Internal`, `Corrupt` or an `Unsupported` you cannot explain, collect: the build (the card's `version` says the commit), the `adam-coder failed` line with its cause
-chain, the run id and the name of the journal's last step. Read the log first for a secret and remove it. A vulnerability is [reported privately](../../SECURITY.md).
+For `Internal`, `Corrupt` or an `Unsupported` you cannot explain, collect four things.
+The first is the build: the card's `version` says the commit. The others are the `adam-coder failed` line with its cause
+chain, the run id and the name of the journal's last step. Read the log first for a secret and remove it. A vulnerability
+is [reported privately](../../SECURITY.md).

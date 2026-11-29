@@ -1,6 +1,6 @@
 # Read a run's state when it is stuck: queries and evidence
 
-For people: [Read a run's state when it is stuck](../../../docs/guides/read-a-stuck-run.md). That page decides; this one gives the queries and the evidence.
+For people: [Read a run's state when it is stuck](../../../docs/how-to/read-a-stuck-run.md). That page decides; this one gives the queries and the evidence.
 Checked at `257175c` on 2026-11-26 against the PostgreSQL schema (version 6). Read only: every statement below is a `SELECT`. Never `UPDATE` a run or a lease.
 
 The task id of an A2A task is the run id, derived by `task_id_for(agent, caller, context, messageId)` (`crates/adam-a2a-runtime/src/ids.rs:50`, used by `start_with_id`).

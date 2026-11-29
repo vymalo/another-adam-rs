@@ -41,7 +41,7 @@ agent's files ([ADR 0028](../../docs/decisions/0028-the-card-says-which-build-an
 That is development. A **release** `vX.Y.Z` publishes this chart as `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`
 at version `X.Y.Z` with `image.tag: X.Y.Z`, set in the packaged copy and never in `values.yaml`; `Chart.yaml`'s `version` and `appVersion`
 are release-please's, and move with the crates' version
-([Releases](../../docs/guides/releases.md), [ADR 0084](../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
+([Releases](../../docs/how-to/releases.md), [ADR 0084](../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the four goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
@@ -427,7 +427,7 @@ database:
     limits: {memory: 2Gi}
 ```
 
-Backups and the pooler itself (PgBouncer, a CloudNativePG `Pooler`) are not part of this chart: point `DATABASE_URL` at one and set `database.directUrlSecret`; see [the database behind a pooler](../../docs/guides/deploy-the-coder.md#the-database-behind-a-pooler).
+Backups and the pooler itself (PgBouncer, a CloudNativePG `Pooler`) are not part of this chart: point `DATABASE_URL` at one and set `database.directUrlSecret`; see [the database behind a pooler](../../docs/how-to/deploy-the-coder.md#the-database-behind-a-pooler).
 
 ### PostgreSQL 18
 
@@ -684,7 +684,7 @@ renders as `ALLOW_COMMANDS_NEXT_TO_SECRETS=true` (only when it is `true`, and on
 Accepted, the coder starts and still logs the warning at every start. The failure is at `helm template`, not at the rollout: a GitOps
 sync that fails keeps the running pods, where a coder that exits 78 would crash-loop. A token (`github.auth: token`), a control plane and
 the front of `topology: split` are not affected. **A deployment that runs an App without run pods fails to render after this change**:
-[upgrading an App deployment](../../docs/guides/deploy-the-coder.md#upgrading-an-app-deployment) says what to set. (A follow-up, not done: run
+[upgrading an App deployment](../../docs/how-to/deploy-the-coder.md#upgrading-an-app-deployment) says what to set. (A follow-up, not done: run
 local commands as a user that cannot read `/var/run/secrets`.)
 
 ### What the GitHub App must be granted

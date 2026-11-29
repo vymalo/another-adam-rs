@@ -1,7 +1,7 @@
 # Writing docs: the rules and the checks
 
-For people: [Writing docs](../../docs/writing-docs.md). For agents, this page. The convention is [ADR 0079](../../docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md);
-the short version for people is [Writing these docs](../../docs/README.md#writing-these-docs).
+For people: [Writing docs](../../../docs/how-to/write-these-docs.md). For agents, this page. The convention is [ADR 0079](../../../docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md);
+the short version for people is [Writing these docs](../../../docs/README.md#writing-these-docs).
 
 ## Two audiences, two trees
 
@@ -9,7 +9,7 @@ the short version for people is [Writing these docs](../../docs/README.md#writin
 |---|---|---|---|
 | `README.md`, `docs/` | people: users, operators, embedders, contributors. Published as the site | the answer first; why; how it works, drawn; tables; the status in words with its date; links. File and crate names | a `path:line`, a test-by-test proof, the commit a claim was checked at, a procedure for checking a change |
 | `.agents/docs/` | coding agents, and anyone who wants the evidence. Not published | procedures, invariants to verify, the evidence (`path:line`, tests, commits, dates), how to run the gates | opinions or decisions the page for people does not state |
-| `CLAUDE.md` (`AGENTS.md` links to it) | agents | the index: what this is, where things are, the rules, the commands, the skills table | anything longer: it links to an agent page |
+| `CLAUDE.md` (`AGENTS.md` links to it) | agents | what this is, how we work, the rules a tool does not enforce, the main commands, pointers. At most 400 words (`aa-context-budget`) | the layout ([repository layout](../../../docs/reference/repository-layout.md)), the skills table ([skills](install-the-adam-skills.md#which-skill-when)), the commands ([commands](../reference/commands.md)) and anything longer: it links to a page |
 | `.agents/skills/adam-*` | agents in other repositories | installable instructions | relative links (a skill is copied elsewhere) |
 | `docs/decisions/`, `docs/reviews/` | people | dated records: they keep their evidence as written | silent edits: a change is a dated *Amended* note |
 
@@ -19,6 +19,19 @@ the short version for people is [Writing these docs](../../docs/README.md#writin
   the code disagrees with either page, fix both in the same change.
 * **Moving text never deletes it.** When a section leaves a page for people, the page says where it went.
 
+## Where a page goes
+
+A page for people sits in the folder of its Diátaxis mode (ADR 0100), and its agent page mirrors the path:
+
+| Mode | Folder | Holds |
+|---|---|---|
+| Tutorial | `docs/tutorials/` | a first success, step by step |
+| How-to guide | `docs/how-to/` | one goal for a competent reader |
+| Reference | `docs/reference/` | tables and contracts, complete and neutral |
+| Explanation | `docs/explanation/` | reasons, diagrams, what else was possible |
+
+Check a page against its mode with the `aa-diataxis` skill. Check its prose with `prose-check` as the people page says.
+
 ## Which page a change updates
 
 A change that alters behaviour updates its page in the same pull request:
@@ -27,14 +40,14 @@ A change that alters behaviour updates its page in the same pull request:
 |---|---|
 | an environment variable, default or exit code | `docs/reference/environment.md`, `docs/reference/errors.md`, the crate README |
 | a process, lifecycle, port, role or the store schema | `docs/architecture.md` (diagram and tables) |
-| the agent file format, validation, `#[tool]` | `docs/reference/agent-files.md`, `docs/guides/write-an-agent.md` |
-| the chart or the image | `deploy/coder/README.md`, `docs/guides/deploy-the-coder.md` |
-| compose, a mock, a scripted model, an e2e script | `docs/reference/dev-stack.md`, `docs/guides/run-locally.md`, `docs/guides/testing.md` |
+| the agent file format, validation, `#[tool]` | `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md` |
+| the chart or the image | `deploy/coder/README.md`, `docs/how-to/deploy-the-coder.md` |
+| compose, a mock, a scripted model, an e2e script | `docs/reference/dev-stack.md`, `docs/how-to/run-locally.md`, `docs/how-to/testing.md` |
 | a path a first-party skill cites | the skill (docs-check fails on a missing path) |
 | a setting or a feature of any surface (coder, folder agent, engine, the card) | `docs/reference/parity.md`: fill every column, or list the gap |
 | a failure interleaving of child runs, sessions or remote tasks | both pages of `reference/child-runs.md`, same row number |
-| an error type | [the rules for an error enum](reference/errors.md#rules-for-an-error-enum) |
-| a claim about a third party | mark it *verified* (date and source) or *unverified*; the architecture's log is [architecture.md](architecture.md) |
+| an error type | [the rules for an error enum](../reference/errors.md#rules-for-an-error-enum) |
+| a claim about a third party | mark it *verified* (date and source) or *unverified*; the architecture's log is [architecture.md](../architecture.md) |
 
 ## How to write a page for people
 
@@ -64,14 +77,15 @@ node tools/docs-check/check-docs.mjs
    cited path exists;
 5. checks the split: each pair links both ways, and no page for people outside `docs/decisions` and `docs/reviews`
    cites a `path:line`. `docs/reference/parity.md` is listed in the checker as mixed until it is split.
+6. checks that `CLAUDE.md` is within the context budget: it runs `aa-context-budget --strict` ([ADR 0100](../../../docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)).
 
 The site has two more checks (`docs-site.yml`). The build fails on a dead link between pages. Its heading ids are
 GitHub's (`tools/docs-check/slug.mjs`, shared with the checker, so a `#59a-...` or em-dash anchor resolves on both).
-A relative link out of `docs/` (crate READMEs, `deploy/`, `.agents/docs/`) or to a file that is not a page is rewritten
-to `https://github.com/vymalo/another-adam-rs/blob/main/<path>` (`tree` for a folder): `.agents/docs` is not published,
-so GitHub is where a reader finds it. After the build, `npm --prefix docs run check-links` crawls `docs/.vitepress/dist/`
-and fails on a broken internal link or fragment; it runs before the rustdoc is copied into `dist/rust/` and skips `/rust/`
-hrefs.
+A relative link out of `docs/` becomes an absolute link to
+`https://github.com/vymalo/another-adam-rs/blob/main/<path>`. That covers crate READMEs, `deploy/`, `.agents/docs/` and
+any file that is not a page (`tree` for a folder). `.agents/docs` is not published,
+so GitHub is where a reader finds it. After the build, `npm --prefix docs run check-links` crawls `docs/.vitepress/dist/` and fails on a broken internal link
+or fragment. It runs before the rustdoc is copied into `dist/rust/`, and it skips `/rust/` hrefs.
 
 Crate READMEs that are a crate's rustdoc (`#![doc = include_str!("../README.md")]`: `adam`, `adam-git-sandbox`,
 `adam-service`, `adam-egress`, `adam-agent`) are doc-tested: run `cargo test --workspace --doc --locked` after editing one.

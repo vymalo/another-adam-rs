@@ -441,7 +441,7 @@ any access tier. [vymalo/another-adam-rs#120](https://github.com/vymalo/another-
   `runPods.allowCommandsNextToSecrets: true`, which it renders as the variable, and only when it is `true`. A GitOps sync that fails
   keeps the running pods; a coder that exits 78 would have replaced them with a crash loop. `config.extraEnv` may not set the variable.
 * **A deployment that ran an App without run pods breaks on upgrade**: it must turn run pods on or accept the risk. The upgrade note is
-  [Upgrading an App deployment](../guides/deploy-the-coder.md#upgrading-an-app-deployment). The operator makes no run pods (ADR 0029) and
+  [Upgrading an App deployment](../how-to/deploy-the-coder.md#upgrading-an-app-deployment). The operator makes no run pods (ADR 0029) and
   does not check: an `AgentConfig` with `github.app` takes the variable in `spec.extraEnv`, and the coder refuses to start without it.
 * **What does not change:** a token, an inline key, run pods and Podman devcontainers start as before; the tier is still not a boundary
   against a command wherever the commands run in the coder's own container, and the other half of the follow-up (a uid that cannot read

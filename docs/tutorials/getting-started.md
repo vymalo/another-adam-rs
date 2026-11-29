@@ -50,8 +50,8 @@ docker compose --profile app down
 
 | Page | When |
 |---|---|
-| [Run it locally](guides/run-locally.md) | you want the coder and the general agent on your machine, and to know what each service is |
-| [Try the agents](guides/try-the-agents.md) | you want to chat with the Assistant, give Adam a task, and watch the steps and the files |
-| [Write your own agent](guides/write-an-agent.md) | the next folder, in Markdown, with your instructions and tools |
-| [Run the coder](guides/deploy-the-coder.md) | a task to a verified pull request, on your own machine or a cluster |
-| [Embed adam](guides/embed-adam.md) | an agent inside your own Rust program |
+| [Run it locally](../how-to/run-locally.md) | you want the coder and the general agent on your machine, and to know what each service is |
+| [Try the agents](try-the-agents.md) | you want to chat with the Assistant, give Adam a task, and watch the steps and the files |
+| [Write your own agent](../how-to/write-an-agent.md) | the next folder, in Markdown, with your instructions and tools |
+| [Run the coder](../how-to/deploy-the-coder.md) | a task to a verified pull request, on your own machine or a cluster |
+| [Embed adam](../how-to/embed-adam.md) | an agent inside your own Rust program |

@@ -1,6 +1,6 @@
 # Read a run's state when it is stuck
 
-For agents: [the queries and the evidence](../../.agents/docs/guides/read-a-stuck-run.md)
+For agents: [the queries and the evidence](../../.agents/docs/how-to/read-a-stuck-run.md)
 
 A task that does not finish is almost always one of five things, and the store says which. This page is for the person who runs a deployment and
 asks "is it stuck, or is it waiting?". It tells you what to look at and why; it never asks you to change a row. Most waits are not faults.
@@ -106,15 +106,18 @@ a message and never becomes due by itself.
 A lease that keeps renewing while nothing is committed means a worker is inside one step. Which step is the last journal entry. The usual ones:
 
 * **A command** that has not ended. A tool has a time limit (300 seconds unless it says otherwise), and a cancel kills the command.
-* **A run pod that is not there yet.** With run pods, a command waits for a slot of the quota, up to `RUN_POD_WAIT_SECS` (1020 seconds in the chart; the binary's own default is 600), or for a node to pull the
-  image on first use. [Run pods](deploy-the-coder.md#run-pods) says what is rendered. A pod that is refused in words in the log is the deployment's mistake, not the run's.
+* **A run pod that is not there yet.** With run pods, a command waits for a slot of the quota, up to `RUN_POD_WAIT_SECS`. The chart sets 1020 seconds and the
+  binary's own default is 600. A command also waits for a node to pull the
+  image on first use. [Run pods](deploy-the-coder.md#run-pods) says what is rendered. A pod refused in words in the log
+  is the deployment's mistake, not the run's.
 * **The git sandbox** that cannot be reached: the step is retried, never run in the coder's own container.
 * **A model that is slow.** The coder waits for the gateway; a gateway that refuses parks the run on a timer instead.
 * **The network of a run pod.** A build that waits for a host the proxy refuses: [the egress proxy](egress-and-run-pod-network.md).
 
 ## What not to do
 
-* **Do not delete a run's row** to unstick it: its journal, push configs and blobs go with it (cascade), and the pull request it opened does not.
+* **Do not delete a run's row** to unstick it. Its journal, push configs and blobs go with it (cascade), and the pull
+  request it opened does not.
 * **Do not clear a lease by hand** unless no worker is alive: a second worker would run a step beside the first. The commit is a compare-and-swap on the version,
   so the later commit loses, but the effects of both steps happen.
 * **Do not expect a finished run to stay for ever.** Finished runs are deleted after `RUN_RETENTION_DAYS` (90 by default), with their journal.

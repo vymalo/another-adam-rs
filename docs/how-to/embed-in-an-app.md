@@ -5,7 +5,7 @@ network of its own ([ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-a
 server program that serves A2A, read [Embed adam](embed-adam.md) instead.
 
 The generated API of every library crate is on the site: [Rust API](../rust/adam/index.html){target="_self"}.
-For agents: [the evidence and the proofs](../../.agents/docs/guides/embed-in-an-app.md).
+For agents: [the evidence and the proofs](../../.agents/docs/how-to/embed-in-an-app.md).
 
 ## What the engine is
 
@@ -34,11 +34,16 @@ The calls, their refusals and their defaults: the [crate README](../../crates/ad
 The engine reads no environment variable and no file it was not given.
 
 **A restart that claims its runs at once is opt-in.** By default (`Limits::worker_id: None`) every start has a random
-worker id and releases nothing, so a restarted application waits up to `lease_ttl` for the runs it was stepping, on
-a store that keeps the leases (the SQLite store does not: its lock allows one process per file, and `start` clears
-every lease the file holds; so run one engine per SQLite file, or a second one would take the first one's runs). Set `Some(id)` only for a store no other engine shares (a store per install): the host promises that no other live engine uses that id on the store, and `start` releases the
-leases the id holds. In one process `start` refuses a second live engine with the same id on the same store
-(`WorkerIdInUse`); it cannot see other processes, and a broken promise steps a run twice. Restarting in the same process,
+worker id and releases nothing. A restarted application therefore waits up to `lease_ttl` for the runs it was stepping,
+on a store that keeps the leases.
+
+The SQLite store does not keep leases. Its lock allows one process per file, and `start` clears every lease the file
+holds. Run one engine per SQLite file, or a second one would take the first one's runs.
+
+Set `Some(id)` only for a store no other engine shares (a store per install). The host promises that no other live
+engine uses that id on the store, and `start` releases the leases the id holds. In one process `start` refuses a second
+live engine with the same id on the same store
+(`WorkerIdInUse`). It cannot see other processes, and a broken promise steps a run twice. Restarting in the same process,
 call `shutdown` first.
 
 ## The example
@@ -72,18 +77,22 @@ MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model \
 
 A plain line is `send` to the conversation; `/steer <text>`, `/answer <text>`, `/approve`, `/deny [reason]`, `/cancel`,
 `/list` and `/quit` are the other calls. The example's host gives a tool of its own, `save_note`, and a hook that asks
-before every call of it, so "remember to buy milk" prints an approval to answer. With `--dir <path>`, the chat is also
-a local agent over `<path>`: writes (`write_file`, `edit_file`, `apply_patch`) and commands (`run_command`, `run`) print
-an approval to answer; reads pass without asking. A send while the run waits is its answer, and one while it works steers it (`Turn::delivered` says which).
+before every call of it. "remember to buy milk" therefore prints an approval to answer. With `--dir <path>`, the chat is also a local agent over `<path>`. Writes (`write_file`, `edit_file`, `apply_patch`) and
+commands (`run_command`, `run`) print an approval to answer, and reads pass without asking. A send while the run waits is its answer, and one while it works steers it (`Turn::delivered` says which).
 When the input ends (`printf 'hi\n' | ...`), the example follows the run to its end or its question, then shuts down.
 
 ::: in-depth How events work, in full
 
 ## How events work
 
-`events(run)` is a stream of `EngineEvent`: `Live(RunEvent)` (a step, a piece of text, a status), `Behind { skipped }`
-(the reader lost events), `Snapshot(RunInfo)` (the run read from the store, after `Behind`) and `Ended(RunInfo)`, the
-last item. A live event is a prompt and the store is the truth: on a `Status`, the example calls `get(run)` to learn
+`events(run)` is a stream of `EngineEvent`:
+
+* `Live(RunEvent)`: a step, a piece of text, a status.
+* `Behind { skipped }`: the reader lost events.
+* `Snapshot(RunInfo)`: the run read from the store, after `Behind`.
+* `Ended(RunInfo)`: the last item.
+
+A live event is a prompt and the store is the truth. On a `Status`, the example calls `get(run)` to learn
 whether the run waits, and on what question. The stream is bounded however slowly it is read, and a file's bytes are
 withheld from it.
 
@@ -133,8 +142,8 @@ slice 5). The host installs a hook that asks, renders what it asks, and answers 
    (`EngineBuilder::step_io`), what it hides stays hidden.
 3. **Answer it.** `approve(run, call_id, Decision::Approve)` runs the call, once; `Decision::Refuse(reason)` does not,
    and the model reads the person's words. The stream then says `ApprovalAnswered`. An answer for another call, or
-   for a run that awaits none, is refused (`Rejected`). Typed text reaches an approval too, through `answer` or `send`,
-   but only a clear yes (`yes`, `ok`) runs the call, which is why a host shows buttons.
+   for a run that awaits none, is refused (`Rejected`). Typed text reaches an approval too, through `answer` or `send`. Only a clear yes (`yes`, `ok`) runs the call, which is
+why a host shows buttons.
 
 ```rust
 let engine = Engine::builder(store, agent, model, alias).plugin(AsksBeforeWriting).start().await?;
@@ -174,15 +183,15 @@ stateDiagram-v2
   Cancelled --> [*]
 ```
 
-The ask is recorded in the call's step, so neither a restart of the application nor a replay asks again, and an
+The ask is recorded in the call's step. Neither a restart of the application nor a replay asks again, and an
 approved call never runs twice. A run nobody can answer, a schedule's firing or a child run, reads the ask as a refusal.
 Approvals do not reach A2A clients yet: that is a new extension, not built.
 
 ## A local agent over the person's directory
 
 [ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 7 part 2: the engine can give the
-agent the file and command tools over a person's own directory, with a hook that asks before every write or command
-and the host answers with the same `approve` as for any other hook.
+agent the file and command tools over a person's own directory. A hook asks before every write or command, and the
+host answers with the same `approve` as for any other hook.
 
 ```rust
 let engine = Engine::builder(store, agent, model, alias)
@@ -193,19 +202,24 @@ let engine = Engine::builder(store, agent, model, alias)
 
 [`EngineBuilder::local_agent`](../../crates/adam-engine/README.md#the-api) opens the directory at `start` (with
 `PersonDir::new(&path, std::iter::empty::<&str>())`, no `&[]`) and refuses an unreadable one with
-`EngineError::Invalid` (a missing path, a file or a symlink). The directory is **never owned, cleaned or restored**:
-a write stays, a command's changes stay, and the run's listing tells the model what a command changed (the listing is
-the same one `PersonDir` keeps for every command; nothing is undone). Reads pass without asking; writes
-(`write_file`, `edit_file`, `apply_patch`) and commands (`run_command`, `run`) park the run in
-`RunState::AwaitingApproval` always — a missing or empty argument still asks, so the run never bypasses the
-approval. The hook's question names the tool, the path (or the patch's paths — `+++ <component>/<path>` or
-`+++ <path>`, the first component dropped as `git apply -p1` does — up to 8 then "and N more"), or the shell line
-(and, when set, the `cwd`).
+`EngineError::Invalid` (a missing path, a file or a symlink). The directory is **never owned, cleaned or restored**. A write stays and a command's changes stay. The run's listing
+tells the model what a command changed (the same listing `PersonDir` keeps for every command), and nothing is undone.
+
+Reads pass without asking. Writes (`write_file`, `edit_file`, `apply_patch`) and commands (`run_command`, `run`) always
+park the run in `RunState::AwaitingApproval`. A missing or empty argument still asks, so the run never bypasses the
+approval.
+
+The hook's question names one of three things:
+
+* the tool and the path;
+* the patch's paths (`+++ <component>/<path>` or `+++ <path>`, the first component dropped as `git apply -p1` does), up
+  to 8, then "and N more";
+* the shell line and, when set, the `cwd`.
 
 The seven tools are the same `adam-code-tools` bodies the coder uses (`read_file`, `read_files`, `write_file`,
-`edit_file`, `apply_patch`, `run_command`, `run`), with the coder's `repo` (slot/repo) argument dropped: a
-`PersonDir` is one place, so the model never picks one. Their schemas and doc comments are the coder's (the tool
-contract the model sees), so the model sees the same tool description here as on a coder run.
+`edit_file`, `apply_patch`, `run_command`, `run`). The coder's `repo` (slot/repo) argument is dropped, because a
+`PersonDir` is one place and the model never picks one. Their schemas and doc comments are the coder's, so the model
+sees the same tool description here as on a coder run.
 
 A host that wants its own composition registers the pieces by hand:
 [`adam_engine::local_agent::tool_set`](../../crates/adam-engine/src/local_agent.rs) is the `ToolSet`, and

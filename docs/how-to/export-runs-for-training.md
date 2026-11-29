@@ -1,10 +1,11 @@
 # Export runs for training
 
-For agents: [the invariants, the gates and the evidence](../../.agents/docs/guides/export-runs-for-training.md)
+For agents: [the invariants, the gates and the evidence](../../.agents/docs/how-to/export-runs-for-training.md)
 
-`adam-coder export` and `adam-agent export` write the runs in the store as training records, one JSON line per run (or
-per assistant turn), in the chat shape most fine-tuning tools read. Use them to train a small model on what a strong model did with adam as
-its harness: for example an instruct model that knows Rust and CrateStack and drives adam's tools well. The decision is
+`adam-coder export` and `adam-agent export` write the runs in the store as training records. A record is one JSON line
+per run (or per assistant turn), in the chat shape most fine-tuning tools read. Use them to train a small model on what a
+strong model did with adam as its harness. An example is an instruct model that knows Rust and CrateStack and drives
+adam's tools well. The decision is
 [ADR 0087](../decisions/0087-runs-are-exported-as-training-records.md).
 
 ## Export
@@ -30,16 +31,15 @@ EXPORT_PSEUDONYM_KEY=... adam-coder export --require lang=rust --require dep=cra
 | `--max-tokens N` | none | leave out a record over `N` tokens, estimated as characters / 4; a record is never cut |
 | `--out PATH` | standard output | write to a file, readable by its owner only |
 
-A wrong command line is exit 64, an unknown `--agent` or an empty key exit 78. The summary (runs seen, records written,
-runs filtered, not a conversation, unreadable, records over the budget, turns lost to compaction, samples not exact)
-goes to the log on standard error.
-`EXPORT_PSEUDONYM_KEY` is the key of the pseudonymous ids: keep the same one to link two exports; leave it unset and
-each export gets a random key ([environment variables](../reference/environment.md)).
+A wrong command line is exit 64, an unknown `--agent` or an empty key exit 78. The summary goes to the log on standard
+error. It counts runs seen, records written, runs filtered, not a conversation, unreadable, records over the budget,
+turns lost to compaction and samples not exact.
+`EXPORT_PSEUDONYM_KEY` is the key of the pseudonymous ids. Keep the same one to link two exports. Leave it unset and each export gets a random key ([environment variables](../reference/environment.md)).
 
 The record, every field and the facets are described in [the crate's README](../../crates/adam-export/README.md).
 
 **Only verified pull requests.** A coder run that opens a pull request says, in its record's `outcome`, which one it
-was and whether the checks passed on exactly the code of its head:
+was. It also says whether the checks passed on exactly the code of its head:
 
 ```json
 "outcome":{"status":"done","artifacts":[...],
@@ -49,7 +49,7 @@ was and whether the checks passed on exactly the code of its head:
 
 `verified` is `false` when a person accepted red checks, when the failure was the base branch's, and for a run from
 before this field. `checks` counts the run's check verdicts and says whether the last one passed. `repository` is a
-pseudonym under the export's key: the records of one repository share it, so you can keep a repository out of your
+pseudonym under the export's key. The records of one repository share it, so you can keep a repository out of your
 training split without its name leaving the store. `--verified-only` keeps only the runs whose every pull request is
 `verified`:
 
@@ -57,13 +57,13 @@ training split without its name leaving the store. `--verified-only` keeps only 
 EXPORT_PSEUDONYM_KEY=... adam-coder export --verified-only --require lang=rust --out verified.jsonl
 ```
 
-Any agent can fill these fields: they are read from two artifacts, `pull_request` and `checks`, whose shape is the
+Any agent can fill these fields. They are read from two artifacts, `pull_request` and `checks`, whose shape is the
 exporter's (the crate's README, *The outcome contract*).
 
-**Several stores into one dataset.** Where runs come from and where records go are adapters: a source (the store
-behind a runtime, so PostgreSQL, MongoDB, SQLite or memory) and a sink (JSON Lines to a file or standard output). The
+**Several stores into one dataset.** Where runs come from and where records go are adapters. A source is the store behind a runtime (PostgreSQL, MongoDB,
+SQLite or memory). A sink is JSON Lines to a file or standard output. The
 `export` subcommand reads its own store into one file. A Rust program can give the library's `Exporter` several
-sources, each with a label of its own, and get one dataset: each record names its source in `source`, and the ids link
+sources, each with a label of its own, and get one dataset. Each record names its source in `source`, and the ids link
 across stores because the pseudonym key is the export's. A new source or sink (object storage, a dataset hub, a
 table) is an adapter that passes the conformance suites of
 [`adam-export-testkit`](../../crates/adam-export-testkit/README.md).
@@ -71,8 +71,8 @@ table) is an adapter that passes the conformance suites of
 ## One sample per turn, for a small GPU
 
 A whole run is often far longer than a small card trains on (a 12 GB card fits about 8,000 to 16,000 tokens). With
-`--samples turn` each assistant turn is its own record: what the model was sent at that call (system prompt, tools,
-the history before it) and its answer as the last message. Train on the last message only: each sample says
+`--samples turn` each assistant turn is its own record. It holds what the model was sent at that call (system prompt,
+tools, the history before it) and its answer as the last message. Train on the last message only: each sample says
 `train_on: "last"`.
 
 ```sh
@@ -106,8 +106,8 @@ export is always a command someone runs; no worker or schedule exports anything.
 A run's model calls record their system prompt and tools from this version on. A run from before has no system
 message and no tools (`tools_source: "none"`); keep it out of a tool-use dataset.
 
-**A subagent's run is a record of its own**, its `parent` the parent's record: since ADR 0089 slice C1 every subagent's
-child is a session and has a conversation, which is what the exporter lists runs by. A subagent run from before C1 has
+**A subagent's run is a record of its own**, with its `parent` set to the parent's record. Since ADR 0089 slice C1 every
+subagent's child is a session and has a conversation, which is what the exporter lists runs by. A subagent run from before C1 has
 none and is not exported. Without `--agent`, the subagents (`coder/reviewer`) are exported with the rest.
 
 ## The pipeline
@@ -135,17 +135,17 @@ flowchart LR
    `--verified-only` to keep only the runs whose pull request passed the checks on exactly its code. Facets are
    guessed from the files and manifests a run touched, so read a sample before you trust a filter.
 3. **Curate.** Drop duplicates (the same task twice), compacted runs (left out by default) and runs longer than your
-   trainer's context, or export per turn with a budget (`--samples turn --max-tokens N`). A judge model may score runs so you keep the best. **Never let a model rewrite a trajectory**:
-   the tool results are what the tools really returned, and a rewritten one teaches the model a world that does not
-   exist.
-4. **Mix and fine-tune.** adam's runs teach the harness, not the language: mix them with a general corpus for the
-   language and the framework (code, docs) and some general instruct data, then fine-tune (SFT) a small instruct model
-   with its own chat template. The records use the OpenAI chat shape (`messages` with `tool_calls`, and `tools`),
-   which the chat templates of models such as Qwen and common SFT tools accept (*unverified*: from memory, not checked
+   trainer's context. Or export per turn with a budget (`--samples turn --max-tokens N`). A judge model may score runs
+   so you keep the best. **Never let a model rewrite a trajectory.** The tool results are what the tools really
+   returned, and a rewritten one teaches the model a world that does not exist.
+4. **Mix and fine-tune.** adam's runs teach the harness, not the language. Mix them with a general corpus for the
+   language and the framework (code, docs) and some general instruct data. Then fine-tune (SFT) a small instruct model
+   with its own chat template. The records use the OpenAI chat shape (`messages` with `tool_calls`, and `tools`).
+   The chat templates of models such as Qwen and common SFT tools accept it (*unverified*: from memory, not checked
    against each trainer's current documentation).
 5. **Evaluate.** Serve the tuned model on an OpenAI-compatible server and run [the benchmark harness](../../bench/README.md)
-   against it: its configuration's `endpoint` is the model's address, and the harness hands the coder its own meter
-   as `MODEL_BASE_URL`. Outside the harness, point the coder's `MODEL_BASE_URL` and `MODEL` at the tuned model.
+   against it. The harness configuration's `endpoint` is the model's address, and the harness hands the coder its own
+   meter as `MODEL_BASE_URL`. Outside the harness, point the coder's `MODEL_BASE_URL` and `MODEL` at the tuned model.
 6. **Iterate.** The tuned model's own verified runs become more data. Later, a failed run and a successful one on the
    same task can make a preference pair.
 

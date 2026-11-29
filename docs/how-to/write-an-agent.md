@@ -68,49 +68,64 @@ Rules worth knowing:
 
 * **Secrets and endpoints never go in files.** `api_key`, `token`, `secret`, `password`, `base_url` are errors;
   `model` is an alias. `${VAR}` exists only in `mcp.json`.
-* **A subagent inherits nothing**, and without `tools:` it has none. A tool that asks the person may be in its
-  `tools:`, but the question only reaches the person in a kept-open session whose client shows child sessions
-  (ADR 0045 decision 9); in any other child run the model is told that nobody can answer and goes on. A file
-  copied from `.claude/agents/` parses unchanged, but its `tools` must name adam's tools. **A subagent is no tool**: the
-  parent starts it with `subagent_start` (`wait: true` to have its answer as the result), and a `tools:` that names a
-  subagent stops the load (exit 78) saying so ([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)).
-* **A remote subagent** is a file with `a2a: <agent-card URL>`: another A2A agent, started like a subagent. Its token
-  is the environment's (`auth: bearer:VAR`), plain `http` to a service of the cluster needs
-  `A2A_ALLOW_INSECURE_REMOTES=true`, and one declared in a subagent's directory (`subagents/researcher/subagents/`)
-  is that subagent's. A file in its answer (a screenshot) reaches the parent as a line; `files: true` has no effect
-  any more ([Remote subagents](../reference/agent-files.md#remote-subagents-a2a)).
+* **A subagent inherits nothing**, and without `tools:` it has none.
+  * A tool that asks the person may be in its `tools:`. The question only reaches the person in a kept-open session
+    whose client shows child sessions (ADR 0045 decision 9). In any other child run the model is told that nobody can
+    answer, and goes on.
+  * A file copied from `.claude/agents/` parses unchanged, but its `tools` must name adam's tools.
+  * **A subagent is no tool.** The parent starts it with `subagent_start` (`wait: true` to have its answer as the
+    result). A `tools:` that names a subagent stops the load (exit 78) saying so
+    ([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)).
+* **A remote subagent** is a file with `a2a: <agent-card URL>`: another A2A agent, started like a subagent.
+  * Its token is the environment's (`auth: bearer:VAR`).
+  * Plain `http` to a service of the cluster needs `A2A_ALLOW_INSECURE_REMOTES=true`.
+  * One declared in a subagent's directory (`subagents/researcher/subagents/`) is that subagent's.
+  * A file in its answer (a screenshot) reaches the parent as a line. `files: true` has no effect
+    any more ([Remote subagents](../reference/agent-files.md#remote-subagents-a2a)).
 * **References** (`references:` in the root's frontmatter) are repositories the **coder** reads beside the one it works
-  on and never writes: a `name`, a `url`, an optional `branch` and a one-line `description` each. `adam-agent` does not
-  serve them (it logs one warning), so use them in a coder's folder
+  on and never writes. Each has a `name`, a `url`, an optional `branch` and a one-line `description`. `adam-agent` does
+  not serve them (it logs one warning), so use them in a coder's folder
   ([format](../reference/agent-files.md#references-references), [how they are read](../reference/workspace-and-environments.md#references)).
 * **A subagent of Adam shares its root run's workspace**: `bin/adam-coder/agent/subagents/` has two read-only ones
   (`explorer`, `reviewer`) that read the worktree the calling run prepared.
-* **The agent already has** `ask_user`, `show` and `ui_catalog` (the person's screen), `plan_work`, `plan_check` and
-  `plan_add` (a plan: a checklist the person sees; tell the agent in its instructions when to plan, for example for
-  work of three or more steps; with a `tools:` list, name `plan_*` to keep them), the tools of its MCP
-  servers (`<server>__<tool>`), one `load__group__<server>` per MCP server with a `when` (the group's tools load when the task holds one of its keywords or the model calls the loader), `load_skill` and `read_skill_file` when it has skills (a folder with no `skills:` has every skill it holds; `skills: []` turns them off; the name is a plain string and a long skill is read page by page), and, with subagents, the six session tools (`subagent_start` and the others), whatever its `tools:` says.
-* **MCP**: credentials go in `headers` as `${VAR}`; `tools` is an allow-list; `"optional": true` lets a server be
-  down; `"files": true` hands the images and documents its tools return (a browser's screenshot and PDF) to the
-  person as files of the run, the model reading one line each. Which kinds of server are allowed is the
-  **deployment's** decision (`MCP_ALLOW_STDIO`, `MCP_ALLOW_INSECURE`, `MCP_ALLOW_URL_VARS`), not the file's.
-  `ADAM_EXTRA_MCP_FILE` adds servers without copying the folder. `"when": {"keywords": ["…"]}` makes a server
-  one group, loaded by `load__group__<server>`; the server's name becomes the group's name, so it is lowercase
-  letters and digits with single underscores, at most 40 characters. A server entry can also set `timeoutSecs` and
-  `connectTimeoutSecs` (capped by the deployment), `"instructions": false` (what the server says about itself is
-  otherwise added to the agent's instructions, quoted) and `"prompts": false` (its prompts are otherwise commands
-  `/<server>__<prompt>`); see [the reference](../reference/agent-files.md#timeouts-instructions-and-prompts).
-* **Commands** are templates for the messages people send often. `commands/review.md` with a `description`,
-  an optional `argument-hint` and a body that uses `$ARGUMENTS` or `$1` to `$9` is listed on the card, and a
-  client (or a person typing `/review acme/app`) invokes it; the agent expands it before the run starts. A
+* **The agent already has** these tools, whatever its `tools:` says:
+  * `ask_user`, `show` and `ui_catalog` (the person's screen).
+  * `plan_work`, `plan_check` and `plan_add`: a plan is a checklist the person sees. Tell the agent in its instructions
+    when to plan, for example for work of three or more steps. With a `tools:` list, name `plan_*` to keep them.
+  * The tools of its MCP servers (`<server>__<tool>`), and one `load__group__<server>` per MCP server with a `when`. The
+    group's tools load when the task holds one of its keywords or the model calls the loader.
+  * `load_skill` and `read_skill_file` when it has skills. A folder with no `skills:` has every skill it holds, and
+    `skills: []` turns them off. The name is a plain string, and a long skill is read page by page.
+  * With subagents, the six session tools (`subagent_start` and the others).
+* **MCP** settings in `mcp.json`:
+  * Credentials go in `headers` as `${VAR}`. `tools` is an allow-list. `"optional": true` lets a server be down.
+  * `"files": true` hands the images and documents its tools return (a browser's screenshot and PDF) to the
+    person as files of the run. The model reads one line each.
+  * Which kinds of server are allowed is the **deployment's** decision (`MCP_ALLOW_STDIO`, `MCP_ALLOW_INSECURE`,
+    `MCP_ALLOW_URL_VARS`), not the file's. `ADAM_EXTRA_MCP_FILE` adds servers without copying the folder.
+  * `"when": {"keywords": ["…"]}` makes a server one group, loaded by `load__group__<server>`. The server's name becomes
+    the group's name, so it is lowercase letters and digits with single underscores, at most 40 characters.
+  * A server entry can also set `timeoutSecs` and `connectTimeoutSecs` (capped by the deployment).
+  * `"instructions": false` stops what the server says about itself from being added, quoted, to the agent's
+    instructions.
+  * `"prompts": false` stops its prompts from becoming commands `/<server>__<prompt>`.
+
+  See [the reference](../reference/agent-files.md#timeouts-instructions-and-prompts).
+* **Commands** are templates for the messages people send often. Take `commands/review.md` with a `description`,
+  an optional `argument-hint` and a body that uses `$ARGUMENTS` or `$1` to `$9`. The card lists it, and a
+  client (or a person typing `/review acme/app`) invokes it. The agent expands it before the run starts. A
   `/word` that is not one of yours stays plain text, and nothing in a template is ever executed
   ([format and limits](../reference/agent-files.md#commands-commandsnamemd)).
-* **`plugins:` names hooks the deployment compiled in, never a program.** Each entry is a name or `{name, options}`
-  of scalars, and it must be one the binary or the embedding host registered (`AgentDef::plugin`, or `plugin_with`
-  when the options decide how the plugin is made). A name nobody registered stops startup (exit 78), a subagent runs
-  its parent's plugins and then its own, and an option whose name looks like a secret is refused. **No shipped binary
-  registers one yet** (*verified 2026-11-27*), so `plugins:` in a folder `adam-agent` or `adam-coder` serves is exit 78:
-  the audit plugin (`adam-plugin`'s `Audit`, one JSON line per observed event) and any hook you write are for a host
-  that registers them ([the key](../reference/agent-files.md#file-formats), [the plugin API](../decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
+* **`plugins:` names hooks the deployment compiled in, never a program.**
+  * Each entry is a name or `{name, options}` of scalars. It must be one the binary or the embedding host registered
+    (`AgentDef::plugin`, or `plugin_with` when the options decide how the plugin is made).
+  * A name nobody registered stops startup (exit 78).
+  * A subagent runs its parent's plugins and then its own.
+  * An option whose name looks like a secret is refused.
+  * **No shipped binary registers one yet** (*verified 2026-11-27*), so `plugins:` in a folder `adam-agent` or
+    `adam-coder` serves is exit 78. The audit plugin (`adam-plugin`'s `Audit`, one JSON line per observed event) needs a host that registers it.
+    So does any hook you write
+    ([the key](../reference/agent-files.md#file-formats), [the plugin API](../decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
 * **Edits apply at the next start.** The folder is read once; restart, no rebuild.
 
 ## When it does not start
@@ -134,17 +149,22 @@ pub async fn ask_user(
 let tools = tools![AskUser];
 ```
 
-The doc comment is the tool's description for the model, parameter doc comments are the property descriptions,
-the arguments struct and its JSON Schema are generated, and the call runs inside the journaled step, so write
-tools that are **safe to repeat**. The calls of one model turn run at the same time (up to 10 by default); a tool that
-shares something with other calls says so, `#[tool(parallel = "read", path = "path")]`, `"write"`, `"independent"`, or
-`access = my_fn`, and a tool that says nothing runs by itself, after the calls before it
-([ADR 0049](../decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)). A tool that fails with
-`ToolError::Transient` (or `Retryable`, a rate limit or a conflict) is retried under the runtime's policy, or its
-own: `#[tool(retry(attempts = 3, backoff = "1s", on = ["rate-limited"]))]`
-([ADR 0061](../decisions/0061-a-step-names-its-retry-policy.md)); a folder sets it per tool in its frontmatter,
-`retry: { web_search: { attempts: 5, backoff: 2s, on: [rate-limited] } }`, which wins over the tool's. Embed the folder with `adam_agent_fs::build("agent").emit()` in `build.rs` and
-`adam::include_agent!()`; bind it with `AgentDef::from_manifest(AGENT)?.bind(tools)?.state(env).model(model, alias)?`.
+The doc comment is the tool's description for the model. Parameter doc comments are the property descriptions. The
+arguments struct and its JSON Schema are generated. The call runs inside the journaled step, so write tools that are
+**safe to repeat**.
+
+The calls of one model turn run at the same time (up to 10 by default). A tool that shares something with other calls
+says so: `#[tool(parallel = "read", path = "path")]`, `"write"`, `"independent"`, or `access = my_fn`. A tool that says
+nothing runs by itself, after the calls before it
+([ADR 0049](../decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)).
+
+A tool that fails with `ToolError::Transient` (or `Retryable`, a rate limit or a conflict) is retried. The runtime's
+policy applies, or the tool's own: `#[tool(retry(attempts = 3, backoff = "1s", on = ["rate-limited"]))]`
+([ADR 0061](../decisions/0061-a-step-names-its-retry-policy.md)). A folder sets it per tool in its frontmatter,
+`retry: { web_search: { attempts: 5, backoff: 2s, on: [rate-limited] } }`, and that wins over the tool's.
+
+Embed the folder with `adam_agent_fs::build("agent").emit()` in `build.rs` and
+`adam::include_agent!()`. Bind it with `AgentDef::from_manifest(AGENT)?.bind(tools)?.state(env).model(model, alias)?`.
 Files for the common case, a Rust wrapper around the assembled agent for policy (the coder does this for its
 completion rule). The full contract: [Agent files and `#[tool]`](../reference/agent-files.md#the-tool-contract).
 

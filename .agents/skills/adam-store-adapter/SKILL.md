@@ -212,6 +212,6 @@ trait at your rev: its doc comments are the contract.
 
 * `crates/adam-core/README.md`, `crates/adam-store-testkit/README.md`,
   `crates/adam-notify-testkit/README.md`, "Adding a backend" in `docs/reference/store-adapters.md`
-  and `docs/guides/testing.md`; `crates/adam-store-sqlite/README.md` for the one-process file.
+  and `docs/how-to/testing.md`; `crates/adam-store-sqlite/README.md` for the one-process file.
 * `adam-upgrade` (finding the trait change in the first place), `adam-embed`.
 * https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-store-testkit/README.md

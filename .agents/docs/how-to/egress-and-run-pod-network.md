@@ -1,6 +1,6 @@
 # The egress proxy and the network of run pods: evidence and commands
 
-For people: [The egress proxy and the network of run pods](../../../docs/guides/egress-and-run-pod-network.md). That page decides; this one gives the
+For people: [The egress proxy and the network of run pods](../../../docs/how-to/egress-and-run-pod-network.md). That page decides; this one gives the
 evidence and the commands. Checked at `257175c` on 2026-11-26. The decision is
 [ADR 0042](../../../docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md); the values are in
 [the chart README](../../../deploy/coder/README.md#the-egress-proxy).
@@ -44,4 +44,8 @@ workspace image the kind job runs (`deploy/coder/tests/kind-run-pods.sh:412`).
 
 * That the cluster's own network plugin enforces `NetworkPolicy`: only kind's was exercised.
 * That git, cargo, pip and go read the proxy variables (the kind job tries curl and npm).
-* What the chart README's "Verified and unverified" lists for run pods: the Kubernetes version (1.37 or later, the chart's floor, ADR 0080), Longhorn sharing a `ReadWriteOnce` volume, the pod and service CIDRs, and the HTTP status of an admission refusal.
+* What the chart README's "Verified and unverified" lists for run pods:
+  * the Kubernetes version (1.37 or later, the chart's floor, ADR 0080);
+  * Longhorn sharing a `ReadWriteOnce` volume;
+  * the pod and service CIDRs;
+  * the HTTP status of an admission refusal.

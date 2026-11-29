@@ -1,10 +1,10 @@
 # The egress proxy and the network of run pods
 
-For agents: [the evidence and the commands](../../.agents/docs/guides/egress-and-run-pod-network.md)
+For agents: [the evidence and the commands](../../.agents/docs/how-to/egress-and-run-pod-network.md)
 
 A run pod can reach **one thing on the internet: the egress proxy.** This page is for the person who runs the coder with
-`runPods.enabled: true` and has to let a build reach one more host, or find out why a build cannot. The values are in
-[the chart README](../../deploy/coder/README.md#the-egress-proxy); the decision is
+`runPods.enabled: true`. Use it to let a build reach one more host, or to find out why a build cannot. The values are in
+[the chart README](../../deploy/coder/README.md#the-egress-proxy). The decision is
 [ADR 0042](../decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md). Without run pods nothing here
 applies: commands run in the coder's own container, which has the coder's network.
 
@@ -18,9 +18,8 @@ applies: commands run in the coder's own container, which has the coder's networ
 | an in-cluster target (a model gateway) | directly | `runPods.networkPolicy.extraEgress`, and the host in `runPods.egressProxy.extraNoProxy` |
 | anything else | nothing | there is no rule for it |
 
-The pod's template sets `HTTPS_PROXY`, `HTTP_PROXY` and their lower-case twins to the proxy's Service, and `NO_PROXY` to `localhost,127.0.0.1`. The
-commands of a run inherit them. **A tool that ignores the variables gets no connection**: the policy denies a direct one, so the failure is
-a timeout and never a leak.
+The pod's template sets `HTTPS_PROXY`, `HTTP_PROXY` and their lower-case twins to the proxy's Service, and `NO_PROXY` to `localhost,127.0.0.1`. The commands of a run inherit them. **A tool that ignores the variables gets no connection.** The policy denies a direct
+one, so the failure is a timeout and never a leak.
 
 ```mermaid
 sequenceDiagram
@@ -64,8 +63,7 @@ stateDiagram-v2
 ## Let a build reach one more host
 
 1. Say which host. Read the proxy's log first (below): it names the refused host.
-2. Add it to `runPods.egressProxy.extraAllow` in your values. `example.com` is that host; `.example.com` is every subdomain and **not**
-   the apex, so list both when you want both. Do not add a suffix such as `.github.io`: it is every site under it. The chart refuses a
+2. Add it to `runPods.egressProxy.extraAllow` in your values. `example.com` is that host. `.example.com` is every subdomain and **not** the apex, so list both when you want both. Do not add a suffix such as `.github.io`: it is every site under it. The chart refuses a
    wildcard, a URL, a port, an IP address and a bare `.com`.
 3. `helm upgrade`. The allow-list is read at start, so the proxy rolls (a checksum annotation does it). Run pods need not be made again.
 4. Run the build again.
@@ -73,9 +71,9 @@ stateDiagram-v2
 `extraAllow` survives a change of the chart's defaults; `allow` replaces them. The defaults are the registries and git hosts of npm, PyPI,
 crates.io, Go, GitHub and pub.dev ([the list](../../deploy/coder/README.md#the-egress-proxy)).
 
-**A target inside the cluster** (a model gateway, a mirror) is not for the proxy. Add an egress rule to `runPods.networkPolicy.extraEgress` and its host
-name to `runPods.egressProxy.extraNoProxy`, so the tools go straight to it. **A registry that speaks plain HTTP** is the same: the proxy answers
-`403` to anything but `CONNECT`.
+**A target inside the cluster** (a model gateway, a mirror) is not for the proxy. Add an egress rule to `runPods.networkPolicy.extraEgress` and its host name to `runPods.egressProxy.extraNoProxy`. The
+tools then go straight to it. **A registry that speaks plain HTTP** is the same, because the proxy answers `403` to
+anything but `CONNECT`.
 
 ## When a connection fails
 
@@ -89,14 +87,17 @@ name to `runPods.egressProxy.extraNoProxy`, so the tools go straight to it. **A 
 | `503` | the proxy serves its limit of connections at once | wait, or raise the proxy's replicas |
 | a `403` quota message when the pod is made | not the proxy: the quota of run pods is full | [stuck runs](read-a-stuck-run.md) |
 
-The proxy logs one JSON line per decision, with the decision, the reason, the host and the port, and never a path, a query or a header. Read the logs of
-the pods of the proxy's Deployment (the chart's full name and `-egress`: `coder-egress` for a release named `coder`): a refusal is `egress request refused` with the reason.
+The proxy logs one JSON line per decision. It holds the decision, the reason, the host and the port, and never a path, a
+query or a header. Read the logs of the pods of the proxy's Deployment (the chart's full name and `-egress`:
+`coder-egress` for a release named `coder`). A refusal is `egress request refused` with the reason.
 
 ## Upgrading
 
-A deployment that already has run pods rolls the coder once. Run pods made before the proxy have no proxy variables, and so no way out, until the idle
-sweep (`runPods.idleSecs`, 900 seconds) or the end of their run replaces them. If your builds fetched from a host outside the list, add it to
-`extraAllow` first; if they called an in-cluster gateway, add its host to `extraNoProxy`. `runPods.networkPolicy.enabled` is removed, and `false` is refused.
+A deployment that already has run pods rolls the coder once. Run pods made before the proxy have no proxy variables, and
+so no way out. The idle sweep (`runPods.idleSecs`, 900 seconds) or the end of their run replaces them. If your
+builds fetched from a host outside the list, add it to `extraAllow` first. If they called an in-cluster gateway, add its
+host to `extraNoProxy`. `runPods.networkPolicy.enabled` is removed, and `false` is refused.
+
 The rest of the upgrade is [Upgrade an adam deployment](upgrade-an-adam-deployment.md).
 
 ## What it does not do

@@ -1,20 +1,25 @@
 # Writing docs
 
-For agents: [writing-docs.md](../.agents/docs/writing-docs.md), with the full table of which page a change updates and
+For agents: [writing-docs.md](../../.agents/docs/how-to/write-these-docs.md), with the full table of which page a change updates and
 what the checks enforce.
 
-`docs/` is for people and `.agents/docs/` is for agents ([ADR 0079](decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
+`docs/` is for people and `.agents/docs/` is for agents ([ADR 0079](../decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
 A page for people gives the answer first and leaves evidence and procedures to the agent page at the same path.
 
 ## The rules
 
+* **One mode per page.** A page is a tutorial (`tutorials/`), a how-to guide (`how-to/`), reference (`reference/`) or
+  explanation (`explanation/`). Text of another mode moves to a page of that mode, and a link replaces it. ADRs and
+  dated reviews are explanation.
+* **Plain language.** Lead with the answer, use the active voice, and keep a sentence to 25 words. Check a page with
+  `node .agents/skills/aa-plain-language/scripts/prose-check.mjs --strict <page>`.
 * **Short pages, the answer first.** Tables and diagrams over prose. Link instead of copying; never copy a crate README.
 * **Mermaid pairs.** A process gets a `sequenceDiagram` for the interaction and a `stateDiagram-v2` for the lifecycle,
   then prose for what they cannot say. Every node, edge and state must exist in the code.
 * **Mark facts.** A claim about a third party, or about what has been tried, is *verified* (with the date and the
   source) or *unverified*.
 * **Same pull request.** A change that alters behaviour updates its page in the same pull request. Which page depends
-  on what changed: [the table](../.agents/docs/writing-docs.md#which-page-a-change-updates).
+  on what changed: [the table](../../.agents/docs/how-to/write-these-docs.md#which-page-a-change-updates).
 * **A pair links both ways.** `docs/<p>.md` and `.agents/docs/<p>.md` point at each other, and the page for people
   decides when they disagree.
 

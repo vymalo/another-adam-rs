@@ -1,6 +1,6 @@
 # Concepts: the evidence
 
-For people: [Concepts](../../docs/concepts.md). This page gives, for each term of its glossary, where the code defines it.
+For people: [Concepts](../../../docs/explanation/concepts.md). This page gives, for each term of the [glossary](../../../docs/reference/glossary.md), where the code defines it.
 Checked 2026-11-28 against `main` at `024ba0f5` plus this branch, by reading the files (no build ran for this page).
 
 | Term | Definition | Line |
@@ -23,6 +23,6 @@ Checked 2026-11-28 against `main` at `024ba0f5` plus this branch, by reading the
 | TaskBackend | `trait TaskBackend` | `crates/adam-a2a/src/backend.rs:276` |
 | Extension | `ExtensionConfig`; the URIs are constants in `extensions.rs` | `crates/adam-a2a/src/card.rs:190` |
 
-Two terms name no ADR of their own, the lease and `#[tool]`; their glossary rows link the page that specifies them
+Two terms name no ADR of their own: the lease and `#[tool]`. Their glossary rows link the page that specifies them
 (`docs/architecture.md`, `docs/reference/agent-files.md`) rather than borrow an ADR that does not decide them. The line
 numbers drift: re-check with `grep -n` before relying on one.

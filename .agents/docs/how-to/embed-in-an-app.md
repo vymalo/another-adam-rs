@@ -1,9 +1,9 @@
 # Embed adam in an application: the evidence
 
-For people: [Embed adam in an application](../../../docs/guides/embed-in-an-app.md). That page decides; this one gives
+For people: [Embed adam in an application](../../../docs/how-to/embed-in-an-app.md). That page decides; this one gives
 the code each claim stands on, the invariants to check and the proofs. It covers the approvals of ADR 0047 slice 5
-and the local agent of slice 7 part 2; the rest of the engine's evidence is in `crates/adam-engine/README.md` (*Tests*).
-Checked on 2026-11-27 on the branch that built slice 5, over ADR 0050 slice H8, and on 2026-11-28 on the branch that
+and the local agent of slice 7 part 2. The rest of the engine's evidence is in `crates/adam-engine/README.md` (*Tests*).
+Checked on 2026-11-27 on the branch that built slice 5, over ADR 0050 slice H8. Checked again on 2026-11-28 on the branch that
 built the local agent (re-cited after the asking hook became fail-closed and the guard became exclusive).
 
 ## Approvals: where the code is
@@ -24,7 +24,7 @@ built the local agent (re-cited after the asking hook became fail-closed and the
    step. An ask heard before its park is committed (or whose commit was lost) reads as no answer yet.
 3. **One `ApprovalAsked` per approval in a stream** (`Follow::asked`), and one `ApprovalAnswered` per approval it heard
    of (`Follow::owed`). A cancel before the answer says none.
-4. **`approve` delivers nothing it refuses**: the check of the call comes before the submit, so a wrong call id leaves
+4. **`approve` delivers nothing it refuses.** The check of the call comes before the submit, so a wrong call id leaves
    the run waiting and its model uncalled.
 5. **A refusal never reads as a yes**: a reason that `adam_llm_agent::approves` accepts is sent as `no: <reason>`.
 6. **No more than the step**: `ApprovalRequest::arguments` is `StepIo::shown_input`, never the raw arguments, and both
@@ -42,18 +42,21 @@ built the local agent (re-cited after the asking hook became fail-closed and the
 | `a_refusal_that_says_ok_is_still_a_no` (`:600`) | `refuse_because("OK")` runs nothing, the model reads `no: OK` | an `ok` reason sent as it is |
 | `an_answer_for_another_call_or_no_approval_is_refused` (`:640`) | another call's id, a working run, a run waiting on `ask_user`, an ended and an unknown run refused with their classes; a `send` of `Yes.` is `Answered` | no check of the call id; a `send` to an approval delivered as a steer |
 
-Also: `crates/adam-assembly/tests/plugins.rs` `the_hosts_hooks_run_in_every_agent_before_the_files_plugins` (red against
-a fold that leaves the host's set out), `crates/adam-llm-agent/src/step_io.rs` `the_shown_input_is_the_steps_own` (red
-against an input not cut), `crates/adam-engine/src/error.rs` `every_backend_refusal_keeps_its_class` (the new variant's
-class), and `crates/adam-engine/tests/example.rs` `the_example_asks_before_saving_a_note`.
+Also these tests:
+
+* `crates/adam-assembly/tests/plugins.rs` `the_hosts_hooks_run_in_every_agent_before_the_files_plugins` (red against a fold
+  that leaves the host's set out).
+* `crates/adam-llm-agent/src/step_io.rs` `the_shown_input_is_the_steps_own` (red against an input not cut).
+* `crates/adam-engine/src/error.rs` `every_backend_refusal_keeps_its_class` (the new variant's class).
+* `crates/adam-engine/tests/example.rs` `the_example_asks_before_saving_a_note`.
 
 ## Not proven
 
 * **A2A clients see no approval as one.** The A2A front reads the parked question as any `input-required`; the new
   extension of ADR 0047 confirmed decision 4 is not built.
 * **The order of a refusal among live events.** A no is not journaled, so its `ApprovalAnswered` comes at the commit of
-  the transition that read it, which may be after the model's next words; the example's test allows both places.
-* **A race between two answers.** `approve` reads the approval, then submits: an answer delivered by another call in
+  the transition that read it. That may be after the model's next words, and the example's test allows both places.
+* **A race between two answers.** `approve` reads the approval, then submits. An answer delivered by another call in
   between is read first, and the second is the run's next message, as for `answer`.
 
 ## Local agent: where the code is (slice 7 part 2)
@@ -78,15 +81,19 @@ class), and `crates/adam-engine/tests/example.rs` `the_example_asks_before_savin
 | `an_approval_for_a_run_that_awaits_none_is_refused` (`:318`) | `approve` of a finished run is `Rejected` (`ErrorClass::Rejected`) | no check that the run awaits |
 | `without_the_asking_hook_a_write_runs_without_approval` (`:722`) | with `AlwaysContinue` as the only hook (the local agent's asking hook is not installed), the same `write_file` runs without ever parking: the run goes straight to `Done`, the file exists | `Decision::Continue` refused |
 
-The hook's fail-closed behaviour, the patch's `-p1` paths, and the `read_files` non-ask: covered by the
-integration tests `an_apply_patch_with_an_arbitrary_first_component_still_asks`,
-`an_edit_file_asks_and_a_refusal_does_not_edit`, `an_apply_patch_asks_and_a_refusal_does_not_apply`,
-`a_run_asks_and_a_refusal_does_not_run`, `a_read_files_does_not_ask` and the bogus-directory checks for
-a file and a symlink (`a_bogus_directory_is_refused_at_start`). Unit tests for the hook itself (a
-`HookedCall` is built with `tool` and `arguments` JSON) live in `crates/adam-engine/src/local_agent.rs`'s
-test module: each of the five mutating tools parks with the path or command named, even when its
-argument is missing or empty; `read_file` and `read_files` never park; a patch of more than eight
-paths names the first eight and says "and N more".
+The integration tests cover the hook's fail-closed behaviour, the patch's `-p1` paths and the `read_files` non-ask:
+
+* `an_apply_patch_with_an_arbitrary_first_component_still_asks`
+* `an_edit_file_asks_and_a_refusal_does_not_edit`
+* `an_apply_patch_asks_and_a_refusal_does_not_apply`
+* `a_run_asks_and_a_refusal_does_not_run`
+* `a_read_files_does_not_ask`
+* the bogus-directory checks for a file and a symlink (`a_bogus_directory_is_refused_at_start`).
+
+Unit tests for the hook itself build a `HookedCall` with `tool` and `arguments` JSON. They live in the test module of
+`crates/adam-engine/src/local_agent.rs`. Each of the five mutating tools parks with the path or command named, even when
+its argument is missing or empty. `read_file` and `read_files` never park. A patch of more than eight paths names the
+first eight and says "and N more".
 
 ## Local agent: PersonDir's guard
 

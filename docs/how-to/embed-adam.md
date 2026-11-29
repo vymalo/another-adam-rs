@@ -1,9 +1,9 @@
 # Embed adam in your own program
 
-adam-rs is a library first ([ADR 0001](../decisions/0001-library-first-host-roles.md)): a host binary composes
+adam-rs is a library first ([ADR 0001](../decisions/0001-library-first-host-roles.md)). A host binary composes
 crates, and the shipped `adam-agent` and `adam-coder` are two such compositions. If you only need to serve an
-agent made of files, do not embed: [Write an agent](write-an-agent.md). This page is about a server program; for adam
-inside an application, with no server at all (a desktop or a phone), read [Embed adam in an application](embed-in-an-app.md).
+agent made of files, do not embed: [Write an agent](write-an-agent.md). This page is about a server program. To run adam
+inside an application with no server at all (a desktop or a phone), read [Embed adam in an application](embed-in-an-app.md).
 
 The generated API of every library crate is on the site: [Rust API](../rust/adam/index.html){target="_self"}.
 
@@ -20,7 +20,7 @@ The generated API of every library crate is on the site: [Rust API](../rust/adam
 ## Steps
 
 1. **Pin by full commit.** The crates are git dependencies on one 40-hex sha, never a branch or tag, all bumped
-   together (two revs mean two copies of the same traits, with errors that name types that look equal).
+   together. Two revs mean two copies of the same traits, with errors that name types that look equal.
 
    ```toml
    adam-host = { git = "https://github.com/vymalo/another-adam-rs", rev = "<40-hex sha>", default-features = false, features = ["supervisor"] }
@@ -35,13 +35,13 @@ The generated API of every library crate is on the site: [Rust API](../rust/adam
 3. **Configuration is the host's.** `adam-host` never reads the environment. With `adam-service` the variables
    are those of [Environment](../reference/environment.md#both-binaries-adam-service); a host of your own owns its names.
 4. **Map a failed `serve` to an exit code** with `adam_service::exit_code` (78 configuration, 69 dependency down,
-   71 OS, 70 internal), so a supervisor can tell restartable from not.
+   71 OS, 70 internal). A supervisor can then tell a restartable failure from one that is not.
 5. **Leave `dev` and `mcp` off** unless you need them: a release build must not watch files or start MCP processes
    unless it opts in.
 
 ## Pitfalls
 
-* `Role` is a closed enum: a new role at a later rev is a compile error in your `match`, on purpose
+* `Role` is a closed enum. A new role at a later rev is a compile error in your `match`, on purpose
   (`runs_control_plane()` and `runs_workers()` avoid it). So are `Placement` and `ClaimScope`.
 * A required trait method added at a later rev breaks implementers; the `adam-upgrade` skill walks through a bump.
 * A tool is a plain `async fn` as well: unit-test it by calling it. Tools must be **safe to repeat**.

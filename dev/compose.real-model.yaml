@@ -12,7 +12,7 @@
 # are in its logs, `docker compose logs agent coder | grep "sign in"`. Both the `agent` (adam-agent, the chat-only
 # Assistant by default) and the `coder` (Adam) use this. The coder still pushes to the local git server and opens
 # pull requests on the mock GitHub: a real model on a sandbox, nothing leaves the machine but the model calls (and
-# the sign-in). docs/guides/try-the-agents.md walks through it.
+# the sign-in). docs/tutorials/try-the-agents.md walks through it.
 x-real-model: &real-model
   MODEL_BASE_URL: ${MODEL_BASE_URL:?set MODEL_BASE_URL to an OpenAI-compatible endpoint}
   MODEL: ${MODEL:?set MODEL to a model of that endpoint}

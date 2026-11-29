@@ -1,7 +1,7 @@
 # Troubleshoot by error class: evidence
 
-For people: [Troubleshoot by error class](../../../docs/guides/troubleshoot-by-error-class.md). That page decides; this one gives where each row comes from.
-Checked at `257175c` on 2026-11-26. The classes, the A2A codes and the exit codes are in [Errors](../../../docs/reference/errors.md); the rules to follow when you
+For people: [Troubleshoot by error class](../../../docs/how-to/troubleshoot-by-error-class.md). That page decides; this one gives where each row comes from.
+Checked at `257175c` on 2026-11-26. The classes, the A2A codes and the exit codes are in [Errors](../../../docs/reference/errors.md). The rules to follow when you
 add an error type are on its agent page, [Errors: rules to check](../reference/errors.md).
 
 | Claim | Where it is true |
@@ -15,9 +15,9 @@ add an error type are on its agent page, [Errors: rules to check](../reference/e
 | a commit that loses a race is tried up to 16 times | `crates/adam-runtime/src/runtime.rs:38` (`MAX_COMMIT_RETRIES`) |
 | a store error while stepping: `Corrupt` and `Invalid` fail the run, the rest keep the lease | `docs/reference/errors.md` "Retry" |
 | a refused ask for a resource is `RateLimited` (`Busy`, `TokensPerMinute`), `Rejected` (`DiskFull`) or `Invalid` (`TooLarge`) | `docs/reference/errors.md` "Admission refusals" |
-| a caller with no bearer gets `401`, any other route | `docs/guides/deploy-the-coder.md` "Verify" |
-| `CreateContainerConfigError` for a missing `ExternalSecret` property | `docs/guides/deploy-the-coder.md` "Verify" |
+| a caller with no bearer gets `401`, any other route | `docs/how-to/deploy-the-coder.md` "Verify" |
+| `CreateContainerConfigError` for a missing `ExternalSecret` property | `docs/how-to/deploy-the-coder.md` "Verify" |
 | `Unsupported` has no enum that maps to it | `docs/reference/errors.md` "Classes" (its row) |
 
-*Unverified:* the BSD `sysexits.h` numbers, as the errors page says; and that a run whose step ends `NotFound`, `Rejected` or `Unauthenticated` is always failed (the retry
-section says "any other class fails the run"; in the coder a permanent tool failure is an error result the model sees).
+*Unverified:* the BSD `sysexits.h` numbers, as the errors page says. Also unverified: that a run whose step ends `NotFound`, `Rejected` or `Unauthenticated` is always failed. The retry
+section says "any other class fails the run". In the coder a permanent tool failure is an error result the model sees.
