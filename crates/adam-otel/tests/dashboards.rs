@@ -508,3 +508,42 @@ fn the_label_parser_reads_every_form() {
     );
     assert_eq!(label_values("prometheus"), None);
 }
+
+// ---------------------------------------------------------------------------
+// The crate README's instrument table (ANR-1584)
+// ---------------------------------------------------------------------------
+
+/// The README is the first place a reader looks for "what does adam emit", and it drifted before: it
+/// described the instruments in prose, so nothing held it to the code. It is a table now, and this
+/// test reads the table's first column — **the table, not the page**, so a sentence that happens to
+/// name an instrument is not a row.
+///
+/// Both directions: an instrument added to `EMITTED` without a row fails here, and a row naming a
+/// metric nobody emits fails too.
+#[test]
+fn the_readme_lists_exactly_the_instruments_emitted() {
+    let readme = include_str!("../README.md");
+    let start = readme
+        .find("**The instruments so far**")
+        .expect("the README has the instruments section");
+    // The table is contiguous: rows start with `| \``, the separator with `|`, and the first line
+    // after it that is not a row ends the table. The heading line itself is skipped.
+    let mut listed: Vec<&str> = Vec::new();
+    let mut in_table = false;
+    for line in readme[start..].lines().skip(1) {
+        if let Some(rest) = line.strip_prefix("| `") {
+            listed.push(rest.split('`').next().unwrap_or_default());
+            in_table = true;
+        } else if in_table && !line.starts_with('|') {
+            break;
+        }
+    }
+
+    let mut emitted: Vec<&str> = catalogue::EMITTED.iter().map(|i| i.name).collect();
+    emitted.sort_unstable();
+    listed.sort_unstable();
+    assert_eq!(
+        listed, emitted,
+        "the README's instrument table and catalogue::EMITTED must name the same instruments"
+    );
+}
