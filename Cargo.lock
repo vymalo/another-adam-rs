@@ -843,6 +843,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-model-anthropic"
+version = "0.8.0"
+dependencies = [
+ "adam-model",
+ "adam-model-http",
+ "adam-model-testkit",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "reqwest",
+ "secrecy",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
 name = "adam-model-http"
 version = "0.8.0"
 dependencies = [
@@ -1246,6 +1264,7 @@ dependencies = [
  "async-trait",
  "futures",
  "jiff",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tokio",

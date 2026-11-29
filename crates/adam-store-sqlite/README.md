@@ -147,6 +147,10 @@ that is not its position) and `Corrupt` (a file that is not a SQLite database, a
 negative version, a row that vanished). A unique violation on a create is `AlreadyExists` or
 `ConversationBusy`; a foreign-key violation is `NotFound`.
 
+## Properties against the reference model
+
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-sqlite --features stronger --test stronger_properties` (no server needed); `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md).
+
 ## Tests
 
 * `tests/conformance.rs`: `store_conformance!`, `blob_conformance!`, `body_conformance!` and
