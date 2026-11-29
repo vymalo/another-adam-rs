@@ -54,7 +54,11 @@ node <skill-dir>/scripts/prose-check.mjs --strict --diff origin/main docs/refere
 change it), words from the vocabulary's "Not" column, and likely passive voice. Passive
 voice is advisory: fix it unless the actor is unknown or irrelevant. Under `--strict`, long
 sentences and vocabulary words exit 1, so CI can run it. `--summary` prints one line per
-file and the totals. `--no-passive` drops the advisories.
+file and the totals. `--no-passive` drops the advisories. `--show-full` prints a long
+sentence whole, with its code, so you can find it and replace it.
+
+Evidence lists are exempt from the length rule; prose around them is not. A sentence is
+evidence when code spans, `path:line` citations and URLs are at least half of its words.
 
 ## What must pass
 
@@ -64,7 +68,10 @@ file and the totals. `--no-passive` drops the advisories.
   fixing it. Fix the untouched paragraphs when you are there for another reason, or in a
   change of their own.
 - `--diff REF` applies this: it runs `git diff -U0 REF -- FILE`, and checks only the
-  paragraphs that overlap the changed lines. A file that is new since `REF` is checked whole.
+  paragraphs that overlap the changed lines. A paragraph that matches one of any `.md`
+  file at `REF` is skipped, ignoring link targets and whitespace. It moved verbatim, or only
+  its links changed. A file new since `REF` gets the same paragraph check, so a page split
+  out of another reports only its rewritten text.
 
 In CI, use it as a ratchet that untouched pages never fail:
 
