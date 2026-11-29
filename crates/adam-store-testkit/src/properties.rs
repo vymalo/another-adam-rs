@@ -1308,7 +1308,7 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
     );
 }
 
-/// Whether a store may be given [`store_properties!`]: it must say what it keeps.
+/// Whether a store may be given [`store_properties!`](crate::store_properties): it must say what it keeps.
 pub fn caps_of(store: &DynStore, worker_leases: bool) -> Caps {
     Caps {
         bodies: store.keeps_bodies(),
