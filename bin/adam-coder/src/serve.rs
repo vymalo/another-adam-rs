@@ -187,6 +187,16 @@ async fn build_agent(
             "repositories the agent may read and never write"
         );
     }
+    // The deployment's L1 (`SI_MEMORY`, `SI_MEMORY_DIR`, ADR 0081): the folder opened and given to the
+    // definition with the L2 store built above, so `si_recall`/`si_record` load as the `memory`
+    // group when the ceiling and the folder's `si_memory:` key allow it.
+    let def = crate::si_memory::with_si_memory(
+        def,
+        worker.si_memory,
+        worker.si_memory_dir.as_deref(),
+        &redactor,
+        settings.memory.as_ref(),
+    );
     let protected = crate::mcp_secrets::protect(&def.mcp_env_references(), &redactor, |name| {
         std::env::var(name).ok()
     });

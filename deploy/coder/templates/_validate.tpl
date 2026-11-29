@@ -46,6 +46,20 @@ from service.yaml, which every render contains, so they always run.
 {{- fail (printf "database.imageName %s is older than PostgreSQL 18, the coder's floor (adam ADR 0082): the store refuses it at startup" $dbImage) -}}
 {{- end -}}
 {{- end -}}
+{{- /* The coder's memory (adam ADR 0081, decision 12: fail closed): a bad value is refused here, as the binary would refuse it at startup. */ -}}
+{{- if and .Values.config.siMemory (not (has (toString .Values.config.siMemory) (list "on" "off"))) -}}
+{{- fail (printf "config.siMemory must be on or off (or empty to leave SI_MEMORY unset), got %q" (toString .Values.config.siMemory)) -}}
+{{- end -}}
+{{- if and .Values.config.siMemoryDir (not (hasPrefix "/" (toString .Values.config.siMemoryDir))) -}}
+{{- fail "config.siMemoryDir must be an absolute path (it is mounted there and given to the binary as SI_MEMORY_DIR)" -}}
+{{- end -}}
+{{- if and .Values.config.siMemoryClaim (not .Values.config.siMemoryDir) -}}
+{{- fail "config.siMemoryClaim is set but config.siMemoryDir is empty: name the folder the claim is mounted at" -}}
+{{- end -}}
+{{- $memUrl := default dict (default dict .Values.config.memory).urlSecret -}}
+{{- if or (and $memUrl.name (not $memUrl.key)) (and $memUrl.key (not $memUrl.name)) -}}
+{{- fail "config.memory.urlSecret needs both name and key (the Secret and the key that hold MEMORY_URL), or neither" -}}
+{{- end -}}
 {{- $placement := include "coder.placement" . -}}
 {{- if eq $placement "a2a-only" -}}
 {{- fail "workspace.placement a2a-only is refused for the coder: every tool of the coder needs a workspace (a2a-only is for hosts whose agents only call remote agents). Use shared, affinity or isolated" -}}
