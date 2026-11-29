@@ -32,7 +32,7 @@ Their paths below are marked *(0094 branch)*. Re-read every line number before a
 | The pgmq path *(0094 branch)* | `crates/adam-store-postgres/src/queued.rs`, feature `pgmq`, `ADAM_STORE_WRITE_PATH` | the same suites run with `queue` when it merges |
 | The caller's clock is an argument | `claim_due(.., now, ttl, ..)`, `renew_lease(.., now, ttl)` (`crates/adam-core/src/store/mod.rs:858`, `:871`) | skew is injectable with no server clock |
 
-`docs/guides/testing.md` has no page here yet (`.agents/docs/guides/testing.md` does not exist); T5 creates the pair.
+`docs/how-to/testing.md` has no page here yet (`.agents/docs/how-to/testing.md` does not exist); T5 creates the pair.
 
 ## The model and the property harness (T1)
 
@@ -164,14 +164,14 @@ call, polls `pg_locks` until it waits, releases, and checks the outcome. MongoDB
   (the configuration page does not mention it); the command-line filter is used instead.
 * **Script** `tools/stronger-tests.sh [--quick|--full] [--only postgres|sqlite|mongodb|redis|memory|faults|perf]`: picks
   `docker compose` or `podman compose` (whichever is installed; the stack is the same file), starts the services, exports
-  the `ADAM_TEST_*` variables of `docs/guides/testing.md`, sets the counts, runs `cargo nextest run --profile stronger
+  the `ADAM_TEST_*` variables of `docs/how-to/testing.md`, sets the counts, runs `cargo nextest run --profile stronger
   --features ...`, and stops what it started. POSIX sh, `shellcheck` clean.
 * **Issue steps** copy `ci.yml:648` and `:664`: title `the stronger tests are red on main`, the body names the run, the
   failing cases with their seeds (from the `--no-fail-fast` output) and `git log <last green>..<sha>`. The "last green" is
   stored as the issue's closing comment. The `fix/tests/**` runs never open or close the issue (`if: github.ref == 'refs/heads/main'`).
 * **Merging a fix.** Whether the branch ruleset can require the `stronger` check on a pull request whose run was a
   `push` (the check attaches to the head commit's sha) is *unverified* and is the owner's setting: without it, "merge when
-  green" is the author's duty, stated in `CONTRIBUTING.md` (T5 edits it, with `docs/guides/testing.md` and its new agent page).
+  green" is the author's duty, stated in `CONTRIBUTING.md` (T5 edits it, with `docs/how-to/testing.md` and its new agent page).
 
 ## Invariants to check when a slice changes
 

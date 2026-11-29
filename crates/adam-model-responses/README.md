@@ -15,8 +15,9 @@ The suite every wire passes, `model_client_conformance!` ([`adam-model-testkit`]
 runs over this client in `tests/conformance.rs`. Its sibling for the older protocol is
 [`adam-model-openai`](../adam-model-openai/README.md).
 
-**Not selectable in a binary yet.** No crate depends on this one; `MODEL_WIRE` and the default flip
-are slice W6. A host that embeds adam can use it today.
+**The default wire of the binaries.** `adam-service`'s `ModelConfig::client` builds this client unless
+`MODEL_WIRE=chat` (ADR 0097, slice W6); it is breaking for a gateway that speaks Chat Completions only. A host
+that embeds adam can use it directly.
 
 ## API at a glance
 

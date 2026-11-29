@@ -112,6 +112,9 @@ pub enum HttpConfigError {
     /// The extra request body sets a member the runtime owns.
     #[error("the extra request body may not set `{0}`: the runtime owns it")]
     ReservedBodyKey(String),
+    /// The wire (`MODEL_WIRE`) names a protocol no client is built for yet.
+    #[error("the `{0}` model wire is not built yet")]
+    UnsupportedWire(String),
     /// The CA file of the model endpoint (`MODEL_CA_FILE`) cannot be used: it cannot be read, is
     /// not PEM, holds no certificate, or holds one the TLS backend refuses.
     #[error("the model endpoint's CA file cannot be used: {reason}")]
@@ -150,7 +153,8 @@ impl Classify for HttpConfigError {
             | Self::InvalidCaFile { .. }
             | Self::CaFileTooLarge { .. }
             | Self::CredentialHeader(_)
-            | Self::ReservedBodyKey(_) => ErrorClass::Invalid,
+            | Self::ReservedBodyKey(_)
+            | Self::UnsupportedWire(_) => ErrorClass::Invalid,
             Self::Client(_) => ErrorClass::Internal,
         }
     }
@@ -263,6 +267,7 @@ mod tests {
             HttpConfigError::InvalidHeader(_) => ErrorClass::Invalid,
             HttpConfigError::InvalidApiKey => ErrorClass::Invalid,
             HttpConfigError::ReservedBodyKey(_) => ErrorClass::Invalid,
+            HttpConfigError::UnsupportedWire(_) => ErrorClass::Invalid,
             HttpConfigError::InvalidCaFile { .. } => ErrorClass::Invalid,
             HttpConfigError::CaFileTooLarge { .. } => ErrorClass::Invalid,
             HttpConfigError::CredentialHeader(_) => ErrorClass::Invalid,
@@ -276,6 +281,7 @@ mod tests {
             HttpConfigError::InvalidHeader("x".into()),
             HttpConfigError::InvalidApiKey,
             HttpConfigError::ReservedBodyKey("model".into()),
+            HttpConfigError::UnsupportedWire("anthropic".into()),
             HttpConfigError::InvalidCaFile {
                 reason: "x".into(),
                 source: None,

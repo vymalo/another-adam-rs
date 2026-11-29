@@ -34,6 +34,19 @@ pub async fn serve(
     config: Config,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<(), AgentError> {
+    // The promotion pass (ADR 0096): the settings passed their checks when the configuration was
+    // read, and this build has no adapter to run them (the schedule is built; the built-in pass
+    // needs a durable evidence store and a reviewer, the delegate is slice P3). A deployment that
+    // asked for it is refused, not served with the pass silently off (ADR 0081 decision 12).
+    if let Some(promotion) = config
+        .worker
+        .as_ref()
+        .and_then(|worker| worker.promotion.as_ref())
+    {
+        return Err(AgentError::Promotion(adam_service::ConfigError::new(vec![
+            promotion.unbuilt(),
+        ])));
+    }
     // The files first, for every role and before anything connects.
     let mut folder = folder::load(&config.agent_dir)?;
     folder::log(&folder);
@@ -283,6 +296,44 @@ mod tests {
     use adam_llm_agent::ToolSet;
 
     use super::*;
+
+    /// A deployment that asks for the promotion pass (ADR 0096) is refused with exit 78 before
+    /// anything connects, not served with the pass silently off: this build has no adapter to run
+    /// it yet. With the pass off (the default) `serve` goes on to read the folder, which is missing
+    /// here, so the refusal is the pass's and not the folder's.
+    #[tokio::test]
+    async fn a_deployment_that_asks_for_the_promotion_pass_is_refused_with_78() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let l1 = tempfile::tempdir().expect("a temporary directory");
+        let vars: std::collections::HashMap<String, String> = [
+            (
+                "DATABASE_URL",
+                "postgres://u:hunter2@127.0.0.1:1/adam".to_owned(),
+            ),
+            ("MODEL_BASE_URL", "https://gw.example/v1".to_owned()),
+            ("MODEL_API_KEY", "sk-secret".to_owned()),
+            ("MODEL", "large".to_owned()),
+            ("A2A_BEARER_TOKENS", "one".to_owned()),
+            ("PUBLIC_URL", "http://agent.svc:8080/".to_owned()),
+            ("ADAM_AGENT_DIR", tmp.path().display().to_string()),
+            ("MEMORY_URL", "redis://127.0.0.1:1".to_owned()),
+            ("SI_MEMORY_DIR", l1.path().display().to_string()),
+            ("MEMORY_PROMOTION", "builtin".to_owned()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        let config = Config::from_lookup(|k| vars.get(k).cloned()).expect("a valid configuration");
+        let error = serve(config, async {}).await.expect_err("refused");
+        assert!(matches!(error, AgentError::Promotion(_)), "{error:?}");
+        assert_eq!(crate::exit_code(&error), 78);
+
+        let mut off = vars;
+        off.remove("MEMORY_PROMOTION");
+        let config = Config::from_lookup(|k| off.get(k).cloned()).expect("a valid configuration");
+        let error = serve(config, async {}).await.expect_err("no folder");
+        assert!(matches!(error, AgentError::Folder { .. }), "{error:?}");
+    }
 
     /// `A2A_ALLOW_INSECURE_REMOTES` reaches the binding of the remote subagents through `serve`'s
     /// own step: off, an in-cluster `http` remote stops the start; on, it binds.

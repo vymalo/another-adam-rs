@@ -68,6 +68,7 @@ docker run -d --name "$name" --network host --entrypoint tini \
   -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
   -e MODEL_API_KEY=smoke-key \
   -e MODEL=fake-model \
+  -e MODEL_WIRE="${MODEL_WIRE:-responses}" \
   -e A2A_BEARER_TOKENS="$token" \
   -e PUBLIC_URL="http://127.0.0.1:$agent_port/" \
   -e LISTEN_ADDR="127.0.0.1:$agent_port" \

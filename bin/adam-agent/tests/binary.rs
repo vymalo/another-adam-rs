@@ -49,6 +49,8 @@ fn valid_env(database_url: &str, agent_dir: &std::path::Path) -> Vec<(String, St
         pair("MODEL_BASE_URL", "http://127.0.0.1:9/v1"),
         pair("MODEL_API_KEY", ""),
         pair("MODEL", "test-model"),
+        // The fakes of these tests answer Chat Completions; the default wire is Responses (ADR 0097).
+        pair("MODEL_WIRE", "chat"),
         pair("A2A_BEARER_TOKENS", A2A_TOKEN),
         pair("PUBLIC_URL", PUBLIC_URL),
         pair("LISTEN_ADDR", "127.0.0.1:0"),
@@ -1499,4 +1501,105 @@ async fn export_writes_the_runs_of_the_folder_as_records() {
     assert_eq!(usage.status.code(), Some(64));
     let empty_key = run_export(export_env(""), Vec::new()).await;
     assert_eq!(empty_key.status.code(), Some(78));
+}
+
+// ------------------------------------------------------------------- the model wire (ADR 0097)
+
+/// `MODEL_WIRE` is read before anything is opened: `anthropic` (not built) and a word that is no
+/// wire are configuration problems, exit 78, naming the variable.
+#[tokio::test]
+async fn an_unbuilt_or_unknown_model_wire_exits_78_before_anything_starts() {
+    let agent = assistant();
+    for (word, says) in [("anthropic", "not built yet"), ("grpc", "must be")] {
+        let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", agent.path());
+        env.retain(|(k, _)| k != "MODEL_WIRE");
+        env.push(pair("MODEL_WIRE", word));
+        let err = refused(&env, 78).await;
+        assert!(err.contains("MODEL_WIRE") && err.contains(says), "{err}");
+        assert!(!err.contains("connecting to Postgres"), "{err}");
+    }
+    // A setting that only fits the chat wire is refused on the default wire, never ignored.
+    let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", agent.path());
+    env.retain(|(k, _)| k != "MODEL_WIRE");
+    env.push(pair("MODEL_ECHO_REASONING", "reasoning_content"));
+    let err = refused(&env, 78).await;
+    assert!(
+        err.contains("MODEL_ECHO_REASONING") && err.contains("MODEL_WIRE=chat"),
+        "{err}"
+    );
+}
+
+/// The process starts on each wire, and with none set (which is `responses`).
+#[tokio::test]
+async fn the_process_starts_on_each_model_wire_and_on_none() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let agent = assistant();
+    for wire in [Some("responses"), Some("chat"), None] {
+        let mut env = valid_env(&db.url(), agent.path());
+        env.retain(|(k, _)| k != "MODEL_WIRE");
+        if let Some(wire) = wire {
+            env.push(pair("MODEL_WIRE", wire));
+        }
+        let mut p = Proc::spawn(&env);
+        p.ready().await;
+        p.stop_cleanly().await;
+    }
+    db.finish().await;
+}
+
+/// A Responses run, end to end: no `MODEL_WIRE`, a gateway that only answers `POST /responses`, a
+/// task over A2A that completes with the persona's words, and the request the gateway got was a
+/// Responses request (stateless, the system as `instructions`, no chat members).
+#[tokio::test]
+async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let model = MockServer::start().await;
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    struct Answer(Arc<Mutex<Vec<Value>>>);
+    impl Respond for Answer {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            self.0.lock().unwrap().push(body.clone());
+            let system = body["instructions"].as_str().unwrap_or_default();
+            match greeting_for(system) {
+                Some(g) => common::responses_response(request, &common::responses_text_reply(&g)),
+                None => ResponseTemplate::new(500).set_body_string("no persona lines"),
+            }
+        }
+    }
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(Answer(seen.clone()))
+        .mount(&model)
+        .await;
+    let agent = chat();
+    let mut env = valid_env(&db.url(), agent.path());
+    env.retain(|(k, _)| k != "MODEL_WIRE" && k != "MODEL_BASE_URL");
+    env.push(pair("MODEL_BASE_URL", model.uri()));
+    let mut p = Proc::spawn(&env);
+    let addr = p.ready().await;
+    let (state, said) = talk(addr, "hi").await;
+    assert_eq!(state, TaskState::Completed, "{said}\n{}", p.logs());
+    assert_eq!(said, "Hi! I'm Chat. I talk things through with you.");
+    {
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 1, "one model turn: {seen:?}");
+        assert_eq!(seen[0]["model"], "test-model");
+        assert_eq!(seen[0]["store"], false, "{}", seen[0]);
+        assert!(seen[0]["input"].is_array() && seen[0].get("messages").is_none());
+        assert!(
+            seen[0]["instructions"]
+                .as_str()
+                .unwrap()
+                .starts_with("Your name is Chat.\n")
+        );
+        assert_eq!(seen[0]["tools"][0]["type"], "function");
+        assert_eq!(seen[0]["tools"][0]["name"], "ask_user", "{}", seen[0]);
+    }
+    p.stop_cleanly().await;
+    db.finish().await;
 }

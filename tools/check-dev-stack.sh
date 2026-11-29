@@ -34,7 +34,7 @@ scan_over() { # scan_over <scan> <root>...
   shift
   case $scan in
     scan_engine | scan_override) required='dev .github' ;;
-    scan_scenarios) required='dev .github docs/reference docs/guides' ;;
+    scan_scenarios) required='dev .github docs/reference docs/how-to docs/tutorials' ;;
     scan_e2e_script) required='dev/coder-e2e.sh' ;;
     *)
       echo "scan_over: unknown scan $scan" >&2
@@ -107,7 +107,7 @@ done
 scan_tree "the dev stack and CI name a container engine: ADR 0052 removes it (the lines above)" \
   scan_engine dev .github
 scan_tree "a removed e2e scenario is named again: ADR 0052 removes devcontainer, default-env, broken-env and no-runtime" \
-  scan_scenarios dev .github docs/reference docs/guides
+  scan_scenarios dev .github docs/reference docs/how-to docs/tutorials
 # The override has no "podman" in its name, so the engine scan does not see a workflow that starts it.
 scan_tree "a script or workflow names the removed devcontainer override: ADR 0052 removes dev/compose.devcontainer.yaml" \
   scan_override dev .github

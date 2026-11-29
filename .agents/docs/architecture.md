@@ -107,7 +107,7 @@ Built 2026-11-28. The invariant: **one variable answers the window outside the p
   in `templates/statefulset.yaml`; `templates/_validate.tpl` refuses the value beside either name in
   `config.extraEnv`. No golden sets the value, so no golden changed; `tests/render-check.sh` holds the name.
 * Every in-repository writer moved: `compose.yaml`, `dev/compose.real-model.yaml`. `bench/` did not: it starts the
-  coder image pinned in `bench/pins.json` (`sha-9a9e6c5`, 2026-11-21), which reads only the old name; it moves with the pin.
+  coder image pinned in `bench/pins.json` (`sha-9a9e6c5` until 2026-11-29, then `sha-f6824bb`, which reads the new name too).
 * The alias is removed in a later minor release, with a dated *Amended* note on ADR 0088.
 
 Tests: `adam-service` `model_context_window_is_a_deprecated_alias_of_default_model_context_window` (new alone, old
