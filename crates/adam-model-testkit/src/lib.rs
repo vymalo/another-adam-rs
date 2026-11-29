@@ -295,9 +295,10 @@ pub mod cases {
     /// The pieces of a stream join to the complete answer, and its `Finished` is that answer.
     pub async fn a_streamed_text_answer_equals_the_complete_one(fixture: &dyn WireFixture) {
         let answer = text_answer();
-        let (_, complete_client) = serve(fixture, vec![fixture.completion(&answer)]).await;
+        let (_complete_server, complete_client) =
+            serve(fixture, vec![fixture.completion(&answer)]).await;
         let complete = complete_client.complete(request(fixture)).await.unwrap();
-        let (_, stream_client) = serve(fixture, vec![fixture.stream(&answer)]).await;
+        let (_stream_server, stream_client) = serve(fixture, vec![fixture.stream(&answer)]).await;
         let (text, finished) = streamed(&stream_client, request(fixture)).await;
         assert_eq!(text, "Sunny, 21 degrees.", "the pieces, joined");
         assert_eq!(finished.message.text(), complete.message.text());
@@ -350,9 +351,10 @@ pub mod cases {
     /// A call that streams its arguments is the call a complete answer holds.
     pub async fn a_streamed_tool_call_equals_the_complete_one(fixture: &dyn WireFixture) {
         let answer = tool_answer();
-        let (_, complete_client) = serve(fixture, vec![fixture.completion(&answer)]).await;
+        let (_complete_server, complete_client) =
+            serve(fixture, vec![fixture.completion(&answer)]).await;
         let complete = complete_client.complete(request(fixture)).await.unwrap();
-        let (_, stream_client) = serve(fixture, vec![fixture.stream(&answer)]).await;
+        let (_stream_server, stream_client) = serve(fixture, vec![fixture.stream(&answer)]).await;
         let (text, finished) = streamed(&stream_client, request(fixture)).await;
         assert!(text.is_empty(), "no text: {text}");
         assert_eq!(finished.finish, FinishReason::ToolCalls);
@@ -376,7 +378,7 @@ pub mod cases {
             } else {
                 fixture.completion(&answer)
             };
-            let (_, client) = serve(fixture, vec![reply]).await;
+            let (_server, client) = serve(fixture, vec![reply]).await;
             let usage = if streaming {
                 streamed(&client, request(fixture)).await.1.usage
             } else {
@@ -401,7 +403,7 @@ pub mod cases {
 
     /// A refusal is the words the model said and a content-filter finish: not an error.
     pub async fn a_refusal_is_its_text_and_a_content_filter_finish(fixture: &dyn WireFixture) {
-        let (_, client) = serve(fixture, vec![fixture.completion(&refusal())]).await;
+        let (_server, client) = serve(fixture, vec![fixture.completion(&refusal())]).await;
         let response = client.complete(request(fixture)).await.unwrap();
         assert_eq!(response.finish, FinishReason::ContentFilter);
         assert_eq!(response.message.text(), "I can't help with that.");
@@ -412,7 +414,7 @@ pub mod cases {
     pub async fn a_streamed_refusal_is_its_text_and_a_content_filter_finish(
         fixture: &dyn WireFixture,
     ) {
-        let (_, client) = serve(fixture, vec![fixture.stream(&refusal())]).await;
+        let (_server, client) = serve(fixture, vec![fixture.stream(&refusal())]).await;
         let (_, finished) = streamed(&client, request(fixture)).await;
         assert_eq!(finished.finish, FinishReason::ContentFilter);
         assert_eq!(finished.message.text(), "I can't help with that.");
