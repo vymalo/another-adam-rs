@@ -295,11 +295,7 @@ struct Inner {
 
 impl Drop for Inner {
     fn drop(&mut self) {
-        let tasks = match self.tasks.get_mut() {
-            Ok(tasks) => tasks,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        for task in tasks.drain(..) {
+        for task in self.tasks.take() {
             task.abort();
         }
     }
