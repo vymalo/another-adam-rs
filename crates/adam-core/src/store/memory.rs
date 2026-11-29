@@ -506,10 +506,15 @@ impl Store for MemoryStore {
             .values()
             .filter(|s| agents.contains(&s.run.agent))
         {
+            // The epoch count is every **open** run, a parked one waiting on an approval or a
+            // message included: `sched_at` is `None` for those, and they are exactly the runs a
+            // rolling deploy must not retire an old workload under.
+            if slot.run.status.is_open() {
+                *by_epoch.entry(epoch_of(slot)).or_insert(0) += 1;
+            }
             let Some(due) = slot.run.sched_at() else {
                 continue;
             };
-            *by_epoch.entry(epoch_of(slot)).or_insert(0) += 1;
             if slot.lease.as_ref().is_some_and(|(_, until)| *until > now) {
                 activity.busy += 1;
             } else if activity.next_due_at.is_none_or(|at| due < at) {

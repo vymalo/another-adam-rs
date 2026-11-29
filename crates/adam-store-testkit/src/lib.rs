@@ -2691,6 +2691,11 @@ pub mod cases {
                 .await
                 .unwrap();
         }
+        // A parked run with no wake time waits on a person or a message: it is open, and a
+        // rolling deploy must not retire an old workload under it.
+        let mut waiting = NewRun::new(&agent, json!({ "n": 3, "epoch": 3 }));
+        waiting.status = RunStatus::Parked;
+        store.create_run(waiting).await.unwrap();
         let open = store
             .activity(&agents, t)
             .await
@@ -2699,8 +2704,8 @@ pub mod cases {
             .expect("projected above");
         assert_eq!(
             open,
-            std::collections::BTreeMap::from([(1, 1), (2, 1)]),
-            "both epochs, one open run each"
+            std::collections::BTreeMap::from([(1, 1), (2, 1), (3, 1)]),
+            "every open run by its epoch, a parked one with no due time included"
         );
     }
 

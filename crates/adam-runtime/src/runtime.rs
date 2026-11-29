@@ -1389,7 +1389,6 @@ impl Runtime {
         self.inner.cfg.claim_scope
     }
 
-    /// Names of every registration, agents and starters alike, sorted.
     /// The journal epochs the agents this runtime serves replay ([ADR 0076]): the **intersection**
     /// of what each declares — the newest epoch any of them replays and the oldest any still
     /// replays — because one image serves them all. A starter, which never replays a run, offers
@@ -1414,6 +1413,7 @@ impl Runtime {
         range.filter(|(replay, min)| min <= replay)
     }
 
+    /// Names of every registration, agents and starters alike, sorted.
     pub fn agent_names(&self) -> Vec<String> {
         let mut names: Vec<_> = self.inner.agents.keys().cloned().collect();
         names.sort();
