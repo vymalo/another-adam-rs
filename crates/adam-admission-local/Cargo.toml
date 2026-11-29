@@ -14,7 +14,7 @@ async-trait.workspace = true
 tokio = { workspace = true }
 
 [dev-dependencies]
-adam-admission-testkit = { path = "../adam-admission-testkit" }
+adam-admission-testkit = { workspace = true }
 adam-device-state.workspace = true
 adam-error.workspace = true
 tokio = { workspace = true }

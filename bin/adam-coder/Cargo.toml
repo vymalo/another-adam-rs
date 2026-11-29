@@ -27,12 +27,12 @@ doc = false
 [dependencies]
 # `set_dumpable_behavior`: the process stops its same-user children from reading its environment
 # (`/proc/<pid>/environ`) with a safe call, so `forbid(unsafe_code)` holds. Already in the tree.
-adam = { workspace = true, features = ["a2a", "mcp"] }
-adam-a2a.workspace = true
-adam-a2a-runtime.workspace = true
+adam = { workspace = true, default-features = true, features = ["a2a", "mcp"] }
+adam-a2a = { workspace = true, default-features = true }
+adam-a2a-runtime = { workspace = true, default-features = true }
 adam-admission-local.workspace = true
 adam-budget.workspace = true
-adam-code-tools.workspace = true
+adam-code-tools = { workspace = true, default-features = true }
 adam-core.workspace = true
 adam-env-kubernetes.workspace = true
 adam-error.workspace = true
@@ -47,12 +47,12 @@ adam-model.workspace = true
 adam-otel = { workspace = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 # The files' schedules: the scheduler and its `schedules` component (ADR 0060).
-adam-schedule = { path = "../../crates/adam-schedule", version = "0.7.0" } # x-release-please-version
+adam-schedule = { workspace = true }
 adam-service = { workspace = true, features = ["mcp", "export"] }
 adam-store-mongodb = { workspace = true, features = ["memory"] }
 adam-store-postgres = { workspace = true, features = ["memory"] }
-adam-ui.workspace = true
-adam-workspace.workspace = true
+adam-ui = { workspace = true, default-features = true }
+adam-workspace = { workspace = true, default-features = true }
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
@@ -86,9 +86,9 @@ adam-mcp-testkit.workspace = true
 adam-model-openai = { workspace = true, features = ["aws-lc"] }
 adam-store-postgres.workspace = true
 adam-store-testkit.workspace = true
-adam-code-tools = { workspace = true, features = ["test-util"] }
+adam-code-tools = { workspace = true, default-features = true, features = ["test-util"] }
 adam-code-tools-testkit.workspace = true
-adam-workspace = { workspace = true, features = ["test-util"] }
+adam-workspace = { workspace = true, default-features = true, features = ["test-util"] }
 kube.workspace = true
 proptest.workspace = true
 rustls = { workspace = true, features = ["aws_lc_rs"] }

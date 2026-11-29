@@ -31,10 +31,12 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 ## Invariants to check on a change
 
 1. **Every version a release moves is marked, and its file is listed.** The workspace `version` (`Cargo.toml:8`), every
-   path dependency that carries a `version` (40 lines in `Cargo.toml`, 28 in 14 member manifests), `deploy/coder/Chart.yaml:7-8`.
-   A new crate with a path dependency and a version needs `# x-release-please-version` on that line and, for a new
-   manifest, a row in `extra-files`: `sh tools/release/check-versions.sh` fails otherwise. release-please's generic
-   updater replaces the **first** `X.Y.Z` of a marked line, so a marked line carries only one.
+   root `[workspace.dependencies]` entry that names a crate of the workspace and carries a `version` (42 lines in `Cargo.toml`),
+   `deploy/coder/Chart.yaml:7-8`. A member never writes an internal dependency as a `path`: it says `{ workspace = true }`,
+   and the crate is declared once in the root. A new crate with a version in the root needs `# x-release-please-version` on that
+   line: `sh tools/release/check-versions.sh` fails otherwise. release-please's generic updater replaces the **first** `X.Y.Z`
+   of a marked line, so a marked line carries only one. Where any member needs `default-features = false` on an internal crate,
+   the root entry says it and each member that wants the defaults says `default-features = true`.
 2. **A marker changes no render.** The marks are YAML comments: `helm show chart deploy/coder` still says `version:
    0.5.0` and `appVersion: 0.1.0`, and `render-check.sh` passes against the unchanged goldens (below).
 3. **`values.yaml`'s `image.tag` is never set to a release on main.** Only `coder.yml`'s bump writes it
