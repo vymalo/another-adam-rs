@@ -279,13 +279,12 @@ without the feature that stamps version 10 must not leave a feature-enabled bina
 no table. `PgStore::migrate()` creates it; `PgMemory::migrate()` runs the same DDL alone, for a
 process that migrates no store.
 
-`PgMemory` mirrors the store's shape: `connect(url, settings, scope)`, `from_pool(pool, settings,
-scope)`, `with_table_prefix(prefix)`, `pool()`, `scope()` and `migrate()`. The first two build a
-[`DEFAULT_POOL_SIZE`](#pool) pool (`connect` opens a connection at once). Its constructors and
-`migrate` answer `adam_core::StoreError` with the store's classes (a bad URL or prefix is
-`InvalidInput`, class `Invalid`, never retried; an unreachable database is `Transient`; a runtime
-that cannot start is `Internal`); only the port's `record`, `recall` and `retire` answer
-`MemoryError`. Timestamps are `TIMESTAMPTZ`, so they keep microseconds where the in-process
+`PgMemory` mirrors the store's shape: `async connect(url, settings, scope)`, `from_pool(pool, settings,
+scope)` (infallible: it builds no runtime), `with_table_prefix(prefix)`, `pool()`, `scope()` and
+`async migrate()`. `connect` builds a [`DEFAULT_POOL_SIZE`](#pool) pool and opens a connection at once.
+Its constructors and `migrate` answer `adam_core::StoreError` with the store's classes (a bad URL or
+prefix is `InvalidInput`, class `Invalid`, never retried; an unreachable database is `Transient`); only
+the port's `record`, `recall` and `retire` answer `MemoryError`. Timestamps are `TIMESTAMPTZ`, so they keep microseconds where the in-process
 reference keeps nanoseconds: two writes less than a microsecond apart are ordered by root cause, the
 port's stable tie-break. A `PgMemory` is
 configured with one `MemoryScope` and every key and query carries it, so two scopes on one database
@@ -293,12 +292,11 @@ never see each other's lessons; its `record`, `recall` and `retire` have the in-
 semantics exactly (the port's own preparation, the served-lesson bound, an upsert that keeps the
 creation time, `active` lessons served the freshest first, a retirement kept for ever).
 
-`adam_memory::Memory` is synchronous and `deadpool_postgres` is not, so a `PgMemory` owns a small
-multi-thread Tokio runtime and bridges every call with it: outside a runtime it blocks on the owned
-one, inside a multi-thread runtime it uses `block_in_place` with the caller's `Handle`, inside a
-current-thread runtime it runs the future on the owned runtime from a scoped thread and joins it.
-Never call `Runtime::block_on` from async code directly; the adapter is `Send + Sync + 'static` and
-holds no transaction open while caller code runs.
+`adam_memory::Memory` is an async port (ADR 0093 decision 1), so a `PgMemory` awaits the pool and the
+driver directly: it owns no runtime and has no blocking bridge (the owned runtime, `block_on` and
+`block_in_place` of the synchronous port are gone), and it runs on whatever runtime awaits it. The
+adapter is `Send + Sync + 'static` and holds no transaction open while caller code runs. **Breaking
+for callers of ADR 0093 slice S1:** `connect` and `migrate` are `async`, `from_pool` returns `Self`.
 
 ## Schema version 11: the journal's signature
 
@@ -379,8 +377,8 @@ current schema; a unit test (`the_statements_equal_the_version_11_fixture`) comp
 statements with it whitespace-normalised, so they cannot drift; `ADAM_WRITE_FIXTURE=1` regenerates it.
 The fixture is named for its version: a change to a statement, a function's included, without a bump
 of `SCHEMA_VERSION` shows as an edit of a released version's file.
-With the feature on, `tests/memory.rs` runs
-[`memory_conformance!`](../adam-memory-testkit/README.md) against `PgMemory` — the two-scope case on
+With the feature on, `tests/memory.rs` runs the async
+[`memory_conformance!`](../adam-memory-testkit/README.md) (`#[tokio::test]` cases over an `async fn` factory) against `PgMemory` — the two-scope case on
 one database included — and one explicit test that two scopes on one pool never see each other's
 lessons; it reads `ADAM_TEST_POSTGRES_URL` through `adam_core::testing`, so `ADAM_TEST_REQUIRE_DB=1`
 makes a missing URL a failure.

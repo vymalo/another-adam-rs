@@ -20,7 +20,7 @@ adam-error.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 jiff.workspace = true
-mongodb = { version = "3.9", features = ["sync"] }
+mongodb = "3.9"
 serde_json.workspace = true
 uuid.workspace = true
 

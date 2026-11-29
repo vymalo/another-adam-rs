@@ -140,13 +140,13 @@ impl Tool for SiRecall {
     }
 
     async fn call(&self, ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
-        let problems = match self.handle.memory.recall(&self.handle.scope_for(ctx)) {
+        let problems = match self.handle.memory.recall(&self.handle.scope_for(ctx)).await {
             Ok(problems) => problems,
             Err(error) => return Err(refuse(error)),
         };
         let mut text = render(&problems);
         if let (Some(l2), Some(audience)) = (&self.handle.l2, &self.handle.audience) {
-            match l2.recall(audience) {
+            match l2.recall(audience).await {
                 Ok(lessons) => {
                     text.push_str("\n\n");
                     text.push_str(&render_lessons(&lessons));
@@ -235,6 +235,7 @@ impl Tool for SiRecord {
             .handle
             .memory
             .record(&self.handle.scope_for(ctx), draft)
+            .await
         {
             Ok(problem) => Ok(ToolOutput::text(format!(
                 "recorded: {} now holds {} attempt(s)",
@@ -523,6 +524,7 @@ mod tests {
             )
             .remedy("regenerate the lockfile"),
         )
+        .await
         .expect("a valid lesson");
         let handle = handle(memory()).with_l2(l2, Audience::new("adam-coder"));
         let read = SiRecall { handle }
