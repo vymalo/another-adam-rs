@@ -474,31 +474,9 @@ Counted by `round_trip_tests` (`:2327`-`:2444`, the driver's command events, not
   `push_commit` (one on success).
 * Floors: pipeline updates and `$set` in them need MongoDB 4.2, `$merge` is not used; the CI matrix runs 5.0 and 8.0. Run here: 8.0.4.
 
-### M1 for MongoDB: the audience limit (`crates/adam-store-mongodb/src/memory.rs`)
+### M1 for MongoDB: the audience limit (`crates/adam-store-mongodb/src/memory.rs`) (replaced in phase E)
 
-The owner's default, one document per audience, in a second collection `<collection>_audiences`
-`{_id, scope, audience, seeded, slots: [{rc, at}]}`. `record` = `claim_slot` (`:212`: one `findOneAndUpdate` upsert with a
-pipeline whose `$size` test is the limit) then one upsert of the lesson (`:355`); `retire` (`:408`) = read, conditional write,
-`$pull` of the slot (three). The lesson upsert keys a new document by a deterministic `_id` and finds an old one by
-`(scope, audience, root_cause)`.
-
-The invariant: **a served lesson always has its slot** (the slot is taken before the lesson is written and freed after it is
-retired), so the limit can be met early and never exceeded. Crash windows:
-
-| Crash or failure | What is left | How it converges |
-|---|---|---|
-| after the slot, before the lesson | a slot with no lesson (a free place lost) | the same root cause recorded again finds its slot; a writer that meets a full audience **reconciles** (`:277`: one read of the served lessons, one pipeline update dropping the slots no served lesson backs and older than `SLOT_GRACE`, 60 s), then claims again |
-| after the retirement, before the `$pull` | a slot held by a retired lesson | `retire` again always pulls; a `record` of it serves it again under that slot; the reconcile drops it |
-| a document written before this layout | no audience document | the pipeline claims nothing while `seeded` is not true; the first `record` seeds the slots from the served lessons (`:257`), then claims |
-| two first writers of one audience | both upsert the document | the loser gets a duplicate key and goes round once |
-
-The assumption, as with SQLite's five-minute body slot: a writer does not stall longer than the grace between its two calls
-(otherwise a reconcile could free its slot and the limit be exceeded by one). `retire` of a retired lesson costs a read and a pull.
-
-Cases (`crates/adam-store-mongodb/tests/memory.rs`): `sixteen_writers_on_one_audience_stay_within_its_limit` (`:278`, limit 4,
-five rounds: 4 stored and 12 `AudienceFull`; it **fails on the load-then-write form**, which stored 16), `sixteen_writers_of_one_root_cause_leave_one_lesson`
-(`:316`), `a_slot_without_a_lesson_converges` (`:359`), `a_retired_lessons_slot_is_freed_by_retiring_again` (`:401`),
-`lessons_without_an_audience_document_are_counted` (`:429`), and the existing `memory_conformance` cases.
+Phase D's design (slots in a second collection, a 60 s `SLOT_GRACE`, a seed and a reconcile) is **gone**; see [phase E](#phase-e-mongodb-memory-in-one-document-and-the-pgmq-path-2026-11-29) for the layout that replaced it. The phase D mutation rows that name the grace, the seed and the reconcile are history.
 
 ### D1: `adam-memory-redis` (`crates/adam-memory-redis/src/lib.rs`)
 
@@ -545,6 +523,55 @@ process 2, rules 14, schema 4. The workspace gates are in the pull request.
 * **MongoDB memory gained a collection** (`<collection>_audiences`) and a 60-second assumption; the owner may prefer lessons
   embedded in the audience document (no windows, no grace; a migration of old documents and a 16 MiB bound that 128 lessons of
   a few KiB stay far under). That is one change of `memory.rs`.
+
+## Phase E: MongoDB memory in one document, and the pgmq path (2026-11-29)
+
+### MongoDB memory: the lessons of an audience are one document (`crates/adam-store-mongodb/src/memory.rs`)
+
+The owner (financial sector: no missing or wrong information under races) asked for phase D's "For the owner" alternative, so the
+time-based assumption is gone. `{_id: "aud:<scope len>:<scope><audience>", scope, audience, wrote, lessons: [Lesson...]}` in the one
+collection; nothing else.
+
+| Operation | One server operation | How |
+|---|---|---|
+| `record` | `findOneAndUpdate` upsert, `UpdateModifications::Pipeline`, `ReturnDocument::After` | stage 1 `$set`: `wrote` = this call's uuid token if **accepted** (the root cause already serves, or fewer than `lessons_per_audience` serve), else the old `wrote`; stage 2 `$set`: `lessons` changes only where `wrote == token`: the lesson of the root cause is replaced (its `created` kept, a retired one served again), after dropping the oldest-written retired lesson if the others already number twice the limit. The caller reads the answer from the returned document: its token is in `wrote` or the audience is full (`AudienceFull`) |
+| `recall` | `find_one` with projection `{lessons: 1}` | served ones filtered and sorted in Rust (`adam_memory::sort_lessons_newest_first`) |
+| `retire` | `findOneAndUpdate` (filter `lessons.root_cause`), pipeline `$map` | the one lesson is merged to `retired` unless it is; no match is `LessonNotFound` |
+
+Why there is no window: the decision and the write are in one pipeline on one document, and MongoDB applies a write to one
+document atomically, so a refused write changes nothing (`a_refused_record_changes_nothing`), two retirements of one lesson leave
+one timestamp (`sixteen_writers_of_one_root_cause_leave_one_lesson`), and a crash cannot fall between two calls because there are
+not two. Two first writers of one audience both upsert; the loser gets a duplicate key and goes round (at most three attempts).
+
+**Bound.** Served lessons: the limit, refused, never evicted. Stored lessons: twice the limit, then the oldest-written retired one
+is dropped (a retired lesson is history: `retire` of an evicted one is `LessonNotFound`; this is a behaviour of the adapter, not the
+port, and is documented in the module page). Size: the default bounds make a lesson a few KiB (field 1 KiB; 16 anchors, 16
+sources), so 256 lessons are under 16 MiB (the worst case at the default bounds is about 40 KiB a lesson, 10 MiB); raised bounds
+can pass the BSON limit, which MongoDB refuses as a `Backend` error: fail closed, no silent loss.
+
+**Migration, chosen: break, documented** (README of the crate). Nothing is in production (the owner, 2026-11-29); a fold of the
+old documents on first touch would be a second write path to prove, and the old `_id` (starts with a digit) cannot collide with
+the new (`aud:`). Removed: `SLOT_GRACE`, `AUDIENCES_SUFFIX`, the seed, the reconcile.
+
+Cases (`tests/memory.rs`, 22 with the conformance ones): `sixteen_writers_on_one_audience_stay_within_its_limit` (limit 4, five
+audiences, repeated: 4 stored, 12 `AudienceFull`), `sixteen_writers_of_one_root_cause_leave_one_lesson`,
+`records_retirements_and_revivals_race_within_the_limit` (12 tasks of record, retire and revive; served never above the limit),
+`retired_lessons_are_bounded_and_served_ones_are_never_evicted`, `a_refused_record_changes_nothing`,
+`a_full_audience_accepts_the_rewrite_of_a_served_lesson`. Deleted: the four that tested slot reconciliation, the seed and the
+retire-crash window.
+
+Mutations (each alone, then `cargo test -p adam-store-mongodb --features memory --test memory`, `mongod` 8.0.4):
+
+| Mutation | Failing cases |
+|---|---|
+| the `$lt` limit test made unreachable | `sixteen_writers_on_one_audience_stay_within_its_limit`, `records_retirements_and_revivals_race_within_the_limit`, `a_refused_record_changes_nothing`, `a_full_audience_refuses_another_lesson`, `a_full_audience_refuses_a_revived_lesson` |
+| the "root cause already serves" branch removed (first run: survived) | `a_full_audience_accepts_the_rewrite_of_a_served_lesson` (added after the survivor) |
+| the eviction of a retired lesson disabled | `retired_lessons_are_bounded_and_served_ones_are_never_evicted` |
+| `created` not kept from the existing lesson | 17 cases (the stored lesson no longer parses; a stricter check than needed) |
+| `retire` rewrites an already retired lesson | `a_retired_lesson_is_kept_and_not_served`, `sixteen_writers_of_one_root_cause_leave_one_lesson` |
+
+Run: `cargo test -p adam-store-mongodb --features memory`: unit 30, conformance 90, memory 22, all pass, five repeats of the memory
+suite. Floor: pipeline updates (4.2); **5.0 not run**, CI does.
 
 ## The survey: `adam-store-postgres`, operation by operation
 
