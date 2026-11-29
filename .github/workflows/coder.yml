@@ -85,6 +85,50 @@ permissions:
   contents: read
 
 jobs:
+  # Which of this workflow's jobs a change can affect (ANR-1692, the `coder.yml` half of ANR-1683).
+  # The image build is the expensive one and most pushes cannot change it.
+  #
+  # **Fails open**: an unresolvable base, or a change to this workflow, the Dockerfile, the build
+  # inputs or `Cargo.lock`, builds the image anyway. A skipped image skips `bump` too, through
+  # `needs.image.outputs.pushed`, which is what should happen when there is no new image.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      docker: ${{ steps.areas.outputs.docker }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Which areas changed
+        id: areas
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "base $base is unusable: building the image"
+            printf 'rust=true\ndocker=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base..$head")
+          echo "$changed"
+          rust=false; docker=false
+          if echo "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.github/workflows/|docker/|deploy/coder/)'; then
+            rust=true; docker=true
+          fi
+          echo "$changed" | grep -qE '^(crates/|bin/)' && rust=true
+          echo "$changed" | grep -qE '^(docker/)' && docker=true
+          printf 'rust=%s\ndocker=%s\n' "$rust" "$docker" >> "$GITHUB_OUTPUT"
+
   helm:
     name: helm lint and template
     runs-on: ubuntu-latest
@@ -281,7 +325,9 @@ jobs:
 
   image:
     name: build, smoke-test and push the image
-    needs: [helm, dockerfile, scripts]
+    needs: [changes, helm, dockerfile, scripts]
+    # The binaries or the image's own files: nothing else can change what the image contains.
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
