@@ -10,7 +10,7 @@
 //! record when full instead of refusing. The testkit's own tests run the suite's cases against
 //! them and assert they fail.
 
-use std::sync::{Mutex, PoisonError};
+use adam_cell::Cell;
 
 use adam_core::Timestamp;
 use adam_memory::{
@@ -28,7 +28,7 @@ use async_trait::async_trait;
 /// [`crate::cases::recall_answers_only_its_scope`].
 pub struct ScopeBlindSiMemory {
     inner: InProcessSiMemory,
-    first: Mutex<Option<Scope>>,
+    first: Cell<Option<Scope>>,
 }
 
 impl ScopeBlindSiMemory {
@@ -37,15 +37,12 @@ impl ScopeBlindSiMemory {
     pub fn new(settings: Settings) -> Self {
         Self {
             inner: InProcessSiMemory::new(settings),
-            first: Mutex::new(None),
+            first: Cell::new(None),
         }
     }
 
     fn first(&self) -> Option<Scope> {
-        self.first
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.first.get()
     }
 }
 
@@ -53,11 +50,12 @@ impl ScopeBlindSiMemory {
 impl SiMemory for ScopeBlindSiMemory {
     async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
         let problem = self.inner.record(scope, draft).await?;
-        let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
-        if first.is_none() {
-            *first = Some(scope.clone());
-        }
-        Ok(problem)
+        self.first.with(|first| {
+            if first.is_none() {
+                *first = Some(scope.clone());
+            }
+            Ok(problem)
+        })
     }
 
     async fn observe(
@@ -207,7 +205,7 @@ impl Memory for DoubleWritingMemory {
 /// [`crate::cases::an_attempt_the_scope_does_not_hold_is_not_found`].
 pub struct AttemptBlindSiMemory {
     inner: InProcessSiMemory,
-    firsts: Mutex<Vec<(Scope, AttemptId)>>,
+    firsts: Cell<Vec<(Scope, AttemptId)>>,
 }
 
 impl AttemptBlindSiMemory {
@@ -216,7 +214,7 @@ impl AttemptBlindSiMemory {
     pub fn new(settings: Settings) -> Self {
         Self {
             inner: InProcessSiMemory::new(settings),
-            firsts: Mutex::new(Vec::new()),
+            firsts: Cell::new(Vec::new()),
         }
     }
 }
@@ -226,11 +224,12 @@ impl SiMemory for AttemptBlindSiMemory {
     async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
         let id = draft.id.clone();
         let problem = self.inner.record(scope, draft).await?;
-        let mut firsts = self.firsts.lock().unwrap_or_else(PoisonError::into_inner);
-        if !firsts.iter().any(|(held, _)| held == scope) {
-            firsts.push((scope.clone(), id));
-        }
-        Ok(problem)
+        self.firsts.with(|firsts| {
+            if !firsts.iter().any(|(held, _)| held == scope) {
+                firsts.push((scope.clone(), id));
+            }
+            Ok(problem)
+        })
     }
 
     async fn observe(
@@ -240,13 +239,12 @@ impl SiMemory for AttemptBlindSiMemory {
         observation: Observation,
     ) -> MemoryResult<Problem> {
         // The attempt id is ignored: the first attempt the scope was given is stamped instead.
-        let first = self
-            .firsts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .find(|(held, _)| held == scope)
-            .map_or_else(|| attempt.clone(), |(_, id)| id.clone());
+        let first = self.firsts.read(|state| {
+            state
+                .iter()
+                .find(|(held, _)| held == scope)
+                .map_or_else(|| attempt.clone(), |(_, id)| id.clone())
+        });
         self.inner.observe(scope, &first, observation).await
     }
 
@@ -266,7 +264,7 @@ impl SiMemory for AttemptBlindSiMemory {
 /// [`crate::cases::a_second_observation_is_ignored`].
 pub struct RestampingSiMemory {
     inner: InProcessSiMemory,
-    latest: Mutex<Vec<(AttemptId, Observation)>>,
+    latest: Cell<Vec<(AttemptId, Observation)>>,
 }
 
 impl RestampingSiMemory {
@@ -275,19 +273,22 @@ impl RestampingSiMemory {
     pub fn new(settings: Settings) -> Self {
         Self {
             inner: InProcessSiMemory::new(settings),
-            latest: Mutex::new(Vec::new()),
+            latest: Cell::new(Vec::new()),
         }
     }
 
     /// `problem`, with the latest observation of every attempt laid over what the store kept.
     fn restamped(&self, mut problem: Problem) -> Problem {
-        let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
-        for attempt in &mut problem.attempts {
-            if let Some((_, observation)) = latest.iter().rev().find(|(id, _)| *id == attempt.id) {
-                attempt.observed = Some(observation.clone());
+        self.latest.with(|latest| {
+            for attempt in &mut problem.attempts {
+                if let Some((_, observation)) =
+                    latest.iter().rev().find(|(id, _)| *id == attempt.id)
+                {
+                    attempt.observed = Some(observation.clone());
+                }
             }
-        }
-        problem
+            problem
+        })
     }
 }
 
@@ -308,9 +309,7 @@ impl SiMemory for RestampingSiMemory {
             .observe(scope, attempt, observation.clone())
             .await?;
         self.latest
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((attempt.clone(), observation));
+            .with(|state| state.push((attempt.clone(), observation)));
         Ok(self.restamped(problem))
     }
 
@@ -365,7 +364,7 @@ impl Evidence for ScopeBlindEvidence {
 pub struct AppendingEvidence {
     settings: EvidenceSettings,
     scope: MemoryScope,
-    records: Mutex<Vec<EvidenceRecord>>,
+    records: Cell<Vec<EvidenceRecord>>,
 }
 
 impl AppendingEvidence {
@@ -375,7 +374,7 @@ impl AppendingEvidence {
         Self {
             settings,
             scope,
-            records: Mutex::new(Vec::new()),
+            records: Cell::new(Vec::new()),
         }
     }
 }
@@ -384,26 +383,26 @@ impl AppendingEvidence {
 impl Evidence for AppendingEvidence {
     async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
         let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
-        let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
-        if records.len() >= self.settings.limits.records_per_scope {
-            return Err(MemoryError::EvidenceFull {
-                limit: self.settings.limits.records_per_scope,
-            });
-        }
-        records.push(record.clone());
-        Ok(record)
+        self.records.with(|records| {
+            if records.len() >= self.settings.limits.records_per_scope {
+                return Err(MemoryError::EvidenceFull {
+                    limit: self.settings.limits.records_per_scope,
+                });
+            }
+            records.push(record.clone());
+            Ok(record)
+        })
     }
 
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         self.scope.validate()?;
-        let mut records: Vec<EvidenceRecord> = self
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|record| record.last_observed >= since)
-            .cloned()
-            .collect();
+        let mut records: Vec<EvidenceRecord> = self.records.read(|state| {
+            state
+                .iter()
+                .filter(|record| record.last_observed >= since)
+                .cloned()
+                .collect()
+        });
         sort_evidence_freshest_first(&mut records);
         Ok(records)
     }
@@ -446,7 +445,7 @@ impl Evidence for SinceBlindEvidence {
 pub struct EvictingEvidence {
     settings: EvidenceSettings,
     scope: MemoryScope,
-    records: Mutex<Vec<EvidenceRecord>>,
+    records: Cell<Vec<EvidenceRecord>>,
 }
 
 impl EvictingEvidence {
@@ -456,7 +455,7 @@ impl EvictingEvidence {
         Self {
             settings,
             scope,
-            records: Mutex::new(Vec::new()),
+            records: Cell::new(Vec::new()),
         }
     }
 }
@@ -465,27 +464,27 @@ impl EvictingEvidence {
 impl Evidence for EvictingEvidence {
     async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
         let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
-        let mut records = self.records.lock().unwrap_or_else(PoisonError::into_inner);
-        records.retain(|held| {
-            !(held.promotion_id == record.promotion_id && held.l1_scope == record.l1_scope)
-        });
-        if records.len() >= self.settings.limits.records_per_scope {
-            records.remove(0);
-        }
-        records.push(record.clone());
-        Ok(record)
+        self.records.with(|records| {
+            records.retain(|held| {
+                !(held.promotion_id == record.promotion_id && held.l1_scope == record.l1_scope)
+            });
+            if records.len() >= self.settings.limits.records_per_scope {
+                records.remove(0);
+            }
+            records.push(record.clone());
+            Ok(record)
+        })
     }
 
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         self.scope.validate()?;
-        let mut records: Vec<EvidenceRecord> = self
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .filter(|record| record.last_observed >= since)
-            .cloned()
-            .collect();
+        let mut records: Vec<EvidenceRecord> = self.records.read(|state| {
+            state
+                .iter()
+                .filter(|record| record.last_observed >= since)
+                .cloned()
+                .collect()
+        });
         sort_evidence_freshest_first(&mut records);
         Ok(records)
     }

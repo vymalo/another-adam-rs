@@ -968,6 +968,15 @@ is the price of the limit without a window.** A `record` is a human-approved les
 Not done and why: the SQLite claim (1), a record at the insert's price (4), the new journal entry at the insert-first price (3: a
 duplicate-key replay would be two commands again). The people page's table is unchanged except for the sentence on what is dearer.
 
+## Note (2026-11-29): a refused commit changes nothing, in SQLite and MongoDB
+
+The reference-model properties of ADR 0095 (T1) found two commits that broke decision 2 of the people page ("a refused write
+changes nothing"). The SQLite commit wrote its blob references before the compare-and-set (now after, in the same
+transaction), and the MongoDB commit left its rows and references behind when the duplicate `open_key` refused it
+(`ConversationBusy`; now the cleanup of a lost compare-and-set runs there too, and removes only the references the commit
+inserted). The "one server operation where the backend allows" design is unchanged: no round trip was added to a commit that
+succeeds. See [the fix](0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md#fix-2026-11-29-the-refused-commits).
+
 ## The survey: `adam-store-postgres`, operation by operation
 
 The form is the decision's: **built** (0082), **fn-sql** (`LANGUAGE sql`), **fn-plpgsql**, **Rust** (stays).

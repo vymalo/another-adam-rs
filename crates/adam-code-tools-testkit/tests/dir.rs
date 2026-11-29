@@ -1,7 +1,8 @@
 //! The cases over the reference implementation, `DirWorkspace`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 
 use adam_code_tools_testkit::{DirWorkspace, Harness, detached_ctx};
 
@@ -9,8 +10,10 @@ const SECRET: &str = "s3cret-dir-workspace";
 
 /// The directories outlive every test of the binary.
 fn dirs() -> &'static (tempfile::TempDir, tempfile::TempDir) {
-    static DIRS: OnceLock<(tempfile::TempDir, tempfile::TempDir)> = OnceLock::new();
-    DIRS.get_or_init(|| (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()))
+    static DIRS: OnceCell<(tempfile::TempDir, tempfile::TempDir)> = OnceCell::const_new();
+    adam_cell::get_or_init(&DIRS, || {
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap())
+    })
 }
 
 fn harness() -> Harness {

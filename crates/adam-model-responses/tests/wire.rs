@@ -5,6 +5,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use adam_model::{
     Classify, ContentPart, ErrorClass, FinishReason, ImageOrigin, ImageRef, Message, ModelClient,
     ModelDelta, ModelError, ModelRequest, ReasoningEffort, ToolSpec, Usage, Wire,
@@ -23,18 +24,19 @@ const MODEL: &str = "gw-model";
 /// A blob that is hard on a re-serialiser: escapes, a slash, unicode, padding.
 const ENCRYPTED: &str = "gAAAAAB\\/+==\u{e9}\"\u{1F512}/\\n-opaque-payload==";
 
-struct Queue(std::sync::Mutex<std::collections::VecDeque<Reply>>);
+struct Queue(Cell<std::collections::VecDeque<Reply>>);
 
 impl Respond for Queue {
     fn respond(&self, _: &Request) -> ResponseTemplate {
-        let mut q = self.0.lock().unwrap();
-        let reply = if q.len() > 1 {
-            q.pop_front()
-        } else {
-            q.front().cloned()
-        }
-        .unwrap();
-        ResponseTemplate::new(reply.status).set_body_raw(reply.body, &reply.content_type)
+        self.0.with(|q| {
+            let reply = if q.len() > 1 {
+                q.pop_front()
+            } else {
+                q.front().cloned()
+            }
+            .unwrap();
+            ResponseTemplate::new(reply.status).set_body_raw(reply.body, &reply.content_type)
+        })
     }
 }
 
@@ -42,7 +44,7 @@ async fn serve(replies: Vec<Reply>) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .respond_with(Queue(std::sync::Mutex::new(replies.into())))
+        .respond_with(Queue(Cell::new(replies.into())))
         .mount(&server)
         .await;
     server

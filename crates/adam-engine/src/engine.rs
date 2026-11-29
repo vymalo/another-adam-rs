@@ -1,9 +1,10 @@
 //! [`Engine`] and [`EngineBuilder`]: the runtime and its worker on the host's tokio runtime, and
 //! every call through the code the A2A server calls.
 
+use adam_cell::{Cell, Lazy};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task};
@@ -634,7 +635,7 @@ impl EngineBuilder {
                 writes: RwLock::new(()),
                 stopping: AtomicBool::new(false),
                 worker: Worker {
-                    stop: Mutex::new(Some(stop)),
+                    stop: Cell::new(Some(stop)),
                     abort,
                     ended,
                 },
@@ -666,7 +667,7 @@ pub(crate) fn runtime_with_ring(
 
 /// The fixed worker ids the live engines of this process use, each with the address of its store:
 /// the store lives while the entry does (the worker holds it), so an address is not reused under it.
-static LIVE_IDS: Mutex<BTreeSet<(usize, String)>> = Mutex::new(BTreeSet::new());
+static LIVE_IDS: Lazy<Cell<BTreeSet<(usize, String)>>> = Lazy::new(|| Cell::new(BTreeSet::new()));
 
 /// A fixed worker id on a store, taken by one live engine of this process; given back on drop.
 struct IdClaim((usize, String));
@@ -674,20 +675,18 @@ struct IdClaim((usize, String));
 impl IdClaim {
     fn take(store: &DynStore, id: &str) -> Result<Self, EngineError> {
         let key = (Arc::as_ptr(store).cast::<()>().addr(), id.to_owned());
-        let mut live = LIVE_IDS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !live.insert(key.clone()) {
-            return Err(EngineError::WorkerIdInUse { id: id.to_owned() });
-        }
-        Ok(Self(key))
+        LIVE_IDS.with(|live| {
+            if !live.insert(key.clone()) {
+                return Err(EngineError::WorkerIdInUse { id: id.to_owned() });
+            }
+            Ok(Self(key))
+        })
     }
 }
 
 impl Drop for IdClaim {
     fn drop(&mut self) {
-        LIVE_IDS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
+        LIVE_IDS.with(|state| state.remove(&self.0));
     }
 }
 
@@ -702,7 +701,7 @@ pub(crate) enum Ended {
 
 struct Worker {
     /// Taken by the first `shutdown`.
-    stop: Mutex<Option<oneshot::Sender<()>>>,
+    stop: Cell<Option<oneshot::Sender<()>>>,
     /// Reachable until the engine is gone: aborting a task that ended does nothing.
     abort: AbortHandle,
     ended: watch::Receiver<Option<Ended>>,
@@ -723,22 +722,19 @@ impl Drop for AbortOnDrop {
 /// The device the host pushed, swapped live: the admission reads it at every ask, the report reads
 /// it on request. A host that pushed none reads as [`DeviceReadings::NOMINAL`] here, so nothing is
 /// held back on a machine that cannot say.
-struct DeviceSlot(Mutex<Option<DynDeviceState>>);
+struct DeviceSlot(Cell<Option<DynDeviceState>>);
 
 impl DeviceSlot {
     fn new(device: Option<DynDeviceState>) -> Self {
-        Self(Mutex::new(device))
+        Self(Cell::new(device))
     }
 
     fn set(&self, device: DynDeviceState) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(device);
+        self.0.set(Some(device));
     }
 
     fn current(&self) -> Option<DynDeviceState> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.0.get()
     }
 }
 
@@ -1828,11 +1824,7 @@ impl Engine {
             let _no_writes = self.shared.writes.write().await;
             self.shared.stopping.store(true, Ordering::SeqCst);
         }
-        let stop = worker
-            .stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let stop = worker.stop.with(|state| state.take());
         if let Some(stop) = stop {
             let _ = stop.send(());
         }

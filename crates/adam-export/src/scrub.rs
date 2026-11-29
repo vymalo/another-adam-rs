@@ -1,7 +1,6 @@
 //! What removes secrets from a record's text (ADR 0087 decision 4).
 
 use std::borrow::Cow;
-use std::sync::LazyLock;
 
 use adam_llm_agent::REDACTED_MARKER;
 use regex::Regex;
@@ -35,11 +34,13 @@ impl Scrub for NoSecrets {
     }
 }
 
-/// Tokens of well-known shapes, which no deployment needs to declare: GitHub tokens, OpenAI- and
-/// Anthropic-style keys, AWS access key ids, Slack tokens, bearer headers, PEM private keys, and
-/// the password of a URL.
-static KNOWN_SHAPES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [
+// Compiled once per thread: this crate does no I/O and starts no runtime, so a pattern is a `thread_local`
+// and never a lock of `std`'s (ADR 0101). A `Regex` clones cheaply.
+thread_local! {
+    /// Tokens of well-known shapes, which no deployment needs to declare: GitHub tokens, OpenAI- and
+    /// Anthropic-style keys, AWS access key ids, Slack tokens, bearer headers, PEM private keys, and
+    /// the password of a URL.
+    static KNOWN_SHAPES: Vec<Regex> = [
         r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}",
         r"\bgithub_pat_[A-Za-z0-9_]{20,}",
         r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}",
@@ -50,23 +51,24 @@ static KNOWN_SHAPES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     ]
     .iter()
     .filter_map(|pattern| Regex::new(pattern).ok())
-    .collect()
-});
+    .collect();
 
-/// The password of a `scheme://user:password@host` URL.
-static URL_PASSWORD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:)[^\s@/]+@").ok());
+    /// The password of a `scheme://user:password@host` URL.
+    static URL_PASSWORD: Option<Regex> = Regex::new(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s:/@]+:)[^\s@/]+@").ok();
+}
 
 /// `text` with every token of a well-known shape replaced by [`REDACTED_MARKER`], and a URL's
 /// password too. Applied after the deployment's [`Scrub`], to every string of every record.
 pub fn scrub_known_shapes(text: &str) -> Cow<'_, str> {
     let mut out = Cow::Borrowed(text);
-    for shape in KNOWN_SHAPES.iter() {
-        if shape.is_match(&out) {
-            out = Cow::Owned(shape.replace_all(&out, REDACTED_MARKER).into_owned());
+    KNOWN_SHAPES.with(|shapes| {
+        for shape in shapes {
+            if shape.is_match(&out) {
+                out = Cow::Owned(shape.replace_all(&out, REDACTED_MARKER).into_owned());
+            }
         }
-    }
-    if let Some(url) = URL_PASSWORD.as_ref()
+    });
+    if let Some(url) = URL_PASSWORD.with(Clone::clone)
         && url.is_match(&out)
     {
         let replaced = url.replace_all(&out, format!("${{1}}{REDACTED_MARKER}@"));

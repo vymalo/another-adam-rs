@@ -3,7 +3,9 @@
 //! nothing, and the bounds hold.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_error::ErrorClass;
@@ -14,14 +16,14 @@ use adam_plugin::{
 use serde_json::{Value, json};
 
 #[derive(Default)]
-struct Recorder(Mutex<Vec<HookEvent>>);
+struct Recorder(Cell<Vec<HookEvent>>);
 
 impl Plugin for Recorder {
     fn name(&self) -> &str {
         "recorder"
     }
     fn observe(&self, event: &HookEvent) -> Result<(), HookError> {
-        self.0.lock().unwrap().push(event.clone());
+        self.0.with(|state| state.push(event.clone()));
         Ok(())
     }
 }
@@ -72,7 +74,7 @@ fn deliver(events: Vec<HookEvent>) -> Vec<HookEvent> {
     }
     let report = queue.flush(&set);
     assert_eq!((report.failed, report.dropped), (0, 0));
-    recorder.0.lock().unwrap().clone()
+    recorder.0.get()
 }
 
 /// The events as a golden reads them: name, key and fields, without the time.
@@ -173,10 +175,7 @@ fn a_slow_erroring_or_panicking_observer_leaves_the_others_and_the_run_unchanged
     assert_eq!(report.delivered, n);
     assert_eq!(report.dropped, 0);
     // The well-behaved observer still saw everything, in order.
-    assert_eq!(
-        golden_of(&recorder.0.lock().unwrap()),
-        golden_of(&scripted("t1"))
-    );
+    assert_eq!(golden_of(&recorder.0.get()), golden_of(&scripted("t1")));
     assert!(queue.events().is_empty(), "a flush empties the queue");
 }
 

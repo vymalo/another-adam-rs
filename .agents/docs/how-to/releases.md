@@ -53,7 +53,7 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
    * 404: push;
    * anything else: stop.
 6. **The release image is built from the tag's commit with coder.yml's build arguments** (`ADAM_BUILD_REVISION`, the
-   revision label). It is built only after `coder.yml`'s job `build, smoke-test and push the image` concluded `success`
+   revision label). It is built only after `coder.yml`'s job `push the image once the checks pass` (`tools/release/check-gate-job.sh` holds the name equal in both files) concluded `success`
    on that commit, from any event (`gate`, `:87-122`). Renaming that job breaks the gate.
    **The run must survive later pushes.** `coder.yml`'s `concurrency.group` is:
    * `coder-<ref>` for a pull request;

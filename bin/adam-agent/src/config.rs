@@ -29,9 +29,9 @@
 //! of the folder and the workers run its prompt.
 
 use std::path::PathBuf;
-use std::sync::LazyLock;
 
 use adam::{AGENT_DIR_ENV, SiMemoryCeiling};
+use adam_cell::Lazy;
 use adam_config::{Key, Kind, Settings};
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{ModelConfig, ServiceConfig};
@@ -106,7 +106,7 @@ const AGENT_KEYS: &[Key] = &[Key::new(
 /// The table of `adam-agent`: [`adam_service::KEYS`] and its own row, one row for each variable
 /// [`Config`] and `export` read.
 pub fn keys() -> &'static [Key] {
-    static TABLE: LazyLock<Vec<Key>> = LazyLock::new(|| [adam_service::KEYS, AGENT_KEYS].concat());
+    static TABLE: Lazy<Vec<Key>> = Lazy::new(|| [adam_service::KEYS, AGENT_KEYS].concat());
     &TABLE
 }
 

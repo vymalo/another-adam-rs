@@ -3,8 +3,9 @@
 //! `MemoryStore` and a real `Runtime` with a worker, as in `llm_agent.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -141,12 +142,12 @@ fn message_with(text: &str, context: Value) -> Inbound {
 struct ReadsContext {
     name: &'static str,
     key: &'static str,
-    seen: Arc<Mutex<Vec<Option<Value>>>>,
+    seen: Arc<Cell<Vec<Option<Value>>>>,
 }
 
 impl ReadsContext {
-    fn new(name: &'static str, key: &'static str) -> (Self, Arc<Mutex<Vec<Option<Value>>>>) {
-        let seen = Arc::new(Mutex::new(Vec::new()));
+    fn new(name: &'static str, key: &'static str) -> (Self, Arc<Cell<Vec<Option<Value>>>>) {
+        let seen = Arc::new(Cell::new(Vec::new()));
         (
             Self {
                 name,
@@ -165,7 +166,7 @@ impl Tool for ReadsContext {
     }
     async fn call(&self, ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
         let value = ctx.context(self.key).cloned();
-        self.seen.lock().unwrap().push(value.clone());
+        self.seen.with(|state| state.push(value.clone()));
         Ok(ToolOutput::text(
             value.map_or_else(|| "(none)".to_owned(), |v| v.to_string()),
         ))
@@ -197,7 +198,7 @@ async fn the_context_of_the_start_message_reaches_a_tool() {
     let view = wait_done(&rt, run).await;
     worker.stop().await;
 
-    assert_eq!(*seen.lock().unwrap(), [Some(json!({"width": 3}))]);
+    assert_eq!(seen.get(), [Some(json!({"width": 3}))]);
     let state = conversation(&rt, &view).await;
     assert_eq!(
         Value::Object(state.context),
@@ -214,7 +215,7 @@ async fn the_context_of_the_start_message_reaches_a_tool() {
 /// Records where the `catalog` of the context it was given lives: two calls of one turn that share
 /// the map read the same address, and calls that each clone it read different ones.
 struct ReadsCatalog {
-    seen: Arc<Mutex<Vec<usize>>>,
+    seen: Arc<Cell<Vec<usize>>>,
 }
 
 #[async_trait]
@@ -230,7 +231,7 @@ impl Tool for ReadsCatalog {
             .context("catalog")
             .map(|value| std::ptr::from_ref(value) as usize);
         assert!(at.is_some(), "the catalog is in the context of every call");
-        self.seen.lock().unwrap().push(at.unwrap_or(0));
+        self.seen.with(|state| state.push(at.unwrap_or(0)));
         Ok(ToolOutput::text("ok"))
     }
 }
@@ -240,7 +241,7 @@ impl Tool for ReadsCatalog {
 #[tokio::test]
 async fn the_calls_of_a_turn_share_one_context_map() {
     let h = Harness::new();
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let agent = h
         .agent()
         .max_parallel(5)
@@ -262,16 +263,17 @@ async fn the_calls_of_a_turn_share_one_context_map() {
 
     // The join reads the store, so it happens before the lock is taken.
     let state = conversation(&rt, &view).await;
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 5, "{seen:?}");
-    assert!(
-        seen.iter().all(|at| *at == seen[0]),
-        "the five calls of the turn read one map: {seen:?}"
-    );
-    assert_eq!(
-        state.context["catalog"].as_str().unwrap().len(),
-        catalog.len()
-    );
+    seen.with(|seen| {
+        assert_eq!(seen.len(), 5, "{seen:?}");
+        assert!(
+            seen.iter().all(|at| *at == seen[0]),
+            "the five calls of the turn read one map: {seen:?}"
+        );
+        assert_eq!(
+            state.context["catalog"].as_str().unwrap().len(),
+            catalog.len()
+        );
+    })
 }
 
 #[tokio::test]
@@ -305,7 +307,7 @@ async fn a_later_message_replaces_a_key_and_null_deletes_one() {
     let view = wait_done(&rt, run).await;
     worker.stop().await;
 
-    assert_eq!(*seen.lock().unwrap(), [Some(json!(10))]);
+    assert_eq!(seen.get(), [Some(json!(10))]);
     assert_eq!(
         Value::Object(conversation(&rt, &view).await.context),
         json!({"a": 10, "c": 3, "d": 4})
@@ -349,7 +351,7 @@ async fn a_message_without_context_keeps_what_the_run_has() {
         .expect("deliver");
     wait_done(&rt, run).await;
     worker.stop().await;
-    assert_eq!(*seen.lock().unwrap(), [Some(json!(1))]);
+    assert_eq!(seen.get(), [Some(json!(1))]);
 }
 
 #[tokio::test]
@@ -391,7 +393,7 @@ async fn a_run_that_continues_another_starts_with_its_context_and_the_new_messag
     let view = wait_done(&rt, second).await;
     worker.stop().await;
 
-    assert_eq!(*seen.lock().unwrap(), [Some(json!("new"))]);
+    assert_eq!(seen.get(), [Some(json!("new"))]);
     assert_eq!(
         Value::Object(conversation(&rt, &view).await.context),
         json!({"a": "new", "keep": true})
@@ -435,11 +437,7 @@ async fn an_expired_entry_leaves_the_state_and_a_live_one_stays() {
     let view = wait_done(&rt, run).await;
     worker.stop().await;
 
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [None],
-        "the tool never saw the expired grant"
-    );
+    assert_eq!(seen.get(), [None], "the tool never saw the expired grant");
     let mut kept: Vec<String> = conversation(&rt, &view)
         .await
         .context
@@ -816,7 +814,7 @@ fn journals_and_state_written_before_the_interface_existed_still_decode() {
 // Tool sources
 // ---------------------------------------------------------------------------
 
-type Calls = Arc<Mutex<Vec<(String, Value)>>>;
+type Calls = Arc<Cell<Vec<(String, Value)>>>;
 
 /// Offers the tools named in the context under `offer` (an array of names), and answers each by
 /// saying its own name and what it was given.
@@ -828,7 +826,7 @@ struct ContextSource {
 impl ContextSource {
     fn new() -> (Self, Arc<AtomicUsize>, Calls) {
         let listed = Arc::new(AtomicUsize::new(0));
-        let called = Arc::new(Mutex::new(Vec::new()));
+        let called = Arc::new(Cell::new(Vec::new()));
         (
             Self {
                 listed: listed.clone(),
@@ -868,7 +866,8 @@ impl ToolSource for ContextSource {
         if !Self::names(ctx.context_map()).iter().any(|n| n == name) {
             return None;
         }
-        self.called.lock().unwrap().push((name.to_owned(), args));
+        self.called
+            .with(|state| state.push((name.to_owned(), args)));
         Some(Ok(ToolOutput::text(format!("{name}-out"))))
     }
 }
@@ -931,7 +930,7 @@ async fn a_source_is_read_at_every_model_turn_and_its_tools_are_called() {
     );
     assert_eq!(listed.load(SeqCst), 3, "once per model call");
     assert_eq!(
-        *called.lock().unwrap(),
+        called.get(),
         [("relay__search".to_owned(), json!({"q": "rust"}))]
     );
     // The source's answer is the tool result, as for any tool.
@@ -972,7 +971,7 @@ async fn an_own_tool_wins_a_name_clash_and_a_name_nobody_has_is_an_error_result(
         Message::tool_result("c1", "(none)"),
         "the call went to the agent's own tool"
     );
-    assert!(called.lock().unwrap().is_empty());
+    assert!(called.read(|state| state.is_empty()));
     // The unknown name is an error result the model reads; the run goes on.
     let state = conversation(&rt, &view).await;
     let ghost = state

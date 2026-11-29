@@ -18,6 +18,7 @@ name = "adam-agent"
 path = "src/main.rs"
 
 [dependencies]
+adam-cell.workspace = true
 # The L1 self-improvement memory's folder adapter (ADR 0081 decision 2).
 adam-memory.workspace = true
 # L2's adapters, chosen by `MEMORY_URL` (ADR 0081 decisions 4 and 11).

@@ -2,19 +2,20 @@
 //! (golden), once per key, scrubbed as the loop built them, and writes nothing when it sees nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::io::{self, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use adam_plugin::{Audit, EventHeader, EventKind, EventQueue, HookEvent, HookSet};
 use serde_json::{Value, json};
 
 /// A writer the test can read after the plugin has it.
 #[derive(Clone, Default)]
-struct Shared(Arc<Mutex<Vec<u8>>>);
+struct Shared(Arc<Cell<Vec<u8>>>);
 
 impl Write for Shared {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.with(|state| state.extend_from_slice(buf));
         Ok(buf.len())
     }
     fn flush(&mut self) -> io::Result<()> {
@@ -24,7 +25,7 @@ impl Write for Shared {
 
 impl Shared {
     fn lines(&self) -> Vec<String> {
-        String::from_utf8(self.0.lock().unwrap().clone())
+        String::from_utf8(self.0.get())
             .unwrap()
             .lines()
             .map(str::to_owned)

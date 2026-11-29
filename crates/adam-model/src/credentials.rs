@@ -8,6 +8,7 @@
 //!
 //! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
 
+use adam_cell::Cell;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -509,7 +510,7 @@ impl ModelCredentials for InjectedRun {
 pub struct RenewingCredentials {
     current: AtomicU32,
     issued: AtomicU32,
-    rejections: std::sync::Mutex<Vec<Rejection>>,
+    rejections: Cell<Vec<Rejection>>,
 }
 
 impl RenewingCredentials {
@@ -531,10 +532,7 @@ impl RenewingCredentials {
     /// The rejections it was told about, oldest first.
     #[must_use]
     pub fn rejections(&self) -> Vec<Rejection> {
-        self.rejections
-            .lock()
-            .map(|r| r.clone())
-            .unwrap_or_default()
+        self.rejections.get()
     }
 }
 
@@ -553,9 +551,9 @@ impl ModelCredentials for RenewingCredentials {
         _call: CredentialRequest<'_>,
         rejection: &Rejection,
     ) -> AfterRejection {
-        if let Ok(mut r) = self.rejections.lock() {
+        self.rejections.with(|r| {
             r.push(rejection.clone());
-        }
+        });
         self.current.fetch_add(1, Ordering::SeqCst);
         AfterRejection::Retry
     }

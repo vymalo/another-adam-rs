@@ -5,7 +5,6 @@
 //! process's Tokio runtime.
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use tracing_subscriber::Registry;
@@ -16,7 +15,7 @@ async fn a_run_span_reaches_a_collector_over_otlp_http() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
     let port = listener.local_addr().expect("addr").port();
     listener.set_nonblocking(true).expect("nonblocking");
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -63,7 +62,11 @@ async fn a_run_span_reaches_a_collector_over_otlp_http() {
     });
     otel.shutdown();
 
-    let head = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_default();
+    let head = tokio::time::timeout(Duration::from_secs(10), rx)
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default();
     assert!(
         head.starts_with("POST /v1/traces "),
         "the collector got no OTLP/HTTP trace request: {head:?}"

@@ -3,12 +3,12 @@
 //! last needs no Redis; the first two need no Redis unless they run.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::OnceCell;
 use adam_core::testing::test_env;
 use adam_error::{Classify, ErrorClass};
 use adam_memory::{Audience, LessonSettings, Memory, MemoryError, MemoryScope, Scrubber};
 use adam_memory_redis::RedisMemory;
 use std::net::TcpListener;
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The settings of the adapter under test: a scrubber that changes nothing.
@@ -18,8 +18,8 @@ fn settings() -> LessonSettings {
 
 /// The key prefix of this test process, so a run never reads a previous run's keys.
 fn prefix() -> &'static str {
-    static PREFIX: OnceLock<String> = OnceLock::new();
-    PREFIX.get_or_init(|| {
+    static PREFIX: OnceCell<String> = OnceCell::const_new();
+    adam_cell::get_or_init(&PREFIX, || {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|since| since.as_nanos())

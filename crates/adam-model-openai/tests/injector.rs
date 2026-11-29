@@ -3,7 +3,9 @@
 //! call that names no run sends nothing. Against a local mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -160,16 +162,14 @@ async fn a_call_that_names_no_run_sends_nothing() {
 /// the run and the attempt of each call it is asked about.
 #[derive(Default)]
 struct Retrying {
-    asked: Mutex<Vec<(Option<String>, u32)>>,
+    asked: Cell<Vec<(Option<String>, u32)>>,
 }
 
 #[async_trait]
 impl ModelCredentials for Retrying {
     async fn headers(&self, call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
         self.asked
-            .lock()
-            .unwrap()
-            .push((call.run.map(str::to_owned), call.attempt));
+            .with(|state| state.push((call.run.map(str::to_owned), call.attempt)));
         InjectedRun::new().headers(call).await
     }
 
@@ -215,7 +215,7 @@ async fn the_retry_after_a_401_names_the_run_too() {
             "streaming: {streaming}"
         );
         assert_eq!(
-            *provider.asked.lock().unwrap(),
+            provider.asked.get(),
             vec![(Some(ROOT.to_owned()), 0), (Some(ROOT.to_owned()), 1)]
         );
     }

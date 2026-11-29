@@ -3,8 +3,9 @@
 //! (status codes, SSE comment frames).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{
@@ -909,35 +910,31 @@ const EXT_UNDECLARED: &str = "https://example.org/extensions/undeclared/v1";
 #[derive(Clone)]
 struct Recording {
     inner: InMemoryBackend,
-    seen: Arc<Mutex<Vec<(&'static str, Caller)>>>,
+    seen: Arc<Cell<Vec<(&'static str, Caller)>>>,
 }
 
 impl Recording {
     fn note(&self, call: &'static str, caller: &Caller) {
-        self.seen.lock().unwrap().push((call, caller.clone()));
+        self.seen.with(|state| state.push((call, caller.clone())));
     }
 
     /// The extensions the caller of the last `call` carried.
     fn last(&self, call: &str) -> Vec<String> {
-        self.seen
-            .lock()
-            .unwrap()
-            .iter()
-            .rev()
-            .find(|(c, _)| *c == call)
-            .unwrap_or_else(|| panic!("no {call} call was made"))
-            .1
-            .extensions
-            .clone()
+        self.seen.read(|state| {
+            state
+                .iter()
+                .rev()
+                .find(|(c, _)| *c == call)
+                .unwrap_or_else(|| panic!("no {call} call was made"))
+                .1
+                .extensions
+                .clone()
+        })
     }
 
     fn subjects(&self) -> Vec<String> {
         self.seen
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|(_, c)| c.subject.clone())
-            .collect()
+            .read(|state| state.iter().map(|(_, c)| c.subject.clone()).collect())
     }
 }
 
@@ -1216,10 +1213,7 @@ async fn a_resubscribe_a_poll_and_a_cancel_activate_for_themselves() {
     for _ in 0..200 {
         if backend
             .seen
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(c, _)| *c == "subscribe")
+            .read(|state| state.iter().any(|(c, _)| *c == "subscribe"))
         {
             break;
         }

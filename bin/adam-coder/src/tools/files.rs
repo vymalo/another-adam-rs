@@ -340,7 +340,11 @@ mod swap_tests {
     }
 
     /// Run `swap` when the checkpoint `at` is reached for `slot`.
-    fn at(slot: &Path, checkpoint: &'static str, swap: impl Fn() + Send + 'static) -> race::Hook {
+    fn at(
+        slot: &Path,
+        checkpoint: &'static str,
+        swap: impl Fn() + Send + Sync + 'static,
+    ) -> race::Hook {
         race::on_checkpoint(slot, move |at, _| {
             if at == checkpoint {
                 swap();

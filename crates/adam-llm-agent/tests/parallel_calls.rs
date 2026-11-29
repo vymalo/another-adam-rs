@@ -6,9 +6,10 @@
 //! what runs beside what.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -33,20 +34,20 @@ fn call(id: &str, name: &str, args: Value) -> ToolCall {
 /// What the probes did, in the order it happened.
 #[derive(Default)]
 struct Log {
-    events: Mutex<Vec<String>>,
+    events: Cell<Vec<String>>,
     running: AtomicUsize,
     max_running: AtomicUsize,
     /// Calls that began, by call id.
-    starts: Mutex<HashMap<String, usize>>,
+    starts: Cell<HashMap<String, usize>>,
     /// Calls that ran to their end, by call id.
-    ends: Mutex<HashMap<String, usize>>,
+    ends: Cell<HashMap<String, usize>>,
     /// The arguments each call was given, by call id.
-    args: Mutex<HashMap<String, Value>>,
+    args: Cell<HashMap<String, Value>>,
 }
 
 impl Log {
-    fn count(map: &Mutex<HashMap<String, usize>>, id: &str) -> usize {
-        map.lock().unwrap().get(id).copied().unwrap_or(0)
+    fn count(map: &Cell<HashMap<String, usize>>, id: &str) -> usize {
+        map.read(|state| state.get(id).copied().unwrap_or(0))
     }
 
     fn starts(&self, id: &str) -> usize {
@@ -58,12 +59,12 @@ impl Log {
     }
 
     fn position(&self, event: &str) -> usize {
-        self.events
-            .lock()
-            .unwrap()
-            .iter()
-            .position(|e| e == event)
-            .unwrap_or_else(|| panic!("no event {event}: {:?}", self.events.lock().unwrap()))
+        self.events.read(|state| {
+            state
+                .iter()
+                .position(|e| e == event)
+                .unwrap_or_else(|| panic!("no event {event}: {:?}", self.events.get()))
+        })
     }
 
     fn max_running(&self) -> usize {
@@ -85,7 +86,7 @@ struct Probe {
     /// For a call that says `poison`: where it writes a journal entry that disagrees with its own.
     store: Option<DynStore>,
     /// What `files` calls saw of the room for files, by call id.
-    files_seen: Arc<Mutex<Vec<(String, u64)>>>,
+    files_seen: Arc<Cell<Vec<(String, u64)>>>,
 }
 
 impl Probe {
@@ -126,17 +127,17 @@ impl Tool for Probe {
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         let id = ctx.call_id().to_owned();
         let log = &self.log;
-        log.events.lock().unwrap().push(format!("start:{id}"));
-        log.args.lock().unwrap().insert(id.clone(), args.clone());
-        *log.starts.lock().unwrap().entry(id.clone()).or_default() += 1;
+        log.events.with(|state| state.push(format!("start:{id}")));
+        log.args
+            .with(|state| state.insert(id.clone(), args.clone()));
+        log.starts
+            .with(|state| *state.entry(id.clone()).or_default() += 1);
         let now = log.running.fetch_add(1, SeqCst) + 1;
         log.max_running.fetch_max(now, SeqCst);
         if let Some(want) = args.get("files").and_then(Value::as_u64) {
             // Ask for the room before the first await, as the calls of a segment start in order.
             self.files_seen
-                .lock()
-                .unwrap()
-                .push((id.clone(), ctx.files_left()));
+                .with(|state| state.push((id.clone(), ctx.files_left())));
             ctx.spend_files(want);
         }
         let ms = args.get("ms").and_then(Value::as_u64).unwrap_or(0);
@@ -184,8 +185,9 @@ impl Tool for Probe {
             out.reported = vec![RunId::new()];
             return Ok(out);
         }
-        log.events.lock().unwrap().push(format!("end:{id}"));
-        *log.ends.lock().unwrap().entry(id.clone()).or_default() += 1;
+        log.events.with(|state| state.push(format!("end:{id}")));
+        log.ends
+            .with(|state| *state.entry(id.clone()).or_default() += 1);
         Ok(ToolOutput::text(
             args.get("out")
                 .and_then(Value::as_str)
@@ -450,14 +452,13 @@ async fn calls_over_the_limit_queue_and_start_in_call_order() {
     let (rt, _, view) = h.run(2, "go", &log).await;
     assert_eq!(view.status, RunStatus::Done);
     assert_eq!(log.max_running(), 2);
-    let starts: Vec<String> = log
-        .events
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|e| e.starts_with("start:"))
-        .cloned()
-        .collect();
+    let starts: Vec<String> = log.events.read(|state| {
+        state
+            .iter()
+            .filter(|e| e.starts_with("start:"))
+            .cloned()
+            .collect()
+    });
     assert_eq!(
         starts,
         ["start:c1", "start:c2", "start:c3", "start:c4", "start:c5"]
@@ -1264,7 +1265,7 @@ async fn concurrent_calls_see_the_files_each_other_took() {
     let view = wait_terminal(&rt, run).await;
     worker.stop().await;
     assert_eq!(view.status, RunStatus::Done);
-    let seen = seen.lock().unwrap().clone();
+    let seen = seen.get();
     assert_eq!(seen[0], ("c1".to_owned(), 6 * 1024 * 1024));
     assert_eq!(
         seen[1],
@@ -1553,9 +1554,7 @@ impl Tool for Strict {
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         self.log
             .args
-            .lock()
-            .unwrap()
-            .insert(ctx.call_id().to_owned(), args.clone());
+            .with(|state| state.insert(ctx.call_id().to_owned(), args.clone()));
         let keys: Vec<&String> = args.as_object().unwrap().keys().collect();
         if keys != ["x"] {
             return Err(ToolError::Permanent(format!("unknown field in {keys:?}")));
@@ -1614,7 +1613,7 @@ async fn a_call_with_after_previous_waits_for_every_call_before_it_and_holds_the
         end_position(&log, "c1") < start_position(&log, "c3")
             && end_position(&log, "c2") < start_position(&log, "c3"),
         "the barrier waited for both: {:?}",
-        log.events.lock().unwrap()
+        log.events.get()
     );
     assert!(
         end_position(&log, "c3") < start_position(&log, "c4"),
@@ -1671,7 +1670,7 @@ async fn after_previous_never_reaches_the_tool_the_doom_loop_key_or_the_step() {
         ],
         "a strict tool accepted every call"
     );
-    let args = log.args.lock().unwrap().clone();
+    let args = log.args.get();
     assert_eq!(args["c1"], json!({"x": 1}));
     assert_eq!(args["c2"], json!({"x": 2}));
     assert_eq!(args["c3"], json!({"x": 3}));
@@ -1919,9 +1918,7 @@ impl Tool for Owner {
     async fn call(&self, ctx: &ToolCtx, args: Value) -> Result<ToolOutput, ToolError> {
         self.log
             .args
-            .lock()
-            .unwrap()
-            .insert(ctx.call_id().to_owned(), args);
+            .with(|state| state.insert(ctx.call_id().to_owned(), args));
         Ok(ToolOutput::text("owner"))
     }
 }
@@ -1985,9 +1982,7 @@ impl adam_llm_agent::ToolSource for Collides {
     ) -> Option<Result<ToolOutput, ToolError>> {
         self.log
             .args
-            .lock()
-            .unwrap()
-            .insert(ctx.call_id().to_owned(), args);
+            .with(|state| state.insert(ctx.call_id().to_owned(), args));
         Some(Ok(ToolOutput::text(format!("{name}:{}", ctx.call_id()))))
     }
 }
@@ -2021,7 +2016,7 @@ async fn a_source_tool_with_its_own_after_previous_keeps_it_and_the_others_still
         request.tools[1].parameters["properties"]["after_previous"]["type"],
         "boolean"
     );
-    let args = log.args.lock().unwrap().clone();
+    let args = log.args.get();
     assert_eq!(
         args["c1"],
         json!({"after_previous": "later"}),
@@ -2151,11 +2146,17 @@ impl adam_llm_agent::ToolSource for Mine {
         args: Value,
     ) -> Option<Result<ToolOutput, ToolError>> {
         let id = ctx.call_id().to_owned();
-        self.log.args.lock().unwrap().insert(id.clone(), args);
-        self.log.events.lock().unwrap().push(format!("start:{id}"));
+        self.log.args.with(|state| state.insert(id.clone(), args));
+        self.log
+            .events
+            .with(|state| state.push(format!("start:{id}")));
         tokio::time::sleep(Duration::from_millis(20)).await;
-        self.log.events.lock().unwrap().push(format!("end:{id}"));
-        *self.log.ends.lock().unwrap().entry(id.clone()).or_default() += 1;
+        self.log
+            .events
+            .with(|state| state.push(format!("end:{id}")));
+        self.log
+            .ends
+            .with(|state| *state.entry(id.clone()).or_default() += 1);
         Some(Ok(ToolOutput::text(format!("{name}:{id}"))))
     }
 }
@@ -2263,7 +2264,7 @@ async fn a_restart_with_another_limit_and_other_sources_keeps_the_recorded_order
             "{first} then {second}: {view:?}"
         );
         assert_eq!(h.journal(run).await, reference.0, "{first} then {second}");
-        let args = log.args.lock().unwrap().clone();
+        let args = log.args.get();
         assert_eq!(
             args["c2"],
             json!({"after_previous": "later", "k": 2}),
@@ -2276,16 +2277,12 @@ async fn a_restart_with_another_limit_and_other_sources_keeps_the_recorded_order
         );
         let last_c1_end = log
             .events
-            .lock()
-            .unwrap()
-            .iter()
-            .rposition(|e| e == "end:c1")
-            .unwrap();
+            .read(|state| state.iter().rposition(|e| e == "end:c1").unwrap());
         let c3_start = start_position(&log, "c3");
         assert!(
             end_position(&log, "c2") < c3_start && last_c1_end < c3_start,
             "{first} then {second}: the barrier held: {:?}",
-            log.events.lock().unwrap()
+            log.events.get()
         );
         let inputs = step_inputs(&h, run);
         for id in ["tool:c2", "tool:c3"] {
@@ -2357,7 +2354,7 @@ async fn a_parked_turn_keeps_its_order_in_the_snapshot_and_a_new_process_honours
     assert!(
         end_position(&log, "c2") < start_position(&log, "c3"),
         "the barrier came back from the snapshot: {:?}",
-        log.events.lock().unwrap()
+        log.events.get()
     );
 }
 
@@ -2433,7 +2430,7 @@ async fn every_after_previous_of_a_turn_is_a_barrier() {
     h.mock.push_text("done");
     let (_rt, _, view) = h.run(10, "go", &log).await;
     assert_eq!(view.status, RunStatus::Done);
-    let events = || log.events.lock().unwrap().clone();
+    let events = || log.events.get();
     assert!(
         end_position(&log, "c3") < start_position(&log, "c4"),
         "the second barrier waited for the call before it: {:?}",

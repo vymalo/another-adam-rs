@@ -121,11 +121,11 @@
 //! in `Debug` output.
 
 use std::path::PathBuf;
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use adam::AGENT_DIR_ENV;
 use adam_a2a::AccessTier;
+use adam_cell::Lazy;
 use adam_config::{Key, Kind, Settings};
 use adam_host::Placement;
 pub use adam_service::{ConfigError, McpSettings};
@@ -332,7 +332,7 @@ const CODER_KEYS: &[Key] = &[
 /// The table of `adam-coder`: [`adam_service::KEYS`] and the coder's own rows, one row for each
 /// variable [`Config`] reads (the removed ones apart, [`ENV_ONLY`]).
 pub fn keys() -> &'static [Key] {
-    static TABLE: LazyLock<Vec<Key>> = LazyLock::new(|| [adam_service::KEYS, CODER_KEYS].concat());
+    static TABLE: Lazy<Vec<Key>> = Lazy::new(|| [adam_service::KEYS, CODER_KEYS].concat());
     &TABLE
 }
 

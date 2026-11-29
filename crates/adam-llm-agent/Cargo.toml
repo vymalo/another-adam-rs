@@ -17,6 +17,7 @@ schema = ["dep:schemars", "schemars/derive"]
 
 [dependencies]
 adam-budget.workspace = true
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-core.workspace = true
 adam-otel.workspace = true
