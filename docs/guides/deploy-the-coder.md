@@ -38,7 +38,7 @@ flowchart LR
     coder --- pvc
     coder -->|"DATABASE_URL"| cnpg
     secret -.-> coder
-    coder -->|"chat completions"| gw
+    coder -->|"model API (Responses)"| gw
     coder -->|"git fetch, git push"| remote
     coder -->|"find and open pull request"| ghapi
 ```
@@ -65,7 +65,7 @@ flowchart LR
     front -->|"DATABASE_URL"| cnpg
     worker -->|"DATABASE_URL"| cnpg
     worker --- pvc
-    worker -->|"chat completions"| gw
+    worker -->|"model API (Responses)"| gw
     worker -->|"git, pull requests"| remote
 ```
 
