@@ -135,6 +135,18 @@ after a commit that names a different one), a shared
     `ADAM_TEST_SEED=<seed> ADAM_TEST_CASES=1` replays that case (case 0 uses the seed itself). `ADAM_TEST_CASES` (default
     32) and `ADAM_TEST_MAX_OPS` (default 20) set the counts; the **main counts** of the ADR are `ADAM_TEST_CASES=4096
     ADAM_TEST_MAX_OPS=80`. The seed defaults to 1 (a default run is the same everywhere); `ADAM_TEST_SEED=random` takes the clock, and the seed is printed on the first line.
+  * `races` and `store_races!(make)` (slice T2) are the store's invariants **under concurrency**. `make` is an
+    `async fn() -> Option<Stores>`: two handles over one database (two pools or clients, as two processes; the in-process
+    stores name one handle twice, `Stores::one`) built with a **small pool** (four connections), because every case runs
+    32 workers (`ADAM_TEST_RACE_WORKERS`) for 20 rounds (`ADAM_TEST_RACE_ROUNDS`). A barrier starts the workers
+    together and a round that takes over 60 s fails, so a deadlock is a failure. The fifteen cases check the answers
+    (one winner, the losers `Conflict`) and then the stored state read through the other handle: one winner per version,
+    no lost write, a write-key retry lands once, a loser leaves no body row and no blob reference, a shared digest
+    survives refusals, a claim never hands a run to two workers, a pinned run has one owner, a lease has one holder, a
+    busy conversation admits one open run, the journal keeps one entry per key, a journal append beside a purge leaves no
+    orphan, a push claim is exclusive, a push commit has one winner. Cases whose name carries `purge` sweep blobs and run
+    in the single-thread sweep group. Each adapter crate has a `[[test]] stronger_races` with
+    `required-features = ["stronger"]`.
   * What the generator leaves out, and why, is in the
     [agent page of ADR 0095](../../.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md).
 

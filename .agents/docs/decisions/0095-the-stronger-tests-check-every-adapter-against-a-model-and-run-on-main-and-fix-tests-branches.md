@@ -383,3 +383,92 @@ A third defect, found while fixing the second: the cleanup of a lost compare-and
 **Cost.** None on the success path: the order of the statements is unchanged for MongoDB, and SQLite runs the same statements in the other order. A refused MongoDB commit now runs the cleanup (one read of the head, one delete of the rows, one delete of the references: the same as a lost compare-and-set already did). No phase-D harness run was needed: the harnesses measure the success path, and its round trips are the same. The rows and references of a refused MongoDB commit are visible for the span between their insert and the cleanup, as a lost commit's always were; every reader ignores rows the head does not name, and the sweep keeps a blob alive for that span only.
 
 **Left as it was.** Two commits of one run racing with the same digest, one of them inserting it and the other skipping it as present: if the inserter loses and cleans up, the winner's reference is gone. It needs a transaction MongoDB does not have; the winner's head names no digest only for a v4 run. Recorded for T2 (the races).
+
+*Amended 2026-11-29 (T2):* the race above was closed in slice T2; see "Slice T2 built" below.
+
+
+## Slice T2 built (2026-11-29)
+
+Branch `fix/tests/store-races`, on `main` after #705 (the refused commits). The tests are the **low** tier; two adapter fixes, both MongoDB (the blob references; the version a refused append names), are **medium** (its own commit, the case is its regression). Not built here: the scheduler shim, the fault and skew cases (T3), the budgets (T4), the workflow (T5), `Memory` and `Evidence` models (T6), `Load` for the old race cases (T7).
+
+### What exists
+
+| Piece | Where |
+|---|---|
+| `Stores` (two handles over one database), `Load` (`ADAM_TEST_RACE_WORKERS` 32, `ADAM_TEST_RACE_ROUNDS` 20), `together` (a barrier, and 60 s per round: a deadlock fails) | `crates/adam-store-testkit/src/races.rs` |
+| `store_races!(make)`: one test per case, `make: async fn() -> Option<Stores>` | `crates/adam-store-testkit/src/properties.rs` (end of file) |
+| The invocations (feature `stronger`, `[[test]] stronger_races`) | `crates/adam-store-{postgres,mongodb,sqlite}/tests/stronger_races.rs`, `crates/adam-store-testkit/tests/stronger_races.rs` |
+
+PostgreSQL and MongoDB build **two stores with a pool of four** (`PgConfig::pool(4)`, `max_pool_size = 4`), so a round of 32 workers has eight connections at most. Every case checks the answers (exactly one `Ok`, every loser a `Conflict` that names the version the winner reached) and then the stored state read through the other handle.
+
+| Invariant | Case |
+|---|---|
+| one winner per version; the stored state is the winner's | `commits_have_one_winner_per_version` (three versions per round) |
+| no lost write | `no_lost_write` (read, append, commit, reload on `Conflict`) |
+| a write-key retry lands once | `a_write_key_retry_lands_once`, `a_replay_overlapping_its_original_applies_once` |
+| a refused write changes nothing | `a_loser_leaves_no_body_rows` (a compaction race, then an append race; the next append is not poisoned), `a_loser_leaves_no_blob_reference_purge` (a digest per attempt: only the winner's survives a sweep) |
+| blob references survive commit, refusal and purge | `a_shared_digest_survives_refusals_purge` (N commits naming one digest, then stale commits naming a digest the run holds) |
+| a claim never hands a run to two workers | `a_claim_never_hands_a_run_to_two_workers`, `a_pinned_run_has_one_owner` |
+| one holder per lease | `a_lease_has_one_holder` (claim; owner renew against other workers' release and renew; renew against takeover after expiry: exactly one of the two) |
+| a busy conversation admits one open run | `a_busy_conversation_admits_one_open_run` (creates; a close against creates; two finished runs re-opening) |
+| the journal keeps one entry per key | `the_journal_keeps_one_entry_per_key`, `the_journal_and_a_purge_race_leave_no_orphan_purge` |
+| push claim exclusive, push commit one winner | `a_push_claim_is_exclusive`, `push_commits_have_one_winner` (also a replacement against a commit) |
+
+Names with `purge` fall in the nextest group of the global sweeps; the libtest path takes `BLOB_SUITE`. A sweep skips a run another transaction holds (`purge_finished`: "the count may be short"), so the journal case purges again once the writers are gone.
+
+### Bug found and fixed: MongoDB, a loser took the winner's blob reference (medium)
+
+`a_shared_digest_survives_refusals_purge`, red on `main` after #705 on the first run (32 workers; two are enough): `_id = <run>:<digest>` made two attempts at one version naming one digest meet at one document. Attempt A inserts it, attempt B gets the duplicate key and skips it, B wins the compare-and-set, A loses and `undo_refused` deletes the document: B's head now has no reference and `purge_blobs` collects the blob. (#705 removed the older form of this, a loser deleting a reference an earlier commit made.)
+
+Proposed fixes: (1) a reference per `(run, digest, attempt)`; (2) the cleanup conditional on the head (a v4 run's head names no digest, so it protects nothing); (3) the winner writes its references again after the compare-and-set (closes nothing: the loser's delete can still follow). Chosen: **(1)**, small and inside 0094's design (no transaction, the order rows, references, compare-and-set stays): `_id = <run>:<digest>:<attempt>` with a fresh `Uuid` per `commit_run` call, `insert_run_blobs` returns the `(_id, digest)` it wrote, `delete_loser` deletes those `_id`s except a digest the head names. Readers match on `run_id` and `digest`, never on the `_id`, so documents of the earlier form are read unchanged. Cost: a run that names one digest in several commits has several documents for it (a commit names only the digests it adds); the commit's statements are the same. With the old code the case fails 20 of 20; with the fix it passes on every soak run.
+
+### Second finding: MongoDB, a `Conflict` that names the version it expected (medium, fixed)
+
+`a_loser_leaves_no_body_rows` (the append race), red on about one run in five at 32 workers on the unfixed code: `Conflict { expected: 3, actual: 3 }`. Two attempts append at version 3 with different rows at one slot; A inserts first, B finds A's live row, answers `Conflict` and reads the version, which A has not moved yet. PostgreSQL, SQLite and the memory store serialise on the run and always name the winner's version (`expected + 1`); the trait says a `Conflict` is "another writer moved the run's version first". Every case asserts `actual == expected + 1` of a loser, and the assertion was **not** relaxed.
+
+Proposed fixes: (1) wait for the version to move, with a timer (needs `tokio` as a runtime dependency of the adapter, which has it only for tests); (2) re-read the version a bounded number of round trips (no new dependency; chosen); (3) answer `expected + 1` (a guess: the other attempt may die). Implemented (2): `version_after_a_live_conflict` re-reads up to 200 times while the version is still `expected`; if the other attempt died, the answer is the version the run is at, which is true. The path is the rare one (a live foreign row). With it the case passes 40 of 40 single runs and 12 of 12 whole-binary runs on MongoDB.
+
+### Mutations (each applied alone to the source, then reverted; `20` runs of nextest on the cases that failed in a first whole-binary run)
+
+PostgreSQL, fresh table prefix per mutation. "Race" is a `store_races!` case, "gate" is an existing deterministic PostgreSQL case in `tests/concurrency.rs`, `tests/claim.rs` or `tests/purge.rs` (a second connection holds the lock, 0094's L1 table).
+
+| Mutation | Caught by | n/20 |
+|---|---|---|
+| `commit_run`: the run lock removed | races `commits_have_one_winner_per_version`, `no_lost_write`, `a_write_key_retry_lands_once`, `a_loser_leaves_no_body_rows`, `a_loser_leaves_no_blob_reference_purge`, `a_shared_digest_survives_refusals_purge`, `a_busy_conversation_admits_one_open_run` (each) | 20 |
+| `commit_run`: `FOR UPDATE` for `FOR NO KEY UPDATE` | gate `each_write_function_takes_the_weakest_lock_that_serialises_it` (no answer differs: a journal append waits longer) | 20 |
+| `claim_due`: the row lock and `SKIP LOCKED` removed | races `a_claim_never_hands_a_run_to_two_workers`, `a_pinned_run_has_one_owner`, `a_lease_has_one_holder` (each) | 20 |
+| `claim_due`: `SKIP LOCKED` removed, the lock kept | gates `a_claim_skips_a_run_another_claim_holds`, `a_run_claim_skips_a_row_another_transaction_holds`; **no race case**: a claim that waits returns the same rows | 20 |
+| `journal_put`: `FOR KEY SHARE` removed | **nothing**: equivalent, the foreign-key check of the insert takes the same lock (2 whole runs, no failure) | 0 |
+| `push_commit`: the row lock removed | races `push_commits_have_one_winner`; gates `a_push_commit_locks_its_row_first`, `push_commits_and_claims_have_one_winner` (each) | 20 |
+| `push_claim_due`: the lock and `SKIP LOCKED` removed | race `a_push_claim_is_exclusive`; gates `a_push_claim_skips_a_row_another_transaction_holds`, `push_commits_and_claims_have_one_winner` (each) | 20 |
+| `push_claim_due`: `SKIP LOCKED` removed | gate `a_push_claim_skips_a_row_another_transaction_holds` only | 20 |
+| `purge_finished`: `SKIP LOCKED` removed | gate `a_purge_skips_a_run_another_transaction_holds` only | 20 |
+| `gc_body`: the run lock removed | gate `gc_body_waits_for_the_run_row_lock` only | 20 |
+| MongoDB `commit_run` as on `main` after #705 (reference `_id` per run and digest) | race `a_shared_digest_survives_refusals_purge` | 20 |
+
+SQLite (`binary(stronger_races)`, one connection, so one writer at a time):
+
+| Mutation | Result |
+|---|---|
+| `version_step` trigger never fires | not caught (0 of 2): the compare in the `UPDATE` already allows only +1; defence in depth |
+| `body_slot` trigger removed | not caught (0 of 2): the version compare comes first in the one `BEGIN IMMEDIATE` transaction, so a loser never reaches an occupied slot; a **sequential** case (a commit at the current version with an explicit generation and another writer's message at an occupied slot, 0095's open question 2) would; not generated |
+| the `gc_body` trigger collects the head's own generation | not caught (0 of 2): the trigger spares everything younger than an hour of the commit's clock; needs a clock for the commit (T3, skew) |
+
+So the lock mutations T1 left uncaught are all caught, by a race case where the lock changes an answer and by a deterministic gate where it changes only who waits; the one unobservable lock (`journal_put`'s `FOR KEY SHARE`) is an equivalent mutant, and the two SQLite triggers and the head-generation collection need T3.
+
+### Run times (debug build, one VM, the databases local)
+
+The whole `stronger_races` binary of the four crates in one nextest run: about 25 s (PostgreSQL about 28 s alone, MongoDB about 15 s, SQLite about 3 s, the memory store under 1 s); ten soak runs in a row, no failure (table below).
+
+### Deviations
+
+* **`Stores` and `Load`, not `(DynStore, Load)`:** two instances need two handles. The case functions are `pub async fn name(stores: Stores, load: Load)`.
+* **SQLite and the memory store have one handle** (`Stores::one`): SQLite refuses a second process on a file by a lock (0094 phase C), the memory store has no second process. SQLite still has 32 workers on its one connection.
+* **The scheduler shim** (a seeded gate between calls for the memory store and SQLite) is not built: with one writer at a time the cases already hold on both; revisit with T3.
+* **The PostgreSQL gates are not new**: 0094's existing cases hold the lock from a second connection and are the gate for every mutation a race cannot observe. They run in the ordinary PostgreSQL test run, not behind `stronger`.
+* **A same-key duplicate that overlaps its original** may be answered `Ok` (the recorded record) or `Conflict` at the version the winner reached; `a_write_key_retry_lands_once` accepts both and requires one version step and one record among the `Ok`s.
+* **Not tested, by contract:** a sweep against a commit that names a blob already past the cutoff (the documented window of `purge_finished`; no foreign key ties a reference to its blob).
+
+### Left for T3 and later
+
+The fault suite and skew (the grace of an hour, the body-slot trigger by a sequential case), the budgets, the workflow and CI (`stronger_races` is not in `.config/nextest.toml` or CI yet; the `purge` names are already in the sweep group), `Load` for the older race cases in the conformance suite (T7).

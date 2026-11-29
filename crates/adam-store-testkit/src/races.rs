@@ -5,7 +5,7 @@
 //! connections) and a [`Load`] (workers and rounds). Every case follows one shape:
 //!
 //! 1. a round sets up its rows (an agent name of its own, so rounds never see each other);
-//! 2. [`together`] starts `workers` tasks behind a barrier, alternating between the two handles, and
+//! 2. `together` starts `workers` tasks behind a barrier, alternating between the two handles, and
 //!    bounds the round at [`ROUND_LIMIT`]: a store that deadlocks fails the case instead of hanging it;
 //! 3. when the dust settles the case checks the **answers** (exactly one winner, a loser is a
 //!    `Conflict`) and the **stored state** read through the other handle (what a loser must have left
