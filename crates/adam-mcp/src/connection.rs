@@ -136,9 +136,13 @@ impl Recipe {
                     // A redirect could carry the request, and its headers, somewhere nobody named.
                     .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(Duration::from_secs(10))
-                    // No connection is kept idle: a stale one is the classic cause of a request
-                    // that fails once after the server restarted.
-                    .pool_max_idle_per_host(0)
+                    // A short idle pool: a connection reused within 30 s skips the handshake, and
+                    // one the server dropped while it sat idle is not reused (reqwest checks it
+                    // before a request), so the failure the empty pool avoided does not come back
+                    // (ANR-1669). The transport still reconnects itself once per call, never
+                    // inside a request, so a tool call is never sent twice behind our back.
+                    .pool_max_idle_per_host(4)
+                    .pool_idle_timeout(Duration::from_secs(30))
                     .user_agent(concat!("adam-mcp/", env!("CARGO_PKG_VERSION")))
                     // No overall timeout: it would cut the response streams (SSE) of a call
                     // that takes a while. Calls have their own timeout.
