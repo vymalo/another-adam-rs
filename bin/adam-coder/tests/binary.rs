@@ -263,8 +263,9 @@ fn failure(p: &Proc) -> Value {
     lines[0]["fields"].clone()
 }
 
-/// `MODEL_WIRE` (ADR 0097): `anthropic` (not built) and a word that is no wire exit 78 naming the
-/// variable, and so does a setting that only fits the chat wire when the wire is the default.
+/// `MODEL_WIRE` (ADR 0097): a word that is no wire exits 78 naming the variable, and so does a
+/// setting of another wire (`MODEL_ANTHROPIC_*` off the Messages wire, a chat-only one on it, or on
+/// the default).
 #[tokio::test]
 async fn an_unbuilt_or_unknown_model_wire_exits_78() {
     let tmp = tempfile::tempdir().unwrap();
@@ -279,9 +280,30 @@ async fn an_unbuilt_or_unknown_model_wire_exits_78() {
             failure(&p)["error"].as_str().unwrap().to_owned()
         }
     };
-    for (word, says) in [("anthropic", "not built yet"), ("grpc", "must be")] {
+    for (word, says) in [("grpc", "must be")] {
         let err = refused(vec![("MODEL_WIRE", word)]).await;
         assert!(err.contains("MODEL_WIRE") && err.contains(says), "{err}");
+    }
+    for (wire, name, value, says) in [
+        ("anthropic", "MODEL_ANTHROPIC_AUTH", "basic", "must be"),
+        (
+            "anthropic",
+            "MODEL_ECHO_REASONING",
+            "reasoning",
+            "MODEL_WIRE=chat",
+        ),
+        (
+            "chat",
+            "MODEL_ANTHROPIC_AUTH",
+            "bearer",
+            "only fits MODEL_WIRE=anthropic",
+        ),
+    ] {
+        let err = refused(vec![("MODEL_WIRE", wire), (name, value)]).await;
+        assert!(
+            err.contains(name) && err.contains(says),
+            "{wire} {name}: {err}"
+        );
     }
     let err = refused(vec![("MODEL_ECHO_REASONING", "reasoning")]).await;
     assert!(
@@ -297,7 +319,7 @@ async fn the_process_starts_on_each_model_wire_and_on_none() {
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
-    for wire in [Some("responses"), Some("chat"), None] {
+    for wire in [Some("responses"), Some("chat"), Some("anthropic"), None] {
         let mut env = valid_env(&db.url(), tmp.path());
         env.retain(|(k, _)| k != "MODEL_WIRE");
         if let Some(wire) = wire {

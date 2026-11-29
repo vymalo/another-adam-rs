@@ -16,8 +16,9 @@ runs over this client in `tests/conformance.rs`. Its siblings are
 [`adam-model-openai`](../adam-model-openai/README.md) (chat completions) and
 [`adam-model-responses`](../adam-model-responses/README.md).
 
-**Not selectable in a binary yet.** No crate depends on this one; `MODEL_WIRE` and the default flip
-are slice W6. A host that embeds adam can use it today. The agent-side notes are in
+**Selectable in the binaries.** `MODEL_WIRE=anthropic` builds it in `adam-service`
+(`MODEL_BASE_URL`, `MODEL_API_KEY`, `MODEL_ANTHROPIC_AUTH`, `MODEL_ANTHROPIC_VERSION`); tool search and `thinking`
+are not settings there. A host that embeds adam can use it directly. The agent-side notes are in
 [the evidence page of ADR 0097](../../.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md).
 
 ## API at a glance

@@ -86,6 +86,49 @@ pub fn text_reply(text: &str) -> Value {
     })
 }
 
+/// An Anthropic Messages reply with one text block (ADR 0097).
+pub fn messages_text_reply(text: &str) -> Value {
+    json!({
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "test-model",
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 1, "output_tokens": 1}
+    })
+}
+
+/// The response to a `POST /messages` `request` answered with `reply`: the event stream the
+/// request asks for with `"stream": true`, or JSON.
+pub fn messages_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
+    let streaming =
+        serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
+    if !streaming {
+        return wiremock::ResponseTemplate::new(200).set_body_json(reply);
+    }
+    let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+    let events = [
+        json!({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+            "model": "test-model", "content": [], "stop_reason": null,
+            "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+        json!({"type": "message_stop"}),
+    ];
+    let body: String = events
+        .iter()
+        .map(|e| {
+            format!(
+                "event: {}\ndata: {e}\n\n",
+                e["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    wiremock::ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body)
+}
+
 /// A Responses API reply that calls one tool.
 pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
     json!({

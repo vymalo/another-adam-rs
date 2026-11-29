@@ -202,3 +202,28 @@ async fn the_responses_wire_carries_the_variables_in_its_own_shape() {
     assert!(body.get("reasoning").is_none(), "{body}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The Messages wire, from the variables to the bytes: the path under the base URL, `max_tokens`
+/// (the API requires one), the `system` and `messages` shape and an extra-body member.
+#[tokio::test]
+async fn the_anthropic_wire_carries_the_variables_in_its_own_shape() {
+    let (path, body) = sent_on(
+        "anthropic",
+        &[(
+            "MODEL_EXTRA_BODY",
+            r#"{"metadata_note":"x","thinking":{"type":"adaptive"}}"#,
+        )],
+        None,
+    )
+    .await;
+    assert_eq!(path, "/v1/messages");
+    assert!(body["max_tokens"].as_u64().is_some_and(|n| n > 0), "{body}");
+    assert!(
+        body["messages"].is_array() && body.get("input").is_none(),
+        "{body}"
+    );
+    assert_eq!(body["thinking"]["type"], "adaptive", "{body}");
+    assert_eq!(body["metadata_note"], "x");
+    assert!(body.get("prompt_cache_key").is_none(), "{body}");
+    assert!(body.get("store").is_none(), "{body}");
+}

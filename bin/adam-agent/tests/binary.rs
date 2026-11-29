@@ -21,7 +21,7 @@ use futures::StreamExt;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
 const PUBLIC_URL: &str = "http://agent.test:8080/";
@@ -1500,18 +1500,44 @@ async fn export_writes_the_runs_of_the_folder_as_records() {
 
 // ------------------------------------------------------------------- the model wire (ADR 0097)
 
-/// `MODEL_WIRE` is read before anything is opened: `anthropic` (not built) and a word that is no
-/// wire are configuration problems, exit 78, naming the variable.
+/// `MODEL_WIRE` is read before anything is opened: a word that is no wire, a setting of another
+/// wire (`MODEL_ANTHROPIC_*` off the Messages wire, `MODEL_ECHO_REASONING` on it) are configuration
+/// problems, exit 78, naming the variable.
 #[tokio::test]
 async fn an_unbuilt_or_unknown_model_wire_exits_78_before_anything_starts() {
     let agent = assistant();
-    for (word, says) in [("anthropic", "not built yet"), ("grpc", "must be")] {
+    for (word, says) in [("grpc", "must be")] {
         let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", agent.path());
         env.retain(|(k, _)| k != "MODEL_WIRE");
         env.push(pair("MODEL_WIRE", word));
         let err = refused(&env, 78).await;
         assert!(err.contains("MODEL_WIRE") && err.contains(says), "{err}");
         assert!(!err.contains("connecting to Postgres"), "{err}");
+    }
+    for (wire, name, value, says) in [
+        ("anthropic", "MODEL_ANTHROPIC_AUTH", "basic", "must be"),
+        (
+            "anthropic",
+            "MODEL_ECHO_REASONING",
+            "reasoning",
+            "MODEL_WIRE=chat",
+        ),
+        (
+            "chat",
+            "MODEL_ANTHROPIC_VERSION",
+            "2023-06-01",
+            "only fits MODEL_WIRE=anthropic",
+        ),
+    ] {
+        let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", agent.path());
+        env.retain(|(k, _)| k != "MODEL_WIRE");
+        env.push(pair("MODEL_WIRE", wire));
+        env.push(pair(name, value));
+        let err = refused(&env, 78).await;
+        assert!(
+            err.contains(name) && err.contains(says),
+            "{wire} {name}: {err}"
+        );
     }
     // A setting that only fits the chat wire is refused on the default wire, never ignored.
     let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", agent.path());
@@ -1531,7 +1557,7 @@ async fn the_process_starts_on_each_model_wire_and_on_none() {
         return;
     };
     let agent = assistant();
-    for wire in [Some("responses"), Some("chat"), None] {
+    for wire in [Some("responses"), Some("chat"), Some("anthropic"), None] {
         let mut env = valid_env(&db.url(), agent.path());
         env.retain(|(k, _)| k != "MODEL_WIRE");
         if let Some(wire) = wire {
@@ -1594,6 +1620,75 @@ async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
         );
         assert_eq!(seen[0]["tools"][0]["type"], "function");
         assert_eq!(seen[0]["tools"][0]["name"], "ask_user", "{}", seen[0]);
+    }
+    p.stop_cleanly().await;
+    db.finish().await;
+}
+
+/// A Messages run, end to end: `MODEL_WIRE=anthropic` with a gateway prefix in the base URL, a
+/// gateway that only answers `POST /anthropic/v1/messages` for the key in `x-api-key` (and the
+/// version header), a task over A2A that completes with the persona's words, and a request in the
+/// Messages shape (`system`, `messages`, `max_tokens`, no chat or Responses members).
+#[tokio::test]
+async fn a_run_on_the_anthropic_wire_talks_messages_to_the_gateway() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let model = MockServer::start().await;
+    let seen = Arc::new(Cell::new(Vec::<Value>::new()));
+    struct Answer(Arc<Cell<Vec<Value>>>);
+    impl Respond for Answer {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            self.0.with(|seen| seen.push(body.clone()));
+            let system = body["system"]
+                .as_str()
+                .or_else(|| body["system"][0]["text"].as_str())
+                .unwrap_or_default();
+            match greeting_for(system) {
+                Some(g) => common::messages_response(request, &common::messages_text_reply(&g)),
+                None => ResponseTemplate::new(500).set_body_string("no persona lines"),
+            }
+        }
+    }
+    Mock::given(method("POST"))
+        .and(path("/anthropic/v1/messages"))
+        .and(header("x-api-key", "test-key"))
+        .and(header("anthropic-version", "2023-06-01"))
+        .respond_with(Answer(seen.clone()))
+        .mount(&model)
+        .await;
+    let agent = chat();
+    let mut env = valid_env(&db.url(), agent.path());
+    env.retain(|(k, _)| k != "MODEL_WIRE" && k != "MODEL_BASE_URL" && k != "MODEL_API_KEY");
+    env.push(pair("MODEL_WIRE", "anthropic"));
+    env.push(pair(
+        "MODEL_BASE_URL",
+        format!("{}/anthropic/v1", model.uri()),
+    ));
+    env.push(pair("MODEL_API_KEY", "test-key"));
+    let mut p = Proc::spawn(&env);
+    let addr = p.ready().await;
+    let (state, said) = talk(addr, "hi").await;
+    assert_eq!(state, TaskState::Completed, "{said}\n{}", p.logs());
+    assert_eq!(said, "Hi! I'm Chat. I talk things through with you.");
+    {
+        let seen = seen.get();
+        assert_eq!(seen.len(), 1, "one model turn: {seen:?}");
+        assert_eq!(seen[0]["model"], "test-model");
+        assert!(
+            seen[0]["max_tokens"].as_u64().is_some_and(|n| n > 0),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[0]["messages"].is_array(), "{}", seen[0]);
+        assert!(seen[0].get("input").is_none() && seen[0].get("store").is_none());
+        assert_eq!(seen[0]["tools"][0]["name"], "ask_user", "{}", seen[0]);
+        assert!(
+            seen[0]["tools"][0]["input_schema"].is_object(),
+            "{}",
+            seen[0]
+        );
     }
     p.stop_cleanly().await;
     db.finish().await;

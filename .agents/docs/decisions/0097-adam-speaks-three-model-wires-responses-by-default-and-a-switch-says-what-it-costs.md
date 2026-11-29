@@ -292,3 +292,22 @@ blocks is accepted, and the cache effect on the live API (no live test: none was
 required) and for `anthropic-version`; `MODEL_ECHO_REASONING` and a profile's chat-only `reasoningWire` are exit 78 on it; the chart value `modelWire`
 allows `anthropic`; `docs/reference/environment.md` and the compose mock for `/v1/messages`; `tools/tls-provider/check.sh` already lists the crate. A switch
 to or from this wire is W4's warning: the thinking is lost, the cache is lost.
+
+## Slice W5/W6 follow-up built (2026-11-29): `MODEL_WIRE=anthropic` is selectable
+
+`ModelConfig::client` (`crates/adam-service/src/config.rs`) builds `AnthropicClient` for `Wire::Anthropic` from the same `credentials()` as the other two wires
+(the key is `StaticKeyHeader("x-api-key")`, or a bearer with `MODEL_ANTHROPIC_AUTH=bearer`; the injector, the device grant and the signed requests wrap either),
+the CA roots, context window, images, extra body and profiles. The base URL carries the gateway prefix (`…/anthropic/v1`); the path stays `/messages` and is
+not a setting (the W5 note said none was required). New variables: `MODEL_ANTHROPIC_AUTH` (`x-api-key` default, `bearer`) and `MODEL_ANTHROPIC_VERSION`
+(`2023-06-01` default); both are startup problems on another wire (`parse_anthropic`), as are an unknown auth word or a version that is not a plain word.
+C2 rows: `model.anthropic.auth`, `model.anthropic.version` (`crates/adam-service/src/keys.rs`).
+
+**Deviations from the W5 notes, to check.** `MODEL_ECHO_REASONING` and a chat-shaped `MODEL_EXTRA_BODY` (`reasoning_effort`, `max_completion_tokens`,
+`stream_options`) are exit 78 on this wire, as written. A profile whose `reasoningWire` is `thinking_budget` is **accepted**: it is this wire's own `thinking`
+shape (`crates/adam-model-anthropic/README.md`), so refusing it would make a documented feature unreachable; the other two words stay accepted, as on
+Responses. `thinking` in `MODEL_EXTRA_BODY` is accepted for the same reason. Tool search and a fixed `thinking` (`with_tool_search`, `with_thinking`) are **not**
+settings in this slice. Tests: `config.rs` `the_anthropic_settings_parse_and_fit_their_wire_only`, `a_setting_for_another_wire_is_a_problem_on_anthropic`,
+`the_client_speaks_the_wire_that_was_asked_for`; `crates/adam-service/tests/model_auth.rs` `the_anthropic_wire_posts_messages_with_the_chosen_key_header` (path,
+`x-api-key` or bearer, `anthropic-version`, the injector); `model_wire.rs` `the_anthropic_wire_carries_the_variables_in_its_own_shape`;
+`bin/adam-agent/tests/binary.rs` `a_run_on_the_anthropic_wire_talks_messages_to_the_gateway` (needs PostgreSQL 18, **not run locally**: only 16 here) and
+the 78 and start tests of both binaries. Chart: `config.modelAnthropicAuth`, `config.modelAnthropicVersion` (`deploy/coder`, rendered only when set).
