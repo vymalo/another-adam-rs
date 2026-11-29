@@ -499,6 +499,14 @@ mod tests {
                 "postgresql://localhost/adam",
                 MemoryStore::Postgres("postgresql://localhost/adam".into()),
             ),
+            (
+                "redis://:hunter2@cache:6379/0",
+                MemoryStore::Redis("redis://:hunter2@cache:6379/0".into()),
+            ),
+            (
+                "rediss://cache:6380",
+                MemoryStore::Redis("rediss://cache:6380".into()),
+            ),
         ] {
             vars.insert(MEMORY_URL_ENV.into(), url.into());
             assert_eq!(
@@ -507,7 +515,7 @@ mod tests {
                 "{url}"
             );
         }
-        vars.insert(MEMORY_URL_ENV.into(), "redis://localhost".into());
+        vars.insert(MEMORY_URL_ENV.into(), "memcached://localhost".into());
         let error = parse(&vars).unwrap_err();
         assert!(
             error

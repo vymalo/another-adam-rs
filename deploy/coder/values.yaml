@@ -181,7 +181,7 @@ config:
   siMemoryClaim: ""
   memory:
     # MEMORY_URL, the deployment's L2 store, from a Secret you made (never a literal: the URL may carry a
-    # password). The key holds a `postgres://` or `mongodb://` URL. Both empty: no L2, and L1 alone works.
+    # password). The key holds a `postgres://`, `mongodb://` or `redis://`/`rediss://` URL. Both empty: no L2, and L1 alone works.
     # Approved lessons also follow a prepared repository's AGENTS.md. Roles that run workers only.
     urlSecret:
       name: ""
