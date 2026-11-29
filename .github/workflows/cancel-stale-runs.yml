@@ -49,18 +49,18 @@ jobs:
           set -eu
           if [ "$EVENT" = delete ]; then
             branch=$DELETED_REF
-            head_repo=$REPO
-            closed_at=
+            repo_of_head=$REPO
+            closed_since=
           else
             branch=$HEAD_REF
-            head_repo=$HEAD_REPO
-            closed_at=$CLOSED_AT
+            repo_of_head=$HEAD_REPO
+            closed_since=$CLOSED_AT
           fi
           if [ -z "$branch" ] || [ "$branch" = "$DEFAULT_BRANCH" ]; then
             echo "::notice::no branch to clean up, or the default branch: nothing cancelled"
             exit 0
           fi
-          if [ "$head_repo" != "$REPO" ]; then
+          if [ "$repo_of_head" != "$REPO" ]; then
             echo "::notice::the head branch is in another repository (a fork): nothing cancelled"
             exit 0
           fi
@@ -76,7 +76,7 @@ jobs:
                 break
               }
               total=$(printf '%s' "$body" | jq '.workflow_runs | length')
-              ids=$(printf '%s' "$body" | jq -r --arg b "$branch" --arg r "$REPO" --arg self "$RUN_ID" --arg closed "$closed_at" '
+              ids=$(printf '%s' "$body" | jq -r --arg b "$branch" --arg r "$REPO" --arg self "$RUN_ID" --arg closed "$closed_since" '
                 .workflow_runs[]
                 | select(.head_branch == $b
                     and .head_repository.full_name == $r
