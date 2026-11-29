@@ -5,6 +5,8 @@ Nothing was built when this was accepted; M1, M2a, the M4 memory tools (partly),
 and Redis adapters are built since (see the amendments below). The evidence behind this page (the paper, the
 code it was checked against, the code index, the proposals for a memory protocol) is in [the agent page](../../.agents/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md).
 
+**Amended 2026-11-29.** [ADR 0096](0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) makes the promotion pass of decisions 8 and 9 a port with a built-in adapter and an A2A delegating adapter, and answers open question 6: the L1 half runs in each process that holds an L1 folder, the judge half is idempotent and runs from a scheduled run ([ADR 0060](0060-schedules-are-parked-runs.md)). Decisions 1 to 12 stand as written.
+
 **Amended 2026-11-29.** `MEMORY_URL` now takes `redis://` and `rediss://` in `adam-agent` and `adam-coder` (`MemoryStore::Redis`, the `adam-memory-redis` adapter, scope the agent's name).
 
 **Amended 2026-11-28 (ANR-1292).** The PostgreSQL L2 adapter is built: `PgMemory`, the `memory`
