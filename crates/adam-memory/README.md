@@ -315,6 +315,19 @@ let draft = lesson_draft(candidate, &approve, "reviewer-1").expect("an approval"
 # }
 ```
 
+### The promotion pass
+
+`PromotionPass` is the port above those four (slice P1 of [ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)):
+`run(&PassInput) -> Result<PassReport, PassError>` is one turn of L1 to L2. `BuiltinPass` is its default adapter
+and composes `evidence()`, `Evidence::submit` and `gather`, `candidates()`, a `Reviewer`, `lesson_draft` and
+`Memory::record`. It is **idempotent** (evidence is an upsert, a held lesson is never a candidate, a lesson is keyed
+once). The **watermark** (`PassInput::watermark`) selects which L1 problems are resubmitted; the judge always reads
+the whole `window`, so a *deferred* candidate is asked about again. The caller moves its watermark to
+`PassReport::next_watermark` only on `Ok`; a judge that answers none of the candidates is `PassError::Judge`
+(`Transient` for an unreachable reviewer), so a failed pass advances nothing. A rejection writes nothing; a reviewer
+error on one candidate defers it (`Deferral`, a closed enum); a backend failure of `record` fails the pass.
+`PassInput`, `PassReport` and `PassError` are `#[non_exhaustive]`. No schedule, environment variable or A2A here (slices P2, P3).
+
 ## Bounds
 
 `Limits::default()` is the ADR's: 64 problems per scope, 16 attempts per problem, 1 KiB a text
@@ -410,11 +423,15 @@ through an explicit `Rule` (how a host's wrapper is held to the cases). No datab
 `reviewer.rs` prove that a rejected candidate never yields a draft, that an approved one's draft is recorded
 as one active lesson (also after a retried pass), and the `ReviewError` class table.
 
+`cargo test -p adam-memory --test pass` runs
+[`promotion_pass_conformance!`](../adam-memory-testkit/README.md) against `BuiltinPass` (a scripted reviewer over
+in-process L1, evidence and lessons).
+
 The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound and `WilsonLowerBound` against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
 
 ## A new required method
 
-`SiMemory`, `Memory`, `Evidence` and `Reviewer` are ports: a new required method breaks every implementer. Say so in the
+`SiMemory`, `Memory`, `Evidence`, `Reviewer` and `PromotionPass` are ports: a new required method breaks every implementer. Say so in the
 pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
 implementation.
 

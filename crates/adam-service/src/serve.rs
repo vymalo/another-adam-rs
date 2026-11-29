@@ -715,6 +715,14 @@ async fn choose_store(
             };
             let pg = PgStore::from_settings(pg_config.clone(), direct.clone(), &settings)
                 .map_err(|source| ServeError::Connect { backend, source })?;
+            // `queue` without the feature is refused here (exit 78); without pgmq in the database
+            // it is refused by `migrate`, which prepares the queue path.
+            let pg = pg
+                .with_write_path(match database.write_path {
+                    crate::database::WritePath::Direct => adam_store_postgres::WritePath::Direct,
+                    crate::database::WritePath::Queue => adam_store_postgres::WritePath::Queue,
+                })
+                .map_err(ServeError::Migrate)?;
             let listen_config = direct.unwrap_or_else(|| pg_config.clone());
             let pool = pg.pool().clone();
             let store: DynStore = Arc::new(pg.clone());
