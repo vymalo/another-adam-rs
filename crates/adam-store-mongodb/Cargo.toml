@@ -9,6 +9,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+# ADR 0095, T1: the property suite against the reference model (`tests/stronger_properties.rs`). Off by default.
+stronger = ["adam-store-testkit/stronger"]
 # The L2 `Memory` port over MongoDB (ADR 0081 decisions 4, 5 and 10). Off by default: a run store
 # does not need it.
 memory = ["dep:adam-memory"]
@@ -34,6 +36,10 @@ tokio.workspace = true
 # The L2 memory suite imports `adam_store_mongodb::memory`, which exists only with the feature: the
 # target is skipped without it rather than compiled and failing (`clippy --all-targets` builds every
 # test target, whatever the features).
+[[test]]
+name = "stronger_properties"
+required-features = ["stronger"]
+
 [[test]]
 name = "memory"
 required-features = ["memory"]

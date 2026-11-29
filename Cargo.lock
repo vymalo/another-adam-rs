@@ -1226,6 +1226,7 @@ dependencies = [
  "async-trait",
  "futures",
  "jiff",
+ "proptest",
  "serde_json",
  "sha2 0.10.9",
  "tokio",

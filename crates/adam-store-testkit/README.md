@@ -119,6 +119,25 @@ after a commit that names a different one), a shared
   `fault::is_injected`
   tells an injected error from a real one.
 * `skipped`: re-export of `adam_core::testing::skipped`.
+* **Feature `stronger`** ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1; not built without it, so a pull request is no slower):
+  * `model` is the **reference model** of the `Store` contract: pure, in memory, built from the trait's documentation
+    and **not** from `MemoryStore`. It answers each operation with the value or the refusal the documentation names
+    (`Conflict { expected, actual }`, `ConversationBusy`, `NonDeterminism`, ...), and keeps its own clock (the contract
+    takes the caller's `now`).
+  * `properties` generates **sequences** of operations (creates, commits with versions, write keys, heads and bodies,
+    blobs, the journal, claims with scopes and `busy`, leases, push configurations, listings, purge), applies each to the
+    model and to the adapter, and compares **every answer** and, at the end, the whole observable state of every run.
+  * `store_properties!(make)` (or `store_properties!(make, release_worker_leases = true)` for a store that implements the
+    sweep) generates two tests: `store_agrees_with_the_model` (what is private to the case's agents) and
+    `store_agrees_with_the_model_across_purge_and_blobs` (adds blobs, `purge_blobs`, `purge_finished`; the name carries
+    `purge`, so nextest runs it in the single-thread sweep group). Each adapter crate has a `stronger` feature and a
+    `[[test]] stronger_properties` with `required-features = ["stronger"]`.
+  * **Seeds and counts.** A failure panics with the seed, the shrunk sequence, the diverging step and the replay line.
+    `ADAM_TEST_SEED=<seed> ADAM_TEST_CASES=1` replays that case (case 0 uses the seed itself). `ADAM_TEST_CASES` (default
+    32) and `ADAM_TEST_MAX_OPS` (default 20) set the counts; the **main counts** of the ADR are `ADAM_TEST_CASES=4096
+    ADAM_TEST_MAX_OPS=80`. The seed defaults to 1 (a default run is the same everywhere); `ADAM_TEST_SEED=random` takes the clock, and the seed is printed on the first line.
+  * What the generator leaves out, and why, is in the
+    [agent page of ADR 0095](../../.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md).
 
 ```rust
 async fn make_store() -> Option<adam_core::DynStore> {
@@ -133,7 +152,7 @@ against one shared database with no cleanup.
 
 ## Features and environment
 
-No Cargo features. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
+One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
 failure (see `adam_core::testing`).
 
 ## Tests
