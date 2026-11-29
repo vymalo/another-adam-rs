@@ -769,8 +769,9 @@ si_memory:                # on, tuned
 
 * **What `on` gives a run.** `si_recall` and `si_record`, as one lazy group (`load__group__memory`): `si_recall` returns the L1 problems, then the
   audience's approved L2 lessons when `MEMORY_URL` names a store, and `si_record` writes the attempt, over the folder
-  `SI_MEMORY_DIR` names ([environment](environment.md#environment-variables)). With no folder, L1 is absent: the tools
-  are still offered and answer that nothing is recorded, and the run goes on (ADR 0081 decision 12).
+  `SI_MEMORY_DIR` names ([environment](environment.md#environment-variables)). With no folder, or one that cannot be opened,
+  L1 is absent: neither tool nor the loader is offered, the first request is what it was without memory, and the run
+  goes on (ADR 0081 decision 12).
 * **The coder's lessons go by repository.** `MEMORY_URL` also gives `adam-coder`'s `prepare_workspace` the block of a
   prepared repository's approved lessons, after its `AGENTS.md` block ([Project
   instructions](coder-agent.md#project-instructions)). The audience a repository's lessons are served to is the
