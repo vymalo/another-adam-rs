@@ -2892,6 +2892,16 @@ mod promotion_tests {
     }
 
     #[test]
+    fn a_score_blind_rule_fails_the_custom_score_cases() {
+        for case in [
+            promotion_cases::a_custom_score_decides_the_confidence_test,
+            promotion_cases::a_score_outside_zero_to_one_fails_closed,
+        ] {
+            assert!(rejects(case, rule_doubles::score_blind()));
+        }
+    }
+
+    #[test]
     fn a_threshold_blind_rule_fails_every_below_case() {
         for case in [
             promotion_cases::below_the_runs_threshold_is_not_a_candidate,

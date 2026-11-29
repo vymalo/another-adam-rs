@@ -163,6 +163,10 @@
 //! let found = candidates(&both, &[], &policy, now);
 //! assert_eq!(found.len(), 1);
 //! assert_eq!(found[0].l1_scopes, ["l1-a", "l1-b"]);
+//! // The score is a strategy (`SuccessScore`, ADR 0093): swap it, the other rules still hold.
+//! let plain = PromotionPolicy::default().score(adam_memory::PlainRate);
+//! assert_eq!(candidates(&both, &[], &plain, now).len(), 1);
+//! assert!(candidates(&[record("l1-a", (100, 0, 100, 100))], &[], &plain, now).is_empty());
 //! ```
 //!
 //! A [`Reviewer`] judges one [`Candidate`] and answers a closed [`Verdict`] (ADR 0093 decision 5); it
@@ -236,7 +240,10 @@ pub use lesson::{
 };
 pub use lesson_memory::{InProcessLessonStore, InProcessMemory};
 pub use memory::InProcessSiMemory;
-pub use promotion::{Candidate, PromotionPolicy, candidates, evidence, wilson_lower_bound};
+pub use promotion::{
+    Candidate, PlainRate, PromotionPolicy, SuccessScore, WilsonLowerBound, candidates, evidence,
+    wilson_lower_bound,
+};
 pub use reviewer::{DynReviewer, MAX_REASON_BYTES, ReviewError, Reviewer, Verdict, lesson_draft};
 pub use scope::{Kind, Repository, Scope};
 pub use types::{

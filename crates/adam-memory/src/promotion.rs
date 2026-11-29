@@ -5,8 +5,8 @@
 //!   sends to L2.
 //! * [`candidates`] reads the evidence of **every** L1 scope in L2 and the lessons L2 already holds,
 //!   and answers the [`Candidate`]s a reviewer should look at.
-//! * [`PromotionPolicy`] is the deployment's thresholds; [`wilson_lower_bound`] is the success-rate
-//!   test.
+//! * [`PromotionPolicy`] is the deployment's thresholds and its [`SuccessScore`], the swappable
+//!   success-rate test ([`WilsonLowerBound`] by default, [`wilson_lower_bound`] its function).
 //!
 //! There is no port here: the rule has no I/O, so it needs no adapter. It takes the time as an
 //! argument, reads nothing and writes nothing, so a test needs no database and a deployment tunes it
@@ -16,6 +16,8 @@
 //! [`candidates`] holds the rule's text.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::Timestamp;
@@ -27,20 +29,116 @@ use crate::{
     Problem, PromotionId, Provenance, REDACTION_MARKER,
 };
 
-/// The z value of a two-sided 95% confidence interval, the default of [`PromotionPolicy::wilson_z`].
+/// The z value of a two-sided 95% confidence interval, the default of [`WilsonLowerBound`].
 const Z_95: f64 = 1.96;
 
-/// The thresholds of the promotion rule: the deployment's settings (ADR 0081 decision 8).
+/// How a group's record of successes becomes one number a policy compares with its minimum: the
+/// swappable part of the promotion rule (ADR 0093, amended 2026-11-29).
+///
+/// `score(successes, total)` is the score of `successes` clean attempts out of `total` observed
+/// attempts (`total = successes + failures`, summed over the live records of the group). It
+/// answers a number in `0.0..=1.0`, higher is better, and [`candidates`] needs it to be at least
+/// [`PromotionPolicy::min_score`].
+///
+/// A scorer can only relax or tighten **the confidence test**. Every other rule of [`candidates`]
+/// holds whatever it answers: one L1 scope alone is never a candidate, a failure among the newest
+/// outcomes blocks, a lesson blocks, and the thresholds on successes, runs and conversations.
+///
+/// **Fail closed**: an answer that is NaN, or outside `0.0..=1.0`, makes the group not a
+/// candidate (the same as a score under the minimum). Keep the function pure and cheap: it runs
+/// once per group that passed the other tests, on every pass.
+///
+/// To write one, implement the trait and hand it to [`PromotionPolicy::score`]:
+///
+/// ```
+/// use adam_memory::{PromotionPolicy, SuccessScore};
+///
+/// /// Laplace's rule of succession: (successes + 1) / (total + 2).
+/// #[derive(Debug)]
+/// struct Laplace;
+///
+/// impl SuccessScore for Laplace {
+///     fn score(&self, successes: u64, total: u64) -> f64 {
+///         let s = successes.min(total) as f64;
+///         (s + 1.0) / (total as f64 + 2.0)
+///     }
+/// }
+///
+/// let policy = PromotionPolicy::default().score(Laplace).min_score(0.8);
+/// assert!((policy.score.score(6, 6) - 0.875).abs() < 1e-9);
+/// ```
+pub trait SuccessScore: Send + Sync + fmt::Debug {
+    /// The score of `successes` out of `total` observed attempts, in `0.0..=1.0`.
+    fn score(&self, successes: u64, total: u64) -> f64;
+}
+
+/// The default [`SuccessScore`]: the lower bound of the Wilson score interval at `z` (see
+/// [`wilson_lower_bound`]).
+///
+/// `z` is 1.96 by default, a two-sided 95% confidence level (1.645 is 90%, 2.576 is 99%). A `z`
+/// that is not a finite non-negative number scores 0, so nothing is promoted (fail closed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WilsonLowerBound {
+    /// The z value of the Wilson interval.
+    pub z: f64,
+}
+
+impl WilsonLowerBound {
+    /// A Wilson lower bound at `z`.
+    #[must_use]
+    pub fn new(z: f64) -> Self {
+        Self { z }
+    }
+}
+
+impl Default for WilsonLowerBound {
+    fn default() -> Self {
+        Self { z: Z_95 }
+    }
+}
+
+impl SuccessScore for WilsonLowerBound {
+    fn score(&self, successes: u64, total: u64) -> f64 {
+        wilson_lower_bound(successes, total, self.z)
+    }
+}
+
+/// A plain success rate, `successes / total`, as a [`SuccessScore`]: no allowance for a small
+/// sample, so 3 of 3 scores 1.0. It is 0 for no attempt; `successes` above `total` is read as
+/// `total`. Use it to rely on the count thresholds alone for how much evidence is enough.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlainRate;
+
+impl SuccessScore for PlainRate {
+    fn score(&self, successes: u64, total: u64) -> f64 {
+        if total == 0 {
+            return 0.0;
+        }
+        #[allow(clippy::cast_precision_loss)] // counts far below 2^52
+        let rate = successes.min(total) as f64 / total as f64;
+        rate.clamp(0.0, 1.0)
+    }
+}
+
+/// The thresholds of the promotion rule and its success score: the deployment's settings (ADR 0081
+/// decision 8, ADR 0093).
 ///
 /// `Default` is the draft of ADR 0081's agent page, "Promotion rule": within 30 days, 5 successes,
-/// from 5 runs and 3 conversations, in 2 L1 scopes, a Wilson lower bound of 0.6, none of the last 3
-/// attempts failed. The ADR names no confidence level; [`wilson_z`](Self::wilson_z) is 1.96 (95%,
-/// this slice's value).
+/// from 5 runs and 3 conversations, in 2 L1 scopes, a score of at least 0.6 by
+/// [`WilsonLowerBound`] at z = 1.96 (95%, this slice's value; the ADR names no confidence level),
+/// none of the last 3 attempts failed.
 ///
 /// Note what the defaults mean together: five successes and no failure have a lower bound of
 /// 0.5655, below 0.6, so the default needs **six** clean successes (0.6097) or more successes with
-/// a few failures. The Wilson bound is the stricter of the two thresholds.
-#[derive(Clone, Debug, PartialEq)]
+/// a few failures. The Wilson bound is the stricter of the two thresholds. The owner kept 6
+/// (2026-11-29) and made the score swappable: [`score`](Self::score) takes any [`SuccessScore`].
+///
+/// # Equality and `Debug`
+///
+/// A policy is `Clone` (the scorer is shared, an `Arc`) and `Debug` (the scorer prints through its
+/// own `Debug`). It is **not** `PartialEq`: two scorers cannot be compared through a trait
+/// object. Compare the fields you mean (`policy.min_successes`, ...), or the scorer's results.
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct PromotionPolicy {
     /// How far back evidence counts. An attempt, or a record, observed before `now - window` counts
@@ -58,13 +156,11 @@ pub struct PromotionPolicy {
     /// Distinct L1 scopes with at least one success a candidate needs at least. Default: 2. A value
     /// below 2 is read as 2: **one L1 scope alone is never a candidate**.
     pub min_l1_scopes: u32,
-    /// The least Wilson lower bound of `successes / (successes + failures)` a candidate has, at
-    /// [`wilson_z`](Self::wilson_z). Default: 0.6.
-    pub min_wilson_lower_bound: f64,
-    /// The z value of the Wilson interval: 1.96 is a two-sided 95% confidence level (the default),
-    /// 1.645 is 90%, 2.576 is 99%. A value that is not a finite non-negative number makes the bound
-    /// 0, so nothing is promoted (fail closed).
-    pub wilson_z: f64,
+    /// The least [`score`](Self::score) of `successes / (successes + failures)` a candidate has.
+    /// Default: 0.6.
+    pub min_score: f64,
+    /// The success score `min_score` is compared with. Default: [`WilsonLowerBound`] at z = 1.96.
+    pub score: Arc<dyn SuccessScore>,
     /// How many of the newest outcomes of each record must hold no failure. Default: 3. 0 turns the
     /// test off. A record carries at most [`EvidenceLimits::last_outcomes`] outcomes, so a value
     /// above that is the same as that limit.
@@ -79,8 +175,8 @@ impl Default for PromotionPolicy {
             min_runs: 5,
             min_conversations: 3,
             min_l1_scopes: 2,
-            min_wilson_lower_bound: 0.6,
-            wilson_z: Z_95,
+            min_score: 0.6,
+            score: Arc::new(WilsonLowerBound::default()),
             recent_failures_window: 3,
         }
     }
@@ -122,17 +218,17 @@ impl PromotionPolicy {
         self
     }
 
-    /// The least Wilson lower bound a candidate has.
+    /// The least score a candidate has.
     #[must_use]
-    pub fn min_wilson_lower_bound(mut self, min: f64) -> Self {
-        self.min_wilson_lower_bound = min;
+    pub fn min_score(mut self, min: f64) -> Self {
+        self.min_score = min;
         self
     }
 
-    /// The z value of the Wilson interval.
+    /// The success score, in place of [`WilsonLowerBound`].
     #[must_use]
-    pub fn wilson_z(mut self, z: f64) -> Self {
-        self.wilson_z = z;
+    pub fn score(mut self, score: impl SuccessScore + 'static) -> Self {
+        self.score = Arc::new(score);
         self
     }
 
@@ -193,8 +289,9 @@ pub struct Candidate {
     pub conversations: u64,
     /// The labels of the L1 scopes that had a success, sorted, at least two.
     pub l1_scopes: Vec<String>,
-    /// The Wilson lower bound of `successes / (successes + failures)` at the policy's z.
-    pub wilson_lower_bound: f64,
+    /// The policy's [`SuccessScore`] of `successes / (successes + failures)`: in `0.0..=1.0` and at
+    /// least the policy's `min_score`.
+    pub score: f64,
 }
 
 /// One L1 scope's problems as the drafts it sends to L2.
@@ -379,8 +476,10 @@ fn cut_at_char_boundary(mut text: String, max_bytes: usize) -> String {
 ///    One L1 scope alone is never a candidate, whatever its counts.
 /// 3. Summed over the live records: `successes >= min_successes`, and over the scopes that had a
 ///    success, `runs >= min_runs` and `conversations >= min_conversations`.
-/// 4. The Wilson lower bound of `successes / (successes + failures)` at `wilson_z` is at least
-///    `min_wilson_lower_bound`.
+/// 4. The policy's [`SuccessScore`] of `successes` out of `successes + failures` (the Wilson lower
+///    bound at z = 1.96 by default) is within `0.0..=1.0` and at least `min_score`. A NaN or an
+///    out-of-range answer fails this test. Only this test is the scorer's: it never bypasses the
+///    others.
 /// 5. None of the newest `recent_failures_window` outcomes of **any** live record is a failure (see "The last attempts"
 ///    below for why the rule is per record).
 /// 6. No lesson that is not retired holds the same audience and normalised root cause.
@@ -512,8 +611,8 @@ fn candidate_of(
     {
         return None;
     }
-    let bound = wilson_lower_bound(successes, successes + failures, policy.wilson_z);
-    if bound.is_nan() || bound < policy.min_wilson_lower_bound {
+    let score = policy.score.score(successes, successes + failures);
+    if !(0.0..=1.0).contains(&score) || score < policy.min_score {
         return None;
     }
     let freshest = with_success
@@ -536,7 +635,7 @@ fn candidate_of(
         runs,
         conversations,
         l1_scopes: with_success.iter().map(|r| r.l1_scope.clone()).collect(),
-        wilson_lower_bound: bound,
+        score,
     })
 }
 
@@ -618,6 +717,35 @@ mod tests {
     }
 
     #[test]
+    fn the_wilson_scorer_is_the_function_at_its_z() {
+        let default = WilsonLowerBound::default();
+        assert!((default.z - 1.96).abs() < f64::EPSILON);
+        assert!(close(default.score(6, 6), 0.609_657));
+        assert!(close(default.score(10, 10), 0.722_460));
+        assert!(close(default.score(8, 10), 0.490_157));
+        assert!(close(WilsonLowerBound::new(0.0).score(3, 4), 0.75));
+        assert!(WilsonLowerBound::new(f64::NAN).score(3, 4).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_plain_rate_is_successes_over_total() {
+        assert!(close(PlainRate.score(3, 4), 0.75));
+        assert!(close(PlainRate.score(3, 3), 1.0));
+        assert!(close(PlainRate.score(9, 5), 1.0));
+        assert!(PlainRate.score(0, 0).abs() < f64::EPSILON);
+        assert!(PlainRate.score(0, 7).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn the_policy_is_clone_and_debug_with_its_scorer() {
+        let policy = PromotionPolicy::default().score(PlainRate).min_score(0.9);
+        let copy = policy.clone();
+        assert!(close(copy.score.score(1, 2), 0.5));
+        assert!(format!("{policy:?}").contains("PlainRate"));
+        assert!(format!("{:?}", PromotionPolicy::default()).contains("WilsonLowerBound"));
+    }
+
+    #[test]
     fn the_default_policy_is_adr_0081s_draft() {
         let policy = PromotionPolicy::default();
         assert_eq!(policy.window, Duration::from_secs(30 * 86_400));
@@ -625,8 +753,12 @@ mod tests {
         assert_eq!(policy.min_runs, 5);
         assert_eq!(policy.min_conversations, 3);
         assert_eq!(policy.min_l1_scopes, 2);
-        assert!((policy.min_wilson_lower_bound - 0.6).abs() < f64::EPSILON);
-        assert!((policy.wilson_z - 1.96).abs() < f64::EPSILON);
+        assert!((policy.min_score - 0.6).abs() < f64::EPSILON);
+        assert!(close(
+            policy.score.score(6, 6),
+            wilson_lower_bound(6, 6, 1.96)
+        ));
+        assert!(close(policy.score.score(5, 5), 0.565_508));
         assert_eq!(policy.recent_failures_window, 3);
     }
 }
