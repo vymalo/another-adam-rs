@@ -45,7 +45,7 @@ rustix = { workspace = true, features = ["fs", "process", "std"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "io-std", "net", "process", "signal", "sync", "time"] }
+tokio = { workspace = true }
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

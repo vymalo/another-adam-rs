@@ -39,7 +39,7 @@ async-trait.workspace = true
 futures.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true }
 tracing.workspace = true
 uuid.workspace = true
 
@@ -51,7 +51,7 @@ adam-model-openai = { workspace = true, features = ["aws-lc"] }
 adam-store-testkit.workspace = true
 secrecy.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 # The durable store of the resume proof (`tests/resume_process.rs`, Unix only, as the store's `flock`
 # is): a dev-dependency, so the embedded check (normal dependencies) never sees SQLite.

@@ -32,7 +32,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros"] }
+tokio = { workspace = true }
 tracing.workspace = true
 
 [dev-dependencies]
@@ -41,7 +41,7 @@ adam-model.workspace = true
 adam-mcp-testkit.workspace = true
 adam-store-testkit.workspace = true
 wiremock.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 # These tests need the thread-tools client: an embedded build (no default features) leaves them out.
 [[test]]
