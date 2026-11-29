@@ -52,6 +52,10 @@ pub enum AgentError {
     /// the program.
     #[error("starting a hook program ADAM_HOOKS_FILE names")]
     Hooks(#[source] adam_hook_exec::Error),
+    /// The deployment asked for the promotion pass (`MEMORY_PROMOTION`, ADR 0096) and this build has
+    /// no adapter to run it yet. The deployment's mistake, not a silent no-op: exit 78.
+    #[error("starting the promotion pass MEMORY_PROMOTION asks for")]
+    Promotion(#[source] adam_service::ConfigError),
     /// The service stopped or could not start: Postgres, the listen address, a component.
     #[error("running the service")]
     Serve(#[source] ServeError),
@@ -67,6 +71,7 @@ impl AgentError {
             // `HookExec::start` reports only the classes a restart does not fix (spawn, hello,
             // protocol, malformed, config): all `Invalid`, so exit 78.
             Self::Hooks(_) => Some(ErrorClass::Invalid),
+            Self::Promotion(_) => Some(ErrorClass::Invalid),
             Self::Model(_) | Self::Serve(_) => None,
         }
     }

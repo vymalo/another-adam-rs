@@ -60,6 +60,38 @@ from service.yaml, which every render contains, so they always run.
 {{- if or (and $memUrl.name (not $memUrl.key)) (and $memUrl.key (not $memUrl.name)) -}}
 {{- fail "config.memory.urlSecret needs both name and key (the Secret and the key that hold MEMORY_URL), or neither" -}}
 {{- end -}}
+{{- /* The promotion pass (adam ADR 0096 decision 7): a bad value is refused here, as the binary would refuse it at startup (exit 78). */ -}}
+{{- $mp := default dict .Values.config.memoryPromotion -}}
+{{- $mpToken := default dict $mp.tokenSecret -}}
+{{- if and $mp.mode (not (has (toString $mp.mode) (list "off" "builtin" "a2a"))) -}}
+{{- fail (printf "config.memoryPromotion.mode must be off, builtin or a2a (or empty to leave MEMORY_PROMOTION unset), got %q" (toString $mp.mode)) -}}
+{{- end -}}
+{{- if has (toString $mp.mode) (list "builtin" "a2a") -}}
+{{- if not $memUrl.name -}}
+{{- fail (printf "config.memoryPromotion.mode %s needs an L2: set config.memory.urlSecret (or leave the mode empty)" $mp.mode) -}}
+{{- end -}}
+{{- if not .Values.config.siMemoryDir -}}
+{{- fail (printf "config.memoryPromotion.mode %s needs an L1 folder: set config.siMemoryDir (or leave the mode empty)" $mp.mode) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (and $mpToken.name (not $mpToken.key)) (and $mpToken.key (not $mpToken.name)) -}}
+{{- fail "config.memoryPromotion.tokenSecret needs both name and key (the Secret and the key that hold MEMORY_PROMOTION_TOKEN), or neither" -}}
+{{- end -}}
+{{- if eq (toString $mp.mode) "a2a" -}}
+{{- if not $mp.url -}}
+{{- fail "config.memoryPromotion.mode a2a needs config.memoryPromotion.url, the delegate's A2A endpoint" -}}
+{{- end -}}
+{{- if not (regexMatch "^(https://|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$))" (toString $mp.url)) -}}
+{{- fail "config.memoryPromotion.url must be an https URL, or http on a loopback host (localhost, 127.0.0.1, [::1])" -}}
+{{- end -}}
+{{- if not $mpToken.name -}}
+{{- fail "config.memoryPromotion.mode a2a needs config.memoryPromotion.tokenSecret: no token means no delegation" -}}
+{{- end -}}
+{{- else if eq (toString $mp.mode) "builtin" -}}
+{{- if or $mp.url $mpToken.name -}}
+{{- fail "config.memoryPromotion.url and .tokenSecret are for mode a2a only: the binary refuses them beside builtin" -}}
+{{- end -}}
+{{- end -}}
 {{- $placement := include "coder.placement" . -}}
 {{- if eq $placement "a2a-only" -}}
 {{- fail "workspace.placement a2a-only is refused for the coder: every tool of the coder needs a workspace (a2a-only is for hosts whose agents only call remote agents). Use shared, affinity or isolated" -}}

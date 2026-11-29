@@ -2,7 +2,7 @@
 
 For people: [0096. The promotion pass is a port](../../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
 which states the decision. This page holds what it was checked against (*verified 2026-11-29 at `23505043`*, branch
-`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slice P1 is built (below); P2 to P5 are not.
+`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slices P1 and P2 are built (below); P3 to P5 are not.
 
 ## What exists, and what the pass reuses
 
@@ -176,3 +176,49 @@ watermark` fails `a_deferred_candidate_is_judged_again`; swallowing the judge fa
 `a_failed_judge_advances_nothing`; recording the lesson of a rejection fails `a_rejected_candidate_is_never_served`;
 ignoring the watermark in `select` fails `the_watermark_selects_what_l1_resubmits` and `a_deferred_candidate_is_judged_again`;
 dropping the held lessons from the rule fails `the_same_evidence_twice_is_one_lesson` and the deferred case.
+
+## Slice P2 built (2026-11-29)
+
+**The schedule component** is `crates/adam-schedule/src/promotion.rs`: `PromotionAgent` (`:175`, its `Agent` impl `:220`) is
+`SchedulerAgent`'s sibling, a parked run `<agent>/adam.promotion` in the conversation `adam.promotion:<agent>` that runs the
+pass in a journaled step under `tokio::time::timeout` (`:260`) and parks until the next due time (the cron is evaluated by
+`ScheduleSpec::latest_due`, so a downtime runs one pass and counts `missed`). `reconcile_promotion` (`:377`) keeps an open run
+with the same hash of cron and audience, cancels one with another, starts one when none is open, and reads again on
+`ConversationBusy`; `promotion_until_stopped` (`:447`) is the worker component, with the retry loop of
+`reconcile_until_stopped`. **The watermark** is `PromotionState::watermark` (`:96`), set in one place (`:283`), only in the
+`Ok` arm, never moved back; a failed or timed-out pass is a `PassRecord` with `ok: false` and the next due time retries from the
+held watermark. **The settings** are `parse_promotion` (`crates/adam-schedule/src/promotion_settings.rs:117`); **the L1 label** is
+`adam_memory::l1_label` (`crates/adam-memory/src/pass.rs:315`, HMAC-SHA-256 by hand over `sha2`, checked against RFC 4231 cases 2 and
+6). The bins read the variables in `bin/adam-agent/src/config.rs:148` and `bin/adam-coder/src/config.rs:1143` and refuse a
+valid pass at `bin/adam-agent/src/serve.rs:41` and `bin/adam-coder/src/serve.rs:525`. The chart: `deploy/coder/values.yaml`
+`config.memoryPromotion`, `templates/statefulset.yaml:310`, `templates/_validate.tpl`, `templates/_helpers.tpl`.
+
+**Deviations and decisions (P2):**
+
+* **Neither adapter can run yet, so a valid `builtin` or `a2a` is exit 78 ("not built yet").** The decision was made on what the
+  repository holds: no store implements `Evidence` except `InProcessEvidence` (the Postgres, MongoDB and Redis adapters are
+  0093's "not built"), and no `Reviewer` exists outside the testkit (0081 M8). A `builtin` over `InProcessEvidence` would forget
+  its evidence at each restart and have nothing to judge with; `a2a` is P3. The gate's three refusals (an unknown mode, a missing
+  L2, `a2a` without URL or token) are in the configuration; the refusal of a *valid* one is in `serve`, before anything connects, as
+  `AgentError::Promotion` / a `ConfigError` (class `Invalid`). The first adapter adds `.agent(PromotionAgent::new(..))` and a
+  `promotion` worker component to each binary (the README of `adam-schedule` says so). Until then the schedule is proven by tests
+  with a scripted pass and by no binary.
+* **Not a firing of the schedule machinery.** The pass is not a root run started by `SchedulerAgent`: that would give each pass a
+  conversation and no place for the watermark. `PromotionAgent` is its own agent whose state is the watermark.
+  Cost: the conversation prefix is `adam.promotion:`, not `adam.schedule:`, so ADR 0060's "retention never purges `adam.schedule`
+  runs" does not cover it; a purged *open* run cannot be, and a purged finished one is started again by the next start.
+* **A changed cron or audience restarts the run and drops the watermark.** The new first pass resubmits all of L1 (an upsert).
+* **`MEMORY_PROMOTION_LABEL_KEY` is new** (optional). Unset, the key is derived one-way from `MEMORY_PROMOTION_TOKEN`
+  (`a2a`) or a fixed tag (`builtin`). Resolves the "unverified" of the L1 label above.
+* **`MEMORY_PROMOTION_TIMEOUT` uses the `after` grammar** (`30s`, `10m`, `1h30m`), not bare seconds; the default is 10 minutes
+  and the timeout applies to every mode, `builtin` included.
+* **Beyond the ADR's table:** a delegate variable beside `builtin` is a configuration problem (exit 78); the chart refuses the same
+  and refuses `a2a` with a plain `http` URL off loopback, a url or token without the mode, a token Secret without its key, and a pass
+  with no L2 or no L1 folder. The chart renders only on the workers (the control plane gets nothing).
+* **Chart goldens did not move.** An empty `mode` renders nothing: the render of `origin/main` and of this branch are byte-equal
+  for the four goldens' value sets (checked with one helm binary on both). The committed goldens differ from that binary's output
+  by blank lines only, as they do on `origin/main`.
+
+**Mutations seen red** (`cargo test -p adam-schedule --test promotion`): setting the watermark in the failure arm fails
+`a_failed_pass_keeps_the_watermark_and_the_next_due_time_tries_again` and `a_pass_that_hangs_is_a_failed_pass`.
+
