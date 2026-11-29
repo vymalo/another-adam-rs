@@ -3,84 +3,96 @@
   "skills": {
     "aa-arc42": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-arc42/SKILL.md",
       "computedHash": "b13850eb83b5deeccd08dc9907a3b01623733cef34c75933d88119301f960175"
     },
     "aa-c4": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-c4/SKILL.md",
       "computedHash": "d37ad63a7b1502f68b3faa360e8186ff7d05870b9ca4370b7c13a400294cd6af"
     },
     "aa-change-record": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-change-record/SKILL.md",
       "computedHash": "96bc7799a1b4b63120833c8eca1c3a74890954c3c90b18fa0b6ac5101462dc9e"
     },
     "aa-context-budget": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-context-budget/SKILL.md",
       "computedHash": "ee40d68c1148a2dd1517b7e95fe7a3f02fcf543f02232a2a346f5af28aee4d2a"
     },
     "aa-diataxis": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-diataxis/SKILL.md",
       "computedHash": "bb173a9f5705a37cb3b04370b88504012ca5ea323e3b4d7c42c4589cae9c1c5c"
     },
     "aa-docs-revamp": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-docs-revamp/SKILL.md",
       "computedHash": "89876a76ee6fe5374e77db8659adda2a7f388e0ed67ac65d11413f3898493871"
     },
     "aa-guardrails": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-guardrails/SKILL.md",
       "computedHash": "2b99c77a570755d48384e660b48f0e0d2f0f4d64efdb1c1be68ddac9c1fcef53"
     },
     "aa-kpis": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-kpis/SKILL.md",
       "computedHash": "99ebf8ff90cf9e398f9b2fd21e5b731c46a2d88dacb3f244dc40d68710107df7"
     },
     "aa-madr": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-madr/SKILL.md",
-      "computedHash": "1a8d9d9a7f6afff57a3850f9f3f3441a3e86b343e07edf9a457eca464789c798"
+      "computedHash": "8e16d4b14a592125bb2c6d269a5d38c4d3cfe8a2775e27dffdef0b9c22d8dbe8"
     },
     "aa-plain-language": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-plain-language/SKILL.md",
       "computedHash": "875ce4064be1f34dfe51b7468058d37e1311e4d615ee164fb267982796387907"
     },
     "aa-ssdlc": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-ssdlc/SKILL.md",
       "computedHash": "36f522c3b46478b910736d5bd47f3216cc00e1e7aa67210a31fd5d60571d8fb2"
     },
     "aa-threat-note": {
       "source": "vaam-apps/aa-ssdlc",
-      "commit": "b5dd15237a9370d14b28c2ae5eab764c01c2bf4c",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "ea019079b181960c13d6e4add0830e1dd31ac246",
       "sourceType": "github",
       "skillPath": "skills/aa-threat-note/SKILL.md",
       "computedHash": "8ba99a3f26293f99a791ede947347e150a6632069e6496b7d651f28b5866de31"
