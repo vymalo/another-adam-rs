@@ -11,7 +11,9 @@
 //! ```
 //!
 //! and put the table it prints in the pull request and on the 0094 agent page. `ADAM_B1_N` sets the
-//! count of timed calls per operation (default 200).
+//! count of timed calls per operation (default 200); `ADAM_B1_ASSERT=1` fails the run when an
+//! operation takes more than one statement (needs `pg_stat_statements`); the feature `memory` adds
+//! the memory's three calls.
 //!
 //! **Counting statements.** The server counts them, not the client: `pg_stat_statements` (its
 //! module in `shared_preload_libraries`; the test runs `CREATE EXTENSION IF NOT EXISTS`) is reset
@@ -647,6 +649,50 @@ async fn store_baseline() {
     )
     .await;
 
+    // --- the memory (feature `memory`, ADR 0094 M1) ---------------------------------------------
+    #[cfg(feature = "memory")]
+    {
+        use adam_memory::Memory;
+        use adam_memory_testkit::{LessonPlan, audience, lesson_draft, memory_scope};
+        use adam_store_postgres::PgMemory;
+        let plan = LessonPlan::default();
+        let memory = PgMemory::from_pool(
+            support::pool(&url, 2),
+            plan.settings.clone(),
+            memory_scope(&format!("b1-{}", &Uuid::new_v4().simple().to_string()[..8])),
+        )
+        .with_table_prefix(&prefix)
+        .unwrap();
+        let memory = &memory;
+        let aud = audience("b1");
+        let aud = &aud;
+        b.measure("memory record (a new lesson)", no_setup, |i| async move {
+            // 128 lessons an audience: a new audience for each call keeps the limit out of the way.
+            let own = audience(&format!("b1-{i}"));
+            memory
+                .record(lesson_draft(&own, &format!("lesson {i}")))
+                .await
+                .unwrap();
+        })
+        .await;
+        memory
+            .record(lesson_draft(aud, "the lockfile is stale"))
+            .await
+            .unwrap();
+        b.measure("memory recall (one lesson)", no_setup, |_| async move {
+            assert_eq!(memory.recall(aud).await.unwrap().len(), 1);
+        })
+        .await;
+        b.measure(
+            "memory retire (already retired)",
+            no_setup,
+            |_| async move {
+                memory.retire(aud, "the lockfile is stale").await.unwrap();
+            },
+        )
+        .await;
+    }
+
     // --- the table ----------------------------------------------------------------------------
     println!();
     println!(
@@ -664,5 +710,17 @@ async fn store_baseline() {
             p50.as_micros(),
             p99.as_micros()
         );
+    }
+
+    // The gate of ADR 0094 (R1): one statement per operation. `ADAM_B1_ASSERT=1` fails the run when
+    // a count is above one (a failed statement is not recorded, so `0` is the one refusal row).
+    if std::env::var_os("ADAM_B1_ASSERT").is_some() && b.counting {
+        let over: Vec<_> = b
+            .rows
+            .iter()
+            .filter(|(_, statements, _, _)| statements.is_some_and(|n| n > 1))
+            .map(|(name, statements, _, _)| format!("{name}: {statements:?}"))
+            .collect();
+        assert!(over.is_empty(), "operations above one statement: {over:?}");
     }
 }
