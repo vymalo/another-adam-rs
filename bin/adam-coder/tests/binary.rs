@@ -533,6 +533,38 @@ fn helpers_entry(max_open: u32) -> Value {
     })
 }
 
+/// `entry` without each helper's `config`, which is the helper's own limits rather than the
+/// deployment's `maxOpen` this file is about (`crates/adam-a2a-runtime` makes it, ANR-227).
+fn without_configs(entry: &Value) -> Value {
+    let mut entry = entry.clone();
+    if let Some(agents) = entry["agents"].as_array_mut() {
+        for agent in agents {
+            if let Some(object) = agent.as_object_mut() {
+                object.remove("config");
+            }
+        }
+    }
+    entry
+}
+
+/// Each helper of `entry` says which options it takes and their bounds (the contract's
+/// `agents[].config`), so a client can draw a form from it.
+fn assert_helpers_say_their_options(entry: &Value) {
+    for agent in entry["agents"].as_array().expect("the helpers") {
+        let config = &agent["config"];
+        assert!(
+            config.is_object(),
+            "{} takes no config: {agent}",
+            agent["name"]
+        );
+        assert!(
+            config["maxTurns"]["min"].is_u64() && config["maxRounds"]["min"].is_u64(),
+            "{}: {config}",
+            agent["name"]
+        );
+    }
+}
+
 /// `SESSION_MAX_OPEN` is the card's `maxOpen`, on the roles that serve the card.
 #[tokio::test]
 async fn session_max_open_is_what_the_card_offers() {
@@ -546,11 +578,13 @@ async fn session_max_open_is_what_the_card_offers() {
         let mut p = Proc::spawn(&env);
         let addr = p.ready().await;
         let (_, card) = common::raw(addr, "GET", "/.well-known/agent-card.json", None).await;
+        let entry = child_sessions_entry(&common::json_of(&card));
         assert_eq!(
-            child_sessions_entry(&common::json_of(&card)),
+            entry.as_ref().map(without_configs),
             Some(helpers_entry(8)),
             "{role}: {card}"
         );
+        assert_helpers_say_their_options(&entry.expect("the entry"));
         p.sigterm().await;
         let status = p.exit_within(Duration::from_secs(15)).await;
         assert_eq!(status.code(), Some(0), "{role}: {}", p.logs());
@@ -576,11 +610,13 @@ async fn serves_card_and_healthz_then_stops_cleanly_on_sigterm() {
     assert_eq!(common::json_of(&card)["name"], "Adam", "{card}");
     // The helpers of the root (`explorer`, `reviewer`) are offered to a person as sessions, with the
     // deployment's default `maxOpen`.
+    let entry = child_sessions_entry(&common::json_of(&card));
     assert_eq!(
-        child_sessions_entry(&common::json_of(&card)),
+        entry.as_ref().map(without_configs),
         Some(helpers_entry(16)),
         "{card}"
     );
+    assert_helpers_say_their_options(&entry.expect("the entry"));
     let (status, _) = common::raw(addr, "POST", "/", None).await;
     assert_eq!(status, 401, "an unauthenticated call is refused");
     assert!(
@@ -981,11 +1017,13 @@ async fn a_control_plane_serves_the_card_of_its_agent_folder() {
     assert_eq!(status, 200, "{card}");
     assert_eq!(common::json_of(&card)["name"], "Cody", "{card}");
     assert!(card.contains(PUBLIC_URL), "{card}");
+    let entry = child_sessions_entry(&common::json_of(&card));
     assert_eq!(
-        child_sessions_entry(&common::json_of(&card)),
+        entry.as_ref().map(without_configs),
         Some(helpers_entry(16)),
         "a control plane lists the sessions too: {card}"
     );
+    assert_helpers_say_their_options(&entry.expect("the entry"));
 
     let line = p
         .stdout()

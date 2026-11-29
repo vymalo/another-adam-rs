@@ -5,6 +5,35 @@ which states the decision. This page holds what it was checked against (*verifie
 `claude/stoic-fermat-cesk3b`), the exact signatures it changes, who breaks, the contracts it fixes, and how to check a
 slice. It amends [0081's page](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md).
 
+## Amended 2026-11-28: S1 is built
+
+Slice S1 (decisions 1 and 2) is in. What changed, and where it was checked:
+
+| Change | Where | Proof |
+|---|---|---|
+| `SiMemory` and `Memory` are `#[async_trait]`; the `Arc<T>` forwarding impls await | `crates/adam-memory/src/lib.rs` (`async-trait` and `tokio` are now dependencies of `adam-memory`) | every row of the implementers table below compiles; `cargo clippy --workspace --all-targets` with the features of CLAUDE.md |
+| `observe(&self, scope, attempt, observation)`: no `root_cause`; the adapter finds the problem that holds the attempt | `InProcessSiMemory` (`memory.rs`), `FolderSiMemory` (`folder.rs`, `Folder::observe` lists the scope's files and picks the one that holds the attempt) | `an_observation_finds_its_problem_by_the_attempt` |
+| `MemoryError::AttemptNotFound(String)`: the attempt id alone, class `NotFound` (it carried the root cause too); `observe` no longer answers `ProblemNotFound` | `crates/adam-memory/src/error.rs` (the exhaustive class test) | `an_attempt_the_scope_does_not_hold_is_not_found` |
+| `FolderSiMemory` runs every call's file work on `tokio::task::spawn_blocking`, over an `Arc<Folder>` that keeps the `Mutex` gate and the temp-file-and-rename write | `crates/adam-memory/src/folder.rs` | `tests/folder.rs`, the suite on a folder |
+| `PgMemory` has no `runtime` field, no `block_on`, no `block_in_place`, no scoped thread; `connect` and `migrate` are `async`, `from_pool` returns `Self` | `crates/adam-store-postgres/src/memory.rs` | `grep -n "Runtime\|block_in_place\|block_on" crates/adam-store-postgres/src/memory.rs` finds nothing |
+| `MongoMemory` moved from the driver's `sync` API to the async one (the `sync` feature of `mongodb` is off); `connect` is `async` | `crates/adam-store-mongodb/src/memory.rs`, `Cargo.toml` | `tests/memory.rs` (database suite) |
+| `RedisMemory` moved from `redis::Connection` and `redis::transaction` to a multiplexed async connection per call with WATCH, an atomic pipeline and a retry loop; the workspace `redis` gained `tokio-rustls-comp` | `crates/adam-memory-redis/src/lib.rs`, `Cargo.toml` | `tests/conformance.rs` against a real Redis |
+| `si_recall` and `si_record` await the ports; the binaries' wiring awaits `PgMemory::connect` and `MongoMemory::connect` (`for_workers` in `adam-agent` and `l2_memory` in `adam-coder` are `async`; so is the coder's `lessons`) | `crates/adam-llm-agent/src/si_memory.rs`, `bin/adam-agent/src/serve.rs`, `bin/adam-coder/src/serve.rs`, `bin/adam-coder/src/tools/project.rs` | the crates' tests |
+| `si_memory_conformance!` and `memory_conformance!` expand `#[::tokio::test(flavor = "multi_thread")]` cases over an `async fn` factory; the cases are `async fn`s | `crates/adam-memory-testkit/src/lib.rs` (the calling crate needs `tokio` as a dev-dependency) | every adapter's suite |
+
+The suite gained four L1 cases and two doubles (seen failing first, the proof of the table below):
+
+| Case | The double that fails it |
+|---|---|
+| `an_observation_finds_its_problem_by_the_attempt` | `doubles::AttemptBlindSiMemory` (stamps the first attempt of the scope, whatever id is named) |
+| `an_attempt_the_scope_does_not_hold_is_not_found` | `doubles::AttemptBlindSiMemory` (never answers `AttemptNotFound`) |
+| `a_second_observation_is_ignored` | `doubles::RestampingSiMemory` (a later observation overwrites the first, in the answer and in a recall) |
+| `an_observation_is_stamped_once` (kept, without the not-found checks that moved to the case above) | the reference passes it |
+
+The testkit's own tests run each double against its cases and assert the case panics
+(`an_attempt_blind_double_fails_the_by_attempt_cases`, `a_restamping_double_fails_the_second_observation_case`).
+The tables below are what S1 changed; rows that name `block_on`, sync signatures or root-cause `observe` describe the code before S1.
+
 ## What exists today
 
 | Fact | Where |

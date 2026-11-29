@@ -297,10 +297,10 @@ fn audience_of(url: &str) -> Option<Audience> {
 /// `None` when the deployment has no L2 (`MEMORY_URL` unset), the slot names no repository, there
 /// is no active lesson, or the read fails — a warning, never a failed prepare (ADR 0081 decision
 /// 12).
-fn lessons(env: &ToolEnv, ctx: &ToolCtx, slot: &Slot) -> Option<String> {
+async fn lessons(env: &ToolEnv, ctx: &ToolCtx, slot: &Slot) -> Option<String> {
     let l2 = env.settings.memory.as_ref()?;
     let audience = audience_of(&slot.checkout()?.repo().url)?;
-    let found = match l2.0.recall(&audience) {
+    let found = match l2.0.recall(&audience).await {
         Ok(lessons) => lessons,
         Err(error) => {
             tracing::warn!(
@@ -445,7 +445,7 @@ pub(super) async fn at_prepare(
     // The repository's approved lessons, their own block after the closing line, shown with the
     // instructions and once (the claim above covers both). Never a failure of the prepare: `lessons`
     // warns and answers `None` when the read fails (ADR 0081 decision 12).
-    if let Some(block) = lessons(env, ctx, slot) {
+    if let Some(block) = lessons(env, ctx, slot).await {
         shown.push_str("\n\n");
         shown.push_str(&block);
     }

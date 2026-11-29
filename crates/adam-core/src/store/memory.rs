@@ -177,7 +177,13 @@ impl Store for MemoryStore {
 
     async fn load_run(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
         // The contract read: the head when it is current, the whole state otherwise.
-        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).runs.get(&id).map(Inner::served))
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .runs
+            .get(&id)
+            .map(Inner::served))
     }
 
     async fn commit_run(
@@ -319,7 +325,13 @@ impl Store for MemoryStore {
 
     async fn load_head(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
         // The same read as `load_run`: the head when it is current, the whole state otherwise.
-        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).runs.get(&id).map(Inner::served))
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .runs
+            .get(&id)
+            .map(Inner::served))
     }
 
     async fn open_run_for_conversation(
@@ -335,7 +347,13 @@ impl Store for MemoryStore {
     }
 
     async fn journal_get(&self, run: RunId, seq: u64) -> StoreResult<Option<JournalEntry>> {
-        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).journal.get(&(run, seq)).cloned())
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .journal
+            .get(&(run, seq))
+            .cloned())
     }
 
     async fn journal_put(&self, run: RunId, mut entry: JournalEntry) -> StoreResult<JournalEntry> {
@@ -719,7 +737,12 @@ impl Store for MemoryStore {
     }
 
     async fn blob_stored(&self, id: &BlobId) -> StoreResult<bool> {
-        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).blobs.contains_key(id))
+        Ok(self
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .blobs
+            .contains_key(id))
     }
 
     async fn put_blob(&self, id: &BlobId, bytes: &[u8]) -> StoreResult<()> {

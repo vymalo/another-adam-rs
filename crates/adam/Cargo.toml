@@ -27,7 +27,7 @@ remote = ["adam-assembly/remote"]
 
 [dependencies]
 adam-agent-fs.workspace = true
-adam-assembly = { path = "../adam-assembly", version = "0.7.0", default-features = false } # x-release-please-version
+adam-assembly = { workspace = true }
 adam-core.workspace = true
 adam-error.workspace = true
 adam-llm-agent = { workspace = true, features = ["schema"] }
@@ -37,7 +37,7 @@ adam-model.workspace = true
 adam-runtime.workspace = true
 
 [dev-dependencies]
-adam-mcp-testkit = { path = "../adam-mcp-testkit" }
+adam-mcp-testkit = { workspace = true }
 schemars = { workspace = true, features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
