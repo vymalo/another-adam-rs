@@ -540,7 +540,6 @@ fn the_readme_lists_exactly_the_instruments_emitted() {
     }
 
     let mut emitted: Vec<&str> = catalogue::EMITTED.iter().map(|i| i.name).collect();
-    let mut listed = listed;
     emitted.sort_unstable();
     listed.sort_unstable();
     assert_eq!(
