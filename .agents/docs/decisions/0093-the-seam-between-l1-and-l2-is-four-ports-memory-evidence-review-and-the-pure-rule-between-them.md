@@ -79,6 +79,86 @@ testkit's own tests:
 | `a_full_scope_refuses_another_record` | `doubles::EvictingEvidence` (evicts the oldest when full) |
 | `submit_then_gather_round_trips`, `a_different_l1_scope_is_a_second_record`, `a_text_is_scrubbed_before_the_write`, `a_text_carrying_the_marker_is_refused`, `evidence_refuses_an_address`, `a_field_over_the_bound_is_refused`, `inconsistent_evidence_is_refused`, `an_empty_key_is_refused`, `an_empty_configured_scope_is_refused`, `sixteen_writers_share_one_scope` | the reference passes them; the rules are `prepare_evidence`'s |
 
+## Amended 2026-11-29: S3 is built
+
+Slice S3 (decision 4) is in: the pure rule, its policy and its suite. No reviewer (S4), no pass, no adapter and no wiring
+(0081's M7 and M8); nothing outside the tests calls `evidence` or `candidates`. No trait, no existing value and no
+dependency changed (`Cargo.lock` is untouched; `names_address` in `validate.rs` became `pub(crate)` so `evidence` can keep
+what `submit` would refuse in L1).
+
+| Change | Where | Proof |
+|---|---|---|
+| `PromotionPolicy` (`Default` is 0081's draft, plus `wilson_z`), `Candidate`, `wilson_lower_bound`, `evidence`, `candidates` | `crates/adam-memory/src/promotion.rs` (the rule's text is the doc of `candidates`) | the unit tests there (Wilson values below); `crates/adam-memory/tests/promotion.rs` |
+| `Rule` (the two functions as pointers), `promotion_cases`, `promotion_conformance!`, `rule_doubles`, the helpers `record`, `lesson`, `promotion_now`, `days_ago` | `crates/adam-memory-testkit/src/promotion.rs`, re-exported by `lib.rs` | `crates/adam-memory/tests/promotion.rs` (the reference) and `tests/promotion_wrapped.rs` (an explicit `Rule`); the testkit's `promotion_tests` run each double against its case and assert the case fails |
+
+The Wilson values the tests pin (z = 1.96, computed by hand and checked against an independent script): 5 of 5 is 0.565508,
+6 of 6 is 0.609657, 10 of 10 is 0.722460, 8 of 10 is 0.490157, 0 successes or 0 trials is 0, `z = 0` is the plain rate.
+**Consequence of 0081's numbers: five clean successes (0.5655) fail the 0.6 bound, so the default needs six.**
+
+The exact rule (`since = now - window`): a group of live records under one `(promotion id, audience)` is a candidate when
+at least `max(min_l1_scopes, 2)` L1 scopes with a success contributed, successes sum to `min_successes`, the runs and
+conversations of those scopes sum to `min_runs` and `min_conversations`, the Wilson lower bound of
+`successes / (successes + failures)` at `wilson_z` is `>= min_wilson_lower_bound`, no record's newest
+`recent_failures_window` outcomes hold a failure, and no `Active` or `Proposed` lesson has the same `PromotionId`.
+
+Decisions the slice made where the ADRs were open:
+
+* **The confidence level.** 0081 names none; `wilson_z` is a policy field, default 1.96 (95%, *unverified* as 0081's intent).
+* **The window.** An attempt (in `evidence`) or a record's `last_observed` (in `candidates`) counts when `>= now - window`,
+  inclusive, with no upper bound (a clock ahead of ours is not "outside"). A record is totals over its pass's window, so one
+  whose first observation is older counts whole until the pass resubmits it.
+* **"The last 3 attempts", across scopes.** A record carries its newest outcomes but not when each happened, and
+  `first/last_observed` bound the whole record, so outcomes of two scopes cannot be ordered. The conservative rule: the
+  newest `recent_failures_window` outcomes of **every** live record, scopes with no success included, must hold no failure.
+  A policy value above `EvidenceLimits::last_outcomes` is capped by what records carry; 0 turns the test off.
+* **Scopes that count.** A scope counts toward `min_l1_scopes` only with a success (a scope that only failed is not a source of
+  a lesson). The candidate's `l1_scopes` are those labels, sorted. Failures of every live scope still count in the Wilson
+  rate. `min_l1_scopes < 2` is read as 2: one scope alone is never a candidate, by construction, not by default.
+* **Runs and conversations** are summed over the counted scopes (L1 scopes are keyed by caller, a run belongs to one caller).
+  A host that labels one caller's scopes apart can over-count; the reviewer (S4) is the second gate. *Unverified* in the pass,
+  which M7 builds.
+* **Duplicates.** `candidates` keeps one record per `(promotion id, audience, L1 label)`: the newest `submitted`, then the later
+  `last_observed`, then the most attempts, so it is idempotent even over a store that did not upsert.
+* **The lesson key.** `Memory` keys a lesson by audience and the *exact* root cause text. `candidates` compares the
+  `PromotionId` (the normalised root cause and the audience), which blocks the exact key and its re-spellings. `Proposed` blocks as
+  well as `Active` (a review is pending; the port never writes `Proposed`, so `recall` never returns it); `Retired` does not
+  (decision 10: kept, and the same root cause may be approved again, which revives it).
+* **Decision 10.** Records group by `(promotion id, audience)`, never by id alone: even a forged id cannot merge two audiences,
+  so a candidate's audience is the single audience of all its records (the intersection of equal sets). There is no
+  "empty intersection" case, because two audiences never reach one group.
+* **The candidate's text** is the root cause and remedy of the freshest record (latest `last_observed`, then `submitted`, then the
+  greatest L1 label) among the scopes with a success. The shape of `Candidate` (ten fields) is S4's to extend without changing it.
+* **Output order**: promotion id, then audience, ascending; `evidence` returns drafts in promotion id order.
+* **`evidence` signature.** `evidence(problems, audience, l1_scope, &policy, &EvidenceLimits, now)`: the ADR's `window` is
+  `policy.window`, and the limits bound the outcomes, the remedy and the keys exactly as `submit` will. It merges problems whose
+  normalised root causes are equal (one `PromotionId`, one L1 label: two drafts would overwrite each other at `submit`), counts
+  only attempts with an observation *and* an `observed_at` in the window, and takes the remedy of the **latest successful**
+  attempt, else the latest observed one, cut to `field_bytes` at a character boundary.
+* **What stays in L1 (decision 10 of 0081).** No draft for a problem whose root cause or remedy names an address or holds the
+  redaction marker, whose root cause is blank or over `root_cause_chars`, or for a blank or over-long audience or label (or one
+  holding the marker). `evidence_is_never_refused_by_submit` feeds drafts through `InProcessEvidence::submit`. The adapter's
+  scrubber runs again at `submit`; if it changes a text into one holding the marker, `submit` refuses it (the same scrubber
+  cleaned the L1 text on write, so this needs two different scrubbers).
+* **The suite has no adapter.** `promotion_conformance!()` takes an optional `Rule` expression (function pointers); a macro over
+  pure functions is still worth having because ADR 0093 names it and a host's wrapper (a setting, a log line) is held to the
+  same cases. The module the macro writes does `use super::*;` so the expression can name the caller's items. The five async
+  cases build problems through `InProcessSiMemory` with the real clock (observation times are stamped by the adapter) and
+  need `tokio` in the caller, like the other suites; the rest are plain `#[test]`s over a fixed "now" (day 100 after the epoch).
+
+The suite and the double that fails each case:
+
+| Case | The double that fails it |
+|---|---|
+| `a_failure_among_the_last_three_blocks_it` | `rule_doubles::failure_blind` |
+| `evidence_outside_the_window_counts_for_nothing` | `rule_doubles::window_blind` |
+| `the_same_evidence_twice_is_one_candidate` | `rule_doubles::double_counting` |
+| `one_l1_scope_alone_is_never_a_candidate` | `rule_doubles::lone_scope_counted_twice` |
+| `a_lesson_never_widens` | `rule_doubles::widening` |
+| `an_active_lesson_with_the_key_blocks_it` | `rule_doubles::lesson_blind` |
+| the four `below_the_*` cases (runs, conversations, successes, Wilson) | `rule_doubles::threshold_blind` |
+| `evidence_counts_the_observed_attempts_in_the_window` | `rule_doubles::window_blind_evidence` |
+| `the_default_policy_matches_adr_0081`, `exactly_at_each_threshold_is_a_candidate`, `below_the_scopes_threshold_is_not_a_candidate`, `candidates_come_in_a_stable_order`, `evidence_bounds_merges_and_falls_back`, `evidence_leaves_what_may_not_leave_l1`, `evidence_is_never_refused_by_submit`, `a_resubmitted_pass_makes_one_candidate` | the reference passes them; the rule is `promotion.rs`'s |
+
 ## What exists today
 
 | Fact | Where |

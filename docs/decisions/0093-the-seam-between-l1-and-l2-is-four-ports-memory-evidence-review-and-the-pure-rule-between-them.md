@@ -13,6 +13,12 @@ not built.
 nothing in it is served to an agent, `Memory` did not change, and no binary or database adapter uses it yet. A caller submits
 an `EvidenceDraft` and the adapter stamps the promotion id itself, so two writers cannot disagree on it. S3 and S4 are not built.
 
+**Amended 2026-11-29: S3 is built.** The rule is two pure functions in `adam-memory`, `evidence` and `candidates`, with
+`PromotionPolicy` (the defaults are 0081's numbers) and a tested Wilson helper; `promotion_conformance!` holds any
+implementation to the same cases, with no adapter. Nothing calls it yet: no reviewer, no pass and no wiring (S4 and 0081's
+M7 and M8). Mind the defaults together: five clean successes score 0.5655, under the 0.6 bound, so six are the least that
+promote. S4 is not built.
+
 Amends [ADR 0081](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md):
 it changes the two ports 0081 built and gives decisions 7 to 9 the ports they need. It does not change what 0081 decided
 about the tiers, the scopes, the bounds or the states.

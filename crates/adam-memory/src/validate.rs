@@ -147,7 +147,7 @@ pub(crate) fn scrub_text(
 
 /// The shapes an agent-scoped text, or an L2 lesson, may not name. The list is conservative on
 /// purpose: a false positive refuses a write, which decision 12 makes the safe side.
-fn names_address(text: &str) -> Option<&'static str> {
+pub(crate) fn names_address(text: &str) -> Option<&'static str> {
     for token in text.split(|c: char| {
         c.is_whitespace()
             || matches!(

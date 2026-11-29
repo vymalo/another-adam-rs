@@ -2,13 +2,13 @@
 
 The conformance suites of [`adam_memory::SiMemory`](../adam-memory/README.md) and
 [`adam_memory::Memory`](../adam-memory/README.md) and [`adam_memory::Evidence`](../adam-memory/README.md), as the
-`si_memory_conformance!`, `memory_conformance!` and `evidence_conformance!` macros, and the doubles the suites must
-reject. Not published
+`si_memory_conformance!`, `memory_conformance!` and `evidence_conformance!` macros, `promotion_conformance!` for the
+pure promotion rule, and the doubles the suites must reject. Not published
 (`publish = false`): it is test code.
 
 [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 4, 5 and 10; slices M1 and M2a: a double that answers another scope, or writes twice for
-one key, fails the suite. The evidence suite is slice S2 of
+one key, fails the suite. The evidence suite is slice S2, and the promotion suite slice S3, of
 [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## Using it
@@ -106,6 +106,26 @@ The suites assume the store holds nothing under their fixed scopes and audiences
 adapter must clear those keys before the run, or prefix every scope the macro hands it with a
 per-run value.
 
+## The promotion suite
+
+The promotion rule (`adam_memory::{evidence, candidates}`) is pure, so `promotion_conformance!` takes **no adapter**.
+It exists so another implementation of the rule, or a host's wrapper of it, is held to the same cases: the
+cases run against a `Rule`, the two functions as plain function pointers.
+
+```rust
+// The reference rule, `adam_memory::{evidence, candidates}`.
+adam_memory_testkit::promotion_conformance!();
+
+// Your own: any `fn`s with `adam_memory`'s signatures.
+adam_memory_testkit::promotion_conformance!(adam_memory_testkit::Rule::new(my_evidence, my_candidates));
+```
+
+The expression may name items of the calling module (the macro writes `use super::*;` into its module). The
+cases that build problems go through `InProcessSiMemory`, so the calling crate needs `tokio` with `macros` and
+`rt-multi-thread` as a dev-dependency. The cases are also public functions in `promotion_cases` taking a
+`Rule`, for a harness that does not use the macro. `record(..)`, `lesson(..)`, `promotion_now()` and
+`days_ago(n)` build evidence records and lessons at a fixed "now" (day 100 after the epoch).
+
 ## `Plan`
 
 `Plan::default()` injects a scrubber that replaces `SECRET` (`"conformance-secret"`) with
@@ -188,6 +208,29 @@ from five runs and three conversations, three successful last outcomes, observed
 | `an_empty_configured_scope_is_refused` | an adapter built with an empty scope refuses `submit` and `gather` |
 | `sixteen_writers_share_one_scope` | the port is `Send + Sync` and one scope keeps every writer's record |
 
+## What the promotion cases prove
+
+The baseline is two L1 scopes with 5 runs, 3 conversations and 6 clean successes: exactly at three thresholds
+and a Wilson lower bound of 0.6097.
+
+| Case | What it proves |
+|---|---|
+| `the_default_policy_matches_adr_0081` | the defaults are 30 days, 5 successes, 5 runs, 3 conversations, 2 scopes, 0.6 at z 1.96, last 3 |
+| `exactly_at_each_threshold_is_a_candidate` | each threshold is `>=`: runs, conversations, scopes, successes, Wilson, and a record exactly one window old; the candidate carries the sums, the sorted labels, the bound and the freshest record's text |
+| `one_l1_scope_alone_is_never_a_candidate` | 100 successes in one scope, a policy asking for one scope, and a second scope that only failed all make none |
+| `the_same_evidence_twice_is_one_candidate` | a repeated record, or an older submission of one scope, counts once, in any order; one scope twice is still one scope |
+| `a_failure_among_the_last_three_blocks_it` | a failure at any of the three positions blocks, also from a scope with no success; an older failure or a narrower window does not |
+| `a_lesson_never_widens` | two audiences' evidence never makes one candidate, the candidate's audience and sources are its records', and a forged promotion id does not merge audiences |
+| `evidence_outside_the_window_counts_for_nothing` | a record observed 31 days ago is not read, a wider window reads it |
+| `below_the_runs_threshold_is_not_a_candidate`, `below_the_conversations_threshold_is_not_a_candidate`, `below_the_successes_threshold_is_not_a_candidate`, `below_the_scopes_threshold_is_not_a_candidate`, `below_the_wilson_threshold_is_not_a_candidate` | one case per threshold; the Wilson one shows 5 clean successes (0.5655) under 0.6 and a minimum just above the bound refusing it |
+| `an_active_lesson_with_the_key_blocks_it` | an active or proposed lesson of the audience and root cause (also re-spelled) blocks; retired, another audience's and another root cause's do not |
+| `candidates_come_in_a_stable_order` | promotion id order, whatever the input order |
+| `evidence_counts_the_observed_attempts_in_the_window` | `evidence()` counts observed attempts only, distinct runs and conversations of those, the last outcomes newest first, the remedy of the latest success, and nothing outside the window |
+| `evidence_bounds_merges_and_falls_back` | at most 3 last outcomes, the latest attempt's remedy when none succeeded, two spellings of a root cause one draft, no draft for an unobserved problem |
+| `evidence_leaves_what_may_not_leave_l1` | a root cause or remedy naming an address yields no draft; an empty audience or label yields none |
+| `evidence_is_never_refused_by_submit` | every draft `evidence()` made is accepted by `InProcessEvidence::submit`, under the id of its root cause and audience |
+| `a_resubmitted_pass_makes_one_candidate` | problems of two L1 scopes, each submitted twice, gathered: one candidate counting each scope once; one scope alone: none |
+
 ## The doubles
 
 The suites ship implementations that are correct but for one rule, so the case that fails names
@@ -205,6 +248,14 @@ exactly what it proves:
 | `doubles::AppendingEvidence` | it appends a submission instead of replacing the stored one | `the_same_evidence_twice_is_one_record` |
 | `doubles::SinceBlindEvidence` | its `gather` ignores `since` | `gather_excludes_older_records` |
 | `doubles::EvictingEvidence` | it evicts the oldest record when full instead of refusing | `a_full_scope_refuses_another_record` |
+| `rule_doubles::failure_blind()` | `candidates` ignores the last outcomes | `a_failure_among_the_last_three_blocks_it` |
+| `rule_doubles::window_blind()` | `candidates` reads evidence of any age | `evidence_outside_the_window_counts_for_nothing` |
+| `rule_doubles::double_counting()` | a repeated record counts as another L1 scope | `the_same_evidence_twice_is_one_candidate` |
+| `rule_doubles::lone_scope_counted_twice()` | each record is read as from two scopes | `one_l1_scope_alone_is_never_a_candidate` |
+| `rule_doubles::widening()` | every record is filed under the first one's audience and id | `a_lesson_never_widens` |
+| `rule_doubles::lesson_blind()` | the lessons are ignored | `an_active_lesson_with_the_key_blocks_it` |
+| `rule_doubles::threshold_blind()` | no count threshold, no Wilson test | the `below_the_*` cases |
+| `rule_doubles::window_blind_evidence()` | `evidence()` counts attempts of any age | `evidence_counts_the_observed_attempts_in_the_window` |
 
 The testkit's own tests prove them: `ScopeBlindSiMemory` fails
 `recall_answers_only_its_scope`, `DoubleWritingSiMemory` and `DoubleWritingMemory` fail
@@ -220,4 +271,4 @@ implementation passes.
 
 `cargo test -p adam-memory-testkit` runs the doubles' rejection tests and the reference's passing
 cases. The suites themselves run in `adam-memory` (`tests/in_process.rs`, `tests/folder.rs`,
-`tests/lesson.rs`, `tests/evidence.rs`).
+`tests/lesson.rs`, `tests/evidence.rs`, `tests/promotion.rs`, `tests/promotion_wrapped.rs`).
