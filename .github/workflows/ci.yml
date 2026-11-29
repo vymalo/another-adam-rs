@@ -354,7 +354,38 @@ jobs:
       - name: Check the vendored UI catalogs against the published files
         run: sh tools/check-vendored-catalogs.sh
 
+  # ANR-1670: both conformance arms run the **same** test binaries against two MongoDB versions, and
+  # each arm used to compile the workspace for itself. The archive is built once here; the arms
+  # download it and run `nextest run --archive-file`, which compiles nothing. The wall clock is the
+  # same (the build is on the critical path now), the runner minutes are halved.
+  conformance-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The same profile the arms used, so the archive is what they used to build.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: Build the test archive once for both arms
+        run: >-
+          cargo nextest archive --workspace --locked --profile ci
+          --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-store-mongodb/memory,adam-store-postgres/memory
+          --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: conformance-archive
+          path: ${{ runner.temp }}/adam-tests.tar.zst
+          retention-days: 1
+          # Already zstd: a second compression pass is time for nothing.
+          compression-level: 0
+
   conformance:
+    needs: conformance-archive
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -401,10 +432,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
+      - uses: actions/download-artifact@v8
+        with:
+          name: conformance-archive
+          path: ${{ runner.temp }}
       # The coder's test against the real GitHub MCP server (bin/adam-coder/tests/binary.rs) needs the
       # binary the coder image carries: the same image, by the same tag and digest as
       # docker/coder/Dockerfile (keep the two in step). Without it that test skips itself.
@@ -417,15 +451,18 @@ jobs:
           "$RUNNER_TEMP/github-mcp-server" --version
           echo "ADAM_TEST_GITHUB_MCP_SERVER=$RUNNER_TEMP/github-mcp-server" >> "$GITHUB_ENV"
       - name: Tests (memory, Postgres, MongoDB, coder end to end)
-        run: cargo nextest run --workspace --locked --profile ci --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-store-mongodb/memory,adam-store-postgres/memory
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
+          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
       # Run the database suites a second time: this pass exercises migrate() on
       # an existing schema. The offline suites (coder end to end) do not repeat.
       - name: Database suites again, on the migrated schema
+        # A nextest filter expression, not cargo's `-p`: the archive is built, and the filters are
+        # nextest's.
         run: >-
-          cargo nextest run --locked --profile ci
-          --features adam-store-postgres/memory,adam-store-mongodb/memory
-          -p adam-store-postgres -p adam-store-mongodb -p adam-runtime -p adam-a2a-runtime
-          -p adam-notify-postgres
+          cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
+          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
+          -E 'package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)'
 
   # Line coverage of the whole workspace against the newest servers. The lcov
   # file is an artifact; the summary is on the run page; the gate ratchets.
