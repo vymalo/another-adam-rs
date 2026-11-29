@@ -29,8 +29,8 @@ fn prefix() -> &'static str {
 }
 
 /// A value under a key the adapter owns that is not a `Lesson` makes `recall` answer `Corrupt`.
-#[test]
-fn a_value_that_is_not_a_lesson_is_corrupt() {
+#[tokio::test]
+async fn a_value_that_is_not_a_lesson_is_corrupt() {
     let Some(url) = test_env("ADAM_TEST_REDIS_URL") else {
         return;
     };
@@ -56,20 +56,22 @@ fn a_value_that_is_not_a_lesson_is_corrupt() {
         .expect("the junk lands");
     let error = memory
         .recall(&audience)
+        .await
         .expect_err("a stored value that is not a lesson is corrupt");
     assert!(matches!(error, MemoryError::Corrupt { .. }), "{error}");
 }
 
 /// An adapter configured with an empty scope refuses `recall` and `retire` before any
 /// connection: the case needs no server and runs with no URL configured.
-#[test]
-fn an_empty_scope_is_refused_before_any_connection() {
+#[tokio::test]
+async fn an_empty_scope_is_refused_before_any_connection() {
     // The address is never reached: the refusal comes before any connection is opened.
     let memory = RedisMemory::open("redis://127.0.0.1:1/", settings(), MemoryScope::new(""))
         .expect("the URL parses");
     let audience = Audience::new("x");
     let error = memory
         .recall(&audience)
+        .await
         .expect_err("an empty scope is refused");
     assert!(
         matches!(
@@ -82,6 +84,7 @@ fn an_empty_scope_is_refused_before_any_connection() {
     );
     let error = memory
         .retire(&audience, "anything")
+        .await
         .expect_err("an empty scope is refused");
     assert!(
         matches!(
@@ -95,8 +98,8 @@ fn an_empty_scope_is_refused_before_any_connection() {
 }
 
 /// A URL pointing at a closed port answers a backend failure whose class is `Transient`.
-#[test]
-fn a_dead_port_is_a_transient_backend_failure() {
+#[tokio::test]
+async fn a_dead_port_is_a_transient_backend_failure() {
     // Bind a loopback port, read it and drop the listener: the port is closed, no server needed.
     let listener = TcpListener::bind("127.0.0.1:0").expect("a loopback port");
     let port = listener.local_addr().expect("the address").port();
@@ -109,6 +112,7 @@ fn a_dead_port_is_a_transient_backend_failure() {
     .expect("the URL parses");
     let error = memory
         .recall(&Audience::new("nobody"))
+        .await
         .expect_err("the port is closed");
     assert!(matches!(error, MemoryError::Backend { .. }), "{error}");
     assert_eq!(error.class(), ErrorClass::Transient);

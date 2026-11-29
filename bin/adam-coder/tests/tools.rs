@@ -130,7 +130,12 @@ fn l2() -> Arc<adam_memory::InProcessMemory> {
 }
 
 /// Record one approved lesson for `audience`.
-fn lesson(memory: &adam_memory::InProcessMemory, audience: &str, root_cause: &str, remedy: &str) {
+async fn lesson(
+    memory: &adam_memory::InProcessMemory,
+    audience: &str,
+    root_cause: &str,
+    remedy: &str,
+) {
     memory
         .record(
             adam_memory::LessonDraft::new(
@@ -140,6 +145,7 @@ fn lesson(memory: &adam_memory::InProcessMemory, audience: &str, root_cause: &st
             )
             .remedy(remedy),
         )
+        .await
         .expect("the lesson is recorded");
 }
 
@@ -196,7 +202,8 @@ async fn a_prepared_repositorys_lessons_follow_its_agents_md_block() {
         audience_of_fixture(&fx).as_str(),
         "the lockfile went stale",
         "run the update and commit the lockfile",
-    );
+    )
+    .await;
     let rig = Rig::from(fx);
     let out = rig.prepare().await;
     assert!(!out.is_error, "{}", out.content);
@@ -241,7 +248,8 @@ async fn a_lesson_for_another_repository_is_not_served() {
         "repository:github.com/acme/other",
         "the lockfile went stale",
         "run the update",
-    );
+    )
+    .await;
     let rig = Rig::from(fx);
     let out = rig.prepare().await;
     assert!(
@@ -270,7 +278,7 @@ async fn lessons_over_the_cap_are_cut_with_the_note() {
     // Each lesson is well over a third of the 2 KiB cap, so two fit and the third does not.
     let long = "check the cache key first, ".repeat(30);
     for n in 1..=3 {
-        lesson(&l2, audience.as_str(), &format!("problem {n} seen"), &long);
+        lesson(&l2, audience.as_str(), &format!("problem {n} seen"), &long).await;
     }
     let rig = Rig::from(fx);
     let out = rig.prepare().await;

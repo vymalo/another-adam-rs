@@ -323,9 +323,8 @@ tests named here.
   `crates/adam-store-postgres/tests/fixtures/schema-v11.sql`.
 * **The adapter.** `crates/adam-store-postgres/src/memory.rs`: `record` is one transaction that takes
   `pg_advisory_xact_lock(hashtextextended(scope || chr(31) || audience, 0))`, counts served lessons and upserts
-  keeping `created`; `retire` takes the same lock in a CTE; the synchronous `Memory` port over the async pool is bridged
-  by `PgMemory::block_on` (outside a runtime, `block_in_place` in a multi-thread one, a scoped thread in a
-  current-thread one). The constructors and `migrate` answer `adam_core::StoreError` with the store's classes.
+  keeping `created`; `retire` takes the same lock in a CTE; the `Memory` port is async (ADR 0093 slice S1) and awaits the pool
+  directly: `PgMemory` owns no runtime and has no `block_on`, `block_in_place` or scoped thread. The constructors and `migrate` answer `adam_core::StoreError` with the store's classes.
 * **The suite.** `crates/adam-store-postgres/tests/memory.rs` runs `memory_conformance!` against a real server; under
   `ADAM_TEST_REQUIRE_DB=1` a missing URL fails. The scope-blind mutation that makes its two-scope case fail is recorded
   in ADR 0081's agent page.

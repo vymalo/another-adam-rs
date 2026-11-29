@@ -31,14 +31,17 @@ prefix with `with_key_prefix` when one Redis is shared with other applications.
 
 ## Concurrency
 
-A write reads the audience's lessons, checks the bound that counts what is served, and writes one
-field, under WATCH/MULTI/EXEC: `redis::transaction` watches the key, retries when it changed under
-the write, and the loop gives up after 128 attempts. Retirement is the same transaction, so a
-retried step lands once.
+`Memory` is an async port (ADR 0093 decision 1), and the adapter uses the client's async API (`redis`
+with `tokio-rustls-comp`) directly: it owns no runtime and blocks no thread.
 
-The port is `Send + Sync`, and `redis::Connection` is not `Sync`, so the adapter opens **one
-connection per call**. That is a round trip's worth of cost per call and no more; a pooled or
-multiplexed connection is a follow-up, and does not change what the suite proves.
+A write reads the audience's lessons, checks the bound that counts what is served, and writes one
+field, under WATCH/MULTI/EXEC: the key is watched, the write runs as one atomic pipeline, an EXEC that
+answers nil (the key changed under the write) retries the loop, and the loop gives up after 128
+attempts. Retirement is the same transaction, so a retried step lands once.
+
+A WATCH belongs to one connection, so the adapter opens **one connection per call** (a multiplexed async
+connection that call alone uses). That is a round trip's worth of cost per call and no more; a pool is a
+follow-up, and does not change what the suite proves.
 
 ## Usage
 
@@ -80,11 +83,11 @@ through the bundled webpki roots (`tls-rustls-webpki-roots`).
 ADAM_TEST_REDIS_URL=redis://127.0.0.1:6379 cargo test -p adam-memory-redis
 ```
 
-The suite is [`memory_conformance!`](../adam-memory-testkit/README.md), against a real Redis: two
+The suite is the async [`memory_conformance!`](../adam-memory-testkit/README.md) (`#[tokio::test]` cases), against a real Redis: two
 configured scopes over one server for the decisive two-scope case. It is skipped when
 `ADAM_TEST_REDIS_URL` is unset, unless `ADAM_TEST_REQUIRE_DB=1` (then it fails); CI sets the flag.
 Every test process writes under its own key prefix, so a run never reads a previous run's lessons.
-`tests/redis.rs` adds the adapter's own three cases: a stored value that is not a lesson is
+`tests/redis.rs` adds the adapter's own three `#[tokio::test]` cases: a stored value that is not a lesson is
 `Corrupt`, a dead port is a `Transient` backend failure, and an empty configured scope is refused
 by `recall` and `retire` before any connection (that case needs no Redis and runs with no URL
 configured).
@@ -93,3 +96,6 @@ configured).
 
 `Memory` is a port: a new required method breaks every implementer. Say so in the pull request and
 here (CLAUDE.md rule 2). The suite in `adam-memory-testkit` is what proves an implementation.
+
+ADR 0093 slice S1 made `Memory` async: `RedisMemory` now awaits the client, and the workspace's `redis`
+dependency gained `tokio-rustls-comp`.

@@ -4,6 +4,11 @@ Status: **Accepted** (2026-11-28), the owner's request for "the seam": the trait
 memory tiers. This page decides the ports. It builds no adapter and no promotion behaviour. The evidence (the
 signatures it changes, who breaks, the lines checked) is in [the agent page](../../.agents/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
+**Amended 2026-11-28: S1 is built.** `SiMemory` and `Memory` are async (`#[async_trait]`, like `Store`), `observe` is
+keyed by the attempt, and every adapter, tool and suite in this repository has moved; the PostgreSQL adapter no longer owns
+a runtime. An implementer of either port outside this repository must change too (the crate READMEs say how). S2 to S4 are
+not built.
+
 Amends [ADR 0081](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md):
 it changes the two ports 0081 built and gives decisions 7 to 9 the ports they need. It does not change what 0081 decided
 about the tiers, the scopes, the bounds or the states.

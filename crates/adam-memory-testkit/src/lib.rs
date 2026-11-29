@@ -13,6 +13,9 @@
 //! * an agent scope refuses a repository, a path, a URL, a host and an e-mail address, while a
 //!   repository scope keeps them;
 //! * an observation is stamped once and a failed attempt is kept;
+//! * an observation finds its problem by the attempt id alone (ADR 0093 decision 2), an attempt id
+//!   the scope does not hold is `AttemptNotFound` of class `NotFound`, and a second observation of
+//!   one attempt is ignored;
 //! * sixteen writers on one scope leave sixteen problems.
 //!
 //! [`memory_conformance!`] writes the L2 cases of decisions 4, 5 and 10:
@@ -38,7 +41,7 @@
 //! use adam_memory::{DynSiMemory, InProcessSiMemory};
 //! use adam_memory_testkit::Plan;
 //!
-//! fn make(plan: &Plan) -> DynSiMemory {
+//! async fn make(plan: &Plan) -> DynSiMemory {
 //!     Arc::new(InProcessSiMemory::new(plan.settings.clone()))
 //! }
 //!
@@ -56,7 +59,7 @@
 //!     STORE.get_or_init(InProcessLessonStore::new)
 //! }
 //!
-//! fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
+//! async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
 //!     // A database adapter here would open one database whatever the scope; this reference shares
 //!     // a store so two scopes really are two scopes on one store.
 //!     Arc::new(InProcessMemory::shared(
@@ -69,8 +72,10 @@
 //! adam_memory_testkit::memory_conformance!(crate::make);
 //! ```
 //!
-//! `$make` is a path to a `fn(&Plan) -> DynSiMemory` or a
-//! `fn(&LessonPlan, &MemoryScope) -> DynMemory`. Either macro also takes a second path, to a
+//! `$make` is a path to an `async fn(&Plan) -> DynSiMemory` or an
+//! `async fn(&LessonPlan, &MemoryScope) -> DynMemory`: the suites are async, a case is a
+//! `#[tokio::test(flavor = "multi_thread")]`, and the calling crate needs `tokio` (with `macros` and
+//! `rt-multi-thread`) as a dev-dependency. Either macro also takes a second path, to a
 //! `fn() -> bool` whose `false` skips every test of the suite: the hook a database adapter builds
 //! on `adam_core::testing::test_env`, so an unset variable skips the suite and
 //! `ADAM_TEST_REQUIRE_DB=1` fails it instead. Each suite also ships two doubles the cases must
@@ -87,6 +92,7 @@ use std::time::Duration;
 
 use adam_core::RunId;
 use adam_core::time::span_of;
+use adam_error::{Classify, ErrorClass};
 use adam_memory::{
     AttemptDraft, AttemptId, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings,
     LessonState, Limits, Memory, MemoryError, Observation, Outcome, Problem, Provenance,
@@ -235,9 +241,10 @@ pub fn lesson_draft(audience: &Audience, root_cause: &str) -> LessonDraft {
 pub mod cases {
     use super::*;
 
-    fn record(store: &DynSiMemory, scope: &Scope, root_cause: &str, id: &str) -> Problem {
+    async fn record(store: &DynSiMemory, scope: &Scope, root_cause: &str, id: &str) -> Problem {
         store
             .record(scope, draft(root_cause, id))
+            .await
             .expect("a valid record is stored")
     }
 
@@ -246,7 +253,7 @@ pub mod cases {
     /// # Panics
     ///
     /// When a field of the stored attempt differs from the draft's.
-    pub fn record_then_recall_round_trips(store: DynSiMemory, _plan: Plan) {
+    pub async fn record_then_recall_round_trips(store: DynSiMemory, _plan: Plan) {
         let scope = scope("round-trip");
         let written = store
             .record(
@@ -257,6 +264,7 @@ pub mod cases {
                     .predicted("the build resolves its dependencies")
                     .anchors(["the dependency block of the manifest"]),
             )
+            .await
             .unwrap();
         assert_eq!(written.root_cause, "the lockfile is stale");
         assert_eq!(written.attempts.len(), 1);
@@ -268,7 +276,7 @@ pub mod cases {
         assert_eq!(attempt.anchors, ["the dependency block of the manifest"]);
         assert_eq!(attempt.provenance.conversation, "conformance");
         assert!(attempt.observed.is_none());
-        let recalled = store.recall(&scope).unwrap();
+        let recalled = store.recall(&scope).await.unwrap();
         assert_eq!(recalled, vec![written]);
     }
 
@@ -277,11 +285,11 @@ pub mod cases {
     /// # Panics
     ///
     /// When the same root cause opens two problems, or an attempt is lost.
-    pub fn attempts_with_one_root_cause_share_a_problem(store: DynSiMemory, _plan: Plan) {
+    pub async fn attempts_with_one_root_cause_share_a_problem(store: DynSiMemory, _plan: Plan) {
         let scope = scope("one-problem");
-        record(&store, &scope, "the tests time out", "run/tool:1");
-        record(&store, &scope, "the tests time out", "run/tool:2");
-        let recalled = store.recall(&scope).unwrap();
+        record(&store, &scope, "the tests time out", "run/tool:1").await;
+        record(&store, &scope, "the tests time out", "run/tool:2").await;
+        let recalled = store.recall(&scope).await.unwrap();
         assert_eq!(recalled.len(), 1, "one root cause is one problem");
         assert_eq!(recalled[0].attempts.len(), 2, "both attempts are kept");
         assert_eq!(recalled[0].attempts[0].id.as_str(), "run/tool:1");
@@ -293,12 +301,12 @@ pub mod cases {
     /// # Panics
     ///
     /// When a retried record writes a second attempt.
-    pub fn a_record_lands_once_for_one_key(store: DynSiMemory, _plan: Plan) {
+    pub async fn a_record_lands_once_for_one_key(store: DynSiMemory, _plan: Plan) {
         let scope = scope("idempotent");
         let draft = draft("the worker dies on a large input", "run/tool:1");
-        store.record(&scope, draft.clone()).unwrap();
-        store.record(&scope, draft).unwrap();
-        let recalled = store.recall(&scope).unwrap();
+        store.record(&scope, draft.clone()).await.unwrap();
+        store.record(&scope, draft).await.unwrap();
+        let recalled = store.recall(&scope).await.unwrap();
         assert_eq!(recalled.len(), 1);
         assert_eq!(
             recalled[0].attempts.len(),
@@ -312,18 +320,23 @@ pub mod cases {
     /// # Panics
     ///
     /// When a recall serves another scope's problem.
-    pub fn recall_answers_only_its_scope(store: DynSiMemory, _plan: Plan) {
+    pub async fn recall_answers_only_its_scope(store: DynSiMemory, _plan: Plan) {
         let a = scope("scope-a");
         let b = scope("scope-b");
         let repository = repository_scope("scope-a");
         let other_caller = Scope::agent("conformance", "another-caller", "scope-a");
-        record(&store, &a, "the first problem", "a/tool:1");
-        record(&store, &b, "the second problem", "b/tool:1");
-        record(&store, &repository, "the third problem", "r/tool:1");
-        record(&store, &other_caller, "the fourth problem", "c/tool:1");
+        record(&store, &a, "the first problem", "a/tool:1").await;
+        record(&store, &b, "the second problem", "b/tool:1").await;
+        record(&store, &repository, "the third problem", "r/tool:1").await;
+        record(&store, &other_caller, "the fourth problem", "c/tool:1").await;
 
-        let only = |scope: &Scope, root_cause: &str| {
-            let recalled = store.recall(scope).unwrap();
+        for (scope, root_cause) in [
+            (&a, "the first problem"),
+            (&b, "the second problem"),
+            (&repository, "the third problem"),
+            (&other_caller, "the fourth problem"),
+        ] {
+            let recalled = store.recall(scope).await.unwrap();
             assert_eq!(
                 recalled.len(),
                 1,
@@ -331,11 +344,7 @@ pub mod cases {
                 scope.agent_name()
             );
             assert_eq!(recalled[0].root_cause, root_cause);
-        };
-        only(&a, "the first problem");
-        only(&b, "the second problem");
-        only(&repository, "the third problem");
-        only(&other_caller, "the fourth problem");
+        }
     }
 
     /// A text is scrubbed before it is stored.
@@ -343,7 +352,7 @@ pub mod cases {
     /// # Panics
     ///
     /// When the stored text still holds the token the plan scrubs.
-    pub fn a_text_is_scrubbed_before_the_write(store: DynSiMemory, _plan: Plan) {
+    pub async fn a_text_is_scrubbed_before_the_write(store: DynSiMemory, _plan: Plan) {
         let scope = scope("scrubbed");
         let written = store
             .record(
@@ -351,6 +360,7 @@ pub mod cases {
                 draft("the command failed", "s/tool:1")
                     .remedy(format!("retry with {TOKEN} and report")),
             )
+            .await
             .unwrap();
         assert_eq!(written.attempts[0].remedy, "retry with  and report");
         assert!(!written.attempts[0].remedy.contains(TOKEN));
@@ -362,13 +372,14 @@ pub mod cases {
     /// # Panics
     ///
     /// When the write succeeds, or the refusal stores a problem.
-    pub fn a_text_carrying_the_marker_is_refused(store: DynSiMemory, _plan: Plan) {
+    pub async fn a_text_carrying_the_marker_is_refused(store: DynSiMemory, _plan: Plan) {
         let scope = scope("marker");
         let error = store
             .record(
                 &scope,
                 draft("the command failed", "m/tool:1").remedy(format!("retry with {SECRET}")),
             )
+            .await
             .expect_err("a text the scrub marked is refused");
         assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
         let error = store
@@ -376,10 +387,11 @@ pub mod cases {
                 &scope,
                 draft("the command failed", "m/tool:2").predicted(REDACTION_MARKER.to_owned()),
             )
+            .await
             .expect_err("a text that already holds the marker is refused");
         assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
         assert!(
-            store.recall(&scope).unwrap().is_empty(),
+            store.recall(&scope).await.unwrap().is_empty(),
             "a refused write stores nothing"
         );
     }
@@ -389,11 +401,12 @@ pub mod cases {
     /// # Panics
     ///
     /// When the write succeeds.
-    pub fn a_field_over_the_bound_is_refused(store: DynSiMemory, plan: Plan) {
+    pub async fn a_field_over_the_bound_is_refused(store: DynSiMemory, plan: Plan) {
         let scope = scope("field-bound");
         let long = "a".repeat(plan.settings.limits.field_bytes + 1);
         let error = store
             .record(&scope, draft("the output is huge", "b/tool:1").remedy(long))
+            .await
             .expect_err("a field over the bound is refused");
         assert!(matches!(error, MemoryError::TooManyBytes { .. }), "{error}");
         let anchors = vec!["an anchor".to_owned(); plan.settings.limits.anchors_per_attempt + 1];
@@ -402,6 +415,7 @@ pub mod cases {
                 &scope,
                 draft("the output is huge", "b/tool:2").anchors(anchors),
             )
+            .await
             .expect_err("too many anchors are refused");
         assert!(
             matches!(error, MemoryError::TooManyAnchors { .. }),
@@ -415,11 +429,12 @@ pub mod cases {
     /// # Panics
     ///
     /// When the write succeeds over the bound, or a root cause the ADR allows is refused.
-    pub fn a_root_cause_over_the_bound_is_refused(store: DynSiMemory, plan: Plan) {
+    pub async fn a_root_cause_over_the_bound_is_refused(store: DynSiMemory, plan: Plan) {
         let scope = scope("root-cause-bound");
         let long = "é".repeat(plan.settings.limits.root_cause_chars + 1);
         let error = store
             .record(&scope, draft(&long, "c/tool:1"))
+            .await
             .expect_err("a root cause over the bound is refused");
         assert!(matches!(error, MemoryError::TooManyChars { .. }), "{error}");
         // 199 characters, 398 bytes: under the character bound, over the byte one.
@@ -427,6 +442,7 @@ pub mod cases {
         assert!(accepted.len() > plan.settings.limits.root_cause_chars);
         store
             .record(&scope, draft(&accepted, "c/tool:2"))
+            .await
             .expect("the bound counts characters, not bytes");
     }
 
@@ -435,7 +451,7 @@ pub mod cases {
     /// # Panics
     ///
     /// When the bound is not enforced, or a sweep does not free what it removes.
-    pub fn a_full_scope_refuses_another_problem(store: DynSiMemory, plan: Plan) {
+    pub async fn a_full_scope_refuses_another_problem(store: DynSiMemory, plan: Plan) {
         let scope = scope("scope-bound");
         for i in 0..plan.settings.limits.problems_per_scope {
             record(
@@ -443,19 +459,21 @@ pub mod cases {
                 &scope,
                 &format!("problem {i}"),
                 &format!("s/tool:{i}"),
-            );
+            )
+            .await;
         }
         let error = store
             .record(&scope, draft("one problem too many", "s/tool:last"))
+            .await
             .expect_err("a full scope refuses a new problem");
         assert!(matches!(error, MemoryError::ScopeFull { .. }), "{error}");
         let future = adam_core::Timestamp::now() + span_of(Duration::from_secs(3600));
         assert_eq!(
-            store.sweep(&scope, future).unwrap(),
+            store.sweep(&scope, future).await.unwrap(),
             plan.settings.limits.problems_per_scope as u64,
             "the sweep removes every attempt"
         );
-        record(&store, &scope, "one problem too many", "s/tool:last");
+        record(&store, &scope, "one problem too many", "s/tool:last").await;
     }
 
     /// A problem with as many attempts as it may refuses one more.
@@ -463,13 +481,14 @@ pub mod cases {
     /// # Panics
     ///
     /// When the bound is not enforced.
-    pub fn a_full_problem_refuses_another_attempt(store: DynSiMemory, plan: Plan) {
+    pub async fn a_full_problem_refuses_another_attempt(store: DynSiMemory, plan: Plan) {
         let scope = scope("problem-bound");
         for i in 0..plan.settings.limits.attempts_per_problem {
-            record(&store, &scope, "the tests flake", &format!("a/tool:{i}"));
+            record(&store, &scope, "the tests flake", &format!("a/tool:{i}")).await;
         }
         let error = store
             .record(&scope, draft("the tests flake", "a/tool:last"))
+            .await
             .expect_err("a full problem refuses another attempt");
         assert!(matches!(error, MemoryError::ProblemFull { .. }), "{error}");
     }
@@ -480,7 +499,7 @@ pub mod cases {
     /// # Panics
     ///
     /// When an agent-scoped write succeeds, or a repository-scoped one is refused.
-    pub fn an_agent_scope_refuses_an_address(store: DynSiMemory, _plan: Plan) {
+    pub async fn an_agent_scope_refuses_an_address(store: DynSiMemory, _plan: Plan) {
         let cases = [
             ("repository", "github.com/vymalo/another-adam-rs"),
             ("path", "/etc/passwd"),
@@ -495,6 +514,7 @@ pub mod cases {
                     &agent_scope,
                     draft(&format!("problem {index}"), &format!("a/tool:{index}")).remedy(*text),
                 )
+                .await
                 .expect_err("an agent scope refuses an address");
             assert!(
                 matches!(error, MemoryError::NamesAddress { what: found, .. } if found == *what),
@@ -502,7 +522,7 @@ pub mod cases {
             );
         }
         assert!(
-            store.recall(&agent_scope).unwrap().is_empty(),
+            store.recall(&agent_scope).await.unwrap().is_empty(),
             "the refusals stored nothing"
         );
         let repository_scope = repository_scope("addresses");
@@ -512,80 +532,178 @@ pub mod cases {
                     &repository_scope,
                     draft(&format!("problem {index}"), &format!("r/tool:{index}")).remedy(*text),
                 )
+                .await
                 .expect("a repository scope keeps an address");
         }
-        assert_eq!(store.recall(&repository_scope).unwrap().len(), 5);
+        assert_eq!(store.recall(&repository_scope).await.unwrap().len(), 5);
     }
 
     /// An observation is stamped once, the first wins, and a failure is kept.
     ///
     /// # Panics
     ///
-    /// When an observation is lost, overwritten, or an unknown attempt is accepted.
-    pub fn an_observation_is_stamped_once(store: DynSiMemory, _plan: Plan) {
+    /// When an observation is lost or overwritten.
+    pub async fn an_observation_is_stamped_once(store: DynSiMemory, _plan: Plan) {
         let scope = scope("observation");
-        let written = record(&store, &scope, "the build fails", "o/tool:1");
-        let failed = record(&store, &scope, "the build fails", "o/tool:2");
+        let written = record(&store, &scope, "the build fails", "o/tool:1").await;
+        let failed = record(&store, &scope, "the build fails", "o/tool:2").await;
         let second = failed.attempts[1].id.clone();
         let observed = store
             .observe(
                 &scope,
-                &written.root_cause,
                 &written.attempts[0].id,
                 Observation::new(Outcome::Success, "the build passed"),
             )
+            .await
             .unwrap();
         assert_eq!(
             observed.attempts[0].observed.as_ref().unwrap().outcome,
             Outcome::Success
         );
         assert!(observed.attempts[0].observed_at.is_some());
-        let again = store
-            .observe(
-                &scope,
-                &written.root_cause,
-                &written.attempts[0].id,
-                Observation::new(Outcome::Failure, "later"),
-            )
-            .unwrap();
-        assert_eq!(
-            again.attempts[0].observed.as_ref().unwrap().outcome,
-            Outcome::Success,
-            "the first observation is the record"
-        );
         store
             .observe(
                 &scope,
-                &written.root_cause,
                 &second,
                 Observation::new(Outcome::Failure, "the build failed again"),
             )
+            .await
             .unwrap();
-        let recalled = store.recall(&scope).unwrap();
+        let recalled = store.recall(&scope).await.unwrap();
         assert_eq!(
             recalled[0].attempts[1].observed.as_ref().unwrap().outcome,
             Outcome::Failure,
             "a failed attempt is kept with its outcome"
         );
+        assert_eq!(
+            recalled[0].attempts[0].observed.as_ref().unwrap().outcome,
+            Outcome::Success,
+            "the other attempt keeps its own"
+        );
+    }
 
-        let error = store
+    /// An observation finds its problem by the attempt id alone, among several problems, and
+    /// stamps only that attempt.
+    ///
+    /// # Panics
+    ///
+    /// When the observation lands on another problem or attempt, or the returned problem is not
+    /// the one that holds the attempt.
+    pub async fn an_observation_finds_its_problem_by_the_attempt(store: DynSiMemory, _plan: Plan) {
+        let scope = scope("by-attempt");
+        let first = record(&store, &scope, "the first problem", "f/tool:1").await;
+        let second = record(&store, &scope, "the second problem", "f/tool:2").await;
+        let third = record(&store, &scope, "the third problem", "f/tool:3").await;
+        let observed = store
             .observe(
                 &scope,
-                "no such problem",
-                &AttemptId::new("x"),
-                Observation::new(Outcome::Success, "nothing"),
+                &second.attempts[0].id,
+                Observation::new(Outcome::Failure, "it did not help"),
             )
-            .expect_err("an unknown problem is refused");
-        assert!(matches!(error, MemoryError::ProblemNotFound(_)), "{error}");
-        let error = store
+            .await
+            .expect("the attempt alone finds its problem");
+        assert_eq!(observed.root_cause, "the second problem");
+        let stamped = observed.attempts[0].observed.as_ref().unwrap();
+        assert_eq!(stamped.outcome, Outcome::Failure);
+        assert_eq!(stamped.detail, "it did not help");
+        let recalled = store.recall(&scope).await.unwrap();
+        for problem in [&first, &third] {
+            let stored = recalled
+                .iter()
+                .find(|stored| stored.root_cause == problem.root_cause)
+                .unwrap();
+            assert!(
+                stored.attempts[0].observed.is_none(),
+                "{:?} was not observed",
+                stored.root_cause
+            );
+        }
+        let stored = recalled
+            .iter()
+            .find(|stored| stored.root_cause == "the second problem")
+            .unwrap();
+        assert_eq!(
+            stored.attempts[0].observed.as_ref().unwrap().outcome,
+            Outcome::Failure
+        );
+    }
+
+    /// An attempt id the scope does not hold is `AttemptNotFound` (class `NotFound`): one nobody
+    /// wrote, and one only another scope holds. Nothing is stamped.
+    ///
+    /// # Panics
+    ///
+    /// When the observation succeeds, answers another error, or stamps another scope's attempt.
+    pub async fn an_attempt_the_scope_does_not_hold_is_not_found(store: DynSiMemory, _plan: Plan) {
+        let held = scope("held");
+        let other = scope("not-held");
+        let written = record(&store, &held, "the build fails", "n/tool:1").await;
+        let not_found = |error: MemoryError| {
+            assert!(matches!(error, MemoryError::AttemptNotFound(..)), "{error}");
+            assert_eq!(error.class(), ErrorClass::NotFound, "{error}");
+        };
+        not_found(
+            store
+                .observe(
+                    &held,
+                    &AttemptId::new("no such attempt"),
+                    Observation::new(Outcome::Success, "nothing"),
+                )
+                .await
+                .expect_err("an attempt nobody wrote is refused"),
+        );
+        not_found(
+            store
+                .observe(
+                    &other,
+                    &written.attempts[0].id,
+                    Observation::new(Outcome::Success, "nothing"),
+                )
+                .await
+                .expect_err("another scope's attempt is refused"),
+        );
+        assert!(
+            store.recall(&held).await.unwrap()[0].attempts[0]
+                .observed
+                .is_none(),
+            "a refused observation stamps nothing"
+        );
+    }
+
+    /// A second observation of one attempt is ignored: the first one, outcome and detail, stays.
+    ///
+    /// # Panics
+    ///
+    /// When the second observation changes what the first one stamped, in the answer or in the
+    /// store.
+    pub async fn a_second_observation_is_ignored(store: DynSiMemory, _plan: Plan) {
+        let scope = scope("replayed");
+        let written = record(&store, &scope, "the build fails", "r/tool:1").await;
+        let attempt = written.attempts[0].id.clone();
+        let first = store
             .observe(
                 &scope,
-                &written.root_cause,
-                &AttemptId::new("no such attempt"),
-                Observation::new(Outcome::Success, "nothing"),
+                &attempt,
+                Observation::new(Outcome::Success, "the build passed"),
             )
-            .expect_err("an unknown attempt is refused");
-        assert!(matches!(error, MemoryError::AttemptNotFound(..)), "{error}");
+            .await
+            .unwrap();
+        let again = store
+            .observe(
+                &scope,
+                &attempt,
+                Observation::new(Outcome::Failure, "later"),
+            )
+            .await
+            .expect("a replayed observation is not an error");
+        let kept = again.attempts[0].observed.as_ref().unwrap();
+        assert_eq!(kept.outcome, Outcome::Success, "the first is the record");
+        assert_eq!(kept.detail, "the build passed");
+        assert_eq!(again.attempts[0].observed_at, first.attempts[0].observed_at);
+        let recalled = store.recall(&scope).await.unwrap();
+        let stored = recalled[0].attempts[0].observed.as_ref().unwrap();
+        assert_eq!(stored.outcome, Outcome::Success);
+        assert_eq!(stored.detail, "the build passed");
     }
 
     /// A sweep removes the attempts recorded before its cutoff and keeps the younger ones, and the
@@ -594,24 +712,24 @@ pub mod cases {
     /// # Panics
     ///
     /// When the cutoff is not respected, or the order is wrong.
-    pub fn a_sweep_removes_only_what_is_old(store: DynSiMemory, _plan: Plan) {
+    pub async fn a_sweep_removes_only_what_is_old(store: DynSiMemory, _plan: Plan) {
         let scope = scope("sweep");
-        record(&store, &scope, "the old problem", "w/tool:1");
-        std::thread::sleep(Duration::from_millis(5));
+        record(&store, &scope, "the old problem", "w/tool:1").await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
         let cutoff = adam_core::Timestamp::now();
-        std::thread::sleep(Duration::from_millis(5));
-        record(&store, &scope, "the new problem", "w/tool:2");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        record(&store, &scope, "the new problem", "w/tool:2").await;
         assert_eq!(
-            store.recall(&scope).unwrap()[0].root_cause,
+            store.recall(&scope).await.unwrap()[0].root_cause,
             "the new problem",
             "the freshest problem is served first"
         );
         assert_eq!(
-            store.sweep(&scope, cutoff).unwrap(),
+            store.sweep(&scope, cutoff).await.unwrap(),
             1,
             "only the attempt older than the cutoff goes"
         );
-        let left = store.recall(&scope).unwrap();
+        let left = store.recall(&scope).await.unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].root_cause, "the new problem");
         assert_eq!(
@@ -620,39 +738,41 @@ pub mod cases {
                     &scope,
                     adam_core::Timestamp::now() + span_of(Duration::from_secs(3600))
                 )
+                .await
                 .unwrap(),
             1,
             "a cutoff past everything removes the last attempt"
         );
-        assert!(store.recall(&scope).unwrap().is_empty());
+        assert!(store.recall(&scope).await.unwrap().is_empty());
     }
 
     /// Sixteen writers on one scope leave sixteen problems: the port is `Send + Sync`, and one
-    /// folder is one scope.
+    /// folder is one scope. The cases need a multi-threaded runtime to run them in parallel.
     ///
     /// # Panics
     ///
     /// When a writer fails or a problem is lost.
-    pub fn sixteen_writers_share_one_scope(store: DynSiMemory, _plan: Plan) {
+    pub async fn sixteen_writers_share_one_scope(store: DynSiMemory, _plan: Plan) {
         let scope = std::sync::Arc::new(scope("writers"));
         let mut writers = Vec::new();
         for i in 0..16 {
             let store = std::sync::Arc::clone(&store);
             let scope = std::sync::Arc::clone(&scope);
-            writers.push(std::thread::spawn(move || {
+            writers.push(tokio::spawn(async move {
                 store
                     .record(
                         &scope,
                         draft(&format!("problem {i}"), &format!("run/tool:{i}")),
                     )
+                    .await
                     .expect("a writer's record is stored");
             }));
         }
         for writer in writers {
-            writer.join().expect("a writer thread does not panic");
+            writer.await.expect("a writer task does not panic");
         }
         assert_eq!(
-            store.recall(&scope).unwrap().len(),
+            store.recall(&scope).await.unwrap().len(),
             16,
             "every writer's problem is there"
         );
@@ -663,8 +783,11 @@ pub mod cases {
 pub mod lesson_cases {
     use super::*;
 
-    fn record(memory: &DynMemory, draft: LessonDraft) -> Lesson {
-        memory.record(draft).expect("a valid lesson is stored")
+    async fn record(memory: &DynMemory, draft: LessonDraft) -> Lesson {
+        memory
+            .record(draft)
+            .await
+            .expect("a valid lesson is stored")
     }
 
     /// A lesson comes back as it was written, served, with its provenance.
@@ -672,7 +795,7 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When a field of the stored lesson differs from the draft's.
-    pub fn record_then_recall_round_trips(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn record_then_recall_round_trips(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("round-trip");
         let written = memory
             .record(
@@ -681,6 +804,7 @@ pub mod lesson_cases {
                     .rationale("the manifest changed")
                     .anchors(["the dependency block of the manifest"]),
             )
+            .await
             .unwrap();
         assert_eq!(written.audience, audience);
         assert_eq!(written.root_cause, "the lockfile is stale");
@@ -694,7 +818,7 @@ pub mod lesson_cases {
         assert_eq!(written.provenance.review, "the conformance reviewer");
         assert_eq!(written.state, LessonState::Active);
         assert!(written.retired_at.is_none());
-        let recalled = memory.recall(&audience).unwrap();
+        let recalled = memory.recall(&audience).await.unwrap();
         assert_eq!(recalled, vec![written]);
     }
 
@@ -705,37 +829,39 @@ pub mod lesson_cases {
     ///
     /// When a retried record writes a second lesson, or an update opens another, or the recall
     /// does not serve the freshest update first.
-    pub fn a_record_lands_once_for_one_key(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn a_record_lands_once_for_one_key(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("one-key");
         let draft = lesson_draft(&audience, "the worker dies on a large input");
-        let first = record(&memory, draft.clone());
-        let second = record(&memory, draft);
+        let first = record(&memory, draft.clone()).await;
+        let second = record(&memory, draft).await;
         assert_eq!(
             first.created, second.created,
             "an upsert keeps the creation time"
         );
-        let recalled = memory.recall(&audience).unwrap();
+        let recalled = memory.recall(&audience).await.unwrap();
         assert_eq!(recalled.len(), 1, "one key is one lesson");
 
         let updated = record(
             &memory,
             lesson_draft(&audience, "the worker dies on a large input")
                 .remedy("stream the input instead"),
-        );
+        )
+        .await;
         assert_eq!(updated.remedy, "stream the input instead");
-        let recalled = memory.recall(&audience).unwrap();
+        let recalled = memory.recall(&audience).await.unwrap();
         assert_eq!(recalled.len(), 1, "an update does not open another lesson");
         assert_eq!(recalled[0].remedy, "stream the input instead");
 
         // The recall serves the freshest write first, not the most recently opened lesson.
-        record(&memory, lesson_draft(&audience, "a second lesson"));
-        std::thread::sleep(Duration::from_millis(5));
+        record(&memory, lesson_draft(&audience, "a second lesson")).await;
+        tokio::time::sleep(Duration::from_millis(5)).await;
         record(
             &memory,
             lesson_draft(&audience, "the worker dies on a large input")
                 .remedy("cap the input size"),
-        );
-        let recalled = memory.recall(&audience).unwrap();
+        )
+        .await;
+        let recalled = memory.recall(&audience).await.unwrap();
         assert_eq!(recalled.len(), 2);
         assert!(
             recalled[0].updated > recalled[1].updated,
@@ -753,14 +879,14 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When a recall serves another audience's lesson.
-    pub fn recall_answers_only_its_audience(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn recall_answers_only_its_audience(memory: DynMemory, _plan: LessonPlan) {
         let a = audience("audience-a");
         let b = audience("audience-b");
-        record(&memory, lesson_draft(&a, "the first lesson"));
-        record(&memory, lesson_draft(&b, "the second lesson"));
+        record(&memory, lesson_draft(&a, "the first lesson")).await;
+        record(&memory, lesson_draft(&b, "the second lesson")).await;
 
-        let only = |audience: &Audience, root_cause: &str| {
-            let recalled = memory.recall(audience).unwrap();
+        for (audience, root_cause) in [(&a, "the first lesson"), (&b, "the second lesson")] {
+            let recalled = memory.recall(audience).await.unwrap();
             assert_eq!(
                 recalled.len(),
                 1,
@@ -768,9 +894,7 @@ pub mod lesson_cases {
                 audience.as_str()
             );
             assert_eq!(recalled[0].root_cause, root_cause);
-        };
-        only(&a, "the first lesson");
-        only(&b, "the second lesson");
+        }
     }
 
     /// The audience is a key and is never scrubbed, while a provenance label is scrubbed.
@@ -781,11 +905,11 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When an adapter scrubs the audience, or stores a label unscrubbed.
-    pub fn an_audience_is_not_scrubbed(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn an_audience_is_not_scrubbed(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience(&format!("a{TOKEN}b"));
-        let written = record(&memory, lesson_draft(&audience, "the key is the audience"));
+        let written = record(&memory, lesson_draft(&audience, "the key is the audience")).await;
         assert_eq!(written.audience, audience);
-        let recalled = memory.recall(&audience).unwrap();
+        let recalled = memory.recall(&audience).await.unwrap();
         assert_eq!(
             recalled.len(),
             1,
@@ -798,7 +922,7 @@ pub mod lesson_cases {
             "the label is scrubbed",
             LessonProvenance::new([format!("source-{TOKEN}")], format!("reviewer-{TOKEN}")),
         );
-        let written = record(&memory, draft);
+        let written = record(&memory, draft).await;
         assert_eq!(
             written.provenance.sources,
             ["source-"],
@@ -816,42 +940,49 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When the second scope reads, overwrites or retires the first's lesson.
-    pub fn two_scopes_never_see_each_other(first: DynMemory, second: DynMemory, _plan: LessonPlan) {
+    pub async fn two_scopes_never_see_each_other(
+        first: DynMemory,
+        second: DynMemory,
+        _plan: LessonPlan,
+    ) {
         let audience = audience("shared-audience");
         first
             .record(
                 lesson_draft(&audience, "the lockfile is stale").remedy("regenerate the lockfile"),
             )
+            .await
             .unwrap();
         assert!(
-            second.recall(&audience).unwrap().is_empty(),
+            second.recall(&audience).await.unwrap().is_empty(),
             "the second scope saw the first scope's lesson"
         );
 
         let own = second
             .record(lesson_draft(&audience, "the lockfile is stale").remedy("delete the lockfile"))
+            .await
             .unwrap();
         assert_eq!(own.remedy, "delete the lockfile");
         assert_eq!(
-            first.recall(&audience).unwrap()[0].remedy,
+            first.recall(&audience).await.unwrap()[0].remedy,
             "regenerate the lockfile",
             "the second scope's record overwrote the first scope's lesson"
         );
         assert_eq!(
-            second.recall(&audience).unwrap()[0].remedy,
+            second.recall(&audience).await.unwrap()[0].remedy,
             "delete the lockfile"
         );
 
         second
             .retire(&audience, "the lockfile is stale")
+            .await
             .expect("the second scope retires its own lesson");
         assert_eq!(
-            first.recall(&audience).unwrap().len(),
+            first.recall(&audience).await.unwrap().len(),
             1,
             "retiring in one scope retired the other scope's lesson"
         );
         assert!(
-            second.recall(&audience).unwrap().is_empty(),
+            second.recall(&audience).await.unwrap().is_empty(),
             "the retired lesson is no longer served"
         );
     }
@@ -861,13 +992,14 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When the stored text still holds the token the plan scrubs.
-    pub fn a_text_is_scrubbed_before_the_write(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn a_text_is_scrubbed_before_the_write(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("scrubbed");
         let written = memory
             .record(
                 lesson_draft(&audience, "the command failed")
                     .remedy(format!("retry with {TOKEN} and report")),
             )
+            .await
             .unwrap();
         assert_eq!(written.remedy, "retry with  and report");
         assert!(!written.remedy.contains(TOKEN));
@@ -879,13 +1011,14 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When the write succeeds, or the refusal stores a lesson.
-    pub fn a_text_carrying_the_marker_is_refused(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn a_text_carrying_the_marker_is_refused(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("marker");
         let error = memory
             .record(
                 lesson_draft(&audience, "the command failed")
                     .remedy(format!("retry with {SECRET}")),
             )
+            .await
             .expect_err("a text the scrub marked is refused");
         assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
         let error = memory
@@ -893,10 +1026,11 @@ pub mod lesson_cases {
                 lesson_draft(&audience, "the command failed")
                     .rationale(REDACTION_MARKER.to_owned()),
             )
+            .await
             .expect_err("a text that already holds the marker is refused");
         assert!(matches!(error, MemoryError::Redacted { .. }), "{error}");
         assert!(
-            memory.recall(&audience).unwrap().is_empty(),
+            memory.recall(&audience).await.unwrap().is_empty(),
             "a refused write stores nothing"
         );
     }
@@ -906,16 +1040,18 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When the write succeeds.
-    pub fn a_field_over_the_bound_is_refused(memory: DynMemory, plan: LessonPlan) {
+    pub async fn a_field_over_the_bound_is_refused(memory: DynMemory, plan: LessonPlan) {
         let audience = audience("field-bound");
         let long = "a".repeat(plan.settings.limits.field_bytes + 1);
         let error = memory
             .record(lesson_draft(&audience, "the output is huge").remedy(long))
+            .await
             .expect_err("a field over the bound is refused");
         assert!(matches!(error, MemoryError::TooManyBytes { .. }), "{error}");
         let anchors = vec!["an anchor".to_owned(); plan.settings.limits.anchors_per_lesson + 1];
         let error = memory
             .record(lesson_draft(&audience, "the output is huge").anchors(anchors))
+            .await
             .expect_err("too many anchors are refused");
         assert!(
             matches!(error, MemoryError::TooManyAnchors { .. }),
@@ -929,6 +1065,7 @@ pub mod lesson_cases {
         );
         let error = memory
             .record(draft)
+            .await
             .expect_err("too many sources are refused");
         assert!(
             matches!(error, MemoryError::TooManySources { .. }),
@@ -942,11 +1079,12 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When the write succeeds over the bound, or a root cause the ADR allows is refused.
-    pub fn a_root_cause_over_the_bound_is_refused(memory: DynMemory, plan: LessonPlan) {
+    pub async fn a_root_cause_over_the_bound_is_refused(memory: DynMemory, plan: LessonPlan) {
         let audience = audience("root-cause-bound");
         let long = "é".repeat(plan.settings.limits.root_cause_chars + 1);
         let error = memory
             .record(lesson_draft(&audience, &long))
+            .await
             .expect_err("a root cause over the bound is refused");
         assert!(matches!(error, MemoryError::TooManyChars { .. }), "{error}");
         // 199 characters, 398 bytes: under the character bound, over the byte one.
@@ -954,6 +1092,7 @@ pub mod lesson_cases {
         assert!(accepted.len() > plan.settings.limits.root_cause_chars);
         memory
             .record(lesson_draft(&audience, &accepted))
+            .await
             .expect("the bound counts characters, not bytes");
     }
 
@@ -962,19 +1101,21 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When the bound is not enforced, or retiring does not free its slot.
-    pub fn a_full_audience_refuses_another_lesson(memory: DynMemory, plan: LessonPlan) {
+    pub async fn a_full_audience_refuses_another_lesson(memory: DynMemory, plan: LessonPlan) {
         let audience = audience("audience-bound");
         for i in 0..plan.settings.limits.lessons_per_audience {
-            record(&memory, lesson_draft(&audience, &format!("lesson {i}")));
+            record(&memory, lesson_draft(&audience, &format!("lesson {i}"))).await;
         }
         let error = memory
             .record(lesson_draft(&audience, "one lesson too many"))
+            .await
             .expect_err("a full audience refuses a new lesson");
         assert!(matches!(error, MemoryError::AudienceFull { .. }), "{error}");
         memory
             .retire(&audience, "lesson 0")
+            .await
             .expect("the oldest lesson is there to retire");
-        record(&memory, lesson_draft(&audience, "one lesson too many"));
+        record(&memory, lesson_draft(&audience, "one lesson too many")).await;
     }
 
     /// An L2 lesson refuses a repository, a path, a URL, a host and an e-mail address whatever its
@@ -983,7 +1124,7 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When a lesson naming an address is stored.
-    pub fn a_lesson_refuses_an_address(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn a_lesson_refuses_an_address(memory: DynMemory, _plan: LessonPlan) {
         let cases = [
             ("repository", "github.com/vymalo/another-adam-rs"),
             ("path", "/etc/passwd"),
@@ -995,6 +1136,7 @@ pub mod lesson_cases {
         for (index, (what, text)) in cases.iter().enumerate() {
             let error = memory
                 .record(lesson_draft(&audience, &format!("lesson {index}")).remedy(*text))
+                .await
                 .expect_err("a lesson refuses an address");
             assert!(
                 matches!(error, MemoryError::NamesAddress { what: found, .. } if found == *what),
@@ -1002,7 +1144,7 @@ pub mod lesson_cases {
             );
         }
         assert!(
-            memory.recall(&audience).unwrap().is_empty(),
+            memory.recall(&audience).await.unwrap().is_empty(),
             "the refusals stored nothing"
         );
     }
@@ -1013,33 +1155,36 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When a retired lesson is served, its record is lost, or an unknown lesson is retired.
-    pub fn a_retired_lesson_is_kept_and_not_served(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn a_retired_lesson_is_kept_and_not_served(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("retired");
-        let written = record(&memory, lesson_draft(&audience, "the tests flake"));
+        let written = record(&memory, lesson_draft(&audience, "the tests flake")).await;
         let retired = memory
             .retire(&audience, &written.root_cause)
+            .await
             .expect("the lesson is there");
         assert_eq!(retired.state, LessonState::Retired);
         assert!(retired.retired_at.is_some());
         assert_eq!(retired.remedy, written.remedy, "the lesson is kept");
-        assert!(memory.recall(&audience).unwrap().is_empty());
+        assert!(memory.recall(&audience).await.unwrap().is_empty());
 
         let again = memory
             .retire(&audience, &written.root_cause)
+            .await
             .expect("retiring twice is a no-op");
         assert_eq!(again.retired_at, retired.retired_at, "one retirement");
         assert_eq!(again.created, written.created);
 
         let error = memory
             .retire(&audience, "no such lesson")
+            .await
             .expect_err("an unknown lesson is refused");
         assert!(matches!(error, MemoryError::LessonNotFound(_)), "{error}");
 
-        let revived = record(&memory, lesson_draft(&audience, "the tests flake"));
+        let revived = record(&memory, lesson_draft(&audience, "the tests flake")).await;
         assert_eq!(revived.state, LessonState::Active);
         assert!(revived.retired_at.is_none());
         assert_eq!(revived.created, written.created, "the lesson is the same");
-        assert_eq!(memory.recall(&audience).unwrap().len(), 1);
+        assert_eq!(memory.recall(&audience).await.unwrap().len(), 1);
     }
 
     /// A full audience refuses to revive a retired lesson: the bound counts what is served.
@@ -1047,36 +1192,39 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When a retired lesson is revived without a free slot, or a free slot is refused.
-    pub fn a_full_audience_refuses_a_revived_lesson(memory: DynMemory, plan: LessonPlan) {
+    pub async fn a_full_audience_refuses_a_revived_lesson(memory: DynMemory, plan: LessonPlan) {
         let audience = audience("revive-bound");
         let limit = plan.settings.limits.lessons_per_audience;
         for i in 0..limit {
-            record(&memory, lesson_draft(&audience, &format!("lesson {i}")));
+            record(&memory, lesson_draft(&audience, &format!("lesson {i}"))).await;
         }
         memory
             .retire(&audience, "lesson 0")
+            .await
             .expect("the oldest lesson is there to retire");
-        record(&memory, lesson_draft(&audience, "lesson 0"));
+        record(&memory, lesson_draft(&audience, "lesson 0")).await;
         assert_eq!(
-            memory.recall(&audience).unwrap().len(),
+            memory.recall(&audience).await.unwrap().len(),
             limit,
             "a revived lesson fills the freed slot"
         );
 
         memory
             .retire(&audience, "lesson 1")
+            .await
             .expect("lesson 1 is there to retire");
-        record(&memory, lesson_draft(&audience, "one lesson too many"));
+        record(&memory, lesson_draft(&audience, "one lesson too many")).await;
         assert_eq!(
-            memory.recall(&audience).unwrap().len(),
+            memory.recall(&audience).await.unwrap().len(),
             limit,
             "the audience serves the limit again"
         );
         let error = memory
             .record(lesson_draft(&audience, "lesson 1"))
+            .await
             .expect_err("reviving at the limit would serve one too many");
         assert!(matches!(error, MemoryError::AudienceFull { .. }), "{error}");
-        let recalled = memory.recall(&audience).unwrap();
+        let recalled = memory.recall(&audience).await.unwrap();
         assert_eq!(recalled.len(), limit);
         assert!(
             recalled
@@ -1091,17 +1239,19 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When an unscrubbed root cause retires a lesson, or the stored one is not found.
-    pub fn retire_takes_the_stored_root_cause(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn retire_takes_the_stored_root_cause(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("stored-root-cause");
         let raw = format!("the lockfile {TOKEN} is stale");
-        let written = record(&memory, lesson_draft(&audience, &raw));
+        let written = record(&memory, lesson_draft(&audience, &raw)).await;
         assert_eq!(written.root_cause, "the lockfile  is stale");
         let error = memory
             .retire(&audience, &raw)
+            .await
             .expect_err("an unscrubbed root cause does not find the lesson");
         assert!(matches!(error, MemoryError::LessonNotFound(_)), "{error}");
         memory
             .retire(&audience, &written.root_cause)
+            .await
             .expect("the stored root cause finds the lesson");
     }
 
@@ -1111,10 +1261,11 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When an empty audience is served instead of refused.
-    pub fn an_empty_key_is_refused(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn an_empty_key_is_refused(memory: DynMemory, _plan: LessonPlan) {
         let empty = Audience::new("");
         let error = memory
             .recall(&empty)
+            .await
             .expect_err("an empty audience is refused");
         assert!(
             matches!(error, MemoryError::EmptyField { field: "audience" }),
@@ -1122,6 +1273,7 @@ pub mod lesson_cases {
         );
         let error = memory
             .retire(&empty, "anything")
+            .await
             .expect_err("an empty audience is refused");
         assert!(
             matches!(error, MemoryError::EmptyField { field: "audience" }),
@@ -1138,7 +1290,7 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When an empty configured scope is served instead of refused.
-    pub fn an_empty_configured_scope_is_refused(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn an_empty_configured_scope_is_refused(memory: DynMemory, _plan: LessonPlan) {
         let audience = audience("empty-scope");
         let refused = |error: MemoryError| {
             assert!(
@@ -1154,16 +1306,19 @@ pub mod lesson_cases {
         refused(
             memory
                 .record(lesson_draft(&audience, "the lockfile is stale"))
+                .await
                 .expect_err("record refuses an empty scope"),
         );
         refused(
             memory
                 .recall(&audience)
+                .await
                 .expect_err("recall refuses an empty scope"),
         );
         refused(
             memory
                 .retire(&audience, "the lockfile is stale")
+                .await
                 .expect_err("retire refuses an empty scope"),
         );
     }
@@ -1173,23 +1328,24 @@ pub mod lesson_cases {
     /// # Panics
     ///
     /// When a writer fails or a lesson is lost.
-    pub fn sixteen_writers_share_one_audience(memory: DynMemory, _plan: LessonPlan) {
+    pub async fn sixteen_writers_share_one_audience(memory: DynMemory, _plan: LessonPlan) {
         let audience = std::sync::Arc::new(audience("writers"));
         let mut writers = Vec::new();
         for i in 0..16 {
             let memory = std::sync::Arc::clone(&memory);
             let audience = std::sync::Arc::clone(&audience);
-            writers.push(std::thread::spawn(move || {
+            writers.push(tokio::spawn(async move {
                 memory
                     .record(lesson_draft(&audience, &format!("lesson {i}")))
+                    .await
                     .expect("a writer's record is stored");
             }));
         }
         for writer in writers {
-            writer.join().expect("a writer thread does not panic");
+            writer.await.expect("a writer task does not panic");
         }
         assert_eq!(
-            memory.recall(&audience).unwrap().len(),
+            memory.recall(&audience).await.unwrap().len(),
             16,
             "every writer's lesson is there"
         );
@@ -1199,10 +1355,11 @@ pub mod lesson_cases {
 /// Write the conformance cases of ADR 0081 decisions 3 to 5 into a `mod si_memory_conformance` of
 /// the crate that calls it, for the memory `$make` builds from a [`Plan`].
 ///
-/// `$make` is a path to a `fn(&Plan) -> DynSiMemory`; in a test file of a crate, that is
-/// `crate::make`. The cases are synchronous, so the calling crate needs no runtime.
+/// `$make` is a path to an `async fn(&Plan) -> DynSiMemory`; in a test file of a crate, that is
+/// `crate::make`. Each case is a `#[tokio::test(flavor = "multi_thread")]`, so the calling crate
+/// needs `tokio` with `macros` and `rt-multi-thread` as a dev-dependency.
 ///
-/// The second argument, `$available`, is optional: a path to a `fn() -> bool` whose `false` skips
+/// The second argument, `$available`, is optional: a path to a `fn() -> bool` (sync) whose `false` skips
 /// every test of the suite. It exists for a database adapter, whose store is not always reachable:
 /// build it on `adam_core::testing::test_env`, so an unset variable skips the suite and
 /// `ADAM_TEST_REQUIRE_DB=1` fails it instead (the CI switch).
@@ -1222,126 +1379,153 @@ macro_rules! si_memory_conformance {
             use super::*;
             use $crate::Plan;
 
-            fn make(plan: &Plan) -> $crate::DynSiMemory {
-                $make(plan)
+            async fn make(plan: &Plan) -> $crate::DynSiMemory {
+                $make(plan).await
             }
 
-            #[test]
-            fn record_then_recall_round_trips() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn record_then_recall_round_trips() {
                 $(if !$available() { return; })?
                 $crate::cases::record_then_recall_round_trips(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn attempts_with_one_root_cause_share_a_problem() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn attempts_with_one_root_cause_share_a_problem() {
                 $(if !$available() { return; })?
                 $crate::cases::attempts_with_one_root_cause_share_a_problem(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_record_lands_once_for_one_key() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_record_lands_once_for_one_key() {
                 $(if !$available() { return; })?
                 $crate::cases::a_record_lands_once_for_one_key(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn recall_answers_only_its_scope() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn recall_answers_only_its_scope() {
                 $(if !$available() { return; })?
                 $crate::cases::recall_answers_only_its_scope(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_text_is_scrubbed_before_the_write() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_text_is_scrubbed_before_the_write() {
                 $(if !$available() { return; })?
                 $crate::cases::a_text_is_scrubbed_before_the_write(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_text_carrying_the_marker_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_text_carrying_the_marker_is_refused() {
                 $(if !$available() { return; })?
                 $crate::cases::a_text_carrying_the_marker_is_refused(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_field_over_the_bound_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_field_over_the_bound_is_refused() {
                 $(if !$available() { return; })?
                 let plan = Plan::default();
-                $crate::cases::a_field_over_the_bound_is_refused(make(&plan), plan);
+                $crate::cases::a_field_over_the_bound_is_refused(make(&plan).await, plan).await;
             }
 
-            #[test]
-            fn a_root_cause_over_the_bound_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_root_cause_over_the_bound_is_refused() {
                 $(if !$available() { return; })?
                 let plan = Plan::default();
-                $crate::cases::a_root_cause_over_the_bound_is_refused(make(&plan), plan);
+                $crate::cases::a_root_cause_over_the_bound_is_refused(make(&plan).await, plan).await;
             }
 
-            #[test]
-            fn a_full_scope_refuses_another_problem() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_full_scope_refuses_another_problem() {
                 $(if !$available() { return; })?
                 let plan = Plan::default();
-                $crate::cases::a_full_scope_refuses_another_problem(make(&plan), plan);
+                $crate::cases::a_full_scope_refuses_another_problem(make(&plan).await, plan).await;
             }
 
-            #[test]
-            fn a_full_problem_refuses_another_attempt() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_full_problem_refuses_another_attempt() {
                 $(if !$available() { return; })?
                 let plan = Plan::default();
-                $crate::cases::a_full_problem_refuses_another_attempt(make(&plan), plan);
+                $crate::cases::a_full_problem_refuses_another_attempt(make(&plan).await, plan).await;
             }
 
-            #[test]
-            fn an_agent_scope_refuses_an_address() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_agent_scope_refuses_an_address() {
                 $(if !$available() { return; })?
                 $crate::cases::an_agent_scope_refuses_an_address(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn an_observation_is_stamped_once() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_observation_is_stamped_once() {
                 $(if !$available() { return; })?
                 $crate::cases::an_observation_is_stamped_once(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_sweep_removes_only_what_is_old() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_observation_finds_its_problem_by_the_attempt() {
+                $(if !$available() { return; })?
+                $crate::cases::an_observation_finds_its_problem_by_the_attempt(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_attempt_the_scope_does_not_hold_is_not_found() {
+                $(if !$available() { return; })?
+                $crate::cases::an_attempt_the_scope_does_not_hold_is_not_found(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_second_observation_is_ignored() {
+                $(if !$available() { return; })?
+                $crate::cases::a_second_observation_is_ignored(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_sweep_removes_only_what_is_old() {
                 $(if !$available() { return; })?
                 $crate::cases::a_sweep_removes_only_what_is_old(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
 
-            #[test]
-            fn sixteen_writers_share_one_scope() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn sixteen_writers_share_one_scope() {
                 $(if !$available() { return; })?
                 $crate::cases::sixteen_writers_share_one_scope(
-                    make(&Plan::default()),
+                    make(&Plan::default()).await,
                     Plan::default(),
-                );
+                ).await;
             }
         }
     };
@@ -1351,13 +1535,13 @@ macro_rules! si_memory_conformance {
 /// memory_conformance` of the crate that calls it, for the memory `$make` builds from a
 /// [`LessonPlan`] and a [`MemoryScope`].
 ///
-/// `$make` is a path to a `fn(&LessonPlan, &MemoryScope) -> DynMemory`; in a test file of a crate,
-/// that is `crate::make`. The macro calls it with two scopes for
+/// `$make` is a path to an `async fn(&LessonPlan, &MemoryScope) -> DynMemory`; in a test file of a
+/// crate, that is `crate::make`. The macro calls it with two scopes for
 /// [`lesson_cases::two_scopes_never_see_each_other`], so an adapter whose instances share one
-/// database must build both against it. The cases are synchronous, so the calling crate needs no
-/// runtime.
+/// database must build both against it. Each case is a `#[tokio::test(flavor = "multi_thread")]`,
+/// so the calling crate needs `tokio` with `macros` and `rt-multi-thread` as a dev-dependency.
 ///
-/// The second argument, `$available`, is optional: a path to a `fn() -> bool` whose `false` skips
+/// The second argument, `$available`, is optional: a path to a `fn() -> bool` (sync) whose `false` skips
 /// every test of the suite. It exists for a database adapter, whose store is not always reachable:
 /// build it on `adam_core::testing::test_env`, so an unset variable skips the suite and
 /// `ADAM_TEST_REQUIRE_DB=1` fails it instead (the CI switch).
@@ -1377,179 +1561,179 @@ macro_rules! memory_conformance {
             use super::*;
             use $crate::{LessonPlan, MemoryScope};
 
-            fn make(plan: &LessonPlan, scope: &MemoryScope) -> $crate::DynMemory {
-                $make(plan, scope)
+            async fn make(plan: &LessonPlan, scope: &MemoryScope) -> $crate::DynMemory {
+                $make(plan, scope).await
             }
 
-            #[test]
-            fn record_then_recall_round_trips() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn record_then_recall_round_trips() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::record_then_recall_round_trips(
-                    make(&plan, &$crate::memory_scope("round-trip")),
+                    make(&plan, &$crate::memory_scope("round-trip")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_record_lands_once_for_one_key() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_record_lands_once_for_one_key() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_record_lands_once_for_one_key(
-                    make(&plan, &$crate::memory_scope("one-key")),
+                    make(&plan, &$crate::memory_scope("one-key")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn recall_answers_only_its_audience() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn recall_answers_only_its_audience() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::recall_answers_only_its_audience(
-                    make(&plan, &$crate::memory_scope("audiences")),
+                    make(&plan, &$crate::memory_scope("audiences")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn an_audience_is_not_scrubbed() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_audience_is_not_scrubbed() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::an_audience_is_not_scrubbed(
-                    make(&plan, &$crate::memory_scope("audience-key")),
+                    make(&plan, &$crate::memory_scope("audience-key")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn two_scopes_never_see_each_other() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn two_scopes_never_see_each_other() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::two_scopes_never_see_each_other(
-                    make(&plan, &$crate::memory_scope("scope-a")),
-                    make(&plan, &$crate::memory_scope("scope-b")),
+                    make(&plan, &$crate::memory_scope("scope-a")).await,
+                    make(&plan, &$crate::memory_scope("scope-b")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_text_is_scrubbed_before_the_write() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_text_is_scrubbed_before_the_write() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_text_is_scrubbed_before_the_write(
-                    make(&plan, &$crate::memory_scope("scrubbed")),
+                    make(&plan, &$crate::memory_scope("scrubbed")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_text_carrying_the_marker_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_text_carrying_the_marker_is_refused() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_text_carrying_the_marker_is_refused(
-                    make(&plan, &$crate::memory_scope("marker")),
+                    make(&plan, &$crate::memory_scope("marker")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_field_over_the_bound_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_field_over_the_bound_is_refused() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_field_over_the_bound_is_refused(
-                    make(&plan, &$crate::memory_scope("field-bound")),
+                    make(&plan, &$crate::memory_scope("field-bound")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_root_cause_over_the_bound_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_root_cause_over_the_bound_is_refused() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_root_cause_over_the_bound_is_refused(
-                    make(&plan, &$crate::memory_scope("root-cause-bound")),
+                    make(&plan, &$crate::memory_scope("root-cause-bound")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_full_audience_refuses_another_lesson() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_full_audience_refuses_another_lesson() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_full_audience_refuses_another_lesson(
-                    make(&plan, &$crate::memory_scope("audience-bound")),
+                    make(&plan, &$crate::memory_scope("audience-bound")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_lesson_refuses_an_address() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_lesson_refuses_an_address() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_lesson_refuses_an_address(
-                    make(&plan, &$crate::memory_scope("addresses")),
+                    make(&plan, &$crate::memory_scope("addresses")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_retired_lesson_is_kept_and_not_served() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_retired_lesson_is_kept_and_not_served() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_retired_lesson_is_kept_and_not_served(
-                    make(&plan, &$crate::memory_scope("retired")),
+                    make(&plan, &$crate::memory_scope("retired")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn a_full_audience_refuses_a_revived_lesson() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn a_full_audience_refuses_a_revived_lesson() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::a_full_audience_refuses_a_revived_lesson(
-                    make(&plan, &$crate::memory_scope("revive-bound")),
+                    make(&plan, &$crate::memory_scope("revive-bound")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn retire_takes_the_stored_root_cause() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn retire_takes_the_stored_root_cause() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::retire_takes_the_stored_root_cause(
-                    make(&plan, &$crate::memory_scope("stored-root-cause")),
+                    make(&plan, &$crate::memory_scope("stored-root-cause")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn an_empty_key_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_empty_key_is_refused() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::an_empty_key_is_refused(
-                    make(&plan, &$crate::memory_scope("empty-key")),
+                    make(&plan, &$crate::memory_scope("empty-key")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn an_empty_configured_scope_is_refused() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn an_empty_configured_scope_is_refused() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::an_empty_configured_scope_is_refused(
-                    make(&plan, &$crate::memory_scope("")),
+                    make(&plan, &$crate::memory_scope("")).await,
                     plan,
-                );
+                ).await;
             }
 
-            #[test]
-            fn sixteen_writers_share_one_audience() {
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn sixteen_writers_share_one_audience() {
                 $(if !$available() { return; })?
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::sixteen_writers_share_one_audience(
-                    make(&plan, &$crate::memory_scope("writers")),
+                    make(&plan, &$crate::memory_scope("writers")).await,
                     plan,
-                );
+                ).await;
             }
         }
     };
@@ -1557,54 +1741,53 @@ macro_rules! memory_conformance {
 
 #[cfg(test)]
 mod tests {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Arc;
 
     use adam_memory::{InProcessLessonStore, InProcessMemory, InProcessSiMemory};
 
     use super::*;
 
-    #[test]
-    fn the_reference_passes_the_cases_the_doubles_fail() {
+    #[tokio::test]
+    async fn the_reference_passes_the_cases_the_doubles_fail() {
         let plan = Plan::default();
         let reference: DynSiMemory = Arc::new(InProcessSiMemory::new(plan.settings.clone()));
-        cases::recall_answers_only_its_scope(reference, plan);
+        cases::recall_answers_only_its_scope(reference, plan).await;
         let plan = Plan::default();
         let reference: DynSiMemory = Arc::new(InProcessSiMemory::new(plan.settings.clone()));
-        cases::a_record_lands_once_for_one_key(reference, plan);
+        cases::a_record_lands_once_for_one_key(reference, plan).await;
     }
 
-    #[test]
-    fn a_scope_blind_double_fails_the_suite() {
+    #[tokio::test]
+    async fn a_scope_blind_double_fails_the_suite() {
         let plan = Plan::default();
         let double: DynSiMemory = Arc::new(doubles::ScopeBlindSiMemory::new(plan.settings.clone()));
-        let failed = catch_unwind(AssertUnwindSafe(|| {
-            cases::recall_answers_only_its_scope(double, plan);
-        }))
-        .is_err();
+        let failed =
+            tokio::spawn(async move { cases::recall_answers_only_its_scope(double, plan).await })
+                .await
+                .is_err();
         assert!(
             failed,
             "the suite accepted a double that answers another scope"
         );
     }
 
-    #[test]
-    fn a_double_writer_fails_the_suite() {
+    #[tokio::test]
+    async fn a_double_writer_fails_the_suite() {
         let plan = Plan::default();
         let double: DynSiMemory =
             Arc::new(doubles::DoubleWritingSiMemory::new(plan.settings.clone()));
-        let failed = catch_unwind(AssertUnwindSafe(|| {
-            cases::a_record_lands_once_for_one_key(double, plan);
-        }))
-        .is_err();
+        let failed =
+            tokio::spawn(async move { cases::a_record_lands_once_for_one_key(double, plan).await })
+                .await
+                .is_err();
         assert!(
             failed,
             "the suite accepted a double that writes twice for one key"
         );
     }
 
-    #[test]
-    fn the_l2_reference_passes_the_two_scope_case() {
+    #[tokio::test]
+    async fn the_l2_reference_passes_the_two_scope_case() {
         let plan = LessonPlan::default();
         let store = InProcessLessonStore::new();
         let first: DynMemory = Arc::new(InProcessMemory::shared(
@@ -1617,11 +1800,11 @@ mod tests {
             memory_scope("scope-b"),
             store,
         ));
-        lesson_cases::two_scopes_never_see_each_other(first, second, plan);
+        lesson_cases::two_scopes_never_see_each_other(first, second, plan).await;
     }
 
-    #[test]
-    fn a_scope_blind_l2_double_fails_the_two_scope_case() {
+    #[tokio::test]
+    async fn a_scope_blind_l2_double_fails_the_two_scope_case() {
         let plan = LessonPlan::default();
         let store = InProcessLessonStore::new();
         let first: DynMemory = Arc::new(doubles::ScopeBlindMemory::new(
@@ -1630,9 +1813,10 @@ mod tests {
         ));
         let second: DynMemory =
             Arc::new(doubles::ScopeBlindMemory::new(plan.settings.clone(), store));
-        let failed = catch_unwind(AssertUnwindSafe(|| {
-            lesson_cases::two_scopes_never_see_each_other(first, second, plan);
-        }))
+        let failed = tokio::spawn(async move {
+            lesson_cases::two_scopes_never_see_each_other(first, second, plan).await
+        })
+        .await
         .is_err();
         assert!(
             failed,
@@ -1640,17 +1824,71 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_double_writing_l2_double_fails_the_key_case() {
+    #[tokio::test]
+    async fn a_double_writing_l2_double_fails_the_key_case() {
         let plan = LessonPlan::default();
         let double: DynMemory = Arc::new(doubles::DoubleWritingMemory::new(plan.settings.clone()));
-        let failed = catch_unwind(AssertUnwindSafe(|| {
-            lesson_cases::a_record_lands_once_for_one_key(double, plan);
-        }))
+        let failed = tokio::spawn(async move {
+            lesson_cases::a_record_lands_once_for_one_key(double, plan).await
+        })
+        .await
         .is_err();
         assert!(
             failed,
             "the suite accepted a double that writes twice for one key"
+        );
+    }
+
+    /// Run `case` against `double` in its own task: a failed assertion panics the task, which the
+    /// join reports.
+    async fn rejects<F, Fut>(double: DynSiMemory, case: F) -> bool
+    where
+        F: FnOnce(DynSiMemory, Plan) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::spawn(case(double, Plan::default())).await.is_err()
+    }
+
+    #[tokio::test]
+    async fn the_reference_passes_the_observation_cases_the_doubles_fail() {
+        let reference =
+            || -> DynSiMemory { Arc::new(InProcessSiMemory::new(Plan::default().settings)) };
+        cases::an_observation_finds_its_problem_by_the_attempt(reference(), Plan::default()).await;
+        cases::an_attempt_the_scope_does_not_hold_is_not_found(reference(), Plan::default()).await;
+        cases::a_second_observation_is_ignored(reference(), Plan::default()).await;
+        cases::an_observation_is_stamped_once(reference(), Plan::default()).await;
+    }
+
+    #[tokio::test]
+    async fn an_attempt_blind_double_fails_the_by_attempt_cases() {
+        let settings = Plan::default().settings;
+        let double =
+            || -> DynSiMemory { Arc::new(doubles::AttemptBlindSiMemory::new(settings.clone())) };
+        assert!(
+            rejects(
+                double(),
+                cases::an_observation_finds_its_problem_by_the_attempt
+            )
+            .await,
+            "the suite accepted a double that stamps another attempt than the one named"
+        );
+        assert!(
+            rejects(
+                double(),
+                cases::an_attempt_the_scope_does_not_hold_is_not_found
+            )
+            .await,
+            "the suite accepted a double that never answers AttemptNotFound"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_restamping_double_fails_the_second_observation_case() {
+        let double: DynSiMemory =
+            Arc::new(doubles::RestampingSiMemory::new(Plan::default().settings));
+        assert!(
+            rejects(double, cases::a_second_observation_is_ignored).await,
+            "the suite accepted a double that stamps an attempt twice"
         );
     }
 }

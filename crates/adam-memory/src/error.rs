@@ -96,9 +96,9 @@ pub enum MemoryError {
     /// No problem with this root cause is in the scope.
     #[error("no problem {0:?} in this scope")]
     ProblemNotFound(String),
-    /// No attempt with this id is in the problem.
-    #[error("no attempt {0} in problem {1:?}")]
-    AttemptNotFound(String, String),
+    /// No problem in the scope holds an attempt with this id.
+    #[error("no problem in this scope holds the attempt {0}")]
+    AttemptNotFound(String),
     /// A file in the memory folder does not parse, or belongs to another scope.
     #[error("corrupt memory file {path}: {reason}")]
     Corrupt {
@@ -221,7 +221,7 @@ mod tests {
                 ErrorClass::NotFound,
             ),
             (
-                MemoryError::AttemptNotFound("a".to_owned(), "p".to_owned()),
+                MemoryError::AttemptNotFound("a".to_owned()),
                 ErrorClass::NotFound,
             ),
             (

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use adam_memory::{DynSiMemory, InProcessSiMemory};
 use adam_memory_testkit::Plan;
 
-fn make(plan: &Plan) -> DynSiMemory {
+async fn make(plan: &Plan) -> DynSiMemory {
     Arc::new(InProcessSiMemory::new(plan.settings.clone()))
 }
 

@@ -12,7 +12,7 @@ decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adap
 
 | Item | Purpose |
 |---|---|
-| `SiMemory` | The L1 port: `record`, `observe`, `recall`, `sweep`. `Send + Sync + 'static`; no driver type, no path, no client in a signature. |
+| `SiMemory` | The L1 port, `#[async_trait]` like `adam_core::Store`: `record`, `observe(scope, attempt, observation)`, `recall`, `sweep`, every method async. `Send + Sync + 'static`; no driver type, no path, no client in a signature. `observe` is keyed by the attempt: the adapter finds the problem of the scope that holds it, and answers `AttemptNotFound` (class `NotFound`) when none does. |
 | `DynSiMemory` | `Arc<dyn SiMemory>`, what a host or a tool is given. |
 | `Scope` | The key: `deployment`, `caller`, `agent` and `Kind`. No entry crosses a caller. |
 | `Kind` | `Agent`, or `Repository(Repository)`. A closed set: a new kind must fail to compile everywhere. |
@@ -24,9 +24,9 @@ decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adap
 | `Observation`, `Outcome` | What an observer saw (`Success` or `Failure`) and a short account. The first observation is the record. |
 | `Provenance` | The run and conversation that wrote the attempt. |
 | `Settings`, `Limits`, `Scrubber` | The injected scrub and the bounds an adapter is built with. |
-| `FolderSiMemory` | L1's only adapter: one directory, a subdirectory per scope, one JSON file per problem, a temp file and a rename per write. |
+| `FolderSiMemory` | L1's only adapter: one directory, a subdirectory per scope, one JSON file per problem, a temp file and a rename per write. Its file work runs on a blocking thread (`tokio::task::spawn_blocking`), so a call needs a Tokio runtime; the adapter's own `Mutex` still serialises its writers. |
 | `InProcessSiMemory` | The in-process reference the suite and a test use. |
-| `Memory` | The L2 port: `record`, `recall`, `retire`. `Send + Sync + 'static`; no driver type, no URL, no client in a signature. |
+| `Memory` | The L2 port, `#[async_trait]`: `record`, `recall`, `retire`, every method async. `Send + Sync + 'static`; no driver type, no URL, no client in a signature. |
 | `DynMemory` | `Arc<dyn Memory>`, what a host or a tool is given. |
 | `MemoryScope` | The scope an L2 adapter is configured with; every key and query carries it. Two scopes on one store never see each other's lessons. `validate` refuses an empty one before an adapter builds a key or opens a connection. |
 | `Audience` | Who a lesson is served to inside its scope; the promotion pass computes it, the port keeps it opaque. `validate` refuses an empty one, for an adapter's `recall` and `retire`. |
@@ -47,27 +47,43 @@ reached over the network is L2 (ADR 0081 decision 2). Adapters in other crates u
 public write-path pieces: `prepare`, `sort_lessons_newest_first`, `MemoryScope::validate`,
 `Audience::validate` and `MemoryError::backend`.
 
+Both ports are async, so the examples run on a Tokio runtime:
+
 ```rust
 use adam_core::RunId;
 use adam_memory::{
-    AttemptDraft, AttemptId, InProcessSiMemory, Provenance, Scope, Scrubber, Settings, SiMemory,
+    AttemptDraft, AttemptId, InProcessSiMemory, Observation, Outcome, Provenance, Scope, Scrubber,
+    Settings, SiMemory,
 };
 
-let memory = InProcessSiMemory::new(Settings::new(Scrubber::new(|text| text.to_owned())));
-let scope = Scope::agent("deployment", "caller", "adam-coder");
-memory
-    .record(
-        &scope,
-        AttemptDraft::new(
-            "the lockfile was stale",
-            AttemptId::new("run-1/tool:call-1"),
-            Provenance::new(RunId::new(), "conversation-1"),
+#[tokio::main]
+async fn main() {
+    let memory = InProcessSiMemory::new(Settings::new(Scrubber::new(|text| text.to_owned())));
+    let scope = Scope::agent("deployment", "caller", "adam-coder");
+    memory
+        .record(
+            &scope,
+            AttemptDraft::new(
+                "the lockfile was stale",
+                AttemptId::new("run-1/tool:call-1"),
+                Provenance::new(RunId::new(), "conversation-1"),
+            )
+            .remedy("regenerate the lockfile")
+            .predicted("the build resolves its dependencies"),
         )
-        .remedy("regenerate the lockfile")
-        .predicted("the build resolves its dependencies"),
-    )
-    .expect("a valid write");
-assert_eq!(memory.recall(&scope).expect("a readable memory").len(), 1);
+        .await
+        .expect("a valid write");
+    assert_eq!(memory.recall(&scope).await.expect("a readable memory").len(), 1);
+    // An observer knows the attempt, not the problem's root cause.
+    memory
+        .observe(
+            &scope,
+            &AttemptId::new("run-1/tool:call-1"),
+            Observation::new(Outcome::Success, "the build passed"),
+        )
+        .await
+        .expect("the attempt is there");
+}
 ```
 
 ```rust
@@ -76,26 +92,31 @@ use adam_memory::{
     Scrubber,
 };
 
-let memory = InProcessMemory::new(
-    LessonSettings::new(Scrubber::new(|text| text.to_owned())),
-    MemoryScope::new("release-1"),
-);
-let audience = Audience::new("adam-coder");
-memory
-    .record(
-        LessonDraft::new(
-            audience.clone(),
-            "the lockfile was stale",
-            LessonProvenance::new(["scope-a", "scope-b"], "the reviewer"),
+#[tokio::main]
+async fn main() {
+    let memory = InProcessMemory::new(
+        LessonSettings::new(Scrubber::new(|text| text.to_owned())),
+        MemoryScope::new("release-1"),
+    );
+    let audience = Audience::new("adam-coder");
+    memory
+        .record(
+            LessonDraft::new(
+                audience.clone(),
+                "the lockfile was stale",
+                LessonProvenance::new(["scope-a", "scope-b"], "the reviewer"),
+            )
+            .remedy("regenerate the lockfile"),
         )
-        .remedy("regenerate the lockfile"),
-    )
-    .expect("a valid write");
-assert_eq!(memory.recall(&audience).expect("a readable memory").len(), 1);
-memory
-    .retire(&audience, "the lockfile was stale")
-    .expect("the lesson is there");
-assert!(memory.recall(&audience).expect("a readable memory").is_empty());
+        .await
+        .expect("a valid write");
+    assert_eq!(memory.recall(&audience).await.expect("a readable memory").len(), 1);
+    memory
+        .retire(&audience, "the lockfile was stale")
+        .await
+        .expect("the lesson is there");
+    assert!(memory.recall(&audience).await.expect("a readable memory").is_empty());
+}
 ```
 
 ## The key
@@ -176,7 +197,7 @@ variable.
 
 ## Tests
 
-`cargo test -p adam-memory` runs the conformance suite
+`cargo test -p adam-memory` (the cases are `#[tokio::test]`s) runs the conformance suite
 [`si_memory_conformance!`](../adam-memory-testkit/README.md) against `InProcessSiMemory` and against
 `FolderSiMemory`, plus the folder's own cases:
 
@@ -198,3 +219,19 @@ The unit tests cover the class table, the marker, the address detector, the slug
 `SiMemory` and `Memory` are ports: a new required method breaks every implementer. Say so in the
 pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
 implementation.
+
+**Slice S1 of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md)
+broke both ports** (decisions 1 and 2), and every implementer must change:
+
+* `SiMemory` and `Memory` are `#[async_trait]`: every method is `async`, so an adapter that reaches a
+  database awaits its driver directly (no owned runtime, no `block_on`), and one that touches files
+  moves that work to a blocking thread itself, as `FolderSiMemory` does.
+* `SiMemory::observe` is keyed by the attempt: `observe(&self, scope, attempt, observation)` has no
+  `root_cause` argument, and the adapter finds the problem in `scope` that holds the attempt.
+  `MemoryError::AttemptNotFound` carries the attempt id alone (it carried the root cause too) and keeps
+  class `NotFound`; `MemoryError::ProblemNotFound` is no longer returned by `observe`.
+* `PgMemory::connect`, `PgMemory::migrate` and `MongoMemory::connect` are `async`; `PgMemory::from_pool`
+  no longer returns a `Result`; `MongoMemory` takes the driver's async `Database`.
+* `si_memory_conformance!` and `memory_conformance!` expand `#[tokio::test]` cases and take an `async fn`
+  factory (the calling crate needs `tokio` as a dev-dependency, see
+  [`adam-memory-testkit`](../adam-memory-testkit/README.md)).

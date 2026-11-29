@@ -12,37 +12,29 @@
 //! upserts keeping the stored creation time; `recall` serves only `active` lessons, the freshest
 //! first; `retire` keeps the lesson and stops serving it.
 //!
-//! # The blocking bridge
+//! # No bridge
 //!
-//! [`Memory`] is synchronous and `deadpool_postgres` is async. A [`PgMemory`] owns a small
-//! multi-thread Tokio runtime and runs every call on it through one bridge ([`PgMemory::block_on`]):
-//! outside a runtime it calls `Runtime::block_on` on the owned one; inside a multi-thread runtime
-//! it uses `block_in_place` with the caller's `Handle`; inside a current-thread runtime it runs the
-//! future on the owned runtime from a scoped thread and joins it. **The constraint**: never call
-//! `Runtime::block_on` directly from an async context — the bridge exists to choose the one legal
-//! way per context, and a fourth context (a future running on the adapter's own runtime calling
-//! back into the adapter) is not one of them. `PgMemory` is `Send + Sync + 'static` (the port's
-//! bound), and no transaction is held open while caller code runs.
+//! [`Memory`] is an async port (ADR 0093 decision 1), so every call awaits the pool and the driver
+//! directly: a [`PgMemory`] owns no runtime and blocks no thread, and runs on whatever runtime
+//! awaits it. No transaction is held open while caller code runs.
 //!
 //! Timestamps are `TIMESTAMPTZ`, so they keep microseconds where the in-process reference keeps
 //! nanoseconds: two writes less than a microsecond apart compare equal here and are ordered by
 //! root cause, the port's stable tie-break, while the reference would order them by time. A recall
 //! still serves the freshest first, and the port's five-millisecond case is unaffected.
 
-use std::future::Future;
-use std::panic::resume_unwind;
 use std::sync::Arc;
 
+use adam_core::StoreResult;
 use adam_core::time::Timestamp;
-use adam_core::{StoreError, StoreResult};
 use adam_memory::{
     Audience, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError, MemoryResult,
     MemoryScope, prepare,
 };
 use adam_postgres::{PgConfig, classify, classify_pool};
+use async_trait::async_trait;
 use deadpool_postgres::Pool;
 use serde_json::Value;
-use tokio::runtime::{Builder, Handle, Runtime, RuntimeFlavor};
 use tokio_postgres::Row;
 use tokio_postgres::types::{FromSql, ToSql};
 
@@ -134,7 +126,7 @@ impl MemSql {
     }
 }
 
-/// A [`Memory`] on PostgreSQL: one configured [`MemoryScope`], one table, one owned runtime.
+/// A [`Memory`] on PostgreSQL: one configured [`MemoryScope`], one table.
 ///
 /// Built with [`PgMemory::connect`] (like [`PgStore::connect`](crate::PgStore), a pool of
 /// [`DEFAULT_POOL_SIZE`] connections and one opened at once) or [`PgMemory::from_pool`] (your own
@@ -142,13 +134,10 @@ impl MemSql {
 /// migrated already: **[`PgStore::migrate`](crate::PgStore) creates `<prefix>memory_lesson` at
 /// schema version 10**, whatever the `memory` feature says.
 ///
-/// The synchronous [`Memory`] port over the async driver is bridged by one owned multi-thread
-/// Tokio runtime: read [the blocking bridge](index.html#the-blocking-bridge) before calling this type
-/// from async code.
+/// Every call of the async [`Memory`] port awaits the pool directly; the adapter owns no runtime.
 #[derive(Debug)]
 pub struct PgMemory {
     pool: Pool,
-    runtime: Runtime,
     sql: MemSql,
     settings: LessonSettings,
     scope: MemoryScope,
@@ -162,16 +151,20 @@ impl PgMemory {
     ///
     /// # Errors
     ///
-    /// [`StoreError::InvalidInput`] (class `Invalid`) on a URL or prefix the driver refuses, and
-    /// [`StoreError`] with its own class on a pool that cannot be built or a database that does
+    /// [`StoreError::InvalidInput`](adam_core::StoreError::InvalidInput) (class `Invalid`) on a URL or prefix the driver refuses, and
+    /// [`StoreError`](adam_core::StoreError) with its own class on a pool that cannot be built or a database that does
     /// not answer — the same classes [`PgStore::connect`](crate::PgStore) gives them. A
     /// deployment validates its configuration at startup and exits 78 on the invalid ones (ADR
     /// 0081 decision 12); a retrying caller must not retry an `Invalid`.
-    pub fn connect(url: &str, settings: LessonSettings, scope: MemoryScope) -> StoreResult<Self> {
+    pub async fn connect(
+        url: &str,
+        settings: LessonSettings,
+        scope: MemoryScope,
+    ) -> StoreResult<Self> {
         let config = PgConfig::parse(url)?;
         let pool = config.pool(DEFAULT_POOL_SIZE as usize)?;
-        let memory = Self::from_pool(pool, settings, scope)?;
-        memory.block_on(memory.ping())?;
+        let memory = Self::from_pool(pool, settings, scope);
+        memory.ping().await?;
         Ok(memory)
     }
 
@@ -185,29 +178,14 @@ impl PgMemory {
 
     /// Use an existing pool (default table prefix `adam_`), e.g. the one the run store already
     /// uses with a table prefix of its own. Sizing is the caller's. Opens no connection.
-    ///
-    /// # Errors
-    ///
-    /// [`StoreError::internal`] (class `Internal`, never retried) when the owned runtime cannot be
-    /// built, which is a thread-spawn failure in the process, not the database.
-    pub fn from_pool(
-        pool: Pool,
-        settings: LessonSettings,
-        scope: MemoryScope,
-    ) -> StoreResult<Self> {
-        let runtime = Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("adam-memory-pg")
-            .enable_all()
-            .build()
-            .map_err(StoreError::internal)?;
-        Ok(Self {
+    #[must_use]
+    pub fn from_pool(pool: Pool, settings: LessonSettings, scope: MemoryScope) -> Self {
+        Self {
             pool,
-            runtime,
             sql: MemSql::new("adam_"),
             settings,
             scope,
-        })
+        }
     }
 
     /// Use a different table-name prefix (default `adam_`), the same rule as
@@ -216,7 +194,7 @@ impl PgMemory {
     ///
     /// # Errors
     ///
-    /// [`StoreError::InvalidInput`] (class `Invalid`) on a prefix that is not `[a-z0-9_]`, at most
+    /// [`StoreError::InvalidInput`](adam_core::StoreError::InvalidInput) (class `Invalid`) on a prefix that is not `[a-z0-9_]`, at most
     /// 40 characters and starting with a letter or underscore.
     pub fn with_table_prefix(mut self, prefix: &str) -> StoreResult<Self> {
         check_table_prefix(prefix)?;
@@ -243,55 +221,21 @@ impl PgMemory {
     ///
     /// # Errors
     ///
-    /// [`StoreError`] with the driver's class, as [`PgStore::migrate`](crate::PgStore): a
+    /// [`StoreError`](adam_core::StoreError) with the driver's class, as [`PgStore::migrate`](crate::PgStore): a
     /// connection loss is `Transient`, a rejected statement `Internal`.
-    pub fn migrate(&self) -> StoreResult<()> {
+    pub async fn migrate(&self) -> StoreResult<()> {
         let lock = self.sql.migrate_lock.clone();
-        self.block_on(async {
-            let mut client = self.pool.get().await.map_err(classify_pool)?;
-            let tx = client.transaction().await.map_err(classify)?;
-            let stmt = tx
-                .prepare_cached(&self.sql.lock_migrate)
-                .await
-                .map_err(classify)?;
-            tx.execute(&stmt, &[&lock]).await.map_err(classify)?;
-            for stmt in &self.sql.migrate {
-                tx.batch_execute(stmt).await.map_err(classify)?;
-            }
-            tx.commit().await.map_err(classify)
-        })
-    }
-
-    /// Run one call's future to completion on the owned runtime — the synchronous port's bridge
-    /// to the async driver (read the module docs first).
-    ///
-    /// Outside a runtime the owned one drives the future; inside a multi-thread runtime the
-    /// caller's reactor does, with `block_in_place` freeing its worker; inside a current-thread
-    /// runtime (whose context must not block) a scoped thread drives it on the owned runtime and
-    /// joins it. Never call `Runtime::block_on` from async code directly: this is the one entry
-    /// point that picks a legal way per context.
-    fn block_on<F, R>(&self, fut: F) -> R
-    where
-        F: Future<Output = R> + Send,
-        R: Send,
-    {
-        match Handle::try_current() {
-            Err(_) => self.runtime.block_on(fut),
-            Ok(handle) => match handle.runtime_flavor() {
-                RuntimeFlavor::MultiThread => tokio::task::block_in_place(|| handle.block_on(fut)),
-                // A current-thread runtime panics on `block_in_place` and on `Runtime::block_on`;
-                // a scoped thread borrows `self` and joins before this returns.
-                _ => {
-                    let joined = std::thread::scope(|scope| {
-                        scope.spawn(|| self.runtime.block_on(fut)).join()
-                    });
-                    match joined {
-                        Ok(result) => result,
-                        Err(payload) => resume_unwind(payload),
-                    }
-                }
-            },
+        let mut client = self.pool.get().await.map_err(classify_pool)?;
+        let tx = client.transaction().await.map_err(classify)?;
+        let stmt = tx
+            .prepare_cached(&self.sql.lock_migrate)
+            .await
+            .map_err(classify)?;
+        tx.execute(&stmt, &[&lock]).await.map_err(classify)?;
+        for stmt in &self.sql.migrate {
+            tx.batch_execute(stmt).await.map_err(classify)?;
         }
+        tx.commit().await.map_err(classify)
     }
 
     /// `record`, inside one transaction: the lock, the count, the upsert, the stored row.
@@ -402,23 +346,24 @@ impl PgMemory {
     }
 }
 
+#[async_trait]
 impl Memory for PgMemory {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
         self.scope.validate()?;
         let prepared = prepare(&self.scope, draft, &self.settings, Timestamp::now())?;
-        self.block_on(self.record_stored(&prepared))
+        self.record_stored(&prepared).await
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
         self.scope.validate()?;
         audience.validate()?;
-        self.block_on(self.recall_stored(audience.as_str()))
+        self.recall_stored(audience.as_str()).await
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.scope.validate()?;
         audience.validate()?;
-        self.block_on(self.retire_stored(audience.as_str(), root_cause))
+        self.retire_stored(audience.as_str(), root_cause).await
     }
 }
 

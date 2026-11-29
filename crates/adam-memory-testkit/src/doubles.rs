@@ -2,7 +2,9 @@
 //!
 //! Each one is correct but for one rule, so a case that fails against it names exactly what it
 //! proves. [`ScopeBlindSiMemory`] answers the first scope it saw, whatever scope is asked;
-//! [`DoubleWritingSiMemory`] writes the attempt twice. The testkit's own tests run the suite's
+//! [`DoubleWritingSiMemory`] writes the attempt twice; [`AttemptBlindSiMemory`] stamps the first
+//! attempt it holds, whatever attempt the observation names; [`RestampingSiMemory`] lets a second
+//! observation overwrite the first. The testkit's own tests run the suite's
 //! cases against them and assert they fail.
 
 use std::sync::{Mutex, PoisonError};
@@ -13,6 +15,7 @@ use adam_memory::{
     Lesson, LessonDraft, LessonSettings, Memory, MemoryResult, MemoryScope, Observation, Problem,
     Scope, Settings, SiMemory,
 };
+use async_trait::async_trait;
 
 /// A memory that stores every scope correctly but answers the first scope it saw to every recall.
 ///
@@ -41,9 +44,10 @@ impl ScopeBlindSiMemory {
     }
 }
 
+#[async_trait]
 impl SiMemory for ScopeBlindSiMemory {
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
-        let problem = self.inner.record(scope, draft)?;
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        let problem = self.inner.record(scope, draft).await?;
         let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
         if first.is_none() {
             *first = Some(scope.clone());
@@ -51,25 +55,24 @@ impl SiMemory for ScopeBlindSiMemory {
         Ok(problem)
     }
 
-    fn observe(
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem> {
-        self.inner.observe(scope, root_cause, attempt, observation)
+        self.inner.observe(scope, attempt, observation).await
     }
 
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
         match self.first() {
-            Some(first) => self.inner.recall(&first),
-            None => self.inner.recall(scope),
+            Some(first) => self.inner.recall(&first).await,
+            None => self.inner.recall(scope).await,
         }
     }
 
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
-        self.inner.sweep(scope, before)
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
     }
 }
 
@@ -92,30 +95,30 @@ impl DoubleWritingSiMemory {
     }
 }
 
+#[async_trait]
 impl SiMemory for DoubleWritingSiMemory {
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
         let mut second = draft.clone();
         second.id = AttemptId::new(format!("{}/again", draft.id.as_str()));
-        self.inner.record(scope, draft)?;
-        self.inner.record(scope, second)
+        self.inner.record(scope, draft).await?;
+        self.inner.record(scope, second).await
     }
 
-    fn observe(
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem> {
-        self.inner.observe(scope, root_cause, attempt, observation)
+        self.inner.observe(scope, attempt, observation).await
     }
 
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
-        self.inner.recall(scope)
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        self.inner.recall(scope).await
     }
 
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
-        self.inner.sweep(scope, before)
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
     }
 }
 
@@ -139,17 +142,18 @@ impl ScopeBlindMemory {
     }
 }
 
+#[async_trait]
 impl Memory for ScopeBlindMemory {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
-        self.inner.record(draft)
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+        self.inner.record(draft).await
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
-        self.inner.recall(audience)
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+        self.inner.recall(audience).await
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
-        self.inner.retire(audience, root_cause)
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+        self.inner.retire(audience, root_cause).await
     }
 }
 
@@ -172,19 +176,148 @@ impl DoubleWritingMemory {
     }
 }
 
+#[async_trait]
 impl Memory for DoubleWritingMemory {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
         let mut second = draft.clone();
         second.root_cause = format!("{}/again", draft.root_cause);
-        self.inner.record(draft)?;
-        self.inner.record(second)
+        self.inner.record(draft).await?;
+        self.inner.record(second).await
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
-        self.inner.recall(audience)
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+        self.inner.recall(audience).await
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
-        self.inner.retire(audience, root_cause)
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+        self.inner.retire(audience, root_cause).await
+    }
+}
+
+/// A memory that cannot find a problem by the attempt: it stamps the first attempt it holds in the
+/// scope, whatever attempt the observation names, and never answers `AttemptNotFound`.
+///
+/// It passes every other case (they observe the only attempt, or the first) and fails
+/// [`crate::cases::an_observation_finds_its_problem_by_the_attempt`] and
+/// [`crate::cases::an_attempt_the_scope_does_not_hold_is_not_found`].
+pub struct AttemptBlindSiMemory {
+    inner: InProcessSiMemory,
+    firsts: Mutex<Vec<(Scope, AttemptId)>>,
+}
+
+impl AttemptBlindSiMemory {
+    /// A double with `settings`' scrub and bounds.
+    #[must_use]
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            inner: InProcessSiMemory::new(settings),
+            firsts: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl SiMemory for AttemptBlindSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        let id = draft.id.clone();
+        let problem = self.inner.record(scope, draft).await?;
+        let mut firsts = self.firsts.lock().unwrap_or_else(PoisonError::into_inner);
+        if !firsts.iter().any(|(held, _)| held == scope) {
+            firsts.push((scope.clone(), id));
+        }
+        Ok(problem)
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        // The attempt id is ignored: the first attempt the scope was given is stamped instead.
+        let first = self
+            .firsts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .find(|(held, _)| held == scope)
+            .map_or_else(|| attempt.clone(), |(_, id)| id.clone());
+        self.inner.observe(scope, &first, observation).await
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        self.inner.recall(scope).await
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
+    }
+}
+
+/// A memory that stamps an attempt every time it is observed: a second observation overwrites the
+/// first, in the answer and in every later recall.
+///
+/// It passes every other case (they observe an attempt once) and fails
+/// [`crate::cases::a_second_observation_is_ignored`].
+pub struct RestampingSiMemory {
+    inner: InProcessSiMemory,
+    latest: Mutex<Vec<(AttemptId, Observation)>>,
+}
+
+impl RestampingSiMemory {
+    /// A double with `settings`' scrub and bounds.
+    #[must_use]
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            inner: InProcessSiMemory::new(settings),
+            latest: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// `problem`, with the latest observation of every attempt laid over what the store kept.
+    fn restamped(&self, mut problem: Problem) -> Problem {
+        let latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        for attempt in &mut problem.attempts {
+            if let Some((_, observation)) = latest.iter().rev().find(|(id, _)| *id == attempt.id) {
+                attempt.observed = Some(observation.clone());
+            }
+        }
+        problem
+    }
+}
+
+#[async_trait]
+impl SiMemory for RestampingSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        self.inner.record(scope, draft).await
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        let problem = self
+            .inner
+            .observe(scope, attempt, observation.clone())
+            .await?;
+        self.latest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((attempt.clone(), observation));
+        Ok(self.restamped(problem))
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        let problems = self.inner.recall(scope).await?;
+        Ok(problems
+            .into_iter()
+            .map(|problem| self.restamped(problem))
+            .collect())
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
     }
 }
