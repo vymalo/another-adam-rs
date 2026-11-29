@@ -324,7 +324,7 @@ run later, or a slot made again under the same name, makes the pod again, when n
 running does not count: it ends with the pod). A command is
 `adam-kube-exec`, which runs `adam-exec` in the pod over `pods/exec`. No GitHub credential ever enters a
 pod. The chart's `runPods` block renders what surrounds it
-([deploy guide](../guides/deploy-the-coder.md#run-pods)).
+([deploy guide](../how-to/deploy-the-coder.md#run-pods)).
 
 ```mermaid
 sequenceDiagram

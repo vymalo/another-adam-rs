@@ -1208,7 +1208,7 @@ commands in run pods (`RUN_ENVIRONMENT=kubernetes`), which have no such
 file. A role that runs no workers (`control-plane`) reads none of this. The
 refusal came with [vymalo/another-adam-rs#120](https://github.com/vymalo/another-adam-rs/issues/120): a deployment that ran an App
 with a key file and no run pods before it **fails to start after it**, and the
-[upgrade note](../../docs/guides/deploy-the-coder.md#upgrading-an-app-deployment) says what to set. The real fix (a uid that cannot
+[upgrade note](../../docs/how-to/deploy-the-coder.md#upgrading-an-app-deployment) says what to set. The real fix (a uid that cannot
 read `/var/run/secrets`) is still a follow-up (ADR 0036, decision 6).
 
 **What counts as the person's words** (`RunNotes::hear`, `named::typed_by_the_person`): what they typed, in their messages and in
@@ -3286,7 +3286,7 @@ That is what the instructions ask for; that a live model follows them is *unveri
   opens nothing.
 
 For a run without a real gateway or GitHub, `compose.yaml` provides a mock
-model, a mock GitHub API and a local git remote; see [Run it locally](../../docs/guides/run-locally.md)
+model, a mock GitHub API and a local git remote; see [Run it locally](../../docs/how-to/run-locally.md)
 and [the local stack](../../docs/reference/dev-stack.md). The models are scripted: a task ends in a branch on the git
 remote and one pull request on the mock GitHub, and `dev/coder-e2e.sh` (run by
 `.github/workflows/coder.yml` on the image it builds) checks exactly that.

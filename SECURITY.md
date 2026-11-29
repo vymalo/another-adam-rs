@@ -14,7 +14,7 @@ details before there is a fix.
 - What is affected: the crate, binary, chart or image, and the commit or image tag.
 - What an attacker can do, and what they need first (a bearer token, a task, access to a run's commands).
 - Steps to reproduce, or a proof of concept. The easiest is the local stack, which runs against mocks with dummy
-  credentials: [Run it locally](docs/guides/run-locally.md).
+  credentials: [Run it locally](docs/how-to/run-locally.md).
 - Anything you already know about a fix.
 
 Please reproduce against your own machine or cluster. Do not test against a deployment you do not own, and do not read
@@ -37,7 +37,7 @@ ordinary issue or pull request.
   [ADR 0041, "Known limits, not built"](docs/decisions/0041-a-run-pod-sees-only-its-own-run.md#known-limits-not-built).
 - The hardening work on the [product roadmap](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md):
   the tickets labelled `security`.
-- Known gaps recorded in [`docs/roadmap.md`](docs/roadmap.md).
+- Known gaps recorded in [`docs/reference/roadmap.md`](docs/reference/roadmap.md).
 
 ## Supported versions
 

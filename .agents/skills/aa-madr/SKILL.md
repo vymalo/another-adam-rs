@@ -18,8 +18,8 @@ Write an ADR when the decision changes one of these:
 - the data model or the security model;
 - a runtime dependency or vendor;
 - a rule every contributor follows.
- A
-reversible choice gets one line in the change record instead.
+
+A reversible choice gets one line in the change record instead.
 
 ## Write it
 
@@ -33,6 +33,21 @@ reversible choice gets one line in the change record instead.
 5. Fill "Confirmation": the check that proves the code follows the decision, ideally a
    guardrail (`aa-guardrails`).
 6. Add a row to `docs/decisions/README.md`, the index.
+
+## When the repository already has its own template
+
+The repository's folder, numbering, file names and template win. The decision rules of this
+skill still apply: one decision per ADR, `proposed` from an agent, never a rewrite of an
+accepted one. Fill a table like this once, in the first ADR or the index:
+
+| MADR field | Repository field |
+|---|---|
+| `status` | `<its status line>` |
+| `decision-makers` | `<its deciders>` |
+| Considered options | `<its heading>` |
+| Confirmation | `<its heading, or "none">` |
+
+A field the template lacks goes under its closest heading, not in a new template.
 
 ## Who decides
 

@@ -45,7 +45,7 @@ version newer than the binary's is refused ([store adapters](store-adapters.md#s
 | `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | **Postgres only**: `SET LOCAL statement_timeout` in each transaction the store opens (0 to 86400000; `0` none), never a start-up option, so a pooler keeps it. A longer statement is cancelled (SQLSTATE `57014`, transient). Migrations are exempt. Alias: `ADAM_PG_STATEMENT_TIMEOUT_MS` (deprecated) | `0` |
 | `ADAM_STORE_WRITE_PATH` | **Postgres only**: `direct` (the commit and the journal append call the database function from the caller) or `queue` (they are [pgmq](https://github.com/pgmq/pgmq) messages that a consumer applies by calling the same function, [ADR 0094](../decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)). `queue` needs a binary built with the `pgmq` feature of `adam-service` (the published image is not) and pgmq in the database; without either the process exits 78. Any other value is exit 78 | `direct` |
 
-A deprecated alias is read only when its new name is unset, with a warning at startup; both set to different values, a bad value or a minimum above the maximum is exit 78 naming the variable. Behind a pooler, see [the database behind a pooler](../guides/deploy-the-coder.md#the-database-behind-a-pooler)
+A deprecated alias is read only when its new name is unset, with a warning at startup; both set to different values, a bad value or a minimum above the maximum is exit 78 naming the variable. Behind a pooler, see [the database behind a pooler](../how-to/deploy-the-coder.md#the-database-behind-a-pooler)
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens; **none = no server** | required by `all`, `control-plane` |
 | `PUBLIC_URL` | where clients reach the JSON-RPC endpoint (goes in the agent card) | required by `all`, `control-plane` |
 | `LISTEN_ADDR` | the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated** | `0.0.0.0:8080` |
@@ -235,7 +235,7 @@ or A2A variable. It scrubs from every record the database's password, the value 
 | `GITHUB_APP_INSTALLATION_ID` | **pins** the App to one installation | this or `GITHUB_APP_OWNERS`, exactly one |
 | `GITHUB_APP_OWNERS` | no pin: the accounts the App may act for (comma or space list, or `*`); the installation of each owner is found with the JWT | as above |
 | `GITHUB_APP_PRIVATE_KEY_PATH`, `GITHUB_APP_PRIVATE_KEY` | the App's PEM key, a file or inline; exactly one; parsed at startup | one required in App mode |
-| `ALLOW_COMMANDS_NEXT_TO_SECRETS` | roles that run workers: `true` accepts, `false` refuses at startup (**exit 78**), a GitHub App whose key is a **file** (`GITHUB_APP_PRIVATE_KEY_PATH`) while the commands of a run run in the coder's own container (`RUN_ENVIRONMENT=local`): a command can read the key, mint installation tokens and act as the App at any access tier. Accepted, the coder still logs a warning. Not needed with `RUN_ENVIRONMENT=kubernetes`, an inline key or a token. `true`/`1`/`false`/`0`; anything else is exit 78. [Upgrade note](../guides/deploy-the-coder.md#upgrading-an-app-deployment) | `false` |
+| `ALLOW_COMMANDS_NEXT_TO_SECRETS` | roles that run workers: `true` accepts, `false` refuses at startup (**exit 78**), a GitHub App whose key is a **file** (`GITHUB_APP_PRIVATE_KEY_PATH`) while the commands of a run run in the coder's own container (`RUN_ENVIRONMENT=local`): a command can read the key, mint installation tokens and act as the App at any access tier. Accepted, the coder still logs a warning. Not needed with `RUN_ENVIRONMENT=kubernetes`, an inline key or a token. `true`/`1`/`false`/`0`; anything else is exit 78. [Upgrade note](../how-to/deploy-the-coder.md#upgrading-an-app-deployment) | `false` |
 | `ALLOWED_REPO_HOSTS` | hosts repositories may live on (`name` or `name:port`); the token is scoped to them; the first is what `owner/name` means | `github.com` |
 | `GITHUB_API_URL` | GitHub REST API root (Enterprise: `https://<host>/api/v3`) | `https://api.github.com` |
 | `GITHUB_MCP_URL` | origin of the GitHub MCP server (the sidecar); no credentials | `http://127.0.0.1:8082` |
@@ -390,4 +390,4 @@ Put these in a `.env` next to `compose.yaml`.
 | `ADAM_TRYBUILD=1` | the rustc-worded half of the `#[tool]` compile tests |
 | `ADAM_UPDATE_GOLDEN=1` | regenerate the codegen golden of `adam-agent-fs` |
 
-See [Testing](../guides/testing.md).
+See [Testing](../how-to/testing.md).

@@ -2,8 +2,8 @@
 
 `compose.yaml` starts the databases, WireMock stand-ins for the external systems, a local git remote and,
 under the `app` profile, the coder and a general agent wired to all of them. Ports bind to `127.0.0.1` and
-every credential in the file is a dummy. To run it, see [Run it locally](../guides/run-locally.md); to run
-the end-to-end scripts, [Testing](../guides/testing.md#end-to-end-scenarios).
+every credential in the file is a dummy. To run it, see [Run it locally](../how-to/run-locally.md); to run
+the end-to-end scripts, [Testing](../how-to/testing.md#end-to-end-scenarios).
 
 ```mermaid
 flowchart LR
@@ -74,14 +74,14 @@ revision on the cards (`0.1.0+<sha7>`); unset, they say `unknown`.
 `collStats` sizes and the WiredTiger block-manager and log deltas. It is run by hand — before and after the P2
 slices — and skips a store whose `ADAM_TEST_POSTGRES_URL` or `ADAM_TEST_MONGODB_URI` is unset, so it does
 nothing on a machine without the databases. Use a fresh database for absolute sizes. See
-[Testing](../guides/testing.md#other-checks).
+[Testing](../how-to/testing.md#other-checks).
 
 ## Overrides
 
 | File | What it adds |
 |---|---|
 | `dev/compose.github-app.yaml` | the coder as a **GitHub App**: an init service makes a throwaway RSA key into a volume (none is committed), `GITHUB_TOKEN` is off, the coder gets `GITHUB_APP_ID`, `GITHUB_APP_OWNERS` (`local,scratch,other-org`, no pin) and `GITHUB_APP_PRIVATE_KEY_PATH`, and `ALLOW_COMMANDS_NEXT_TO_SECRETS=true`, because the stack runs the commands in the coder's own container beside a key file, which the coder refuses (exit 78) otherwise. It finds each owner's installation at `mock-github` (every owner on installation 67890, `other-org` on 67891), trades its JWT and uses the installation token for `git`, REST and MCP calls. WireMock cannot check an RS256 signature; that is `cargo test -p adam-workspace --test github_app`. |
-| `dev/compose.real-model.yaml` | the `agent` and the `coder` on a **real model**: `MODEL_BASE_URL` and `MODEL` come from your shell (required, the stack refuses to start without them), with either `MODEL_API_KEY` or `MODEL_AUTH=device` and `MODEL_OAUTH_ISSUER`, `MODEL_OAUTH_CLIENT_ID` (each service then signs in on its own: its code is in its log); `DEFAULT_MODEL_CONTEXT_WINDOW` defaults to `131072`. Nothing else changes: the coder still uses `mock-github`, `mock-github-mcp` and `git-server`, the painter `mock-image-mcp`. The key is never in a file; `docker compose config` prints it, so do not paste that output. [Try the agents](../guides/try-the-agents.md#6-on-a-real-model) |
+| `dev/compose.real-model.yaml` | the `agent` and the `coder` on a **real model**: `MODEL_BASE_URL` and `MODEL` come from your shell (required, the stack refuses to start without them), with either `MODEL_API_KEY` or `MODEL_AUTH=device` and `MODEL_OAUTH_ISSUER`, `MODEL_OAUTH_CLIENT_ID` (each service then signs in on its own: its code is in its log); `DEFAULT_MODEL_CONTEXT_WINDOW` defaults to `131072`. Nothing else changes: the coder still uses `mock-github`, `mock-github-mcp` and `git-server`, the painter `mock-image-mcp`. The key is never in a file; `docker compose config` prints it, so do not paste that output. [Try the agents](../tutorials/try-the-agents.md#6-on-a-real-model) |
 
 There is no override that gives a run an environment of its own: here the coder's commands run in its
 own container. A repository's own environment is a run pod of the image its `devcontainer.json` names,

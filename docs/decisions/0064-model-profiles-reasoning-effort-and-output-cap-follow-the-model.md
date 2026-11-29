@@ -256,7 +256,7 @@ stateDiagram-v2
 * **Pages to update with the build**: [Agent files](../reference/agent-files.md) (`model_preset`, the cap's default),
   [Environment](../reference/environment.md) and [Errors](../reference/errors.md) (the removed variable, exit 78),
   [Architecture](../architecture.md) (the compaction budget), [Parity](../reference/parity.md) (an output-cap row),
-  `deploy/coder/README.md`, `docs/guides/deploy-the-coder.md`, and the skills `adam-agent-folder` and `adam-coder-deploy`.
+  `deploy/coder/README.md`, `docs/how-to/deploy-the-coder.md`, and the skills `adam-agent-folder` and `adam-coder-deploy`.
 * `MODEL_CONTEXT_WINDOW`, `MODEL_ECHO_REASONING` and `MODEL_INPUT_MODALITIES` keep describing `MODEL`'s alias; folding them
   into profiles is ADR 0054 slice 11's to decide.
 

@@ -36,5 +36,5 @@ an ignored key: an agent file never names a program.
 name? None of `bin/` does today (*verified 2026-11-27*: no `Plugin`, `HookSet` or `.plugin(` anywhere in
 `bin/`), so a folder served by `adam-agent` or `adam-coder` exits 78 on any entry, and the only
 in-tree plugin type, `adam-plugin`'s `Audit`, is registered by a host. When a binary starts registering
-one, this page, `docs/reference/agent-files.md`, `docs/guides/write-an-agent.md`, the
+one, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
 `adam-agent-folder` skill and `docs/reference/parity.md` row 28 all change together.

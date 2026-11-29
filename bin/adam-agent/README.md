@@ -385,7 +385,7 @@ brings the program). The coder image sets **no** `MCP_ALLOW_STDIO`: it belongs t
 at `/etc/adam/agent`, the model `mock-assistant` of the WireMock mock, the coder's database (runs are scoped by the
 agent's name), port 8084 (`AGENT_PORT`), `AGENT_FOLDER` to mount another folder. A fourth agent is a folder and the
 same dozen lines. `dev/agent-e2e.sh` runs "hi" through it and restarts it on an edited copy of the folder. See
-[Run it locally](../../docs/guides/run-locally.md). CI
+[Run it locally](../../docs/how-to/run-locally.md). CI
 (`.github/workflows/coder.yml`) builds the image once and smoke-tests both binaries in it:
 `docker/coder/test/container-smoke.sh` for `adam-coder` and `docker/coder/test/agent-smoke.sh` for `adam-agent`
 (no folder: exit 78; the example folder mounted: the card, `401` without a token, a completed task against a stub
