@@ -30,7 +30,7 @@ libc.workspace = true
 reqwest = { workspace = true, optional = true, features = ["rustls"] }
 # `openat2` and the `*at` calls, as safe functions: a slot is opened once and used by descriptor
 # (`safe_fs::SlotDir`). Already in the tree through `tempfile`.
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+rustix = { workspace = true, features = ["fs", "std"] }
 rustls-pki-types = { workspace = true, optional = true }
 secrecy.workspace = true
 serde.workspace = true
