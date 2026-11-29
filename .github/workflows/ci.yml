@@ -256,7 +256,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: cargo check -p adam-engine --locked --target ${{ matrix.target }}
 
-  # A host that installs its own TLS provider builds adam-model-openai and adam-model-oauth without their
+  # A host that installs its own TLS provider builds adam-model-openai, adam-model-responses and adam-model-oauth without their
   # defaults and must not link aws-lc-rs. The self-test plants it back and expects the check to fail.
   tls-provider:
     runs-on: ubuntu-latest
