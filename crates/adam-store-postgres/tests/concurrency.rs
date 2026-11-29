@@ -553,6 +553,9 @@ async fn each_write_function_takes_the_weakest_lock_that_serialises_it() {
 
     let agent3 = self::agent();
     let run = push_config(&store, &agent3).await;
+    // Taken after the configuration exists: on a loaded machine the `at` above can be older than
+    // the configuration's due time, and the claim would then find nothing to lock.
+    let at = now() + jiff::SignedDuration::from_secs(1);
     let mut holder = pool.get().await.unwrap();
     let tx = holder.transaction().await.unwrap();
     tx.query(
