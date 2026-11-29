@@ -193,3 +193,26 @@ Each is one pull request, its proof seen failing first.
 * **The delegate chooses the lesson text.** A rewritten remedy is a new input the rule never saw. It could come later as its
   own decision.
 * **A shared lease for the judge half.** A second review is a cost, never a wrong lesson; a lease port is not worth it yet.
+
+## Amended 2026-11-29: the delegate may suggest the lesson's text
+
+Asked whether the delegate may suggest rewritten lesson text or only judge the text adam drafted, the owner answered
+*"May suggest text"*. Decision 4's *"The delegate cannot name text"* and the alternative rejected *"The delegate chooses
+the lesson text"* are replaced by this:
+
+* **An approval may carry a suggested text** (a `remedy` and a `rationale`, the fields a lesson already has) in the same
+  `adam.promotion.verdicts/v1` entry. A suggestion is optional; an approval without one keeps the candidate's text.
+* **A suggestion is an input, never an instruction.** The local side checks it before any write, the same way it checks
+  the candidate's own text: the scrubber (`lesson_draft`: a secret, a redaction marker, an id, a path or a host is
+  refused), the lesson's size bounds, and the audience. It must keep the candidate's **root cause** and **promotion id**:
+  the delegate can say better what the lesson does, never change which evidence it stands on, its audience or its key.
+* **A suggestion that fails a check refuses that verdict only**, recorded as `rejected` with the reason
+  `suggestion_refused`; the candidate is re-judged on the next pass. The other verdicts of the answer stand, because
+  each was validated whole.
+* **What was written and by whom is kept:** the lesson's `review` records that the text came from the delegate, with the
+  pass id, so a lesson can be traced to the system that worded it.
+* The conformance suite gains cases: a suggestion with a secret is refused; a suggestion that changes the root cause or
+  the audience is refused; a valid suggestion is the text recall serves; a refused suggestion leaves the candidate
+  re-judged next pass.
+
+The default schedule stays every 6 hours (the owner, the same day).
