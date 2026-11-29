@@ -15,9 +15,11 @@
 //      records (docs/decisions, docs/reviews) cites a `path:line`, and
 //   7. every extension URI the card builder can list (the `*EXTENSION*` constants of
 //      crates/adam-a2a/src/extensions.rs, and any extension URI written as a literal in a non-test
-//      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page.
+//      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page, and
+//   8. CLAUDE.md is within the context budget (ADR 0100): the aa-context-budget skill's script, `--strict`.
 // Usage (from the repo root):  npm --prefix tools/docs-check ci && node tools/docs-check/check-docs.mjs
 // Exits 1 on any failure, listing file:line for each.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
@@ -304,6 +306,15 @@ if (fs.existsSync(path.join(root, extensionsFile))) {
       if (!rows.includes('`' + uri + '`')) failures.push(`${page}: no row for the extension URI ${uri} (${where})`);
     }
   }
+}
+
+// Rule 8: the agent guide loads on every turn, so it stays within the budget of the aa-context-budget skill.
+const budgetScript = path.join('.agents', 'skills', 'aa-context-budget', 'scripts', 'context-budget.mjs');
+if (!fs.existsSync(path.join(root, budgetScript))) {
+  failures.push(`${budgetScript}: missing (install the AA-SSDLC skills: npx skills add vaam-apps/aa-ssdlc)`);
+} else {
+  const budget = spawnSync(process.execPath, [budgetScript, '--strict'], { cwd: root, encoding: 'utf8' });
+  if (budget.status !== 0) failures.push(`context budget:\n${(budget.stdout + budget.stderr).trim()}`);
 }
 
 console.log(`${diagrams} diagrams, ${links} relative links, ${crates} crate READMEs, ${skills} first-party skills (${skillPaths} cited paths), ${pairs} people/agent page pairs checked, ${extensionUris} extension URIs`);

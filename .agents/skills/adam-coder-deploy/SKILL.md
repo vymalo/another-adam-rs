@@ -200,7 +200,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    (`adam-agent-folder`). The chart deploys the coder only. For a folder agent use an `AgentService`
    (the platform's operator, https://github.com/vymalo/another-agentic-platform/blob/main/deploy/operator/README.md) or write your own manifest, using the chart's StatefulSet as a model for the variables.
 8. **Local stack**: `docker compose --profile app up -d --build --wait` (see `compose.yaml` and
-   `docs/guides/run-locally.md` and `docs/reference/dev-stack.md`).
+   `docs/how-to/run-locally.md` and `docs/reference/dev-stack.md`).
 
 ## Verify
 
@@ -275,8 +275,8 @@ Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 ## See also
 
 * `deploy/coder/README.md`, `bin/adam-coder/README.md`, `bin/adam-agent/README.md`
-  ("Image and compose"), `docs/guides/deploy-the-coder.md`.
+  ("Image and compose"), `docs/how-to/deploy-the-coder.md`.
 * `adam-agent-folder`, `adam-upgrade`.
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/coder.yml
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/release.yml and
-  https://github.com/vymalo/another-adam-rs/blob/main/docs/guides/releases.md
+  https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/releases.md

@@ -100,7 +100,7 @@ Artifacts:
 
 * `pull_request`: a data part (`url`, `number`, `branch`, `repository`, `commit` the pull request's head, `verified`
   whether the checks passed on exactly that code; the last two are what an
-  [export](../guides/export-runs-for-training.md) filters on with `--verified-only`) and an A2A `url` part, so a chat
+  [export](../how-to/export-runs-for-training.md) filters on with `--verified-only`) and an A2A `url` part, so a chat
   surface shows a link (`adam_a2a_runtime::artifact_of`). It comes from `open_pull_request`, or from the
   `pull_request` of a `commit_and_push`, which runs the same gate and the same code path in the same call.
 * `checks` (`passed`, `commit`, `tree`, optional `reused`, `summary`, `findings`, and `preexisting` with `base_commit` when the
@@ -558,7 +558,7 @@ first one stops when it is idle or when its run ends; `affinity` or `isolated` k
 ([Architecture](../architecture.md)). The server is a piped process of the run's environment: `ExecSpec::background` through
 `EnvSession::prepare`, in a process group of its own, with the variables a command does not see hidden. A run pod
 forwards stdin, held open for minutes, to it (proved in both environments — this container and a run pod — by
-`adam_workspace::testing_stdio`, [Testing](../guides/testing.md)).
+`adam_workspace::testing_stdio`, [Testing](../how-to/testing.md)).
 
 **What a call waits for.** `wait` (1 to 120 s, 30 by default) is how long a call waits for a server that is still indexing:
 a `$/progress` that has begun and not ended, `experimental/serverStatus` that is not `quiescent` (when the server says it

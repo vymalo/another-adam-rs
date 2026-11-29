@@ -405,7 +405,7 @@ signature is neither a history signature nor a detached one; no prompt signs `nu
 own nonce. The round trip of a
 signed message through every store is `a_message_canonicalizes_as_it_was_written` and
 `body_a_row_canonicalizes_as_it_was_written` in `adam-store-testkit`. Database gating is described in the
-[testing guide](../../docs/guides/testing.md).
+[testing guide](../../docs/how-to/testing.md).
 
 ## See also
 

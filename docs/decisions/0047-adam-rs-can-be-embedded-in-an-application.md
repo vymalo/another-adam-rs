@@ -234,7 +234,7 @@ is still `Runnable`: at the next start the engine releases its own leases and th
   (`crates/adam-workspace/src/safe_fs/`).
 * **Not protected.** Until a sandbox backend exists, a command the person approved can do what the person can: their
   files, their network, their credentials.
-* **Pages.** A new guide, `docs/guides/embed-in-an-app.md`; `docs/architecture.md`; the READMEs of the crates named
+* **Pages.** A new guide, `docs/how-to/embed-in-an-app.md`; `docs/architecture.md`; the READMEs of the crates named
   here; the `adam-embed` and `adam-store-adapter` skills.
 
 ## Slices
@@ -259,7 +259,7 @@ Slices 1 to 8 and 10 need nothing of what is left of ADR 0044.
 `events`, with a slow reader kept bounded, a file's bytes withheld from the ring, and a dropped engine's run resumed by
 the next over the same `MemoryStore` (#242); and an example embedder, `crates/adam-engine/examples/chat`, a terminal chat
 over a folder agent whose model client (`adam-model-openai`) is a dev-dependency, so the embedded check is unchanged,
-driven by `tests/example.rs`, with the guide `docs/guides/embed-in-an-app.md` (PR 3). **Slice 4 is not done until the
+driven by `tests/example.rs`, with the guide `docs/how-to/embed-in-an-app.md` (PR 3). **Slice 4 is not done until the
 proof that a killed process resumes its run merges (PR 4):** `tests/resume_process.rs` (a child process killed with
 `SIGKILL`, its run finished by the next without its committed step running again) is written and ignored until the
 SQLite store of slice 3 (ADR 0053 slice 3) lands. Not built either: the engine sets no fixed worker id and releases no

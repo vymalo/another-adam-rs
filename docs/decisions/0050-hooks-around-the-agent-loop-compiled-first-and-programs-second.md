@@ -367,10 +367,10 @@ most once. What a hook asks the loop to do is done in a step of the loop's own, 
   together: the testkit calls each hook 16 at once, and the first slice's tests run a turn of independent calls.
 * **Latency.** A deciding hook is on the critical path of its step; a slow one costs a retry, then the run.
 * **Pages to update with the build:** [Architecture](../architecture.md) (a section on where a plugin sits in a step),
-  [Agent files](../reference/agent-files.md) and [Write an agent](../guides/write-an-agent.md) (`plugins:`), a new guide
+  [Agent files](../reference/agent-files.md) and [Write an agent](../how-to/write-an-agent.md) (`plugins:`), a new guide
   for writing a plugin, [Environment](../reference/environment.md) and [Errors](../reference/errors.md)
   (`ADAM_HOOKS_FILE`, `HOOKS_ALLOW_PROGRAMS`, the continuation cap, exit codes), the coder chart's README and
-  [Deploy the coder](../guides/deploy-the-coder.md), the READMEs of every crate a slice touches, and the skills
+  [Deploy the coder](../how-to/deploy-the-coder.md), the READMEs of every crate a slice touches, and the skills
   `adam-agent-folder`, `adam-embed`, `adam-upgrade` and `adam-coder-deploy`.
 
 ## Slices
