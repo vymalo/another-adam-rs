@@ -4,7 +4,7 @@
 //! when it can, and every switch is a journal record. A scripted `MockModel`, a real `Runtime`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -23,7 +23,7 @@ use adam_runtime::{
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
+use tokio::sync::{Mutex, oneshot};
 
 const BASE: &str = "big-model";
 const LITE: &str = "lite-model";
@@ -63,7 +63,7 @@ struct Watching {
 }
 
 impl Watching {
-    fn note(&self, req: &ModelRequest) {
+    async fn note(&self, req: &ModelRequest) {
         let notices = self
             .sink
             .events()
@@ -72,7 +72,7 @@ impl Watching {
             .count();
         self.notices_seen
             .lock()
-            .unwrap()
+            .await
             .push((req.model.clone(), notices > 0));
     }
 }
@@ -80,7 +80,7 @@ impl Watching {
 #[async_trait]
 impl ModelClient for Watching {
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
-        self.note(&req);
+        self.note(&req).await;
         self.inner.complete(req).await
     }
 
@@ -88,7 +88,7 @@ impl ModelClient for Watching {
         &self,
         req: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
-        self.note(&req);
+        self.note(&req).await;
         self.inner.stream(req).await
     }
 
@@ -356,7 +356,7 @@ async fn another_model_waits_for_a_yes_and_the_warning_precedes_the_call() {
         "{names:?}"
     );
     assert_eq!(
-        rig.watch.notices_seen.lock().unwrap().clone(),
+        rig.watch.notices_seen.lock().await.clone(),
         [(BASE.to_owned(), false), (LITE.to_owned(), true)],
         "the notice was out before the second call"
     );
@@ -403,7 +403,7 @@ async fn off_warns_and_goes_on() {
         [("switch:1:0".to_owned(), StepState::Completed)]
     );
     assert_eq!(
-        rig.watch.notices_seen.lock().unwrap().clone(),
+        rig.watch.notices_seen.lock().await.clone(),
         [(BASE.to_owned(), false), (LITE.to_owned(), true)]
     );
     rig.stop().await;
