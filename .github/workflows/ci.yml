@@ -33,10 +33,64 @@ env:
   COVERAGE_IGNORE: '(adam-acp-fake-agent|adam-mcp-testkit|/tests/)'
 
 jobs:
+  # One cheap job decides what the rest of the workflow has to run (ANR-1683): CI was spending its
+  # whole budget on every push, and a docs-only change ran the full Rust matrix.
+  #
+  # It **fails open**: a base it cannot resolve, a change to this workflow or to shared build
+  # configuration (Cargo.toml, Cargo.lock, rust-toolchain) turns every area on. A job that is
+  # skipped reports `skipped`, which `lint` accepts — branch protection still sees the check.
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.areas.outputs.rust }}
+      docs: ${{ steps.areas.outputs.docs }}
+      compose: ${{ steps.areas.outputs.compose }}
+      run_pods: ${{ steps.areas.outputs.run_pods }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Which areas changed
+        id: areas
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+          fi
+          # A base we cannot resolve (a new branch, a force-push, a shallow history) decides nothing:
+          # run everything rather than guess.
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "base $base is unusable: every area on"
+            printf 'rust=true\ndocs=true\ncompose=true\nrun_pods=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed=$(git diff --name-only "$base..$head")
+          echo "$changed"
+          rust=false; docs=false; compose=false; run_pods=false
+          # Shared build configuration: a change here can affect every job.
+          if echo "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.github/workflows/)'; then
+            rust=true; docs=true; compose=true; run_pods=true
+          fi
+          echo "$changed" | grep -qE '^(crates/|bin/|tools/.*\.rs$|build\.rs$)' && rust=true
+          echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain)' && rust=true
+          echo "$changed" | grep -qE '^(docs/|\.agents/|README|CONTRIBUTING|SECURITY|.*\.md$|tools/docs-check/)' && docs=true
+          echo "$changed" | grep -qE '^(compose\.yaml|dev/|docker/)' && compose=true
+          echo "$changed" | grep -qE '^(deploy/|dev/|docker/)' && run_pods=true
+          printf 'rust=%s\ndocs=%s\ncompose=%s\nrun_pods=%s\n' "$rust" "$docs" "$compose" "$run_pods" >> "$GITHUB_OUTPUT"
+
   # Formatting and the repository rules that do not need a compiler. The six compiles are their own jobs below, and
   # `lint` is the required check that aggregates them.
   fmt:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -90,6 +144,8 @@ jobs:
   clippy-default:
     name: clippy (default)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -111,6 +167,8 @@ jobs:
   clippy-features:
     name: clippy (optional features)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -124,6 +182,8 @@ jobs:
   doctest-default:
     name: doctest (default)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -134,6 +194,8 @@ jobs:
   doctest-features:
     name: doctest (optional features)
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -145,6 +207,8 @@ jobs:
   # docs link to items that exist only behind a feature).
   rustdoc:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -159,6 +223,8 @@ jobs:
   # the MCP client. The self-test proves the check fails on a planted crate and on a gate turned back on.
   embedded:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -173,6 +239,8 @@ jobs:
   # Both targets check on a Linux runner. Uses the toolchain the other jobs use (`stable`; no rust-toolchain.toml).
   phone-targets:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -192,6 +260,8 @@ jobs:
   # defaults and must not link aws-lc-rs. The self-test plants it back and expects the check to fail.
   tls-provider:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -206,6 +276,8 @@ jobs:
   # main lockfile, and its test builds neither side.
   sqlite-probe:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -220,7 +292,9 @@ jobs:
   # checks, not required ones.
   lint:
     name: lint
-    needs: [fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, phone-targets, tls-provider]
+    # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
+    # if it fails, this job fails with it.
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, phone-targets, tls-provider]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -229,6 +303,7 @@ jobs:
         run: |
           failed=0
           for pair in \
+            "changes=${{ needs.changes.result }}" \
             "fmt=${{ needs.fmt.result }}" \
             "clippy-default=${{ needs['clippy-default'].result }}" \
             "clippy-features=${{ needs['clippy-features'].result }}" \
@@ -243,7 +318,9 @@ jobs:
             name=${pair%%=*}
             result=${pair#*=}
             echo "$name: $result"
-            [ "$result" = success ] || failed=1
+            # A job the `changes` job skipped is not a failure (ANR-1683): `skipped` passes, so a
+            # docs-only change keeps this required check green while the Rust matrix stays out.
+            [ "$result" = success ] || [ "$result" = skipped ] || failed=1
           done
           exit "$failed"
 
@@ -251,6 +328,8 @@ jobs:
   # in Cargo.toml; keep the two in step).
   msrv:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -266,6 +345,8 @@ jobs:
   # failure, and `ci_has_the_full_scope` requires memory, cpu and pids to be delegated.
   confine:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -293,6 +374,8 @@ jobs:
   # `ADAM_TRYBUILD=1 TRYBUILD=overwrite cargo test -p adam --test ui`.
   ui:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -305,6 +388,8 @@ jobs:
   # Licenses, advisories, banned and unknown sources: see deny.toml.
   deny:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -341,6 +426,8 @@ jobs:
   # and #heading resolves, every crate has a README. See tools/docs-check.
   docs:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -354,8 +441,42 @@ jobs:
       - name: Check the vendored UI catalogs against the published files
         run: sh tools/check-vendored-catalogs.sh
 
-  conformance:
+  # ANR-1670: both conformance arms run the **same** test binaries against two MongoDB versions, and
+  # each arm used to compile the workspace for itself. The archive is built once here; the arms
+  # download it and run `nextest run --archive-file`, which compiles nothing. The wall clock is the
+  # same (the build is on the critical path now), the runner minutes are halved.
+  conformance-archive:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The same profile the arms used, so the archive is what they used to build.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: Build the test archive once for both arms
+        run: >-
+          cargo nextest archive --workspace --locked --profile ci
+          --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-store-mongodb/memory,adam-store-postgres/memory
+          --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: conformance-archive
+          path: ${{ runner.temp }}/adam-tests.tar.zst
+          retention-days: 1
+          # Already zstd: a second compression pass is time for nothing.
+          compression-level: 0
+
+  conformance:
+    needs: [conformance-archive, changes]
+    runs-on: ubuntu-latest
+    if: needs.changes.outputs.rust == 'true'
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -401,10 +522,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
+      - uses: actions/download-artifact@v8
+        with:
+          name: conformance-archive
+          path: ${{ runner.temp }}
       # The coder's test against the real GitHub MCP server (bin/adam-coder/tests/binary.rs) needs the
       # binary the coder image carries: the same image, by the same tag and digest as
       # docker/coder/Dockerfile (keep the two in step). Without it that test skips itself.
@@ -417,15 +541,18 @@ jobs:
           "$RUNNER_TEMP/github-mcp-server" --version
           echo "ADAM_TEST_GITHUB_MCP_SERVER=$RUNNER_TEMP/github-mcp-server" >> "$GITHUB_ENV"
       - name: Tests (memory, Postgres, MongoDB, coder end to end)
-        run: cargo nextest run --workspace --locked --profile ci --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-store-mongodb/memory,adam-store-postgres/memory
+        run: >-
+          cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
+          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
       # Run the database suites a second time: this pass exercises migrate() on
       # an existing schema. The offline suites (coder end to end) do not repeat.
       - name: Database suites again, on the migrated schema
+        # A nextest filter expression, not cargo's `-p`: the archive is built, and the filters are
+        # nextest's.
         run: >-
-          cargo nextest run --locked --profile ci
-          --features adam-store-postgres/memory,adam-store-mongodb/memory
-          -p adam-store-postgres -p adam-store-mongodb -p adam-runtime -p adam-a2a-runtime
-          -p adam-notify-postgres
+          cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
+          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
+          -E 'package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)'
 
   # Line coverage of the whole workspace against the newest servers. The lcov
   # file is an artifact; the summary is on the run page; the gate ratchets.
@@ -435,7 +562,7 @@ jobs:
   # and main's run says so after the merge; the gate itself is unchanged (87)
   # and still fails main, so the ratchet cannot silently drift.
   coverage:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.rust == 'true'
     # ANR-1360: one coverage run at a time. Its steps open, comment on and close a
     # single issue, so two commits' runs must not interleave — an older run
     # finishing after a newer one would close the issue of a red `main`, or open
@@ -446,6 +573,7 @@ jobs:
       cancel-in-progress: false
       queue: max
     runs-on: ubuntu-latest
+    needs: changes
     timeout-minutes: 60
     # The gate is main-only, so a red main needs a follow-up: the last step opens an issue.
     permissions:
@@ -550,6 +678,8 @@ jobs:
   # real clients (OpenAiCompatible, GitHub), so they cannot rot.
   compose:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.compose == 'true'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -719,6 +849,8 @@ jobs:
   # Kubernetes 1.37.
   run-pods:
     runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.run_pods == 'true'
     timeout-minutes: 60
     env:
       # The digest of the index of the tag, as the platform pins it.
