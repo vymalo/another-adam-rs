@@ -24,6 +24,13 @@
 //!     E-->>C: RemoteTool list, or RemoteResult; or an EndpointError with the token scrubbed
 //! ```
 //!
+//! **No retry, on purpose** (ANR-1697): a tool call is not idempotent, and this transport gives
+//! the caller no signal that would prove a request never left — the failures reach [`EndpointError`]
+//! as scrubbed text, and the one typed variant rmcp offers (`ServiceError::TransportSend`) cannot
+//! tell "never sent" from "sent and lost". A blind retry could run a tool twice; the honest answer
+//! is one attempt, and the caller decides what a failure means. `tests/endpoint.rs` pins it: a call
+//! whose connection dies opens one connection, not two.
+//!
 //! The URL goes through the policy of every remote server (https, or plain `http` only to this
 //! machine unless the deployment allows it: [`McpPolicy::allow_insecure`](crate::McpPolicy)), and
 //! the token is registered with the redactor, so no error message and no result text this module
