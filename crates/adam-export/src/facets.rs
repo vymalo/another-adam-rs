@@ -144,7 +144,7 @@ pub fn facets_of(messages: &[Message]) -> Facets {
                 }
             }
             Message::Tool { content, .. } => dependencies_of(content, &mut facets),
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
     facets

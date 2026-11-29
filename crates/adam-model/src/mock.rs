@@ -65,6 +65,7 @@ pub struct MockModel {
     context_windows: Vec<(String, u64)>,
     profiles: ModelProfiles,
     images: Option<ImageLimits>,
+    wire: crate::Wire,
 }
 
 impl std::fmt::Debug for MockModel {
@@ -94,6 +95,14 @@ impl MockModel {
     #[must_use]
     pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
         self.provider = Some(provider.into());
+        self
+    }
+
+    /// Say `wire` as the [`ModelClient::wire`] (a mock speaks [`Wire::Chat`](crate::Wire::Chat)
+    /// by default): what decides how a tool added mid-run reaches the model.
+    #[must_use]
+    pub fn with_wire(mut self, wire: crate::Wire) -> Self {
+        self.wire = wire;
         self
     }
 
@@ -194,6 +203,10 @@ impl MockModel {
 impl ModelClient for MockModel {
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.next(req, false)
+    }
+
+    fn wire(&self) -> crate::Wire {
+        self.wire
     }
 
     fn provider(&self) -> Option<&str> {

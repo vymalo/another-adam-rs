@@ -157,7 +157,12 @@ fn reasoning_member(
 }
 
 fn tools(req: &ModelRequest) -> Vec<Value> {
-    req.tools
+    tool_defs(&req.tools)
+}
+
+/// The function declarations of `specs`: the members of `tools` and of an `additional_tools` item.
+fn tool_defs(specs: &[adam_model::ToolSpec]) -> Vec<Value> {
+    specs
         .iter()
         .map(|t| {
             let parameters = if t.parameters.is_null() {
@@ -185,6 +190,17 @@ fn tool_choice(choice: &ToolChoice) -> Value {
         ToolChoice::None => json!("none"),
         ToolChoice::Required => json!("required"),
         ToolChoice::Tool(name) => json!({"type": "function", "name": name}),
+        // The array stays whole and only these may be called, so the cache of `tools` holds
+        // (*verified 2026-11-29*: function-calling guide, "Restrict tool calls with `tool_choice`
+        // `allowed_tools`"; `mode` is `auto` or `required`, each entry `{type: "function", name}`).
+        ToolChoice::Allowed(names) => json!({
+            "type": "allowed_tools",
+            "mode": "auto",
+            "tools": names
+                .iter()
+                .map(|name| json!({"type": "function", "name": name}))
+                .collect::<Vec<_>>(),
+        }),
     }
 }
 
@@ -237,6 +253,15 @@ fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Vec<Value>, ModelEr
                     }));
                 }
             }
+            // Tools the run was given after its first call: the item makes them available from
+            // here on, and the `tools` array does not change (ADR 0097, decision 4; *verified
+            // 2026-11-29*: tool-search guide, "Add tools at a specific point with
+            // `additional_tools`", `role: developer`, the tools after that item only).
+            Message::ToolsAdded { tools } => items.push(json!({
+                "type": "additional_tools",
+                "role": "developer",
+                "tools": tool_defs(tools),
+            })),
             // The Responses format has no error flag on a call's output, so `is_error` is not sent:
             // a tool describes its failure in its content.
             Message::Tool {

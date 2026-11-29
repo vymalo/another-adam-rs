@@ -717,3 +717,54 @@ async fn the_journal_size_of_a_turn_with_reasoning_is_bounded() {
         assert!(journaled >= raw_items, "the items are all there");
     }
 }
+
+/// ADR 0097, decision 4: a tool that appears after the first call is an `additional_tools` item at
+/// its place in the input and never an edit of `tools`; the tier is `allowed_tools`, the array whole.
+#[tokio::test]
+async fn an_addition_is_an_input_item_and_a_restriction_is_an_allowed_set() {
+    let server = serve(vec![json_reply(vec![message_item("x")], &Usage::new(1, 1))]).await;
+    let late = ToolSpec {
+        name: "late__ping".into(),
+        description: "pings".into(),
+        parameters: json!({"type": "object"}),
+    };
+    let mut req = request(vec![
+        Message::ToolsAdded {
+            tools: vec![late.clone()],
+        },
+        Message::user_text("and now?"),
+    ]);
+    req.tool_choice = adam_model::ToolChoice::Allowed(vec!["weather".into()]);
+    client(&server).complete(req.clone()).await.unwrap();
+    // The same request without the addition and the restriction: the array is the same bytes.
+    let mut plain = request(vec![Message::user_text("and now?")]);
+    plain.tool_choice = adam_model::ToolChoice::Auto;
+    client(&server).complete(plain).await.unwrap();
+    let sent = bodies(&server).await;
+    assert_eq!(sent[0]["tools"], sent[1]["tools"], "no byte of tools moves");
+    assert_eq!(
+        sent[0]["input"][1],
+        json!({
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": [{
+                "type": "function", "name": "late__ping", "description": "pings",
+                "parameters": {"type": "object"}, "strict": false
+            }]
+        }),
+        "at the point of the addition"
+    );
+    assert_eq!(
+        sent[0]["tool_choice"],
+        json!({
+            "type": "allowed_tools", "mode": "auto",
+            "tools": [{"type": "function", "name": "weather"}]
+        })
+    );
+    assert_eq!(sent[1]["tool_choice"], "auto");
+}
+
+#[test]
+fn the_client_says_its_wire() {
+    assert_eq!(client_at("http://localhost/v1").wire(), Wire::Responses);
+}
