@@ -2911,7 +2911,7 @@ database of its own, so the role needs `CREATEDB`):
   SIGTERM in the middle of a check (the process waits for the step,
   commits it, exits 0; a second process over the same database and workspace
   finishes the run with one commit, one push and one pull request). The last
-  one runs the whole binary against a wiremock model (`/chat/completions`) and
+  one runs the whole binary against a wiremock model (`/responses`) and
   a wiremock GitHub reached through `GITHUB_API_URL`, under the production
   repository policy. Roles: an unknown `ROLE` (exit 78, names the variable and the accepted
   values); the variables each role is missing (exit 78); a `worker` that starts without

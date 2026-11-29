@@ -311,33 +311,33 @@ async fn a_message_that_did_not_activate_the_extension_carries_no_effort() {
 }
 
 /// The whole chain, through the real client: the message's level is the run's context, the loop
-/// asks for it, and `adam-model-openai` writes it in the body through the model profile's wire.
+/// asks for it, and `adam-model-responses` writes it in the body's `reasoning.effort`.
 #[tokio::test]
-async fn a_level_the_agent_takes_reaches_the_wire_of_an_openai_client() {
+async fn a_level_the_agent_takes_reaches_the_wire_of_a_responses_client() {
     use adam_model::ModelProfiles;
-    use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+    use adam_model_responses::{ResponsesClient, ResponsesConfig};
     use secrecy::SecretString;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{
-                "index": 0,
-                "message": {"role": "assistant", "content": "done"},
-                "finish_reason": "stop"
+            "id": "resp_1", "object": "response", "status": "completed", "model": "m",
+            "output": [{
+                "type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+                "content": [{"type": "output_text", "text": "done", "annotations": []}]
             }],
-            "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+            "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4}
         })))
         .mount(&server)
         .await;
     let profiles = ModelProfiles::parse_json(&format!(
-        r#"{{"profiles": {{"{OWN}": {{"reasoningEfforts": ["low", "high"], "reasoningWire": "reasoning_effort"}}}}}}"#
+        r#"{{"profiles": {{"{OWN}": {{"reasoningEfforts": ["low", "high"]}}}}}}"#
     ))
     .expect("valid profiles");
-    let client = OpenAiCompatible::new(OpenAiConfig::new(
+    let client = ResponsesClient::new(ResponsesConfig::new(
         format!("{}/v1", server.uri()),
         SecretString::from(""),
     ))
@@ -394,7 +394,7 @@ async fn a_level_the_agent_takes_reaches_the_wire_of_an_openai_client() {
     let requests = server.received_requests().await.expect("recording");
     assert!(!requests.is_empty(), "the run made a model call");
     let body: Value = requests.last().unwrap().body_json().expect("json body");
-    assert_eq!(body["reasoning_effort"], "high", "{body}");
+    assert_eq!(body["reasoning"]["effort"], "high", "{body}");
     assert_eq!(body["model"], OWN, "{body}");
     stop.send(()).ok();
     worker.await.ok();

@@ -12,7 +12,7 @@ cargo test --workspace
 
 Each database suite is **skipped when its variable is unset**, so `cargo test` works with no databases (only the
 in-memory store runs). The same holds for the two tests that check the real clients against the compose mocks
-(`adam-model-openai/tests/wiremock_compose.rs`, `adam-workspace/tests/wiremock_compose.rs`, `adam-mcp/tests/wiremock_compose.rs`, which also reads `ADAM_TEST_MOCK_GITHUB_MCP_URL` and `ADAM_TEST_MOCK_IMAGE_MCP_URL`). Suites isolate
+(`adam-model-responses/tests/wiremock_compose.rs`, `adam-workspace/tests/wiremock_compose.rs`, `adam-mcp/tests/wiremock_compose.rs`, which also reads `ADAM_TEST_MOCK_GITHUB_MCP_URL` and `ADAM_TEST_MOCK_IMAGE_MCP_URL`). Suites isolate
 their cases by agent name, so they run in parallel on one shared database with no cleanup between runs.
 
 **CI must not pass by skipping.** `ADAM_TEST_REQUIRE_DB=1` makes a suite whose variable is unset **fail**; CI sets
@@ -193,6 +193,6 @@ Exit and assertion details are in each script's header.
 | shell scripts | `shellcheck deploy/coder/bump-tag.sh deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh` |
 | the transcript write measurement | `cargo test -p adam-store-testkit -p adam-store-postgres -p adam-store-mongodb measure_the_transcript_write -- --exact --nocapture` prints one `p2-measure:` line per adapter and asserts the S0 bound (under `50 × 20 KB` in all, under `20 KB` per commit); the before/after numbers are in [ADR 0055](../decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md) |
 | what a transcript-shaped run costs | `ADAM_TEST_POSTGRES_URL=... ADAM_TEST_MONGODB_URI=... sh dev/p2-measure.sh` runs the 50-commit measurement against the stack and prints `pg_relation_size`/`pg_total_relation_size` of `runs` and `body`, the `pg_stat_wal` delta, `collStats` storage sizes and the WiredTiger block-manager and log deltas; a store whose variable is unset is skipped, so it is a no-op without the databases. Use a fresh database for absolute sizes |
-| a model mock's streamed twin | `cargo test -p adam-model-openai --test wiremock_compose` (plays every script both ways) |
+| a model mock's streamed twin | `cargo test -p adam-model-responses --test wiremock_compose` (plays every script both ways) |
 
 Two worktrees can run the stack at once: each gets its own compose project, but the host ports are shared, so override them for the second ([Two stacks side by side](run-locally.md#two-stacks-side-by-side)).

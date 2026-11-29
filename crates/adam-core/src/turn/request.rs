@@ -53,7 +53,7 @@ pub struct ModelCall<'a> {
     pub run: &'a str,
     /// The HTTP method, upper case (`POST`).
     pub method: &'a str,
-    /// The request target as sent: the path and the query (`/v1/chat/completions`).
+    /// The request target as sent: the path and the query (`/v1/responses`).
     pub path: &'a str,
     /// The body's exact bytes.
     pub body: &'a [u8],

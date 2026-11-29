@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A stand-in OpenAI-compatible model server for the container smoke test.
 
-Answers every POST .../chat/completions (MODEL_WIRE=chat) and every POST
-.../responses (MODEL_WIRE=responses, the default wire, ADR 0097) with one
+Answers every POST .../responses (MODEL_WIRE=responses, the default wire, ADR 0097)
+and every POST .../chat/completions (MODEL_WIRE=chat, the opt-in) with one
 text-only completion ("Nothing to do."), streamed as SSE when the request asks
 for `stream`, plain JSON otherwise, so the coder agent finishes its task
 without calling a tool.

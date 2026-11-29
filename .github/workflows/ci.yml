@@ -744,86 +744,83 @@ jobs:
       - name: Smoke-test each service
         run: |
           set -eu
-          # mock-openai: text answer, streamed answer ending in [DONE], 429.
+          # mock-openai, the Responses wire (ADR 0097, the default): a text answer, a stream ending in
+          # response.completed (with and without the /v1 prefix), and a 429.
           curl -fsS http://127.0.0.1:8081/v1/models | grep -q mock-model
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
-            -H 'Content-Type: application/json' \
-            -d '{"model":"m","messages":[{"role":"user","content":"hi"}]}' | grep -q '"finish_reason": "stop"'
-          curl -fsSN http://127.0.0.1:8081/chat/completions \
-            -H 'Content-Type: application/json' \
-            -d '{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}' | grep -q '^data: \[DONE\]'
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/chat/completions \
-            -H 'X-Mock-Scenario: rate-limit' -d '{"messages":[]}')" = 429
-          # mock-openai, the Responses wire (ADR 0097): a text answer and a stream ending in response.completed.
           curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
             -d '{"model":"m","input":"hi"}' | grep -q '"output_text"'
           curl -fsSN http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
             -d '{"model":"m","stream":true,"input":"hi"}' | grep -q '^event: response.completed'
-          # mock-openai, model mock-coder: the scripted coder starts by preparing the workspace.
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsSN http://127.0.0.1:8081/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"user","content":"add hello.txt"}]}' \
-            | jq -e '.choices[0].message.tool_calls[0].function.name == "prepare_workspace"' > /dev/null
+            -d '{"model":"m","stream":true,"input":"hi"}' | grep -q '^event: response.completed'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/responses \
+            -H 'X-Mock-Scenario: rate-limit' -d '{"input":[]}')" = 429
+          # mock-openai, model mock-coder: the scripted coder starts by preparing the workspace.
+          curl -fsS http://127.0.0.1:8081/v1/responses \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"mock-coder","input":[{"role":"user","content":"add hello.txt"}]}' \
+            | jq -e '[.output[] | select(.type == "function_call")][0] | .name == "prepare_workspace"' > /dev/null
           # mock-openai, model mock-coder: a greeting is answered with the name and the one-sentence
           # summary that the two persona lines of the system prompt give (what the coder's
           # `agent/instructions.md` opens with), not with the workspace script ...
           want="I'm Adam. I answer questions. What can I help with?"
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"system","content":"Your name is Adam.\nIn one sentence: I answer questions.\n"},{"role":"user","content":"Hi"}]}' \
-            | jq -e --arg want "$want" '.choices[0].finish_reason == "stop" and (.choices[0].message.content | contains($want))' > /dev/null
+            -d '{"model":"mock-coder","instructions":"Your name is Adam.\nIn one sentence: I answer questions.\n","input":[{"role":"user","content":"Hi"}]}' \
+            | jq -e --arg want "$want" '.status == "completed" and (([.output[] | select(.type == "message") | .content[] | .text] | join("")) | contains($want))' > /dev/null
           # ... a persona that is edited gives another answer, with no rebuild ...
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"system","content":"Your name is Cody.\nIn one sentence: I only fix typos.\n"},{"role":"user","content":"hello there"}]}' \
-            | jq -e '.choices[0].message.content | contains("Cody. I only fix typos.")' > /dev/null
+            -d '{"model":"mock-coder","instructions":"Your name is Cody.\nIn one sentence: I only fix typos.\n","input":[{"role":"user","content":"hello there"}]}' \
+            | jq -e '([.output[] | select(.type == "message") | .content[] | .text] | join("")) | contains("Cody. I only fix typos.")' > /dev/null
           # ... and once the person has answered (the stop is the `ask_user` call stop00001 in the
           # history), the script goes on with the workspace.
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"system","content":"x"},{"role":"user","content":"Hi"},{"role":"assistant","content":"Hi!","tool_calls":[{"id":"stop00001","type":"function","function":{"name":"ask_user","arguments":"{}"}}]},{"role":"tool","tool_call_id":"stop00001","content":"http://git-server:8080/local/sandbox.git, add hello.txt"}]}' \
-            | jq -e '.choices[0].message.tool_calls[0] | .id == "coder-call-1" and .function.name == "prepare_workspace"' > /dev/null
+            -d '{"model":"mock-coder","instructions":"x","input":[{"role":"user","content":"Hi"},{"role":"assistant","content":"Hi!"},{"type":"function_call","call_id":"stop00001","name":"ask_user","arguments":"{}"},{"type":"function_call_output","call_id":"stop00001","output":"http://git-server:8080/local/sandbox.git, add hello.txt"}]}' \
+            | jq -e '[.output[] | select(.type == "function_call")][0] | .call_id == "coder-call-1" and .name == "prepare_workspace"' > /dev/null
           # mock-openai, model mock-assistant (the general agent, adam-agent): any request is answered in
           # role from the two persona lines of the system prompt, and a request that holds a tool result
           # gets the fixed text.
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-assistant","messages":[{"role":"system","content":"Your name is Chat.\nIn one sentence: I talk things through.\n"},{"role":"user","content":"Hi"}]}' \
-            | jq -e '.choices[0].finish_reason == "stop" and (.choices[0].message.content | contains("Hi! I'"'"'m Chat. I talk things through."))' > /dev/null
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+            -d '{"model":"mock-assistant","instructions":"Your name is Chat.\nIn one sentence: I talk things through.\n","input":[{"role":"user","content":"Hi"}]}' \
+            | jq -e '.status == "completed" and (([.output[] | select(.type == "message") | .content[] | .text] | join("")) | contains("Hi! I'"'"'m Chat. I talk things through."))' > /dev/null
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-assistant","messages":[{"role":"system","content":"x"},{"role":"user","content":"Hi"},{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"search__web_search","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c1","content":"1. A"}]}' \
-            | jq -e '.choices[0].message.content | contains("That is all the mock assistant has to say")' > /dev/null
+            -d '{"model":"mock-assistant","instructions":"x","input":[{"role":"user","content":"Hi"},{"type":"function_call","call_id":"c1","name":"search__web_search","arguments":"{}"},{"type":"function_call_output","call_id":"c1","output":"1. A"}]}' \
+            | jq -e '([.output[] | select(.type == "message") | .content[] | .text] | join("")) | contains("That is all the mock assistant has to say")' > /dev/null
           # mock-openai, model mock-coder, a task that carries [mock:choices]: the coder asks three
           # questions at once, one `ask_user` call whose `choices` are the three questions ...
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"system","content":"x"},{"role":"user","content":"[mock:choices] set up the project"}]}' \
-            | jq -e '.choices[0].message.tool_calls[0] | .id == "choices-call-1" and .function.name == "ask_user" and ((.function.arguments | fromjson | .choices | map(.id)) == ["db","auth","deploy"])' > /dev/null
+            -d '{"model":"mock-coder","instructions":"x","input":[{"role":"user","content":"[mock:choices] set up the project"}]}' \
+            | jq -e '[.output[] | select(.type == "function_call")][0] | .call_id == "choices-call-1" and .name == "ask_user" and ((.arguments | fromjson | .choices | map(.id)) == ["db","auth","deploy"])' > /dev/null
           # ... and once the person has answered through the form (the answers are the tool result, as
           # `- db: pg` lines), it goes on: any other answer gets the general thanks.
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"system","content":"x"},{"role":"user","content":"[mock:choices] set up the project"},{"role":"assistant","content":null,"tool_calls":[{"id":"choices-call-1","type":"function","function":{"name":"ask_user","arguments":"{}"}}]},{"role":"tool","tool_call_id":"choices-call-1","content":"The person answered through the interface:\n- db: pg\n- auth: keycloak\n- deploy: compose"}]}' \
-            | jq -e '.choices[0].finish_reason == "stop" and (.choices[0].message.content == "Going with Postgres, Keycloak and Compose.")' > /dev/null
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+            -d '{"model":"mock-coder","instructions":"x","input":[{"role":"user","content":"[mock:choices] set up the project"},{"type":"function_call","call_id":"choices-call-1","name":"ask_user","arguments":"{}"},{"type":"function_call_output","call_id":"choices-call-1","output":"The person answered through the interface:\n- db: pg\n- auth: keycloak\n- deploy: compose"}]}' \
+            | jq -e '.status == "completed" and (([.output[] | select(.type == "message") | .content[] | .text] | join("")) == "Going with Postgres, Keycloak and Compose.")' > /dev/null
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-coder","messages":[{"role":"system","content":"x"},{"role":"user","content":"[mock:choices] set up the project"},{"role":"assistant","content":null,"tool_calls":[{"id":"choices-call-1","type":"function","function":{"name":"ask_user","arguments":"{}"}}]},{"role":"tool","tool_call_id":"choices-call-1","content":"The person answered through the interface:\n- db: sqlite"}]}' \
-            | jq -e '.choices[0].message.content == "Thanks, I have your answers."' > /dev/null
+            -d '{"model":"mock-coder","instructions":"x","input":[{"role":"user","content":"[mock:choices] set up the project"},{"type":"function_call","call_id":"choices-call-1","name":"ask_user","arguments":"{}"},{"type":"function_call_output","call_id":"choices-call-1","output":"The person answered through the interface:\n- db: sqlite"}]}' \
+            | jq -e '([.output[] | select(.type == "message") | .content[] | .text] | join("")) == "Thanks, I have your answers."' > /dev/null
           # mock-openai, model mock-researcher, a question that carries [mock:cards]: the researcher
           # shows what it found, one `show` call with a Text, a Cards of three sources and a Mermaid graph ...
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-researcher","messages":[{"role":"system","content":"x"},{"role":"user","content":"[mock:cards] what is async rust?"}]}' \
-            | jq -e '.choices[0].message.tool_calls[0] | .id == "cards-call-1" and .function.name == "show" and ((.function.arguments | fromjson | .blocks | map(.component)) == ["Text","Cards","Mermaid"]) and ((.function.arguments | fromjson | .blocks[1].cards | length) == 3)' > /dev/null
+            -d '{"model":"mock-researcher","instructions":"x","input":[{"role":"user","content":"[mock:cards] what is async rust?"}]}' \
+            | jq -e '[.output[] | select(.type == "function_call")][0] | .call_id == "cards-call-1" and .name == "show" and ((.arguments | fromjson | .blocks | map(.component)) == ["Text","Cards","Mermaid"]) and ((.arguments | fromjson | .blocks[1].cards | length) == 3)' > /dev/null
           # ... and once the screen has answered the call (the id is in the history, whatever the result
           # was), it answers in words with the three links.
-          curl -fsS http://127.0.0.1:8081/v1/chat/completions \
+          curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \
-            -d '{"model":"mock-researcher","messages":[{"role":"system","content":"x"},{"role":"user","content":"[mock:cards] what is async rust?"},{"role":"assistant","content":null,"tool_calls":[{"id":"cards-call-1","type":"function","function":{"name":"show","arguments":"{}"}}]},{"role":"tool","tool_call_id":"cards-call-1","content":"Shown to the person."}]}' \
-            | jq -e '.choices[0].finish_reason == "stop" and (.choices[0].message.content | contains("https://example.org/mock-search/1") and contains("https://example.org/mock-search/3"))' > /dev/null
+            -d '{"model":"mock-researcher","instructions":"x","input":[{"role":"user","content":"[mock:cards] what is async rust?"},{"type":"function_call","call_id":"cards-call-1","name":"show","arguments":"{}"},{"type":"function_call_output","call_id":"cards-call-1","output":"Shown to the person."}]}' \
+            | jq -e '.status == "completed" and (([.output[] | select(.type == "message") | .content[] | .text] | join("")) | contains("https://example.org/mock-search/1") and contains("https://example.org/mock-search/3"))' > /dev/null
           # mock-github: no open pull requests; creating one answers 201.
           test "$(curl -fsS 'http://127.0.0.1:8082/repos/local/sandbox/pulls?head=local:agent/x&state=open')" = '[]'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/repos/local/sandbox/pulls \
@@ -858,7 +855,7 @@ jobs:
           ADAM_TEST_MOCK_GITHUB_URL: http://127.0.0.1:8082
           ADAM_TEST_MOCK_GITHUB_MCP_URL: http://127.0.0.1:8085/mcp
           ADAM_TEST_MOCK_IMAGE_MCP_URL: http://127.0.0.1:8086/mcp
-        run: cargo test -p adam-model-openai -p adam-workspace -p adam-mcp --test wiremock_compose
+        run: cargo test -p adam-model-responses -p adam-workspace -p adam-mcp --test wiremock_compose
       - name: Logs
         if: failure()
         run: docker compose logs --no-color

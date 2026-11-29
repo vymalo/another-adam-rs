@@ -1,0 +1,19 @@
+{
+  "id": "resp_mock{{randomValue length=12 type='ALPHANUMERIC'}}",
+  "object": "response",
+  "created_at": {{now format='unix'}},
+  "status": "completed",
+  "model": {{{toJson (jsonPath request.body '$.model' default='mock-model')}}},
+  "output": [
+    {
+      "type": "message",
+      "id": "msg_mock",
+      "status": "completed",
+      "role": "assistant",
+      "content": [
+        {"type": "output_text", "text": "The tool finished; that is all the mock model has to say.", "annotations": []}
+      ]
+    }
+  ],
+  "usage": {"input_tokens": 32, "output_tokens": 13, "total_tokens": 45}
+}

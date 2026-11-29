@@ -16,7 +16,7 @@ flowchart LR
         pgs[("postgres :5432<br/>database adam_test")]
         mongos[("mongodb :27017<br/>standalone")]
         reds[("redis :6379<br/>AOF, no eviction")]
-        moai["mock-openai :8081<br/>WireMock, chat completions"]
+        moai["mock-openai :8081<br/>WireMock, Responses"]
         mogh["mock-github :8082<br/>WireMock, pull requests, GitHub App token trade"]
         gitsrv["git-server :8083<br/>nginx + git-http-backend<br/>local/sandbox.git"]
         cdr["coder :8080<br/>profile app, built from docker/coder/Dockerfile"]
@@ -50,7 +50,7 @@ flowchart LR
 | `postgres` | `127.0.0.1:5432` | PostgreSQL 18.7 (the store's floor, pinned by tag and digest), database `adam_test`, user and password `postgres`; its volume is `postgres-18-data` (a PostgreSQL 16 volume of an earlier stack is not upgraded: remove it when done) |
 | `mongodb` | `127.0.0.1:27017` | MongoDB 7, standalone; used by the store tests and the L2 memory suite (`adam-store-mongodb`, feature `memory`) |
 | `redis` | `127.0.0.1:6379` | Redis 8.2 (pinned by tag and digest), AOF on (`appendfsync everysec`), `maxmemory-policy noeviction`: the durability a lesson store needs and a deployment's choice to make ([`adam-memory-redis`](../../crates/adam-memory-redis/README.md)); used by the L2 memory suite only |
-| `mock-openai` | `http://127.0.0.1:8081/v1` | WireMock: OpenAI-compatible chat completions (also without `/v1`), a canned Responses answer on `POST /v1/responses` (text and stream; the scripted models below are chat only, so the compose agents run `MODEL_WIRE=chat` unless you set it) and `/v1/models`; the models `mock-coder`, `mock-assistant`, `mock-researcher` and `mock-painter` are scripted ([below](#scripted-models)) |
+| `mock-openai` | `http://127.0.0.1:8081/v1` | WireMock: the Responses API (`POST /v1/responses`, also without `/v1`; the wire adam speaks by default, [ADR 0097](../decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)), text and tool-call answers, streamed or not, and `/v1/models`; it does not speak Chat Completions, so an agent against it runs on the default wire; the models `mock-coder`, `mock-assistant`, `mock-researcher` and `mock-painter` are scripted ([below](#scripted-models)) |
 | `mock-github` | `http://127.0.0.1:8082` | WireMock: the GitHub REST subset `adam-workspace` uses (list and open pull requests, create a repository, the owner's kind, the login) and the GitHub App token trade (`POST /app/installations/{id}/access_tokens`, a token that lasts four minutes) |
 | `mock-github-mcp` | `http://127.0.0.1:8085/mcp` | WireMock: the GitHub MCP server's streamable HTTP endpoint (behind a bearer, `401` without; `initialize`, `tools/list` with the twelve read tools, `tools/call` of `get_me` and `list_branches`; any other tool is an error result "not scripted") |
 | `mock-image-mcp` | `http://127.0.0.1:8086/mcp` | WireMock: an image MCP server's streamable HTTP endpoint for the painter agent (no authentication; `initialize` with `instructions`, `tools/list` and `tools/call` of `draw` (one `image` block, a 1x1 PNG), `prompts/list` and `prompts/get` of `scene`) |
@@ -195,12 +195,12 @@ so every scripted answer above also has an SSE twin, in `mappings/coder-script-s
 `agent-script-stream.json`, `researcher-cards-stream.json` and `painter-script-stream.json`: the same request matchers plus `$.stream == true`, **one priority
 above the original** (so priority 0 for the ones that were 1), and the same answer as a stream: a text in about eight content
 deltas (the greeting and the other answers dribbled over half a second, the coder's last answer over about two seconds, so a
-screen has something to show growing), a tool call in a few argument deltas, the usage chunk and `data: [DONE]`. Every
-scripted answer says its usage the way OpenAI does, in both forms: `prompt_tokens`, `completion_tokens`, and the details
-`prompt_tokens_details.cached_tokens` (64 of 100 prompt tokens) and `completion_tokens_details.reasoning_tokens` (5 of 20),
+screen has something to show growing), a tool call in a few argument deltas, and the terminal `response.completed` event, which carries the whole response and its usage. Every
+scripted answer says its usage the way the Responses API does, in both forms: `input_tokens`, `output_tokens`, and the details
+`input_tokens_details.cached_tokens` (64 of 100 input tokens) and `output_tokens_details.reasoning_tokens` (5 of 20),
 which the agents report over `usage/v1` ([ADR 0032](../decisions/0032-usage-per-model-call.md)); the coder's
 `DEFAULT_MODEL_CONTEXT_WINDOW` is `131072` in `compose.yaml`. The off-script
-404 and the error scenarios are plain HTTP errors, which a stream request gets as well. `cargo test -p adam-model-openai --test
+404 and the error scenarios are plain HTTP errors, which a stream request gets as well. `cargo test -p adam-model-responses --test
 wiremock_compose` (CI's `compose` job, `ADAM_TEST_MOCK_OPENAI_URL`) plays every script from the first request to the final
 answer **both ways** and requires the same response (text, tool calls, finish reason, usage), so a twin cannot drift from
 its original: **change a script in both files**.

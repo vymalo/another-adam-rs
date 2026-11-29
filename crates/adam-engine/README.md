@@ -277,7 +277,7 @@ while let Some(event) = events.next().await {
 MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model cargo run -p adam-engine --example chat
 ```
 
-* `main.rs` builds what the host gives: the model with `adam-model-openai` from `MODEL_BASE_URL`, `MODEL_API_KEY` (unset
+* `main.rs` builds what the host gives: the model with `adam-model-responses` from `MODEL_BASE_URL`, `MODEL_API_KEY` (unset
   or empty sends no header; not UTF-8 is an error that names the variable) and `MODEL`, the names `adam-service` uses; a
   `MemoryStore`; and the agent, `examples/chat/agent/`, read at startup with `AgentFolder::load` from
   `CARGO_MANIFEST_DIR`, the build machine's path: the development path. An application ships its agent with
@@ -292,7 +292,7 @@ MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model c
   `AsksBeforeSaving` asks before every call of it; `main.rs` installs both (`EngineBuilder::tools`, `plugin`), and the
   chat prints an approval as `? Save the note "..."? (save_note)` to answer with `/approve` or `/deny [reason]`, then
   `[approved]` or `[refused]`.
-* `adam-model-openai`, `secrecy` and tokio's `io-std` and `io-util` are **dev-dependencies**: the embedded check reads
+* `adam-model-responses`, `secrecy` and tokio's `io-std` and `io-util` are **dev-dependencies**: the embedded check reads
   normal dependencies only, so the engine's tree still holds no HTTP client and no TLS stack.
 * `--dir <path>` adds the local agent (ADR 0047 slice 7 part 2): the file and command tools over `path`, with the host's
   `/approve` and `/deny [reason]` answering the asks for writes and commands. Without it, the chat is the screen's
