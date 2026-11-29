@@ -689,16 +689,27 @@ CREATE OR REPLACE FUNCTION adam_purge_blobs(in_before timestamptz, in_limit bigi
 CREATE OR REPLACE FUNCTION adam_gc_body(
              in_run uuid, in_keep uuid, in_before timestamptz)
          RETURNS bigint
-         LANGUAGE sql
-         BEGIN ATOMIC
-             WITH locked AS (SELECT r.id FROM adam_runs r WHERE r.id = in_run FOR NO KEY UPDATE),
-                  gone AS (
-                 DELETE FROM adam_body b
-                  WHERE b.run_id = in_run AND b.generation <> in_keep AND b.written_at < in_before
-                    AND EXISTS (SELECT 1 FROM locked)
-              RETURNING b.idx)
-             SELECT count(*) FROM gone;
-         END;
+         LANGUAGE plpgsql VOLATILE
+         SET search_path FROM CURRENT
+         AS $fn$
+         DECLARE
+             v_gone bigint;
+         BEGIN
+             IF NOT EXISTS (SELECT 1 FROM adam_body c
+                             WHERE c.run_id = in_run AND c.generation <> in_keep
+                               AND c.written_at < in_before) THEN
+                 RETURN 0;
+             END IF;
+             PERFORM 1 FROM adam_runs r WHERE r.id = in_run FOR NO KEY UPDATE;
+             IF NOT FOUND THEN
+                 RETURN 0;
+             END IF;
+             DELETE FROM adam_body b
+              WHERE b.run_id = in_run AND b.generation <> in_keep AND b.written_at < in_before;
+             GET DIAGNOSTICS v_gone = ROW_COUNT;
+             RETURN v_gone;
+         END
+         $fn$;
 
 CREATE TABLE IF NOT EXISTS adam_memory_lesson (
                 scope      TEXT        NOT NULL,

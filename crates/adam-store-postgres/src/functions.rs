@@ -576,23 +576,38 @@ fn purge_blobs(p: &str, blob: &str, run_blob: &str) -> String {
 }
 
 /// `gc_body(run, keep, before)` (slice P7): deletes the generations of a run other than `keep`
-/// written before `before`, the count deleted. The run row is locked first
-/// (`FOR NO KEY UPDATE`), the order every write to a run takes.
+/// written before `before`, the count deleted. When there is something to delete the run row is
+/// locked first (`FOR NO KEY UPDATE`), the order every write to a run takes, and the delete runs
+/// after the wait; when there is nothing it returns 0 without the lock, which would make a call
+/// that writes nothing a write transaction (an xid and a WAL flush: 94 to 160 µs in phase F).
+/// PL/pgSQL on purpose: a `BEGIN ATOMIC` body is planned again by every call, a PL/pgSQL one is
+/// planned once per session (phase G: 160 to about 100 µs with the same statements).
 fn gc_body(p: &str, runs: &str, body: &str) -> String {
     format!(
         "CREATE OR REPLACE FUNCTION {p}gc_body(
              in_run uuid, in_keep uuid, in_before timestamptz)
          RETURNS bigint
-         LANGUAGE sql
-         BEGIN ATOMIC
-             WITH locked AS (SELECT r.id FROM {runs} r WHERE r.id = in_run FOR NO KEY UPDATE),
-                  gone AS (
-                 DELETE FROM {body} b
-                  WHERE b.run_id = in_run AND b.generation <> in_keep AND b.written_at < in_before
-                    AND EXISTS (SELECT 1 FROM locked)
-              RETURNING b.idx)
-             SELECT count(*) FROM gone;
-         END"
+         LANGUAGE plpgsql VOLATILE
+         SET search_path FROM CURRENT
+         AS $fn$
+         DECLARE
+             v_gone bigint;
+         BEGIN
+             IF NOT EXISTS (SELECT 1 FROM {body} c
+                             WHERE c.run_id = in_run AND c.generation <> in_keep
+                               AND c.written_at < in_before) THEN
+                 RETURN 0;
+             END IF;
+             PERFORM 1 FROM {runs} r WHERE r.id = in_run FOR NO KEY UPDATE;
+             IF NOT FOUND THEN
+                 RETURN 0;
+             END IF;
+             DELETE FROM {body} b
+              WHERE b.run_id = in_run AND b.generation <> in_keep AND b.written_at < in_before;
+             GET DIAGNOSTICS v_gone = ROW_COUNT;
+             RETURN v_gone;
+         END
+         $fn$"
     )
 }
 

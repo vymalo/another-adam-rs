@@ -276,23 +276,50 @@ async fn a_purge_skips_a_run_another_transaction_holds() {
     assert_eq!(store.purge_finished(&agent, before).await.unwrap(), 1);
 }
 
-/// A body collection takes the run row first, like every write to a run: while a commit's
-/// transaction holds the row it waits, then runs.
+/// Two generations of one run (the head names the second); the cutoff a call passes decides which
+/// of them is old enough.
+async fn run_with_two_generations(store: &PgStore, agent: &str) -> (RunId, Uuid) {
+    let run = store
+        .create_run(NewRun::new(agent, json!({})))
+        .await
+        .unwrap();
+    let (old, new) = (Uuid::new_v4(), Uuid::new_v4());
+    for (version, generation) in [(1, old), (2, new)] {
+        store
+            .commit_run(
+                run.id,
+                version,
+                RunUpdate::new(RunStatus::Runnable, Value::Null)
+                    .head(json!({"v": 5, "body": {}}))
+                    .body(BodyWrite {
+                        generation: Some(generation),
+                        rows: vec![BodyRow {
+                            idx: 0,
+                            message: json!({"g": version}),
+                        }],
+                        writer: Uuid::new_v4(),
+                    }),
+            )
+            .await
+            .unwrap();
+    }
+    (run.id, new)
+}
+
+/// A body collection that has something to delete takes the run row first, like every write to a
+/// run: while a commit's transaction holds the row it waits, then deletes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn gc_body_waits_for_the_run_row_lock() {
     let Some((store, pool, p)) = store("pg4").await else {
         return;
     };
     let store = std::sync::Arc::new(store);
-    let run = store
-        .create_run(NewRun::new("gc-lock", json!({})))
-        .await
-        .unwrap();
+    let (run, keep) = run_with_two_generations(&store, "gc-lock").await;
     let mut holder = pool.get().await.unwrap();
     let tx = holder.transaction().await.unwrap();
     tx.query(
         &format!("SELECT 1 FROM {p}runs WHERE id = $1 FOR NO KEY UPDATE"),
-        &[&run.id.0],
+        &[&run.0],
     )
     .await
     .unwrap();
@@ -300,11 +327,7 @@ async fn gc_body_waits_for_the_run_row_lock() {
         let store = std::sync::Arc::clone(&store);
         tokio::spawn(async move {
             store
-                .gc_body(
-                    run.id,
-                    Uuid::new_v4(),
-                    now() + jiff::SignedDuration::from_secs(60),
-                )
+                .gc_body(run, keep, now() + jiff::SignedDuration::from_secs(7200))
                 .await
         })
     };
@@ -314,5 +337,34 @@ async fn gc_body_waits_for_the_run_row_lock() {
         "the collection must wait for the run row"
     );
     tx.commit().await.unwrap();
-    assert_eq!(collector.await.unwrap().unwrap(), 0);
+    assert_eq!(collector.await.unwrap().unwrap(), 1);
+}
+
+/// A body collection with nothing to delete writes nothing, so it does not take the run row (a
+/// lock is a write: an xid and a WAL flush) and does not wait for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn gc_body_with_nothing_to_delete_does_not_take_the_run_row_lock() {
+    let Some((store, pool, p)) = store("pg5").await else {
+        return;
+    };
+    let store = std::sync::Arc::new(store);
+    let (run, keep) = run_with_two_generations(&store, "gc-nolock").await;
+    let mut holder = pool.get().await.unwrap();
+    let tx = holder.transaction().await.unwrap();
+    tx.query(
+        &format!("SELECT 1 FROM {p}runs WHERE id = $1 FOR NO KEY UPDATE"),
+        &[&run.0],
+    )
+    .await
+    .unwrap();
+    // The cutoff is in the past: no generation is old enough.
+    let collected = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        store.gc_body(run, keep, now() - jiff::SignedDuration::from_secs(7200)),
+    )
+    .await
+    .expect("a collection with nothing to delete must not wait for the run row")
+    .unwrap();
+    assert_eq!(collected, 0);
+    tx.commit().await.unwrap();
 }
