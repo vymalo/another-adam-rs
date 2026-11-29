@@ -1441,12 +1441,20 @@ struct Recorded {
     /// since a journal that held none): the transition writes it to
     /// [`Conversation::fixed_tools`](crate::Conversation::fixed_tools). Absent on every later
     /// call, and in journals written before it existed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "adam_model::stored_tools::optional"
+    )]
     fixed: Option<Vec<ToolSpec>>,
     /// The tools this call added to what the run had: the transition records them in the history
     /// in front of the answer ([`Message::ToolsAdded`]), as the request carried them. Absent when
     /// none, and in journals written before it existed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
     added: Vec<ToolSpec>,
     /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
     /// step itself: a replay that finds the step recorded asks no hook again, and the loop

@@ -367,7 +367,9 @@ pub enum Message {
     /// as a suffix of the array. Written by the loop, never by a model. A binary older than this
     /// variant cannot read a journal that holds one (drain, then upgrade).
     ToolsAdded {
-        /// The added tools, in the order they were appended.
+        /// The added tools, in the order they were appended. Stored with each `parameters` as
+        /// JSON text ([`stored_tools`]), so a store that re-orders keys keeps their bytes.
+        #[serde(with = "stored_tools")]
         tools: Vec<ToolSpec>,
     },
 }
@@ -662,6 +664,97 @@ pub struct ToolSpec {
     pub parameters: Value,
 }
 
+/// Serde for tools a run **stores** (the fixed array, [`Message::ToolsAdded`]): each tool's
+/// `parameters` is kept as its JSON **text**, not as an object. A store may keep state in a
+/// form that re-orders object keys (PostgreSQL `jsonb` sorts them by length, then bytes); the
+/// tools array of a run must come back byte for byte (ADR 0097, decision 4; ADR 0044), and a
+/// string survives any JSON store unchanged. Reading also accepts `parameters` as an object.
+pub mod stored_tools {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::Value;
+
+    use super::ToolSpec;
+
+    #[derive(Serialize)]
+    struct Out<'a> {
+        name: &'a str,
+        description: &'a str,
+        parameters: String,
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        name: String,
+        description: String,
+        parameters: Value,
+    }
+
+    /// Write each tool with its `parameters` as JSON text.
+    pub fn serialize<S: Serializer>(tools: &[ToolSpec], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut out = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let parameters =
+                serde_json::to_string(&tool.parameters).map_err(serde::ser::Error::custom)?;
+            out.push(Out {
+                name: &tool.name,
+                description: &tool.description,
+                parameters,
+            });
+        }
+        out.serialize(serializer)
+    }
+
+    /// Read tools whose `parameters` is JSON text (as written) or an object.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<ToolSpec>, D::Error> {
+        read(Vec::<In>::deserialize(deserializer)?)
+    }
+
+    fn read<E: serde::de::Error>(raw: Vec<In>) -> Result<Vec<ToolSpec>, E> {
+        raw.into_iter()
+            .map(|tool| {
+                let parameters = match tool.parameters {
+                    Value::String(text) => serde_json::from_str(&text).map_err(E::custom)?,
+                    other => other,
+                };
+                Ok(ToolSpec {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters,
+                })
+            })
+            .collect()
+    }
+
+    /// The same for an `Option<Vec<ToolSpec>>` (null is `None`).
+    pub mod optional {
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        use super::{In, ToolSpec};
+
+        /// Write `Some` tools as the parent module does, `None` as null.
+        pub fn serialize<S: Serializer>(
+            tools: &Option<Vec<ToolSpec>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            match tools {
+                Some(tools) => super::serialize(tools, serializer),
+                None => serializer.serialize_none(),
+            }
+        }
+
+        /// Read null as `None`, anything else as the parent module does.
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Vec<ToolSpec>>, D::Error> {
+            Option::<Vec<In>>::deserialize(deserializer)?
+                .map(super::read)
+                .transpose()
+        }
+    }
+}
+
 /// The `arguments` of a call whose text was not JSON.
 pub const INVALID_ARGUMENTS_MARKER: &str = "arguments were not valid JSON";
 
@@ -949,6 +1042,69 @@ mod tests {
         assert_eq!(value, back, "via {json}");
     }
 
+    /// Re-order every object's keys the way PostgreSQL `jsonb` does: shorter keys first, then by
+    /// bytes.
+    fn jsonb_order(value: Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+                entries.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
+                Value::Object(
+                    entries
+                        .into_iter()
+                        .map(|(k, v)| (k, jsonb_order(v)))
+                        .collect(),
+                )
+            }
+            Value::Array(items) => Value::Array(items.into_iter().map(jsonb_order).collect()),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_stored_tool_keeps_its_bytes_through_a_store_that_reorders_keys() {
+        let parameters: Value = serde_json::from_str(
+            r#"{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string"},"mode":{"type":"string"}}}"#,
+        )
+        .expect("schema");
+        let sent = serde_json::to_string(&parameters).expect("text");
+        let message = Message::ToolsAdded {
+            tools: vec![ToolSpec {
+                name: "subagent_start".into(),
+                description: "Start one.".into(),
+                parameters,
+            }],
+        };
+        let written = serde_json::to_value(&message).expect("value");
+        // Text, whatever `serde_json`'s map order is in this build: only text keeps its bytes.
+        assert_eq!(
+            written["tools"][0]["parameters"],
+            Value::String(sent.clone())
+        );
+        let stored = jsonb_order(written);
+        let back: Message = serde_json::from_value(stored).expect("read");
+        let Message::ToolsAdded { tools } = back else {
+            panic!("not ToolsAdded");
+        };
+        assert_eq!(
+            serde_json::to_string(&tools[0].parameters).expect("text"),
+            sent
+        );
+    }
+
+    #[test]
+    fn a_stored_tool_reads_parameters_written_as_an_object() {
+        let back: Message = serde_json::from_value(json!({
+            "role": "tools_added",
+            "tools": [{"name": "t", "description": "d", "parameters": {"type": "object"}}],
+        }))
+        .expect("read");
+        let Message::ToolsAdded { tools } = back else {
+            panic!("not ToolsAdded");
+        };
+        assert_eq!(tools[0].parameters, json!({"type": "object"}));
+    }
+
     /// ADR 0097: the record of an addition and the allowed set round trip, in the shape a journal
     /// holds, and the messages written before them are the same bytes.
     #[test]
@@ -963,7 +1119,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&added).unwrap(),
             json!({"role": "tools_added", "tools": [{
-                "name": "late__ping", "description": "pings", "parameters": {"type": "object"}
+                "name": "late__ping", "description": "pings", "parameters": "{\"type\":\"object\"}"
             }]})
         );
         roundtrip(added.clone());
