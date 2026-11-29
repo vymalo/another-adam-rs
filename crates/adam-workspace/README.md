@@ -790,7 +790,7 @@ The only environment variable the crate reads is the one you name in
 
 Offline. The `git` CLI must be on `PATH`.
 
-* `tests/stdio_framing.rs`: `Local` keeps a framed conversation on stdin and stdout (a first message, 20 s of silence with stdin open, a 64 KiB message, then EOF ends the process with status 0, or a kill leaves nothing of it); the probe's polling finds a process that appears after a delay and stops seeing one that is gone; `ADAM_TEST_STDIO_SILENCE_SECS` sets the silence. The same sequence is asked of a run pod ([testing guide](../../docs/guides/testing.md#a-process-that-is-spoken-to-on-stdin)).
+* `tests/stdio_framing.rs`: `Local` keeps a framed conversation on stdin and stdout (a first message, 20 s of silence with stdin open, a 64 KiB message, then EOF ends the process with status 0, or a kill leaves nothing of it); the probe's polling finds a process that appears after a delay and stops seeing one that is gone; `ADAM_TEST_STDIO_SILENCE_SECS` sets the silence. The same sequence is asked of a run pod ([testing guide](../../docs/how-to/testing.md#a-process-that-is-spoken-to-on-stdin)).
 
 * `tests/workspace.rs` also holds the references: detached with no branch of its own and no branch made in the mirror, idempotent
   and not moved, made again at the commit it was read at (and a gone commit refused), the metadata versions, kept across a restart, refused for a commit, a push, a publication, a base checkout and a copy into it (the

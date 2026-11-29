@@ -95,7 +95,7 @@ Each row is one pull request. Every test is named here and written in the slice.
 | 5 | `wait_for`: take from a queue, the timer, the replay | `crates/adam-llm-agent/src/sleep.rs`, `crates/adam-llm-agent/tests/queues.rs` | `wait_for_returns_each_message_once_across_a_crash`; `an_empty_wait_times_out_with_an_empty_list` | 1, 2 |
 | 6 | Sending to a queue over A2A (`adam.queue`) and by a parent | `crates/adam-a2a-runtime/src/backend.rs`, `crates/adam-a2a-runtime/src/convert.rs`, `crates/adam-runtime/src/child.rs` | `a_caller_sends_to_a_queue_and_a_stranger_cannot`: the caller's message lands in the queue, a message to a run of another caller is refused as today | 1 |
 | 7 | The folder's `sleep` key, the deployment's `sleep.max` and `sleep.budget`, the `waits/v1` card entry | `crates/adam-agent-fs/src/`, `crates/adam-assembly/src/`, `docs/reference/agent-files.md`, `docs/reference/environment.md` | `a_folder_cannot_raise_the_deployments_maximum`; a card golden with `waits/v1` | 2, 5 |
-| 8 | The dev scenario and the docs | `dev/` (a scripted model that calls `sleep` and `wait_for`), `docs/guides/write-an-agent.md`, `docs/roadmap.md`, `docs/README.md` | `dev/waits-e2e.sh`: a run sleeps 3 s, a queue message wakes a `wait_for`, the card lists `waits/v1` | 4, 6, 7 |
+| 8 | The dev scenario and the docs | `dev/` (a scripted model that calls `sleep` and `wait_for`), `docs/how-to/write-an-agent.md`, `docs/reference/roadmap.md`, `docs/README.md` | `dev/waits-e2e.sh`: a run sleeps 3 s, a queue message wakes a `wait_for`, the card lists `waits/v1` | 4, 6, 7 |
 
 ## Open for the owner
 

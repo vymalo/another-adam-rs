@@ -97,6 +97,58 @@ pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
     })
 }
 
+/// A Responses API reply with one message of `text` (ADR 0097).
+pub fn responses_text_reply(text: &str) -> Value {
+    json!({
+        "id": "resp_1", "status": "completed",
+        "output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text}]}],
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    })
+}
+
+/// The response to a `POST /responses` `request` answered with `reply`: the stream the request asks
+/// for with `"stream": true` (the text in two deltas, then `response.completed`), or JSON.
+pub fn responses_response(
+    request: &wiremock::Request,
+    reply: &Value,
+) -> wiremock::ResponseTemplate {
+    let streaming =
+        serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
+    if !streaming {
+        return wiremock::ResponseTemplate::new(200).set_body_json(reply);
+    }
+    let text = reply["output"][0]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    let middle = text
+        .char_indices()
+        .nth(text.chars().count() / 2)
+        .map_or(text.len(), |(at, _)| at);
+    let mut events = vec![
+        json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress", "output": []}}),
+    ];
+    for piece in [&text[..middle], &text[middle..]] {
+        events.push(
+            json!({"type": "response.output_text.delta", "item_id": "msg_1",
+            "output_index": 0, "content_index": 0, "delta": piece}),
+        );
+    }
+    events.push(json!({"type": "response.completed", "response": reply}));
+    let body: String = events
+        .iter()
+        .map(|e| {
+            format!(
+                "event: {}\ndata: {e}\n\n",
+                e["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    wiremock::ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body)
+}
+
 /// A reply of [`text_reply`] or [`tool_reply`] as the server-sent-events stream a request with
 /// `"stream": true` is answered with (the agent streams its model calls): a text in two deltas, a
 /// tool call whole, the finish chunk, the usage chunk and `[DONE]`.

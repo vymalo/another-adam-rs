@@ -2,7 +2,7 @@
 
 The reference for agents authored as Markdown folders plus `#[tool]` functions: layout, formats, what is
 validated, and how each piece behaves at run time. The task-oriented version is
-[Write an agent](../guides/write-an-agent.md). The owner's decisions D1 to D6 behind the format (accepted 2026-09-29) are on
+[Write an agent](../how-to/write-an-agent.md). The owner's decisions D1 to D6 behind the format (accepted 2026-09-29) are on
 [the agent page](../../.agents/docs/reference/agent-files.md).
 Facts about third parties are marked *verified* (date and source) or *unverified*.
 
