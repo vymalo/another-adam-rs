@@ -471,6 +471,10 @@ mode (`sslmode`, `sslrootcert`, `sslcert`, `sslkey`; see
 [`adam-postgres`](../adam-postgres/README.md#tls)). The old `tls-rustls`/`tls-native-tls` features
 are gone with `sqlx`; a consumer that set them must remove the line.
 
+## Properties against the reference model
+
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-postgres --features stronger --test stronger_properties`; `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md).
+
 ## Tests
 
 `tests/conformance.rs` runs the shared suite against a real server.

@@ -9,6 +9,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+# ADR 0095, T1: the property suite against the reference model (`tests/stronger_properties.rs`). Off by default.
+stronger = ["adam-store-testkit/stronger"]
 # The L2 memory adapter (`PgMemory`, ADR 0081): the `Memory` port over this database.
 memory = ["dep:adam-memory"]
 # The pgmq write path (ADR 0094 decision 3, slice Q1): the commit and the journal append as
@@ -46,6 +48,10 @@ uuid.workspace = true
 
 # The pgmq cases import the feature's API: the target is skipped without it rather than compiled and
 # failing (`clippy --all-targets` builds every test target, whatever the features).
+[[test]]
+name = "stronger_properties"
+required-features = ["stronger"]
+
 [[test]]
 name = "queue"
 required-features = ["pgmq"]
