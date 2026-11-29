@@ -1256,6 +1256,10 @@ pub async fn run_checks(
         .save(&run, &notes)
         .await
         .map_err(|e| notes_error(&e))?;
+    // The machine's own verdict, for the self-improvement memory's outcome observer (ADR 0081
+    // decision 7): what the commands did, never what the model says about them. Ignored without
+    // an observer.
+    adam_llm_agent::emit_check_outcome(ctx, passed, preexisting);
     ctx.emit_progress(if passed {
         format!("checks passed: {named}")
     } else if preexisting {

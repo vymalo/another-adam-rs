@@ -999,6 +999,10 @@ pub(crate) struct Node {
     pub(crate) retry: Vec<(String, adam_agent_fs::RetryDef, adam_runtime::RetryPolicy)>,
     /// The plugins the agent runs, by name, in order: its parent's, then its own (ADR 0050, H6).
     pub(crate) plugins: NodePlugins,
+    /// The outcome observer of the root's self-improvement memory, when the deployment asked for one
+    /// (ADR 0081 decision 7). Not a plugin of the file: it is not listed by name and a subagent does
+    /// not inherit it.
+    pub(crate) outcome_observer: Option<Arc<dyn adam_plugin::Plugin>>,
     /// The skills the agent may use, in order.
     pub(crate) skills: Vec<String>,
     /// The skills whose body is in the prompt.
@@ -1392,6 +1396,13 @@ impl Walk<'_> {
                 .map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
             retry,
             plugins,
+            outcome_observer: if parent.is_none() {
+                self.si_memory
+                    .as_ref()
+                    .and_then(SiMemoryHandle::outcome_observer)
+            } else {
+                None
+            },
             skills,
             preloaded,
             session_agents,

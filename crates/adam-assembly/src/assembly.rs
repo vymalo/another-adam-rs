@@ -976,14 +976,23 @@ impl BoundDef {
         }
         // The host's hooks first (`hooks`), then the plugins the file names.
         let host = self.hooks.as_ref().filter(|hooks| !hooks.is_empty());
-        if host.is_some() || !node.plugins.is_empty() {
+        if host.is_some() || !node.plugins.is_empty() || node.outcome_observer.is_some() {
             let hooks = node
                 .plugins
                 .iter()
                 .fold(host.cloned().unwrap_or_default(), |hooks, (_, plugin)| {
                     hooks.with(Arc::clone(plugin))
                 });
+            // The deployment's outcome observer (ADR 0081 decision 7) runs after the file's
+            // plugins, and its event is the agent's, so the check tool may emit it.
+            let hooks = match &node.outcome_observer {
+                Some(observer) => hooks.with(Arc::clone(observer)),
+                None => hooks,
+            };
             builder = builder.hooks(hooks);
+        }
+        if node.outcome_observer.is_some() {
+            builder = builder.event(adam_llm_agent::si_check_event());
         }
         if let Some(step_io) = &self.step_io {
             builder = builder.step_io(step_io.clone());
