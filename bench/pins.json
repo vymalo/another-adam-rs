@@ -1,10 +1,10 @@
 {
   "coder": {
     "image": "ghcr.io/vymalo/another-adam-rs/coder",
-    "tag": "sha-9a9e6c5",
-    "digest": "sha256:638358b171881ea6bf2f9529a4002e6b27e0b59261aaaeac931f15132d0a269d",
-    "revision": "9a9e6c5ce73b172e1e58935a60ce2a8707fe0637",
-    "verified": "2026-11-21"
+    "tag": "sha-f6824bb",
+    "digest": "sha256:1c1d32ae270d4f403a3c45726b7452cce275f9cf3fe78f09426f8056c68c60c9",
+    "revision": "f6824bb976844ae6a93bd6146e5a61ee22282905",
+    "verified": "2026-11-29"
   },
   "opencode": {
     "version": "2.3.0",
