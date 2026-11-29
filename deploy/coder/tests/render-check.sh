@@ -96,6 +96,21 @@ check "modelEchoReasoning other than reasoning_content or reasoning is refused" 
   fails helm_reasoning --set config.modelEchoReasoning=yes
 check "modelEchoReasoning and extraEnv MODEL_ECHO_REASONING together are refused" \
   fails helm_reasoning --set config.modelEchoReasoning=reasoning_content --set-string config.extraEnv.MODEL_ECHO_REASONING=reasoning
+# The model wire (ADR 0097): MODEL_WIRE is rendered only when config.modelWire is set, so every existing
+# value renders what it did (the default render equals the golden above).
+check "by default no MODEL_WIRE is rendered" lacks 'MODEL_WIRE'
+for wire in responses chat; do
+  helm_reasoning --set config.modelWire=$wire > "$out"
+  check "config.modelWire=$wire becomes MODEL_WIRE in the StatefulSet's env" \
+    dhas StatefulSet "name: MODEL_WIRE"
+  check "... with its value" dhas StatefulSet "value: \"$wire\""
+done
+helm_reasoning --set config.modelWire=chat --set config.role=control-plane > "$out"
+check "a control plane runs no model: it renders no MODEL_WIRE" lacks 'MODEL_WIRE'
+check "modelWire other than responses, chat or anthropic is refused" \
+  fails helm_reasoning --set config.modelWire=grpc
+check "modelWire and extraEnv MODEL_WIRE together are refused" \
+  fails helm_reasoning --set config.modelWire=chat --set-string config.extraEnv.MODEL_WIRE=chat
 # The model's context window (ADR 0032 and ADR 0088 of adam-rs): DEFAULT_MODEL_CONTEXT_WINDOW, a count of
 # tokens, nothing by default. It rendered MODEL_CONTEXT_WINDOW, now the binary's deprecated alias, before.
 # envval <name> <value>: the StatefulSet sets the variable to that literal.

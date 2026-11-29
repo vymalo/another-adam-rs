@@ -248,6 +248,13 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (include "coder.modelProfiles" .) (hasKey .Values.config.extraEnv "MODEL_ALIASES_FILE") -}}
 {{- fail "config.modelProfiles is set and config.extraEnv sets MODEL_ALIASES_FILE: the chart sets it itself, to the file it mounts" -}}
 {{- end -}}
+{{- /* config.modelWire: responses, chat or anthropic (the binary exits 78 on anthropic until it is built). */ -}}
+{{- if and .Values.config.modelWire (not (has (toString .Values.config.modelWire) (list "responses" "chat" "anthropic"))) -}}
+{{- fail (printf "config.modelWire must be empty, responses, chat or anthropic, got %q" (toString .Values.config.modelWire)) -}}
+{{- end -}}
+{{- if and .Values.config.modelWire (hasKey .Values.config.extraEnv "MODEL_WIRE") -}}
+{{- fail "config.modelWire is set and config.extraEnv sets MODEL_WIRE: set one" -}}
+{{- end -}}
 {{- /* config.modelExtraBody: a JSON object (a map, or a string that parses to one); config.modelEchoReasoning: a member name. */ -}}
 {{- with include "coder.modelExtraBody" . -}}
 {{- $parsed := fromJson . -}}
