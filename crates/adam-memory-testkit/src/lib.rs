@@ -61,14 +61,16 @@
 //! ```
 //!
 //! ```ignore
-//! use std::sync::{Arc, OnceLock};
+//! use std::sync::Arc;
+//!
+//! use adam_cell::OnceCell;
 //!
 //! use adam_memory::{DynMemory, InProcessLessonStore, InProcessMemory, MemoryScope};
 //! use adam_memory_testkit::LessonPlan;
 //!
 //! fn store() -> &'static InProcessLessonStore {
-//!     static STORE: OnceLock<InProcessLessonStore> = OnceLock::new();
-//!     STORE.get_or_init(InProcessLessonStore::new)
+//!     static STORE: OnceCell<InProcessLessonStore> = OnceCell::const_new();
+//!     adam_cell::get_or_init(&STORE, InProcessLessonStore::new)
 //! }
 //!
 //! async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {

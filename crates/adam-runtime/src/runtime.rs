@@ -1,7 +1,8 @@
 //! [`Runtime`]: starting, feeding, cancelling and observing runs.
 
+use adam_cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -358,15 +359,15 @@ pub(crate) struct Inner {
     /// `None`: only polling crosses a process boundary.
     pub notifier: Option<DynNotifier>,
     /// Cancellation tokens of the transitions this runtime is stepping now.
-    pub in_flight: Mutex<HashMap<RunId, CancelToken>>,
+    pub in_flight: Cell<HashMap<RunId, CancelToken>>,
     /// The runs this worker refused because their journal is a newer epoch ([ADR 0076]): kept out
     /// of its claims for a period, so a rollout does not spin on them.
     ///
     /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
-    pub skip: Mutex<crate::worker::SkipSet>,
+    pub skip: Cell<crate::worker::SkipSet>,
     /// The file bytes a view's reader has fetched, bounded and shared by every clone: a poll of a
     /// run whose file was already served does not read the blob again.
-    pub blobs: Mutex<BlobCache>,
+    pub blobs: Cell<BlobCache>,
     /// Observers of the events that follow a commit (ADR 0050, H4); `None`: nobody observes.
     pub observers: Option<Arc<adam_plugin::HookSet>>,
     /// Signs every state this runtime writes and checks every one it reads (ADR 0068 decision 4,
@@ -378,10 +379,7 @@ impl Inner {
     /// Register the token of a transition about to run; the returned guard
     /// removes it again.
     pub fn track(self: &Arc<Self>, run: RunId, token: CancelToken) -> TrackGuard {
-        self.in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(run, token);
+        self.in_flight.with(|state| state.insert(run, token));
         TrackGuard {
             inner: self.clone(),
             run,
@@ -390,12 +388,7 @@ impl Inner {
 
     /// Fire the token of `run` if this runtime is stepping it.
     pub fn fire_cancel(&self, run: RunId) {
-        let token = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&run)
-            .cloned();
+        let token = self.in_flight.read(|state| state.get(&run).cloned());
         if let Some(token) = token {
             token.cancel();
         }
@@ -1082,11 +1075,7 @@ pub(crate) struct TrackGuard {
 
 impl Drop for TrackGuard {
     fn drop(&mut self) {
-        self.inner
-            .in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.run);
+        self.inner.in_flight.with(|state| state.remove(&self.run));
     }
 }
 
@@ -1315,9 +1304,9 @@ impl RuntimeBuilder {
                 sealer: self.turn_keys.map(Sealer::new),
                 cfg: self.cfg,
                 wake: watch::channel(0).0,
-                in_flight: Mutex::default(),
-                skip: Mutex::default(),
-                blobs: Mutex::default(),
+                in_flight: Cell::default(),
+                skip: Cell::default(),
+                blobs: Cell::default(),
             }),
         }
     }
@@ -2286,13 +2275,7 @@ impl Runtime {
         match &file.source {
             FileSource::Inline(bytes) => Ok(Some(Arc::from(bytes.as_slice()))),
             FileSource::Blob(id) => {
-                if let Some(bytes) = self
-                    .inner
-                    .blobs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get(id)
-                {
+                if let Some(bytes) = self.inner.blobs.with(|state| state.get(id)) {
                     return Ok(Some(bytes));
                 }
                 let Some(bytes) = self.inner.store.get_blob(id).await? else {
@@ -2301,9 +2284,7 @@ impl Runtime {
                 let bytes: Arc<[u8]> = Arc::from(bytes);
                 self.inner
                     .blobs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .put(id.clone(), bytes.clone());
+                    .with(|state| state.put(id.clone(), bytes.clone()));
                 Ok(Some(bytes))
             }
         }

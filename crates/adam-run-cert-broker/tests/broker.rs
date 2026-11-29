@@ -2,8 +2,10 @@
 //! refusals, the token that is re-read and never rendered.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use adam_core::RunId;
 use adam_core::turn::run_cert::testkit::FakeRunCertIssuer;
@@ -89,8 +91,8 @@ impl Respond for DynamicCa {
 }
 
 fn conformance_server() -> &'static MockServer {
-    static SERVER: OnceLock<MockServer> = OnceLock::new();
-    SERVER.get_or_init(|| {
+    static SERVER: OnceCell<MockServer> = OnceCell::const_new();
+    adam_cell::get_or_init(&SERVER, || {
         // A thread of its own: `make()` runs inside the suite's `#[tokio::test]`, and blocking a
         // runtime from within one is a panic.
         std::thread::spawn(|| {
@@ -360,11 +362,11 @@ async fn no_rendering_or_log_holds_the_token() {
     // The subscriber is global, not thread-local: a callsite hit by another test with no
     // subscriber is cached as disabled, and a thread-local default does not revive it.
     let buffer = logs();
-    buffer.lock().unwrap().clear();
+    buffer.with(|state| state.clear());
     issuer.issue(&request()).await.unwrap();
     let error = refused_issuer.issue(&request()).await.unwrap_err();
 
-    let logs = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+    let logs = String::from_utf8(buffer.get()).unwrap();
     assert!(
         logs.contains("the broker issued the run's certificate"),
         "the capture is not vacuous: {logs}"
@@ -398,10 +400,10 @@ async fn no_rendering_or_log_holds_the_token() {
 }
 
 /// The process's log buffer: one subscriber, installed once, writing only this crate's target.
-fn logs() -> Arc<Mutex<Vec<u8>>> {
-    static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let buffer = Arc::new(Mutex::new(Vec::new()));
+fn logs() -> Arc<Cell<Vec<u8>>> {
+    static LOGS: OnceCell<Arc<Cell<Vec<u8>>>> = OnceCell::const_new();
+    adam_cell::get_or_init(&LOGS, || {
+        let buffer = Arc::new(Cell::new(Vec::new()));
         let writer = buffer.clone();
         let subscriber = tracing_subscriber::registry().with(
             tracing_subscriber::fmt::layer()
@@ -419,11 +421,11 @@ fn logs() -> Arc<Mutex<Vec<u8>>> {
 }
 
 /// A `MakeWriter` that keeps what a subscriber formats, so a test can assert what was logged.
-struct BufferWriter(Arc<Mutex<Vec<u8>>>);
+struct BufferWriter(Arc<Cell<Vec<u8>>>);
 
 impl std::io::Write for BufferWriter {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
+        self.0.with(|state| state.extend_from_slice(bytes));
         Ok(bytes.len())
     }
 

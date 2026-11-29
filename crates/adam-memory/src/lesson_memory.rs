@@ -8,8 +8,9 @@
 //! scopes on one store and prove they never see each other's lessons, the way two scopes on one
 //! database are proven.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use adam_core::Timestamp;
 
@@ -34,7 +35,7 @@ type Scopes = BTreeMap<String, Audiences>;
 /// store are the in-process image of two scopes on one database.
 #[derive(Clone, Default)]
 pub struct InProcessLessonStore {
-    scopes: Arc<Mutex<Scopes>>,
+    scopes: Arc<Cell<Scopes>>,
 }
 
 impl InProcessLessonStore {
@@ -42,10 +43,6 @@ impl InProcessLessonStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    fn scopes(&self) -> MutexGuard<'_, Scopes> {
-        self.scopes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -96,67 +93,70 @@ impl Memory for InProcessMemory {
         self.scope.validate()?;
         let now = Timestamp::now();
         let prepared = prepare(&self.scope, draft, &self.settings, now)?;
-        let mut scopes = self.store.scopes();
-        let audiences = scopes.entry(self.scope.as_str().to_owned()).or_default();
-        let lessons = audiences
-            .entry(prepared.audience.as_str().to_owned())
-            .or_default();
-        let served = lessons
-            .values()
-            .filter(|lesson| lesson.state.is_served())
-            .count();
-        let already_served = lessons
-            .get(&prepared.root_cause)
-            .is_some_and(|lesson| lesson.state.is_served());
-        if !already_served && served >= self.settings.limits.lessons_per_audience {
-            return Err(MemoryError::AudienceFull {
-                limit: self.settings.limits.lessons_per_audience,
-            });
-        }
-        let mut lesson = prepared;
-        if let Some(existing) = lessons.get(&lesson.root_cause) {
-            // An upsert keeps the creation time, and a fresh approval serves a retired lesson
-            // again.
-            lesson.created = existing.created;
-        }
-        lessons.insert(lesson.root_cause.clone(), lesson.clone());
-        Ok(lesson)
+        self.store.scopes.with(|scopes| {
+            let audiences = scopes.entry(self.scope.as_str().to_owned()).or_default();
+            let lessons = audiences
+                .entry(prepared.audience.as_str().to_owned())
+                .or_default();
+            let served = lessons
+                .values()
+                .filter(|lesson| lesson.state.is_served())
+                .count();
+            let already_served = lessons
+                .get(&prepared.root_cause)
+                .is_some_and(|lesson| lesson.state.is_served());
+            if !already_served && served >= self.settings.limits.lessons_per_audience {
+                return Err(MemoryError::AudienceFull {
+                    limit: self.settings.limits.lessons_per_audience,
+                });
+            }
+            let mut lesson = prepared;
+            if let Some(existing) = lessons.get(&lesson.root_cause) {
+                // An upsert keeps the creation time, and a fresh approval serves a retired lesson
+                // again.
+                lesson.created = existing.created;
+            }
+            lessons.insert(lesson.root_cause.clone(), lesson.clone());
+            Ok(lesson)
+        })
     }
 
     async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
         self.scope.validate()?;
         audience.validate()?;
-        let scopes = self.store.scopes();
-        let mut lessons: Vec<Lesson> = scopes
-            .get(self.scope.as_str())
-            .and_then(|audiences| audiences.get(audience.as_str()))
-            .map(|lessons| {
-                lessons
-                    .values()
-                    .filter(|lesson| lesson.state.is_served())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        sort_newest_first(&mut lessons);
-        Ok(lessons)
+        self.store.scopes.with(|scopes| {
+            let mut lessons: Vec<Lesson> = scopes
+                .get(self.scope.as_str())
+                .and_then(|audiences| audiences.get(audience.as_str()))
+                .map(|lessons| {
+                    lessons
+                        .values()
+                        .filter(|lesson| lesson.state.is_served())
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            sort_newest_first(&mut lessons);
+            Ok(lessons)
+        })
     }
 
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.scope.validate()?;
         audience.validate()?;
         let now = Timestamp::now();
-        let mut scopes = self.store.scopes();
-        let lesson = scopes
-            .get_mut(self.scope.as_str())
-            .and_then(|audiences| audiences.get_mut(audience.as_str()))
-            .and_then(|lessons| lessons.get_mut(root_cause))
-            .ok_or_else(|| MemoryError::LessonNotFound(root_cause.to_owned()))?;
-        if lesson.state != LessonState::Retired {
-            lesson.state = LessonState::Retired;
-            lesson.retired_at = Some(now);
-            lesson.updated = now;
-        }
-        Ok(lesson.clone())
+        self.store.scopes.with(|scopes| {
+            let lesson = scopes
+                .get_mut(self.scope.as_str())
+                .and_then(|audiences| audiences.get_mut(audience.as_str()))
+                .and_then(|lessons| lessons.get_mut(root_cause))
+                .ok_or_else(|| MemoryError::LessonNotFound(root_cause.to_owned()))?;
+            if lesson.state != LessonState::Retired {
+                lesson.state = LessonState::Retired;
+                lesson.retired_at = Some(now);
+                lesson.updated = now;
+            }
+            Ok(lesson.clone())
+        })
     }
 }

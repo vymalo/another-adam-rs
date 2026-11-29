@@ -18,6 +18,7 @@ redis.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 # `tests/redis.rs` asserts the class of a backend failure, so it needs the trait.
 adam-error.workspace = true
 adam-core.workspace = true

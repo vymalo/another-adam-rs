@@ -12,8 +12,9 @@
 //! | `[input-required]` | `working`, then `input-required`; a follow-up with the same task id resumes to `completed` |
 //! | `[hold]` | `working`, then blocks until [`InMemoryBackend::release`] (or cancel) |
 
+use adam_cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{
@@ -59,7 +60,7 @@ pub struct InMemoryBackend {
 
 struct Inner {
     config: InMemoryConfig,
-    tasks: Mutex<HashMap<String, Entry>>,
+    tasks: Cell<HashMap<String, Entry>>,
 }
 
 struct Entry {
@@ -92,22 +93,28 @@ impl InMemoryBackend {
         Self {
             inner: Arc::new(Inner {
                 config,
-                tasks: Mutex::new(HashMap::new()),
+                tasks: Cell::new(HashMap::new()),
             }),
         }
     }
 
     /// Ids of every task held, in no particular order.
     pub fn task_ids(&self) -> Vec<String> {
-        self.inner.lock().keys().cloned().collect()
+        self.inner
+            .tasks
+            .read(|state| state.keys().cloned().collect())
     }
 
     /// Let a task held by the `[hold]` marker continue. Returns whether the
     /// task exists. Releasing before the task reaches its gate is remembered.
     pub fn release(&self, task_id: &str) -> bool {
-        match self.inner.lock().get(task_id) {
-            Some(entry) => {
-                entry.gate.notify_one();
+        match self
+            .inner
+            .tasks
+            .read(|state| state.get(task_id).map(|e| e.gate.clone()))
+        {
+            Some(gate) => {
+                gate.notify_one();
                 true
             }
             None => false,
@@ -116,68 +123,67 @@ impl InMemoryBackend {
 }
 
 impl Inner {
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, Entry>> {
-        // A poisoned lock only means a test panicked mid-update; the map is
-        // still structurally valid.
-        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Set a task's status and tell subscribers. `false` if the task is gone
     /// or already terminal (e.g. canceled while the pipeline slept), which
     /// tells the pipeline to stop.
     fn set_status(&self, task_id: &str, state: TaskState, text: Option<&str>) -> bool {
-        let mut tasks = self.lock();
-        let Some(entry) = tasks.get_mut(task_id) else {
-            return false;
-        };
-        if entry.task.status.state.is_terminal() {
-            return false;
-        }
-        entry.apply_status(state, text);
-        true
+        self.tasks.with(|tasks| {
+            let Some(entry) = tasks.get_mut(task_id) else {
+                return false;
+            };
+            if entry.task.status.state.is_terminal() {
+                return false;
+            }
+            entry.apply_status(state, text);
+            true
+        })
     }
 
     fn add_artifact(&self, task_id: &str, text: String) -> bool {
-        let mut tasks = self.lock();
-        let Some(entry) = tasks.get_mut(task_id) else {
-            return false;
-        };
-        if entry.task.status.state.is_terminal() {
-            return false;
-        }
-        let artifact = Artifact {
-            artifact_id: a2a::new_artifact_id(),
-            name: Some("echo".to_owned()),
-            description: None,
-            parts: vec![Part::text(text)],
-            metadata: None,
-            extensions: None,
-        };
-        entry
-            .task
-            .artifacts
-            .get_or_insert_with(Vec::new)
-            .push(artifact.clone());
-        let event = TaskEvent::Artifact(TaskArtifactUpdateEvent {
-            task_id: entry.task.id.clone(),
-            context_id: entry.task.context_id.clone(),
-            artifact,
-            append: None,
-            last_chunk: Some(true),
-            metadata: None,
-        });
-        entry.broadcast(event);
-        true
+        self.tasks.with(|tasks| {
+            let Some(entry) = tasks.get_mut(task_id) else {
+                return false;
+            };
+            if entry.task.status.state.is_terminal() {
+                return false;
+            }
+            let artifact = Artifact {
+                artifact_id: a2a::new_artifact_id(),
+                name: Some("echo".to_owned()),
+                description: None,
+                parts: vec![Part::text(text)],
+                metadata: None,
+                extensions: None,
+            };
+            entry
+                .task
+                .artifacts
+                .get_or_insert_with(Vec::new)
+                .push(artifact.clone());
+            let event = TaskEvent::Artifact(TaskArtifactUpdateEvent {
+                task_id: entry.task.id.clone(),
+                context_id: entry.task.context_id.clone(),
+                artifact,
+                append: None,
+                last_chunk: Some(true),
+                metadata: None,
+            });
+            entry.broadcast(event);
+            true
+        })
     }
 
     fn is_working(&self, task_id: &str) -> bool {
-        self.lock()
-            .get(task_id)
-            .is_some_and(|e| e.task.status.state == TaskState::Working)
+        self.tasks.read(|inner| {
+            inner
+                .get(task_id)
+                .is_some_and(|e| e.task.status.state == TaskState::Working)
+        })
     }
 
     fn gate(&self, task_id: &str) -> Option<Arc<Notify>> {
-        self.lock().get(task_id).map(|e| e.gate.clone())
+        self.tasks
+            .read(|state| state.get(task_id).map(|e| e.gate.clone()))
     }
 }
 
@@ -257,64 +263,65 @@ impl TaskBackend for InMemoryBackend {
     ) -> Result<Task, BackendError> {
         let text = message.text().unwrap_or_default().to_owned();
         let (task, resuming) = {
-            let mut tasks = self.inner.lock();
-            match task_id {
-                Some(id) => {
-                    let entry = tasks
-                        .get_mut(&id)
-                        .filter(|e| e.owner == caller.subject)
-                        .ok_or_else(|| BackendError::TaskNotFound(id.clone()))?;
-                    if context_id.is_some_and(|c| c != entry.task.context_id) {
-                        return Err(BackendError::InvalidParams(
-                            "contextId does not match the task".to_owned(),
-                        ));
+            self.inner.tasks.with(|tasks| -> Result<_, BackendError> {
+                match task_id {
+                    Some(id) => {
+                        let entry = tasks
+                            .get_mut(&id)
+                            .filter(|e| e.owner == caller.subject)
+                            .ok_or_else(|| BackendError::TaskNotFound(id.clone()))?;
+                        if context_id.is_some_and(|c| c != entry.task.context_id) {
+                            return Err(BackendError::InvalidParams(
+                                "contextId does not match the task".to_owned(),
+                            ));
+                        }
+                        if entry.task.status.state.is_terminal() {
+                            return Err(BackendError::UnsupportedOperation(format!(
+                                "task {id} is {:?} and cannot take a message",
+                                entry.task.status.state
+                            )));
+                        }
+                        if entry.task.status.state != TaskState::InputRequired {
+                            return Err(BackendError::InvalidParams(format!(
+                                "task {id} is {:?} and cannot take a follow-up",
+                                entry.task.status.state
+                            )));
+                        }
+                        entry
+                            .task
+                            .history
+                            .get_or_insert_with(Vec::new)
+                            .push(message);
+                        entry.apply_status(TaskState::Working, None);
+                        Ok((entry.task.clone(), true))
                     }
-                    if entry.task.status.state.is_terminal() {
-                        return Err(BackendError::UnsupportedOperation(format!(
-                            "task {id} is {:?} and cannot take a message",
-                            entry.task.status.state
-                        )));
+                    None => {
+                        let id = a2a::new_task_id();
+                        let task = Task {
+                            id: id.clone(),
+                            context_id: context_id.unwrap_or_else(a2a::new_context_id),
+                            status: TaskStatus {
+                                state: TaskState::Submitted,
+                                message: None,
+                                timestamp: Some(chrono::Utc::now()),
+                            },
+                            artifacts: None,
+                            history: Some(vec![message]),
+                            metadata: None,
+                        };
+                        tasks.insert(
+                            id,
+                            Entry {
+                                owner: caller.subject.clone(),
+                                task: task.clone(),
+                                subscribers: Vec::new(),
+                                gate: Arc::new(Notify::new()),
+                            },
+                        );
+                        Ok((task, false))
                     }
-                    if entry.task.status.state != TaskState::InputRequired {
-                        return Err(BackendError::InvalidParams(format!(
-                            "task {id} is {:?} and cannot take a follow-up",
-                            entry.task.status.state
-                        )));
-                    }
-                    entry
-                        .task
-                        .history
-                        .get_or_insert_with(Vec::new)
-                        .push(message);
-                    entry.apply_status(TaskState::Working, None);
-                    (entry.task.clone(), true)
                 }
-                None => {
-                    let id = a2a::new_task_id();
-                    let task = Task {
-                        id: id.clone(),
-                        context_id: context_id.unwrap_or_else(a2a::new_context_id),
-                        status: TaskStatus {
-                            state: TaskState::Submitted,
-                            message: None,
-                            timestamp: Some(chrono::Utc::now()),
-                        },
-                        artifacts: None,
-                        history: Some(vec![message]),
-                        metadata: None,
-                    };
-                    tasks.insert(
-                        id,
-                        Entry {
-                            owner: caller.subject.clone(),
-                            task: task.clone(),
-                            subscribers: Vec::new(),
-                            gate: Arc::new(Notify::new()),
-                        },
-                    );
-                    (task, false)
-                }
-            }
+            })?
         };
 
         tokio::spawn(run_pipeline(
@@ -327,35 +334,36 @@ impl TaskBackend for InMemoryBackend {
     }
 
     async fn get(&self, caller: &Caller, task_id: &str) -> Result<Option<Task>, BackendError> {
-        Ok(self
-            .inner
-            .lock()
-            .get(task_id)
-            .filter(|e| e.owner == caller.subject)
-            .map(|e| e.task.clone()))
+        Ok(self.inner.tasks.read(|tasks| {
+            tasks
+                .get(task_id)
+                .filter(|e| e.owner == caller.subject)
+                .map(|e| e.task.clone())
+        }))
     }
 
     #[tracing::instrument(skip(self, caller), fields(subject = %caller.subject))]
     async fn cancel(&self, caller: &Caller, task_id: &str) -> Result<Task, BackendError> {
-        let mut tasks = self.inner.lock();
-        let entry = tasks
-            .get_mut(task_id)
-            .filter(|e| e.owner == caller.subject)
-            .ok_or_else(|| BackendError::TaskNotFound(task_id.to_owned()))?;
-        match &entry.task.status.state {
-            TaskState::Canceled => {}
-            state if state.is_terminal() => {
-                return Err(BackendError::NotCancelable {
-                    task_id: task_id.to_owned(),
-                    state: format!("{state:?}"),
-                });
+        self.inner.tasks.with(|tasks| {
+            let entry = tasks
+                .get_mut(task_id)
+                .filter(|e| e.owner == caller.subject)
+                .ok_or_else(|| BackendError::TaskNotFound(task_id.to_owned()))?;
+            match &entry.task.status.state {
+                TaskState::Canceled => {}
+                state if state.is_terminal() => {
+                    return Err(BackendError::NotCancelable {
+                        task_id: task_id.to_owned(),
+                        state: format!("{state:?}"),
+                    });
+                }
+                _ => {
+                    entry.apply_status(TaskState::Canceled, Some("canceled"));
+                    entry.gate.notify_one();
+                }
             }
-            _ => {
-                entry.apply_status(TaskState::Canceled, Some("canceled"));
-                entry.gate.notify_one();
-            }
-        }
-        Ok(entry.task.clone())
+            Ok(entry.task.clone())
+        })
     }
 
     async fn list(&self, caller: &Caller, query: &TaskQuery) -> Result<TaskPage, BackendError> {
@@ -371,21 +379,21 @@ impl TaskBackend for InMemoryBackend {
                 task.id.clone(),
             )
         };
-        let mut matching: Vec<Task> = self
-            .inner
-            .lock()
-            .values()
-            .filter(|e| e.owner == caller.subject)
-            .map(|e| &e.task)
-            .filter(|t| query.context_id.as_ref().is_none_or(|c| &t.context_id == c))
-            .filter(|t| query.status.as_ref().is_none_or(|s| &t.status.state == s))
-            .filter(|t| {
-                query
-                    .status_timestamp_after
-                    .is_none_or(|after| t.status.timestamp.is_some_and(|ts| ts >= after))
-            })
-            .cloned()
-            .collect();
+        let mut matching: Vec<Task> = self.inner.tasks.read(|tasks| {
+            tasks
+                .values()
+                .filter(|e| e.owner == caller.subject)
+                .map(|e| &e.task)
+                .filter(|t| query.context_id.as_ref().is_none_or(|c| &t.context_id == c))
+                .filter(|t| query.status.as_ref().is_none_or(|s| &t.status.state == s))
+                .filter(|t| {
+                    query
+                        .status_timestamp_after
+                        .is_none_or(|after| t.status.timestamp.is_some_and(|ts| ts >= after))
+                })
+                .cloned()
+                .collect()
+        });
         matching.sort_by_key(|t| std::cmp::Reverse(key(t)));
         let total_size = matching.len();
         if let Some(after) = &after {
@@ -410,20 +418,21 @@ impl TaskBackend for InMemoryBackend {
         caller: &Caller,
         task_id: &str,
     ) -> BoxStream<'static, Result<TaskEvent, BackendError>> {
-        let mut tasks = self.inner.lock();
-        let Some(entry) = tasks.get_mut(task_id).filter(|e| e.owner == caller.subject) else {
-            let err = BackendError::TaskNotFound(task_id.to_owned());
-            return futures::stream::once(async move { Err(err) }).boxed();
-        };
+        self.inner.tasks.with(|tasks| {
+            let Some(entry) = tasks.get_mut(task_id).filter(|e| e.owner == caller.subject) else {
+                let err = BackendError::TaskNotFound(task_id.to_owned());
+                return futures::stream::once(async move { Err(err) }).boxed();
+            };
 
-        let snapshot = TaskEvent::Snapshot(entry.task.clone());
-        if state_ends_stream(&entry.task.status.state) {
-            return futures::stream::once(async move { Ok(snapshot) }).boxed();
-        }
-        let (tx, rx) = mpsc::unbounded_channel();
-        entry.subscribers.push(tx);
-        futures::stream::once(async move { Ok(snapshot) })
-            .chain(UnboundedReceiverStream::new(rx).map(Ok))
-            .boxed()
+            let snapshot = TaskEvent::Snapshot(entry.task.clone());
+            if state_ends_stream(&entry.task.status.state) {
+                return futures::stream::once(async move { Ok(snapshot) }).boxed();
+            }
+            let (tx, rx) = mpsc::unbounded_channel();
+            entry.subscribers.push(tx);
+            futures::stream::once(async move { Ok(snapshot) })
+                .chain(UnboundedReceiverStream::new(rx).map(Ok))
+                .boxed()
+        })
     }
 }

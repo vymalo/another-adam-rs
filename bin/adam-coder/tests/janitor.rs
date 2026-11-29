@@ -5,6 +5,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -180,7 +181,7 @@ async fn a_scratch_project_outlives_its_run_while_the_conversation_is_alive() {
         "the project stayed"
     );
     assert_eq!(
-        environment.released.lock().unwrap().len(),
+        environment.released.read(|state| state.len()),
         1,
         "the environment was released once"
     );
@@ -197,7 +198,7 @@ async fn a_scratch_project_outlives_its_run_while_the_conversation_is_alive() {
         );
         assert!(again.removed.is_empty(), "{again:?}");
     }
-    assert_eq!(environment.released.lock().unwrap().len(), 1);
+    assert_eq!(environment.released.read(|state| state.len()), 1);
 
     // A task of the conversation takes the project over: nothing is left of the finished run.
     let next = run_of(&store, RunStatus::Parked, Some("caller:thread-1"))
@@ -438,7 +439,7 @@ async fn a_sweep_reads_each_run_once() {
     // Every one of them is also something the environment still holds: the orphan pass would ask
     // again about the open ones, and the kept-output pass about the open ones (a finished run's
     // output went with its workspace).
-    *fake.held.lock().unwrap() = runs.clone();
+    fake.held.set(runs.clone());
 
     let report = janitor_with(&fx, &fake)
         .sweep(store.as_ref(), &CancellationToken::new())
@@ -513,7 +514,7 @@ async fn a_purged_run_recreated_during_a_sweep_keeps_its_output() {
     let id = adam_llm_agent::output_id(&unknown, "c1");
     fx.env.kept.keep(&unknown, &id, "kept\n", 0).await.unwrap();
     let fake = FakeEnvironment::new(Some(&fx.root));
-    *fake.held.lock().unwrap() = vec![unknown.clone()];
+    fake.held.set(vec![unknown.clone()]);
     let recreated = Arc::new(Recreated {
         inner: fake,
         store: store.clone(),
@@ -637,7 +638,7 @@ async fn the_environment_of_a_finished_run_is_released_before_its_workspace_is_r
         .sweep(store.as_ref(), &CancellationToken::new())
         .await;
     assert!(report.failed.is_empty(), "{report:?}");
-    let mut released = fake.released.lock().unwrap().clone();
+    let mut released = fake.released.get();
     released.sort();
     let mut want = vec![(done.clone(), true), (unknown.clone(), true)];
     want.sort();
@@ -694,13 +695,13 @@ async fn what_an_environment_holds_for_runs_that_are_over_is_released_without_a_
     // This one has a workspace as well: it is released once, by the loop over workspaces.
     let with_files = run_in(&store, RunStatus::Done).await.to_string();
     workspace_of(&fx, &with_files).await;
-    *fake.held.lock().unwrap() = vec![
+    fake.held.set(vec![
         finished.clone(),
         unknown.clone(),
         open.clone(),
         with_files.clone(),
         "not-a-run".to_owned(),
-    ];
+    ]);
 
     let report = janitor_with(&fx, &fake)
         .sweep(store.as_ref(), &CancellationToken::new())
@@ -716,7 +717,7 @@ async fn what_an_environment_holds_for_runs_that_are_over_is_released_without_a_
         "{report:?}"
     );
     assert!(report.failed.is_empty(), "{report:?}");
-    let released = fake.released.lock().unwrap().clone();
+    let released = fake.released.get();
     assert_eq!(
         released
             .iter()
@@ -726,7 +727,7 @@ async fn what_an_environment_holds_for_runs_that_are_over_is_released_without_a_
         "released once: {released:?}"
     );
     assert_eq!(
-        *fake.held.lock().unwrap(),
+        fake.held.get(),
         [open, "not-a-run".to_owned()],
         "what is left held is the open run's and what is not a run's"
     );
@@ -766,7 +767,7 @@ async fn the_janitor_removes_kept_output_with_the_run() {
 struct Watching {
     inner: Arc<FakeEnvironment>,
     commands: adam_coder::Commands,
-    running_at_release: std::sync::Mutex<Vec<(String, usize)>>,
+    running_at_release: Cell<Vec<(String, usize)>>,
 }
 
 #[async_trait::async_trait]
@@ -781,9 +782,7 @@ impl adam_workspace::Environment for Watching {
 
     async fn release(&self, run: &str) -> Result<(), adam_workspace::EnvError> {
         self.running_at_release
-            .lock()
-            .unwrap()
-            .push((run.to_owned(), self.commands.running_count(run)));
+            .with(|state| state.push((run.to_owned(), self.commands.running_count(run))));
         self.inner.release(run).await
     }
 
@@ -817,7 +816,7 @@ async fn the_sweep_stops_background_commands_before_release() {
     let watching = Arc::new(Watching {
         inner: FakeEnvironment::new(Some(&fx.root)),
         commands: fx.env.commands.clone(),
-        running_at_release: std::sync::Mutex::default(),
+        running_at_release: Cell::default(),
     });
     let janitor = Janitor::new(fx.env.workspaces.clone(), Some(Duration::from_secs(300)))
         .with_environment(watching.clone())
@@ -827,7 +826,7 @@ async fn the_sweep_stops_background_commands_before_release() {
         .await;
     assert!(report.failed.is_empty(), "{report:?}");
     assert_eq!(
-        *watching.running_at_release.lock().unwrap(),
+        watching.running_at_release.get(),
         [(run.to_string(), 0)],
         "none ran any more when the environment was released"
     );
@@ -871,9 +870,9 @@ async fn the_orphan_sweep_stops_background_commands_before_release() {
     let watching = Arc::new(Watching {
         inner: FakeEnvironment::new(Some(&fx.root)),
         commands: fx.env.commands.clone(),
-        running_at_release: std::sync::Mutex::default(),
+        running_at_release: Cell::default(),
     });
-    *watching.inner.held.lock().unwrap() = vec![run_id.clone()];
+    watching.inner.held.set(vec![run_id.clone()]);
     let janitor = Janitor::new(fx.env.workspaces.clone(), Some(Duration::from_secs(300)))
         .with_environment(watching.clone())
         .with_commands(fx.env.commands.clone());
@@ -882,7 +881,7 @@ async fn the_orphan_sweep_stops_background_commands_before_release() {
         .await;
     assert_eq!(report.orphans, std::slice::from_ref(&run_id), "{report:?}");
     assert_eq!(
-        *watching.running_at_release.lock().unwrap(),
+        watching.running_at_release.get(),
         [(run_id.clone(), 0)],
         "none ran any more when the environment was released"
     );

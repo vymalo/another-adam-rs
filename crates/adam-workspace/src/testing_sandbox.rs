@@ -7,9 +7,9 @@
 //! environment of its own (`PATH` and its three variables), so a program it runs sees the server's
 //! surroundings and not the test's: that is the point of using a process.
 
+use adam_cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// A variable of the server's own environment, with this value: what a program that runs in the
@@ -42,8 +42,8 @@ pub struct GitSandboxServer {
 /// When cargo cannot build it (this is test support).
 #[allow(clippy::expect_used)]
 fn binary() -> &'static Path {
-    static PATH: OnceLock<PathBuf> = OnceLock::new();
-    PATH.get_or_init(|| {
+    static PATH: OnceCell<PathBuf> = OnceCell::const_new();
+    adam_cell::get_or_init(&PATH, || {
         let exe = std::env::current_exe().expect("test executable path");
         // The nearest directory named after a built-in profile, wherever cargo put the test under
         // it (`<profile>/deps/<test>`, or deeper in a newer layout); else the old guess.

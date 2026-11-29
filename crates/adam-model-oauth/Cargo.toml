@@ -25,6 +25,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 adam-model-openai.workspace = true
 wiremock.workspace = true
 

@@ -7,8 +7,9 @@
 //! the durable run record via [`Runtime::view`](crate::Runtime::view) (status,
 //! output, error, artifacts).
 
+use adam_cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -469,7 +470,7 @@ impl EventSink for NoopSink {
 /// Records every event in memory. A test double; clones share one log.
 #[derive(Clone, Debug, Default)]
 pub struct CollectingSink {
-    events: Arc<Mutex<Vec<SinkEvent>>>,
+    events: Arc<Cell<Vec<SinkEvent>>>,
 }
 
 impl CollectingSink {
@@ -480,10 +481,7 @@ impl CollectingSink {
 
     /// Everything recorded so far, in emission order.
     pub fn events(&self) -> Vec<SinkEvent> {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.events.get()
     }
 
     /// The recorded events of one run.
@@ -497,24 +495,20 @@ impl CollectingSink {
 
     /// Forget everything recorded so far.
     pub fn clear(&self) {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        self.events.with(|state| state.clear());
     }
 }
 
 #[async_trait]
 impl EventSink for CollectingSink {
     async fn emit(&self, run: RunId, agent: &str, event: RunEvent) {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(SinkEvent {
+        self.events.with(|state| {
+            state.push(SinkEvent {
                 run,
                 agent: agent.to_owned(),
                 event,
-            });
+            })
+        });
     }
 }
 
@@ -784,7 +778,7 @@ pub struct BroadcastSink {
     /// Held across record-and-send in `emit` and across snapshot-and-subscribe in
     /// `subscribe_run`, never across an `.await`: a subscriber gets exactly the buffered events
     /// and everything sent after them.
-    replay: Arc<Mutex<Replay>>,
+    replay: Arc<Cell<Replay>>,
 }
 
 impl BroadcastSink {
@@ -796,7 +790,7 @@ impl BroadcastSink {
     fn with_bounds(capacity: usize, bounds: ReplayBounds) -> Self {
         Self {
             tx: broadcast::channel(capacity.max(1)).0,
-            replay: Arc::new(Mutex::new(Replay::new(bounds))),
+            replay: Arc::new(Cell::new(Replay::new(bounds))),
         }
     }
 
@@ -815,13 +809,13 @@ impl BroadcastSink {
     /// second time, so it must take an event as a snapshot (a step is one by id) or by position (a
     /// text piece carries its `offset`), as the A2A server does.
     pub fn subscribe_run(&self, run: RunId) -> RunSubscription {
-        let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
-        let backlog = replay.snapshot(Instant::now(), run);
-        // Subscribing under the lock: `emit` records and sends under it, so an event is either in
-        // the backlog or will be received, never both and never neither.
-        let rx = self.tx.subscribe();
-        drop(replay);
-        RunSubscription { run, backlog, rx }
+        self.replay.with(|replay| {
+            let backlog = replay.snapshot(Instant::now(), run);
+            // Subscribing under the cell: `emit` records and sends under it, so an event is either in
+            // the backlog or will be received, never both and never neither.
+            let rx = self.tx.subscribe();
+            RunSubscription { run, backlog, rx }
+        })
     }
 }
 
@@ -839,12 +833,12 @@ impl EventSink for BroadcastSink {
             agent: agent.to_owned(),
             event,
         };
-        // No `.await` while the lock is held.
-        let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
-        replay.record(Instant::now(), &event);
-        // No subscribers is fine: events are best effort.
-        let _ = self.tx.send(event);
-        drop(replay);
+        // The cell is never held across an `.await`.
+        self.replay.with(|replay| {
+            replay.record(Instant::now(), &event);
+            // No subscribers is fine: events are best effort.
+            let _ = self.tx.send(event);
+        });
     }
 }
 
@@ -1370,29 +1364,30 @@ mod tests {
             }
         }
 
-        let replay = sink.replay.lock().unwrap_or_else(PoisonError::into_inner);
-        assert!(replay.bytes > 0);
-        assert!(
-            replay.bytes <= REPLAY_MAX_BYTES,
-            "{} bytes kept, over the {REPLAY_MAX_BYTES} bound",
-            replay.bytes
-        );
-        for run in &runs {
-            let events = replay
-                .runs
-                .get(run)
-                .unwrap_or_else(|| panic!("the replay dropped run {run}"));
-            // The byte bound decided, not the count bound: a run's 64 events do not fit.
+        sink.replay.with(|replay| {
+            assert!(replay.bytes > 0);
             assert!(
-                events.len() < REPLAY_EVENTS_PER_RUN,
-                "{} events kept, so the count bound was the one that applied",
-                events.len()
+                replay.bytes <= REPLAY_MAX_BYTES,
+                "{} bytes kept, over the {REPLAY_MAX_BYTES} bound",
+                replay.bytes
             );
-            assert_eq!(
-                events.back().map(|(_, event)| &event.event),
-                Some(&piece(REPLAY_EVENTS_PER_RUN - 1))
-            );
-        }
+            for run in &runs {
+                let events = replay
+                    .runs
+                    .get(run)
+                    .unwrap_or_else(|| panic!("the replay dropped run {run}"));
+                // The byte bound decided, not the count bound: a run's 64 events do not fit.
+                assert!(
+                    events.len() < REPLAY_EVENTS_PER_RUN,
+                    "{} events kept, so the count bound was the one that applied",
+                    events.len()
+                );
+                assert_eq!(
+                    events.back().map(|(_, event)| &event.event),
+                    Some(&piece(REPLAY_EVENTS_PER_RUN - 1))
+                );
+            }
+        })
     }
 
     #[tokio::test]

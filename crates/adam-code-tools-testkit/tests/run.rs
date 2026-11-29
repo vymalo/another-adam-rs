@@ -8,9 +8,10 @@
 //! default for a call that gives none.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::path::Path;
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use adam_code_tools::make::run;
 use adam_code_tools::shell::MissingTool;
@@ -36,7 +37,7 @@ enum Call {
     Settle,
 }
 
-type Log = Arc<Mutex<Vec<Call>>>;
+type Log = Arc<Cell<Vec<Call>>>;
 
 /// `DirWorkspace`, with a guard that answers as scripted and hooks that record their calls.
 struct Scripted {
@@ -66,7 +67,7 @@ impl Scripted {
     }
 
     fn calls(&self) -> Vec<Call> {
-        self.calls.lock().unwrap().clone()
+        self.calls.get()
     }
 
     /// The same workspace, whose tools default to `output` (the coder's folder sets these).
@@ -87,7 +88,7 @@ struct Guard {
 #[async_trait]
 impl CommandGuard for Guard {
     async fn settle(self: Box<Self>) -> Settled {
-        self.calls.lock().unwrap().push(Call::Settle);
+        self.calls.with(|state| state.push(Call::Settle));
         self.settled
     }
 }
@@ -137,7 +138,7 @@ impl CommandWorkspace for Scripted {
         _place: &Place,
         guarding: Guarding,
     ) -> Result<Box<dyn CommandGuard>, String> {
-        self.calls.lock().unwrap().push(Call::Guard(guarding));
+        self.calls.with(|state| state.push(Call::Guard(guarding)));
         self.verdict.clone().map(|settled| {
             Box::new(Guard {
                 settled,
@@ -147,7 +148,7 @@ impl CommandWorkspace for Scripted {
     }
 
     async fn after_run(&self, _ctx: &ToolCtx, _place: &Place) -> Result<String, ToolError> {
-        self.calls.lock().unwrap().push(Call::AfterRun);
+        self.calls.with(|state| state.push(Call::AfterRun));
         if self.after_run_fails {
             return Err(ToolError::Permanent("the notes cannot be written".into()));
         }

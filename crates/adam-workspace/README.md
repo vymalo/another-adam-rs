@@ -330,7 +330,7 @@ check and the hold one step (vymalo/another-adam-rs#125):
 `GitPin::still_here()` are new; a `GitPin` holds the slot's directory (`Eq` compares it too); `Worktree`'s and `Scratch`'s constructors
 are the crate's own, so nothing outside changes; `rustix` (`fs`, `std`; already in the tree through `tempfile`) is a direct dependency.
 `safe_fs::race::checkpoint(slot, at)` is called where a check ends and the use begins and does nothing unless the crate is built for its
-tests or with `test-util`; `race::on_checkpoint(slot, |at, n| ..)` (under the same condition) runs a closure there, keyed by the slot's path.
+tests or with `test-util`; `race::on_checkpoint(slot, |at, n| ..)` (under the same condition) runs a closure there, keyed by the slot's path; the closure is `FnMut + Send + Sync` (ADR 0101).
 
 Tests: `src/safe_fs/slot_dir.rs` (both backends: what a slot may be, `is_still_here`, what is done after the slot moved lands in the
 directory that was opened, links anywhere refused, a pipe not waited on, replace without writing through, `walk`, `resolve_inside`

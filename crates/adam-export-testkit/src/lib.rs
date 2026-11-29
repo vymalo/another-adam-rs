@@ -22,8 +22,9 @@
 // A conformance suite is test code: a failed unwrap is a failed assertion.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use adam_cell::Cell;
 use std::io::Write;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use adam_core::RunId;
 use adam_core::store::RunStatus;
@@ -133,24 +134,18 @@ pub trait Readback: Send + Sync {
 /// (behind a `BufWriter` to check that `finish` flushes) and keep another as its [`Readback`],
 /// which reads the bytes as JSON Lines.
 #[derive(Debug, Clone, Default)]
-pub struct SharedBuffer(Arc<Mutex<Vec<u8>>>);
+pub struct SharedBuffer(Arc<Cell<Vec<u8>>>);
 
 impl SharedBuffer {
     /// The bytes written so far.
     pub fn bytes(&self) -> Vec<u8> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.0.get()
     }
 }
 
 impl Write for SharedBuffer {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
+        self.0.with(|state| state.extend_from_slice(buf));
         Ok(buf.len())
     }
 

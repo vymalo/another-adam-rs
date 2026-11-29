@@ -19,7 +19,8 @@
 #![cfg(feature = "memory")]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 
 use adam_core::testing::test_env;
 use adam_memory::{DynMemory, Memory, MemoryScope};
@@ -31,8 +32,8 @@ use deadpool_postgres::Pool;
 /// One identity per test process (the pid, plus a random suffix so a recycled pid on a re-run is
 /// still a fresh set of scopes): the tail of every scope name.
 fn identity() -> &'static str {
-    static ID: OnceLock<String> = OnceLock::new();
-    ID.get_or_init(|| {
+    static ID: OnceCell<String> = OnceCell::const_new();
+    adam_cell::get_or_init(&ID, || {
         format!(
             "{}_{}",
             std::process::id(),

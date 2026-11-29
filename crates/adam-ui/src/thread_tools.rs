@@ -53,8 +53,9 @@
 //! Nothing here fails a run: with no usable grant the source offers no tools and a call is an
 //! error result that says the tools are gone; an endpoint that is down is a warning and no tools.
 
+use adam_cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_a2a_runtime::{CONTEXT_THREAD_TOOLS, CONTEXT_UPLOADS, integral_numbers};
@@ -220,7 +221,7 @@ pub struct ThreadToolsClient {
     max_call: Duration,
     /// The listings read for each grant, until [`LISTING_TTL`] or the grant's expiry. Shared by the
     /// clones of this client.
-    listings: Arc<Mutex<HashMap<(String, String), CachedListing>>>,
+    listings: Arc<Cell<HashMap<(String, String), CachedListing>>>,
 }
 
 impl std::fmt::Debug for ThreadToolsClient {
@@ -369,15 +370,17 @@ impl ThreadToolsClient {
     /// turn, and the alternative is trusting a list the endpoint just disagreed with.
     pub(crate) fn forget_listing(&self, grant: &Grant) {
         let now = (self.clock)();
-        let mut listings = self.listings.lock().unwrap_or_else(PoisonError::into_inner);
-        listings.retain(|_, listing| listing.until > now);
-        listings.remove(&listing_key(grant));
+        self.listings.with(|listings| {
+            listings.retain(|_, listing| listing.until > now);
+            listings.remove(&listing_key(grant));
+        })
     }
 
     fn cached(&self, key: &(String, String), now: Timestamp) -> Option<Arc<Vec<RemoteTool>>> {
-        let mut listings = self.listings.lock().unwrap_or_else(PoisonError::into_inner);
-        listings.retain(|_, listing| listing.until > now);
-        listings.get(key).map(|listing| Arc::clone(&listing.tools))
+        self.listings.with(|listings| {
+            listings.retain(|_, listing| listing.until > now);
+            listings.get(key).map(|listing| Arc::clone(&listing.tools))
+        })
     }
 
     fn remember(
@@ -389,26 +392,24 @@ impl ThreadToolsClient {
     ) {
         let ttl = adam_core::time::span_of(LISTING_TTL);
         let until = (now + ttl).min(expires_at);
-        let mut listings = self.listings.lock().unwrap_or_else(PoisonError::into_inner);
-        listings.retain(|_, listing| listing.until > now);
-        if listings.len() >= MAX_CACHED_LISTINGS
-            && let Some(oldest) = listings
-                .iter()
-                .min_by_key(|(_, listing)| listing.until)
-                .map(|(key, _)| key.clone())
-        {
-            listings.remove(&oldest);
-        }
-        listings.insert(key, CachedListing { tools, until });
+        self.listings.with(|listings| {
+            listings.retain(|_, listing| listing.until > now);
+            if listings.len() >= MAX_CACHED_LISTINGS
+                && let Some(oldest) = listings
+                    .iter()
+                    .min_by_key(|(_, listing)| listing.until)
+                    .map(|(key, _)| key.clone())
+            {
+                listings.remove(&oldest);
+            }
+            listings.insert(key, CachedListing { tools, until });
+        })
     }
 
     /// How many listings the cache holds (a test of the expiry sweep).
     #[cfg(test)]
     fn cached_listings(&self) -> usize {
-        self.listings
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.listings.read(|state| state.len())
     }
 
     /// Ask the endpoint for the thread's current catalog: `get_ui_catalog` with `known_digest`
@@ -976,17 +977,17 @@ mod tests {
     }
 
     /// A clock a test moves, and the instant it reads.
-    fn moving_clock(time: &str) -> (Clock, Arc<Mutex<Timestamp>>) {
-        let now = Arc::new(Mutex::new(time.parse::<Timestamp>().unwrap()));
+    fn moving_clock(time: &str) -> (Clock, Arc<Cell<Timestamp>>) {
+        let now = Arc::new(Cell::new(time.parse::<Timestamp>().unwrap()));
         let clock: Clock = {
             let now = Arc::clone(&now);
-            Arc::new(move || *now.lock().unwrap_or_else(PoisonError::into_inner))
+            Arc::new(move || now.get())
         };
         (clock, now)
     }
 
-    fn set(now: &Arc<Mutex<Timestamp>>, time: &str) {
-        *now.lock().unwrap_or_else(PoisonError::into_inner) = time.parse::<Timestamp>().unwrap();
+    fn set(now: &Arc<Cell<Timestamp>>, time: &str) {
+        now.set(time.parse::<Timestamp>().unwrap());
     }
 
     #[tokio::test]

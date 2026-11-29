@@ -29,6 +29,7 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 wiremock.workspace = true
 adam-error.workspace = true
 adam-mcp-testkit = { workspace = true }

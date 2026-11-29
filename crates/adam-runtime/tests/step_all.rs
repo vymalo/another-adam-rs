@@ -3,8 +3,9 @@
 //! finds them. Run against `MemoryStore`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -27,7 +28,7 @@ struct Batch {
     /// Times a step's work really ran, by step.
     ran: Arc<[AtomicUsize; 3]>,
     /// The order the steps finished in.
-    finished: Arc<Mutex<Vec<usize>>>,
+    finished: Arc<Cell<Vec<usize>>>,
 }
 
 impl Batch {
@@ -62,7 +63,7 @@ impl Agent for Batch {
             move || async move {
                 ran[i].fetch_add(1, SeqCst);
                 tokio::time::sleep(Duration::from_millis(ms)).await;
-                finished.lock().unwrap().push(i);
+                finished.with(|state| state.push(i));
                 Ok::<usize, String>(i)
             }
         };
@@ -148,7 +149,7 @@ async fn steps_that_finish_in_reverse_are_recorded_at_seqs_in_call_order() {
     let finished = agent.finished.clone();
     let (run, output) = run_to_done(&store, agent).await;
     assert_eq!(
-        *finished.lock().unwrap(),
+        finished.get(),
         vec![2, 1, 0],
         "the work finished in reverse"
     );

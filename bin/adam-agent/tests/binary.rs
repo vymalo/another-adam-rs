@@ -5,9 +5,10 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::net::SocketAddr;
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use a2a::{Message, Part, Role, SendMessageRequest, StreamResponse, TaskState, TaskStatus};
@@ -30,8 +31,8 @@ const MCP_TOKEN: &str = "mcp-secret-token-31c9";
 /// A running `adam-agent` and what it wrote.
 struct Proc {
     child: Child,
-    stdout: Arc<Mutex<String>>,
-    stderr: Arc<Mutex<String>>,
+    stdout: Arc<Cell<String>>,
+    stderr: Arc<Cell<String>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
 }
 
@@ -88,15 +89,16 @@ impl Proc {
         let mut child = command.spawn().expect("adam-agent starts");
         let mut readers = Vec::new();
         let mut capture = |stream: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| {
-            let text = Arc::new(Mutex::new(String::new()));
+            let text = Arc::new(Cell::new(String::new()));
             let sink = text.clone();
             if let Some(stream) = stream {
                 readers.push(tokio::spawn(async move {
                     let mut lines = BufReader::new(stream).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
-                        let mut text = sink.lock().unwrap();
-                        text.push_str(&line);
-                        text.push('\n');
+                        sink.with(|text| {
+                            text.push_str(&line);
+                            text.push('\n');
+                        })
                     }
                 }));
             }
@@ -117,11 +119,11 @@ impl Proc {
     }
 
     fn stdout(&self) -> String {
-        self.stdout.lock().unwrap().clone()
+        self.stdout.get()
     }
 
     fn stderr(&self) -> String {
-        self.stderr.lock().unwrap().clone()
+        self.stderr.get()
     }
 
     /// Everything it printed, for failure messages.
@@ -544,13 +546,13 @@ async fn a_folder_that_declares_references_starts_and_says_they_are_not_served()
 /// Answers `POST /chat/completions` the way the `mock-assistant` mapping of `dev/wiremock` does: from
 /// the two persona lines at the top of the system prompt it is sent. The requests it got are kept.
 struct Persona {
-    seen: Arc<Mutex<Vec<Value>>>,
+    seen: Arc<Cell<Vec<Value>>>,
 }
 
 impl Respond for Persona {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-        self.seen.lock().unwrap().push(body.clone());
+        self.seen.with(|state| state.push(body.clone()));
         let system = body["messages"][0]["content"].as_str().unwrap_or_default();
         match greeting_for(system) {
             // The agent streams its model calls: a request that asks for a stream gets one.
@@ -560,9 +562,9 @@ impl Respond for Persona {
     }
 }
 
-async fn mount_persona_model() -> (MockServer, Arc<Mutex<Vec<Value>>>) {
+async fn mount_persona_model() -> (MockServer, Arc<Cell<Vec<Value>>>) {
     let model = MockServer::start().await;
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(Persona { seen: seen.clone() })
@@ -645,32 +647,33 @@ async fn a_chat_folder_answers_in_role_over_a2a_and_an_edit_changes_it_after_a_r
     assert_eq!(state, TaskState::Completed, "{said}\n{}", p.logs());
     assert_eq!(said, "Hi! I'm Chat. I talk things through with you.");
     {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1, "one model turn: {seen:?}");
-        assert_eq!(seen[0]["model"], "test-model");
-        let system = seen[0]["messages"][0]["content"].as_str().unwrap();
-        assert!(system.starts_with("Your name is Chat.\n"), "{system}");
-        assert!(
-            system.contains("You are Chat, a general-purpose assistant"),
-            "{system}"
-        );
-        let tools: Vec<&str> = seen[0]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["function"]["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            tools,
-            [
-                "ask_user",
-                "show",
-                "ui_catalog",
-                "plan_work",
-                "plan_check",
-                "plan_add"
-            ]
-        );
+        seen.with(|seen| {
+            assert_eq!(seen.len(), 1, "one model turn: {seen:?}");
+            assert_eq!(seen[0]["model"], "test-model");
+            let system = seen[0]["messages"][0]["content"].as_str().unwrap();
+            assert!(system.starts_with("Your name is Chat.\n"), "{system}");
+            assert!(
+                system.contains("You are Chat, a general-purpose assistant"),
+                "{system}"
+            );
+            let tools: Vec<&str> = seen[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["function"]["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                tools,
+                [
+                    "ask_user",
+                    "show",
+                    "ui_catalog",
+                    "plan_work",
+                    "plan_check",
+                    "plan_add"
+                ]
+            );
+        })
     }
     p.stop_cleanly().await;
 
@@ -715,25 +718,26 @@ async fn max_parallel_tool_calls_reaches_the_agent_the_process_serves() {
         let (state, said) = talk(addr, "hi").await;
         assert_eq!(state, TaskState::Completed, "{said}\n{}", p.logs());
         {
-            let seen = seen.lock().unwrap();
-            let request = &seen[0];
-            let tools = request["tools"].as_array().unwrap();
-            assert!(!tools.is_empty());
-            for tool in tools {
+            seen.with(|seen| {
+                let request = &seen[0];
+                let tools = request["tools"].as_array().unwrap();
+                assert!(!tools.is_empty());
+                for tool in tools {
+                    assert_eq!(
+                        tool["function"]["parameters"]["properties"]
+                            .get(adam_llm_agent::AFTER_PREVIOUS)
+                            .is_some(),
+                        told,
+                        "{value}: {tool}"
+                    );
+                }
+                let system = request["messages"][0]["content"].as_str().unwrap();
                 assert_eq!(
-                    tool["function"]["parameters"]["properties"]
-                        .get(adam_llm_agent::AFTER_PREVIOUS)
-                        .is_some(),
+                    system.ends_with(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
                     told,
-                    "{value}: {tool}"
+                    "{value}: {system}"
                 );
-            }
-            let system = request["messages"][0]["content"].as_str().unwrap();
-            assert_eq!(
-                system.ends_with(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
-                told,
-                "{value}: {system}"
-            );
+            })
         }
         p.stop_cleanly().await;
     }
@@ -888,14 +892,14 @@ async fn a_session_started_on_a_control_plane_is_worked_by_a_worker_process() {
     env.push(pair("MODEL_BASE_URL", model.uri()));
     let mut all = Proc::spawn(&env);
     let addr = all.ready().await;
-    seen.lock().unwrap().clear();
+    seen.with(|state| state.clear());
     person_session(addr, &seen).await;
     all.stop_cleanly().await;
     db.finish().await;
 }
 
 /// The requests of `child-sessions/v1` that a person makes of the agent at `addr`.
-async fn person_session(addr: SocketAddr, seen: &Arc<Mutex<Vec<Value>>>) {
+async fn person_session(addr: SocketAddr, seen: &Arc<Cell<Vec<Value>>>) {
     use a2a::{GetTaskRequest, SendMessageResponse};
     const URI: &str = adam_a2a::CHILD_SESSIONS_EXTENSION;
     let activated = common::a2a_client_activating(addr, A2A_TOKEN, URI).await;
@@ -989,12 +993,7 @@ async fn person_session(addr: SocketAddr, seen: &Arc<Mutex<Vec<Value>>>) {
     );
     assert_ne!(second.id, start.id);
     until_completed(second.id.clone()).await;
-    let last = seen
-        .lock()
-        .unwrap()
-        .last()
-        .cloned()
-        .expect("a model request");
+    let last = seen.read(|state| state.last().cloned().expect("a model request"));
     assert!(
         last.to_string().contains("hello helper"),
         "round 2 carries round 1: {last}"
@@ -1192,13 +1191,13 @@ async fn a_worker_connects_the_mcp_servers_of_its_folder_and_a_control_plane_doe
 /// tool result calls `search__web_search` with the person's words as the query, and one that holds the
 /// result answers with the first link in it.
 struct Researcher {
-    seen: Arc<Mutex<Vec<Value>>>,
+    seen: Arc<Cell<Vec<Value>>>,
 }
 
 impl Respond for Researcher {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-        self.seen.lock().unwrap().push(body.clone());
+        self.seen.with(|state| state.push(body.clone()));
         let messages = body["messages"].as_array().cloned().unwrap_or_default();
         let result = messages
             .iter()
@@ -1245,7 +1244,7 @@ async fn a_researcher_answers_with_its_source_through_a_stateless_mcp_server() {
     let search = SearchServer::start(Some(MCP_TOKEN)).await;
     let agent = researcher(&search.url());
     let model = MockServer::start().await;
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(Researcher { seen: seen.clone() })
@@ -1290,27 +1289,28 @@ async fn a_researcher_answers_with_its_source_through_a_stateless_mcp_server() {
         search.authorizations()
     );
     {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 2, "a turn for the call, a turn for the answer");
-        let tools: Vec<&str> = seen[0]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["function"]["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            tools,
-            [
-                "ask_user",
-                "show",
-                "ui_catalog",
-                "plan_work",
-                "plan_check",
-                "plan_add",
-                "search__web_search",
-                "read_output"
-            ]
-        );
+        seen.with(|seen| {
+            assert_eq!(seen.len(), 2, "a turn for the call, a turn for the answer");
+            let tools: Vec<&str> = seen[0]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["function"]["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                tools,
+                [
+                    "ask_user",
+                    "show",
+                    "ui_catalog",
+                    "plan_work",
+                    "plan_check",
+                    "plan_add",
+                    "search__web_search",
+                    "read_output"
+                ]
+            );
+        })
     }
     assert!(
         !p.logs().contains(MCP_TOKEN),
@@ -1558,12 +1558,12 @@ async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
         return;
     };
     let model = MockServer::start().await;
-    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
-    struct Answer(Arc<Mutex<Vec<Value>>>);
+    let seen = Arc::new(Cell::new(Vec::<Value>::new()));
+    struct Answer(Arc<Cell<Vec<Value>>>);
     impl Respond for Answer {
         fn respond(&self, request: &Request) -> ResponseTemplate {
             let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-            self.0.lock().unwrap().push(body.clone());
+            self.0.with(|seen| seen.push(body.clone()));
             let system = body["instructions"].as_str().unwrap_or_default();
             match greeting_for(system) {
                 Some(g) => common::responses_response(request, &common::responses_text_reply(&g)),
@@ -1586,7 +1586,7 @@ async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
     assert_eq!(state, TaskState::Completed, "{said}\n{}", p.logs());
     assert_eq!(said, "Hi! I'm Chat. I talk things through with you.");
     {
-        let seen = seen.lock().unwrap();
+        let seen = seen.get();
         assert_eq!(seen.len(), 1, "one model turn: {seen:?}");
         assert_eq!(seen[0]["model"], "test-model");
         assert_eq!(seen[0]["store"], false, "{}", seen[0]);

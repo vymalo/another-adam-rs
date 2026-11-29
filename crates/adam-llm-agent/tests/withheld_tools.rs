@@ -3,8 +3,9 @@
 //! with a worker, as in `context_and_sources.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -307,7 +308,7 @@ async fn a_source_that_holds_nothing_back_changes_nothing() {
 }
 
 /// One look at the task: the moment (`turn` or `call`), and the task.
-type Seen = Arc<Mutex<Vec<(&'static str, Option<String>)>>>;
+type Seen = Arc<Cell<Vec<(&'static str, Option<String>)>>>;
 
 /// Records the task it sees at each moment: the turn (`specs`) and the call (`withhold`).
 struct Tasked(Seen);
@@ -316,16 +317,12 @@ struct Tasked(Seen);
 impl ToolSource for Tasked {
     async fn specs(&self, ctx: &SourceCtx) -> Vec<ToolSpec> {
         self.0
-            .lock()
-            .unwrap()
-            .push(("turn", ctx.task().map(str::to_owned)));
+            .with(|state| state.push(("turn", ctx.task().map(str::to_owned))));
         Vec::new()
     }
     async fn withhold(&self, ctx: &SourceCtx, _tools: &[&str]) -> Vec<Withheld> {
         self.0
-            .lock()
-            .unwrap()
-            .push(("call", ctx.task().map(str::to_owned)));
+            .with(|state| state.push(("call", ctx.task().map(str::to_owned))));
         Vec::new()
     }
     async fn call(
@@ -343,7 +340,7 @@ impl ToolSource for Tasked {
 #[tokio::test]
 async fn a_source_reads_the_same_task_at_the_turn_and_at_the_call() {
     let h = Harness::new();
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let agent = h
         .agent()
         .tool(Counted("read", Arc::new(AtomicUsize::new(0))))
@@ -361,18 +358,19 @@ async fn a_source_reads_the_same_task_at_the_turn_and_at_the_call() {
     wait_for(&rt, run, |v| v.status == RunStatus::Done).await;
     let _ = stop.send(());
     handle.await.expect("worker task").expect("worker result");
-    let seen = seen.lock().unwrap();
-    assert!(
-        seen.iter().any(|(moment, _)| *moment == "turn"),
-        "the source was asked at the turn"
-    );
-    assert!(
-        seen.iter().any(|(moment, _)| *moment == "call"),
-        "the source was asked at the call"
-    );
-    assert!(
-        seen.iter()
-            .all(|(_, task)| task.as_deref() == Some("do the thing")),
-        "the turn and the call see the same task: {seen:?}"
-    );
+    seen.with(|seen| {
+        assert!(
+            seen.iter().any(|(moment, _)| *moment == "turn"),
+            "the source was asked at the turn"
+        );
+        assert!(
+            seen.iter().any(|(moment, _)| *moment == "call"),
+            "the source was asked at the call"
+        );
+        assert!(
+            seen.iter()
+                .all(|(_, task)| task.as_deref() == Some("do the thing")),
+            "the turn and the call see the same task: {seen:?}"
+        );
+    })
 }

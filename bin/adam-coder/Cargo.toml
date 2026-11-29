@@ -32,6 +32,7 @@ adam-a2a = { workspace = true, default-features = true }
 adam-a2a-runtime = { workspace = true, default-features = true }
 adam-admission-local.workspace = true
 adam-budget.workspace = true
+adam-cell.workspace = true
 adam-code-tools = { workspace = true, default-features = true }
 adam-core.workspace = true
 adam-env-kubernetes.workspace = true

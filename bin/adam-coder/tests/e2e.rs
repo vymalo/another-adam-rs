@@ -5,8 +5,9 @@
 
 mod common;
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use a2a::{
@@ -1431,7 +1432,7 @@ async fn the_environment_is_sealed_when_a_project_is_started_and_when_one_is_tak
         first.labels
     );
     assert_eq!(
-        fake.sealed.lock().unwrap().clone(),
+        fake.sealed.get(),
         [(first.task_id.clone(), vec!["site".to_owned()])],
         "the task that started the project sealed once; it had nothing to take over, so nothing else"
     );
@@ -1449,7 +1450,7 @@ async fn the_environment_is_sealed_when_a_project_is_started_and_when_one_is_tak
         second.labels
     );
     assert_eq!(
-        fake.sealed.lock().unwrap().clone(),
+        fake.sealed.get(),
         [
             (first.task_id.clone(), vec!["site".to_owned()]),
             (second.task_id.clone(), vec!["site".to_owned()]),
@@ -3326,7 +3327,7 @@ async fn run_message(server: &Server, message: Message) -> Seen {
 struct RateLimitedOnce {
     hint_secs: u64,
     replies: Vec<serde_json::Value>,
-    log: Arc<Mutex<Vec<(Instant, u16)>>>,
+    log: Arc<Cell<Vec<(Instant, u16)>>>,
 }
 
 impl Respond for RateLimitedOnce {
@@ -3335,9 +3336,9 @@ impl Respond for RateLimitedOnce {
         let turn = body["messages"]
             .as_array()
             .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
-        let mut log = self.log.lock().unwrap();
-        let (status, template) = if log.is_empty() {
-            (
+        self.log.with(|log| {
+            let (status, template) = if log.is_empty() {
+                (
                 429,
                 ResponseTemplate::new(429)
                     .insert_header("Retry-After", self.hint_secs.to_string().as_str())
@@ -3345,17 +3346,18 @@ impl Respond for RateLimitedOnce {
                         json!({"error": {"message": "slow down", "type": "rate_limit_exceeded"}}),
                     ),
             )
-        } else {
-            match self.replies.get(turn) {
-                Some(reply) => (200, common::chat_response(request, reply)),
-                None => (
-                    500,
-                    ResponseTemplate::new(500).set_body_string("script exhausted"),
-                ),
-            }
-        };
-        log.push((Instant::now(), status));
-        template
+            } else {
+                match self.replies.get(turn) {
+                    Some(reply) => (200, common::chat_response(request, reply)),
+                    None => (
+                        500,
+                        ResponseTemplate::new(500).set_body_string("script exhausted"),
+                    ),
+                }
+            };
+            log.push((Instant::now(), status));
+            template
+        })
     }
 }
 
@@ -3395,7 +3397,7 @@ async fn rate_limited_model_backs_off_and_completes(store: DynStore) {
         ),
         text_reply("Opened the pull request."),
     ];
-    let log = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::new(Cell::new(Vec::new()));
     let gateway = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
@@ -3426,7 +3428,7 @@ async fn rate_limited_model_backs_off_and_completes(store: DynStore) {
         seen.labels,
         seen.messages
     );
-    let log = log.lock().unwrap().clone();
+    let log = log.get();
     let statuses: Vec<u16> = log.iter().map(|(_, s)| *s).collect();
     assert_eq!(
         statuses,
@@ -5313,11 +5315,11 @@ async fn a_steps_input_and_output_carry_the_call_and_never_a_secret_the_process_
 
 /// A gateway that answers each request with the next reply of a script, as a stream or as JSON as the
 /// request asks: the coder and its subagents call one after the other, so one queue is the script.
-struct Scripted(Mutex<std::collections::VecDeque<serde_json::Value>>);
+struct Scripted(Cell<std::collections::VecDeque<serde_json::Value>>);
 
 impl Respond for Scripted {
     fn respond(&self, request: &Request) -> ResponseTemplate {
-        match self.0.lock().unwrap().pop_front() {
+        match self.0.with(|state| state.pop_front()) {
             Some(reply) => common::chat_response(request, &reply),
             None => ResponseTemplate::new(500).set_body_string("script exhausted"),
         }
@@ -5373,7 +5375,7 @@ async fn the_tokens_of_the_coder_and_its_explorer_reach_an_activated_client() {
     ];
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
-        .respond_with(Scripted(Mutex::new(script.into())))
+        .respond_with(Scripted(Cell::new(script.into())))
         .mount(&gateway)
         .await;
     let model: DynModel = Arc::new(

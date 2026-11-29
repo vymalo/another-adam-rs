@@ -14,11 +14,12 @@
 //! Updates and the turn's end travel down **one** channel per turn, which is
 //! what guarantees every update arrives before `TurnEnded`.
 
+use adam_cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
@@ -166,8 +167,8 @@ impl StderrTail {
 }
 
 struct Shared {
-    turns: Mutex<HashMap<String, TurnSlot>>,
-    stderr: Mutex<StderrTail>,
+    turns: Cell<HashMap<String, TurnSlot>>,
+    stderr: Cell<StderrTail>,
     exit: watch::Sender<Option<Arc<ExitInfo>>>,
     /// Ask-mode permission prompts currently waiting for an answer.
     pending_permissions: AtomicUsize,
@@ -177,30 +178,28 @@ struct Shared {
     mode: PermissionMode,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Shared {
     fn dispatch_update(&self, session_id: &str, update: acp::SessionUpdate) {
-        let mut turns = lock(&self.turns);
-        if let Some(slot) = turns.get_mut(session_id) {
-            if let Some(mapped) = map_update(update, &mut slot.tools) {
-                let _ = slot.tx.send(Ok(mapped));
+        self.turns.with(|turns| {
+            if let Some(slot) = turns.get_mut(session_id) {
+                if let Some(mapped) = map_update(update, &mut slot.tools) {
+                    let _ = slot.tx.send(Ok(mapped));
+                }
+            } else {
+                tracing::trace!(session = session_id, "update outside a turn dropped");
             }
-        } else {
-            tracing::trace!(session = session_id, "update outside a turn dropped");
-        }
+        })
     }
 
     fn finish_turn(&self, session_id: &str, item: TurnItem) {
-        if let Some(slot) = lock(&self.turns).remove(session_id) {
+        if let Some(slot) = self.turns.with(|state| state.remove(session_id)) {
             let _ = slot.tx.send(item);
         }
     }
 
     fn cancel_token(&self, session_id: &str) -> Option<CancellationToken> {
-        lock(&self.turns).get(session_id).map(|s| s.cancel.clone())
+        self.turns
+            .read(|state| state.get(session_id).map(|s| s.cancel.clone()))
     }
 
     fn cancel_turn(&self, session_id: &str) {
@@ -210,7 +209,9 @@ impl Shared {
     }
 
     fn fail_all(&self, err: impl Fn() -> AcpError) {
-        let drained: Vec<TurnSlot> = lock(&self.turns).drain().map(|(_, s)| s).collect();
+        let drained: Vec<TurnSlot> = self
+            .turns
+            .with(|state| state.drain().map(|(_, s)| s).collect());
         for slot in drained {
             let _ = slot.tx.send(Err(err()));
         }
@@ -372,8 +373,8 @@ impl AcpClient {
 
         let (exit_tx, _) = watch::channel(None);
         let shared = Arc::new(Shared {
-            turns: Mutex::default(),
-            stderr: Mutex::default(),
+            turns: Cell::default(),
+            stderr: Cell::default(),
             exit: exit_tx,
             pending_permissions: AtomicUsize::new(0),
             shutdown_requested: AtomicBool::new(false),
@@ -686,7 +687,7 @@ async fn drain_stderr(stderr: ChildStderr, shared: Arc<Shared>) {
                 // The line is the agent program's stderr: a field the allowlist drops, so the
                 // collector gets the fact and the JSON log the text.
                 tracing::info!(target: "adam_acp::agent_stderr", line = %line, "a line of the agent's stderr");
-                lock(&shared.stderr).push(line);
+                shared.stderr.with(|state| state.push(line));
             }
         }
     }
@@ -761,7 +762,7 @@ async fn supervise(
     }
     let info = ExitInfo {
         code,
-        stderr_tail: lock(&shared.stderr).snapshot(),
+        stderr_tail: shared.stderr.with(|state| state.snapshot()),
         expected: expected || shared.shutdown_requested.load(Ordering::SeqCst),
     };
     let err_info = Arc::new(info);
@@ -1063,12 +1064,9 @@ async fn run_connection(
                         text,
                         events,
                     } => {
-                        {
-                            let mut turns = lock(&shared.turns);
+                        let rejected = shared.turns.with(|turns| {
                             if turns.contains_key(&session_id) {
-                                drop(turns);
-                                let _ = events.send(Err(AcpError::TurnInProgress));
-                                continue;
+                                return Some(events);
                             }
                             turns.insert(
                                 session_id.clone(),
@@ -1078,6 +1076,11 @@ async fn run_connection(
                                     tools: ToolStatuses::default(),
                                 },
                             );
+                            None
+                        });
+                        if let Some(events) = rejected {
+                            let _ = events.send(Err(AcpError::TurnInProgress));
+                            continue;
                         }
                         // Keep `sent` alive until the response: dropping it
                         // would send `$/cancel_request`.
