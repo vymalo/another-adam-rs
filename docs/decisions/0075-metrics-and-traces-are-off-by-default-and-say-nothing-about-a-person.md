@@ -43,7 +43,8 @@ here: capacity metrics (sys#292, ANR-100) and the trace context across the outbo
    other than `http/json`, headers on a plain `http` endpoint, an unknown `OTEL_*` key we claim to read) is **exit 78**.
    A tracing variable that a build tool injects into a build step must never stop a running agent: at run time a refused
    tracing setting warns once and runs with tracing off, as plat K5 does; `--check` refuses it.
-2. **Metrics.** Prometheus text on the listener, from **`adam_otel::catalogue::EMITTED`** — the list the code holds a
+2. **Metrics.** Prometheus-compatible series, exported as the [2026-11-28 amendment](#amended-2026-11-28-the-opentelemetry-crates-and-the-metrics-half-anr-1350-anr-1448)
+   describes (OTLP to `{endpoint}/v1/metrics`, off with no endpoint), from **`adam_otel::catalogue::EMITTED`** — the list the code holds a
    test to and the list a dashboard is held to. **The instruments, their kinds and their labels are that list**; this
    decision keeps no second copy of them (the table that stood here was the plan, and the shipped names differ: see the
    [2026-11-29 amendment](#amended-2026-11-29-the-metric-table-is-the-codes-list-anr-1581)).
@@ -164,8 +165,15 @@ underscored form with the unit suffix — `adam_runs_total`, `adam_tool_duration
 | `adam.store.next_due_seconds` | gauge, `s` | none |
 
 The rule above is unchanged: every label is a variant of an enum or a value from a set the deployment declares.
-`adam_leases_held`, `adam_queue_oldest_age_seconds`, `adam_step_duration_seconds`, `adam_model_calls_total`,
-`adam_tool_calls_total` and `adam_admission_*` were never built under those names; what answers their intent is the table
-above — the activity's numbers are `adam.store.busy` and `adam.store.next_due_seconds`, a step's duration is
-`adam.tool.duration` for tools and `adam.llm.duration` for model calls. The `Slices` table below is left as the plan it
-was, and is read through this amendment.
+`adam_leases_held`, `adam_queue_oldest_age_seconds`, `adam_step_duration_seconds`, `adam_model_calls_total` and
+`adam_tool_calls_total` were never built under those names; what answers their intent is the table above — the
+activity's numbers are `adam.store.busy` and `adam.store.next_due_seconds`, a step's duration is `adam.tool.duration`
+for tools and `adam.llm.duration` for model calls.
+
+`adam_admission_*` is a different case and is **not** replaced: its gauges (`adam_admission_in_use`, `_limit`,
+`_waiting`, `_tokens_available`, `_tokens_limit`) are rendered as Prometheus text by `adam-service`'s
+`metrics::render`, from no OTel meter, and no listener serves them yet — the catalogue calls them "the next family to
+move here". They are absent from `EMITTED` because an instrument is listed once it is created from a meter, not when
+this decision names it.
+
+The `Slices` table above is left as the plan it was, and is read through this amendment.
