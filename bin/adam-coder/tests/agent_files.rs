@@ -707,6 +707,59 @@ fn coder_from(files: &AgentFiles, fx: &Fixture, mock: &Arc<MockModel>) -> CoderA
         .expect("the files assemble")
 }
 
+/// The window guidance, exercised end to end: with the window tools offered, a run that says a page
+/// works **opens it and looks first**, and the two calls reach the loop in that order. In a
+/// deployment the tools come from the orchestrator (windows slice 9); here they are two fakes,
+/// because what this proves is that the coder's tool set carries them and the loop runs them.
+#[tokio::test]
+async fn a_run_that_claims_a_page_works_opens_and_looks_at_it_first() {
+    use adam_llm_agent::FnTool;
+    use std::sync::{Arc as StdArc, Mutex};
+
+    let fx = Fixture::with(|s| s.max_check_cycles = 3).await;
+    let mock = StdArc::new(MockModel::new());
+    let seen: StdArc<Mutex<Vec<String>>> = StdArc::default();
+
+    let window = |name: &'static str| {
+        let seen = seen.clone();
+        FnTool::raw(
+            name,
+            format!("The window tool `{name}` (served by the orchestrator in a deployment)."),
+            json!({"type": "object", "properties": {}}),
+            move |_ctx, _args| {
+                let seen = seen.clone();
+                async move {
+                    seen.lock().unwrap().push(name.to_owned());
+                    format!("{name}: ok")
+                }
+            },
+        )
+    };
+    let tools: Vec<adam_llm_agent::DynTool> = coder_tools(&fx.env)
+        .tool(window("window__open"))
+        .tool(window("window__look"))
+        .into_iter()
+        .collect();
+
+    mock.push_tool_calls(vec![common::call(
+        "w1",
+        "window__open",
+        json!({"url": "http://127.0.0.1:3000/"}),
+    )])
+    .push_tool_calls(vec![common::call("w2", "window__look", json!({}))])
+    .push_text("The page renders and the form submits.");
+
+    let model: DynModel = mock.clone();
+    let agent = CoderAgent::with_tools(model, "test-model", fx.env.clone(), tools);
+    let coder = Coder::new(StdArc::new(MemoryStore::new()), agent, &options());
+    run_to_a_stop(&coder, "Build the page and tell me it works.").await;
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec!["window__open".to_owned(), "window__look".to_owned()],
+        "the run opens the window and looks before it answers"
+    );
+}
+
 /// Start a run on `coder` with `text` and wait until it has nothing more to do: it waits for the
 /// person (its last reply asked) or it is complete (the reply asked nothing: the tests' models
 /// answer in plain text).
