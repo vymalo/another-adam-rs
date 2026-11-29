@@ -944,6 +944,22 @@
           "type": "string",
           "x-adam-env": "MODEL_ALIASES_FILE"
         },
+        "anthropic": {
+          "additionalProperties": false,
+          "properties": {
+            "auth": {
+              "description": "how the key is sent on `MODEL_WIRE=anthropic`: `x-api-key` (the API's own header) or `bearer` (`Authorization: Bearer`, for a gateway that takes one)",
+              "type": "string",
+              "x-adam-env": "MODEL_ANTHROPIC_AUTH"
+            },
+            "version": {
+              "description": "the `anthropic-version` header on `MODEL_WIRE=anthropic` (a word of letters, digits, `-` and `.`)",
+              "type": "string",
+              "x-adam-env": "MODEL_ANTHROPIC_VERSION"
+            }
+          },
+          "type": "object"
+        },
         "api_key": {
           "description": "OpenAI-compatible gateway (with `/v1`) and key. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
           "pattern": "\\$\\{[^}]+\\}",
@@ -1119,7 +1135,7 @@
         },
         "wire": {
           "default": "responses",
-          "description": "the protocol the model gateway is spoken to in (ADR 0097): `responses` (`POST {base}/responses`) or `chat` (`POST {base}/chat/completions`)",
+          "description": "the protocol the model gateway is spoken to in (ADR 0097): `responses` (`POST {base}/responses`), `chat` (`POST {base}/chat/completions`) or `anthropic` (the Anthropic Messages API, `POST {base}/messages`: `MODEL_BASE_URL` carries the ga...",
           "type": "string",
           "x-adam-env": "MODEL_WIRE"
         }

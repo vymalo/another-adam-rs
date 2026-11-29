@@ -140,6 +140,11 @@ model:
   alias: "coder-large"
   # the per-model profiles (ADR 0063, ADR 0064): **JSON only for now** (the workspace has no YAML parser), one object with `profiles` (by model id) and `presets` (by name)
   aliases_file: "/etc/adam/model-aliases.json"
+  anthropic:
+    # how the key is sent on `MODEL_WIRE=anthropic`: `x-api-key` (the API's own header) or `bearer` (`Authorization: Bearer`, for a gateway that takes one)
+    auth: "x-api-key"
+    # the `anthropic-version` header on `MODEL_WIRE=anthropic` (a word of letters, digits, `-` and `.`)
+    version: "2023-06-01"
   # OpenAI-compatible gateway (with `/v1`) and key
   api_key: "${MODEL_API_KEY}"
   # `key` (send `MODEL_API_KEY`) or `device`: sign in to an OAuth 2.0 issuer with the device grant and renew the token (ADR 0058, `adam-model-oauth`)
