@@ -33,6 +33,12 @@
 //!   configured with an empty scope refuses `record`, `recall` and `retire`;
 //! * sixteen writers on one audience leave sixteen lessons.
 //!
+//! [`promotion_conformance!`] writes the cases of the pure promotion rule (ADR 0093 decision 4, slice
+//! S3) and takes **no adapter**: the rule is two functions, so the macro runs the cases against a
+//! [`Rule`] (`adam_memory::{evidence, candidates}` by default), and another implementation of the
+//! rule, or a host's wrapper, is held to the same cases by passing its own. The cases are in
+//! [`promotion_cases`] and the doubles they must reject in [`rule_doubles`].
+//!
 //! Each case is a function here, so each suite is compiled once and the macro only names it.
 //!
 //! ```ignore
@@ -87,6 +93,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test kit asserts by unwrapping
 
 pub mod doubles;
+mod promotion;
+
+pub use promotion::{
+    CandidatesFn, EvidenceFn, Rule, days_ago, lesson, promotion_cases, promotion_now, record,
+    rule_doubles,
+};
 
 use std::time::Duration;
 
@@ -2800,5 +2812,96 @@ mod tests {
             rejects_evidence(double, evidence_cases::a_full_scope_refuses_another_record).await,
             "the suite accepted a double that evicts instead of refusing"
         );
+    }
+}
+
+#[cfg(test)]
+mod promotion_tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use super::*;
+
+    #[test]
+    fn the_reference_rule_passes_the_sync_cases() {
+        let rule = Rule::reference;
+        promotion_cases::the_default_policy_matches_adr_0081();
+        promotion_cases::exactly_at_each_threshold_is_a_candidate(rule());
+        promotion_cases::one_l1_scope_alone_is_never_a_candidate(rule());
+        promotion_cases::the_same_evidence_twice_is_one_candidate(rule());
+        promotion_cases::a_failure_among_the_last_three_blocks_it(rule());
+        promotion_cases::a_lesson_never_widens(rule());
+    }
+
+    fn rejects(case: fn(Rule), double: Rule) -> bool {
+        catch_unwind(AssertUnwindSafe(|| case(double))).is_err()
+    }
+
+    #[test]
+    fn a_failure_blind_rule_fails_the_last_three_case() {
+        assert!(rejects(
+            promotion_cases::a_failure_among_the_last_three_blocks_it,
+            rule_doubles::failure_blind()
+        ));
+    }
+
+    #[test]
+    fn a_window_blind_rule_fails_the_window_case() {
+        assert!(rejects(
+            promotion_cases::evidence_outside_the_window_counts_for_nothing,
+            rule_doubles::window_blind()
+        ));
+    }
+
+    #[test]
+    fn a_double_counting_rule_fails_the_twice_case_and_a_lone_scope_counted_twice_fails_the_lone_case()
+     {
+        assert!(rejects(
+            promotion_cases::the_same_evidence_twice_is_one_candidate,
+            rule_doubles::double_counting()
+        ));
+        assert!(rejects(
+            promotion_cases::one_l1_scope_alone_is_never_a_candidate,
+            rule_doubles::lone_scope_counted_twice()
+        ));
+    }
+
+    #[test]
+    fn a_widening_rule_fails_the_audience_case() {
+        assert!(rejects(
+            promotion_cases::a_lesson_never_widens,
+            rule_doubles::widening()
+        ));
+    }
+
+    #[test]
+    fn a_lesson_blind_rule_fails_the_lesson_case() {
+        assert!(rejects(
+            promotion_cases::an_active_lesson_with_the_key_blocks_it,
+            rule_doubles::lesson_blind()
+        ));
+    }
+
+    #[test]
+    fn a_threshold_blind_rule_fails_every_below_case() {
+        for case in [
+            promotion_cases::below_the_runs_threshold_is_not_a_candidate,
+            promotion_cases::below_the_conversations_threshold_is_not_a_candidate,
+            promotion_cases::below_the_successes_threshold_is_not_a_candidate,
+            promotion_cases::below_the_wilson_threshold_is_not_a_candidate,
+        ] {
+            assert!(rejects(case, rule_doubles::threshold_blind()));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_window_blind_evidence_rule_fails_the_evidence_window_case() {
+        let failed = tokio::spawn(
+            promotion_cases::evidence_counts_the_observed_attempts_in_the_window(
+                rule_doubles::window_blind_evidence(),
+            ),
+        )
+        .await
+        .is_err();
+        assert!(failed);
     }
 }

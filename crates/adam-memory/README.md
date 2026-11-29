@@ -7,7 +7,7 @@ sessions and reached over the network, keyed within the adapter's configured sco
 
 [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b). The `Evidence`
-port is slice S2 of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
+port is slice S2, and the pure promotion rule slice S3, of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## What is in it
 
@@ -46,6 +46,11 @@ port is slice S2 of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and
 | `EvidenceSettings`, `EvidenceLimits` | The injected scrub and the bounds: the text caps of `LessonLimits` (1 KiB a field, 200 characters a root cause), 3 last outcomes (the rule's "none of the last 3 failed") and 4096 records per `MemoryScope` (this slice's value: the ADR names none). `prepare_evidence` is the adapter-facing half of `submit`, and `sort_evidence_freshest_first` is the order of a gather. |
 | `InProcessEvidence` | The in-process evidence reference the suite and a test use. |
 | `InProcessEvidenceStore` | The storage several `InProcessEvidence` adapters share, so a test can put two scopes on one store. A store of its own, not a table of `InProcessLessonStore`: `Evidence` and `Memory` hold different values under different keys and one may be implemented without the other. |
+| `PromotionPolicy` | The rule's thresholds, deployment settings; `Default` is ADR 0081's draft: `window` 30 days, `min_successes` 5, `min_runs` 5, `min_conversations` 3, `min_l1_scopes` 2 (a value below 2 is read as 2), `min_wilson_lower_bound` 0.6 at `wilson_z` 1.96 (95%), `recent_failures_window` 3. `#[non_exhaustive]`: set a field, or chain `.window(..)`, `.min_runs(..)` and so on. |
+| `evidence(problems, audience, l1_scope, &policy, &limits, now)` | Pure: one L1 scope's problems to `Vec<EvidenceDraft>` (counts of the attempts *observed* within the window), what the pass `submit`s. Never a draft `submit` refuses. |
+| `candidates(records, lessons, &policy, now)` | Pure: every L1 scope's evidence and L2's lessons to `Vec<Candidate>`, in promotion id order. |
+| `Candidate` | A value, not a stored record: promotion id, the one audience, root cause and remedy, summed successes, failures, runs and conversations, the sorted labels of the L1 scopes that contributed, the Wilson lower bound. |
+| `wilson_lower_bound(successes, total, z)` | The lower end of the Wilson score interval; 0 for no trial, no success or a bad `z`. |
 | `MemoryError::backend` | What an adapter wraps its storage failures in: class `Transient` (ADR 0081 decision 12). |
 
 The crate is the two ports, the values, L1's in-folder adapter and the two in-process references.
@@ -160,6 +165,36 @@ async fn main() {
 }
 ```
 
+The rule, over evidence records (what `Evidence::gather` answers):
+
+```rust
+use adam_core::Timestamp;
+use adam_memory::{
+    Audience, EvidenceDraft, EvidenceSettings, MemoryScope, Outcome, PromotionPolicy, Scrubber,
+    candidates, prepare_evidence,
+};
+
+fn main() {
+    let now = Timestamp::now();
+    let settings = EvidenceSettings::new(Scrubber::new(|text| text.to_owned()));
+    let scope = MemoryScope::new("release-1");
+    let audience = Audience::new("adam-coder");
+    let record = |l1_scope: &str, (successes, failures, runs, conversations)| {
+        let draft = EvidenceDraft::new(audience.clone(), l1_scope, "the lockfile was stale", now, now)
+            .remedy("regenerate the lockfile")
+            .counts(successes, failures, runs, conversations)
+            .last_outcomes([Outcome::Success; 3]);
+        prepare_evidence(&scope, draft, &settings, now).expect("a consistent record")
+    };
+    let policy = PromotionPolicy::default();
+    // One L1 scope alone, whatever it saw, is not a candidate.
+    assert!(candidates(&[record("l1-a", (100, 0, 100, 100))], &[], &policy, now).is_empty());
+    // Two scopes with 5 runs, 3 conversations and 6 clean successes are.
+    let both = [record("l1-a", (3, 0, 3, 2)), record("l1-b", (3, 0, 2, 1))];
+    assert_eq!(candidates(&both, &[], &policy, now).len(), 1);
+}
+```
+
 ## The key
 
 `Scope` is `deployment`, `caller`, `agent` and `Kind`; the key does not name a worker. Two workers
@@ -202,6 +237,35 @@ is inclusive), the freshest last observation first, then by promotion id, then b
 returns no other `MemoryScope`'s. A write is refused when its counts contradict each other: no
 observed attempt, more distinct runs or conversations than attempts, no run or conversation, more last
 outcomes than attempts, or a last observation before the first.
+
+### The promotion rule
+
+`evidence` and `candidates` are functions, not a port: they have no I/O, take the time as an argument and
+need no adapter, so a test needs no database and a deployment tunes the thresholds without a code change.
+[`adam-memory-testkit`](../adam-memory-testkit/README.md)'s `promotion_conformance!` holds any
+implementation of them to the same cases. A group of records (one promotion id) is a candidate when, with
+`since = now - window`:
+
+1. only live records count (`last_observed >= since`), and of two records of one L1 scope only the newest
+   submission, so the same evidence twice is one record;
+2. at least `max(min_l1_scopes, 2)` distinct L1 scopes **with a success** contributed: one L1 scope alone is
+   never a candidate, and a scope that only failed is not a second one;
+3. the successes sum to `min_successes`, and the runs and conversations of those scopes sum to `min_runs` and
+   `min_conversations` (each L1 scope is keyed by caller, so a run lives in one);
+4. the Wilson lower bound of `successes / (successes + failures)` at `wilson_z` is at least
+   `min_wilson_lower_bound`;
+5. none of the newest `recent_failures_window` outcomes of **any** live record is a failure. A record does
+   not date its outcomes, so two scopes' outcomes cannot be ordered: one scope's recent failure blocks the
+   problem, whatever the others did;
+6. no `Active` or `Proposed` lesson has the same promotion id (the audience and the root cause after the
+   normaliser, so a re-spelling of a served lesson is blocked too). A `Retired` lesson does not block.
+
+A lesson never widens (ADR 0081 decision 10): the promotion id hashes the audience, and `candidates` also
+groups by audience, so evidence for two audiences never makes one candidate and a candidate has exactly its
+records' audience. Mind the defaults together: 5 clean successes have a Wilson lower bound of 0.5655, under
+0.6; **6 clean successes** (0.6097) are the least that pass. `evidence` keeps a problem whose root cause or
+remedy names an address or holds the redaction marker in L1 (no draft), cuts the remedy to the byte bound,
+and takes the remedy of the latest successful attempt (the latest attempt when none succeeded).
 
 ## Bounds
 
@@ -289,7 +353,11 @@ feature `memory`).
 [`evidence_conformance!`](../adam-memory-testkit/README.md) against `InProcessEvidence`, over one shared
 store, likewise.
 
-The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest.
+`cargo test -p adam-memory --test promotion --test promotion_wrapped` runs
+[`promotion_conformance!`](../adam-memory-testkit/README.md) against the reference rule, once directly and once
+through an explicit `Rule` (how a host's wrapper is held to the cases). No database or adapter is involved.
+
+The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
 
 ## A new required method
 
@@ -312,6 +380,8 @@ broke both ports** (decisions 1 and 2), and every implementer must change:
 * `si_memory_conformance!` and `memory_conformance!` expand `#[tokio::test]` cases and take an `async fn`
   factory (the calling crate needs `tokio` as a dev-dependency, see
   [`adam-memory-testkit`](../adam-memory-testkit/README.md)).
+
+**Slice S3 of the same ADR added the pure rule** (`PromotionPolicy`, `evidence`, `candidates`, `Candidate`, `wilson_lower_bound`) and breaks nobody: no trait and no existing value changed.
 
 **Slice S2 of the same ADR added `Evidence`** (decision 3) and breaks nobody: `Memory` and `SiMemory` are
 unchanged, and an implementer outside this repository has nothing to change. `MemoryError` gained

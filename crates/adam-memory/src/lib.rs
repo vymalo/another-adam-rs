@@ -129,6 +129,41 @@
 //! assert_eq!(evidence.gather(now).await.expect("a readable store").len(), 1);
 //! # }
 //! ```
+//!
+//! The promotion rule is two pure functions between the ports (ADR 0093 decision 4): [`evidence`]
+//! turns one L1 scope's problems into [`EvidenceDraft`]s, and [`candidates`] reads every L1 scope's
+//! [`EvidenceRecord`]s and the lessons L2 holds, under a [`PromotionPolicy`]. One L1 scope alone is
+//! never a candidate.
+//!
+//! ```
+//! use adam_core::Timestamp;
+//! use adam_memory::{
+//!     Audience, EvidenceDraft, EvidenceSettings, MemoryScope, Outcome, PromotionPolicy, Scrubber,
+//!     candidates, prepare_evidence,
+//! };
+//!
+//! let now = Timestamp::now();
+//! let settings = EvidenceSettings::new(Scrubber::new(|text| text.to_owned()));
+//! let scope = MemoryScope::new("release-1");
+//! let audience = Audience::new("adam-coder");
+//! // What `Evidence::gather` would answer: one record per L1 scope and problem.
+//! let record = |l1_scope: &str, (successes, failures, runs, conversations)| {
+//!     let draft = EvidenceDraft::new(audience.clone(), l1_scope, "the lockfile was stale", now, now)
+//!         .remedy("regenerate the lockfile")
+//!         .counts(successes, failures, runs, conversations)
+//!         .last_outcomes([Outcome::Success; 3]);
+//!     prepare_evidence(&scope, draft, &settings, now).expect("a consistent record")
+//! };
+//! let policy = PromotionPolicy::default();
+//! // One L1 scope alone, whatever it saw, is not a candidate.
+//! assert!(candidates(&[record("l1-a", (100, 0, 100, 100))], &[], &policy, now).is_empty());
+//! // Two scopes with 5 runs, 3 conversations and 6 clean successes (a Wilson lower bound of
+//! // 0.61, above 0.6) are.
+//! let both = [record("l1-a", (3, 0, 3, 2)), record("l1-b", (3, 0, 2, 1))];
+//! let found = candidates(&both, &[], &policy, now);
+//! assert_eq!(found.len(), 1);
+//! assert_eq!(found[0].l1_scopes, ["l1-a", "l1-b"]);
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -140,6 +175,7 @@ mod folder;
 mod lesson;
 mod lesson_memory;
 mod memory;
+mod promotion;
 mod scope;
 mod slug;
 mod types;
@@ -158,6 +194,7 @@ pub use lesson::{
 };
 pub use lesson_memory::{InProcessLessonStore, InProcessMemory};
 pub use memory::InProcessSiMemory;
+pub use promotion::{Candidate, PromotionPolicy, candidates, evidence, wilson_lower_bound};
 pub use scope::{Kind, Repository, Scope};
 pub use types::{
     Attempt, AttemptDraft, AttemptId, Limits, Observation, Outcome, Problem, Provenance,
