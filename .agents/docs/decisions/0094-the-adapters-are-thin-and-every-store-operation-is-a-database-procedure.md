@@ -7,7 +7,7 @@ and amends its decision 1.
 
 Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that commit; re-read them before a slice.
 
-**2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
+**2026-11-29, phase D built** (G1 MongoDB, D1 Redis, M1 for MongoDB, the SQLite claim fix: [section](#phase-d-mongodb-and-redis-built-2026-11-29)). **2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
 
 **2026-11-29, phase A built** (P3, P4, P5, K1 and the B1 harness, [measurements](#b1-measurements)): the rows of the survey
 below that name `commit_run`, `journal_put`, `commit_parts`, `write_body` and `plan_body` describe the code **before**
@@ -440,6 +440,112 @@ The phase C table read `claim_due` 235 to 685 µs, `list_runs` 336 to 660, `acti
   change that (`id IN (subquery)`, `id = (subquery)`, `UPDATE .. FROM` and the two-step form are equal on the same file). A due
   index that carries `lease_until` would skip them; it is a schema version and not done here (a finding for the owner).
 
+## Phase D: MongoDB and Redis built (2026-11-29)
+
+### G1: `adam-store-mongodb` (`crates/adam-store-mongodb/src/lib.rs`)
+
+Counted by `round_trip_tests` (`:2327`-`:2444`, the driver's command events, not a stand-in). **Round trips** before and after:
+
+| Operation | Before | After | Where |
+|---|---|---|---|
+| `claim_due`, one run | `find`, `update`, `find` (up to 3 tries) | `findAndModify` | `:1401` |
+| `claim_due`, n runs | 3 per try, up to 3 tries | n `findAndModify` (the last may be a miss) | `:1401` |
+| `journal_put`, new | `insert`, `find` | `findAndModify` (upsert, pipeline), `find` | `:1301` |
+| `journal_put`, replay | `insert` (duplicate key), `find` | `findAndModify` | `:1301` |
+| `push_put`, new or replaced | `find`, `findAndModify`, `insert` on a miss, `find` (3 or 4) | `findAndModify` (upsert), `find` | `:1578` |
+| `activity` | `count`, `find` | `aggregate` | `:1529` |
+
+* **Claim: `findOneAndUpdate` per run, not a pipeline `updateMany` with a token.** `updateMany` has no limit, so a bounded claim
+  needs a candidate read first (the old shape, and its retry loop for candidates another worker took); `findOneAndUpdate` sorted
+  by `(sched_at, _id)` picks, re-checks the filter under the document's lock and returns the document, so exclusivity needs no
+  token and no read-back. The cost is one operation per run claimed; a claim of one is one operation, the common case.
+  `lease_token` is no longer written by a claim (the field stays created null and cleared by a release).
+* **Journal append: upsert, then check.** A pipeline update fills each field only where `name` is missing (`$cond`, values under
+  `$literal`), asked for the document *before*: `null` is a write by this call, a document is the earlier writer. Two first
+  writers that both miss get a duplicate key on the upsert and go round once (documented MongoDB behaviour of concurrent
+  upserts, *unverified* against the manual; the tests do not reach it). **A `$merge` from the runs collection was considered
+  and refused:** it checks the run and writes in one stage, but the read and the write are not atomic, so a purge between them
+  leaves an orphan; write-then-check is airtight because a purge **tombstones the run before it deletes the journal**: the
+  check sees the tombstone (the writer removes its entry) or the purge's delete comes after the write. The check is the second
+  operation; one operation is not possible without a transaction.
+* **Left as it was:** `commit_run` (the body's compensation, ADR decision 4), `purge_finished` (a maintenance loop of eight
+  operations per batch of `PURGE_BATCH`: it needs the tombstone, then the children, then the runs, in that order, which is its
+  correctness), `put_blob`, `sweep_blobs`, `gc_body`, `push_claim_due` (already one `findOneAndUpdate` per config),
+  `push_commit` (one on success).
+* Floors: pipeline updates and `$set` in them need MongoDB 4.2, `$merge` is not used; the CI matrix runs 5.0 and 8.0. Run here: 8.0.4.
+
+### M1 for MongoDB: the audience limit (`crates/adam-store-mongodb/src/memory.rs`)
+
+The owner's default, one document per audience, in a second collection `<collection>_audiences`
+`{_id, scope, audience, seeded, slots: [{rc, at}]}`. `record` = `claim_slot` (`:212`: one `findOneAndUpdate` upsert with a
+pipeline whose `$size` test is the limit) then one upsert of the lesson (`:355`); `retire` (`:408`) = read, conditional write,
+`$pull` of the slot (three). The lesson upsert keys a new document by a deterministic `_id` and finds an old one by
+`(scope, audience, root_cause)`.
+
+The invariant: **a served lesson always has its slot** (the slot is taken before the lesson is written and freed after it is
+retired), so the limit can be met early and never exceeded. Crash windows:
+
+| Crash or failure | What is left | How it converges |
+|---|---|---|
+| after the slot, before the lesson | a slot with no lesson (a free place lost) | the same root cause recorded again finds its slot; a writer that meets a full audience **reconciles** (`:277`: one read of the served lessons, one pipeline update dropping the slots no served lesson backs and older than `SLOT_GRACE`, 60 s), then claims again |
+| after the retirement, before the `$pull` | a slot held by a retired lesson | `retire` again always pulls; a `record` of it serves it again under that slot; the reconcile drops it |
+| a document written before this layout | no audience document | the pipeline claims nothing while `seeded` is not true; the first `record` seeds the slots from the served lessons (`:257`), then claims |
+| two first writers of one audience | both upsert the document | the loser gets a duplicate key and goes round once |
+
+The assumption, as with SQLite's five-minute body slot: a writer does not stall longer than the grace between its two calls
+(otherwise a reconcile could free its slot and the limit be exceeded by one). `retire` of a retired lesson costs a read and a pull.
+
+Cases (`crates/adam-store-mongodb/tests/memory.rs`): `sixteen_writers_on_one_audience_stay_within_its_limit` (`:278`, limit 4,
+five rounds: 4 stored and 12 `AudienceFull`; it **fails on the load-then-write form**, which stored 16), `sixteen_writers_of_one_root_cause_leave_one_lesson`
+(`:316`), `a_slot_without_a_lesson_converges` (`:359`), `a_retired_lessons_slot_is_freed_by_retiring_again` (`:401`),
+`lessons_without_an_audience_document_are_counted` (`:429`), and the existing `memory_conformance` cases.
+
+### D1: `adam-memory-redis` (`crates/adam-memory-redis/src/lib.rs`)
+
+`RECORD` (`:90`) and `RETIRE` (`:116`) are the two scripts, `RedisMemory::run` (`:229`) the one call; `recall` (`:285`) is one
+`HVALS`; `connection` (`:207`) is the shared multiplexed connection (dropped on a connection error). `redis::Script` is
+`EVALSHA` with `SCRIPT LOAD` on `NOSCRIPT` (the crate's own behaviour: it loads then calls again, not an `EVAL` fallback; the
+effect is the same), the `script` feature joins the workspace's `redis`, `sha1_smol` joins `Cargo.lock`. The single key is in
+`KEYS` (cluster-safe: *unverified* on a cluster, there is none here). The scripts count with `cjson` and edit the stored text by
+plain replacement (`created`, and `state`, `retired_at`, `updated`), because Redis's Lua JSON encodes an empty list as an object.
+A script that does not find the text it expects answers `Corrupt`. Run: Redis 7.0.15. Cases (`tests/redis.rs`):
+`sixteen_writers_on_one_audience_stay_within_its_limit` (`:141`), `a_flushed_script_cache_is_loaded_again` (`:177`),
+`the_scripts_keep_the_stored_lesson_whole` (`:210`), and the 17 conformance cases.
+
+### Mutations run (each edit made alone, then the crate's suite)
+
+| Mutation | Failing cases |
+|---|---|
+| (Mongo memory) the pipeline's `$size` limit test removed | `sixteen_writers_on_one_audience_stay_within_its_limit`, `a_full_audience_refuses_another_lesson`, `a_full_audience_refuses_a_revived_lesson`, `a_slot_without_a_lesson_converges`, `lessons_without_an_audience_document_are_counted` |
+| (Mongo memory) the "root cause already holds a slot" test removed | `sixteen_writers_of_one_root_cause_leave_one_lesson` |
+| (Mongo memory) seeding removed | every case that records (no claim ever succeeds) |
+| (Mongo memory) the grace made unreachable / the backed set ignored | `a_slot_without_a_lesson_converges`, `sixteen_writers_on_one_audience_stay_within_its_limit` / `lessons_without_an_audience_document_are_counted` |
+| (Mongo memory) no reconcile; `retire` does not free the slot | `a_slot_without_a_lesson_converges`; `a_retired_lessons_slot_is_freed_by_retiring_again` and two conformance cases |
+| (Mongo store) the journal's fill-if-absent removed (a replay overwrites) | `journal_first_writer_wins`, `journal_concurrent_writers_agree`, `a_journal_entry_is_one_write_and_one_check` |
+| (Mongo store) no run check after the journal write / the push put | `journal_requires_run`, `push_put_requires_the_run` and their round-trip cases |
+| (Mongo store) the activity counts every lease; the pinned claim does not set the owner | `activity_counts_a_claimed_run_and_reports_the_next_schedule`; five pinned cases |
+| (Mongo store) the claim without its lease condition | the suite does not finish: the claim leases one run `limit` times (stopped after a timeout) |
+| (Redis) the limit check removed; retired lessons counted as served | `a_full_audience_refuses_another_lesson`, `a_full_audience_refuses_a_revived_lesson`, `sixteen_writers_on_one_audience_stay_within_its_limit`; the first two |
+| (Redis) the creation time not kept; the retirement keeps the state | `a_record_lands_once_for_one_key`, `a_retired_lesson_is_kept_and_not_served`, `the_scripts_keep_the_stored_lesson_whole`; four conformance cases and `a_flushed_script_cache_is_loaded_again` |
+
+### Run in phase D
+
+`cargo test -p adam-store-mongodb --features memory --no-fail-fast` against a standalone `mongod` 8.0.4 (tarball in a scratch
+directory, not installed; **5.0 was not run**, CI does): unit 30, conformance 90, memory 21, all pass.
+`cargo test -p adam-memory-redis` against `redis-server` 7.0.15: conformance 17, redis 6, all pass. SQLite: unit 1, conformance 84,
+process 2, rules 14, schema 4. The workspace gates are in the pull request.
+
+### Deviations (2026-11-29)
+
+* **The SQLite regression was largely measurement.** See [the section above](#phase-d-sqlite-the-claim-regression-2026-11-29): the
+  statement forms were fixed (a claim is half the VM steps), but in a release build the phase C store was already no slower.
+* **Journal and push put stay two operations** (write, check), by the purge's order, not one (the survey's hope of a "conditional
+  upsert"): a transaction would be needed, and a `$merge` guard is not airtight (above).
+* **Redis: `Script`, not a hand-written `EVAL` fallback**, and no `FUNCTION`.
+* **MongoDB memory gained a collection** (`<collection>_audiences`) and a 60-second assumption; the owner may prefer lessons
+  embedded in the audience document (no windows, no grace; a migration of old documents and a 16 MiB bound that 128 lessons of
+  a few KiB stay far under). That is one change of `memory.rs`.
+
 ## The survey: `adam-store-postgres`, operation by operation
 
 The form is the decision's: **built** (0082), **fn-sql** (`LANGUAGE sql`), **fn-plpgsql**, **Rust** (stays).
@@ -549,8 +655,8 @@ loop. Complication: the keyspace is one hash per audience (`key()` at `:135`), w
 | Adapter | Where | Today | After |
 |---|---|---|---|
 | `PgMemory` | `crates/adam-store-postgres/src/memory.rs:242` (`record_stored`), `:313`, `:328` | a transaction of three statements: lock the scope and audience, count, upsert | fn-plpgsql `memory_record`, fn-sql `memory_recall`, `memory_retire` (M1); the limit inside |
-| `MongoMemory` | `crates/adam-store-mongodb/src/memory.rs:128`–`:210` | **load all, decide in Rust, then `replace_one` or `insert_one`: not atomic** | see complications |
-| `RedisMemory` | above | WATCH loop | script |
+| `MongoMemory` | `crates/adam-store-mongodb/src/memory.rs:128`–`:210` | **load all, decide in Rust, then `replace_one` or `insert_one`: not atomic** | **built** (phase D): an audience document with slots, [above](#m1-for-mongodb-the-audience-limit-cratesadam-store-mongodbsrcmemoryrs) |
+| `RedisMemory` | above | WATCH loop | **built** (phase D): two scripts |
 | Evidence adapters | not built (ADR 0093 S2 has `InProcessEvidence` only) | — | the same shape: `submit` upserts by `(promotion id, scope label)`, `gather` is a read |
 
 ### `adam-notify-postgres`
@@ -605,11 +711,11 @@ one statement; it stays. It is not a store write path: the pgmq wait uses `NOTIF
 | R1 | the existing read cases (`body_*`, listing, `activity`, `open_run_for_conversation`); a new `one_statement_per_operation` counting test; `every_function_is_created_and_answers` | a read function that ignores `served`; a count of 2 |
 | K1 | new `commit_retry_after_a_lost_acknowledgement_lands_once`, `commit_different_write_same_version_conflicts`; `concurrent_commits_single_winner` | the key compare removed; the key compared but not stored |
 | L1 | `claim_is_exclusive_under_concurrency`, `concurrent_commits_single_winner`, `conversation_race_single_winner`, a `pg_locks` case per function | the lock removed from `commit_run`; `SKIP LOCKED` removed from a claim |
-| M1 | `memory_conformance!`, a new 16-writers-one-audience case for each adapter | the limit check after the write; (Mongo) the load and replace form must fail the new case before it is replaced |
+| M1 (PostgreSQL phase B, MongoDB and Redis phase D) | `memory_conformance!`, a 16-writers-one-audience case for each adapter | the limit check after the write; (Mongo) the load and replace form must fail the new case before it is replaced |
 | Q1 | `store_conformance!` with `queue`, the concurrency suite, a stalled-consumer redelivery case | the result row not written; two consumers without the version compare |
 | L2 (built, phase C) | the SQLite suite; `every_statement_is_prepared_through_the_cache`; `statements_per_operation_stay_within_the_budget` | the `format!` of a statement moved back into a call (the source count fails) |
-| G1 | the Mongo suite; the `counted()` test per operation | — |
-| D1 | `memory_conformance!` on Redis; 16 writers | the script returning before the limit check |
+| G1 (built, phase D) | the Mongo suite; `round_trip_tests` per operation | the journal's fill-if-absent, the run checks, the activity's lease test, the pinned owner removed (table above) |
+| D1 (built, phase D) | `memory_conformance!` on Redis; 16 writers; the script cache flushed | the limit check removed; the creation time dropped |
 | B1 | the recorded table | — |
 
 ## The stronger tests (not this ADR)
