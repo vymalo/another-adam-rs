@@ -2279,17 +2279,20 @@ helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --
   --set config.memoryPromotion.mode=builtin > "$out"
 check "a split render gives the workers the promotion" dhas StatefulSet 'name: MEMORY_PROMOTION$'
 check "... and the control plane none of it" dlacks Deployment 'MEMORY_PROMOTION'
-pr="helm template coder $chart --set image.tag=sha-abc1234"
-check "a mode that is not off, builtin or a2a is refused" fails $pr --set config.memoryPromotion.mode=sometimes
-check "a pass with no L2 is refused" fails $pr --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin
-check "a pass with no L1 folder is refused" fails $pr --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.memoryPromotion.mode=builtin
-a2a="$pr --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=a2a"
-check "a2a without a url is refused" fails $a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
-check "a2a without a token Secret is refused" fails $a2a --set config.memoryPromotion.url=https://judge.example
-check "a2a with a plain http url off loopback is refused" fails $a2a --set config.memoryPromotion.url=http://judge.example --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
-check "a2a with a loopback http url is accepted" $a2a --set config.memoryPromotion.url=http://127.0.0.1:9000/a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
-check "a token Secret without its key is refused" fails $a2a --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.tokenSecret.name=j
-check "a delegate url beside mode builtin is refused" fails $pr --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.url=https://judge.example
+promo() { helm template coder "$chart" --set image.tag=sha-abc1234 "$@"; }
+check "a mode that is not off, builtin or a2a is refused" fails promo --set config.memoryPromotion.mode=sometimes
+check "a pass with no L2 is refused" fails promo --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin
+check "a pass with no L1 folder is refused" fails promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.memoryPromotion.mode=builtin
+promo_a2a() {
+  promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m \
+    --set config.memoryPromotion.mode=a2a "$@"
+}
+check "a2a without a url is refused" fails promo_a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a2a without a token Secret is refused" fails promo_a2a --set config.memoryPromotion.url=https://judge.example
+check "a2a with a plain http url off loopback is refused" fails promo_a2a --set config.memoryPromotion.url=http://judge.example --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a2a with a loopback http url is accepted" promo_a2a --set config.memoryPromotion.url=http://127.0.0.1:9000/a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a token Secret without its key is refused" fails promo_a2a --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.tokenSecret.name=j
+check "a delegate url beside mode builtin is refused" fails promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.url=https://judge.example
 
 # The turn key (adam ADR 0068): from the ExternalSecret only, mounted as a file, in every role.
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
