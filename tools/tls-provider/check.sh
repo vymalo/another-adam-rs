@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# A host that installs its own TLS provider builds adam-model-openai and adam-model-oauth with
-# `--no-default-features`: neither may then link aws-lc-rs. adam-engine is checked over its normal
+# A host that installs its own TLS provider builds adam-model-openai, adam-model-responses and adam-model-oauth with
+# `--no-default-features`: none may then link aws-lc-rs. adam-engine is checked over its normal
 # dependencies (the embedded set); its example's dev-dependency on adam-model-openai is the host's own choice. `self-test` plants the feature and expects a failure.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-PACKAGES='adam-model-openai adam-model-oauth adam-engine'
+PACKAGES='adam-model-openai adam-model-responses adam-model-oauth adam-engine'
 
 check() {
   local found=0 out
