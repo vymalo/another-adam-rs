@@ -1445,10 +1445,18 @@ mod tests {
                 "mongodb://localhost:27017/adam",
                 adam_service::MemoryStore::Mongo("mongodb://localhost:27017/adam".into()),
             ),
+            (
+                "redis://:hunter2@cache:6379/0",
+                adam_service::MemoryStore::Redis("redis://:hunter2@cache:6379/0".into()),
+            ),
+            (
+                "rediss://cache:6380",
+                adam_service::MemoryStore::Redis("rediss://cache:6380".into()),
+            ),
         ] {
             assert_eq!(store(url).unwrap(), Some(want), "{url}");
         }
-        let err = store("redis://localhost").unwrap_err();
+        let err = store("memcached://localhost").unwrap_err();
         assert!(
             err.problems.iter().any(|p| p.contains("MEMORY_URL")),
             "{err}"
@@ -1461,7 +1469,7 @@ mod tests {
         // A control plane runs no workers and reads none of it.
         let mut vars = full();
         vars.insert("ROLE", "control-plane");
-        vars.insert("MEMORY_URL", "redis://localhost");
+        vars.insert("MEMORY_URL", "memcached://localhost");
         assert!(parse(&vars).is_ok());
     }
 

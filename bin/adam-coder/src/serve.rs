@@ -379,6 +379,28 @@ async fn l2_memory(
                 }
             }
         }
+        // `open` only parses the URL and connects on each call: an unreachable server shows as a
+        // failed recall or record, which the lesson memory's callers already survive.
+        adam_service::MemoryStore::Redis(url) => {
+            redis_l2(url, settings, scope).map(|l2| crate::tools::LessonMemory::new(Arc::new(l2)))
+        }
+    }
+}
+
+/// The Redis L2 `MEMORY_URL` names. `RedisMemory::open` parses the URL and connects on each call,
+/// so an unreachable server shows as a failed recall or record, which the lesson memory's callers
+/// already survive; a URL that does not parse is a warning and no lessons.
+fn redis_l2(
+    url: &str,
+    settings: adam_memory::LessonSettings,
+    scope: adam_memory::MemoryScope,
+) -> Option<adam_memory_redis::RedisMemory> {
+    match adam_memory_redis::RedisMemory::open(url, settings, scope) {
+        Ok(l2) => Some(l2),
+        Err(error) => {
+            tracing::warn!(%error, "the L2 memory cannot be reached; runs serve no lessons");
+            None
+        }
     }
 }
 
@@ -697,5 +719,36 @@ mod tests {
         );
         let none = deployment.lower(&folder_budget(None, None, None));
         assert_eq!(none, deployment);
+    }
+
+    /// A `redis://` `MEMORY_URL` builds an L2 that records a lesson and recalls it. Needs a Redis
+    /// (`ADAM_TEST_REDIS_URL`); skipped when unset, a failure under `ADAM_TEST_REQUIRE_DB=1`.
+    #[tokio::test]
+    async fn a_redis_memory_url_builds_an_l2_that_records_and_recalls() {
+        use adam_memory::{Audience, LessonDraft, LessonProvenance, Memory};
+        let Some(url) = adam_core::testing::test_env("ADAM_TEST_REDIS_URL") else {
+            return;
+        };
+        let settings =
+            adam_memory::LessonSettings::new(adam_memory::Scrubber::new(|t: &str| t.to_owned()));
+        let l2 = redis_l2(
+            &url,
+            settings,
+            adam_memory::MemoryScope::new("adam-coder-redis-test"),
+        )
+        .expect("the URL parses")
+        .with_key_prefix(format!("adam-bin-test:coder:{}", std::process::id()));
+        let audience = Audience::new("redis-url-test");
+        let draft = LessonDraft::new(
+            audience.clone(),
+            "a root cause",
+            LessonProvenance::new(["a source"], "reviewed"),
+        );
+        l2.record(draft).await.expect("records");
+        let lessons = l2.recall(&audience).await.expect("recalls");
+        assert!(
+            lessons.iter().any(|l| l.root_cause == "a root cause"),
+            "{lessons:?}"
+        );
     }
 }

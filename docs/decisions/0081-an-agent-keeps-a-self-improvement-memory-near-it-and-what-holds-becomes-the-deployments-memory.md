@@ -5,6 +5,8 @@ Nothing was built when this was accepted; M1, M2a, the M4 memory tools (partly),
 and Redis adapters are built since (see the amendments below). The evidence behind this page (the paper, the
 code it was checked against, the code index, the proposals for a memory protocol) is in [the agent page](../../.agents/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md).
 
+**Amended 2026-11-29.** `MEMORY_URL` now takes `redis://` and `rediss://` in `adam-agent` and `adam-coder` (`MemoryStore::Redis`, the `adam-memory-redis` adapter, scope the agent's name).
+
 **Amended 2026-11-28 (ANR-1292).** The PostgreSQL L2 adapter is built: `PgMemory`, the `memory`
 feature of `adam-store-postgres`, one configured scope per adapter over one `memory_lesson` table
 (schema version 10 of the run store's database), proved by `memory_conformance!` with two scopes on

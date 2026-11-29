@@ -217,6 +217,8 @@ pub enum MemoryStore {
     Mongo(String),
     /// A PostgreSQL database, by its connection string.
     Postgres(String),
+    /// A Redis server (`redis://`, or `rediss://` over TLS), by its URL.
+    Redis(String),
 }
 
 impl std::fmt::Debug for MemoryStore {
@@ -225,6 +227,7 @@ impl std::fmt::Debug for MemoryStore {
         match self {
             Self::Mongo(_) => f.write_str("MemoryStore::Mongo(<url>)"),
             Self::Postgres(_) => f.write_str("MemoryStore::Postgres(<url>)"),
+            Self::Redis(_) => f.write_str("MemoryStore::Redis(<url>)"),
         }
     }
 }
@@ -250,9 +253,12 @@ pub fn parse_memory_url(
     if url.starts_with("postgres://") || url.starts_with("postgresql://") {
         return Some(MemoryStore::Postgres(url.to_owned()));
     }
+    if url.starts_with("redis://") || url.starts_with("rediss://") {
+        return Some(MemoryStore::Redis(url.to_owned()));
+    }
     problems.push(format!(
         "{MEMORY_URL_ENV} must name a store this build has an adapter for: `mongodb://`, \
-         `mongodb+srv://`, `postgres://` or `postgresql://` (a URL is never logged; unset it for \
+         `mongodb+srv://`, `postgres://`, `postgresql://`, `redis://` or `rediss://` (a URL is never logged; unset it for \
          L1 alone)"
     ));
     None
@@ -2458,12 +2464,14 @@ mod tests {
             ("mongodb+srv://cluster.example/adam", "Mongo"),
             ("postgres://localhost:5432/adam", "Postgres"),
             ("postgresql://localhost:5432/adam", "Postgres"),
+            ("redis://localhost:6379", "Redis"),
+            ("rediss://cache.example:6380/1", "Redis"),
         ] {
             let (found, problems) = run(Some(url));
             assert_eq!(problems, Vec::<String>::new(), "{url}");
             let store = found.unwrap_or_else(|| panic!("{url} parses"));
             let carried = match &store {
-                MemoryStore::Mongo(u) | MemoryStore::Postgres(u) => u,
+                MemoryStore::Mongo(u) | MemoryStore::Postgres(u) | MemoryStore::Redis(u) => u,
             };
             assert_eq!(carried, url, "{url}");
             assert_eq!(
@@ -2472,7 +2480,7 @@ mod tests {
                 "the URL never reaches a log"
             );
         }
-        let (found, problems) = run(Some("redis://localhost:6379"));
+        let (found, problems) = run(Some("memcached://localhost:11211"));
         assert_eq!(found, None);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].starts_with("MEMORY_URL"), "{problems:?}");
