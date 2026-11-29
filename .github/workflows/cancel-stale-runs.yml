@@ -92,7 +92,7 @@ jobs:
                   echo "::warning::could not cancel run $id"
                 fi
               done
-              [ "$total" -lt 100 ] && break
+              if [ "$total" -lt 100 ]; then break; fi
               page=$((page + 1))
             done
           done
