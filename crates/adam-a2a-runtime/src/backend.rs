@@ -1075,12 +1075,22 @@ impl RuntimeTaskBackend {
 
     /// Every artifact of `view` as A2A serves it. A file whose blob is gone is left out (the run
     /// is intact; that one artifact cannot be served).
+    ///
+    /// The blobs are fetched eight at a time, in order: a run with twenty artifacts used to pay
+    /// twenty round trips one after the other (ANR-1669).
     pub(crate) async fn artifacts_of(&self, view: &RunView) -> Vec<a2a::Artifact> {
         let mut artifacts = Vec::with_capacity(view.artifacts.len());
-        for artifact in &view.artifacts {
-            if let Some(artifact) = self.artifact_of(artifact).await {
-                artifacts.push(artifact);
+        for chunk in view.artifacts.chunks(8) {
+            let mut pending = Vec::with_capacity(chunk.len());
+            for artifact in chunk {
+                pending.push(self.artifact_of(artifact));
             }
+            artifacts.extend(
+                futures::future::join_all(pending)
+                    .await
+                    .into_iter()
+                    .flatten(),
+            );
         }
         artifacts
     }
