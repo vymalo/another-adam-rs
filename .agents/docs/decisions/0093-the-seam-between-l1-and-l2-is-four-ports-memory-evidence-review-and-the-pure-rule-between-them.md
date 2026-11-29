@@ -159,6 +159,55 @@ The suite and the double that fails each case:
 | `evidence_counts_the_observed_attempts_in_the_window` | `rule_doubles::window_blind_evidence` |
 | `the_default_policy_matches_adr_0081`, `exactly_at_each_threshold_is_a_candidate`, `below_the_scopes_threshold_is_not_a_candidate`, `candidates_come_in_a_stable_order`, `evidence_bounds_merges_and_falls_back`, `evidence_leaves_what_may_not_leave_l1`, `evidence_is_never_refused_by_submit`, `a_resubmitted_pass_makes_one_candidate` | the reference passes them; the rule is `promotion.rs`'s |
 
+
+## Amended 2026-11-29: S4 is built
+
+Slice S4 (decision 5) is in: the `Reviewer` port, its closed `Verdict`, `ReviewError`, the pure step to a lesson and the test
+reviewers. **No agent-backed reviewer, no pass and no wiring** (0081's M7 and M8); nothing outside the tests calls a reviewer. No
+existing trait or value changed and no dependency was added (`Cargo.lock` untouched), so nobody breaks. The seam S1 to S4 is
+complete.
+
+| Change | Where | Proof |
+|---|---|---|
+| `Reviewer` (`review(&Candidate) -> Result<Verdict, ReviewError>`, `#[async_trait]`, `Send + Sync + 'static`), `DynReviewer`, the `Arc<T>` forwarding impl, `Verdict`, `MAX_REASON_BYTES`, `ReviewError`, `lesson_draft` | `crates/adam-memory/src/reviewer.rs` | its unit tests: the reason bound equals `LessonLimits::default().field_bytes`, the reason checks, the `ReviewError` class table, a rejection never yields a draft, an approved draft is recorded `Active`, a blank reviewer is refused by `record` |
+| `ApproveAll`, `RejectAll`, `UnreachableReviewer`, `candidate()`, `reviewer_cases`, `reviewer_conformance!`, `reviewer_doubles` | `crates/adam-memory-testkit/src/reviewer.rs` | `crates/adam-memory/tests/reviewer.rs` (the macro against the test reviewers); the testkit's `reviewer_tests`: each double fails its case, and the S4 proof below |
+
+**The S4 proof** ("a rejected candidate is never recorded; a reviewer error carries a class"), in the testkit's `reviewer_tests`:
+`a_rejected_candidate_is_never_recorded` runs `candidates()`, `RejectAll`, `lesson_draft` and finds `InProcessMemory` empty;
+`an_approved_candidate_is_one_active_lesson` records one `Active` lesson with the candidate's labels as sources (twice, still one);
+`a_reviewer_error_carries_a_class_and_records_nothing` runs `UnreachableReviewer` and gets `ErrorClass::Transient`, retryable.
+
+Decisions the slice made where the ADRs were open:
+
+* **Where a reason is checked.** At construction, by the reviewer's side: `Verdict::approve` and `Verdict::reject` return
+  `ReviewError::EmptyReason` (blank after trim) or `ReasonTooLong` (over `MAX_REASON_BYTES`, 1024 bytes). The bound is a lesson
+  field's (`LessonLimits::default().field_bytes`), a constant here and not the deployment's configured limit, because a verdict
+  is not stored; a unit test pins the two equal. The variants stay public (CLAUDE.md rule 3: a closed enum a host matches
+  exhaustively), so a value can be built by hand: `Verdict::validate` checks one, the conformance case
+  `a_verdict_always_has_a_bounded_reason` holds every adapter to it, and `lesson_draft` fails closed (`None`) for an approval that
+  fails it. A bad reason is an error, never a silent verdict.
+* **`ReviewError`.** `Unavailable { source }` is `Transient` (the model is unreachable, a timeout); `EmptyReason`,
+  `ReasonTooLong` and `Malformed { reason }` are `Invalid` (it answered badly). `#[non_exhaustive]` like `MemoryError`, with an
+  exhaustive class test. Nothing maps to `Reject`: the pass records a rejection as a decision and retries an error.
+* **`lesson_draft(candidate, verdict, reviewer: &str) -> Option<LessonDraft>`.** `Some` only for `Approve`; the draft has the
+  candidate's audience, root cause and remedy, an **empty rationale** (the reviewer's reason is the reviewer's: the pass logs it,
+  L2 does not serve it) and no anchors. Provenance: sources are the candidate's `l1_scopes` (opaque labels), the **review label is
+  `reviewer` alone**, not `"<reviewer>: <reason>"`: 0081 decision 9 names "the reviewer's alias, or the run", and a reason of 1 KiB
+  would push a joined label over the same 1 KiB field bound `prepare` applies to a label. A plain `&str`, not a `ReviewId` newtype:
+  `LessonProvenance::review` is a `String` already. A blank `reviewer` is refused by `Memory::record` (`EmptyField`), tested.
+* **The recorded lesson's state.** `prepare` stamps `Active`, so `Memory::record` of an approved draft is the approval: the lesson
+  is served at once and the pass has no promotion step. `Proposed` stays a state the port never writes (0081 decisions 8 and 9;
+  `candidates` still treats a `Proposed` lesson as blocking). `Memory`'s semantics did not change. A retried pass records the same
+  root cause and updates the one lesson (`created` kept).
+* **The macro.** `reviewer_conformance!` is kept because an agent-backed reviewer can fail three ways a type does not stop (a blank
+  reason, state across reviews, "cannot answer" becoming a `Reject`), and each has a double that fails the case. It never compares
+  verdicts (a model is not deterministic). The unreachable case runs only when the adapter passes a second `fn() -> DynReviewer`
+  built on the same adapter pointed at nothing, since that cannot be induced generically.
+* **`Candidate` is `#[non_exhaustive]`**, so the testkit cannot build one: `candidate()` makes one through `candidates()` over
+  `record(..)`, and the unit tests inside `adam-memory` build it by literal.
+* **Not done, on purpose:** an agent-backed reviewer, the pass that runs `evidence`, `submit`, `gather`, `candidates`, `review`
+  and `record`, and any wiring or binary change (0081's M7 and M8).
+
 ## What exists today
 
 | Fact | Where |

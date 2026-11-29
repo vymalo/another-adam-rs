@@ -39,6 +39,12 @@
 //! rule, or a host's wrapper, is held to the same cases by passing its own. The cases are in
 //! [`promotion_cases`] and the doubles they must reject in [`rule_doubles`].
 //!
+//! [`reviewer_conformance!`] writes the cases of the [`Reviewer`](adam_memory::Reviewer) port (ADR 0093
+//! decision 5, slice S4): a verdict's reason is non-blank and bounded, one candidate reviewed twice is
+//! reviewed independently, and (given an unreachable instance) a reviewer that cannot answer is a
+//! `Transient` error, never a `Reject`. [`ApproveAll`], [`RejectAll`] and [`UnreachableReviewer`] are
+//! test-only reviewers, never a default; [`reviewer_doubles`] holds the reviewers the cases must reject.
+//!
 //! Each case is a function here, so each suite is compiled once and the macro only names it.
 //!
 //! ```ignore
@@ -94,10 +100,14 @@
 
 pub mod doubles;
 mod promotion;
+mod reviewer;
 
 pub use promotion::{
     CandidatesFn, EvidenceFn, Rule, days_ago, lesson, promotion_cases, promotion_now, record,
     rule_doubles,
+};
+pub use reviewer::{
+    ApproveAll, RejectAll, UnreachableReviewer, candidate, reviewer_cases, reviewer_doubles,
 };
 
 use std::time::Duration;
@@ -2903,5 +2913,164 @@ mod promotion_tests {
         .await
         .is_err();
         assert!(failed);
+    }
+}
+
+#[cfg(test)]
+mod reviewer_tests {
+    use super::*;
+    use adam_memory::{
+        InProcessMemory, LessonSettings, LessonState, Memory, MemoryScope, PromotionPolicy,
+        Reviewer, Scrubber, candidates, lesson_draft,
+    };
+
+    fn candidates_found() -> Vec<adam_memory::Candidate> {
+        let a = audience("adam-coder");
+        let clean = [Outcome::Success; 3];
+        let root = "the lockfile was stale";
+        let records = [
+            record(&a, "l1-a", root, (3, 0, 3, 2), &clean, 1),
+            record(&a, "l1-b", root, (3, 0, 2, 1), &clean, 2),
+        ];
+        candidates(&records, &[], &PromotionPolicy::default(), promotion_now())
+    }
+
+    fn memory() -> InProcessMemory {
+        InProcessMemory::new(
+            LessonSettings::new(Scrubber::new(|text| text.to_owned())),
+            MemoryScope::new("release-1"),
+        )
+    }
+
+    /// Review every candidate and record the approved ones, as the pass will.
+    async fn pass(
+        reviewer: &dyn Reviewer,
+        memory: &InProcessMemory,
+    ) -> Result<usize, adam_memory::ReviewError> {
+        let mut recorded = 0;
+        for candidate in candidates_found() {
+            let verdict = reviewer.review(&candidate).await?;
+            if let Some(draft) = lesson_draft(&candidate, &verdict, "test-reviewer") {
+                memory.record(draft).await.expect("a valid draft");
+                recorded += 1;
+            }
+        }
+        Ok(recorded)
+    }
+
+    #[tokio::test]
+    async fn a_rejected_candidate_is_never_recorded() {
+        assert_eq!(candidates_found().len(), 1);
+        let memory = memory();
+        assert_eq!(pass(&RejectAll::default(), &memory).await.unwrap(), 0);
+        assert!(
+            memory
+                .recall(&audience("adam-coder"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_approved_candidate_is_one_active_lesson() {
+        let memory = memory();
+        assert_eq!(pass(&ApproveAll::default(), &memory).await.unwrap(), 1);
+        // A retried pass is one lesson.
+        assert_eq!(pass(&ApproveAll::default(), &memory).await.unwrap(), 1);
+        let lessons = memory.recall(&audience("adam-coder")).await.unwrap();
+        assert_eq!(lessons.len(), 1);
+        assert_eq!(lessons[0].state, LessonState::Active);
+        assert_eq!(lessons[0].provenance.sources, ["l1-a", "l1-b"]);
+        assert_eq!(lessons[0].provenance.review, "test-reviewer");
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_error_carries_a_class_and_records_nothing() {
+        let memory = memory();
+        let error = pass(&UnreachableReviewer, &memory).await.unwrap_err();
+        assert_eq!(error.class(), ErrorClass::Transient);
+        assert!(error.class().is_retryable());
+        assert!(
+            memory
+                .recall(&audience("adam-coder"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    reviewer_conformance!(approve, unreachable);
+
+    fn approve() -> adam_memory::DynReviewer {
+        std::sync::Arc::new(ApproveAll::default())
+    }
+
+    fn unreachable() -> adam_memory::DynReviewer {
+        std::sync::Arc::new(UnreachableReviewer)
+    }
+
+    mod reject_all_conforms {
+        use super::*;
+        fn approve() -> adam_memory::DynReviewer {
+            std::sync::Arc::new(RejectAll::default())
+        }
+        reviewer_conformance!(approve);
+    }
+
+    async fn rejects<F, Fut>(case: F, double: impl Reviewer) -> bool
+    where
+        F: FnOnce(adam_memory::DynReviewer) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        tokio::spawn(case(std::sync::Arc::new(double)))
+            .await
+            .is_err()
+    }
+
+    #[tokio::test]
+    async fn a_blank_reason_fails_the_reason_case() {
+        assert!(
+            rejects(
+                |r| async move { reviewer_cases::a_verdict_always_has_a_bounded_reason(&*r).await },
+                reviewer_doubles::BlankReasonReviewer
+            )
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn hidden_state_fails_the_twice_case() {
+        assert!(
+            rejects(
+                |r| async move {
+                    reviewer_cases::the_same_candidate_twice_is_reviewed_independently(&*r).await;
+                },
+                reviewer_doubles::OneShotReviewer::default()
+            )
+            .await
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reject_for_unreachable_and_a_wrong_class_fail_the_unreachable_case() {
+        for double in [
+            std::sync::Arc::new(reviewer_doubles::RejectsWhenUnreachable)
+                as adam_memory::DynReviewer,
+            std::sync::Arc::new(reviewer_doubles::UnreachableAsInvalid),
+        ] {
+            let failed = tokio::spawn(async move {
+                reviewer_cases::an_unreachable_reviewer_is_a_transient_error(&*double).await;
+            })
+            .await
+            .is_err();
+            assert!(failed);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_test_reviewers_pass_the_cases_they_can() {
+        reviewer_cases::a_verdict_always_has_a_bounded_reason(&RejectAll::default()).await;
+        reviewer_cases::an_unreachable_reviewer_is_a_transient_error(&UnreachableReviewer).await;
     }
 }

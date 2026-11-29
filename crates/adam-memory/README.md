@@ -7,7 +7,7 @@ sessions and reached over the network, keyed within the adapter's configured sco
 
 [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b). The `Evidence`
-port is slice S2, and the pure promotion rule slice S3, of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
+port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port slice S4, of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## What is in it
 
@@ -50,6 +50,11 @@ port is slice S2, and the pure promotion rule slice S3, of [ADR 0093](../../docs
 | `evidence(problems, audience, l1_scope, &policy, &limits, now)` | Pure: one L1 scope's problems to `Vec<EvidenceDraft>` (counts of the attempts *observed* within the window), what the pass `submit`s. Never a draft `submit` refuses. |
 | `candidates(records, lessons, &policy, now)` | Pure: every L1 scope's evidence and L2's lessons to `Vec<Candidate>`, in promotion id order. |
 | `Candidate` | A value, not a stored record: promotion id, the one audience, root cause and remedy, summed successes, failures, runs and conversations, the sorted labels of the L1 scopes that contributed, the Wilson lower bound. |
+| `Reviewer` | The reviewer port, `#[async_trait]`: `review(&Candidate) -> Result<Verdict, ReviewError>`. `Send + Sync + 'static`. It answers a verdict or an error and **never writes L2**; it needs no state between two reviews. No agent-backed implementation yet (0081's M8): the test reviewers are in `adam-memory-testkit`. |
+| `DynReviewer` | `Arc<dyn Reviewer>`, what the promotion pass is given. |
+| `Verdict` | **Closed** (CLAUDE.md rule 3): `Approve { reason }` or `Reject { reason }`, with `is_approved()` and `reason()`. Build it with `Verdict::approve(reason)` or `Verdict::reject(reason)`, which check the reason (non-blank, at most `MAX_REASON_BYTES` = 1024 = a lesson field's bound) and return `ReviewError` otherwise; a value built by hand is checked with `validate()`. |
+| `ReviewError` | `Unavailable` (the reviewer could not answer: `Transient`), `EmptyReason`, `ReasonTooLong` and `Malformed` (it answered badly: `Invalid`); `#[non_exhaustive]`, `Classify`. **A reviewer that cannot answer is an error, never a `Reject`**: a rejection is recorded as a decision, an error is retried. `ReviewError::unavailable(err)` wraps a reviewer's own error. |
+| `lesson_draft(&candidate, &verdict, reviewer)` | Pure: `Some(LessonDraft)` for an `Approve` whose reason passes `validate()`, `None` for a `Reject`. The draft carries the candidate's audience, root cause and remedy (rationale empty), the candidate's L1 scope labels as sources and `reviewer` alone as the review label. The pass records it with `Memory::record`; the lesson is then `Active`. |
 | `wilson_lower_bound(successes, total, z)` | The lower end of the Wilson score interval; 0 for no trial, no success or a bad `z`. |
 | `MemoryError::backend` | What an adapter wraps its storage failures in: class `Transient` (ADR 0081 decision 12). |
 
@@ -267,6 +272,29 @@ records' audience. Mind the defaults together: 5 clean successes have a Wilson l
 remedy names an address or holds the redaction marker in L1 (no draft), cuts the remedy to the byte bound,
 and takes the remedy of the latest successful attempt (the latest attempt when none succeeded).
 
+### The reviewer
+
+A `Reviewer` judges one `Candidate` and answers a `Verdict`; `lesson_draft` is the only step from a verdict to
+L2, and it is a pure function: the reviewer never writes. Where a reason is checked: **the reviewer's side**,
+by `Verdict::approve`/`reject` (a blank or over-long reason is a `ReviewError`, not a verdict), and again, fail
+closed, by `lesson_draft`, which yields nothing for a hand-built approval that fails `validate()`. The review
+label of the provenance is the reviewer's name alone (0081 decision 9: "the reviewer's alias, or the run"), so a
+long reason can never push a lesson over its field bound; the reason is the pass's to log, and L2 does not keep
+it. `Memory::record` is the approval: a recorded lesson is `Active` (`prepare` stamps it), so the pass has no
+second step; `Proposed` stays a state the port never writes. A retried pass records the same root cause again,
+which updates the one lesson.
+
+```rust
+use adam_memory::{Verdict, lesson_draft};
+# fn demo(candidate: &adam_memory::Candidate) {
+let reject = Verdict::reject("the remedy is a workaround").expect("a reason");
+assert!(lesson_draft(candidate, &reject, "reviewer-1").is_none());
+let approve = Verdict::approve("it holds in two scopes").expect("a reason");
+let draft = lesson_draft(candidate, &approve, "reviewer-1").expect("an approval");
+// `Memory::record(draft).await` stores one active lesson.
+# }
+```
+
 ## Bounds
 
 `Limits::default()` is the ADR's: 64 problems per scope, 16 attempts per problem, 1 KiB a text
@@ -357,11 +385,16 @@ store, likewise.
 [`promotion_conformance!`](../adam-memory-testkit/README.md) against the reference rule, once directly and once
 through an explicit `Rule` (how a host's wrapper is held to the cases). No database or adapter is involved.
 
+`cargo test -p adam-memory --test reviewer` runs
+[`reviewer_conformance!`](../adam-memory-testkit/README.md) against the test reviewers. The unit tests of
+`reviewer.rs` prove that a rejected candidate never yields a draft, that an approved one's draft is recorded
+as one active lesson (also after a retried pass), and the `ReviewError` class table.
+
 The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
 
 ## A new required method
 
-`SiMemory`, `Memory` and `Evidence` are ports: a new required method breaks every implementer. Say so in the
+`SiMemory`, `Memory`, `Evidence` and `Reviewer` are ports: a new required method breaks every implementer. Say so in the
 pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
 implementation.
 
@@ -380,6 +413,8 @@ broke both ports** (decisions 1 and 2), and every implementer must change:
 * `si_memory_conformance!` and `memory_conformance!` expand `#[tokio::test]` cases and take an `async fn`
   factory (the calling crate needs `tokio` as a dev-dependency, see
   [`adam-memory-testkit`](../adam-memory-testkit/README.md)).
+
+**Slice S4 of the same ADR added `Reviewer`** (decision 5) and breaks nobody: a new port, `Verdict`, `ReviewError` and `lesson_draft`; no existing trait or value changed.
 
 **Slice S3 of the same ADR added the pure rule** (`PromotionPolicy`, `evidence`, `candidates`, `Candidate`, `wilson_lower_bound`) and breaks nobody: no trait and no existing value changed.
 
