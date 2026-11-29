@@ -41,24 +41,27 @@
 //!   so a head never names a partial set. A duplicate slot is resolved by content and age: an
 //!   identical foreign row is adopted, a differing one older than the orphan grace is collected and
 //!   the insert retried once, and a live attempt's differing row is a `Conflict`.
-//! * Journal: `insertOne` with a deterministic `_id = "<run>:<seq>"`; a duplicate key means an
-//!   earlier writer won, and their entry is read back and returned. After an insert, one check
-//!   that the run still exists (a purge that removed it must not leave an orphan), so a journaled
-//!   step is two round trips rather than the four of read, check, insert, check.
+//! * Journal: one upsert on the deterministic `_id = "<run>:<seq>"`, `findOneAndUpdate` with an
+//!   update pipeline that fills the fields only when the entry is not stored, asked for the
+//!   document as it was before. `null` means this call wrote it: one check follows that the run
+//!   still lives and is not being purged (a purge tombstones the run before it deletes the journal,
+//!   so the check after the write is safe), and the entry goes back out when it does not. A
+//!   document means an earlier writer won: it is compared and returned, one round trip.
 //! * Blobs: `insertOne` on `_id = <digest>`; a duplicate key is a no-op, because the bytes behind
 //!   a digest never change. The references are one unordered `insertMany`, duplicates ignored.
-//! * Claiming: read a page of due candidates, then `updateMany` them with the
-//!   due/lease conditions re-checked in the filter and a fresh `lease_token`,
-//!   then read back what carries that token. MongoDB re-evaluates the filter
-//!   per document under its write lock, so two workers can't both lease a run.
+//! * Claiming: one `findOneAndUpdate` per run leased (filter: due, no live lease, not busy; sort:
+//!   `sched_at`, `_id`), which returns the document it leased and ends at the first `null`.
+//!   MongoDB re-evaluates the filter under the document's lock, so two workers can't both lease a
+//!   run, with no candidate read, no read-back and no retry.
 //! * Owner: a pinned claim (`ClaimScope::Pinned`) adds `owner: null or worker` to the same
-//!   filter and `$set`s `owner` in the same `updateMany`. `{ owner: null }` matches a missing
+//!   filter and `$set`s `owner` in the same update. `{ owner: null }` matches a missing
 //!   field, so runs written before schema version 2 need no migration. Releasing a lease
 //!   leaves `owner` alone.
 //! * Push configurations: claiming is a loop of `findOneAndUpdate` (filter: active, due, no live
 //!   lease; sort: `next_attempt_at`), each one atomic on its document; progress is
-//!   `findOneAndUpdate({_id, version: expected}, ..)`; putting an id again is an update that
-//!   bumps `version`, or an insert at 1 when there is none.
+//!   `findOneAndUpdate({_id, version: expected}, ..)`; putting an id is one upsert (`$inc` of
+//!   `version`, so 1 when new) and a check that the run lives.
+//! * Activity: one aggregation (`$match`, `$group`).
 //! * One open run per conversation: every run has an `open_key` with a plain
 //!   unique index. Open runs with a conversation use
 //!   `open_conversation_key(agent, conversation)`; every other run uses
@@ -90,6 +93,7 @@ use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{
     CollectionOptions, IndexOptions, ReadPreference, ReturnDocument, SelectionCriteria,
+    UpdateModifications,
 };
 use mongodb::{Client, Collection, Database, IndexModel};
 use serde_json::Value;
@@ -747,7 +751,7 @@ fn classify(err: mongodb::error::Error) -> StoreError {
     }
 }
 
-fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
+pub(crate) fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
     match err.kind.as_ref() {
         ErrorKind::Write(WriteFailure::WriteError(e)) => e.code == DUPLICATE_KEY,
         ErrorKind::Command(e) => e.code == DUPLICATE_KEY,
@@ -1323,32 +1327,62 @@ impl Store for MongoStore {
             // Kept byte for byte, or `null`: the store never signs or checks it (ADR 0068).
             "signature": entry.signature.as_deref(),
         };
-        // Insert first: the write is one round trip, and a duplicate key means an earlier writer
-        // won and their entry is the one to return. (A pre-read would add a round trip to every
-        // step to save one on the replay that only a crash causes.)
-        match self.journal.insert_one(&doc).await {
-            Ok(_) => {
-                // The insert and the run check are not atomic: if a purge removed the run in
-                // between, don't leave an orphan behind for a future run with the same
-                // (deterministic) id to replay.
-                if !self.run_exists(run).await? {
-                    self.journal
-                        .delete_one(doc! { "_id": &id })
-                        .await
-                        .map_err(classify)?;
-                    return Err(StoreError::NotFound(run));
+        // One upsert that returns what was there before: `null` means this call wrote the entry, a
+        // document means an earlier writer did (their entry is the one to compare and return). The
+        // pipeline fills each field only when the entry is not stored yet (`name` is never null),
+        // so a replay changes nothing; `$literal` keeps a payload from being read as an expression.
+        let absent = doc! { "$eq": [ { "$type": "$name" }, "missing" ] };
+        let keep = |field: &str, value: Bson| {
+            (
+                field.to_owned(),
+                Bson::Document(doc! {
+                    "$cond": [ absent.clone(), { "$literal": value }, format!("${field}") ]
+                }),
+            )
+        };
+        let set: Document = doc
+            .iter()
+            .filter(|(field, _)| field.as_str() != "_id")
+            .map(|(field, value)| keep(field, value.clone()))
+            .collect();
+        let mut before = None;
+        for attempt in 0..2 {
+            // Two first writers of one entry can both miss and both insert; the loser gets a
+            // duplicate key and goes round once more, to find the winner's document.
+            match self
+                .journal
+                .find_one_and_update(
+                    doc! { "_id": &id },
+                    UpdateModifications::Pipeline(vec![doc! { "$set": set.clone() }]),
+                )
+                .upsert(true)
+                .return_document(ReturnDocument::Before)
+                .await
+            {
+                Ok(found) => {
+                    before = found;
+                    break;
                 }
-                // The entry this call wrote, not a conversion of the document back.
-                Ok(entry)
+                Err(err) if attempt == 0 && is_duplicate_key(&err) => {}
+                Err(err) => return Err(classify(err)),
             }
-            Err(err) if is_duplicate_key(&err) => {
-                let existing = self.find_journal(run, entry.seq).await?.ok_or_else(|| {
-                    StoreError::Corrupt(format!("journal entry {run}/{} vanished", entry.seq))
-                })?;
-                check_same_step(run, existing, entry)
-            }
-            Err(err) => Err(classify(err)),
         }
+        if let Some(existing) = before {
+            // A replay: the run was checked when the entry was written.
+            return check_same_step(run, entry_from_doc(&existing)?, entry);
+        }
+        // The write and this check are not atomic, and the order is what makes them safe: a purge
+        // tombstones the run before it deletes the journal, so either the check sees the tombstone
+        // (and this call removes its own entry) or the purge's delete comes after the write.
+        if !self.run_exists(run).await? {
+            self.journal
+                .delete_one(doc! { "_id": &id })
+                .await
+                .map_err(classify)?;
+            return Err(StoreError::NotFound(run));
+        }
+        // The entry this call wrote, not a conversion of the document back.
+        Ok(entry)
     }
 
     async fn journal_list(&self, run: RunId) -> StoreResult<Vec<JournalEntry>> {
@@ -1386,11 +1420,9 @@ impl Store for MongoStore {
             "sched_at": { "$lte": date(now) },
             "$or": [ { "lease_until": Bson::Null }, { "lease_until": { "$lte": date(now) } } ],
         };
-        let token = Uuid::now_v7().to_string();
         let mut set = doc! {
             "lease_owner": worker,
             "lease_until": date(until),
-            "lease_token": &token,
         };
         match scope {
             ClaimScope::Any => {}
@@ -1403,64 +1435,26 @@ impl Store for MongoStore {
                 set.insert("owner", worker);
             }
         }
-        let mut claimed = 0_usize;
-        let mut tried: Vec<Bson> = Vec::new();
-        // A few rounds, because candidates read in step 1 can be taken by
-        // another worker before step 2; retrying fills the page when more due
-        // runs are available.
-        for _ in 0..3 {
-            let want = limit - claimed;
-            let candidates: Vec<Bson> = self
+        // One `findOneAndUpdate` per run claimed: the server picks the first due run, re-checks the
+        // filter under the document's lock and returns the document it leased, so two claimers can
+        // never lease one run and no read-back is needed. It ends at the first `null`.
+        let mut leases = Vec::new();
+        for _ in 0..limit {
+            let found = self
                 .runs
-                .find(claimable.clone())
+                .find_one_and_update(claimable.clone(), doc! { "$set": &set })
                 .sort(doc! { "sched_at": 1, "_id": 1 })
-                .limit(i64::try_from(want).unwrap_or(i64::MAX))
-                .projection(doc! { "_id": 1 })
-                .await
-                .map_err(classify)?
-                .try_collect::<Vec<Document>>()
-                .await
-                .map_err(classify)?
-                .into_iter()
-                .filter_map(|d| d.get("_id").cloned())
-                .collect();
-            if candidates.is_empty() {
-                break;
-            }
-            let mut filter = claimable.clone();
-            filter.insert("_id", doc! { "$in": &candidates });
-            tried.extend(candidates.iter().cloned());
-            let updated = self
-                .runs
-                .update_many(filter, doc! { "$set": &set })
+                .return_document(ReturnDocument::After)
                 .await
                 .map_err(classify)?;
-            claimed += usize::try_from(updated.modified_count).unwrap_or(usize::MAX);
-            if claimed >= limit || updated.modified_count as usize == candidates.len() {
-                break;
-            }
+            let Some(found) = found else { break };
+            leases.push(Lease {
+                run: served_from_doc(&found)?,
+                worker: worker.to_owned(),
+                until,
+            });
         }
-        if claimed == 0 {
-            return Ok(Vec::new());
-        }
-        let docs: Vec<Document> = self
-            .runs
-            .find(doc! { "_id": { "$in": tried }, "lease_token": &token, "lease_owner": worker })
-            .sort(doc! { "sched_at": 1, "_id": 1 })
-            .await
-            .map_err(classify)?
-            .try_collect()
-            .await
-            .map_err(classify)?;
-        docs.iter()
-            .map(|d| {
-                Ok(Lease {
-                    run: served_from_doc(d)?,
-                    worker: worker.to_owned(),
-                    until,
-                })
-            })
-            .collect()
+        Ok(leases)
     }
 
     async fn renew_lease(
@@ -1534,29 +1528,41 @@ impl Store for MongoStore {
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let at = date(now);
-        let busy = self
-            .runs
-            .count_documents(doc! {
+        // One aggregation: the runs under a lease, and the earliest `sched_at` of those without a
+        // live one. `$min` skips `null`; a missing `lease_until` is read as free.
+        let pipeline = vec![
+            doc! { "$match": {
                 "agent": { "$in": agents },
                 "sched_at": { "$ne": Bson::Null },
-                "lease_until": { "$gt": at.clone() },
-            })
-            .await
-            .map_err(classify)?;
-        let next = self
+            } },
+            doc! { "$group": {
+                "_id": Bson::Null,
+                "busy": { "$sum": { "$cond": [ { "$gt": [ "$lease_until", at.clone() ] }, 1, 0 ] } },
+                "next": { "$min": { "$cond": [
+                    { "$lte": [ { "$ifNull": [ "$lease_until", at.clone() ] }, at ] },
+                    "$sched_at",
+                    Bson::Null,
+                ] } },
+            } },
+        ];
+        let row = self
             .runs
-            .find_one(doc! {
-                "agent": { "$in": agents },
-                "sched_at": { "$ne": Bson::Null },
-                "$or": [ { "lease_until": Bson::Null }, { "lease_until": { "$lte": at } } ],
-            })
-            .sort(doc! { "sched_at": 1 })
-            .projection(doc! { "sched_at": 1 })
+            .aggregate(pipeline)
+            .await
+            .map_err(classify)?
+            .try_next()
             .await
             .map_err(classify)?;
+        let (busy, next_due_at) = match row {
+            None => (0, None),
+            Some(row) => {
+                let busy = get_u64(&row, "busy")?;
+                (busy, get_date(&row, "next")?)
+            }
+        };
         Ok(StoreActivity {
             busy,
-            next_due_at: next.map_or(Ok(None), |d| get_date(&d, "sched_at"))?,
+            next_due_at,
             // ANR-1575 groups the open runs by epoch here; until then the answer says unknown.
             open_runs: None,
         })
@@ -1570,9 +1576,6 @@ impl Store for MongoStore {
     }
 
     async fn push_put(&self, new: NewPushConfig) -> StoreResult<PushRecord> {
-        if !self.run_exists(new.run).await? {
-            return Err(StoreError::NotFound(new.run));
-        }
         let key = push_key(new.run, &new.id);
         let t = now();
         let fresh = doc! {
@@ -1588,35 +1591,34 @@ impl Store for MongoStore {
             "lease_until": Bson::Null,
             "updated_at": date(t),
         };
+        // One upsert: an existing configuration is replaced and its version moves by one, a new one
+        // is created at version 1 (`$inc` of a missing field). Two first puts of one id can both
+        // miss and both insert; the loser gets a duplicate key and goes round once more.
         let mut stored = None;
-        // Replace an existing config, or insert it. Two puts of one id can race, so a duplicate
-        // key on insert means "it exists now": go round once more and replace it.
-        for _ in 0..2 {
-            let replaced = self
+        for attempt in 0..2 {
+            match self
                 .push
                 .find_one_and_update(
                     doc! { "_id": &key },
-                    doc! { "$set": fresh.clone(), "$inc": { "version": 1_i64 } },
+                    doc! {
+                        "$set": fresh.clone(),
+                        "$inc": { "version": 1_i64 },
+                        "$setOnInsert": {
+                            "run_id": uuid(new.run),
+                            "id": &new.id,
+                            "created_at": date(t),
+                        },
+                    },
                 )
+                .upsert(true)
                 .return_document(ReturnDocument::After)
                 .await
-                .map_err(classify)?;
-            if let Some(found) = replaced {
-                stored = Some(found);
-                break;
-            }
-            let mut inserted = fresh.clone();
-            inserted.insert("_id", &key);
-            inserted.insert("run_id", uuid(new.run));
-            inserted.insert("id", &new.id);
-            inserted.insert("version", 1_i64);
-            inserted.insert("created_at", date(t));
-            match self.push.insert_one(&inserted).await {
-                Ok(_) => {
-                    stored = Some(inserted);
+            {
+                Ok(found) => {
+                    stored = found;
                     break;
                 }
-                Err(err) if is_duplicate_key(&err) => {}
+                Err(err) if attempt == 0 && is_duplicate_key(&err) => {}
                 Err(err) => return Err(classify(err)),
             }
         }
@@ -1625,8 +1627,9 @@ impl Store for MongoStore {
                 "push config {key} neither exists nor can be created"
             ))
         })?;
-        // The run check above and the write are not atomic: a purge that removed the run in
-        // between must not leave an orphan for a future run with the same id.
+        // The write and this check are not atomic, and the order is what makes them safe (the
+        // purge tombstones the run before it deletes the configurations): a run that is gone or
+        // being purged takes the configuration back out, so none outlives its run.
         if !self.run_exists(new.run).await? {
             self.push
                 .delete_one(doc! { "_id": &key })
@@ -2338,15 +2341,10 @@ mod round_trip_tests {
             .expect("put");
         assert_eq!(entry.payload, json!({"x": 1}));
         let commands = sent(&seen);
-        assert!(
-            commands.len() <= 2,
-            "a journal entry costs at most two round trips: {commands:?}"
-        );
-        assert!(
-            commands
-                .iter()
-                .any(|name| name == "findAndModify" || name == "update" || name == "insert"),
-            "one of them writes: {commands:?}"
+        assert_eq!(
+            commands,
+            vec!["findAndModify", "find"],
+            "the upsert and the check that the run still lives"
         );
 
         // A replay writes nothing new: the winner's document comes back in the same round trip.
@@ -2356,15 +2354,120 @@ mod round_trip_tests {
             .expect("put");
         assert_eq!(again.payload, json!({"x": 1}), "the first writer wins");
         let commands = sent(&seen);
-        assert!(
-            commands.len() <= 2,
-            "a replay costs at most two round trips: {commands:?}"
+        assert_eq!(
+            commands,
+            vec!["findAndModify"],
+            "a replay is the one upsert: the winner comes back with it"
         );
         assert_eq!(
             store.journal_get(run.id, 0).await.unwrap().unwrap(),
             entry,
             "the stored entry is the first one"
         );
+    }
+
+    /// G1: a claim is one `findAndModify` per run it leases, and one more only when it asked for
+    /// more than was due. There is no read of candidates and no read-back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_claim_is_one_command_per_run() {
+        let Some((store, seen)) = counted().await else {
+            return;
+        };
+        store.migrate().await.expect("migrate");
+        let agent = format!("claim-{}", Uuid::now_v7());
+        for _ in 0..2 {
+            store
+                .create_run(NewRun::new(&agent, json!({})))
+                .await
+                .expect("create");
+        }
+        sent(&seen);
+        let ttl = Duration::from_secs(30);
+        let one = store
+            .claim_due(
+                std::slice::from_ref(&agent),
+                "w",
+                ClaimScope::Any,
+                &[],
+                now(),
+                ttl,
+                1,
+            )
+            .await
+            .expect("claim");
+        assert_eq!(one.len(), 1);
+        assert_eq!(sent(&seen), vec!["findAndModify"]);
+        let rest = store
+            .claim_due(
+                std::slice::from_ref(&agent),
+                "w",
+                ClaimScope::Pinned,
+                &[],
+                now(),
+                ttl,
+                5,
+            )
+            .await
+            .expect("claim");
+        assert_eq!(rest.len(), 1);
+        assert_eq!(
+            sent(&seen),
+            vec!["findAndModify", "findAndModify"],
+            "the second run, then the one that finds nothing"
+        );
+    }
+
+    /// G1: the activity is one aggregation, not a count and a find.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_activity_is_one_aggregation() {
+        let Some((store, seen)) = counted().await else {
+            return;
+        };
+        store.migrate().await.expect("migrate");
+        let agent = format!("activity-{}", Uuid::now_v7());
+        store
+            .create_run(NewRun::new(&agent, json!({})))
+            .await
+            .expect("create");
+        sent(&seen);
+        let activity = store
+            .activity(std::slice::from_ref(&agent), now())
+            .await
+            .expect("activity");
+        assert_eq!(activity.busy, 0);
+        assert!(activity.next_due_at.is_some());
+        assert_eq!(sent(&seen), vec!["aggregate"]);
+    }
+
+    /// G1: putting a push configuration is one upsert and the check that its run still lives.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_push_configuration_is_one_upsert_and_one_check() {
+        let Some((store, seen)) = counted().await else {
+            return;
+        };
+        store.migrate().await.expect("migrate");
+        let run = store
+            .create_run(NewRun::new("push-trip", json!({})))
+            .await
+            .expect("create");
+        sent(&seen);
+        let config = NewPushConfig {
+            run: run.id,
+            id: "cfg".to_owned(),
+            agent: "push-trip".to_owned(),
+            owner: "me".to_owned(),
+            config: json!({"url": "x"}),
+            cursor: json!(null),
+        };
+        let first = store.push_put(config.clone()).await.expect("put");
+        assert_eq!(first.version, 1);
+        assert_eq!(sent(&seen), vec!["findAndModify", "find"]);
+        let second = store.push_put(config).await.expect("put again");
+        assert_eq!(
+            second.version, 2,
+            "a replaced configuration moves its version"
+        );
+        assert_eq!(sent(&seen), vec!["findAndModify", "find"]);
     }
 }
 
