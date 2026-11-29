@@ -1464,9 +1464,6 @@ impl Conversation {
     /// usage, the pending wait, the artifacts — stays in the head, because none of it grows with
     /// the transcript. [`join`](Self::join) puts the messages back, and the round trip re-encodes
     /// to the same bytes.
-    // Field by field on purpose (see below): the `.clone()` of a `Copy` field keeps the literal
-    // uniform, so a field added to the struct is listed the same way.
-    #[allow(clippy::clone_on_copy)]
     pub fn split(&self) -> (Self, Vec<Value>) {
         // The head is every field but the history, cloned field by field: `self.clone()` would
         // deep-copy the messages first and `std::mem::take` would then throw that copy away.
