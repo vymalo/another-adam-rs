@@ -91,6 +91,11 @@ costs them.
    (ADR 0048): weaker models may not. At a compaction the added tools fold back into the array, because the prefix is
    rewritten there anyway.
 
+   *Built 2026-11-29 (slice W3).* A source says whether it **restricts** a tool (the tier, a mode: the tool stays in the
+   array, the model is not told, a call is refused) or **does not offer** it (a group not loaded, a removed member: it is
+   left out of the first array). A group's words still follow the system prompt when it loads, which on Responses
+   changes the head of the prompt; moving them into the same record is left open. The evidence is the agent page.
+
 5. **A switch of model, gateway or wire warns, and proceeds.** A switch is: a message that picks another model
    (`model-pick/v1`), a continued run whose model, gateway or wire differs from the last call's (a configuration
    change), or the locked-model fallback (ADR 0067). Same gateway, other model: the cache is lost (it is per model),

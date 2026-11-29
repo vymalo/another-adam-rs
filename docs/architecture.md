@@ -968,7 +968,7 @@ sequenceDiagram
     end
     A->>A: record_grants: RunNotes.tier = tier of the newest message, never above the cap
     A->>S: model turn: withhold(tools of the turn)
-    S-->>A: the tools above the tier are not shown
+    S-->>A: the tools above the tier are restricted: they stay in the array, the choice leaves them out
     A->>S: the model calls a tool anyway: withhold again, inside the step
     S-->>A: refused with the reason, the tool is not run
     A->>L: call (a subagent: the root run's notes)
