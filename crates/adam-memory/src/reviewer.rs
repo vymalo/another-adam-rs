@@ -246,7 +246,7 @@ mod tests {
             runs: 5,
             conversations: 3,
             l1_scopes: vec!["l1-a".to_owned(), "l1-b".to_owned()],
-            wilson_lower_bound: 0.61,
+            score: 0.61,
         }
     }
 
