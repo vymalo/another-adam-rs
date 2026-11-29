@@ -1067,6 +1067,7 @@ fn person_sayings(state: &Conversation, inbox: &[Inbound]) -> Vec<Heard> {
                     });
                 }
             }
+            Message::ToolsAdded { .. } => {}
         }
     }
     // A message the run has read is in its history already (and is not the newest again). The
@@ -1211,7 +1212,7 @@ fn consents_in(
                     found.extend(consent(call, &message.text(), false));
                 }
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
     // The run is parked on a question of the tool: the first message of the inbox is its answer.
@@ -1283,7 +1284,7 @@ fn pushed_branches(state: &Conversation) -> Vec<PushedBranch> {
                 // An error result is still a result: it uses up its call.
                 answers.next();
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
     pushed

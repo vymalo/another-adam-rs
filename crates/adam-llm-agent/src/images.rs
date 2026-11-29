@@ -956,6 +956,7 @@ pub(crate) fn rewrite_images(
                 }
                 *images = kept;
             }
+            Message::ToolsAdded { .. } => {}
         }
     }
 }

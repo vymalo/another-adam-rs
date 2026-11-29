@@ -12,7 +12,7 @@ use adam_llm_agent::{
     ACCESS_TIER_CONTEXT_KEY, MODE_CONTEXT_KEY, SourceCtx, ToolCtx, ToolError, ToolOutput,
     ToolSource, Withheld,
 };
-use adam_model::{DynModel, MockModel, ToolSpec};
+use adam_model::{DynModel, MockModel, ToolChoice, ToolSpec};
 use adam_runtime::{Inbound, Runtime};
 use async_trait::async_trait;
 use common::{runtime, spawn_worker, tools, wait_done};
@@ -105,7 +105,8 @@ impl ToolSource for TierSource {
 }
 
 /// Run the agent once, with `context` as the run's inbound context, and answer the tools the model
-/// was shown.
+/// may call: a mode and the tier restrict, they do not edit the array (ADR 0097), so what the
+/// request allows is its choice; the array is always the whole one.
 async fn shown(context: Value) -> Vec<String> {
     let mock = Arc::new(MockModel::new());
     mock.push_text("done");
@@ -122,11 +123,19 @@ async fn shown(context: Value) -> Vec<String> {
         .unwrap();
     wait_done(&rt, run).await;
     worker.stop().await;
-    mock.requests()[0]
-        .tools
-        .iter()
-        .map(|tool| tool.name.clone())
-        .collect()
+    let request = &mock.requests()[0];
+    let whole: Vec<String> = request.tools.iter().map(|tool| tool.name.clone()).collect();
+    assert_eq!(
+        whole,
+        ["read_file", "list_files", "write_file"],
+        "the array is the same whatever the mode and the tier"
+    );
+    match &request.tool_choice {
+        ToolChoice::Auto => whole,
+        ToolChoice::Allowed(names) => names.clone(),
+        ToolChoice::None => Vec::new(),
+        other => panic!("not a choice the loop makes: {other:?}"),
+    }
 }
 
 fn naming(mode: &str) -> Value {
@@ -147,7 +156,7 @@ async fn the_default_mode_narrows_nothing() {
 }
 
 #[tokio::test]
-async fn a_mode_narrows_the_tools_the_model_is_shown() {
+async fn a_mode_narrows_the_tools_the_model_may_call() {
     assert_eq!(shown(naming("plan")).await, ["read_file"]);
 }
 

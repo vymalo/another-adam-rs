@@ -801,6 +801,9 @@ pub(crate) fn apply(
             Some(Message::User { content })
                 if content.get(1).is_some_and(|p| p.as_text().starts_with(OMITTED_MARKER_PREFIX))
         );
+    // What the model was given after the run's first call is declared once from here on, in the
+    // array: the prefix is rewritten by this compaction anyway (ADR 0097, decision 4).
+    state.fold_added_tools();
     let dropped = &state.messages[..cut];
     let facts = facts_of(dropped, &state.pinned_calls, output_id_of);
     let sayings = kept_sayings(sayings_of(dropped, marked));
@@ -860,6 +863,7 @@ pub(crate) fn apply(
     state.messages = std::iter::once(Message::User { content: parts })
         .chain(tail)
         .collect();
+    state.drop_added_records();
     // The tail moved to other positions behind other bytes: its turn signatures no longer hold,
     // and the next commit signs those rows again (ADR 0068).
     crate::signing::unsign_from(&mut state.messages, 1);

@@ -51,7 +51,7 @@ fn needs_signature(message: &Message) -> bool {
         Message::Assistant { extra_content, .. } | Message::Tool { extra_content, .. } => {
             extra_content
         }
-        Message::User { .. } => return false,
+        Message::User { .. } | Message::ToolsAdded { .. } => return false,
     };
     !extra
         .as_ref()
