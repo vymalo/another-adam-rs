@@ -2317,6 +2317,8 @@ mod tests {
             tools_complete: true,
             // Slice 11's allow-list: this test's helper takes any alias, so the list is empty.
             models: Vec::new(),
+            // This front does not take `skills` yet, so the card does not list them.
+            skills: Vec::new(),
         }
     }
 
