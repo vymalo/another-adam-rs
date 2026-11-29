@@ -164,6 +164,47 @@
 //! assert_eq!(found.len(), 1);
 //! assert_eq!(found[0].l1_scopes, ["l1-a", "l1-b"]);
 //! ```
+//!
+//! A [`Reviewer`] judges one [`Candidate`] and answers a closed [`Verdict`] (ADR 0093 decision 5); it
+//! never writes L2. [`lesson_draft`] turns an approval into the [`LessonDraft`] the pass records
+//! through [`Memory`], and a rejection into nothing. A reviewer that cannot answer is a
+//! [`ReviewError`] of class `Transient`, never a rejection.
+//!
+//! ```
+//! use adam_core::Timestamp;
+//! use adam_memory::{
+//!     Audience, EvidenceDraft, EvidenceSettings, InProcessMemory, LessonSettings, LessonState,
+//!     Memory, MemoryScope, Outcome, PromotionPolicy, Scrubber, Verdict, candidates,
+//!     lesson_draft, prepare_evidence,
+//! };
+//!
+//! # #[tokio::main]
+//! # async fn main() {
+//! let now = Timestamp::now();
+//! let scrubber = Scrubber::new(|text| text.to_owned());
+//! let settings = EvidenceSettings::new(scrubber.clone());
+//! let scope = MemoryScope::new("release-1");
+//! let audience = Audience::new("adam-coder");
+//! let record = |l1_scope: &str, (successes, failures, runs, conversations)| {
+//!     let draft = EvidenceDraft::new(audience.clone(), l1_scope, "the lockfile was stale", now, now)
+//!         .remedy("regenerate the lockfile")
+//!         .counts(successes, failures, runs, conversations)
+//!         .last_outcomes([Outcome::Success; 3]);
+//!     prepare_evidence(&scope, draft, &settings, now).expect("a consistent record")
+//! };
+//! let both = [record("l1-a", (3, 0, 3, 2)), record("l1-b", (3, 0, 2, 1))];
+//! let found = candidates(&both, &[], &PromotionPolicy::default(), now);
+//!
+//! // A rejection records nothing; an approval is one active lesson.
+//! let reject = Verdict::reject("the remedy is a workaround").expect("a reason");
+//! assert!(lesson_draft(&found[0], &reject, "reviewer-1").is_none());
+//! let approve = Verdict::approve("it holds in two scopes").expect("a reason");
+//! let draft = lesson_draft(&found[0], &approve, "reviewer-1").expect("an approval");
+//! let memory = InProcessMemory::new(LessonSettings::new(scrubber), scope);
+//! let lesson = memory.record(draft).await.expect("the draft is valid");
+//! assert_eq!(lesson.state, LessonState::Active);
+//! # }
+//! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -176,6 +217,7 @@ mod lesson;
 mod lesson_memory;
 mod memory;
 mod promotion;
+mod reviewer;
 mod scope;
 mod slug;
 mod types;
@@ -195,6 +237,7 @@ pub use lesson::{
 pub use lesson_memory::{InProcessLessonStore, InProcessMemory};
 pub use memory::InProcessSiMemory;
 pub use promotion::{Candidate, PromotionPolicy, candidates, evidence, wilson_lower_bound};
+pub use reviewer::{DynReviewer, MAX_REASON_BYTES, ReviewError, Reviewer, Verdict, lesson_draft};
 pub use scope::{Kind, Repository, Scope};
 pub use types::{
     Attempt, AttemptDraft, AttemptId, Limits, Observation, Outcome, Problem, Provenance,

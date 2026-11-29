@@ -19,6 +19,11 @@ implementation to the same cases, with no adapter. Nothing calls it yet: no revi
 M7 and M8). Mind the defaults together: five clean successes score 0.5655, under the 0.6 bound, so six are the least that
 promote. S4 is not built.
 
+**Amended 2026-11-29: S4 is built.** The seam (S1 to S4) is complete: a `Reviewer` port answers a closed `Verdict` for a
+`Candidate`, an unreachable reviewer is an error of class `Transient` and never a rejection, and `lesson_draft` is the only step
+from an approval to a lesson (a rejection yields nothing). What remains is 0081's: the M5 observer, the M7 and M8 pass and the
+agent-backed reviewer, and the `Evidence` adapters.
+
 Amends [ADR 0081](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md):
 it changes the two ports 0081 built and gives decisions 7 to 9 the ports they need. It does not change what 0081 decided
 about the tiers, the scopes, the bounds or the states.

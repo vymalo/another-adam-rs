@@ -3,12 +3,12 @@
 The conformance suites of [`adam_memory::SiMemory`](../adam-memory/README.md) and
 [`adam_memory::Memory`](../adam-memory/README.md) and [`adam_memory::Evidence`](../adam-memory/README.md), as the
 `si_memory_conformance!`, `memory_conformance!` and `evidence_conformance!` macros, `promotion_conformance!` for the
-pure promotion rule, and the doubles the suites must reject. Not published
+pure promotion rule, `reviewer_conformance!` for the `Reviewer` port with the test reviewers, and the doubles the suites must reject. Not published
 (`publish = false`): it is test code.
 
 [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 4, 5 and 10; slices M1 and M2a: a double that answers another scope, or writes twice for
-one key, fails the suite. The evidence suite is slice S2, and the promotion suite slice S3, of
+one key, fails the suite. The evidence suite is slice S2, and the promotion suite slice S3, and the reviewer suite and test reviewers S4, of
 [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## Using it
@@ -125,6 +125,30 @@ cases that build problems go through `InProcessSiMemory`, so the calling crate n
 `rt-multi-thread` as a dev-dependency. The cases are also public functions in `promotion_cases` taking a
 `Rule`, for a harness that does not use the macro. `record(..)`, `lesson(..)`, `promotion_now()` and
 `days_ago(n)` build evidence records and lessons at a fixed "now" (day 100 after the epoch).
+
+## The reviewer suite and the test reviewers
+
+`ApproveAll`, `RejectAll` and `UnreachableReviewer` are **test-only** `Reviewer`s: each judges nothing and is never a
+default (`ApproveAll::new(reason)` and `RejectAll::new(reason)` give a fixed reason; the unreachable one always
+answers `ReviewError::Unavailable`, class `Transient`). `candidate()` is a candidate the reference rule makes.
+
+`reviewer_conformance!` is worth having because every agent-backed reviewer must keep three promises a model will
+not keep by accident. It takes a `fn() -> DynReviewer` and, optionally, a second one for the same adapter pointed at
+nothing:
+
+```rust
+adam_memory_testkit::reviewer_conformance!(crate::make);
+adam_memory_testkit::reviewer_conformance!(crate::make, crate::make_unreachable);
+```
+
+The cases never compare verdicts (a model is not deterministic); the calling crate needs `tokio` with `macros`.
+The cases are also plain functions in `reviewer_cases` taking a `&dyn Reviewer`.
+
+| Case | What it proves |
+|---|---|
+| `a_verdict_always_has_a_bounded_reason` | a verdict passes `Verdict::validate`: a non-blank reason within the bound |
+| `the_same_candidate_twice_is_reviewed_independently` | a candidate, another, and the first again are each reviewed: no hidden state a re-review lacks |
+| `an_unreachable_reviewer_is_a_transient_error` (only with the second argument) | a reviewer that cannot answer is an `Err` of class `Transient`, never a verdict |
 
 ## `Plan`
 
@@ -248,6 +272,10 @@ exactly what it proves:
 | `doubles::AppendingEvidence` | it appends a submission instead of replacing the stored one | `the_same_evidence_twice_is_one_record` |
 | `doubles::SinceBlindEvidence` | its `gather` ignores `since` | `gather_excludes_older_records` |
 | `doubles::EvictingEvidence` | it evicts the oldest record when full instead of refusing | `a_full_scope_refuses_another_record` |
+| `reviewer_doubles::BlankReasonReviewer` | it answers a `Reject` with a blank reason, built by hand | `a_verdict_always_has_a_bounded_reason` |
+| `reviewer_doubles::OneShotReviewer` | it answers the first review and fails the second: hidden state | `the_same_candidate_twice_is_reviewed_independently` |
+| `reviewer_doubles::RejectsWhenUnreachable` | it maps "cannot answer" to a `Reject` | `an_unreachable_reviewer_is_a_transient_error` |
+| `reviewer_doubles::UnreachableAsInvalid` | it reports "cannot answer" as `Invalid`, so the pass would not retry | `an_unreachable_reviewer_is_a_transient_error` |
 | `rule_doubles::failure_blind()` | `candidates` ignores the last outcomes | `a_failure_among_the_last_three_blocks_it` |
 | `rule_doubles::window_blind()` | `candidates` reads evidence of any age | `evidence_outside_the_window_counts_for_nothing` |
 | `rule_doubles::double_counting()` | a repeated record counts as another L1 scope | `the_same_evidence_twice_is_one_candidate` |
@@ -271,4 +299,7 @@ implementation passes.
 
 `cargo test -p adam-memory-testkit` runs the doubles' rejection tests and the reference's passing
 cases. The suites themselves run in `adam-memory` (`tests/in_process.rs`, `tests/folder.rs`,
-`tests/lesson.rs`, `tests/evidence.rs`, `tests/promotion.rs`, `tests/promotion_wrapped.rs`).
+`tests/lesson.rs`, `tests/evidence.rs`, `tests/promotion.rs`, `tests/promotion_wrapped.rs`, `tests/reviewer.rs`). The testkit's own `reviewer_tests` run the
+S4 proof end to end: `candidates` then `RejectAll` then `lesson_draft` leaves `InProcessMemory` empty, `ApproveAll`
+leaves one `Active` lesson (also after a retried pass), and `UnreachableReviewer` is an error of class `Transient`
+that records nothing.
