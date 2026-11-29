@@ -80,6 +80,7 @@ flowchart TB
         mongo["adam-store-mongodb"]
         sqlite["adam-store-sqlite"]
         openai["adam-model-openai"]
+        responses["adam-model-responses"]
         modelhttp["adam-model-http"]
         oauth["adam-model-oauth"]
         ws["adam-workspace"]
@@ -138,6 +139,8 @@ flowchart TB
     mongo --> core
     sqlite --> core
     openai --> modelhttp
+    responses --> modelhttp
+    responses --> model
     modelhttp --> model
     openai --> model
     ws --> gitsb
@@ -147,7 +150,7 @@ flowchart TB
 | Layer | Crates | Job |
 |---|---|---|
 | Contracts | [`adam-error`](../crates/adam-error/README.md), [`adam-core`](../crates/adam-core/README.md), [`adam-model`](../crates/adam-model/README.md), [`adam-a2a`](../crates/adam-a2a/README.md), [`adam-host`](../crates/adam-host/README.md) | Error classes, the `Store` port and run types, the `ModelClient` port, the `TaskBackend` port with the A2A 1.0 server, the process `Role` and `Placement` with a supervisor. |
-| Implementations | `adam-store-postgres`, `adam-store-mongodb`, `adam-store-sqlite`, `adam-model-openai`, [`adam-model-http`](../crates/adam-model-http/README.md), [`adam-model-oauth`](../crates/adam-model-oauth/README.md), [`adam-workspace`](../crates/adam-workspace/README.md), [`adam-code-tools`](../crates/adam-code-tools/README.md) (the file and command tools as a library, ADR 0047; moving out of the coder in steps), [`adam-git-sandbox`](../crates/adam-git-sandbox/README.md), [`adam-env-kubernetes`](../crates/adam-env-kubernetes/README.md), [`adam-acp`](../crates/adam-acp/README.md), `adam-notify-postgres` | Each in a crate of its own, so a binary links only what it uses. |
+| Implementations | `adam-store-postgres`, `adam-store-mongodb`, `adam-store-sqlite`, `adam-model-openai`, [`adam-model-responses`](../crates/adam-model-responses/README.md), [`adam-model-http`](../crates/adam-model-http/README.md), [`adam-model-oauth`](../crates/adam-model-oauth/README.md), [`adam-workspace`](../crates/adam-workspace/README.md), [`adam-code-tools`](../crates/adam-code-tools/README.md) (the file and command tools as a library, ADR 0047; moving out of the coder in steps), [`adam-git-sandbox`](../crates/adam-git-sandbox/README.md), [`adam-env-kubernetes`](../crates/adam-env-kubernetes/README.md), [`adam-acp`](../crates/adam-acp/README.md), `adam-notify-postgres` | Each in a crate of its own, so a binary links only what it uses. |
 | Runtime | [`adam-runtime`](../crates/adam-runtime/README.md), [`adam-a2a-runtime`](../crates/adam-a2a-runtime/README.md), [`adam-service`](../crates/adam-service/README.md), [`adam-schedule`](../crates/adam-schedule/README.md) (a folder's schedules, [ADR 0060](decisions/0060-schedules-are-parked-runs.md): when they are due, the ids of their firings, each agent's scheduler `<agent>/adam.schedule` and `reconcile`; `adam-agent` and the coder run them with a `schedules` worker component, `reconcile_until_stopped`, and `adam-engine` with one `reconcile` at `start`), [`adam-export`](../crates/adam-export/README.md) (runs as training records, [ADR 0087](decisions/0087-runs-are-exported-as-training-records.md): one JSON Lines record per run in the chat shape, from one or several sources into one sink (both ports, with [`adam-export-testkit`](../crates/adam-export-testkit/README.md)), read through the runtime by the binaries' `export` subcommand; see [Export runs for training](guides/export-runs-for-training.md)) | The run state machine, journal, workers and retry policy; the A2A backend over it; the composition every agent binary shares; the export of runs. |
 | Agents and authoring | [`adam-llm-agent`](../crates/adam-llm-agent/README.md), [`adam-ui`](../crates/adam-ui/README.md), [`adam-mcp`](../crates/adam-mcp/README.md), [`adam-agent-fs`](../crates/adam-agent-fs/README.md), [`adam-assembly`](../crates/adam-assembly/README.md), [`adam-macros`](../crates/adam-macros/README.md), [`adam`](../crates/adam/README.md) | The model-and-tools loop; the screen's tools; MCP tools; the agent-folder parser; binding a folder to agents; `#[tool]`; the facade. See [Write an agent](guides/write-an-agent.md). |
 | Embedded | [`adam-engine`](../crates/adam-engine/README.md) | adam-rs in an application with no server and nothing on the network of its own ([ADR 0047](decisions/0047-adam-rs-can-be-embedded-in-an-application.md)): the embedded set, the runtime and its agent crates with `adam-a2a`'s `server`, `adam-a2a-runtime`'s `push` and `adam-ui`'s `thread-tools` off, checked by `tools/embedded-deps/check.sh`. Its API (slice 4: send, steer, answer, cancel, list, over `RuntimeTaskBackend` and a store and a model the host gives) is built; its stream of events is not yet. |
@@ -230,7 +233,7 @@ classDiagram
 | Port | Defined in | Real implementations | Doubles |
 |---|---|---|---|
 | `Store` | `adam-core` | `PgStore`, `MongoStore`, `SqliteStore` | `MemoryStore` (reference), `FaultyStore` and `CountingStore` (testkit) |
-| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire; more wires follow, [ADR 0097](decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)), over the HTTP they share in [`adam-model-http`](../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../crates/adam-model-testkit/README.md) |
+| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire), `ResponsesClient` ([`adam-model-responses`](../crates/adam-model-responses/README.md), the Responses wire, not yet selectable in a binary; the Messages wire follows, [ADR 0097](decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)), over the HTTP they share in [`adam-model-http`](../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../crates/adam-model-testkit/README.md) |
 | `ModelCredentials` | `adam-model` | `StaticBearer` (`MODEL_API_KEY`), `DeviceGrant` (`adam-model-oauth`, `MODEL_AUTH=device`); a host's own: a renewed token, a proof, an injector's tag ([ADR 0058](decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)) | `RenewingCredentials` |
 | `TaskBackend` | `adam-a2a` | `RuntimeTaskBackend` (`adam-a2a-runtime`) | `InMemoryBackend` (feature `test-util`) |
 | `PushStore` | `adam-a2a` | `StorePushStore` (`adam-a2a-runtime`, over the `Store`) | `InMemoryPushStore` (feature `test-util`) |
