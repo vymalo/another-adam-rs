@@ -10,6 +10,7 @@ pub mod exit;
 pub mod export;
 pub mod harden;
 pub mod hooks;
+mod keys;
 pub mod logging;
 pub mod metrics;
 #[cfg(feature = "mcp")]
@@ -17,6 +18,7 @@ mod prompt_commands;
 pub mod retention;
 mod serve;
 mod service;
+pub mod settings;
 pub mod store_busy;
 
 pub use adam_model_anthropic::{AuthStyle as AnthropicAuth, DEFAULT_VERSION as ANTHROPIC_VERSION};
@@ -32,6 +34,7 @@ pub use exit::{
     EX_CONFIG, EX_GENERAL, EX_OSERR, EX_SOFTWARE, EX_UNAVAILABLE, exit_code, exit_code_with,
 };
 pub use hooks::{HOOKS_ALLOW, HOOKS_FILE, HooksSettings, Program};
+pub use keys::{DEPRECATED_ALIASES, KEYS};
 #[cfg(feature = "mcp")]
 pub use prompt_commands::{card_with_commands, refuse_prompt_commands, with_prompt_commands};
 pub use serve::{

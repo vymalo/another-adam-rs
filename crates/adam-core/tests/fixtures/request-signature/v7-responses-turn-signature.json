@@ -1,0 +1,51 @@
+{
+  "description": "V7's keys, run, prompt_jti, iat and nonce, signing a POST /v1/responses request (ADR 0097): the request signature covers the method, the path and the body, so it is the same scheme on any wire. Ed25519 is deterministic: exact bytes. Regenerate with the ignored test `regenerate_the_responses_vectors`.",
+  "header": "Turn-Signature",
+  "keys": {
+    "V7a": {
+      "leaf": "adam (V1)",
+      "seed_hex": "95767d71d7cc86081e2b95534a549fcad76f8997ec9d73a22801104b09cff6a4",
+      "x5t_s256": "ysQZpNsh6gur_vRDEUVpOnsBrnNncKvPvZCrfeDNkEs"
+    },
+    "V7b": {
+      "jwk": {
+        "crv": "Ed25519",
+        "kty": "OKP",
+        "x": "Ug6VqcXZvrwAfxHjptOV_xyCYR0l3d37lXK9bGBudfM"
+      },
+      "kid": "dev-test-ed25519#turn-v1",
+      "owner": "test-person-alice",
+      "seed_hex": "a80a47f216f0fdb73fa76c6ec4be175218918d4e5d580f9d7f0fe51f328fcafa",
+      "use": "turn"
+    }
+  },
+  "test_only": true,
+  "turn_typ": "adam-request/v1",
+  "vector": "V7 over the Responses wire (adam's own, not the contract's)",
+  "vectors": {
+    "V7a": {
+      "call": "V2+V3a",
+      "carrier": "x5c",
+      "payload_jcs": "{\"body_sha256\":\"IPIVkuWImdSA4Shy-VtJn0kJYpUeB5kcyPV_8bHV0PE\",\"iat\":1795000599,\"method\":\"POST\",\"nonce\":\"iMBVjR5Gp7XDmjSHZv1AMQ\",\"path\":\"/v1/responses\",\"prompt_jti\":\"AQEBAQEBAQEBAQEBAQEBAQ\",\"run\":\"run-test-0001\",\"typ\":\"adam-request/v1\"}",
+      "protected_header_jcs": "{\"alg\":\"EdDSA\",\"kid\":\"ysQZpNsh6gur_vRDEUVpOnsBrnNncKvPvZCrfeDNkEs\",\"typ\":\"adam-request/v1\",\"x5c\":[\"MIIB5zCCAZmgAwIBAgICIAEwBQYDK2VwMFAxHDAaBgNVBAoME0Fub3RoZXIgKFRFU1QgT05MWSkxMDAuBgNVBAMMJ0Fub3RoZXIgcHJvbXB0IGludGVybWVkaWF0ZSAoVEVTVCBPTkxZKTAeFw0yNjExMTgxMDA2NDBaFw0yNjExMjExMDA2NDBaMDkxHDAaBgNVBAoME0Fub3RoZXIgKFRFU1QgT05MWSkxGTAXBgNVBAMMEGFkYW0gKFRFU1QgT05MWSkwKjAFBgMrZXADIQBLzKz1sz0nKc4nIoIHL1EdEBwwiEZ/9zTOGgCvo12Mg6OBrTCBqjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDATBgNVHSUEDDAKBggrBgEFBQcDAzA1BgNVHREELjAshipzcGlmZmU6Ly9hbm90aGVyL25zL2Fub3RoZXItYWdlbnRzL3NhL2FkYW0wHQYDVR0OBBYEFDBGy1eP6JPAMig2UCKvPYaI5jU0MB8GA1UdIwQYMBaAFMy6NhunkATd4GgSjvapMqRt2Pn+MAUGAytlcANBAIeG9JGnlkDMm0UUchAWLKh7lk0L6dRzcpAJdCqDitwNmCim9fJV7XhrYOGYWcDQ2IUXyL/D2qWm5QrRJJtJ6g8=\",\"MIIBrTCCAV+gAwIBAgIBAjAFBgMrZXAwSDEcMBoGA1UECgwTQW5vdGhlciAoVEVTVCBPTkxZKTEoMCYGA1UEAwwfQW5vdGhlciBwcm9tcHQgcm9vdCAoVEVTVCBPTkxZKTAeFw0yNjAxMDEwMDAwMDBaFw0yODAxMDEwMDAwMDBaMFAxHDAaBgNVBAoME0Fub3RoZXIgKFRFU1QgT05MWSkxMDAuBgNVBAMMJ0Fub3RoZXIgcHJvbXB0IGludGVybWVkaWF0ZSAoVEVTVCBPTkxZKTAqMAUGAytlcAMhAGDh98t5/s9jxf23Ezqh7H/HHixOY9H9Dy9ey8Z36xZHo2YwZDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwIBBjAdBgNVHQ4EFgQUzLo2G6eQBN3gaBKO9qkypG3Y+f4wHwYDVR0jBBgwFoAU/Rujh3Nln4HuduDRB5n/x2fBRdUwBQYDK2VwA0EAirLtrtSiRDoG/lcfGl5TvwOIz1/w5oYdpAWONQ7DIn0RTnxWdrv4fZ+v/nadO3mMHauj3L8UVH9GzDIya6RsAw==\"]}",
+      "request": {
+        "body": "{\"model\":\"test-model\",\"input\":[{\"role\":\"user\",\"content\":\"Summarise the open pull requests of the example repository.\"}],\"store\":false,\"include\":[\"reasoning.encrypted_content\"],\"stream\":true}",
+        "method": "POST",
+        "path": "/v1/responses"
+      },
+      "turn_signature": "eyJhbGciOiJFZERTQSIsImtpZCI6InlzUVpwTnNoNmd1cl92UkRFVVZwT25zQnJuTm5jS3ZQdlpDcmZlRE5rRXMiLCJ0eXAiOiJhZGFtLXJlcXVlc3QvdjEiLCJ4NWMiOlsiTUlJQjV6Q0NBWm1nQXdJQkFnSUNJQUV3QlFZREsyVndNRkF4SERBYUJnTlZCQW9NRTBGdWIzUm9aWElnS0ZSRlUxUWdUMDVNV1NreE1EQXVCZ05WQkFNTUowRnViM1JvWlhJZ2NISnZiWEIwSUdsdWRHVnliV1ZrYVdGMFpTQW9WRVZUVkNCUFRreFpLVEFlRncweU5qRXhNVGd4TURBMk5EQmFGdzB5TmpFeE1qRXhNREEyTkRCYU1Ea3hIREFhQmdOVkJBb01FMEZ1YjNSb1pYSWdLRlJGVTFRZ1QwNU1XU2t4R1RBWEJnTlZCQU1NRUdGa1lXMGdLRlJGVTFRZ1QwNU1XU2t3S2pBRkJnTXJaWEFESVFCTHpLejFzejBuS2M0bklvSUhMMUVkRUJ3d2lFWi85elRPR2dDdm8xMk1nNk9CclRDQnFqQU1CZ05WSFJNQkFmOEVBakFBTUE0R0ExVWREd0VCL3dRRUF3SUhnREFUQmdOVkhTVUVEREFLQmdnckJnRUZCUWNEQXpBMUJnTlZIUkVFTGpBc2hpcHpjR2xtWm1VNkx5OWhibTkwYUdWeUwyNXpMMkZ1YjNSb1pYSXRZV2RsYm5SekwzTmhMMkZrWVcwd0hRWURWUjBPQkJZRUZEQkd5MWVQNkpQQU1pZzJVQ0t2UFlhSTVqVTBNQjhHQTFVZEl3UVlNQmFBRk15Nk5odW5rQVRkNEdnU2p2YXBNcVJ0MlBuK01BVUdBeXRsY0FOQkFJZUc5SkdubGtETW0wVVVjaEFXTEtoN2xrMEw2ZFJ6Y3BBSmRDcURpdHdObUNpbTlmSlY3WGhyWU9HWVdjRFEySVVYeUwvRDJxV201UXJSSkp0SjZnOD0iLCJNSUlCclRDQ0FWK2dBd0lCQWdJQkFqQUZCZ01yWlhBd1NERWNNQm9HQTFVRUNnd1RRVzV2ZEdobGNpQW9WRVZUVkNCUFRreFpLVEVvTUNZR0ExVUVBd3dmUVc1dmRHaGxjaUJ3Y205dGNIUWdjbTl2ZENBb1ZFVlRWQ0JQVGt4WktUQWVGdzB5TmpBeE1ERXdNREF3TURCYUZ3MHlPREF4TURFd01EQXdNREJhTUZBeEhEQWFCZ05WQkFvTUUwRnViM1JvWlhJZ0tGUkZVMVFnVDA1TVdTa3hNREF1QmdOVkJBTU1KMEZ1YjNSb1pYSWdjSEp2YlhCMElHbHVkR1Z5YldWa2FXRjBaU0FvVkVWVFZDQlBUa3haS1RBcU1BVUdBeXRsY0FNaEFHRGg5OHQ1L3M5anhmMjNFenFoN0gvSEhpeE9ZOUg5RHk5ZXk4WjM2eFpIbzJZd1pEQVNCZ05WSFJNQkFmOEVDREFHQVFIL0FnRUFNQTRHQTFVZER3RUIvd1FFQXdJQkJqQWRCZ05WSFE0RUZnUVV6TG8yRzZlUUJOM2dhQktPOXFreXBHM1krZjR3SHdZRFZSMGpCQmd3Rm9BVS9SdWpoM05sbjRIdWR1RFJCNW4veDJmQlJkVXdCUVlESzJWd0EwRUFpckx0cnRTaVJEb0cvbGNmR2w1VHZ3T0l6MS93NW9ZZHBBV09OUTdESW4wUlRueFdkcnY0Zlordi9uYWRPM21NSGF1ajNMOFVWSDlHekRJeWE2UnNBdz09Il19.eyJib2R5X3NoYTI1NiI6IklQSVZrdVdJbWRTQTRTaHktVnRKbjBrSllwVWVCNWtjeVBWXzhiSFYwUEUiLCJpYXQiOjE3OTUwMDA1OTksIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6ImlNQlZqUjVHcDdYRG1qU0hadjFBTVEiLCJwYXRoIjoiL3YxL3Jlc3BvbnNlcyIsInByb21wdF9qdGkiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwicnVuIjoicnVuLXRlc3QtMDAwMSIsInR5cCI6ImFkYW0tcmVxdWVzdC92MSJ9.hrGHSiSK_6pZ692GFdx2oX1aPz0jlJzqAdS8N-7u2QE4RTNq-sr7oKk0_llbqfK25OV3Zv3g2Y93-sqm8R0aDg"
+    },
+    "V7b": {
+      "call": "D1",
+      "carrier": "kid",
+      "payload_jcs": "{\"body_sha256\":\"IPIVkuWImdSA4Shy-VtJn0kJYpUeB5kcyPV_8bHV0PE\",\"iat\":1795000599,\"method\":\"POST\",\"nonce\":\"b83du4fJzo6pbk7iiO4vmQ\",\"path\":\"/v1/responses\",\"prompt_jti\":\"YGFiY2RlZmdoaWprbG1ubw\",\"run\":\"run-test-0001\",\"typ\":\"adam-request/v1\"}",
+      "protected_header_jcs": "{\"alg\":\"EdDSA\",\"kid\":\"dev-test-ed25519#turn-v1\",\"typ\":\"adam-request/v1\"}",
+      "request": {
+        "body": "{\"model\":\"test-model\",\"input\":[{\"role\":\"user\",\"content\":\"Summarise the open pull requests of the example repository.\"}],\"store\":false,\"include\":[\"reasoning.encrypted_content\"],\"stream\":true}",
+        "method": "POST",
+        "path": "/v1/responses"
+      },
+      "turn_signature": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRldi10ZXN0LWVkMjU1MTkjdHVybi12MSIsInR5cCI6ImFkYW0tcmVxdWVzdC92MSJ9.eyJib2R5X3NoYTI1NiI6IklQSVZrdVdJbWRTQTRTaHktVnRKbjBrSllwVWVCNWtjeVBWXzhiSFYwUEUiLCJpYXQiOjE3OTUwMDA1OTksIm1ldGhvZCI6IlBPU1QiLCJub25jZSI6ImI4M2R1NGZKem82cGJrN2lpTzR2bVEiLCJwYXRoIjoiL3YxL3Jlc3BvbnNlcyIsInByb21wdF9qdGkiOiJZR0ZpWTJSbFptZG9hV3ByYkcxdWJ3IiwicnVuIjoicnVuLXRlc3QtMDAwMSIsInR5cCI6ImFkYW0tcmVxdWVzdC92MSJ9.fPiCrU6BU2onm-FbmKYRcgQI6eKvkpyt3ILs-L8tAYEjVh8khfX1pSDWiZXXkgvkcozCpD1nj3a5d9yd5msDBg"
+    }
+  }
+}

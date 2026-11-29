@@ -1,0 +1,49 @@
+{
+  "mappings": [
+    {
+      "name": "messages: a text answer (stream)",
+      "priority": 3,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/anthropic)?(/v1)?/messages",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.stream",
+              "equalTo": "true"
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "bodyFileName": "messages-text.sse",
+        "transformers": [
+          "response-template"
+        ],
+        "headers": {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache"
+        }
+      }
+    },
+    {
+      "name": "messages: a text answer",
+      "priority": 4,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/anthropic)?(/v1)?/messages"
+      },
+      "response": {
+        "status": 200,
+        "bodyFileName": "messages-text.json",
+        "transformers": [
+          "response-template"
+        ],
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      }
+    }
+  ]
+}

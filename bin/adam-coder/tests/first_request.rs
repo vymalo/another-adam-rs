@@ -1,7 +1,7 @@
 //! S0 of the lean-first-request plan (`plans/2026-11-21-lean-first-request.md`): the coder is
 //! **eager by decision**, with two limits that only go down — its tools at most **3,000 tokens**
 //! and its prompt may not grow. This test measures what the model is sent (the system prompt and
-//! every tool schema as the OpenAI wire wraps it), prints the table row, and refuses growth past
+//! every tool schema as the Responses wire writes it), prints the table row, and refuses growth past
 //! the pinned baseline; the distance to the 3,000-token tool budget is printed until S3 makes the
 //! coder lean.
 //!
@@ -36,30 +36,29 @@ use common::Fixture;
 // Measured on the merged tree of ANR-214 (main's ADR 0087-0091 work plus slice 7's `skills`):
 // `system 33397 B ... tools 69211 B`. Re-pin from that line, not from arithmetic.
 const BASELINE_PROMPT_BYTES: usize = 33397;
-const BASELINE_TOOLS_BYTES: usize = 69211;
+// The tools are measured as the Responses wire writes them (flat, with `"strict":false`; ADR 0097): 69445 B,
+// 234 B more than the chat wrapping measured above (69211 B), by the wire and not by a tool.
+const BASELINE_TOOLS_BYTES: usize = 69445;
 const GROWTH_ALLOWED: usize = 1024;
 /// The owner's budget for the coder's tools once S3 makes it lean (ADR 0066).
 const TOOLS_BUDGET_TOKENS: usize = 3000;
 
-/// `(system, tools)` in bytes, the tools wrapped as `{"type":"function","function":{...}}`.
+/// One tool as the Responses wire sends it (ADR 0097, the default wire): flat, `strict` written.
+fn tool_json(t: &adam_model::ToolSpec) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "type": "function",
+        "name": t.name,
+        "description": t.description,
+        "parameters": t.parameters,
+        "strict": false,
+    }))
+    .expect("a tool schema serialises")
+}
+
+/// `(system, tools)` in bytes, the tools as [`tool_json`] writes them.
 fn request_bytes(req: &ModelRequest) -> (usize, usize) {
     let system = req.system.as_deref().map_or(0, str::len);
-    let tools = req
-        .tools
-        .iter()
-        .map(|t| {
-            serde_json::to_vec(&serde_json::json!({
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.parameters,
-                }
-            }))
-            .expect("a tool schema serialises")
-            .len()
-        })
-        .sum();
+    let tools = req.tools.iter().map(|t| tool_json(t).len()).sum();
     (system, tools)
 }
 
@@ -71,16 +70,7 @@ fn tool_table(req: &ModelRequest) -> String {
         .tools
         .iter()
         .map(|t| {
-            let bytes = serde_json::to_vec(&serde_json::json!({
-                "type": "function",
-                "function": {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.parameters,
-                }
-            }))
-            .expect("a tool schema serialises")
-            .len();
+            let bytes = tool_json(t).len();
             (t.name.clone(), bytes)
         })
         .collect();

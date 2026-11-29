@@ -17,7 +17,7 @@ use common::pg::TestDb;
 // A folder here is the shipped agent without its `mcp.json` (the shipped one names the GitHub
 // server's sidecar, which a test would have to run: see `common::plain_folder`); the tests of
 // `mcp.json` write their own.
-use common::{chat_response, edit_instructions, plain_folder as folder, text_reply, tool_reply};
+use common::{edit_instructions, model_response, plain_folder as folder, text_reply, tool_reply};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -68,7 +68,6 @@ fn valid_env(database_url: &str, workspace: &Path) -> Vec<(String, String)> {
         env("MODEL_API_KEY", String::new()),
         env("MODEL", "test-model".to_owned()),
         // The fakes of these tests answer Chat Completions; the default wire is Responses (ADR 0097).
-        env("MODEL_WIRE", "chat".to_owned()),
         env("GITHUB_TOKEN", GITHUB_TOKEN.to_owned()),
         env("A2A_BEARER_TOKENS", A2A_TOKEN.to_owned()),
         env("PUBLIC_URL", PUBLIC_URL.to_owned()),
@@ -710,7 +709,7 @@ async fn serves_card_and_healthz_then_stops_cleanly_on_sigterm() {
     db.finish().await;
 }
 
-/// Answers every `POST /chat/completions` with a text, and keeps the requests it got.
+/// Answers every `POST /responses` with a text, and keeps the requests it got.
 struct Recording {
     seen: Arc<Mutex<Vec<Value>>>,
 }
@@ -719,7 +718,7 @@ impl Respond for Recording {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         self.seen.lock().unwrap().push(body);
-        chat_response(request, &text_reply("Hello."))
+        model_response(request, &text_reply("Hello."))
     }
 }
 
@@ -736,7 +735,7 @@ async fn max_parallel_tool_calls_reaches_the_coders_agent() {
         let model = MockServer::start().await;
         let seen = Arc::new(Mutex::new(Vec::new()));
         Mock::given(method("POST"))
-            .and(path("/chat/completions"))
+            .and(path("/responses"))
             .respond_with(Recording { seen: seen.clone() })
             .mount(&model)
             .await;
@@ -779,14 +778,14 @@ async fn max_parallel_tool_calls_reaches_the_coders_agent() {
             assert!(!tools.is_empty());
             for tool in tools {
                 assert_eq!(
-                    tool["function"]["parameters"]["properties"]
+                    tool["parameters"]["properties"]
                         .get(adam_llm_agent::AFTER_PREVIOUS)
                         .is_some(),
                     told,
                     "{value}: {tool}"
                 );
             }
-            let system = request["messages"][0]["content"].as_str().unwrap();
+            let system = request["instructions"].as_str().unwrap();
             assert_eq!(
                 system.contains(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
                 told,
@@ -814,7 +813,7 @@ async fn a_persons_explorer_round_started_on_a_control_plane_completes_on_the_wo
     let model = MockServer::start().await;
     let seen = Arc::new(Mutex::new(Vec::new()));
     Mock::given(method("POST"))
-        .and(path("/chat/completions"))
+        .and(path("/responses"))
         .respond_with(Recording { seen: seen.clone() })
         .mount(&model)
         .await;
@@ -892,7 +891,7 @@ async fn a_persons_explorer_round_started_on_a_control_plane_completes_on_the_wo
         first.to_string().contains("where is the config read?"),
         "{first}"
     );
-    let system = first["messages"][0]["content"].as_str().unwrap();
+    let system = first["instructions"].as_str().unwrap();
     assert!(
         system.contains("explor"),
         "the helper's own instructions: {system}"
@@ -1627,7 +1626,7 @@ async fn the_embedded_agent_connects_the_real_github_mcp_server() {
         let model = MockServer::start().await;
         let asked = Arc::new(Mutex::new(Vec::new()));
         Mock::given(method("POST"))
-            .and(path("/chat/completions"))
+            .and(path("/responses"))
             .respond_with(Script { replies, asked })
             .mount(&model)
             .await;
@@ -1727,7 +1726,7 @@ async fn the_embedded_agent_connects_the_real_github_mcp_server() {
             .as_array()
             .unwrap()
             .iter()
-            .filter_map(|t| t["function"]["name"].as_str())
+            .filter_map(|t| t["name"].as_str())
             .collect();
         let github_tools: Vec<&str> = offered
             .iter()
@@ -1758,12 +1757,12 @@ async fn the_embedded_agent_connects_the_real_github_mcp_server() {
         // The calls, in order, and what the model was told of each.
         let last_request: Value =
             serde_json::from_slice(&requests[requests.len() - 1].body).unwrap();
-        let results: Vec<String> = last_request["messages"]
+        let results: Vec<String> = last_request["input"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|m| m["role"] == "tool")
-            .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
+            .filter(|m| m["type"] == "function_call_output")
+            .map(|m| m["output"].as_str().unwrap_or_default().to_owned())
             .collect();
         let seen = github.received_requests().await.unwrap();
         let bearer_of = |api_path: &str| -> Vec<String> {
@@ -1969,7 +1968,7 @@ fn write_mcp_json(agent: &tempfile::TempDir, url: &str) {
     .unwrap();
 }
 
-/// Answers `POST /chat/completions` by *turn*: the reply is the one after as
+/// Answers `POST /responses` by *turn*: the reply is the one after as
 /// many tool results as the conversation already holds. A model that is asked
 /// the same question twice (a retried request, a replayed step) gets the same
 /// answer, so the script cannot drift out of step with the run. A turn beyond
@@ -1983,13 +1982,15 @@ struct Script {
 impl Respond for Script {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-        let turn = body["messages"]
-            .as_array()
-            .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
+        let turn = body["input"].as_array().map_or(0, |m| {
+            m.iter()
+                .filter(|m| m["type"] == "function_call_output")
+                .count()
+        });
         self.asked.lock().unwrap().push(turn);
         match self.replies.get(turn) {
             // The coder streams its model calls: a request that asks for a stream gets one.
-            Some(reply) => chat_response(request, reply),
+            Some(reply) => model_response(request, reply),
             None => ResponseTemplate::new(500).set_body_string("script exhausted"),
         }
     }
@@ -2085,7 +2086,7 @@ async fn mount_happy_model(model: &MockServer) -> Arc<Mutex<Vec<usize>>> {
 async fn mount_model_checking(model: &MockServer, check: &str) -> Arc<Mutex<Vec<usize>>> {
     let asked = Arc::new(Mutex::new(Vec::new()));
     Mock::given(method("POST"))
-        .and(path("/chat/completions"))
+        .and(path("/responses"))
         .respond_with(Script {
             replies: happy_replies_checking("https://github.com/octo/widgets", check),
             asked: asked.clone(),
@@ -2101,7 +2102,7 @@ async fn mount_model_checking(model: &MockServer, check: &str) -> Arc<Mutex<Vec<
 /// workspace finishes the run: one commit, one push, one pull request.
 ///
 /// Also the wiring test of the whole binary: the model is a wiremock
-/// `/chat/completions`, GitHub is a wiremock reached through `GITHUB_API_URL`,
+/// `/responses`, GitHub is a wiremock reached through `GITHUB_API_URL`,
 /// and the repository is `https://github.com/octo/widgets` under the
 /// **production** policy (`ALLOW_LOCAL_REPOS` unset): git's `insteadOf`
 /// (in a private `$HOME`) points that URL at a local bare repository.
@@ -2316,10 +2317,10 @@ async fn sigterm_mid_run_commits_the_in_flight_step() {
         .unwrap()
         .last()
         .and_then(|r| serde_json::from_slice::<Value>(&r.body).ok())
-        .and_then(|b| b["messages"].as_array().cloned())
+        .and_then(|b| b["input"].as_array().cloned())
         .unwrap_or_default()
         .into_iter()
-        .filter(|m| m["role"] == "tool")
+        .filter(|m| m["type"] == "function_call_output")
         .collect();
     assert_eq!(
         pulls.len(),
@@ -3191,23 +3192,25 @@ async fn a_github_app_without_an_installation_id_opens_pull_requests_for_two_own
     impl Respond for ByRepository {
         fn respond(&self, request: &Request) -> ResponseTemplate {
             let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-            let repo = if body["messages"].to_string().contains("other/gadgets") {
+            let repo = if body["input"].to_string().contains("other/gadgets") {
                 "https://github.com/other/gadgets"
             } else {
                 "https://github.com/octo/widgets"
             };
-            let turn = body["messages"]
-                .as_array()
-                .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
+            let turn = body["input"].as_array().map_or(0, |m| {
+                m.iter()
+                    .filter(|m| m["type"] == "function_call_output")
+                    .count()
+            });
             match happy_replies(repo).get(turn) {
-                Some(reply) => chat_response(request, reply),
+                Some(reply) => model_response(request, reply),
                 None => ResponseTemplate::new(500).set_body_string("script exhausted"),
             }
         }
     }
     let model = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/chat/completions"))
+        .and(path("/responses"))
         .respond_with(ByRepository)
         .mount(&model)
         .await;

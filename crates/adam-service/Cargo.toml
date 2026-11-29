@@ -33,6 +33,7 @@ adam-a2a-runtime = { workspace = true, default-features = true }
 adam-agent-fs = { workspace = true, optional = true }
 adam-core.workspace = true
 adam-error.workspace = true
+adam-config.workspace = true
 adam-otel.workspace = true
 opentelemetry.workspace = true
 adam-export = { workspace = true, optional = true }

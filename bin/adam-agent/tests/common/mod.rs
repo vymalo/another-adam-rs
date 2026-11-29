@@ -75,34 +75,12 @@ pub fn folder_with(instructions: &str) -> TempDir {
     tmp
 }
 
-/// An OpenAI chat-completions reply that answers with text.
+/// A Responses API reply (ADR 0097) that answers with text.
 pub fn text_reply(text: &str) -> Value {
     json!({
-        "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1}
-    })
-}
-
-/// An OpenAI chat-completions reply that calls one tool.
-pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
-    json!({
-        "choices": [{
-            "message": {"role": "assistant", "content": null, "tool_calls": [{
-                "id": id, "type": "function",
-                "function": {"name": name, "arguments": arguments.to_string()}
-            }]},
-            "finish_reason": "tool_calls"
-        }],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1}
-    })
-}
-
-/// A Responses API reply with one message of `text` (ADR 0097).
-pub fn responses_text_reply(text: &str) -> Value {
-    json!({
-        "id": "resp_1", "status": "completed",
+        "id": "resp_1", "object": "response", "status": "completed",
         "output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
-            "content": [{"type": "output_text", "text": text}]}],
+            "content": [{"type": "output_text", "text": text, "annotations": []}]}],
         "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
     })
 }
@@ -150,31 +128,50 @@ pub fn messages_response(request: &wiremock::Request, reply: &Value) -> wiremock
         .set_body_string(body)
 }
 
-/// The response to a `POST /responses` `request` answered with `reply`: the stream the request asks
-/// for with `"stream": true` (the text in two deltas, then `response.completed`), or JSON.
-pub fn responses_response(
-    request: &wiremock::Request,
-    reply: &Value,
-) -> wiremock::ResponseTemplate {
+/// A Responses API reply that calls one tool.
+pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
+    json!({
+        "id": "resp_1", "object": "response", "status": "completed",
+        "output": [{"type": "function_call", "id": format!("fc_{id}"), "call_id": id,
+            "name": name, "arguments": arguments.to_string(), "status": "completed"}],
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    })
+}
+
+/// The response to a `POST /responses` `request` that is answered with `reply` (a [`text_reply`] or
+/// a [`tool_reply`]): the stream the request asks for with `"stream": true` (the agent streams its
+/// model calls: a text in two deltas, a tool call whole, then `response.completed`, which carries
+/// the whole response), or JSON.
+pub fn model_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
     let streaming =
         serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
     if !streaming {
         return wiremock::ResponseTemplate::new(200).set_body_json(reply);
     }
-    let text = reply["output"][0]["content"][0]["text"]
-        .as_str()
-        .unwrap_or_default();
-    let middle = text
-        .char_indices()
-        .nth(text.chars().count() / 2)
-        .map_or(text.len(), |(at, _)| at);
     let mut events = vec![
-        json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress", "output": []}}),
+        json!({"type": "response.created", "response": {"id": "resp_1", "object": "response",
+            "status": "in_progress", "output": []}}),
     ];
-    for piece in [&text[..middle], &text[middle..]] {
+    for (index, item) in reply["output"].as_array().into_iter().flatten().enumerate() {
         events.push(
-            json!({"type": "response.output_text.delta", "item_id": "msg_1",
-            "output_index": 0, "content_index": 0, "delta": piece}),
+            json!({"type": "response.output_item.added", "output_index": index,
+            "item": item}),
+        );
+        if let Some(text) = item["content"][0]["text"].as_str() {
+            let middle = text
+                .char_indices()
+                .nth(text.chars().count() / 2)
+                .map_or(text.len(), |(at, _)| at);
+            for piece in [&text[..middle], &text[middle..]] {
+                events.push(
+                    json!({"type": "response.output_text.delta", "item_id": item["id"],
+                    "output_index": index, "content_index": 0, "delta": piece}),
+                );
+            }
+        }
+        events.push(
+            json!({"type": "response.output_item.done", "output_index": index,
+            "item": item}),
         );
     }
     events.push(json!({"type": "response.completed", "response": reply}));
@@ -190,58 +187,6 @@ pub fn responses_response(
     wiremock::ResponseTemplate::new(200)
         .insert_header("content-type", "text/event-stream")
         .set_body_string(body)
-}
-
-/// A reply of [`text_reply`] or [`tool_reply`] as the server-sent-events stream a request with
-/// `"stream": true` is answered with (the agent streams its model calls): a text in two deltas, a
-/// tool call whole, the finish chunk, the usage chunk and `[DONE]`.
-pub fn sse_of(reply: &Value) -> String {
-    let message = &reply["choices"][0]["message"];
-    let mut events = vec![
-        json!({"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}),
-    ];
-    if let Some(text) = message["content"].as_str() {
-        let middle = text
-            .char_indices()
-            .nth(text.chars().count() / 2)
-            .map_or(text.len(), |(at, _)| at);
-        for piece in [&text[..middle], &text[middle..]] {
-            events.push(
-                json!({"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": null}]}),
-            );
-        }
-    }
-    for (index, call) in message["tool_calls"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        events.push(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": index, "id": call["id"], "type": "function", "function": call["function"]
-        }]}, "finish_reason": null}]}));
-    }
-    events.push(
-        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": reply["choices"][0]["finish_reason"]}]}),
-    );
-    events.push(json!({"choices": [], "usage": reply["usage"]}));
-    let mut body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
-    body.push_str("data: [DONE]\n\n");
-    body
-}
-
-/// The response to a chat-completions `request` that is answered with `reply`: the stream the
-/// request asks for with `"stream": true` (the agent streams its model calls), or JSON.
-pub fn chat_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
-    let streaming =
-        serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
-    if streaming {
-        wiremock::ResponseTemplate::new(200)
-            .insert_header("content-type", "text/event-stream")
-            .set_body_string(sse_of(reply))
-    } else {
-        wiremock::ResponseTemplate::new(200).set_body_json(reply)
-    }
 }
 
 /// A researcher: a persona, a skill and one MCP server `search` at `url`, which takes its token from

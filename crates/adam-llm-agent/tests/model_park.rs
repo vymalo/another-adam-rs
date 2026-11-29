@@ -5,7 +5,7 @@
 //! a timer; a run nobody can wake fails; `ModelLocked` and a provider that does not park fail as
 //! before; nothing of a refusal's body reaches the journal. A scripted `MockModel` with the model's
 //! error injected, a `ManualClock`, and a real `Runtime` with a worker; the journal test goes
-//! through `adam-model-openai` to a mock HTTP server.
+//! through `adam-model-responses` to a mock HTTP server.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::sync::Arc;
@@ -737,7 +737,7 @@ async fn a_cancel_ends_a_park() {
 /// record may hold.
 #[tokio::test]
 async fn nothing_of_a_refusals_body_reaches_the_journal() {
-    use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+    use adam_model_responses::{ResponsesClient, ResponsesConfig};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -749,13 +749,13 @@ async fn nothing_of_a_refusals_body_reaches_the_journal() {
             r#"{{"type":"https://gateway.example.test/problems/{slug}","title":"{WORDS}","detail":"Authorization: Bearer {SECRET}","credential":"{SECRET}"}}"#
         );
         Mock::given(method("POST"))
-            .and(path("/v1/chat/completions"))
+            .and(path("/v1/responses"))
             .respond_with(
                 ResponseTemplate::new(status).set_body_raw(body, "application/problem+json"),
             )
             .mount(&server)
             .await;
-        let client = OpenAiCompatible::new(OpenAiConfig::new(
+        let client = ResponsesClient::new(ResponsesConfig::new(
             format!("{}/v1", server.uri()),
             secrecy::SecretString::from(""),
         ))

@@ -14,8 +14,24 @@ pub const DEFAULT_LOG_FILTER: &str = "info,rmcp=warn";
 /// so `RUST_LOG=info` brings `rmcp` back at `info`), else [`DEFAULT_LOG_FILTER`].
 #[must_use]
 pub fn env_filter() -> EnvFilter {
-    filter_from(EnvFilter::try_from_default_env().ok())
+    env_filter_from(|name| std::env::var(name).ok())
 }
+
+/// [`env_filter`] reading `RUST_LOG` through `lookup`: the process environment, or the
+/// configuration in force (`log.filter`, ADR 0099). The text is read as `RUST_LOG` is: a value that
+/// does not parse is the default.
+#[must_use]
+pub fn env_filter_from(lookup: impl Fn(&str) -> Option<String>) -> EnvFilter {
+    filter_from(lookup(RUST_LOG).and_then(|raw| {
+        EnvFilter::builder()
+            .with_default_directive(tracing::level_filters::LevelFilter::ERROR.into())
+            .parse(raw)
+            .ok()
+    }))
+}
+
+/// The variable the filter is read from.
+pub const RUST_LOG: &str = "RUST_LOG";
 
 /// `from_env` when there is one, else [`DEFAULT_LOG_FILTER`].
 fn filter_from(from_env: Option<EnvFilter>) -> EnvFilter {
@@ -44,6 +60,21 @@ mod tests {
         let built = filter_from(None).to_string();
         assert!(built.contains("rmcp=warn"), "{built}");
         assert!(built.split(',').any(|d| d == "info"), "{built}");
+    }
+
+    #[test]
+    fn the_filter_reads_rust_log_through_the_lookup_it_is_given() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let built = env_filter_from(|name| {
+            asked.borrow_mut().push(name.to_owned());
+            Some("debug".to_owned())
+        })
+        .to_string();
+        assert_eq!(*asked.borrow(), [RUST_LOG]);
+        assert_eq!(built, "debug");
+        // A value that does not parse is the default, as for the variable.
+        let bad = env_filter_from(|_| Some("=[".to_owned())).to_string();
+        assert!(bad.contains("rmcp=warn"), "{bad}");
     }
 
     #[test]

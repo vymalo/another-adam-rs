@@ -1,4 +1,4 @@
-//! `OpenAiCompatible` against the `mock-openai` WireMock of `compose.yaml`.
+//! `ResponsesClient` against the `mock-openai` WireMock of `compose.yaml`.
 //!
 //! Runs only when `ADAM_TEST_MOCK_OPENAI_URL` is set (the mock's root, for
 //! example `http://127.0.0.1:8081`, without `/v1`); otherwise every test
@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use adam_model::{
     FinishReason, Message, ModelClient, ModelDelta, ModelError, ModelRequest, ToolCall, ToolChoice,
-    ToolSpec, Usage,
+    ToolSpec,
 };
-use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use futures::TryStreamExt;
 use secrecy::SecretString;
 use serde_json::json;
@@ -27,8 +27,8 @@ fn mock_url() -> Option<String> {
 }
 
 /// A client for the mock, with an optional `X-Mock-Scenario` header.
-fn client(base_url: &str, scenario: Option<&str>) -> OpenAiCompatible {
-    let mut config = OpenAiConfig::new(base_url, SecretString::from("mock-api-key"));
+fn client(base_url: &str, scenario: Option<&str>) -> ResponsesClient {
+    let mut config = ResponsesConfig::new(base_url, SecretString::from("mock-api-key"));
     config.timeout = Duration::from_secs(20);
     config.extra_headers = BTreeMap::new();
     if let Some(scenario) = scenario {
@@ -36,7 +36,7 @@ fn client(base_url: &str, scenario: Option<&str>) -> OpenAiCompatible {
             .extra_headers
             .insert("X-Mock-Scenario".into(), scenario.into());
     }
-    OpenAiCompatible::new(config).expect("client")
+    ResponsesClient::new(config).expect("client")
 }
 
 fn request(prompt: &str) -> ModelRequest {
@@ -66,7 +66,7 @@ fn tool_request(prompt: &str) -> ModelRequest {
     req
 }
 
-async fn stream_of(client: &OpenAiCompatible, req: ModelRequest) -> Vec<ModelDelta> {
+async fn stream_of(client: &ResponsesClient, req: ModelRequest) -> Vec<ModelDelta> {
     client
         .stream(req)
         .await
@@ -82,7 +82,7 @@ async fn text_answer_complete_and_stream_on_both_paths() {
         eprintln!("skipping: ADAM_TEST_MOCK_OPENAI_URL not set");
         return;
     };
-    // The mock serves `/v1/chat/completions` and `/chat/completions`.
+    // The mock serves `/v1/responses` and `/responses`.
     for base in [format!("{root}/v1"), root.clone()] {
         let client = client(&base, None);
 
@@ -90,7 +90,10 @@ async fn text_answer_complete_and_stream_on_both_paths() {
         assert_eq!(resp.finish, FinishReason::Stop, "{base}");
         assert!(resp.message.tool_calls().is_empty());
         assert!(!resp.message.text().is_empty());
-        assert_eq!(resp.usage, Usage::new(12, 14));
+        // The mock's `usage` also says no tokens were cached or reasoned (`0`, not absent).
+        assert_eq!(resp.usage.input_tokens, 12);
+        assert_eq!(resp.usage.output_tokens, 14);
+        assert_eq!(resp.usage.cached_input_tokens, Some(0));
 
         let deltas = stream_of(&client, request("hi")).await;
         let text: String = deltas
@@ -106,7 +109,7 @@ async fn text_answer_complete_and_stream_on_both_paths() {
         };
         assert_eq!(done.finish, FinishReason::Stop);
         assert_eq!(done.message.text(), text);
-        // The usage chunk (empty `choices`) that follows the finish chunk.
+        // The `usage` of `response.completed`, the terminal event.
         assert_eq!(done.usage.output_tokens, 14);
     }
 }
@@ -258,7 +261,7 @@ fn scripted(model: &str, system: &str, history: &[Message]) -> ModelRequest {
 /// the calls are answered (`ask_user` with [`ANSWERS`], the others with "ok") and asked again.
 /// Returns what the stream's text deltas were at each turn.
 async fn play(
-    client: &OpenAiCompatible,
+    client: &ResponsesClient,
     model: &str,
     system: &str,
     mut history: Vec<Message>,
@@ -269,7 +272,7 @@ async fn play(
 /// [`play`] over `history`, which keeps what was said (the model's messages and the answers to its
 /// calls), so that a script that stops to ask can be played on once the person has answered.
 async fn play_on(
-    client: &OpenAiCompatible,
+    client: &ResponsesClient,
     model: &str,
     system: &str,
     history: &mut Vec<Message>,
@@ -287,7 +290,7 @@ async fn play_on(
 /// [`play_on`] with the result of each call chosen by `answer`: for a script that goes one way or
 /// the other by what a tool said.
 async fn play_answering(
-    client: &OpenAiCompatible,
+    client: &ResponsesClient,
     model: &str,
     system: &str,
     history: &mut Vec<Message>,

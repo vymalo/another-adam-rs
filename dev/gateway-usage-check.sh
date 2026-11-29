@@ -18,7 +18,7 @@
 #      `metadata[reasoning/v1] = {"effort": ...}`) and collects adam's per-call report from the
 #      stream's `working` status updates: the call id, input/output/total tokens, the reasoning and
 #      cached counts when the provider gave them, the context window and the effort the call named;
-#   3. when GATEWAY_URL and GATEWAY_KEY are set, makes ONE direct `POST /v1/chat/completions` on the
+#   3. when GATEWAY_URL and GATEWAY_KEY are set, makes ONE direct `POST /v1/responses` (the wire adam speaks by default, ADR 0097) on the
 #      same model and effort and prints the gateway's own `usage` object beside adam's numbers;
 #   4. prints exactly what to compare in the gateway's usage log: the request ids, the token counts
 #      and the effort sent.
@@ -197,12 +197,12 @@ if [ -n "$gateway_url" ] && [ -n "$gateway_key" ]; then
     echo "not compared with the gateway: MODEL is not set, and the gateway call needs the alias."
   else
     request=$(jq -cn --arg model "$model" --arg text "$text" --arg effort "$effort" '
-      {model: $model, messages: [{role: "user", content: $text}], max_tokens: 64}
-      + (if $effort == "-" then {} else {reasoning_effort: $effort} end)')
+      {model: $model, input: [{role: "user", content: $text}], max_output_tokens: 64, store: false}
+      + (if $effort == "-" then {} else {reasoning: {effort: $effort}} end)')
     echo
     echo "one direct call to the gateway ($model, effort $effort)…"
     gcode=$(curl -sS --max-time "$timeout" -o "$tmp/gateway.json" -w '%{http_code}' \
-      -X POST "${gateway_url%/}/v1/chat/completions" \
+      -X POST "${gateway_url%/}/v1/responses" \
       -H "Authorization: Bearer $gateway_key" \
       -H 'Content-Type: application/json' \
       -d "$request") || fail "the gateway call failed (curl exit $?)"
@@ -211,13 +211,13 @@ if [ -n "$gateway_url" ] && [ -n "$gateway_key" ]; then
     fi
     # A gateway that answers 200 with no usage block would otherwise print `null` everywhere and
     # pass, and the owner would read it as "the call cost nothing".
-    if [ "$(jq -r '.usage.prompt_tokens // .usage.total_tokens // empty' "$tmp/gateway.json")" = "" ]; then
+    if [ "$(jq -r '.usage.input_tokens // .usage.total_tokens // empty' "$tmp/gateway.json")" = "" ]; then
       fail "the gateway returned no usage block: $(head -c 300 "$tmp/gateway.json")"
     fi
     echo "the gateway's own usage for that call:"
-    jq -r '"  in \(.usage.prompt_tokens)  out \(.usage.completion_tokens)  total \(.usage.total_tokens)"
-      + (if .usage.prompt_tokens_details.cached_tokens != null then "  cached \(.usage.prompt_tokens_details.cached_tokens)" else "  cached (not returned)" end)
-      + (if .usage.completion_tokens_details.reasoning_tokens != null then "  reasoning \(.usage.completion_tokens_details.reasoning_tokens)" else "  reasoning (not returned)" end)' \
+    jq -r '"  in \(.usage.input_tokens)  out \(.usage.output_tokens)  total \(.usage.total_tokens)"
+      + (if .usage.input_tokens_details.cached_tokens != null then "  cached \(.usage.input_tokens_details.cached_tokens)" else "  cached (not returned)" end)
+      + (if .usage.output_tokens_details.reasoning_tokens != null then "  reasoning \(.usage.output_tokens_details.reasoning_tokens)" else "  reasoning (not returned)" end)' \
       "$tmp/gateway.json"
   fi
 else

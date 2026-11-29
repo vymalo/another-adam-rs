@@ -51,6 +51,6 @@ pub mod labels;
 pub mod logs;
 
 #[cfg(feature = "sdk")]
-pub use install::init;
+pub use install::{init, init_with};
 #[cfg(feature = "sdk")]
 pub use sdk::*;
