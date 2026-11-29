@@ -318,3 +318,56 @@ table above become snake_case in C2.
    never render a blank variable.
 4. **The three small binaries** (`adam-egress`, `run-signer`, `adam-git-sandbox`) read the same file format, each its own
    section. If they should stay environment-only (they run in sidecars with a handful of variables), C2 shrinks by 14 keys.
+
+## Slice C1 built (2026-11-29)
+
+The `adam-config` crate ([README](../../../crates/adam-config/README.md)): the loader only. No binary reads it yet (C2 maps
+the variables, C3 adds `config print`, C4 the chart).
+
+| Piece | Where |
+|---|---|
+| Entry point, layering default < file < env, blank is unset, `allow_empty` | `crates/adam-config/src/lib.rs:131` (`Loader::load`) |
+| Location: `--config`, `ADAM_CONFIG` (blank turns discovery off), default path | `lib.rs:175` (`locate`) |
+| File value to the variable's text, kind checks | `lib.rs:229` (`convert`) |
+| Interpolation and the secret rules (literal, default, URL password) | `lib.rs:315` (`text`), `lib.rs:366` (`url_passwords`) |
+| One-pass `${VAR}`, `${VAR:-d}`, `${file:}`, `$${` | `src/interp.rs:41`, `:71`, `:102` |
+| 1 MiB bound; YAML/JSON parse with alias, merge, tag and duplicate limits; closest key | `src/source.rs:33`, `:56` (limits at `:79-82`), `:98`, `:145` |
+| Errors, one class (`Invalid`, exit 78 per `bin/adam-coder/src/exit.rs:12`) | `src/error.rs` |
+| `Debug` redacts secrets and anything resolved from a reference | `lib.rs:493` |
+| The 22 tests (the C1 row's names, plus `a_document_must_be_a_mapping_and_duplicates_are_refused`) | `crates/adam-config/tests/loader.rs`; `cargo nextest run -p adam-config`: 22 passed; doctests: 1 passed |
+
+**Dependency.** No new package: `serde-saphyr 1.3` (YAML 1.2, already used by `adam-agent-fs` and `adam-env-kubernetes`),
+`serde_json`, `secrecy`, `thiserror`, `adam-error`; `tempfile` for tests. The closest-key search is a small Levenshtein,
+not `strsim`. Verified 2026-11-29 in the `serde-saphyr` 1.3.0 source: `Options` has `merge_keys`, `duplicate_keys`,
+`reject_unsupported_tags`, `strict_booleans`, `alias_limits`, and a `Budget` with `max_aliases` and `max_anchors`.
+
+**Decisions and deviations.**
+
+* Settings are a map of variable to entry behind a `Lookup` trait (`name -> Option<String>`); a secret is a `SecretString`
+  inside, and `Settings::get` exposes it, as the environment does. The caller owns the table (`&[Key]`): `Key` has
+  `default`, `secret` (`No`, `Always`, `UrlPassword`) and `allow_empty` (for `MODEL_API_KEY`, complication 6).
+* The `--config` flag is a `Loader::config_flag` argument; there is no general flag layer (there is no other flag).
+* `ADAM_CONFIG` set and blank turns discovery off (complication 8) although a blank variable is otherwise unset; it is the
+  one place where "set and blank" is read as a value.
+* A string where a number or a boolean goes is `WrongKind`, unless it holds a reference: a reference may stand for a
+  number and the resolved text must then parse (`BadValue` otherwise).
+* A secret key given a number is `WrongKind`; its value is not printed.
+* `Kind::Json` values are not interpolated (a reference inside JSON would need escaping); a comma in a list element is an error.
+* Parser bounds beyond the ADR: 256 aliases and anchors, 10 000 replayed events, replay depth 16; merge keys, unknown
+  tags and duplicate keys are refused. A syntax error reports the line only, never the parser's message, which can
+  quote the text and so a literal secret.
+* A default in a URL secret key is refused only in the password position; a default in the host is fine.
+
+**Mutations seen turning tests red** (each reverted; 22 pass again):
+
+| Mutation | Result |
+|---|---|
+| alias limits and budget removed | `an_alias_bomb_is_refused` never finishes (2^28 replays), killed at the timeout |
+| a resolved variable's value is interpolated again | `a_substituted_value_is_not_scanned_again`, `dollar_dollar_brace_is_a_literal_brace`, `a_literal_in_a_secret_key_is_78_and_never_printed` fail |
+| the "secret key must hold a reference" check off | `a_literal_in_a_secret_key_is_78_and_never_printed`, `dollar_dollar_brace_is_a_literal_brace` fail |
+| a blank variable overrides the file | `a_blank_variable_does_not_hide_the_file` fails |
+
+**Left for C2.** The table and the key names (snake_case); the `adam-service`, `adam-coder` and `adam-agent` parsers read
+through `Settings` as their lookup; folding `ConfigErrors` into the binaries' `ConfigError` (it is `Invalid`, so
+`exit_code` already gives 78); moving the load before logging in `main`; `--config` parsing in the binaries;
+`adam-otel` and `adam-notify-postgres` taking a lookup; the startup log line (file, `file_keys()`).

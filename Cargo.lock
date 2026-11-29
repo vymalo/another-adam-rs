@@ -447,6 +447,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-config"
+version = "0.7.0"
+dependencies = [
+ "adam-error",
+ "secrecy",
+ "serde-saphyr 1.3.0",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "adam-confine"
 version = "0.7.0"
 dependencies = [
