@@ -330,7 +330,7 @@ impl ModelCredentials for StaticBearer {
 /// server) but still the companions.
 ///
 /// The name is the wire's, never a person's: a call's own headers cannot name a credential
-/// ([`is_credential_header`]).
+/// ([`is_credential_header`](crate::is_credential_header)).
 #[derive(Clone)]
 pub struct StaticKeyHeader {
     name: String,

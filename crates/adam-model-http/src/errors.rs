@@ -56,7 +56,7 @@ fn is_problem_json(content_type: Option<&str>) -> bool {
 /// * [`ProblemType::Absent`]: no problem document, an empty body, no `type` member, `about:blank`.
 /// * [`ProblemType::Slug`]: the `type`'s last path segment
 ///   (`https://gw.example/problems/run_not_bound` is `run_not_bound`), or the member as is when it
-///   holds no `/`, when it is a word of at most [`MAX_SLUG`] letters, digits, `_`, `-` and `.`.
+///   holds no `/`, when it is a word of at most 64 letters, digits, `_`, `-` and `.`.
 /// * [`ProblemType::Unreadable`]: any other `type` (a `urn:`, a query, a fragment, a trailing `/`,
 ///   a member that is not a string), and a body that is not a JSON object.
 ///
