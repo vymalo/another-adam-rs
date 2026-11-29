@@ -5,10 +5,11 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use a2a::{Message, Part, Role, SendMessageRequest, StreamResponse, TaskState};
@@ -32,16 +33,16 @@ const GITHUB_TOKEN: &str = common::GITHUB_TOKEN;
 /// A running `adam-coder` and what it wrote.
 struct Proc {
     child: Child,
-    stdout: Arc<Mutex<String>>,
-    stderr: Arc<Mutex<String>>,
+    stdout: Arc<Cell<String>>,
+    stderr: Arc<Cell<String>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
 }
 
 /// One folder for every test of this file that needs the shipped agent's files and no server of
 /// its `mcp.json`: made once, kept until the process ends.
 fn plain_agent_dir() -> &'static Path {
-    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-    DIR.get_or_init(folder).path()
+    static DIR: adam_cell::OnceCell<tempfile::TempDir> = adam_cell::OnceCell::const_new();
+    adam_cell::get_or_init(&DIR, folder).path()
 }
 
 /// The environment of a valid configuration, over an empty environment (plus
@@ -67,8 +68,6 @@ fn valid_env(database_url: &str, workspace: &Path) -> Vec<(String, String)> {
         env("MODEL_BASE_URL", "http://127.0.0.1:9/v1".to_owned()),
         env("MODEL_API_KEY", String::new()),
         env("MODEL", "test-model".to_owned()),
-        // The fakes of these tests answer Chat Completions; the default wire is Responses (ADR 0097).
-        env("MODEL_WIRE", "chat".to_owned()),
         env("GITHUB_TOKEN", GITHUB_TOKEN.to_owned()),
         env("A2A_BEARER_TOKENS", A2A_TOKEN.to_owned()),
         env("PUBLIC_URL", PUBLIC_URL.to_owned()),
@@ -112,15 +111,16 @@ impl Proc {
         let mut child = command.spawn().expect("adam-coder starts");
         let mut readers = Vec::new();
         let mut capture = |stream: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| {
-            let text = Arc::new(Mutex::new(String::new()));
+            let text = Arc::new(Cell::new(String::new()));
             let sink = text.clone();
             if let Some(stream) = stream {
                 readers.push(tokio::spawn(async move {
                     let mut lines = BufReader::new(stream).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
-                        let mut text = sink.lock().unwrap();
-                        text.push_str(&line);
-                        text.push('\n');
+                        sink.with(|text| {
+                            text.push_str(&line);
+                            text.push('\n');
+                        })
                     }
                 }));
             }
@@ -141,11 +141,11 @@ impl Proc {
     }
 
     fn stdout(&self) -> String {
-        self.stdout.lock().unwrap().clone()
+        self.stdout.get()
     }
 
     fn stderr(&self) -> String {
-        self.stderr.lock().unwrap().clone()
+        self.stderr.get()
     }
 
     /// Everything it printed, for failure messages.
@@ -260,55 +260,6 @@ fn failure(p: &Proc) -> Value {
         p.stderr()
     );
     lines[0]["fields"].clone()
-}
-
-/// `MODEL_WIRE` (ADR 0097): `anthropic` (not built) and a word that is no wire exit 78 naming the
-/// variable, and so does a setting that only fits the chat wire when the wire is the default.
-#[tokio::test]
-async fn an_unbuilt_or_unknown_model_wire_exits_78() {
-    let tmp = tempfile::tempdir().unwrap();
-    let refused = |extra: Vec<(&str, &str)>| {
-        let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", tmp.path());
-        env.retain(|(k, _)| k != "MODEL_WIRE");
-        env.extend(extra.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())));
-        async move {
-            let mut p = Proc::spawn(&env);
-            let status = p.exit_within(Duration::from_secs(30)).await;
-            assert_eq!(status.code(), Some(78), "{}", p.logs());
-            failure(&p)["error"].as_str().unwrap().to_owned()
-        }
-    };
-    for (word, says) in [("anthropic", "not built yet"), ("grpc", "must be")] {
-        let err = refused(vec![("MODEL_WIRE", word)]).await;
-        assert!(err.contains("MODEL_WIRE") && err.contains(says), "{err}");
-    }
-    let err = refused(vec![("MODEL_ECHO_REASONING", "reasoning")]).await;
-    assert!(
-        err.contains("MODEL_ECHO_REASONING") && err.contains("MODEL_WIRE=chat"),
-        "{err}"
-    );
-}
-
-/// The process starts on each wire, and on none (which is `responses`).
-#[tokio::test]
-async fn the_process_starts_on_each_model_wire_and_on_none() {
-    let Some(db) = TestDb::create().await else {
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    for wire in [Some("responses"), Some("chat"), None] {
-        let mut env = valid_env(&db.url(), tmp.path());
-        env.retain(|(k, _)| k != "MODEL_WIRE");
-        if let Some(wire) = wire {
-            env.push(("MODEL_WIRE".to_owned(), wire.to_owned()));
-        }
-        let mut p = Proc::spawn(&env);
-        p.ready().await;
-        p.sigterm().await;
-        let status = p.exit_within(Duration::from_secs(15)).await;
-        assert_eq!(status.code(), Some(0), "{wire:?}: {}", p.logs());
-    }
-    db.finish().await;
 }
 
 /// A misconfigured deployment must be fixed in one round trip: every problem
@@ -690,13 +641,13 @@ async fn serves_card_and_healthz_then_stops_cleanly_on_sigterm() {
 
 /// Answers every `POST /chat/completions` with a text, and keeps the requests it got.
 struct Recording {
-    seen: Arc<Mutex<Vec<Value>>>,
+    seen: Arc<Cell<Vec<Value>>>,
 }
 
 impl Respond for Recording {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
-        self.seen.lock().unwrap().push(body);
+        self.seen.with(|state| state.push(body));
         chat_response(request, &text_reply("Hello."))
     }
 }
@@ -712,7 +663,7 @@ async fn max_parallel_tool_calls_reaches_the_coders_agent() {
     for (value, told) in [("1", false), ("2", true)] {
         let tmp = tempfile::tempdir().unwrap();
         let model = MockServer::start().await;
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Cell::new(Vec::new()));
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
             .respond_with(Recording { seen: seen.clone() })
@@ -751,25 +702,26 @@ async fn max_parallel_tool_calls_reaches_the_coders_agent() {
             }
         }
         {
-            let seen = seen.lock().unwrap();
-            let request = &seen[0];
-            let tools = request["tools"].as_array().unwrap();
-            assert!(!tools.is_empty());
-            for tool in tools {
+            seen.with(|seen| {
+                let request = &seen[0];
+                let tools = request["tools"].as_array().unwrap();
+                assert!(!tools.is_empty());
+                for tool in tools {
+                    assert_eq!(
+                        tool["function"]["parameters"]["properties"]
+                            .get(adam_llm_agent::AFTER_PREVIOUS)
+                            .is_some(),
+                        told,
+                        "{value}: {tool}"
+                    );
+                }
+                let system = request["messages"][0]["content"].as_str().unwrap();
                 assert_eq!(
-                    tool["function"]["parameters"]["properties"]
-                        .get(adam_llm_agent::AFTER_PREVIOUS)
-                        .is_some(),
+                    system.contains(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
                     told,
-                    "{value}: {tool}"
+                    "{value}"
                 );
-            }
-            let system = request["messages"][0]["content"].as_str().unwrap();
-            assert_eq!(
-                system.contains(adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION),
-                told,
-                "{value}"
-            );
+            })
         }
         p.sigterm().await;
         let status = p.exit_within(Duration::from_secs(15)).await;
@@ -790,7 +742,7 @@ async fn a_persons_explorer_round_started_on_a_control_plane_completes_on_the_wo
     };
     let tmp = tempfile::tempdir().unwrap();
     let model = MockServer::start().await;
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(Recording { seen: seen.clone() })
@@ -865,7 +817,7 @@ async fn a_persons_explorer_round_started_on_a_control_plane_completes_on_the_wo
         Some(json!("closed")),
         "a round that was not kept open closes its session"
     );
-    let first = seen.lock().unwrap()[0].clone();
+    let first = seen.with(|state| state[0].clone());
     assert!(
         first.to_string().contains("where is the config read?"),
         "{first}"
@@ -1603,7 +1555,7 @@ async fn the_embedded_agent_connects_the_real_github_mcp_server() {
             ]
         };
         let model = MockServer::start().await;
-        let asked = Arc::new(Mutex::new(Vec::new()));
+        let asked = Arc::new(Cell::new(Vec::new()));
         Mock::given(method("POST"))
             .and(path("/chat/completions"))
             .respond_with(Script { replies, asked })
@@ -1955,7 +1907,7 @@ fn write_mcp_json(agent: &tempfile::TempDir, url: &str) {
 struct Script {
     replies: Vec<Value>,
     /// The turn of every request, in arrival order.
-    asked: Arc<Mutex<Vec<usize>>>,
+    asked: Arc<Cell<Vec<usize>>>,
 }
 
 impl Respond for Script {
@@ -1964,7 +1916,7 @@ impl Respond for Script {
         let turn = body["messages"]
             .as_array()
             .map_or(0, |m| m.iter().filter(|m| m["role"] == "tool").count());
-        self.asked.lock().unwrap().push(turn);
+        self.asked.with(|state| state.push(turn));
         match self.replies.get(turn) {
             // The coder streams its model calls: a request that asks for a stream gets one.
             Some(reply) => chat_response(request, reply),
@@ -1974,8 +1926,8 @@ impl Respond for Script {
 }
 
 /// How many turns the model has been asked about so far.
-fn turns(asked: &Mutex<Vec<usize>>) -> usize {
-    asked.lock().unwrap().iter().max().map_or(0, |t| t + 1)
+fn turns(asked: &Cell<Vec<usize>>) -> usize {
+    asked.read(|state| state.iter().max().map_or(0, |t| t + 1))
 }
 
 /// The slot of `https://github.com/octo/widgets` (the repository these tests name; the private git
@@ -2055,13 +2007,13 @@ fn happy_replies_checking(repo_url: &str, check: &str) -> Vec<Value> {
 
 /// Mount the happy-path model on `model`: prepare, write the file, checks, commit and push, pull
 /// request, done. Returns the turn of every request, in arrival order.
-async fn mount_happy_model(model: &MockServer) -> Arc<Mutex<Vec<usize>>> {
+async fn mount_happy_model(model: &MockServer) -> Arc<Cell<Vec<usize>>> {
     mount_model_checking(model, "test -f hello.txt && cat hello.txt").await
 }
 
 /// [`mount_happy_model`] whose check is `check`.
-async fn mount_model_checking(model: &MockServer, check: &str) -> Arc<Mutex<Vec<usize>>> {
-    let asked = Arc::new(Mutex::new(Vec::new()));
+async fn mount_model_checking(model: &MockServer, check: &str) -> Arc<Cell<Vec<usize>>> {
+    let asked = Arc::new(Cell::new(Vec::new()));
     Mock::given(method("POST"))
         .and(path("/chat/completions"))
         .respond_with(Script {
@@ -2249,7 +2201,7 @@ async fn sigterm_mid_run_commits_the_in_flight_step() {
         turns(&asked),
         6,
         "the model was asked six turns in all: {:?}",
-        asked.lock().unwrap()
+        asked.get()
     );
     let branches: Vec<String> = common::git(
         &remote,
@@ -2303,7 +2255,7 @@ async fn sigterm_mid_run_commits_the_in_flight_step() {
         pulls.len(),
         1,
         "exactly one pull request: {pulls:?}; the model was asked (turn per request): {:?}; what it was told last: {tool_results:#?}\n{}\n{}",
-        asked.lock().unwrap(),
+        asked.get(),
         a.logs(),
         b.logs()
     );
@@ -2489,7 +2441,7 @@ async fn a_control_plane_and_a_worker_process_complete_a_task_over_one_database(
     // The durable result, and who did the work.
     let done = store.load_run(run).await.unwrap().unwrap();
     assert_eq!(done.status, RunStatus::Done, "{done:?}");
-    assert_eq!(turns(&asked), 6, "{:?}", asked.lock().unwrap());
+    assert_eq!(turns(&asked), 6, "{:?}", asked.get());
     assert!(
         widgets_slot(&worker_workspace, &run.to_string())
             .join("hello.txt")
@@ -3554,7 +3506,7 @@ async fn a_github_app_installation_gets_its_token_minted_and_opens_the_pull_requ
     assert_eq!(last, Some(TaskState::Completed), "{seen}\n{}", coder.logs());
     drop(stream);
 
-    assert_eq!(turns(&asked), 6, "{:?}", asked.lock().unwrap());
+    assert_eq!(turns(&asked), 6, "{:?}", asked.get());
     let branches = common::git(
         &remote,
         &[

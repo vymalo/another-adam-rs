@@ -22,24 +22,24 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
 
 // The shared section structure: see STRUCTURE.md. The system's and the platform's sites use the same one.
 const sidebar = [
-  { text: "Overview", items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "/reference/roadmap" }] },
+  { text: "Overview", items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "/roadmap" }] },
   {
     text: "Get started",
     items: [
-      { text: "First success", link: "/tutorials/getting-started" },
-      { text: "Try the agents", link: "/tutorials/try-the-agents" },
-      { text: "Run it locally", link: "/how-to/run-locally" },
+      { text: "First success", link: "/getting-started" },
+      { text: "Run it locally", link: "/guides/run-locally" },
+      { text: "Try the agents", link: "/guides/try-the-agents" },
     ],
   },
   {
     text: "Guides",
     collapsed: true,
     items: [
-      { text: "Use", items: pages("how-to", [], ["write-an-agent.md"]) },
-      { text: "Deploy", items: pages("how-to", [], ["deploy-the-coder.md", "releases.md"]) },
+      { text: "Use", items: pages("guides", [], ["write-an-agent.md"]) },
+      { text: "Deploy", items: pages("guides", [], ["deploy-the-coder.md", "releases.md"]) },
       {
         text: "Operate",
-        items: pages("how-to", [], [
+        items: pages("guides", [], [
           "upgrade-an-adam-deployment.md",
           "egress-and-run-pod-network.md",
           "read-a-stuck-run.md",
@@ -47,7 +47,7 @@ const sidebar = [
           "export-runs-for-training.md",
         ]),
       },
-      { text: "Extend", items: pages("how-to", [], ["embed-adam.md", "embed-in-an-app.md"]) },
+      { text: "Extend", items: pages("guides", [], ["embed-adam.md", "embed-in-an-app.md"]) },
     ],
   },
   {
@@ -58,13 +58,13 @@ const sidebar = [
       // rustdoc of the library crates, built by the docs-site workflow into /rust/ (not a VitePress page);
       // target "_self" makes it a full page load, since the client router skips links with a target.
       { text: "Rust API", link: "/rust/adam/index.html", target: "_self" },
-      ...pages("reference", ["roadmap.md"]),
+      ...pages("reference"),
     ],
   },
   {
     text: "Architecture",
     items: [
-      { text: "Concepts", link: "/explanation/concepts" },
+      { text: "Concepts", link: "/concepts" },
       { text: "Architecture", link: "/architecture" },
     ],
   },
@@ -72,18 +72,21 @@ const sidebar = [
   {
     text: "Contributing",
     items: [
-      ...pages("how-to", [], ["contribute.md", "testing.md", "write-these-docs.md", "install-the-adam-skills.md"]),
+      { text: "How to contribute", link: "/contributing" },
+      ...pages("guides", [], ["testing.md"]),
+      { text: "Writing docs", link: "/writing-docs" },
+      { text: "Agent skills", link: "/skills" },
     ],
   },
 ];
 
-// A how-to page that no group lists would be missing from the sidebar without a word: fail the build instead.
+// A guide that no group lists would be missing from the sidebar without a word: fail the build instead.
 {
-  const grouped = new Set(JSON.stringify(sidebar).match(/\/how-to\/[\w-]+/g));
-  const missing = readdirSync(join(root, "how-to"))
+  const grouped = new Set(JSON.stringify(sidebar).match(/\/guides\/[\w-]+/g));
+  const missing = readdirSync(join(root, "guides"))
     .filter((f) => f.endsWith(".md") && f !== "README.md")
-    .filter((f) => !grouped.has(`/how-to/${f.replace(/\.md$/, "")}`));
-  if (missing.length) throw new Error(`docs/how-to: not in the sidebar (add to a group in .vitepress/config.ts): ${missing.join(", ")}`);
+    .filter((f) => !grouped.has(`/guides/${f.replace(/\.md$/, "")}`));
+  if (missing.length) throw new Error(`docs/guides: not in the sidebar (add to a group in .vitepress/config.ts): ${missing.join(", ")}`);
 }
 
 // Prose writes <agent> or <ThreadShare> meaning a placeholder; Vue would read it as a component and fail the build.
@@ -156,7 +159,7 @@ export default withMermaid(
       md3: { style: "expressive", seed: "#0f766e" },
       nav: [
         { text: "Overview", link: "/" },
-        { text: "Get started", link: "/tutorials/getting-started" },
+        { text: "Get started", link: "/guides/run-locally" },
         { text: "Reference", link: "/reference/a2a-server" },
         { text: "Architecture", link: "/architecture" },
         { text: "Decisions", link: "/decisions/" },

@@ -3,8 +3,9 @@
 
 mod common;
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_error::{Classify, ErrorClass};
@@ -847,10 +848,10 @@ const LISTING_TOKEN: &str = "listing-token-5b81e0";
 /// What the deployment's [`CallBearer`] answers, and what it was asked.
 struct Scripted {
     /// How `for_call` answers: a new token each call (`call-token-<n>-<hex>`), or an error.
-    answer: Mutex<Answer>,
+    answer: Cell<Answer>,
     issued: AtomicUsize,
     listings: AtomicUsize,
-    asked: Mutex<Vec<(String, serde_json::Map<String, serde_json::Value>)>>,
+    asked: Cell<Vec<(String, serde_json::Map<String, serde_json::Value>)>>,
 }
 
 #[derive(Clone)]
@@ -864,15 +865,15 @@ enum Answer {
 impl Scripted {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            answer: Mutex::new(Answer::Token),
+            answer: Cell::new(Answer::Token),
             issued: AtomicUsize::new(0),
             listings: AtomicUsize::new(0),
-            asked: Mutex::default(),
+            asked: Cell::default(),
         })
     }
 
     fn answer(&self, answer: Answer) {
-        *self.answer.lock().unwrap() = answer;
+        self.answer.set(answer);
     }
 
     /// The token `for_call` gives the `n`th time it answers with one (from 1).
@@ -881,7 +882,7 @@ impl Scripted {
     }
 
     fn asked(&self) -> Vec<(String, serde_json::Map<String, serde_json::Value>)> {
-        self.asked.lock().unwrap().clone()
+        self.asked.get()
     }
 }
 
@@ -898,10 +899,8 @@ impl CallBearer for Scripted {
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<SecretString, ToolError> {
         self.asked
-            .lock()
-            .unwrap()
-            .push((tool.to_owned(), arguments.clone()));
-        let answer = self.answer.lock().unwrap().clone();
+            .with(|state| state.push((tool.to_owned(), arguments.clone())));
+        let answer = self.answer.get();
         match answer {
             Answer::Token => {
                 let n = self.issued.fetch_add(1, Ordering::SeqCst) + 1;

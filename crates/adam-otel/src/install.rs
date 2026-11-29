@@ -81,7 +81,6 @@ where
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -112,7 +111,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
         listener.set_nonblocking(true).expect("nonblocking");
-        let (send, received) = mpsc::channel();
+        let (send, received) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
@@ -151,8 +150,10 @@ mod tests {
         });
         // The batch task exports on its own timer: a loaded machine gets 30 s, so this tests the
         // composition and not the scheduler.
-        let request = received
-            .recv_timeout(Duration::from_secs(30))
+        let request = tokio::time::timeout(Duration::from_secs(30), received)
+            .await
+            .ok()
+            .and_then(Result::ok)
             .unwrap_or_default();
         otel.shutdown();
         let text = String::from_utf8_lossy(&request);

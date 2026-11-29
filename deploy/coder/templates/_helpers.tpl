@@ -658,22 +658,6 @@ Renders "true" or nothing. The URL may carry a password, so it is never a value 
 {{- if and $s.name (include "coder.runsWorkers" .) -}}true{{- end -}}
 {{- end -}}
 
-{{/*
-The promotion pass's settings (values config.memoryPromotion, MEMORY_PROMOTION*; adam ADR 0096). Workers only.
-Renders the mode, or nothing when it is empty, so a chart that does not set it renders as it always did.
-*/}}
-{{- define "coder.memoryPromotionMode" -}}
-{{- $p := default dict .Values.config.memoryPromotion -}}
-{{- if and $p.mode (include "coder.runsWorkers" .) -}}{{ $p.mode }}{{- end -}}
-{{- end -}}
-
-{{/* The Secret and key that hold MEMORY_PROMOTION_TOKEN. Renders "true" or nothing; `a2a` only. */}}
-{{- define "coder.memoryPromotionTokenSecret" -}}
-{{- $p := default dict .Values.config.memoryPromotion -}}
-{{- $s := default dict $p.tokenSecret -}}
-{{- if and $s.name (eq (include "coder.memoryPromotionMode" .) "a2a") -}}true{{- end -}}
-{{- end -}}
-
 {{- define "coder.referencesConfigMapName" -}}{{ include "coder.fullname" . }}-references{{- end -}}
 
 {{- define "coder.referencesFile" -}}/etc/adam/references.json{{- end -}}

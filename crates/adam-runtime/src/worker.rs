@@ -1,10 +1,11 @@
 //! The worker loop: claim due runs, advance them one transition, commit with
 //! CAS, renew leases while stepping, release.
 
+use adam_cell::Cell;
 use std::collections::HashSet;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -37,7 +38,7 @@ use crate::retry::{
 use crate::runtime::{Inner, MAX_COMMIT_RETRIES, Runtime, RuntimeError};
 use crate::seal::{Seal, Sealer, attach, chain_over};
 
-type InFlight = Arc<Mutex<HashSet<RunId>>>;
+type InFlight = Arc<Cell<HashSet<RunId>>>;
 
 /// How long a run this worker refused stays out of its claims ([ADR 0076], the claim path): long
 /// enough that the next poll does not take it again, short enough that a worker of its own epoch
@@ -155,21 +156,10 @@ impl Runtime {
                 // now is still outside it when the claim returns, and a step that left it has
                 // committed and released before: no claim returns a snapshot that is older than
                 // what this worker wrote, and none is cleared by the release of an earlier step.
-                let mut busy: Vec<RunId> = in_flight
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .iter()
-                    .copied()
-                    .collect();
+                let mut busy: Vec<RunId> = in_flight.read(|state| state.iter().copied().collect());
                 // What this worker refused for its epoch stays out of its claims for a period
                 // ([ADR 0076]): `busy` already means "never offered, not counted against `limit`".
-                busy.extend(
-                    inner
-                        .skip
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .busy(inner.clock.now()),
-                );
+                busy.extend(inner.skip.with(|state| state.busy(inner.clock.now())));
                 let claimed = inner
                     .store
                     .claim_due(
@@ -186,11 +176,7 @@ impl Runtime {
                     Ok(leases) => {
                         for lease in leases {
                             let run = lease.run.id;
-                            if !in_flight
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .insert(run)
-                            {
+                            if !in_flight.with(|state| state.insert(run)) {
                                 // A store that honours `busy` never returns a run we are
                                 // stepping. One that does not must not make us step it twice:
                                 // hand the lease back, so it is not extended behind the
@@ -249,12 +235,7 @@ impl Runtime {
             // Out of time: abort what is left. A step that was aborted committed nothing, so the
             // run is as the last commit left it; hand the lease back so another worker takes it
             // now.
-            let left: Vec<RunId> = in_flight
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .copied()
-                .collect();
+            let left: Vec<RunId> = in_flight.read(|state| state.iter().copied().collect());
             tracing::warn!(
                 runs = left.len(),
                 "drain grace over, aborting the steps in flight"
@@ -287,10 +268,7 @@ struct InFlightGuard {
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        self.set
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.run);
+        self.set.with(|state| state.remove(&self.run));
     }
 }
 
@@ -363,11 +341,7 @@ fn spawn_signal_consumer(
 async fn recheck_in_flight(inner: &Inner) {
     let runs: Vec<RunId> = inner
         .in_flight
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .keys()
-        .copied()
-        .collect();
+        .read(|state| state.keys().copied().collect());
     for run in runs {
         match inner.store.run_header(run).await {
             Ok(Some(header)) if header.status.is_open() => {}
@@ -815,11 +789,7 @@ async fn transition_inner(
             );
             // Hand it back and keep it out of this worker's next polls for a period, so an older
             // worker in a rollout does not spin on a run only a newer one can finish.
-            inner
-                .skip
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .hold(run, inner.clock.now());
+            inner.skip.with(|state| state.hold(run, inner.clock.now()));
             return true;
         }
         EpochVerdict::TooOld => {
@@ -2378,20 +2348,18 @@ mod claim_tests {
 #[cfg(test)]
 mod run_span_tests {
     use super::run_span;
+    use adam_cell::Cell;
     use adam_core::RunStatus;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use tracing_subscriber::fmt::MakeWriter;
 
     /// A writer the test reads back: what the subscriber rendered.
     #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    struct Captured(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Captured {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
 
@@ -2419,11 +2387,7 @@ mod run_span_tests {
         tracing::subscriber::with_default(subscriber, || {
             run_span(status, child).in_scope(|| {});
         });
-        let bytes = sink
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let bytes = sink.0.get();
         String::from_utf8(bytes).expect("utf-8")
     }
 

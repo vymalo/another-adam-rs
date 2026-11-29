@@ -32,17 +32,19 @@ adam_memory_testkit::si_memory_conformance!(crate::make);
 `$make` is a path to a `fn(&Plan) -> DynSiMemory`. In a file under `tests/`, that is `crate::make`;
 keep the function out of the generated module. The cases are synchronous: no runtime is needed.
 
-For L2:
+For L2 (a `static` is a `tokio::sync::OnceCell` read with `adam_cell::get_or_init`, [ADR 0100](../../docs/decisions/0100-only-tokio-sync-no-std-locks.md); add `adam-cell` to the test's `[dev-dependencies]`):
 
 ```rust
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+
+use adam_cell::OnceCell;
 
 use adam_memory::{DynMemory, InProcessLessonStore, InProcessMemory, MemoryScope};
 use adam_memory_testkit::LessonPlan;
 
 fn store() -> &'static InProcessLessonStore {
-    static STORE: OnceLock<InProcessLessonStore> = OnceLock::new();
-    STORE.get_or_init(InProcessLessonStore::new)
+    static STORE: OnceCell<InProcessLessonStore> = OnceCell::const_new();
+    adam_cell::get_or_init(&STORE, InProcessLessonStore::new)
 }
 
 fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
@@ -65,14 +67,16 @@ adapter whose instances share one database must build both against it.
 For L2 evidence, the same shape as `memory_conformance!`:
 
 ```rust
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
+
+use adam_cell::OnceCell;
 
 use adam_memory::{DynEvidence, InProcessEvidence, InProcessEvidenceStore, MemoryScope};
 use adam_memory_testkit::EvidencePlan;
 
 fn store() -> &'static InProcessEvidenceStore {
-    static STORE: OnceLock<InProcessEvidenceStore> = OnceLock::new();
-    STORE.get_or_init(InProcessEvidenceStore::new)
+    static STORE: OnceCell<InProcessEvidenceStore> = OnceCell::const_new();
+    adam_cell::get_or_init(&STORE, InProcessEvidenceStore::new)
 }
 
 async fn make(plan: &EvidencePlan, scope: &MemoryScope) -> DynEvidence {

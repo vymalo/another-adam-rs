@@ -9,6 +9,7 @@
 //! few polls wait for a state with a deadline.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -91,21 +92,21 @@ struct Armed {
 /// the session already gone, or the cancelled round's report is due).
 #[derive(Default)]
 struct CancelWatch {
-    armed: std::sync::Mutex<Option<Armed>>,
-    seen: std::sync::Mutex<Vec<CancelSeen>>,
+    armed: Cell<Option<Armed>>,
+    seen: Cell<Vec<CancelSeen>>,
 }
 
 impl CancelWatch {
     fn arm(&self, rt: Runtime, conversation: &str, agents: &[&str]) {
-        *self.armed.lock().unwrap() = Some(Armed {
+        self.armed.set(Some(Armed {
             rt,
             conversation: conversation.to_owned(),
             agents: agents.iter().map(|a| (*a).to_owned()).collect(),
-        });
+        }));
     }
 
     fn seen(&self) -> Vec<CancelSeen> {
-        self.seen.lock().unwrap().clone()
+        self.seen.get()
     }
 }
 
@@ -122,7 +123,7 @@ impl adam_runtime::EventSink for CancelWatch {
         if !detail.starts_with("cancelled:") {
             return;
         }
-        let armed = self.armed.lock().unwrap().clone();
+        let armed = self.armed.get();
         let Some(armed) = armed else {
             return;
         };
@@ -135,10 +136,12 @@ impl adam_runtime::EventSink for CancelWatch {
             Ok(list) => (list.sessions.len(), list.sessions.first().map(|s| s.state)),
             Err(_) => (usize::MAX, None),
         };
-        self.seen.lock().unwrap().push(CancelSeen {
-            detail: detail.clone(),
-            listed,
-            state,
+        self.seen.with(|inner| {
+            inner.push(CancelSeen {
+                detail: detail.clone(),
+                listed,
+                state,
+            })
         });
     }
 }
@@ -343,7 +346,7 @@ fn ask_call(id: &str, question: &str) -> ToolCall {
 /// A tool of the child's that notes each call it runs: the proof that a refused call ran nothing.
 struct Counted {
     name: &'static str,
-    ran: Arc<std::sync::Mutex<Vec<String>>>,
+    ran: Arc<Cell<Vec<String>>>,
 }
 
 #[async_trait]
@@ -356,7 +359,7 @@ impl Tool for Counted {
         }
     }
     async fn call(&self, _ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
-        self.ran.lock().unwrap().push(self.name.to_owned());
+        self.ran.with(|state| state.push(self.name.to_owned()));
         Ok(ToolOutput::text(format!("{} ran", self.name)))
     }
 }
@@ -364,7 +367,7 @@ impl Tool for Counted {
 /// A tool source that offers `extra_tool` and notes each call it runs: a tool of a source is
 /// narrowed by a session's lists like the agent's own.
 struct Extra {
-    ran: Arc<std::sync::Mutex<Vec<String>>>,
+    ran: Arc<Cell<Vec<String>>>,
 }
 
 #[async_trait]
@@ -383,7 +386,7 @@ impl adam_llm_agent::ToolSource for Extra {
         _args: Value,
     ) -> Option<Result<ToolOutput, ToolError>> {
         (name == "extra_tool").then(|| {
-            self.ran.lock().unwrap().push(name.to_owned());
+            self.ran.with(|state| state.push(name.to_owned()));
             Ok(ToolOutput::text("extra ran"))
         })
     }
@@ -414,9 +417,9 @@ struct Rig {
     /// The child agent has a tool that asks the person ([`Ask`]).
     asks: bool,
     /// The child agent has `read_file`, `write_file` and `read_output`; the calls its two tools ran.
-    child_tools: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    child_tools: Option<Arc<Cell<Vec<String>>>>,
     /// The child agent has a tool source that offers `extra_tool`; the calls it ran.
-    child_source: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    child_source: Option<Arc<Cell<Vec<String>>>>,
     /// The skills the `helper` subagent's folder selects: the roster's bounds hold a session's
     /// `skills` to them, and the child's catalog renders them (ADR 0054, slice 7).
     helper_skills: Option<Vec<String>>,
@@ -478,15 +481,15 @@ impl Rig {
 
     /// Give the child `read_file`, `write_file` and `read_output`, and the list of the calls its
     /// first two ran.
-    fn with_child_tools(mut self) -> (Self, Arc<std::sync::Mutex<Vec<String>>>) {
-        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fn with_child_tools(mut self) -> (Self, Arc<Cell<Vec<String>>>) {
+        let ran = Arc::new(Cell::new(Vec::new()));
         self.child_tools = Some(ran.clone());
         (self, ran)
     }
 
     /// Give the child a tool source that offers `extra_tool`, and the list of the calls it ran.
-    fn with_child_source(mut self) -> (Self, Arc<std::sync::Mutex<Vec<String>>>) {
-        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fn with_child_source(mut self) -> (Self, Arc<Cell<Vec<String>>>) {
+        let ran = Arc::new(Cell::new(Vec::new()));
         self.child_source = Some(ran.clone());
         (self, ran)
     }
@@ -1022,7 +1025,7 @@ fn tick(clock: &ManualClock) -> tokio::task::JoinHandle<()> {
 
 /// An observer that keeps every event it is offered.
 #[derive(Default)]
-struct Watches(std::sync::Mutex<Vec<adam_llm_agent::HookEvent>>);
+struct Watches(Cell<Vec<adam_llm_agent::HookEvent>>);
 
 struct SharedWatches(Arc<Watches>);
 
@@ -1032,7 +1035,7 @@ impl Plugin for SharedWatches {
     }
 
     fn observe(&self, event: &adam_llm_agent::HookEvent) -> Result<(), adam_llm_agent::HookError> {
-        self.0.0.lock().unwrap().push(event.clone());
+        self.0.0.with(|state| state.push(event.clone()));
         Ok(())
     }
 }
@@ -1941,11 +1944,6 @@ mod cases {
         let session = child_run_id(parent, "c1");
         rig.parent_mock
             .push_tool_calls(vec![start_call("c1", true)])
-            // The parent reads the report first, so the child's round has ended and been told
-            // before the edit: without it the report could arrive at any step, and one that
-            // arrives after the model's last answer makes the run ask the model once more (the
-            // turn-end wait), more than this script has.
-            .push_tool_calls(vec![read_call("c1r", session, true)])
             .push_tool_calls(vec![edit_call(
                 "c2",
                 session,
@@ -4103,22 +4101,21 @@ mod cases {
 
     async fn observed_script(store: DynStore, with_child: bool) {
         let order = |watches: &Watches, run: RunId| -> Vec<(String, String)> {
-            watches
-                .0
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|e| {
-                    let name = e.kind.name();
-                    name.starts_with("child.") || name.starts_with("session.")
-                })
-                .map(|e| {
-                    (
-                        e.kind.name().to_owned(),
-                        e.header.key.replace(&run.to_string(), "RUN"),
-                    )
-                })
-                .collect()
+            watches.0.read(|state| {
+                state
+                    .iter()
+                    .filter(|e| {
+                        let name = e.kind.name();
+                        name.starts_with("child.") || name.starts_with("session.")
+                    })
+                    .map(|e| {
+                        (
+                            e.kind.name().to_owned(),
+                            e.header.key.replace(&run.to_string(), "RUN"),
+                        )
+                    })
+                    .collect()
+            })
         };
         let build = |watches: &Arc<Watches>| {
             let rig = Rig::new();
@@ -4179,7 +4176,7 @@ mod cases {
             key("session.round.ended", "r2"),
             key("session.closed", "x1"),
         ];
-        let seen = watches.0.lock().unwrap().clone();
+        let seen = watches.0.get();
         if with_child {
             golden.insert(0, key("child.ended", "c0"));
             golden.insert(0, key("child.started", "c0"));
@@ -4880,7 +4877,7 @@ mod cases {
         let results = tool_results(&state_of(&rt, plain).await);
         assert!(!result_of(&results, "w").2, "the plain session may write");
         assert_eq!(
-            *ran.lock().unwrap(),
+            ran.get(),
             ["read_file", "write_file"],
             "the refused call ran nothing: only the plain session's two calls ran"
         );
@@ -4928,7 +4925,7 @@ mod cases {
             "{refusal}"
         );
         assert!(
-            source_ran.lock().unwrap().is_empty(),
+            source_ran.read(|state| state.is_empty()),
             "the source ran nothing"
         );
     }
@@ -4962,7 +4959,7 @@ mod cases {
         assert_eq!(names, ["read_file", "read_output"], "the deny-list won");
         let results = tool_results(&state_of(&rt, session).await);
         assert!(result_of(&results, "w").2);
-        assert!(ran.lock().unwrap().is_empty(), "nothing ran");
+        assert!(ran.read(|state| state.is_empty()), "nothing ran");
     }
 
     /// Round 2 writes the key again, from the config the header carries (clamped): a send's round
@@ -6880,7 +6877,7 @@ mod cases {
             2,
             "one call to start, one after it"
         );
-        let seen = watches.0.lock().unwrap().clone();
+        let seen = watches.0.get();
         let named = |name: &str| {
             seen.iter()
                 .filter(|e| e.kind.name() == name)
@@ -7133,7 +7130,7 @@ mod cases {
         assert!(!refused, "{started}");
         assert_eq!(as_json(started)["state"], "working", "`wait: false` wins");
         assert_eq!(as_json(started)["mode"], "sealed");
-        let seen = watches.0.lock().unwrap().clone();
+        let seen = watches.0.get();
         let parked: Vec<_> = seen
             .iter()
             .filter(|e| {

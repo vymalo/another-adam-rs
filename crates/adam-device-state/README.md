@@ -17,7 +17,7 @@ decision 8, slice 5.
 | `Thermal` | `Nominal`, `Fair`, `Serious`, `Critical`; `is_hot()` is `Serious` or `Critical`. |
 | `Network` | `Unmetered`, `Metered`, `Offline`; `is_metered()`, `is_offline()`. |
 | `MemoryPressure` | `Normal`, `Warn`, `Critical`; `is_critical()`. |
-| `FakeDevice` | The in-process double: `new(readings)`, `set(readings)` and one setter per reading. It is the reference of the conformance suite. |
+| `FakeDevice` | The in-process double: `new(readings)`, `set(readings)` and one setter per reading. It is the reference of the conformance suite. Its readings are an `adam_cell::Cell` ([ADR 0100](../../docs/decisions/0100-only-tokio-sync-no-std-locks.md)), so its `Debug` does not print them: read `readings()`. |
 
 The value names and the two fields of `Power` (`percent`, `low_power`) are the ADR's, verbatim. The
 four enums are `#[non_exhaustive]`, like every closed value a hosting platform may extend.

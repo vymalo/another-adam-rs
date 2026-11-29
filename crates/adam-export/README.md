@@ -13,7 +13,7 @@ The decision is
 slices E1, E4 (the outcome contract) and E5 (per-turn samples). The binaries' `export` subcommand (slice E2) is described in
 [`adam-agent`](../../bin/adam-agent/README.md) and [`adam-coder`](../../bin/adam-coder/README.md);
 the training pipeline around it is the guide
-[Export runs for training](../../docs/how-to/export-runs-for-training.md).
+[Export runs for training](../../docs/guides/export-runs-for-training.md).
 
 ## What is in it
 
@@ -321,5 +321,5 @@ a dev-dependency on the testkit would be a cycle. No test needs a database.
 * [ADR 0087](../../docs/decisions/0087-runs-are-exported-as-training-records.md): the decision and
   its slices.
 * [`adam-export-testkit`](../adam-export-testkit/README.md): the conformance suites of the two ports.
-* [Export runs for training](../../docs/how-to/export-runs-for-training.md): the pipeline, from
+* [Export runs for training](../../docs/guides/export-runs-for-training.md): the pipeline, from
   collecting runs to evaluating a tuned model.

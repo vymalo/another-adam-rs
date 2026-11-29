@@ -518,18 +518,6 @@ pub async fn serve(
     config: Config,
     shutdown: impl Future<Output = ()> + Send,
 ) -> anyhow::Result<()> {
-    // The promotion pass (ADR 0096): its settings passed their checks when the configuration was
-    // read, and this build has no adapter to run them (the schedule is built; the built-in pass needs
-    // a durable evidence store and a reviewer, the delegate is slice P3). A deployment that asked for
-    // it is refused (exit 78), not served with the pass silently off (ADR 0081 decision 12).
-    if let Some(promotion) = config
-        .worker
-        .as_ref()
-        .and_then(|worker| worker.promotion.as_ref())
-    {
-        return Err(adam_service::ConfigError::new(vec![promotion.unbuilt()]))
-            .context("starting the promotion pass MEMORY_PROMOTION asks for");
-    }
     // The agent files first, for every role and before anything connects: a folder with a mistake
     // in it stops the process (exit 78) with every diagnostic, whether or not the database is up.
     let files = AgentFiles::load(config.agent_dir.as_deref()).context("reading the agent files")?;
@@ -731,39 +719,6 @@ mod tests {
         );
         let none = deployment.lower(&folder_budget(None, None, None));
         assert_eq!(none, deployment);
-    }
-
-    /// A deployment that asks for the promotion pass (ADR 0096) is refused with exit 78 before
-    /// anything connects, not served with the pass silently off: this build has no adapter to run
-    /// it yet.
-    #[tokio::test]
-    async fn a_deployment_that_asks_for_the_promotion_pass_is_refused_with_78() {
-        let l1 = tempfile::tempdir().expect("a temporary directory");
-        let l1 = l1.path().display().to_string();
-        let vars: std::collections::HashMap<&str, String> = [
-            (
-                "DATABASE_URL",
-                "postgres://u:hunter2@127.0.0.1:1/adam".to_owned(),
-            ),
-            ("MODEL_BASE_URL", "https://gw.example/v1".to_owned()),
-            ("MODEL_API_KEY", "sk-secret".to_owned()),
-            ("MODEL", "coder-large".to_owned()),
-            ("GITHUB_TOKEN", "ghp_secret".to_owned()),
-            ("A2A_BEARER_TOKENS", "one".to_owned()),
-            ("PUBLIC_URL", "http://coder.svc:8080/".to_owned()),
-            ("MEMORY_URL", "redis://127.0.0.1:1".to_owned()),
-            ("SI_MEMORY_DIR", l1),
-            ("MEMORY_PROMOTION", "builtin".to_owned()),
-        ]
-        .into_iter()
-        .collect();
-        let config = crate::Config::from_lookup(|k| vars.get(k).cloned()).expect("valid");
-        let error = serve(config, async {}).await.expect_err("refused");
-        assert_eq!(crate::exit_code(&error), 78, "{error:#}");
-        assert!(
-            format!("{error:#}").contains("MEMORY_PROMOTION=builtin"),
-            "{error:#}"
-        );
     }
 
     /// A `redis://` `MEMORY_URL` builds an L2 that records a lesson and recalls it. Needs a Redis

@@ -22,11 +22,11 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 
+use adam_cell::Cell;
 use adam_core::RunId;
 use adam_core::turn::RunKeyring;
 use adam_core::turn::run_cert::{BadRunSubject, RunSubject};
 use adam_error::{BoxError, Classify, ErrorClass};
-use std::sync::{Mutex, PoisonError};
 
 use crate::issuer::IssuerFactory;
 
@@ -107,7 +107,7 @@ impl Classify for Refusal {
 pub struct Keyrings {
     factory: Arc<dyn IssuerFactory>,
     max_runs: usize,
-    state: Mutex<State>,
+    state: Cell<State>,
 }
 
 #[derive(Default)]
@@ -124,7 +124,7 @@ impl Keyrings {
         Self {
             factory,
             max_runs: max_runs.max(1),
-            state: Mutex::new(State::default()),
+            state: Cell::new(State::default()),
         }
     }
 
@@ -138,41 +138,40 @@ impl Keyrings {
     /// another person, [`Refusal::BadSubject`] when `person` is not one a certificate can carry, and
     /// [`Refusal::Issuer`] when the factory cannot build the run's issuer.
     pub async fn keyring(&self, run: RunId, person: &str) -> Result<Arc<RunKeyring>, Refusal> {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-        // The lookup ends before the order is touched: a hit is the run's, and moves it to the back.
-        let held = match state.entries.get(&run) {
-            Some(existing) if existing.subject().person() == person => Some(Arc::clone(existing)),
-            Some(_) => return Err(Refusal::RunAlreadyBoundToAnotherPerson),
-            None => None,
-        };
-        if let Some(held) = held {
-            state.order.retain(|held| *held != run);
-            state.order.push_back(run);
-            return Ok(held);
-        }
-        let subject = RunSubject::new(person, run).map_err(Refusal::BadSubject)?;
-        let issuer = self.factory.issuer(run).map_err(Refusal::Issuer)?;
-        let keyring = Arc::new(
-            RunKeyring::new(issuer, subject).with_renew_fraction(self.factory.renew_fraction()),
-        );
-        while state.entries.len() >= self.max_runs {
-            let Some(least_recent) = state.order.pop_front() else {
-                break;
+        self.state.with(|state| {
+            // The lookup ends before the order is touched: a hit is the run's, and moves it to the back.
+            let held = match state.entries.get(&run) {
+                Some(existing) if existing.subject().person() == person => {
+                    Some(Arc::clone(existing))
+                }
+                Some(_) => return Err(Refusal::RunAlreadyBoundToAnotherPerson),
+                None => None,
             };
-            state.entries.remove(&least_recent);
-        }
-        state.order.push_back(run);
-        state.entries.insert(run, Arc::clone(&keyring));
-        Ok(keyring)
+            if let Some(held) = held {
+                state.order.retain(|held| *held != run);
+                state.order.push_back(run);
+                return Ok(held);
+            }
+            let subject = RunSubject::new(person, run).map_err(Refusal::BadSubject)?;
+            let issuer = self.factory.issuer(run).map_err(Refusal::Issuer)?;
+            let keyring = Arc::new(
+                RunKeyring::new(issuer, subject).with_renew_fraction(self.factory.renew_fraction()),
+            );
+            while state.entries.len() >= self.max_runs {
+                let Some(least_recent) = state.order.pop_front() else {
+                    break;
+                };
+                state.entries.remove(&least_recent);
+            }
+            state.order.push_back(run);
+            state.entries.insert(run, Arc::clone(&keyring));
+            Ok(keyring)
+        })
     }
 
     /// How many keyrings are held now.
     pub async fn len(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entries
-            .len()
+        self.state.with(|state| state.entries.len())
     }
 
     /// Whether no keyring is held at all.

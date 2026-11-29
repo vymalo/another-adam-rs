@@ -8,8 +8,9 @@
 //! some polls to be ready, one that never schedules, an image that cannot be pulled. Commands in a
 //! pod are another seam ([`PodExec`]) and have their own fake.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_workspace::{
@@ -62,13 +63,7 @@ pub(crate) struct State {
     reads: BTreeMap<String, u32>,
 }
 
-pub(crate) type Shared = Arc<StdMutex<State>>;
-
-fn lock(state: &Shared) -> std::sync::MutexGuard<'_, State> {
-    state
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
+pub(crate) type Shared = Arc<Cell<State>>;
 
 fn json(code: StatusCode, value: &serde_json::Value) -> Response<Body> {
     Response::builder()
@@ -235,14 +230,16 @@ async fn answer(state: &Shared, request: Request<Body>) -> Response<Body> {
         .collect_bytes()
         .await
         .unwrap_or_default();
-    lock(state).requests.push(format!(
-        "{method} {path}{}",
-        if query.is_empty() {
-            String::new()
-        } else {
-            format!("?{query}")
-        }
-    ));
+    state.with(|state| {
+        state.requests.push(format!(
+            "{method} {path}{}",
+            if query.is_empty() {
+                String::new()
+            } else {
+                format!("?{query}")
+            }
+        ))
+    });
     let Some(rest) = path.strip_prefix("/api/v1/namespaces/coder/pods") else {
         return failure(404, "NotFound", &format!("no such path {path}"));
     };
@@ -250,10 +247,10 @@ async fn answer(state: &Shared, request: Request<Body>) -> Response<Body> {
     // A watch answer may be made to wait, for a pod that takes its time to come up. The delay is
     // read before the lock is taken for the answer: a guard must not be held across an await.
     if method.as_str() == "GET" && query_of(&query, "watch").as_deref() == Some("true") {
-        let delay = lock(state).watch_delay;
+        let delay = state.with(|state| state.watch_delay);
         tokio::time::sleep(delay).await;
     }
-    let mut st = lock(state);
+    state.with(|st| {
     if st.down {
         return failure(503, "ServiceUnavailable", "the API server is down");
     }
@@ -303,7 +300,7 @@ async fn answer(state: &Shared, request: Request<Body>) -> Response<Body> {
                 let mut budget = st.ready_after.saturating_add(1);
                 while budget > 0 {
                     budget -= 1;
-                    let Some(next) = observe(&mut st, &name) else {
+                    let Some(next) = observe(st, &name) else {
                         break;
                     };
                     if next.metadata.resource_version != pod.metadata.resource_version {
@@ -344,7 +341,7 @@ async fn answer(state: &Shared, request: Request<Body>) -> Response<Body> {
             st.blind_gets -= 1;
             failure(404, "NotFound", &format!("pods \"{name}\" not found"))
         }
-        ("GET", Some(name)) => match observe(&mut st, name) {
+        ("GET", Some(name)) => match observe(st, name) {
             None => failure(404, "NotFound", &format!("pods \"{name}\" not found")),
             Some(pod) => json(StatusCode::OK, &serde_json::to_value(&pod).unwrap()),
         },
@@ -383,6 +380,7 @@ async fn answer(state: &Shared, request: Request<Body>) -> Response<Body> {
         },
         _ => failure(405, "MethodNotAllowed", "not supported by the fake"),
     }
+})
 }
 
 /// A client whose server is the fake: spawns its driver on the current runtime.
@@ -419,7 +417,7 @@ pub(crate) struct ExecState {
     pub(crate) code: i32,
 }
 
-pub(crate) struct FakeExec(pub(crate) Arc<StdMutex<ExecState>>);
+pub(crate) struct FakeExec(pub(crate) Arc<Cell<ExecState>>);
 
 #[async_trait]
 impl PodExec for FakeExec {
@@ -429,51 +427,52 @@ impl PodExec for FakeExec {
         argv: Vec<String>,
         _timeout: Duration,
     ) -> Result<Captured, ExecError> {
-        let mut state = self.0.lock().unwrap();
-        state.commands.push((pod.to_owned(), argv.clone()));
-        if argv.get(1).map(String::as_str) == Some("active-fg") {
-            if state.without_active_fg {
-                return Ok(Captured {
-                    status: ExitStatus::Code(2),
-                    stdout: String::new(),
-                    stderr: "adam-exec: usage: adam-exec run|shell|kill|chown|active ...\n"
-                        .to_owned(),
-                });
+        self.0.with(|state| {
+            state.commands.push((pod.to_owned(), argv.clone()));
+            if argv.get(1).map(String::as_str) == Some("active-fg") {
+                if state.without_active_fg {
+                    return Ok(Captured {
+                        status: ExitStatus::Code(2),
+                        stdout: String::new(),
+                        stderr: "adam-exec: usage: adam-exec run|shell|kill|chown|active ...\n"
+                            .to_owned(),
+                    });
+                }
+                return match state.active {
+                    Some(n) => Ok(Captured {
+                        status: ExitStatus::Code(0),
+                        stdout: format!("{}\n", n.saturating_sub(state.background)),
+                        stderr: String::new(),
+                    }),
+                    None => Err(ExecError::Start("the pod is not there".to_owned())),
+                };
             }
-            return match state.active {
-                Some(n) => Ok(Captured {
-                    status: ExitStatus::Code(0),
-                    stdout: format!("{}\n", n.saturating_sub(state.background)),
-                    stderr: String::new(),
-                }),
-                None => Err(ExecError::Start("the pod is not there".to_owned())),
-            };
-        }
-        if argv.get(1).map(String::as_str) == Some("active") {
-            return match state.active {
-                Some(n) => Ok(Captured {
-                    status: ExitStatus::Code(0),
-                    stdout: format!("{n}\n"),
-                    stderr: String::new(),
-                }),
-                None => Err(ExecError::Start("the pod is not there".to_owned())),
-            };
-        }
-        Ok(Captured {
-            status: ExitStatus::Code(state.code),
-            stdout: String::new(),
-            stderr: String::new(),
+            if argv.get(1).map(String::as_str) == Some("active") {
+                return match state.active {
+                    Some(n) => Ok(Captured {
+                        status: ExitStatus::Code(0),
+                        stdout: format!("{n}\n"),
+                        stderr: String::new(),
+                    }),
+                    None => Err(ExecError::Start("the pod is not there".to_owned())),
+                };
+            }
+            Ok(Captured {
+                status: ExitStatus::Code(state.code),
+                stdout: String::new(),
+                stderr: String::new(),
+            })
         })
     }
 }
 
 /// Collects the steps of an `ensure`.
 #[derive(Default)]
-pub(crate) struct Steps(pub(crate) StdMutex<Vec<EnvStep>>);
+pub(crate) struct Steps(pub(crate) Cell<Vec<EnvStep>>);
 
 impl EnvProgress for Steps {
     fn step(&self, step: EnvStep) {
-        self.0.lock().unwrap().push(step);
+        self.0.with(|state| state.push(step));
     }
 }
 
@@ -483,7 +482,7 @@ pub(crate) const OTHER: &str = "018f3a2b-7c1d-7000-8000-000000000002";
 pub(crate) struct Fixture {
     pub(crate) env: KubeEnvironment,
     pub(crate) api: Shared,
-    pub(crate) exec: Arc<StdMutex<ExecState>>,
+    pub(crate) exec: Arc<Cell<ExecState>>,
     pub(crate) workspaces: Workspaces,
     /// Where the repositories the runs add come from.
     remotes: tempfile::TempDir,
@@ -502,7 +501,7 @@ pub(crate) fn settings() -> Settings {
 
 pub(crate) fn fixture(settings: Settings) -> Fixture {
     let (client, api) = client();
-    let exec = Arc::new(StdMutex::new(ExecState::default()));
+    let exec = Arc::new(Cell::new(ExecState::default()));
     let pods = kube::Api::namespaced(client, "coder");
     // The workspace root is a directory of this machine; the template mounts the volume there.
     let root = tempfile::tempdir().unwrap();
@@ -579,82 +578,88 @@ impl Fixture {
 
     /// The annotation of a pod, as the fake keeps it.
     pub(crate) fn annotation(&self, pod: &str, key: &str) -> Option<String> {
-        lock(&self.api)
-            .pods
-            .get(pod)?
-            .metadata
-            .annotations
-            .as_ref()?
-            .get(key)
-            .cloned()
+        self.api.read(|state| {
+            state
+                .pods
+                .get(pod)?
+                .metadata
+                .annotations
+                .as_ref()?
+                .get(key)
+                .cloned()
+        })
     }
 
     /// `(mount path, sub path, read-only)` of the run container's mounts of the volume `work`.
     pub(crate) fn work_mounts(&self, pod: &str) -> Vec<(String, String, bool)> {
-        let st = lock(&self.api);
-        st.pods[pod]
-            .spec
-            .as_ref()
-            .unwrap()
-            .containers
-            .iter()
-            .find(|c| c.name == "run")
-            .unwrap()
-            .volume_mounts
-            .iter()
-            .flatten()
-            .filter(|m| m.name == "work")
-            .map(|m| {
-                (
-                    m.mount_path.clone(),
-                    m.sub_path.clone().unwrap_or_default(),
-                    m.read_only == Some(true),
-                )
-            })
-            .collect()
+        self.api.with(|st| {
+            st.pods[pod]
+                .spec
+                .as_ref()
+                .unwrap()
+                .containers
+                .iter()
+                .find(|c| c.name == "run")
+                .unwrap()
+                .volume_mounts
+                .iter()
+                .flatten()
+                .filter(|m| m.name == "work")
+                .map(|m| {
+                    (
+                        m.mount_path.clone(),
+                        m.sub_path.clone().unwrap_or_default(),
+                        m.read_only == Some(true),
+                    )
+                })
+                .collect()
+        })
     }
 
     pub(crate) fn pod_names(&self) -> Vec<String> {
-        lock(&self.api).pods.keys().cloned().collect()
+        self.api.with(|state| state.pods.keys().cloned().collect())
     }
 
     /// How many plain reads of `pod` the fake answered. A watch is not one: it carries its events.
     pub(crate) fn gets(&self, pod: &str) -> usize {
         let path = format!("GET /api/v1/namespaces/coder/pods/{pod}");
-        lock(&self.api)
-            .requests
-            .iter()
-            .filter(|r| **r == path)
-            .count()
+        self.api
+            .with(|state| state.requests.iter().filter(|r| **r == path).count())
     }
 
     /// The list requests the fake answered (a watch of the collection is not one).
     pub(crate) fn lists(&self) -> usize {
-        lock(&self.api)
-            .requests
-            .iter()
-            .filter(|r| {
-                r.starts_with("GET /api/v1/namespaces/coder/pods?") && !r.contains("watch=true")
-            })
-            .count()
+        self.api.with(|state| {
+            state
+                .requests
+                .iter()
+                .filter(|r| {
+                    r.starts_with("GET /api/v1/namespaces/coder/pods?") && !r.contains("watch=true")
+                })
+                .count()
+        })
     }
 
     /// The watch requests the fake answered.
     pub(crate) fn watches(&self) -> Vec<String> {
-        lock(&self.api)
-            .requests
-            .iter()
-            .filter(|r| r.contains("watch=true"))
-            .cloned()
-            .collect()
+        self.api.with(|state| {
+            state
+                .requests
+                .iter()
+                .filter(|r| r.contains("watch=true"))
+                .cloned()
+                .collect()
+        })
     }
 
     pub(crate) fn requests(&self, prefix: &str) -> usize {
-        lock(&self.api)
-            .requests
-            .iter()
-            .filter(|r| r.starts_with(prefix))
-            .count()
+        self.api.with(|state| {
+            state
+                .requests
+                .iter()
+                .filter(|r| r.starts_with(prefix))
+                .count()
+        })
     }
 }
 
@@ -669,11 +674,11 @@ mod tests {
 
     /// A log sink for the tests: what the environment logged at `warn` and above.
     #[derive(Clone, Default)]
-    struct Capture(Arc<StdMutex<Vec<u8>>>);
+    struct Capture(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Capture {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
 
@@ -692,7 +697,7 @@ mod tests {
 
     impl Capture {
         fn text(&self) -> String {
-            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+            String::from_utf8_lossy(&self.0.get()).into_owned()
         }
 
         fn count(&self, needle: &str) -> usize {
@@ -715,13 +720,13 @@ mod tests {
     #[tokio::test]
     async fn ensure_makes_the_pod_of_the_run_from_the_template_and_waits_for_it() {
         let fx = fixture(settings());
-        lock(&fx.api).ready_after = 2;
+        fx.api.with(|state| state.ready_after = 2);
         let steps = Steps::default();
         let session = fx.env.ensure(&fx.ws(RUN), &steps).await.unwrap();
 
         let name = pod_name(RUN);
         assert_eq!(fx.pod_names(), std::slice::from_ref(&name));
-        let pod = lock(&fx.api).pods[&name].clone();
+        let pod = fx.api.with(|state| state.pods[&name].clone());
         let labels = pod.metadata.labels.unwrap();
         assert_eq!(labels["app.kubernetes.io/managed-by"], "adam-coder");
         assert_eq!(labels["app.kubernetes.io/instance"], "coder");
@@ -752,22 +757,23 @@ mod tests {
         ));
 
         // The steps: requested, then what it waited for, then ready.
-        let steps = steps.0.lock().unwrap();
-        assert!(steps.len() >= 2, "{steps:?}");
-        assert!(steps.iter().all(|s| s.id == "run-pod"));
-        assert_eq!(steps.first().unwrap().state, EnvStepState::Running);
-        assert!(
-            steps
-                .first()
-                .unwrap()
-                .detail
-                .as_deref()
-                .unwrap()
-                .contains("requesting")
-        );
-        let last = steps.last().unwrap();
-        assert_eq!(last.state, EnvStepState::Completed);
-        assert!(last.detail.as_deref().unwrap().contains("ready in"));
+        steps.0.with(|steps| {
+            assert!(steps.len() >= 2, "{steps:?}");
+            assert!(steps.iter().all(|s| s.id == "run-pod"));
+            assert_eq!(steps.first().unwrap().state, EnvStepState::Running);
+            assert!(
+                steps
+                    .first()
+                    .unwrap()
+                    .detail
+                    .as_deref()
+                    .unwrap()
+                    .contains("requesting")
+            );
+            let last = steps.last().unwrap();
+            assert_eq!(last.state, EnvStepState::Completed);
+            assert!(last.detail.as_deref().unwrap().contains("ready in"));
+        })
     }
 
     #[tokio::test]
@@ -779,7 +785,7 @@ mod tests {
         assert_eq!(fx.pod_names().len(), 1);
         assert_eq!(fx.requests("POST"), 1, "the pod is made once");
         assert!(
-            again.0.lock().unwrap().is_empty(),
+            again.0.read(|state| state.is_empty()),
             "a pod that is ready is reused with no step"
         );
         assert_eq!(first.describe(), second.describe());
@@ -794,8 +800,9 @@ mod tests {
         let mut settings = settings();
         settings.ready_timeout = Duration::from_secs(2);
         let fx = fixture(settings);
-        lock(&fx.api).ready_after = 10;
-        lock(&fx.api).watch_delay = Duration::from_millis(60);
+        fx.api.with(|state| state.ready_after = 10);
+        fx.api
+            .with(|state| state.watch_delay = Duration::from_millis(60));
         let started = std::time::Instant::now();
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         assert!(
@@ -809,7 +816,7 @@ mod tests {
             3,
             "not found, the pod's first status, then the one the watch said is ready (a real create \
              is already Pending; the fake's first status is a change, hence 3 and not 2): {:?}",
-            lock(&fx.api).requests
+            fx.api.with(|state| state.requests.clone())
         );
         let watches = fx.watches();
         assert_eq!(
@@ -843,8 +850,8 @@ mod tests {
     #[tokio::test]
     async fn a_pod_comes_up_when_the_watch_is_refused() {
         let fx = fixture(settings());
-        lock(&fx.api).ready_after = 2;
-        lock(&fx.api).watch_down = true;
+        fx.api.with(|state| state.ready_after = 2);
+        fx.api.with(|state| state.watch_down = true);
         let (log, _guard) = capture();
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         assert!(!fx.watches().is_empty(), "it tried the watch");
@@ -853,7 +860,7 @@ mod tests {
             fx.gets(&name),
             3,
             "the reads the poll made: {:?}",
-            lock(&fx.api).requests
+            fx.api.with(|state| state.requests.clone())
         );
         assert_eq!(
             log.count("cannot be kept"),
@@ -870,8 +877,9 @@ mod tests {
         let mut settings = settings();
         settings.ready_timeout = Duration::from_millis(200);
         let fx = fixture(settings);
-        lock(&fx.api).ready_after = 100;
-        lock(&fx.api).watch_delay = Duration::from_secs(30);
+        fx.api.with(|state| state.ready_after = 100);
+        fx.api
+            .with(|state| state.watch_delay = Duration::from_secs(30));
         let started = std::time::Instant::now();
         let error = fx
             .env
@@ -895,8 +903,8 @@ mod tests {
     #[tokio::test]
     async fn an_error_event_is_reported_and_the_poll_takes_over() {
         let fx = fixture(settings());
-        lock(&fx.api).ready_after = 2;
-        lock(&fx.api).watch_error = true;
+        fx.api.with(|state| state.ready_after = 2);
+        fx.api.with(|state| state.watch_error = true);
         let (log, _guard) = capture();
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         assert!(!fx.watches().is_empty(), "it tried the watch");
@@ -904,7 +912,7 @@ mod tests {
             fx.gets(&pod_name(RUN)),
             3,
             "the reads the poll made: {:?}",
-            lock(&fx.api).requests
+            fx.api.with(|state| state.requests.clone())
         );
         assert_eq!(
             log.count("cannot be kept"),
@@ -923,7 +931,7 @@ mod tests {
         use kube::api::{PostParams, WatchParams};
 
         let (client, api) = client();
-        lock(&api).ready_after = 3;
+        api.with(|state| state.ready_after = 3);
         let pods: kube::Api<Pod> = kube::Api::namespaced(client, "coder");
         let pod: Pod = serde_json::from_value(serde_json::json!({
             "apiVersion": "v1", "kind": "Pod", "metadata": {"name": "p"}
@@ -968,7 +976,7 @@ mod tests {
     #[tokio::test]
     async fn two_concurrent_ensures_of_a_run_make_one_pod() {
         let fx = fixture(settings());
-        lock(&fx.api).ready_after = 3;
+        fx.api.with(|state| state.ready_after = 3);
         let ws = fx.ws(RUN);
         let steps = Steps::default();
         let (a, b, c) = tokio::join!(
@@ -1002,7 +1010,9 @@ mod tests {
             None,
         );
         theirs.status = Some(ready_status());
-        lock(&other.api).pods.insert(pod_name(RUN), theirs);
+        other
+            .api
+            .with(|state| state.pods.insert(pod_name(RUN), theirs));
         other.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!(other.requests("POST"), 0);
         assert_eq!(other.requests("DELETE"), 0);
@@ -1014,7 +1024,7 @@ mod tests {
         // "already exists" (another worker, or a call whose future was dropped), and the pod is used.
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        lock(&fx.api).blind_gets = 1;
+        fx.api.with(|state| state.blind_gets = 1);
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         assert_eq!(
             fx.requests("POST"),
@@ -1027,7 +1037,7 @@ mod tests {
     #[tokio::test]
     async fn a_quota_is_unavailable_and_transient_and_makes_no_pod() {
         let fx = fixture(settings());
-        lock(&fx.api).quota = true;
+        fx.api.with(|state| state.quota = true);
         let steps = Steps::default();
         let error = fx
             .env
@@ -1039,23 +1049,24 @@ mod tests {
         assert_eq!(error.class(), ErrorClass::Transient);
         assert!(fx.pod_names().is_empty());
         {
-            let steps = steps.0.lock().unwrap();
-            let last = steps.last().unwrap();
-            assert_eq!(last.state, EnvStepState::Failed);
-            assert!(last.detail.as_deref().unwrap().contains("quota"));
+            steps.0.with(|steps| {
+                let last = steps.last().unwrap();
+                assert_eq!(last.state, EnvStepState::Failed);
+                assert!(last.detail.as_deref().unwrap().contains("quota"));
+            })
         }
         // The quota passes: the next ensure works.
-        lock(&fx.api).quota = false;
+        fx.api.with(|state| state.quota = false);
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
     }
 
     #[tokio::test]
     async fn an_admission_refusal_is_refused_not_unavailable() {
         let fx = fixture(settings());
-        lock(&fx.api).refuse = Some((
+        fx.api.with(|state| state.refuse = Some((
             422,
             "ValidatingAdmissionPolicy 'coder-run' with binding 'coder-run' denied request: the image is not allowed".to_owned(),
-        ));
+        )));
         let error = fx
             .env
             .ensure(&fx.ws(RUN), &Steps::default())
@@ -1070,7 +1081,7 @@ mod tests {
     #[tokio::test]
     async fn a_pod_that_never_gets_a_node_is_unavailable_and_deleted() {
         let fx = fixture(settings());
-        lock(&fx.api).stuck = Some(unschedulable());
+        fx.api.with(|state| state.stuck = Some(unschedulable()));
         let error = fx
             .env
             .ensure(&fx.ws(RUN), &Steps::default())
@@ -1088,7 +1099,7 @@ mod tests {
     #[tokio::test]
     async fn an_image_that_cannot_be_pulled_is_a_build_error_and_deleted() {
         let fx = fixture(settings());
-        lock(&fx.api).stuck = Some(pull_failure());
+        fx.api.with(|state| state.stuck = Some(pull_failure()));
         let error = fx
             .env
             .ensure(&fx.ws(RUN), &Steps::default())
@@ -1104,9 +1115,11 @@ mod tests {
     #[tokio::test]
     async fn a_pod_that_is_just_slow_is_a_timeout_and_stays() {
         let fx = fixture(settings());
-        lock(&fx.api).stuck = Some(PodStatus {
-            phase: Some("Pending".to_owned()),
-            ..PodStatus::default()
+        fx.api.with(|state| {
+            state.stuck = Some(PodStatus {
+                phase: Some("Pending".to_owned()),
+                ..PodStatus::default()
+            })
         });
         let error = fx
             .env
@@ -1129,23 +1142,22 @@ mod tests {
     async fn a_pod_that_ended_is_replaced() {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        lock(&fx.api).pods.get_mut(&pod_name(RUN)).unwrap().status = Some(PodStatus {
-            phase: Some("Failed".to_owned()),
-            reason: Some("Evicted".to_owned()),
-            ..PodStatus::default()
+        fx.api.with(|state| {
+            state.pods.get_mut(&pod_name(RUN)).unwrap().status = Some(PodStatus {
+                phase: Some("Failed".to_owned()),
+                reason: Some("Evicted".to_owned()),
+                ..PodStatus::default()
+            })
         });
         let steps = Steps::default();
         fx.env.ensure(&fx.ws(RUN), &steps).await.unwrap();
         assert_eq!(fx.requests("DELETE"), 1);
         assert_eq!(fx.requests("POST"), 2, "made again");
-        assert!(
-            steps
-                .0
-                .lock()
-                .unwrap()
+        assert!(steps.0.read(|state| {
+            state
                 .iter()
                 .any(|s| s.detail.as_deref().is_some_and(|d| d.contains("ended")))
-        );
+        }));
     }
 
     #[tokio::test]
@@ -1153,15 +1165,17 @@ mod tests {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         // Another run's pod under this run's name.
-        lock(&fx.api)
-            .pods
-            .get_mut(&pod_name(RUN))
-            .unwrap()
-            .metadata
-            .annotations
-            .as_mut()
-            .unwrap()
-            .insert("adam.vymalo.com/run-id".to_owned(), OTHER.to_owned());
+        fx.api.with(|state| {
+            state
+                .pods
+                .get_mut(&pod_name(RUN))
+                .unwrap()
+                .metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .insert("adam.vymalo.com/run-id".to_owned(), OTHER.to_owned())
+        });
         let error = fx
             .env
             .ensure(&fx.ws(RUN), &Steps::default())
@@ -1194,16 +1208,18 @@ mod tests {
 
     /// The image of the pod's run container.
     fn run_image(fx: &Fixture, pod: &str) -> Option<String> {
-        lock(&fx.api).pods[pod]
-            .spec
-            .as_ref()
-            .unwrap()
-            .containers
-            .iter()
-            .find(|c| c.name == "run")
-            .unwrap()
-            .image
-            .clone()
+        fx.api.with(|state| {
+            state.pods[pod]
+                .spec
+                .as_ref()
+                .unwrap()
+                .containers
+                .iter()
+                .find(|c| c.name == "run")
+                .unwrap()
+                .image
+                .clone()
+        })
     }
 
     #[tokio::test]
@@ -1211,7 +1227,7 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         assert_eq!(fx.requests("POST"), 1);
         let pod = pod_name(RUN);
         let template_image = run_image(&fx, &pod).unwrap();
@@ -1237,14 +1253,16 @@ mod tests {
         );
         // The init container keeps the deployment's image: it copies adam-exec.
         assert_eq!(
-            lock(&fx.api).pods[&pod]
-                .spec
-                .as_ref()
-                .unwrap()
-                .init_containers
-                .as_ref()
-                .unwrap()[0]
-                .image
+            fx.api
+                .with(|state| state.pods[&pod]
+                    .spec
+                    .as_ref()
+                    .unwrap()
+                    .init_containers
+                    .as_ref()
+                    .unwrap()[0]
+                    .image
+                    .clone())
                 .as_deref(),
             Some("ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234")
         );
@@ -1255,11 +1273,11 @@ mod tests {
                 image: Some("ghcr.io/acme/dev:1".to_owned()),
             }
         );
-        assert!(steps.0.lock().unwrap().iter().any(|s| {
+        assert!(steps.0.read(|state| state.iter().any(|s| {
             s.detail.as_deref().is_some_and(|d| {
                 d.contains("making the pod again") && d.contains("ghcr.io/acme/dev:1")
             })
-        }));
+        })));
         // The pod that was made is the pod now: nothing more to replace.
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
@@ -1271,7 +1289,7 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         fx.env
             .set_image(RUN, Some("ghcr.io/acme/dev:1"))
             .await
@@ -1298,7 +1316,7 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let pod = pod_name(RUN);
         let template_image = run_image(&fx, &pod).unwrap();
         fx.env
@@ -1342,7 +1360,7 @@ mod tests {
             .await
             .unwrap();
 
-        fx.exec.lock().unwrap().active = Some(1);
+        fx.exec.with(|state| state.active = Some(1));
         let error = fx
             .env
             .ensure(&ws, &Steps::default())
@@ -1360,7 +1378,7 @@ mod tests {
         assert_eq!(run_image(&fx, &pod), Some(template_image.clone()));
 
         // A pod that cannot be asked is waited for too.
-        fx.exec.lock().unwrap().active = None;
+        fx.exec.with(|state| state.active = None);
         let error = fx
             .env
             .ensure(&ws, &Steps::default())
@@ -1371,7 +1389,7 @@ mod tests {
         assert_eq!(fx.requests("DELETE"), 0);
 
         // The command ends: the pod is made again, with the image.
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
         assert_eq!(run_image(&fx, &pod).as_deref(), Some("ghcr.io/acme/dev:1"));
@@ -1397,7 +1415,9 @@ mod tests {
             Some("ghcr.io/acme/dev:1"),
         );
         theirs.status = Some(ready_status());
-        lock(&other.api).pods.insert(pod_name(RUN), theirs);
+        other
+            .api
+            .with(|state| state.pods.insert(pod_name(RUN), theirs));
 
         let session = other.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!(
@@ -1438,7 +1458,8 @@ mod tests {
             None,
         );
         theirs.status = Some(ready_status());
-        lock(&fx.api).pods.insert(pod_name(RUN), theirs);
+        fx.api
+            .with(|state| state.pods.insert(pod_name(RUN), theirs));
         let recorded = fx
             .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
             .unwrap();
@@ -1480,7 +1501,8 @@ mod tests {
             Some("ghcr.io/acme/dev:1"),
         );
         theirs.status = Some(ready_status());
-        lock(&fx.api).pods.insert(pod_name(RUN), theirs);
+        fx.api
+            .with(|state| state.pods.insert(pod_name(RUN), theirs));
         let recorded = fx
             .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
             .unwrap();
@@ -1521,37 +1543,40 @@ mod tests {
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         // A pod of another release, and a pod nobody labelled.
         {
-            let mut st = lock(&fx.api);
-            let mut foreign = st.pods[&pod_name(RUN)].clone();
-            foreign.metadata.name = Some("adam-run-foreign".to_owned());
-            foreign
-                .metadata
-                .labels
-                .as_mut()
-                .unwrap()
-                .insert("app.kubernetes.io/instance".to_owned(), "other".to_owned());
-            foreign
-                .metadata
-                .annotations
-                .as_mut()
-                .unwrap()
-                .insert("adam.vymalo.com/run-id".to_owned(), "foreign".to_owned());
-            st.pods.insert("adam-run-foreign".to_owned(), foreign);
-            let mut bare = Pod::default();
-            bare.metadata.name = Some("unrelated".to_owned());
-            st.pods.insert("unrelated".to_owned(), bare);
+            fx.api.with(|st| {
+                let mut foreign = st.pods[&pod_name(RUN)].clone();
+                foreign.metadata.name = Some("adam-run-foreign".to_owned());
+                foreign
+                    .metadata
+                    .labels
+                    .as_mut()
+                    .unwrap()
+                    .insert("app.kubernetes.io/instance".to_owned(), "other".to_owned());
+                foreign
+                    .metadata
+                    .annotations
+                    .as_mut()
+                    .unwrap()
+                    .insert("adam.vymalo.com/run-id".to_owned(), "foreign".to_owned());
+                st.pods.insert("adam-run-foreign".to_owned(), foreign);
+                let mut bare = Pod::default();
+                bare.metadata.name = Some("unrelated".to_owned());
+                st.pods.insert("unrelated".to_owned(), bare);
+            })
         }
         let held = fx.env.held_runs().await.unwrap();
         assert_eq!(held, [RUN.to_owned(), OTHER.to_owned()]);
         // The listing asked for this deployment's label selector, not for everything.
-        let list = lock(&fx.api)
-            .requests
-            .iter()
-            .find(|r| {
-                r.starts_with("GET /api/v1/namespaces/coder/pods?") && !r.contains("watch=true")
-            })
-            .cloned()
-            .unwrap();
+        let list = fx.api.with(|state| {
+            state
+                .requests
+                .iter()
+                .find(|r| {
+                    r.starts_with("GET /api/v1/namespaces/coder/pods?") && !r.contains("watch=true")
+                })
+                .cloned()
+                .unwrap()
+        });
         assert!(list.contains("labelSelector="), "{list}");
         assert!(list.contains("managed-by"), "{list}");
     }
@@ -1559,7 +1584,7 @@ mod tests {
     #[tokio::test]
     async fn a_cluster_that_is_down_is_unavailable_and_transient() {
         let fx = fixture(settings());
-        lock(&fx.api).down = true;
+        fx.api.with(|state| state.down = true);
         let error = fx.env.held_runs().await.unwrap_err();
         assert!(matches!(error, EnvError::Unavailable(_)), "{error}");
         assert_eq!(error.class(), ErrorClass::Transient);
@@ -1586,7 +1611,7 @@ mod tests {
     async fn an_idle_pod_is_deleted_and_the_next_ensure_makes_another() {
         let fx = fixture(idle_settings(Duration::from_millis(30)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         // Used just now: kept.
         assert!(fx.env.reap_idle().await.unwrap().is_empty());
         tokio::time::sleep(Duration::from_millis(60)).await;
@@ -1596,7 +1621,7 @@ mod tests {
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         assert_eq!(fx.pod_names().len(), 1);
         // The sweep asked the pod whether it was busy before deleting it.
-        let commands = fx.exec.lock().unwrap().commands.clone();
+        let commands = fx.exec.with(|state| state.commands.clone());
         assert_eq!(commands[0].0, pod_name(RUN));
         assert_eq!(
             commands[0].1,
@@ -1615,7 +1640,7 @@ mod tests {
             .set_image(RUN, Some("ghcr.io/acme/dev:1"))
             .await
             .unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         let pod = pod_name(RUN);
         assert_eq!(run_image(&fx, &pod).as_deref(), Some("ghcr.io/acme/dev:1"));
@@ -1635,21 +1660,21 @@ mod tests {
     async fn a_pod_that_runs_a_command_is_never_idle() {
         let fx = fixture(idle_settings(Duration::from_millis(20)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(2);
+        fx.exec.with(|state| state.active = Some(2));
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert!(fx.env.reap_idle().await.unwrap().is_empty());
         assert_eq!(fx.pod_names().len(), 1);
         // The clock restarted: it is not asked again until another idle period has passed.
-        let asked = fx.exec.lock().unwrap().commands.len();
+        let asked = fx.exec.with(|state| state.commands.len());
         assert!(fx.env.reap_idle().await.unwrap().is_empty());
-        assert_eq!(fx.exec.lock().unwrap().commands.len(), asked);
+        assert_eq!(fx.exec.with(|state| state.commands.len()), asked);
     }
 
     #[tokio::test]
     async fn a_pod_that_cannot_be_asked_stays_for_the_next_sweep() {
         let fx = fixture(idle_settings(Duration::from_millis(20)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = None;
+        fx.exec.with(|state| state.active = None);
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert!(fx.env.reap_idle().await.unwrap().is_empty());
         assert_eq!(fx.pod_names().len(), 1);
@@ -1659,16 +1684,18 @@ mod tests {
     async fn another_workers_pod_and_a_disabled_timeout_are_left_alone() {
         let fx = fixture(idle_settings(Duration::from_millis(10)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        lock(&fx.api)
-            .pods
-            .get_mut(&pod_name(RUN))
-            .unwrap()
-            .metadata
-            .annotations
-            .as_mut()
-            .unwrap()
-            .insert("adam.vymalo.com/worker".to_owned(), "coder-1".to_owned());
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.api.with(|state| {
+            state
+                .pods
+                .get_mut(&pod_name(RUN))
+                .unwrap()
+                .metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .insert("adam.vymalo.com/worker".to_owned(), "coder-1".to_owned())
+        });
+        fx.exec.with(|state| state.active = Some(0));
         tokio::time::sleep(Duration::from_millis(30)).await;
         assert!(fx.env.reap_idle().await.unwrap().is_empty());
 
@@ -1763,18 +1790,19 @@ mod tests {
             Some(format!("rw {}", ws.path().display()))
         );
         // The rest of the template is the deployment's: the cache and the tools are where it put them.
-        let st = lock(&fx.api);
-        let spec = st.pods[&pod].spec.as_ref().unwrap();
-        let container = spec.containers.iter().find(|c| c.name == "run").unwrap();
-        let others: Vec<_> = container
-            .volume_mounts
-            .iter()
-            .flatten()
-            .filter(|m| m.name != "work")
-            .map(|m| (m.name.as_str(), m.mount_path.as_str()))
-            .collect();
-        assert_eq!(others, [("cache", "/cache"), ("tools", "/opt/adam/bin")]);
-        assert_eq!(spec.volumes.as_ref().unwrap().len(), 3);
+        fx.api.with(|st| {
+            let spec = st.pods[&pod].spec.as_ref().unwrap();
+            let container = spec.containers.iter().find(|c| c.name == "run").unwrap();
+            let others: Vec<_> = container
+                .volume_mounts
+                .iter()
+                .flatten()
+                .filter(|m| m.name != "work")
+                .map(|m| (m.name.as_str(), m.mount_path.as_str()))
+                .collect();
+            assert_eq!(others, [("cache", "/cache"), ("tools", "/opt/adam/bin")]);
+            assert_eq!(spec.volumes.as_ref().unwrap().len(), 3);
+        })
     }
 
     #[tokio::test]
@@ -1858,7 +1886,7 @@ mod tests {
         let ws = fx.ws(RUN);
         let app = ws.add_repository(&fx.remote("app")).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let before = fx.annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts");
 
         let design = ws
@@ -2109,12 +2137,12 @@ mod tests {
         let ws = fx.ws(RUN);
         let a = ws.add_repository(&fx.remote("alpha")).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
 
         // The workspace did not change: the pod is reused, and nothing is asked of it.
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (1, 0));
-        assert!(fx.exec.lock().unwrap().commands.is_empty());
+        assert!(fx.exec.with(|state| state.commands.is_empty()));
 
         let b = ws.add_repository(&fx.remote("beta")).await.unwrap();
         let steps = Steps::default();
@@ -2140,17 +2168,17 @@ mod tests {
         );
         // It asked the old pod whether a command ran before it was deleted, and said why: the
         // question leaves out the commands that outlive their call.
-        let commands = fx.exec.lock().unwrap().commands.clone();
+        let commands = fx.exec.with(|state| state.commands.clone());
         assert_eq!(commands.len(), 1);
         assert_eq!(
             commands[0].1,
             ["/opt/adam/bin/adam-exec", "active-fg"].map(str::to_owned)
         );
-        assert!(steps.0.lock().unwrap().iter().any(|s| {
+        assert!(steps.0.read(|state| state.iter().any(|s| {
             s.detail.as_deref().is_some_and(|d| {
                 d.contains("making the pod again") && d.contains(&mb.display().to_string())
             })
-        }));
+        })));
 
         // And the new pod is the pod now: nothing more to change.
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
@@ -2165,7 +2193,7 @@ mod tests {
         let remote = fx.remote("alpha");
         let slot = ws.add_repository(&remote).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let pod = pod_name(RUN);
         let mounted = fx
             .annotation(&pod, "adam.vymalo.com/workspace-mounts")
@@ -2201,11 +2229,11 @@ mod tests {
             .annotation(&pod, "adam.vymalo.com/workspace-mounts")
             .unwrap();
         assert_ne!(remounted, mounted, "the new pod records the new directory");
-        assert!(steps.0.lock().unwrap().iter().any(|s| {
+        assert!(steps.0.read(|state| state.iter().any(|s| {
             s.detail.as_deref().is_some_and(|d| {
                 d.contains("making the pod again") && d.contains(&admin.display().to_string())
             })
-        }));
+        })));
 
         // And that pod is the pod now.
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
@@ -2221,7 +2249,7 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (1, 0));
 
         let notes = ws.add_scratch("notes", &me()).await.unwrap();
@@ -2236,12 +2264,12 @@ mod tests {
             fx.work_mounts(&pod_name(RUN)),
             expected(&fx, &[(ws.path(), false), (notes.path(), false)])
         );
-        assert!(steps.0.lock().unwrap().iter().any(|s| {
+        assert!(steps.0.read(|state| state.iter().any(|s| {
             s.detail.as_deref().is_some_and(|d| {
                 d.contains("making the pod again")
                     && d.contains(&notes.path().display().to_string())
             })
-        }));
+        })));
         let recorded = fx
             .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
             .unwrap();
@@ -2260,7 +2288,7 @@ mod tests {
         let ws = fx.ws(RUN);
         let notes = ws.add_scratch("notes", &me()).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let before = fx
             .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
             .unwrap();
@@ -2299,7 +2327,7 @@ mod tests {
         std::fs::write(&meta, serde_json::to_vec(&json).unwrap()).unwrap();
 
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let recorded = fx
             .annotation(&pod_name(RUN), "adam.vymalo.com/workspace-mounts")
             .unwrap();
@@ -2324,31 +2352,32 @@ mod tests {
         let slot = ws.add_repository(&fx.remote("alpha")).await.unwrap();
         let notes = ws.add_scratch("notes", &me()).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         // What an earlier version recorded: the run's directory and the git directories, no slot.
         let pod = pod_name(RUN);
         {
-            let mut st = lock(&fx.api);
-            let annotations = st
-                .pods
-                .get_mut(&pod)
-                .unwrap()
-                .metadata
-                .annotations
-                .as_mut()
-                .unwrap();
-            let kept: Vec<String> = annotations["adam.vymalo.com/workspace-mounts"]
-                .lines()
-                .filter(|line| {
-                    !line.contains(&slot.path().display().to_string())
-                        && !line.contains(&notes.path().display().to_string())
-                })
-                .map(str::to_owned)
-                .collect();
-            annotations.insert(
-                "adam.vymalo.com/workspace-mounts".to_owned(),
-                kept.join("\n"),
-            );
+            fx.api.with(|st| {
+                let annotations = st
+                    .pods
+                    .get_mut(&pod)
+                    .unwrap()
+                    .metadata
+                    .annotations
+                    .as_mut()
+                    .unwrap();
+                let kept: Vec<String> = annotations["adam.vymalo.com/workspace-mounts"]
+                    .lines()
+                    .filter(|line| {
+                        !line.contains(&slot.path().display().to_string())
+                            && !line.contains(&notes.path().display().to_string())
+                    })
+                    .map(str::to_owned)
+                    .collect();
+                annotations.insert(
+                    "adam.vymalo.com/workspace-mounts".to_owned(),
+                    kept.join("\n"),
+                );
+            })
         }
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
@@ -2367,7 +2396,7 @@ mod tests {
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         ws.add_repository(&fx.remote("beta")).await.unwrap();
 
-        fx.exec.lock().unwrap().active = Some(1);
+        fx.exec.with(|state| state.active = Some(1));
         let error = fx
             .env
             .ensure(&ws, &Steps::default())
@@ -2381,7 +2410,7 @@ mod tests {
         assert_eq!(fx.pod_names().len(), 1);
 
         // A pod that cannot be asked is waited for too.
-        fx.exec.lock().unwrap().active = None;
+        fx.exec.with(|state| state.active = None);
         let error = fx
             .env
             .ensure(&ws, &Steps::default())
@@ -2392,7 +2421,7 @@ mod tests {
         assert_eq!(fx.requests("DELETE"), 0);
 
         // The command ends: the pod is made again.
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
     }
@@ -2409,13 +2438,14 @@ mod tests {
 
         // Two live records, both of them `bg-`: nothing the run waits for.
         {
-            let mut exec = fx.exec.lock().unwrap();
-            exec.active = Some(2);
-            exec.background = 2;
+            fx.exec.with(|exec| {
+                exec.active = Some(2);
+                exec.background = 2;
+            })
         }
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
-        let commands = fx.exec.lock().unwrap().commands.clone();
+        let commands = fx.exec.with(|state| state.commands.clone());
         assert_eq!(
             commands.last().map(|(_, argv)| argv.clone()),
             Some(
@@ -2429,9 +2459,10 @@ mod tests {
         // A command that is not one of them still holds the pod.
         ws.add_repository(&fx.remote("gamma")).await.unwrap();
         {
-            let mut exec = fx.exec.lock().unwrap();
-            exec.active = Some(2);
-            exec.background = 1;
+            fx.exec.with(|exec| {
+                exec.active = Some(2);
+                exec.background = 1;
+            })
         }
         let error = fx
             .env
@@ -2450,14 +2481,15 @@ mod tests {
         let fx = fixture(idle_settings(Duration::from_millis(20)));
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         {
-            let mut exec = fx.exec.lock().unwrap();
-            exec.active = Some(1);
-            exec.background = 1;
+            fx.exec.with(|exec| {
+                exec.active = Some(1);
+                exec.background = 1;
+            })
         }
         tokio::time::sleep(Duration::from_millis(40)).await;
         assert!(fx.env.reap_idle().await.unwrap().is_empty());
         assert_eq!(fx.pod_names().len(), 1);
-        let commands = fx.exec.lock().unwrap().commands.clone();
+        let commands = fx.exec.with(|state| state.commands.clone());
         assert_eq!(
             commands.last().map(|(_, argv)| argv.clone()),
             Some(
@@ -2478,9 +2510,10 @@ mod tests {
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         ws.add_repository(&fx.remote("beta")).await.unwrap();
         {
-            let mut exec = fx.exec.lock().unwrap();
-            exec.active = Some(1);
-            exec.without_active_fg = true;
+            fx.exec.with(|exec| {
+                exec.active = Some(1);
+                exec.without_active_fg = true;
+            })
         }
         let error = fx
             .env
@@ -2493,17 +2526,16 @@ mod tests {
         assert!(error.to_string().contains("command is running"), "{error}");
         assert_eq!(fx.requests("DELETE"), 0, "the pod is not deleted unasked");
         // The same older pod with nothing running is made again, as it was before `active-fg`.
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
-        let asked: Vec<String> = fx
-            .exec
-            .lock()
-            .unwrap()
-            .commands
-            .iter()
-            .map(|(_, argv)| argv[1].clone())
-            .collect();
+        let asked: Vec<String> = fx.exec.with(|state| {
+            state
+                .commands
+                .iter()
+                .map(|(_, argv)| argv[1].clone())
+                .collect()
+        });
         assert_eq!(asked, ["active-fg", "active", "active-fg", "active"]);
     }
 
@@ -2512,33 +2544,37 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let pod = pod_name(RUN);
 
         // A mount the workspace no longer needs (a slot that went away) is no reason to make a new pod.
-        lock(&fx.api)
-            .pods
-            .get_mut(&pod)
-            .unwrap()
-            .metadata
-            .annotations
-            .as_mut()
-            .unwrap()
-            .entry("adam.vymalo.com/workspace-mounts".to_owned())
-            .and_modify(|v| v.push_str("\nrw /work/git/gone"));
+        fx.api.with(|state| {
+            state
+                .pods
+                .get_mut(&pod)
+                .unwrap()
+                .metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .entry("adam.vymalo.com/workspace-mounts".to_owned())
+                .and_modify(|v| v.push_str("\nrw /work/git/gone"));
+        });
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!(fx.requests("DELETE"), 0);
 
         // A pod of an earlier version has no annotation, and mounted the whole volume.
-        lock(&fx.api)
-            .pods
-            .get_mut(&pod)
-            .unwrap()
-            .metadata
-            .annotations
-            .as_mut()
-            .unwrap()
-            .remove("adam.vymalo.com/workspace-mounts");
+        fx.api.with(|state| {
+            state
+                .pods
+                .get_mut(&pod)
+                .unwrap()
+                .metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .remove("adam.vymalo.com/workspace-mounts")
+        });
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
         assert!(
@@ -2555,7 +2591,7 @@ mod tests {
         let ws = fx.ws(RUN);
         ws.add_repository(&fx.remote("alpha")).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         let pod = pod_name(RUN);
 
         // Each kind of slot, right after it was added.
@@ -2600,7 +2636,7 @@ mod tests {
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         let notes = ws.add_scratch("notes", &me()).await.unwrap();
 
-        fx.exec.lock().unwrap().active = Some(1);
+        fx.exec.with(|state| state.active = Some(1));
         let error = fx.env.seal(&ws).await.expect_err("a command runs");
         assert!(matches!(error, EnvError::Unavailable(_)), "{error}");
         assert_eq!(
@@ -2615,13 +2651,13 @@ mod tests {
         assert_eq!(fx.pod_names().len(), 1);
 
         // A pod that cannot be asked is left too.
-        fx.exec.lock().unwrap().active = None;
+        fx.exec.with(|state| state.active = None);
         let error = fx.env.seal(&ws).await.expect_err("cannot ask");
         assert!(matches!(error, EnvError::Unavailable(_)), "{error}");
         assert_eq!(fx.requests("DELETE"), 0);
 
         // The command ends; the next ensure makes the pod again, and sealing finds nothing to do.
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (2, 1));
         fx.env.seal(&ws).await.unwrap();
@@ -2638,7 +2674,7 @@ mod tests {
         assert!(fx.pod_names().is_empty());
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (0, 0));
         assert!(
-            fx.exec.lock().unwrap().commands.is_empty(),
+            fx.exec.with(|state| state.commands.is_empty()),
             "nothing is asked of a pod that is not there"
         );
         // The run's directory was not made for a pod that is not made either.
@@ -2654,24 +2690,26 @@ mod tests {
         ws.add_repository(&fx.remote("alpha")).await.unwrap();
         ws.add_scratch("notes", &me()).await.unwrap();
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(1);
+        fx.exec.with(|state| state.active = Some(1));
         fx.env.seal(&ws).await.unwrap();
         assert_eq!((fx.requests("POST"), fx.requests("DELETE")), (1, 0));
         assert!(
-            fx.exec.lock().unwrap().commands.is_empty(),
+            fx.exec.with(|state| state.commands.is_empty()),
             "a pod that needs nothing is not asked whether it is busy"
         );
         // A mount the pod has and the run no longer needs is no reason either.
-        lock(&fx.api)
-            .pods
-            .get_mut(&pod_name(RUN))
-            .unwrap()
-            .metadata
-            .annotations
-            .as_mut()
-            .unwrap()
-            .entry("adam.vymalo.com/workspace-mounts".to_owned())
-            .and_modify(|v| v.push_str("\nrw /work/workspaces/gone"));
+        fx.api.with(|state| {
+            state
+                .pods
+                .get_mut(&pod_name(RUN))
+                .unwrap()
+                .metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .entry("adam.vymalo.com/workspace-mounts".to_owned())
+                .and_modify(|v| v.push_str("\nrw /work/workspaces/gone"));
+        });
         fx.env.seal(&ws).await.unwrap();
         assert_eq!(fx.requests("DELETE"), 0);
     }
@@ -2683,14 +2721,15 @@ mod tests {
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
         // The pod is up and then goes back to waiting (a restart of its container).
         {
-            let mut st = lock(&fx.api);
-            st.stuck = Some(pull_failure());
-            st.pods.get_mut(&pod_name(RUN)).unwrap().status = Some(pull_failure());
+            fx.api.with(|st| {
+                st.stuck = Some(pull_failure());
+                st.pods.get_mut(&pod_name(RUN)).unwrap().status = Some(pull_failure());
+            })
         }
         ws.add_scratch("notes", &me()).await.unwrap();
         fx.env.seal(&ws).await.unwrap();
         assert_eq!(fx.requests("DELETE"), 1);
-        assert!(fx.exec.lock().unwrap().commands.is_empty());
+        assert!(fx.exec.with(|state| state.commands.is_empty()));
         assert_eq!(fx.requests("POST"), 1, "and none is made");
     }
 
@@ -2699,18 +2738,20 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        fx.exec.lock().unwrap().active = Some(0);
+        fx.exec.with(|state| state.active = Some(0));
         ws.add_scratch("notes", &me()).await.unwrap();
         // The name of the run's pod is another run's (a collision of the names).
-        lock(&fx.api)
-            .pods
-            .get_mut(&pod_name(RUN))
-            .unwrap()
-            .metadata
-            .annotations
-            .as_mut()
-            .unwrap()
-            .insert("adam.vymalo.com/run-id".to_owned(), OTHER.to_owned());
+        fx.api.with(|state| {
+            state
+                .pods
+                .get_mut(&pod_name(RUN))
+                .unwrap()
+                .metadata
+                .annotations
+                .as_mut()
+                .unwrap()
+                .insert("adam.vymalo.com/run-id".to_owned(), OTHER.to_owned())
+        });
         fx.env.seal(&ws).await.unwrap();
         assert_eq!(fx.requests("DELETE"), 0, "it is not this run's to delete");
     }
@@ -2720,7 +2761,7 @@ mod tests {
         let fx = fixture(settings());
         let ws = fx.ws(RUN);
         fx.env.ensure(&ws, &Steps::default()).await.unwrap();
-        lock(&fx.api).down = true;
+        fx.api.with(|state| state.down = true);
         let error = fx.env.seal(&ws).await.expect_err("down");
         assert!(matches!(error, EnvError::Unavailable(_)), "{error}");
         assert_eq!(error.class(), ErrorClass::Transient);
@@ -2885,7 +2926,7 @@ mod tests {
         let fx = fixture(settings());
         let session = fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
         session.kill(&ExecId::new("kp-1-7")).await;
-        let commands = fx.exec.lock().unwrap().commands.clone();
+        let commands = fx.exec.with(|state| state.commands.clone());
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].0, pod_name(RUN));
         assert_eq!(
@@ -2893,9 +2934,9 @@ mod tests {
             ["/opt/adam/bin/adam-exec", "kill", "kp-1-7"].map(str::to_owned)
         );
         // A failing kill is logged, not raised.
-        fx.exec.lock().unwrap().code = 3;
+        fx.exec.with(|state| state.code = 3);
         session.kill(&ExecId::new("kp-1-8")).await;
-        fx.exec.lock().unwrap().active = None;
+        fx.exec.with(|state| state.active = None);
         session.kill(&ExecId::new("kp-1-9")).await;
     }
 
@@ -2912,7 +2953,9 @@ mod tests {
             "250m and 512Mi, the requests of the template's run container"
         );
         // The pod that was made is the one that reserves it.
-        let pod = fx.api.lock().unwrap().pods.values().next().unwrap().clone();
+        let pod = fx
+            .api
+            .with(|state| state.pods.values().next().unwrap().clone());
         let requests = pod.spec.unwrap().containers[0]
             .resources
             .clone()
@@ -2929,7 +2972,9 @@ mod tests {
     async fn a_run_pod_spec_has_no_model_key_and_no_opencode() {
         let fx = fixture(settings());
         fx.env.ensure(&fx.ws(RUN), &Steps::default()).await.unwrap();
-        let pod = fx.api.lock().unwrap().pods.values().next().unwrap().clone();
+        let pod = fx
+            .api
+            .with(|state| state.pods.values().next().unwrap().clone());
         let text = serde_json::to_string(&pod).unwrap();
         assert!(!text.contains("MODEL_API_KEY"), "{text}");
         assert!(!text.contains("opencode"), "{text}");

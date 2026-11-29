@@ -912,19 +912,19 @@ mod tests {
     /// An issuer that keeps the last request it saw, so a test can read the CSR the keyring sent.
     struct RecordingIssuer {
         inner: Arc<FakeRunCertIssuer>,
-        seen: std::sync::Mutex<Option<CertificateRequest>>,
+        seen: adam_cell::Cell<Option<CertificateRequest>>,
     }
 
     impl RecordingIssuer {
         fn new(inner: Arc<FakeRunCertIssuer>) -> Self {
             Self {
                 inner,
-                seen: std::sync::Mutex::new(None),
+                seen: adam_cell::Cell::new(None),
             }
         }
 
         fn last(&self) -> Option<CertificateRequest> {
-            self.seen.lock().ok().and_then(|seen| seen.clone())
+            self.seen.get()
         }
     }
 
@@ -934,9 +934,9 @@ mod tests {
             &self,
             request: &CertificateRequest,
         ) -> Result<CertificateChain, RunCertError> {
-            if let Ok(mut seen) = self.seen.lock() {
+            self.seen.with(|seen| {
                 *seen = Some(request.clone());
-            }
+            });
             self.inner.issue(request).await
         }
     }

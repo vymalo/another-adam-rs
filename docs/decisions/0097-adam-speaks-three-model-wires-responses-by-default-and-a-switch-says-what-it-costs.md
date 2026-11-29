@@ -136,7 +136,7 @@ costs them.
 | W2 | the Responses wire: request, SSE, errors, usage, `store: false` and encrypted reasoning | the suite on wiremock; a reasoning item survives a tool round trip; a live test behind the existing live variables |
 | W3 | the tool-list rules on Responses; `Message::ToolsAdded`; the tier through `allowed_tools` | `tests/prefix.rs` runs over the three wires; a tier change moves no byte of `tools`; `prompt_cache_diagnostics` never says `tools_changed` |
 | W4 | the switch: detection, the warning, the record, the confirm setting | a test per kind of switch; the warning precedes the call; the record is in the journal |
-| W5 | the Anthropic wire (its path is a setting: Envoy AI Gateway serves Messages at `/anthropic/v1/messages`, a configurable prefix, not `/v1/messages`; *2026-11-29*, owner) | the suite; a thinking block with its signature survives a tool round trip; a deferred tool keeps the cache |
+| W5 | the Anthropic wire | the suite; a thinking block with its signature survives a tool round trip; a deferred tool keeps the cache |
 | W6 | the default flips; `MODEL_WIRE`, chart value, docs, `adam-upgrade` | chart render and goldens unchanged; compose mocks for `/v1/responses` and `/v1/messages`; the e2e passes on `responses` |
 | W7 | the bench measures cache hit rate and cost per wire | a table in the bench report; the opt-in text-delta path is decided from it |
 

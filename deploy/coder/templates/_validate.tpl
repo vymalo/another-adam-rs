@@ -60,38 +60,6 @@ from service.yaml, which every render contains, so they always run.
 {{- if or (and $memUrl.name (not $memUrl.key)) (and $memUrl.key (not $memUrl.name)) -}}
 {{- fail "config.memory.urlSecret needs both name and key (the Secret and the key that hold MEMORY_URL), or neither" -}}
 {{- end -}}
-{{- /* The promotion pass (adam ADR 0096 decision 7): a bad value is refused here, as the binary would refuse it at startup (exit 78). */ -}}
-{{- $mp := default dict .Values.config.memoryPromotion -}}
-{{- $mpToken := default dict $mp.tokenSecret -}}
-{{- if and $mp.mode (not (has (toString $mp.mode) (list "off" "builtin" "a2a"))) -}}
-{{- fail (printf "config.memoryPromotion.mode must be off, builtin or a2a (or empty to leave MEMORY_PROMOTION unset), got %q" (toString $mp.mode)) -}}
-{{- end -}}
-{{- if has (toString $mp.mode) (list "builtin" "a2a") -}}
-{{- if not $memUrl.name -}}
-{{- fail (printf "config.memoryPromotion.mode %s needs an L2: set config.memory.urlSecret (or leave the mode empty)" $mp.mode) -}}
-{{- end -}}
-{{- if not .Values.config.siMemoryDir -}}
-{{- fail (printf "config.memoryPromotion.mode %s needs an L1 folder: set config.siMemoryDir (or leave the mode empty)" $mp.mode) -}}
-{{- end -}}
-{{- end -}}
-{{- if or (and $mpToken.name (not $mpToken.key)) (and $mpToken.key (not $mpToken.name)) -}}
-{{- fail "config.memoryPromotion.tokenSecret needs both name and key (the Secret and the key that hold MEMORY_PROMOTION_TOKEN), or neither" -}}
-{{- end -}}
-{{- if eq (toString $mp.mode) "a2a" -}}
-{{- if not $mp.url -}}
-{{- fail "config.memoryPromotion.mode a2a needs config.memoryPromotion.url, the delegate's A2A endpoint" -}}
-{{- end -}}
-{{- if not (regexMatch "^(https://|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$))" (toString $mp.url)) -}}
-{{- fail "config.memoryPromotion.url must be an https URL, or http on a loopback host (localhost, 127.0.0.1, [::1])" -}}
-{{- end -}}
-{{- if not $mpToken.name -}}
-{{- fail "config.memoryPromotion.mode a2a needs config.memoryPromotion.tokenSecret: no token means no delegation" -}}
-{{- end -}}
-{{- else if eq (toString $mp.mode) "builtin" -}}
-{{- if or $mp.url $mpToken.name -}}
-{{- fail "config.memoryPromotion.url and .tokenSecret are for mode a2a only: the binary refuses them beside builtin" -}}
-{{- end -}}
-{{- end -}}
 {{- $placement := include "coder.placement" . -}}
 {{- if eq $placement "a2a-only" -}}
 {{- fail "workspace.placement a2a-only is refused for the coder: every tool of the coder needs a workspace (a2a-only is for hosts whose agents only call remote agents). Use shared, affinity or isolated" -}}
@@ -280,13 +248,6 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (include "coder.modelProfiles" .) (hasKey .Values.config.extraEnv "MODEL_ALIASES_FILE") -}}
 {{- fail "config.modelProfiles is set and config.extraEnv sets MODEL_ALIASES_FILE: the chart sets it itself, to the file it mounts" -}}
 {{- end -}}
-{{- /* config.modelWire: responses, chat or anthropic (the binary exits 78 on anthropic until it is built). */ -}}
-{{- if and .Values.config.modelWire (not (has (toString .Values.config.modelWire) (list "responses" "chat" "anthropic"))) -}}
-{{- fail (printf "config.modelWire must be empty, responses, chat or anthropic, got %q" (toString .Values.config.modelWire)) -}}
-{{- end -}}
-{{- if and .Values.config.modelWire (hasKey .Values.config.extraEnv "MODEL_WIRE") -}}
-{{- fail "config.modelWire is set and config.extraEnv sets MODEL_WIRE: set one" -}}
-{{- end -}}
 {{- /* config.modelExtraBody: a JSON object (a map, or a string that parses to one); config.modelEchoReasoning: a member name. */ -}}
 {{- with include "coder.modelExtraBody" . -}}
 {{- $parsed := fromJson . -}}
@@ -465,7 +426,7 @@ from service.yaml, which every render contains, so they always run.
 {{- fail "config.extraEnv sets ALLOW_COMMANDS_NEXT_TO_SECRETS: set runPods.allowCommandsNextToSecrets instead (the chart renders the variable from it, and only then)" -}}
 {{- end -}}
 {{- if and (include "coder.commandsReadTheAppKey" .) (not (include "coder.allowCommandsNextToSecrets" .)) -}}
-{{- fail "github.auth=app with runPods.enabled=false runs the commands of a run (run_command, run, run_checks) in the coder's own container, next to the App's private key file: a command can read the key, mint installation tokens and act as the App at any access tier, a `plan` included, and the coder refuses to start that way (exit 78), so a rollout would crash-loop. Set runPods.enabled=true (the commands then run in pods that have no key; needs Kubernetes 1.37 or later, the chart's floor), or set runPods.allowCommandsNextToSecrets=true to accept the risk (see deploy/coder/README.md, \"The access tiers\", and docs/how-to/deploy-the-coder.md, \"Upgrading an App deployment\")" -}}
+{{- fail "github.auth=app with runPods.enabled=false runs the commands of a run (run_command, run, run_checks) in the coder's own container, next to the App's private key file: a command can read the key, mint installation tokens and act as the App at any access tier, a `plan` included, and the coder refuses to start that way (exit 78), so a rollout would crash-loop. Set runPods.enabled=true (the commands then run in pods that have no key; needs Kubernetes 1.37 or later, the chart's floor), or set runPods.allowCommandsNextToSecrets=true to accept the risk (see deploy/coder/README.md, \"The access tiers\", and docs/guides/deploy-the-coder.md, \"Upgrading an App deployment\")" -}}
 {{- end -}}
 {{- if include "coder.runPods" . -}}
 {{- $rp := .Values.runPods -}}

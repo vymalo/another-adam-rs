@@ -26,8 +26,6 @@ export function adamSettings({ meterBaseUrl, bearer, contextWindow }) {
   if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) throw new Error('the context window is required: both agents are given the same one');
   return {
     MODEL_BASE_URL: meterBaseUrl,
-    // The meter forwards Chat Completions, as OpenCode speaks; adam's default wire is Responses (ADR 0097).
-    MODEL_WIRE: 'chat',
     A2A_BEARER_TOKENS: bearer,
     MODEL_CONTEXT_WINDOW: String(contextWindow),
   };

@@ -5,6 +5,7 @@
 mod common;
 
 #[cfg(feature = "remote")]
+use adam_cell::Cell;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -1107,12 +1108,12 @@ async fn the_request_prefix_holds_across_load_skill() {
 /// What a run found: one skill, `src/demo`, with one file, `notes.txt`. It keeps the calls it got.
 #[derive(Default)]
 struct Found {
-    calls: std::sync::Mutex<Vec<String>>,
+    calls: Cell<Vec<String>>,
 }
 
 impl Found {
     fn calls(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
+        self.calls.get()
     }
 }
 
@@ -1126,9 +1127,7 @@ impl RunSkills for Found {
         limit: u32,
     ) -> Result<ToolOutput, ToolError> {
         self.calls
-            .lock()
-            .unwrap()
-            .push(format!("load {name} {offset} {limit}"));
+            .with(|state| state.push(format!("load {name} {offset} {limit}")));
         Ok(match name {
             "src/demo" if offset == 1 => ToolOutput::text("Found demo.\n[end: 1 lines]"),
             "src/demo" => ToolOutput::error("`src/demo` has 1 lines: offset is past the end"),
@@ -1145,9 +1144,7 @@ impl RunSkills for Found {
         limit: u32,
     ) -> Result<ToolOutput, ToolError> {
         self.calls
-            .lock()
-            .unwrap()
-            .push(format!("read {name} {path} {offset} {limit}"));
+            .with(|state| state.push(format!("read {name} {path} {offset} {limit}")));
         Ok(match (name, path) {
             ("src/demo", "notes.txt") if offset == 1 => {
                 ToolOutput::text("Found notes.\n[end: 1 lines]")

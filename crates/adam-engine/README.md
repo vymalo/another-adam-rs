@@ -271,7 +271,7 @@ while let Some(event) = events.next().await {
 ## The example
 
 `examples/chat` is a terminal chat, the smallest application that embeds the engine (the guide:
-[Embed adam in an application](../../docs/how-to/embed-in-an-app.md)):
+[Embed adam in an application](../../docs/guides/embed-in-an-app.md)):
 
 ```sh
 MODEL_BASE_URL=https://gateway.example.com/v1 MODEL_API_KEY=... MODEL=my-model cargo run -p adam-engine --example chat
@@ -524,5 +524,5 @@ make happen on cue).
 
 [ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md),
 [ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md),
-[`docs/how-to/embed-in-an-app.md`](../../docs/how-to/embed-in-an-app.md),
-[`docs/how-to/embed-adam.md`](../../docs/how-to/embed-adam.md).
+[`docs/guides/embed-in-an-app.md`](../../docs/guides/embed-in-an-app.md),
+[`docs/guides/embed-adam.md`](../../docs/guides/embed-adam.md).

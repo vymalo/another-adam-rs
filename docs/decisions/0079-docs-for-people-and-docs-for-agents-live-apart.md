@@ -60,9 +60,3 @@ groups Guides, Reference and Architecture). Whatever is in `docs/` is published,
   and keep their file citations. The large reference pages (`agent-files.md`, `a2a-server.md`, `coder-agent.md`,
   `child-runs.md`) are for people, but long; making them shorter is later work, one page at a time.
 - A new agent page is added with its pair link; `docs-check` refuses the page otherwise.
-
-## Amended 2026-11-29
-
-[ADR 0100](0100-docs-follow-diataxis-plain-language-and-a-context-budget.md) (proposed) moves 19 pages of `docs/` into one
-folder per Diátaxis mode. The consequence above that the paths of the pages for people do not change holds no longer for
-those pages. The pair rule stands: each agent page moved with its page for people and keeps the same relative path.

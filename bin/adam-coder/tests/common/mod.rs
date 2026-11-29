@@ -2,11 +2,12 @@
 //! pull requests, and helpers to script the model. Everything is offline.
 #![allow(dead_code)]
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use a2a::{Message as A2aMessage, Part, Role};
 use adam_a2a::A2UI_MEDIA_TYPE;
@@ -184,18 +185,19 @@ pub fn git(dir: &Path, args: &[&str]) -> String {
 /// same way).
 #[derive(Default)]
 struct Pulls {
-    by_head: Mutex<BTreeMap<String, u64>>,
+    by_head: Cell<BTreeMap<String, u64>>,
 }
 
 impl Pulls {
     fn create(&self, head: &str) -> u64 {
-        let mut heads = self.by_head.lock().unwrap();
-        let next = 7 + heads.len() as u64;
-        *heads.entry(head.to_owned()).or_insert(next)
+        self.by_head.with(|heads| {
+            let next = 7 + heads.len() as u64;
+            *heads.entry(head.to_owned()).or_insert(next)
+        })
     }
 
     fn get(&self, head: &str) -> Option<u64> {
-        self.by_head.lock().unwrap().get(head).copied()
+        self.by_head.read(|state| state.get(head).copied())
     }
 }
 
@@ -572,40 +574,41 @@ pub struct CreatingHost {
     root: PathBuf,
     organizations: Vec<String>,
     login: Option<String>,
-    created: Mutex<Vec<NewRepository>>,
-    taken: Mutex<Vec<String>>,
-    clone_url: Mutex<Option<String>>,
+    created: Cell<Vec<NewRepository>>,
+    taken: Cell<Vec<String>>,
+    clone_url: Cell<Option<String>>,
     /// Creations to answer with a transient error, after which the repository **was made** (the
     /// answer was lost on its way): what a timeout looks like.
-    answer_lost: Mutex<u32>,
-    owner_kinds_asked: Mutex<Vec<String>>,
+    answer_lost: Cell<u32>,
+    owner_kinds_asked: Cell<Vec<String>>,
 }
 
 impl CreatingHost {
     /// The repositories it was asked to create, in order.
     pub fn created(&self) -> Vec<NewRepository> {
-        self.created.lock().unwrap().clone()
+        self.created.get()
     }
 
     /// Say that `owner/name` exists already, on the host, from before the run.
     pub fn take(&self, owner: &str, name: &str) {
-        self.taken.lock().unwrap().push(format!("{owner}/{name}"));
+        self.taken
+            .with(|state| state.push(format!("{owner}/{name}")));
     }
 
     /// The next `times` creations make the repository and then fail with a transient error, as a
     /// host does whose answer never arrives.
     pub fn answer_is_lost(&self, times: u32) {
-        *self.answer_lost.lock().unwrap() = times;
+        self.answer_lost.set(times);
     }
 
     /// Answer creations with `url` as the clone URL (no repository is made there).
     pub fn clone_url_is(&self, url: &str) {
-        *self.clone_url.lock().unwrap() = Some(url.to_owned());
+        self.clone_url.set(Some(url.to_owned()));
     }
 
     /// The owners it was asked the kind of.
     pub fn owner_kinds_asked(&self) -> Vec<String> {
-        self.owner_kinds_asked.lock().unwrap().clone()
+        self.owner_kinds_asked.get()
     }
 
     /// Where the repository `owner/name` is made.
@@ -654,12 +657,12 @@ impl CodeHost for CreatingHost {
     ) -> Result<CreatedRepository, WorkspaceError> {
         let loc = new.repo.locate()?;
         let full_name = format!("{}/{}", loc.owner, loc.name);
-        if self.taken.lock().unwrap().contains(&full_name) {
+        if self.taken.read(|state| state.contains(&full_name)) {
             return Err(WorkspaceError::Invalid(
                 "name already exists on this account".to_owned(),
             ));
         }
-        let clone_url = match self.clone_url.lock().unwrap().clone() {
+        let clone_url = match self.clone_url.get() {
             Some(url) => url,
             None => {
                 let path = self.path_of(&loc.owner, &loc.name);
@@ -671,17 +674,20 @@ impl CodeHost for CreatingHost {
                 path.to_string_lossy().into_owned()
             }
         };
-        self.taken.lock().unwrap().push(full_name.clone());
-        self.created.lock().unwrap().push(new);
-        {
-            let mut lost = self.answer_lost.lock().unwrap();
-            if *lost > 0 {
+        self.taken.with(|state| state.push(full_name.clone()));
+        self.created.with(|state| state.push(new));
+        let unanswered = self.answer_lost.with(|lost| {
+            let lose = *lost > 0;
+            if lose {
                 *lost -= 1;
-                return Err(WorkspaceError::Transient {
-                    message: "the host did not answer".to_owned(),
-                    source: None,
-                });
             }
+            lose
+        });
+        if unanswered {
+            return Err(WorkspaceError::Transient {
+                message: "the host did not answer".to_owned(),
+                source: None,
+            });
         }
         Ok(CreatedRepository {
             html_url: format!("https://example.invalid/{full_name}"),
@@ -697,10 +703,10 @@ impl CodeHost for CreatingHost {
     ) -> Result<Option<CreatedRepository>, WorkspaceError> {
         let loc = repo.locate()?;
         let full_name = format!("{}/{}", loc.owner, loc.name);
-        if !self.taken.lock().unwrap().contains(&full_name) {
+        if !self.taken.read(|state| state.contains(&full_name)) {
             return Ok(None);
         }
-        let clone_url = match self.clone_url.lock().unwrap().clone() {
+        let clone_url = match self.clone_url.get() {
             Some(url) => url,
             None => self
                 .path_of(&loc.owner, &loc.name)
@@ -721,9 +727,7 @@ impl CodeHost for CreatingHost {
         _host_repo: &RepoRef,
     ) -> Result<OwnerKind, WorkspaceError> {
         self.owner_kinds_asked
-            .lock()
-            .unwrap()
-            .push(owner.to_owned());
+            .with(|state| state.push(owner.to_owned()));
         Ok(if self.organizations.iter().any(|o| o == owner) {
             OwnerKind::Organization
         } else {
@@ -940,11 +944,11 @@ impl Fixture {
             root: self.tmp.path().to_owned(),
             organizations: organizations.iter().map(|o| (*o).to_owned()).collect(),
             login: login.map(str::to_owned),
-            created: Mutex::default(),
-            taken: Mutex::default(),
-            clone_url: Mutex::default(),
-            answer_lost: Mutex::default(),
-            owner_kinds_asked: Mutex::default(),
+            created: Cell::default(),
+            taken: Cell::default(),
+            clone_url: Cell::default(),
+            answer_lost: Cell::default(),
+            owner_kinds_asked: Cell::default(),
         });
         env.code_host = host.clone();
         env.settings.create_repo_owners = owners.iter().map(|o| (*o).to_owned()).collect();
@@ -1487,15 +1491,15 @@ pub struct FakeEnvironment {
     root: Option<PathBuf>,
     pub session: Arc<FakeSession>,
     /// The runs `ensure` was called for.
-    pub ensured: Mutex<Vec<String>>,
+    pub ensured: Cell<Vec<String>>,
     /// The runs `release` was called for, and whether their workspace still existed then.
-    pub released: Mutex<Vec<(String, bool)>>,
+    pub released: Cell<Vec<(String, bool)>>,
     /// What `held_runs` says.
-    pub held: Mutex<Vec<String>>,
+    pub held: Cell<Vec<String>>,
     /// The steps `ensure` reports before it returns.
-    pub steps: Mutex<Vec<EnvStep>>,
+    pub steps: Cell<Vec<EnvStep>>,
     /// `ensure` fails with this, once set.
-    pub ensure_fails: Mutex<Option<fn() -> EnvError>>,
+    pub ensure_fails: Cell<Option<fn() -> EnvError>>,
     /// `release` fails while this is set.
     pub release_fails: AtomicBool,
     /// `ensure` never returns while this is set (an environment that takes forever to build).
@@ -1505,11 +1509,11 @@ pub struct FakeEnvironment {
     pub unavailable_for: AtomicUsize,
     /// The runs `seal` was called for, each with the directory names of the slots the run's
     /// workspace had at that moment (so a test can tell the call came after the slot was added).
-    pub sealed: Mutex<Vec<(String, Vec<String>)>>,
+    pub sealed: Cell<Vec<(String, Vec<String>)>>,
     /// `seal` fails with this, once set.
-    pub seal_fails: Mutex<Option<fn() -> EnvError>>,
+    pub seal_fails: Cell<Option<fn() -> EnvError>>,
     /// The image each run was set to, as the tool asked (`set_image`).
-    pub images: Mutex<Vec<(String, Option<String>)>>,
+    pub images: Cell<Vec<(String, Option<String>)>>,
     /// What `repository_image_prefixes` says: `None` for an environment that is not run pods, `Some`
     /// (possibly empty) for one that is.
     pub prefixes: Option<Vec<String>>,
@@ -1519,18 +1523,18 @@ pub struct FakeEnvironment {
 #[derive(Default)]
 pub struct FakeSession {
     /// The specs it was asked to prepare, in order.
-    pub specs: Mutex<Vec<ExecSpec>>,
+    pub specs: Cell<Vec<ExecSpec>>,
     /// What it prepared.
-    pub prepared: Mutex<Vec<ExecId>>,
+    pub prepared: Cell<Vec<ExecId>>,
     /// What it was told to kill.
-    pub killed: Mutex<Vec<ExecId>>,
+    pub killed: Cell<Vec<ExecId>>,
     /// Variables added to every prepared command.
-    pub extra_env: Mutex<BTreeMap<String, String>>,
+    pub extra_env: Cell<BTreeMap<String, String>>,
     /// What the session says it is; this container when not set.
-    pub kind: Mutex<Option<EnvKind>>,
+    pub kind: Cell<Option<EnvKind>>,
     /// What the session says its processes reserve (`EnvSession::sandbox_shape`); `None`: it is not
     /// metered.
-    pub shape: Mutex<Option<SandboxShape>>,
+    pub shape: Cell<Option<SandboxShape>>,
     /// `kill` never returns while this is set (an exec that does not answer).
     pub kill_hangs: AtomicBool,
 }
@@ -1538,11 +1542,12 @@ pub struct FakeSession {
 impl FakeSession {
     /// Make the session a pod of the given requests: metered, as a run pod is.
     pub fn as_pod(&self, cpu_millis: Option<u64>, memory_bytes: Option<u64>) {
-        *self.kind.lock().unwrap() = Some(EnvKind::Kubernetes {
+        self.kind.set(Some(EnvKind::Kubernetes {
             pod: "adam-run-fake".to_owned(),
             image: None,
-        });
-        *self.shape.lock().unwrap() = Some(SandboxShape::new(cpu_millis, memory_bytes));
+        }));
+        self.shape
+            .set(Some(SandboxShape::new(cpu_millis, memory_bytes)));
     }
 }
 
@@ -1566,23 +1571,21 @@ impl FakeEnvironment {
         let session = Arc::new(FakeSession::default());
         session
             .extra_env
-            .lock()
-            .unwrap()
-            .insert("FAKE_ENV".to_owned(), "fake".to_owned());
+            .with(|state| state.insert("FAKE_ENV".to_owned(), "fake".to_owned()));
         Arc::new(Self {
             root: root.map(Path::to_path_buf),
             session,
-            ensured: Mutex::new(Vec::new()),
-            released: Mutex::new(Vec::new()),
-            held: Mutex::new(Vec::new()),
-            steps: Mutex::new(Vec::new()),
-            ensure_fails: Mutex::new(None),
+            ensured: Cell::new(Vec::new()),
+            released: Cell::new(Vec::new()),
+            held: Cell::new(Vec::new()),
+            steps: Cell::new(Vec::new()),
+            ensure_fails: Cell::new(None),
             release_fails: AtomicBool::new(false),
             hang: AtomicBool::new(false),
             unavailable_for: AtomicUsize::new(0),
-            sealed: Mutex::new(Vec::new()),
-            seal_fails: Mutex::new(None),
-            images: Mutex::new(Vec::new()),
+            sealed: Cell::new(Vec::new()),
+            seal_fails: Cell::new(None),
+            images: Cell::new(Vec::new()),
             prefixes,
         })
     }
@@ -1596,10 +1599,8 @@ impl Environment for FakeEnvironment {
         progress: &dyn EnvProgress,
     ) -> Result<Arc<dyn EnvSession>, EnvError> {
         self.ensured
-            .lock()
-            .unwrap()
-            .push(workspace.run().to_owned());
-        for step in self.steps.lock().unwrap().iter() {
+            .with(|state| state.push(workspace.run().to_owned()));
+        for step in self.steps.get() {
             progress.step(step.clone());
         }
         if self.hang.load(Ordering::SeqCst) {
@@ -1612,7 +1613,7 @@ impl Environment for FakeEnvironment {
                 "the namespace's quota of run pods is used up".to_owned(),
             ));
         }
-        if let Some(fail) = *self.ensure_fails.lock().unwrap() {
+        if let Some(fail) = self.ensure_fails.get() {
             return Err(fail());
         }
         Ok(self.session.clone())
@@ -1624,18 +1625,16 @@ impl Environment for FakeEnvironment {
             .as_ref()
             .is_some_and(|root| root.join("workspaces").join(run).exists());
         self.released
-            .lock()
-            .unwrap()
-            .push((run.to_owned(), present));
+            .with(|state| state.push((run.to_owned(), present)));
         if self.release_fails.load(Ordering::SeqCst) {
             return Err(EnvError::Unavailable("the runtime is down".to_owned()));
         }
-        self.held.lock().unwrap().retain(|held| held != run);
+        self.held.with(|state| state.retain(|held| held != run));
         Ok(())
     }
 
     async fn held_runs(&self) -> Result<Vec<String>, EnvError> {
-        Ok(self.held.lock().unwrap().clone())
+        Ok(self.held.get())
     }
 
     async fn seal(&self, workspace: &RunWorkspace) -> Result<(), EnvError> {
@@ -1645,10 +1644,8 @@ impl Environment for FakeEnvironment {
             .map(|slots| slots.iter().map(|slot| slot.dir().to_owned()).collect())
             .unwrap_or_default();
         self.sealed
-            .lock()
-            .unwrap()
-            .push((workspace.run().to_owned(), slots));
-        match *self.seal_fails.lock().unwrap() {
+            .with(|state| state.push((workspace.run().to_owned(), slots)));
+        match self.seal_fails.get() {
             Some(fail) => Err(fail()),
             None => Ok(()),
         }
@@ -1656,9 +1653,7 @@ impl Environment for FakeEnvironment {
 
     async fn set_image(&self, run: &str, image: Option<&str>) -> Result<(), EnvError> {
         self.images
-            .lock()
-            .unwrap()
-            .push((run.to_owned(), image.map(str::to_owned)));
+            .with(|state| state.push((run.to_owned(), image.map(str::to_owned))));
         Ok(())
     }
 
@@ -1671,27 +1666,30 @@ impl Environment for FakeEnvironment {
 impl EnvSession for FakeSession {
     fn describe(&self) -> EnvDescription {
         EnvDescription {
-            kind: self.kind.lock().unwrap().clone().unwrap_or(EnvKind::Local),
+            kind: self
+                .kind
+                .read(|state| state.clone().unwrap_or(EnvKind::Local)),
             summary: "a fake environment".to_owned(),
         }
     }
 
     fn sandbox_shape(&self) -> Option<SandboxShape> {
-        *self.shape.lock().unwrap()
+        self.shape.get()
     }
 
     fn prepare(&self, spec: &ExecSpec) -> Result<PreparedCommand, EnvError> {
         let mut prepared = LocalSession.prepare(spec)?;
-        for (name, value) in self.extra_env.lock().unwrap().iter() {
+        for (name, value) in self.extra_env.get() {
             prepared.env.insert(name.into(), value.into());
         }
-        self.specs.lock().unwrap().push(spec.clone());
-        self.prepared.lock().unwrap().push(prepared.exec.clone());
+        self.specs.with(|state| state.push(spec.clone()));
+        self.prepared
+            .with(|state| state.push(prepared.exec.clone()));
         Ok(prepared)
     }
 
     async fn kill(&self, exec: &ExecId) {
-        self.killed.lock().unwrap().push(exec.clone());
+        self.killed.with(|state| state.push(exec.clone()));
         if self.kill_hangs.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }

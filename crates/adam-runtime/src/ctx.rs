@@ -1,7 +1,8 @@
 //! [`Ctx`]: what an [`Agent`](crate::Agent) sees while it steps.
 
+use adam_cell::Cell;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use adam_core::time::Timestamp;
 use futures::{StreamExt, TryStreamExt};
@@ -74,7 +75,7 @@ pub struct Emitter {
     run: RunId,
     agent: Arc<str>,
     sink: DynEventSink,
-    artifacts: Arc<Mutex<Vec<Artifact>>>,
+    artifacts: Arc<Cell<Vec<Artifact>>>,
 }
 
 impl std::fmt::Debug for Emitter {
@@ -124,10 +125,7 @@ impl Emitter {
             let mut artifact = Artifact::new(name.clone(), mime_type.clone(), data.clone());
             artifact.file.clone_from(file);
             artifact.id.clone_from(id);
-            self.artifacts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(artifact);
+            self.artifacts.with(|state| state.push(artifact));
         }
         self.sink.emit(self.run, &self.agent, event).await;
     }
@@ -227,13 +225,7 @@ impl Ctx {
             reopen: self.reopen,
             read: self.read,
             blobs: self.blobs,
-            artifacts: std::mem::take(
-                &mut *self
-                    .emitter
-                    .artifacts
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner),
-            ),
+            artifacts: self.emitter.artifacts.take(),
         }
     }
 
@@ -1452,12 +1444,10 @@ mod tests {
         let sink = CollectingSink::new();
         let first = ctx(&sink).await;
         let (store, run) = (first.store.clone(), first.run_id());
-        let runs = Arc::new(Mutex::new(Vec::<&str>::new()));
-        let work = |name: &'static str, runs: Arc<Mutex<Vec<&'static str>>>| {
+        let runs = Arc::new(Cell::new(Vec::<&str>::new()));
+        let work = |name: &'static str, runs: Arc<Cell<Vec<&'static str>>>| {
             move || async move {
-                runs.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(name);
+                runs.with(|state| state.push(name));
                 Ok::<u8, String>(1)
             }
         };
@@ -1493,7 +1483,7 @@ mod tests {
                 .expect("ok");
         }
         assert_eq!(
-            *runs.lock().unwrap_or_else(PoisonError::into_inner),
+            runs.get(),
             vec!["b", "a", "c"],
             "`b` ran once; the replay ran the gaps"
         );
@@ -1598,15 +1588,12 @@ mod tests {
             )
             .await
             .expect("seed");
-        let started = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let started = Arc::new(Cell::new(Vec::<usize>::new()));
         let steps: Vec<(String, _)> = (0..3)
             .map(|i| {
                 let started = started.clone();
                 (format!("s{i}"), move || async move {
-                    started
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(i);
+                    started.with(|state| state.push(i));
                     Ok::<u8, String>(1)
                 })
             })
@@ -1617,10 +1604,7 @@ mod tests {
             "{out:?}"
         );
         assert!(
-            started
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty(),
+            started.read(|state| state.is_empty()),
             "no later step started after the error"
         );
     }

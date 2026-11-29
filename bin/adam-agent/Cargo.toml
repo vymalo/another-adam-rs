@@ -51,6 +51,7 @@ url.workspace = true
 [dev-dependencies]
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-host.workspace = true
 adam-mcp-testkit.workspace = true

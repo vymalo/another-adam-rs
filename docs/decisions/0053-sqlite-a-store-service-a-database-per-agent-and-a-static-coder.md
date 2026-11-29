@@ -426,7 +426,7 @@ flowchart LR
   co-ownership §59a calls *unverified* is avoided: the operator never writes the Cluster).
 * **The bench** loses its Postgres: each slot gets a store service with SQLite, on the coder image.
 * **Pages.** `docs/architecture.md` (the store), [Store adapters](../reference/store-adapters.md),
-  `docs/reference/environment.md`, `docs/how-to/deploy-the-coder.md`, the crate READMEs, the `adam-store-adapter`,
+  `docs/reference/environment.md`, `docs/guides/deploy-the-coder.md`, the crate READMEs, the `adam-store-adapter`,
   `adam-embed` and `adam-coder-deploy` skills.
 
 ## For the owner to confirm
@@ -447,7 +447,7 @@ Each is a pull request with its own proof.
 
 | # | Slice | Repository | Proof | Depends on |
 |---|---|---|---|---|
-| 0 | This record; the notes on ADRs 0047, 0048 and 0052; `docs/README.md`; `docs/reference/roadmap.md` | adam | docs-check | none |
+| 0 | This record; the notes on ADRs 0047, 0048 and 0052; `docs/README.md`; `docs/roadmap.md` | adam | docs-check | none |
 | 1 | The static musl image: the build stage, the allocator, the smoke tests that every binary is static (`file`, `ldd`) and starts in a bookworm and an Alpine image | adam | `coder.yml` green; the binaries start in `debian:bookworm-slim` | none |
 | 2 | `adam-store-postgres` and `adam-notify-postgres` on `tokio-postgres`; `sqlx` gone and a CI check that it stays gone; the URL parameters | adam | both conformance suites on Postgres; every URL form of the docs and the chart parses; `cargo tree -i sqlx` empty | none |
 | 3 | `adam-store-sqlite`, and `adam-service` choosing the store from `DATABASE_URL` | adam | `store_conformance!`; a second process refused; a split role on `sqlite://` is exit 78; the probe with `cratestack-sqlite` resolves | 2 |

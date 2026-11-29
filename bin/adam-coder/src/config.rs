@@ -308,11 +308,6 @@ pub struct WorkerConfig {
     /// process), an existing directory. No default: memory on with no directory means L1 is absent,
     /// and `serve` says so once.
     pub si_memory_dir: Option<PathBuf>,
-    /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
-    /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
-    /// folder, and for `a2a` a URL and a token), but this build has no adapter to run it yet, so
-    /// [`serve`](crate::serve) refuses it (exit 78) rather than serve with the pass silently off.
-    pub promotion: Option<adam_schedule::PromotionSettings>,
     /// `RUN_ENVIRONMENT` and `RUN_POD_*`: this container, or a pod of its own for each run.
     pub run_environment: RunEnvironment,
     /// `ALLOW_COMMANDS_NEXT_TO_SECRETS`: the deployment accepts that a command can read a secret
@@ -839,8 +834,6 @@ impl std::fmt::Debug for WorkerConfig {
             .field("memory", &self.memory)
             .field("si_memory", &self.si_memory)
             .field("si_memory_dir", &self.si_memory_dir)
-            // Its `Debug` prints the mode and never the URL, the token or the label key.
-            .field("promotion", &self.promotion)
             .field("run_environment", &self.run_environment)
             .field(
                 "allow_commands_next_to_secrets",
@@ -1136,16 +1129,6 @@ impl WorkerConfig {
                 hosts
             }
         };
-        // The L2 and L1 the promotion pass moves between (ADR 0096): both are read here, so the pass
-        // can check that the deployment named them.
-        let memory = adam_service::parse_memory_url(get, problems);
-        let si_memory_dir = adam_service::parse_dir(get, SI_MEMORY_DIR_ENV, problems);
-        let promotion = adam_schedule::parse_promotion(
-            get,
-            memory.is_some(),
-            si_memory_dir.is_some(),
-            problems,
-        );
         let create_repo_owners: Vec<String> = get("CREATE_REPO_OWNERS")
             .unwrap_or_default()
             .split(|c: char| c == ',' || c.is_whitespace())
@@ -1245,10 +1228,9 @@ impl WorkerConfig {
             references_file,
             // The same shared parse `adam-agent` uses; a bad scheme is a problem naming
             // `MEMORY_URL`, and a non-empty problem list is exit 78 (ADR 0081 decision 12).
-            memory,
+            memory: adam_service::parse_memory_url(get, problems),
             si_memory: parse_si_memory(get, problems),
-            si_memory_dir,
-            promotion,
+            si_memory_dir: adam_service::parse_dir(get, SI_MEMORY_DIR_ENV, problems),
         };
         // The default is the safe deployment: a key a command can read is a configuration error
         // (exit 78) that the deployment accepts by name, not a line in a log that somebody may read.
@@ -1436,92 +1418,6 @@ mod tests {
                 .any(|p| p.contains("GIT_SANDBOX_SOCKET") && p.contains("absolute")),
             "{err}"
         );
-    }
-
-    /// `MEMORY_PROMOTION*` (ADR 0096 decision 7, slice P2): `off` is the default; an unknown mode,
-    /// a missing L2 or L1, and `a2a` without a URL or a token are exit 78; a valid `builtin` or
-    /// `a2a` is read (and refused later, by `serve`); a control plane does not read it.
-    #[test]
-    fn memory_promotion_is_off_by_default_and_a_bad_one_is_exit_78() {
-        let l1 = tempfile::tempdir().unwrap();
-        let l1 = Box::leak(l1.path().display().to_string().into_boxed_str());
-        let with = |extra: &[(&'static str, &'static str)]| {
-            let mut vars = full();
-            vars.extend(extra.iter().copied());
-            parse(&vars)
-        };
-        assert!(with(&[]).unwrap().worker.unwrap().promotion.is_none());
-        assert!(
-            with(&[
-                ("MEMORY_PROMOTION", "off"),
-                ("MEMORY_PROMOTION_SCHEDULE", "nonsense")
-            ])
-            .unwrap()
-            .worker
-            .unwrap()
-            .promotion
-            .is_none(),
-            "off reads nothing else"
-        );
-
-        let err = with(&[("MEMORY_PROMOTION", "sometimes")]).unwrap_err();
-        assert!(
-            err.problems
-                .iter()
-                .any(|p| p.contains("MEMORY_PROMOTION must be")),
-            "{err}"
-        );
-        assert_eq!(adam_service::exit_code(&err), 78);
-
-        let err = with(&[("MEMORY_PROMOTION", "builtin")]).unwrap_err();
-        assert!(
-            err.problems.iter().any(|p| p.contains("needs an L2")),
-            "{err}"
-        );
-        assert!(
-            err.problems.iter().any(|p| p.contains("needs an L1")),
-            "{err}"
-        );
-        assert_eq!(adam_service::exit_code(&err), 78);
-
-        let both = [
-            ("MEMORY_URL", "redis://cache:6379"),
-            ("SI_MEMORY_DIR", &*l1),
-        ];
-        let mut builtin = vec![("MEMORY_PROMOTION", "builtin")];
-        builtin.extend(both);
-        let promotion = with(&builtin).unwrap().worker.unwrap().promotion.unwrap();
-        assert_eq!(promotion.schedule, "0 */6 * * *");
-
-        let mut a2a = vec![("MEMORY_PROMOTION", "a2a")];
-        a2a.extend(both);
-        let err = with(&a2a).unwrap_err();
-        assert!(
-            err.problems
-                .iter()
-                .any(|p| p.contains("MEMORY_PROMOTION_URL")),
-            "{err}"
-        );
-        assert!(
-            err.problems
-                .iter()
-                .any(|p| p.contains("MEMORY_PROMOTION_TOKEN")),
-            "{err}"
-        );
-        assert_eq!(adam_service::exit_code(&err), 78);
-        a2a.extend([
-            ("MEMORY_PROMOTION_URL", "https://judge.example/a2a"),
-            ("MEMORY_PROMOTION_TOKEN", "judge-token-1"),
-        ]);
-        let worker = with(&a2a).unwrap().worker.unwrap();
-        let shown = format!("{worker:?}");
-        assert!(
-            !shown.contains("judge-token-1") && !shown.contains("judge.example"),
-            "{shown}"
-        );
-
-        a2a.push(("ROLE", "control-plane"));
-        assert!(with(&a2a).unwrap().worker.is_none());
     }
 
     /// `MEMORY_URL` names the L2 store whose approved lessons the coder serves after a prepared

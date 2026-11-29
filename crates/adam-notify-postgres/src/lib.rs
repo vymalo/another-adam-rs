@@ -72,10 +72,11 @@
 mod error;
 mod wire;
 
+use adam_cell::Cell;
 use std::ffi::OsString;
 use std::future::Future;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use adam_core::RunId;
@@ -150,7 +151,7 @@ struct Inner {
     local_only_problem: Option<String>,
     queue: mpsc::Sender<Outgoing>,
     /// The receiving end of `queue`, held by `run` while it runs.
-    outbox: Mutex<Option<mpsc::Receiver<Outgoing>>>,
+    outbox: Cell<Option<mpsc::Receiver<Outgoing>>>,
     /// Fan-out of the signals (and resyncs) the listener receives.
     fanout: LocalNotifier,
     listening: watch::Sender<bool>,
@@ -310,7 +311,7 @@ impl PgNotify {
                 local_only,
                 local_only_problem,
                 queue,
-                outbox: Mutex::new(Some(outbox)),
+                outbox: Cell::new(Some(outbox)),
                 fanout: LocalNotifier::default(),
                 listening: watch::channel(false).0,
                 dropped: AtomicU64::new(0),
@@ -412,11 +413,7 @@ impl OutboxGuard<'_> {
 
 impl Drop for OutboxGuard<'_> {
     fn drop(&mut self) {
-        *self
-            .inner
-            .outbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = self.rx.take();
+        self.inner.outbox.set(self.rx.take());
     }
 }
 
@@ -430,10 +427,7 @@ impl Inner {
     fn take_outbox(&self) -> Result<OutboxGuard<'_>, NotifyError> {
         let rx = self
             .outbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-            .ok_or(NotifyError::AlreadyRunning)?;
+            .with(|state| state.take().ok_or(NotifyError::AlreadyRunning))?;
         Ok(OutboxGuard {
             inner: self,
             rx: Some(rx),

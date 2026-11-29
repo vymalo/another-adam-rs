@@ -15,8 +15,10 @@
 //!   signature is in any log line.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task, TaskState};
@@ -51,10 +53,10 @@ const STATEMENT_B: &str = "eyJhbGciOiJFZERTQSJ9.eyJwcm9tcHQiOiJiIn0.c3RhdGVtZW50
 // Logs: one global subscriber for this binary, so no callsite caches "nobody listens".
 // ---------------------------------------------------------------------------
 
-fn logs() -> &'static Arc<Mutex<Vec<u8>>> {
-    static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let buffer = Arc::new(Mutex::new(Vec::new()));
+fn logs() -> &'static Arc<Cell<Vec<u8>>> {
+    static LOGS: OnceCell<Arc<Cell<Vec<u8>>>> = OnceCell::const_new();
+    adam_cell::get_or_init(&LOGS, || {
+        let buffer = Arc::new(Cell::new(Vec::new()));
         let writer = Logs(buffer.clone());
         tracing::subscriber::set_global_default(
             tracing_subscriber::fmt()
@@ -69,11 +71,11 @@ fn logs() -> &'static Arc<Mutex<Vec<u8>>> {
 }
 
 #[derive(Clone)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
+struct Logs(Arc<Cell<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.with(|state| state.extend_from_slice(buf));
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -89,7 +91,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 }
 
 fn assert_no_value_logged() {
-    let text = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
+    let text = String::from_utf8_lossy(&logs().get()).into_owned();
     assert!(!text.is_empty(), "the capture saw the run");
     for value in [STATEMENT_A, USER_A, STATEMENT_B] {
         // The signature segment alone is enough to recognise a value.
@@ -102,11 +104,11 @@ fn assert_no_value_logged() {
 // The model: one scripted answer queue per agent, each agent at its own path.
 // ---------------------------------------------------------------------------
 
-struct Script(Mutex<VecDeque<Value>>);
+struct Script(Cell<VecDeque<Value>>);
 
 impl Respond for Script {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
-        match self.0.lock().unwrap().pop_front() {
+        match self.0.with(|state| state.pop_front()) {
             Some(message) => ResponseTemplate::new(200).set_body_json(json!({
                 "choices": [{"index": 0, "message": message, "finish_reason":
                     if message.get("tool_calls").is_some() { "tool_calls" } else { "stop" }}],
@@ -131,7 +133,7 @@ fn calls(id: &str, name: &str, args: Value) -> Value {
 async fn script(server: &MockServer, prefix: &str, answers: Vec<Value>) {
     Mock::given(method("POST"))
         .and(path(format!("/{prefix}/v1/chat/completions")))
-        .respond_with(Script(Mutex::new(answers.into())))
+        .respond_with(Script(Cell::new(answers.into())))
         .mount(server)
         .await;
 }
@@ -638,7 +640,7 @@ async fn signed_calls(
 }
 
 fn assert_no_signature_logged(signatures: &[String]) {
-    let text = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
+    let text = String::from_utf8_lossy(&logs().get()).into_owned();
     for jws in signatures {
         let tail = jws.rsplit('.').next().unwrap();
         assert!(!text.contains(tail), "a turn signature is in the logs");

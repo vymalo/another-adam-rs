@@ -3,8 +3,10 @@
 //! provider rejects as too long is compacted and tried once more.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus, Store};
@@ -420,42 +422,42 @@ fn reported(mut response: ModelResponse, input: u64) -> ModelResponse {
 struct Arm {
     inner: Arc<MockModel>,
     store: Arc<FaultyStore>,
-    run: Mutex<Option<RunId>>,
-    on: Mutex<Option<(usize, bool)>>,
+    run: Cell<Option<RunId>>,
+    on: Cell<Option<(usize, bool)>>,
     calls: AtomicUsize,
     /// The context window the model says it has once it was changed (`0`: the mock's).
     window: AtomicU64,
     /// After the call number `.0`, the window becomes `.1`.
-    flip: Mutex<Option<(usize, u64)>>,
-    rt: OnceLock<Runtime>,
+    flip: Cell<Option<(usize, u64)>>,
+    rt: OnceCell<Runtime>,
     /// For each model call, how many compactions the store held when it was made.
-    committed: Mutex<Vec<usize>>,
+    committed: Cell<Vec<usize>>,
 }
 
 impl Arm {
     /// Note what the store holds of the run now: a call made inside a transition sees the state of
     /// the transition before.
     async fn look(&self) {
-        let (Some(rt), Some(run)) = (self.rt.get(), *self.run.lock().unwrap()) else {
+        let (Some(rt), Some(run)) = (self.rt.get(), self.run.get()) else {
             return;
         };
         let view = rt.view(run).await.expect("view").expect("run exists");
         // Not while holding the lock: the join reads the store.
         let compactions = conversation(rt, &view).await.compactions.len();
-        self.committed.lock().unwrap().push(compactions);
+        self.committed.with(|state| state.push(compactions));
     }
 
     fn armed(&self) {
         let n = self.calls.fetch_add(1, SeqCst);
-        if let Some((at, window)) = *self.flip.lock().unwrap()
+        if let Some((at, window)) = self.flip.get()
             && n == at
         {
             self.window.store(window, SeqCst);
         }
-        let Some((on, after_apply)) = *self.on.lock().unwrap() else {
+        let Some((on, after_apply)) = self.on.get() else {
             return;
         };
-        let Some(run) = *self.run.lock().unwrap() else {
+        let Some(run) = self.run.get() else {
             return;
         };
         if n == on {
@@ -521,13 +523,13 @@ impl Rig {
         let arm = Arc::new(Arm {
             inner: mock.clone(),
             store: store.clone(),
-            run: Mutex::new(None),
-            on: Mutex::new(None),
+            run: Cell::new(None),
+            on: Cell::new(None),
             calls: AtomicUsize::new(0),
             window: AtomicU64::new(0),
-            flip: Mutex::new(None),
-            rt: OnceLock::new(),
-            committed: Mutex::new(Vec::new()),
+            flip: Cell::new(None),
+            rt: OnceCell::new(),
+            committed: Cell::new(Vec::new()),
         });
         let model: DynModel = arm.clone();
         let agent = configure(
@@ -567,12 +569,12 @@ impl Rig {
     }
 
     fn lose_the_commit_after_call(&self, call: usize, after_apply: bool) {
-        *self.arm.on.lock().unwrap() = Some((call, after_apply));
+        self.arm.on.set(Some((call, after_apply)));
     }
 
     /// After the model call number `call` (0-based) the model says its window is `window`.
     fn change_the_window_after_call(&self, call: usize, window: u64) {
-        *self.arm.flip.lock().unwrap() = Some((call, window));
+        self.arm.flip.set(Some((call, window)));
     }
 
     async fn start_in(&self, conversation: Option<&str>) -> RunId {
@@ -581,7 +583,7 @@ impl Rig {
             .start("llm", user_message("go"), conversation)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -596,7 +598,7 @@ impl Rig {
             .start("llm", user_message(task), None)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -1434,7 +1436,7 @@ impl Rig {
             )
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(session);
+        self.arm.run.set(Some(session));
         session
     }
 }
@@ -1995,7 +1997,7 @@ async fn a_compaction_is_committed_before_the_model_is_asked_again() {
     script_one_compaction(&rig.mock, "S");
     let run = rig.start().await;
     let _ = rig.finish(run).await;
-    let seen = rig.arm.committed.lock().unwrap().clone();
+    let seen = rig.arm.committed.get();
     assert_eq!(seen.len(), 8, "{seen:?}");
     assert_eq!(
         seen[4], 0,

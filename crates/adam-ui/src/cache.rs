@@ -1,7 +1,8 @@
 //! [`CatalogCache`]: the catalogs this process has read, by digest.
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use crate::catalog::Catalog;
 
@@ -17,7 +18,7 @@ pub const MAX_CACHED_CATALOGS: usize = 8;
 /// the message or the endpoint, so nothing here has to survive.
 #[derive(Debug, Default)]
 pub struct CatalogCache {
-    entries: Mutex<VecDeque<Arc<Catalog>>>,
+    entries: Cell<VecDeque<Arc<Catalog>>>,
 }
 
 impl CatalogCache {
@@ -29,29 +30,23 @@ impl CatalogCache {
     /// The catalog with this digest, if the process has read it.
     pub fn get(&self, digest: &str) -> Option<Arc<Catalog>> {
         self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .find(|c| c.digest() == digest)
-            .cloned()
+            .read(|state| state.iter().find(|c| c.digest() == digest).cloned())
     }
 
     /// Keep `catalog` (replacing one with the same digest, which is the same document).
     pub fn insert(&self, catalog: Arc<Catalog>) {
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|c| c.digest() != catalog.digest());
-        entries.push_back(catalog);
-        while entries.len() > MAX_CACHED_CATALOGS {
-            entries.pop_front();
-        }
+        self.entries.with(|entries| {
+            entries.retain(|c| c.digest() != catalog.digest());
+            entries.push_back(catalog);
+            while entries.len() > MAX_CACHED_CATALOGS {
+                entries.pop_front();
+            }
+        })
     }
 
     /// How many catalogs are kept.
     pub fn len(&self) -> usize {
-        self.entries
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.entries.read(|state| state.len())
     }
 
     /// Whether nothing is kept.

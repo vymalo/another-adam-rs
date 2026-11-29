@@ -209,7 +209,7 @@ budget. A server's per-person limits are the orchestrator's, not adam's.
   state, the resource report and the OS enforcement, each filling every column or naming its gap.
 - **Pages to update as the slices land:** `docs/reference/environment.md`, `docs/reference/agent-files.md`,
   `docs/reference/errors.md`, `docs/architecture.md` (the admission sequence and the permit lifecycle),
-  `crates/adam-engine/README.md`, `docs/how-to/embed-in-an-app.md`, `deploy/coder/README.md`, the `adam-embed` skill.
+  `crates/adam-engine/README.md`, `docs/guides/embed-in-an-app.md`, `deploy/coder/README.md`, the `adam-embed` skill.
 - **Windows commands wait for ADR 0047 slice 8.** The `JobObject` backend lands with it.
 - **A command's CPU limit can throttle a build.** A deployment that sets one chooses its size; throttling under a
   limit is *unverified* until slice 3 has run a build under it.

@@ -41,7 +41,7 @@ agent's files ([ADR 0028](../../docs/decisions/0028-the-card-says-which-build-an
 That is development. A **release** `vX.Y.Z` publishes this chart as `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`
 at version `X.Y.Z` with `image.tag: X.Y.Z`, set in the packaged copy and never in `values.yaml`; `Chart.yaml`'s `version` and `appVersion`
 are release-please's, and move with the crates' version
-([Releases](../../docs/how-to/releases.md), [ADR 0084](../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
+([Releases](../../docs/guides/releases.md), [ADR 0084](../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the four goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
@@ -244,8 +244,7 @@ roles that run workers, both empty by default (nothing is rendered, and the defa
 
 | Value | Variable | What |
 |---|---|---|
-| `config.modelWire` | `MODEL_WIRE` | `responses`, `chat` or `anthropic` ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)). Empty (default): **nothing is rendered**, so every existing value renders what it did, and the binary's own default applies, which is `responses`. **Breaking for a gateway that speaks Chat Completions only: set `chat` before moving to the image that flips the default.** `anthropic` is not built yet (exit 78). The chart refuses another word, and one given beside `config.extraEnv.MODEL_WIRE`. A chat-only setting (`modelEchoReasoning`, a chat-shaped member of `modelExtraBody`) exits 78 on `responses`. Roles that run workers only |
-| `config.modelExtraBody` | `MODEL_EXTRA_BODY` | A JSON object merged into every model request, to make a gateway or a model emit its reasoning: a map (rendered as compact JSON) or a JSON string, for example `{reasoning_effort: medium}`, `{thinking: {type: enabled}}`, `{chat_template_kwargs: {enable_thinking: true}}`. **Not a secret**: it is in the pod's environment and in git. The chart refuses a value that is not a JSON object, one that sets `model`, `messages`, `tools`, `tool_choice` or `stream`, and one given beside `config.extraEnv.MODEL_EXTRA_BODY`; the binary refuses the same at startup (exit 78). It reaches the agent's own model calls, not OpenCode's |
+| `config.modelExtraBody` | `MODEL_EXTRA_BODY` | A JSON object merged into every chat-completions request, to make a gateway or a model emit its reasoning: a map (rendered as compact JSON) or a JSON string, for example `{reasoning_effort: medium}`, `{thinking: {type: enabled}}`, `{chat_template_kwargs: {enable_thinking: true}}`. **Not a secret**: it is in the pod's environment and in git. The chart refuses a value that is not a JSON object, one that sets `model`, `messages`, `tools`, `tool_choice` or `stream`, and one given beside `config.extraEnv.MODEL_EXTRA_BODY`; the binary refuses the same at startup (exit 78). It reaches the agent's own model calls, not OpenCode's |
 | `config.modelEchoReasoning` | `MODEL_ECHO_REASONING` | `reasoning_content` or `reasoning`: send the reasoning of earlier turns back to the model under that name. Needed by DeepSeek's thinking mode with tools, which answers a request without it with a 400 (*verified 2026-10-05*, <https://api-docs.deepseek.com/guides/thinking_mode>); wrong for almost every other model. On, the reasoning is stored in the run's history. The chart refuses another value, and one given beside `config.extraEnv.MODEL_ECHO_REASONING` |
 
 Roll out the orchestrator that reads reasoning chunks (`kind: "reasoning"` of `text-stream/v1`) before the coder that sends them. Checks:
@@ -281,9 +280,6 @@ value that sets `config.modelContextWindow` now renders the new name (no golden 
 | `config.siMemory` | `SI_MEMORY` | `on` or `off`, the ceiling on the coder's self-improvement memory (ADR 0081). Empty renders nothing (the binary's default, `on`). Workers only |
 | `config.siMemoryDir`, `config.siMemoryClaim` | `SI_MEMORY_DIR` | An absolute path: the folder L1 keeps its problems in, mounted from the claim `siMemoryClaim` names (it must allow ReadWriteMany with more than one replica), else from an `emptyDir` that lives as long as the pod. Empty renders neither the variable nor the volume: no L1. A claim without a folder is refused. Workers only |
 | `config.memory.urlSecret.name`, `.key` | `MEMORY_URL` | The Secret and key that hold the L2 store's URL (`postgres://`, `mongodb://` or `redis://`/`rediss://`), rendered as a `secretKeyRef`: a URL is never a value of the chart. Both empty (default) renders nothing; one without the other is refused. Workers only |
-| `config.memoryPromotion.mode` | `MEMORY_PROMOTION` | `off`, `builtin` or `a2a`: the promotion pass between L1 and L2 ([adam ADR 0096](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)). **Empty (default) renders nothing**, so the default render is unchanged. `builtin` and `a2a` need `config.memory.urlSecret` (L2) and `config.siMemoryDir` (L1) and are refused without them. **Neither adapter is built in the coder yet (slices P2 and P3): a value of `builtin` or `a2a` renders, and the coder then exits 78 at startup**, on purpose, instead of being served with the pass silently off. Workers only |
-| `config.memoryPromotion.schedule`, `.timeout` | `MEMORY_PROMOTION_SCHEDULE`, `MEMORY_PROMOTION_TIMEOUT` | A five-field cron expression in UTC (the binary's default is `0 */6 * * *`, every six hours) and how long one pass may take (`30s`, `10m`, `1h30m`; default 10 minutes). Each empty renders nothing. Rendered only with a non-empty mode |
-| `config.memoryPromotion.url`, `.tokenSecret.name`, `.key` | `MEMORY_PROMOTION_URL`, `MEMORY_PROMOTION_TOKEN` | `a2a` only: the delegate's A2A endpoint (`https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`), and the Secret and key that hold its bearer token, rendered as a `secretKeyRef`: a token is never a value of the chart. `a2a` without both is refused, and so is a url or token beside `builtin`; one of name and key without the other is refused |
 | `config.maxProcesses` | `MAX_PROCESSES` | The most commands, background commands and language servers of a worker at once: a whole number from 1 to 256 ([ADR 0065](../../docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)). `null` (default) renders nothing and the binary runs 4, **so the render of a deployment that does not set it is unchanged**. A folder's `limits.max_processes` may lower it. A value outside 1 to 256, and one given beside `config.extraEnv.MAX_PROCESSES`, is refused; a control plane renders none |
 | `config.maxGitProcesses` | `MAX_GIT_PROCESSES` | The most git processes of a worker at once: a whole number from 1 to 64. `null` (default) renders nothing and the binary runs 2. Refused outside 1 to 64 and beside `config.extraEnv.MAX_GIT_PROCESSES`; a control plane renders none |
 | `config.commandMemoryMax` | `COMMAND_MEMORY_MAX` | The memory one command may use: bytes, or a size such as `2GB` or `512MiB`, at least 64 MiB. `null` (default) renders nothing and the binary takes a quarter of the RAM, at most 8 GB. The chart passes the text as it is: a bad one is the binary's exit 78. Refused beside `config.extraEnv.COMMAND_MEMORY_MAX` |
@@ -431,7 +427,7 @@ database:
     limits: {memory: 2Gi}
 ```
 
-Backups and the pooler itself (PgBouncer, a CloudNativePG `Pooler`) are not part of this chart: point `DATABASE_URL` at one and set `database.directUrlSecret`; see [the database behind a pooler](../../docs/how-to/deploy-the-coder.md#the-database-behind-a-pooler).
+Backups and the pooler itself (PgBouncer, a CloudNativePG `Pooler`) are not part of this chart: point `DATABASE_URL` at one and set `database.directUrlSecret`; see [the database behind a pooler](../../docs/guides/deploy-the-coder.md#the-database-behind-a-pooler).
 
 ### PostgreSQL 18
 
@@ -688,7 +684,7 @@ renders as `ALLOW_COMMANDS_NEXT_TO_SECRETS=true` (only when it is `true`, and on
 Accepted, the coder starts and still logs the warning at every start. The failure is at `helm template`, not at the rollout: a GitOps
 sync that fails keeps the running pods, where a coder that exits 78 would crash-loop. A token (`github.auth: token`), a control plane and
 the front of `topology: split` are not affected. **A deployment that runs an App without run pods fails to render after this change**:
-[upgrading an App deployment](../../docs/how-to/deploy-the-coder.md#upgrading-an-app-deployment) says what to set. (A follow-up, not done: run
+[upgrading an App deployment](../../docs/guides/deploy-the-coder.md#upgrading-an-app-deployment) says what to set. (A follow-up, not done: run
 local commands as a user that cannot read `/var/run/secrets`.)
 
 ### What the GitHub App must be granted

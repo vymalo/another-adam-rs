@@ -7,9 +7,9 @@
 //! built ([`HookEvent::bounded`]). A line carries the event's `key`, which is stable across replays,
 //! so the plugin writes a key once.
 
+use adam_cell::Cell;
 use std::collections::HashSet;
 use std::io::Write;
-use std::sync::Mutex;
 
 use adam_error::ErrorClass;
 
@@ -20,8 +20,11 @@ use crate::{HookError, HookEvent, Plugin};
 const SEEN_MAX: usize = 65_536;
 
 /// The audit plugin over a writer.
-pub struct Audit<W: Write + Send> {
-    out: Mutex<State<W>>,
+///
+/// The writer is `Send + Sync`: the plugin is shared between threads and the state it keeps is changed
+/// in place by [`Plugin::observe`], which is not async (ADR 0100).
+pub struct Audit<W: Write + Send + Sync> {
+    out: Cell<Option<State<W>>>,
 }
 
 struct State<W> {
@@ -29,49 +32,51 @@ struct State<W> {
     seen: HashSet<String>,
 }
 
-impl<W: Write + Send> Audit<W> {
+impl<W: Write + Send + Sync> Audit<W> {
     /// An audit that writes its lines to `writer`.
     pub fn new(writer: W) -> Self {
         Self {
-            out: Mutex::new(State {
+            out: Cell::new(Some(State {
                 writer,
                 seen: HashSet::new(),
-            }),
+            })),
         }
     }
 
     /// The writer, when no other holder of the plugin is left to write to it.
     pub fn into_inner(self) -> W {
-        self.out
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .writer
+        match self.out.take() {
+            Some(state) => state.writer,
+            // `new` always stores a state and nothing else takes it
+            None => unreachable!("an audit always holds its writer"),
+        }
     }
 }
 
-impl<W: Write + Send> Plugin for Audit<W> {
+impl<W: Write + Send + Sync> Plugin for Audit<W> {
     fn name(&self) -> &str {
         "audit"
     }
 
     fn observe(&self, event: &HookEvent) -> Result<(), HookError> {
-        let mut state = self
-            .out
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.seen.contains(&event.header.key) {
-            return Ok(());
-        }
-        let fail = |e: std::io::Error| {
-            HookError::new("audit", ErrorClass::Transient, format!("cannot write: {e}"))
-        };
-        let line = event.to_value().to_string();
-        writeln!(state.writer, "{line}").map_err(fail)?;
-        state.writer.flush().map_err(fail)?;
-        if state.seen.len() >= SEEN_MAX {
-            state.seen.clear();
-        }
-        state.seen.insert(event.header.key.clone());
-        Ok(())
+        self.out.with(|slot| {
+            let Some(state) = slot.as_mut() else {
+                return Ok(());
+            };
+            if state.seen.contains(&event.header.key) {
+                return Ok(());
+            }
+            let fail = |e: std::io::Error| {
+                HookError::new("audit", ErrorClass::Transient, format!("cannot write: {e}"))
+            };
+            let line = event.to_value().to_string();
+            writeln!(state.writer, "{line}").map_err(fail)?;
+            state.writer.flush().map_err(fail)?;
+            if state.seen.len() >= SEEN_MAX {
+                state.seen.clear();
+            }
+            state.seen.insert(event.header.key.clone());
+            Ok(())
+        })
     }
 }

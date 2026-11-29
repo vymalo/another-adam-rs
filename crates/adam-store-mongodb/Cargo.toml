@@ -25,6 +25,7 @@ serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 proptest.workspace = true
 adam-store-testkit.workspace = true
 # The L2 conformance suite of `tests/memory.rs` (feature `memory`).

@@ -10,8 +10,9 @@
 //! [`Evidence`] without [`Memory`](crate::Memory) (ADR 0093 decision 3), and the two hold different
 //! values under different keys.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 
 use adam_core::Timestamp;
 use async_trait::async_trait;
@@ -33,7 +34,7 @@ type Scopes = BTreeMap<String, Records>;
 /// store are the in-process image of two scopes on one database.
 #[derive(Clone, Default)]
 pub struct InProcessEvidenceStore {
-    scopes: Arc<Mutex<Scopes>>,
+    scopes: Arc<Cell<Scopes>>,
 }
 
 impl InProcessEvidenceStore {
@@ -41,10 +42,6 @@ impl InProcessEvidenceStore {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
-    }
-
-    fn scopes(&self) -> MutexGuard<'_, Scopes> {
-        self.scopes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -95,33 +92,37 @@ impl Evidence for InProcessEvidence {
     async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
         self.scope.validate()?;
         let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
-        let mut scopes = self.store.scopes();
-        let records = scopes.entry(self.scope.as_str().to_owned()).or_default();
-        let key = (record.promotion_id.clone(), record.l1_scope.clone());
-        if !records.contains_key(&key) && records.len() >= self.settings.limits.records_per_scope {
-            return Err(MemoryError::EvidenceFull {
-                limit: self.settings.limits.records_per_scope,
-            });
-        }
-        // The second submission replaces the first: a record is the L1 scope's current evidence.
-        records.insert(key, record.clone());
-        Ok(record)
+        self.store.scopes.with(|scopes| {
+            let records = scopes.entry(self.scope.as_str().to_owned()).or_default();
+            let key = (record.promotion_id.clone(), record.l1_scope.clone());
+            if !records.contains_key(&key)
+                && records.len() >= self.settings.limits.records_per_scope
+            {
+                return Err(MemoryError::EvidenceFull {
+                    limit: self.settings.limits.records_per_scope,
+                });
+            }
+            // The second submission replaces the first: a record is the L1 scope's current evidence.
+            records.insert(key, record.clone());
+            Ok(record)
+        })
     }
 
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         self.scope.validate()?;
-        let scopes = self.store.scopes();
-        let mut records: Vec<EvidenceRecord> = scopes
-            .get(self.scope.as_str())
-            .map(|records| {
-                records
-                    .values()
-                    .filter(|record| record.last_observed >= since)
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        sort_evidence_freshest_first(&mut records);
-        Ok(records)
+        self.store.scopes.with(|scopes| {
+            let mut records: Vec<EvidenceRecord> = scopes
+                .get(self.scope.as_str())
+                .map(|records| {
+                    records
+                        .values()
+                        .filter(|record| record.last_observed >= since)
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default();
+            sort_evidence_freshest_first(&mut records);
+            Ok(records)
+        })
     }
 }

@@ -8,32 +8,29 @@ These pages are for people. The procedures and evidence that coding agents use l
 [`.agents/docs/`](../.agents/docs/README.md), and each page that has a counterpart there links to it
 ([ADR 0079](decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
 
-The pages follow the four modes of [Diátaxis](https://diataxis.fr/) ([ADR 0100](decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)):
-tutorials teach, how-to guides finish a task, reference describes, explanation gives the reasons.
-
-## Tutorials
+## Get started
 
 | Page | When |
 |---|---|
-| [Get started](tutorials/getting-started.md) | you want one success in minutes: the stack up and a folder agent answering over A2A |
-| [Try the agents](tutorials/try-the-agents.md) | you want to chat with the Assistant, give Adam a task and write your own agent, all on mocks, then on a real model |
+| [Get started](getting-started.md) | you want one success in minutes: the stack up and a folder agent answering over A2A |
+| [Try the agents](guides/try-the-agents.md) | you want to chat with the Assistant, give Adam a task and write your own agent, all on mocks, then on a real model |
+| [Run it locally](guides/run-locally.md) | you want the coder and the general agent running on your machine in minutes |
 
-## How-to guides
+## Guides
 
 | Group | Page | When |
 |---|---|---|
-| Use | [Run it locally](how-to/run-locally.md) | you want the coder and the general agent running on your machine in minutes |
-| Use | [Write an agent](how-to/write-an-agent.md) | you want an agent that is a folder of Markdown, or one with `#[tool]` functions |
-| Deploy | [Deploy the coder](how-to/deploy-the-coder.md) | you are installing the image and the Helm chart on Kubernetes |
-| Deploy | [Deploy and check a release](how-to/releases.md) | you want a fixed version for production: which tag to pin and how to check its signature |
-| Operate | [Upgrade an adam deployment](how-to/upgrade-an-adam-deployment.md) | you move a running coder to a newer image: what to read, what needs your hand, what the database does |
-| Operate | [The egress proxy and the network of run pods](how-to/egress-and-run-pod-network.md) | a build in a run pod cannot reach a host, or you want to let it |
-| Operate | [Read a run's state when it is stuck](how-to/read-a-stuck-run.md) | a task does not finish: is it waiting, or is it stuck, and where to look in the store |
-| Operate | [Troubleshoot by error class](how-to/troubleshoot-by-error-class.md) | a pod exited or a task failed: from the class of the error to what to do |
-| Operate | [Export runs for training](how-to/export-runs-for-training.md) | you want adam's runs as training records (JSON Lines in the chat shape) to fine-tune a small model for one stack, and how to curate and evaluate it |
-| Operate | [Troubleshooting a local run](how-to/run-locally.md#troubleshooting), [the chart's known risks](how-to/deploy-the-coder.md#known-risks) | something does not work on your machine, or you want to know what can go wrong in a cluster |
-| Extend | [Embed adam](how-to/embed-adam.md) | you host adam agents inside your own Rust program, a server |
-| Extend | [Embed adam in an application](how-to/embed-in-an-app.md) | adam runs inside your application (a desktop or a phone), with no server and nothing on the network of its own |
+| Use | [Write an agent](guides/write-an-agent.md) | you want an agent that is a folder of Markdown, or one with `#[tool]` functions |
+| Deploy | [Deploy the coder](guides/deploy-the-coder.md) | you are installing the image and the Helm chart on Kubernetes |
+| Deploy | [Releases](guides/releases.md) | you want a fixed version for production: what a release is, how one is cut, which tag to pin, how to check its signature |
+| Operate | [Upgrade an adam deployment](guides/upgrade-an-adam-deployment.md) | you move a running coder to a newer image: what to read, what needs your hand, what the database does |
+| Operate | [The egress proxy and the network of run pods](guides/egress-and-run-pod-network.md) | a build in a run pod cannot reach a host, or you want to let it |
+| Operate | [Read a run's state when it is stuck](guides/read-a-stuck-run.md) | a task does not finish: is it waiting, or is it stuck, and where to look in the store |
+| Operate | [Troubleshoot by error class](guides/troubleshoot-by-error-class.md) | a pod exited or a task failed: from the class of the error to what to do |
+| Operate | [Export runs for training](guides/export-runs-for-training.md) | you want adam's runs as training records (JSON Lines in the chat shape) to fine-tune a small model for one stack, and how to curate and evaluate it |
+| Operate | [Troubleshooting a local run](guides/run-locally.md#troubleshooting), [the chart's known risks](guides/deploy-the-coder.md#known-risks) | something does not work on your machine, or you want to know what can go wrong in a cluster |
+| Extend | [Embed adam](guides/embed-adam.md) | you host adam agents inside your own Rust program, a server |
+| Extend | [Embed adam in an application](guides/embed-in-an-app.md) | adam runs inside your application (a desktop or a phone), with no server and nothing on the network of its own |
 | Extend | [Store adapters](reference/store-adapters.md#adding-a-backend) | you add a database behind the `Store` trait |
 
 ## Reference
@@ -47,7 +44,6 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Configuration | [Hook programs (`adam-hooks/1`)](reference/hooks-protocol.md) | the JSON lines a program on stdio speaks, the points it decides, its environment and what happens when it fails |
 | Configuration | [The chart](../deploy/coder/README.md) | every value of the coder's Helm chart |
 | Configuration | [Dashboards](../deploy/dashboards/README.md) | the Grafana dashboards of the exported metrics: what each panel shows, how they are generated and checked, and what a deployment needs to import them |
-| Configuration | [Release artifacts](reference/release-artifacts.md) | the image, chart, binaries and notes of a release, and their names |
 | Configuration | [Parity of the surfaces](reference/parity.md) | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
 | Errors | [Errors](reference/errors.md) | error classes, the variant-to-class tree, A2A codes and exit codes |
 | Rust API | [Rustdoc of the library crates](rust/adam/index.html){target="_self"} | the generated API of every library crate (published with the site); [the crate map](architecture.md#the-crate-map) says which crate does what, and each crate's README is its guide |
@@ -56,17 +52,13 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Behaviour | [Workspace and environments](reference/workspace-and-environments.md) | placement, a run's slots, devcontainers and run pods |
 | Behaviour | [Store adapters](reference/store-adapters.md) | what each database adapter guarantees and how, data caveats |
 | Local stack | [The local stack](reference/dev-stack.md) | compose services, mocks, scripted models |
-| Terms | [Glossary](reference/glossary.md) | each term in one line, with its ADR |
-| Status | [Roadmap](reference/roadmap.md) | what the library has built and what it has not |
-| Layout | [Repository layout](reference/repository-layout.md) | what each folder of the repository holds |
 
-## Explanation
+## Architecture
 
 | Page | What it answers |
 |---|---|
-| [Concepts](explanation/concepts.md) | the ideas in one screen: run, journal, lease, store, host role, agent folder, tool, A2A server |
-| [How a release happens](explanation/how-a-release-happens.md) | how a merge becomes a signed image, chart and binary |
-| [Architecture](architecture.md) | the mental model, the crate map, the ports, the path of a task, the run lifecycle, the data schema, signals, errors (it mixes explanation and reference; [ADR 0100](decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md) says why it stays one page) |
+| [Concepts](concepts.md) | the ideas in one screen (run, journal, lease, store, host role, agent folder, tool, A2A server) and a glossary of terms with their files |
+| [Architecture](architecture.md) | the mental model, the crate map, the ports, the path of a task, the run lifecycle, the data schema, signals, errors |
 
 ## Decisions
 
@@ -77,7 +69,7 @@ decision is a dated *Amended* note, never a silent edit.
 
 | Page | What it is |
 |---|---|
-| [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md) | the product roadmap |
+| [Roadmap](roadmap.md) | what the library has built and what it has not; the product roadmap is [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md) |
 | [Optimisation review, 2026-11-18](reviews/2026-11-18-optimisation.md) | where the framework's RAM, CPU and I/O go, and the ranked fixes |
 
 ## Contributing
@@ -85,20 +77,16 @@ decision is a dated *Amended* note, never a silent edit.
 | Page | When |
 |---|---|
 | [Contributing](../CONTRIBUTING.md) | you want to pick an issue, build, test and open a pull request |
-| [Contribute](how-to/contribute.md) | you want the way through the contributing pages |
-| [Install the adam skills](how-to/install-the-adam-skills.md) | you want the skills this repository provides in your repository |
-| [Testing](how-to/testing.md) | you want to run or add tests, the end-to-end scripts, or check the chart |
+| [Testing](guides/testing.md) | you want to run or add tests, the end-to-end scripts, or check the chart |
 | [Security](../SECURITY.md) | you found a vulnerability: report it privately |
 | [The benchmark harness](../bench/README.md) | you want to compare adam-coder and OpenCode on real tasks, with a hard cap on spend |
 
 ## Writing these docs
 
-* One mode per page: tutorial, how-to guide, reference or explanation. Text of another mode moves to a page of that
-  mode and a link replaces it.
 * Short pages, the answer first: tables and diagrams over prose, a link instead of a copy.
 * A process gets a Mermaid pair: a `sequenceDiagram` for the interaction and a `stateDiagram-v2` for the lifecycle.
 * A change that alters behaviour updates its page in the same pull request.
 * Facts about third parties are marked *verified* (date and source) or *unverified*.
 * Evidence, procedures and checks go on the agent page of the same path, not here.
 
-Which page a change updates, and how the docs are checked: [write these docs](how-to/write-these-docs.md).
+Which page a change updates, and how the docs are checked: [writing docs](../.agents/docs/writing-docs.md).

@@ -4,8 +4,7 @@
 //! [`ApproveAll`], [`RejectAll`] and [`UnreachableReviewer`] are **test-only**: they judge nothing.
 //! None is a default, and none belongs in a deployment.
 
-use std::sync::Mutex;
-use std::sync::PoisonError;
+use adam_cell::Cell;
 
 use adam_error::{Classify, ErrorClass};
 use adam_memory::{Audience, Candidate, ReviewError, Reviewer, Verdict, candidates};
@@ -188,20 +187,21 @@ pub mod reviewer_doubles {
     /// have. Fails [`reviewer_cases::the_same_candidate_twice_is_reviewed_independently`].
     #[derive(Debug, Default)]
     pub struct OneShotReviewer {
-        calls: Mutex<u32>,
+        calls: Cell<u32>,
     }
 
     #[async_trait]
     impl Reviewer for OneShotReviewer {
         async fn review(&self, _candidate: &Candidate) -> Result<Verdict, ReviewError> {
-            let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-            *calls += 1;
-            if *calls > 1 {
-                return Err(ReviewError::Malformed {
-                    reason: "already reviewed".to_owned(),
-                });
-            }
-            Verdict::approve("the first review")
+            self.calls.with(|calls| {
+                *calls += 1;
+                if *calls > 1 {
+                    return Err(ReviewError::Malformed {
+                        reason: "already reviewed".to_owned(),
+                    });
+                }
+                Verdict::approve("the first review")
+            })
         }
     }
 

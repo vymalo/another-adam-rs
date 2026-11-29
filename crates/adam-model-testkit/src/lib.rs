@@ -23,8 +23,8 @@
 #![warn(missing_docs)]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test kit asserts by unwrapping
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::Mutex;
 
 use adam_model::{DynModel, Usage};
 use serde_json::Value;
@@ -140,18 +140,19 @@ pub trait WireFixture: Send + Sync {
 }
 
 /// A mock that answers its calls from a queue, the last one for every call after.
-struct Sequence(Mutex<VecDeque<Reply>>);
+struct Sequence(Cell<VecDeque<Reply>>);
 
 impl Respond for Sequence {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
-        let mut queue = self.0.lock().expect("the queue");
-        let reply = if queue.len() > 1 {
-            queue.pop_front()
-        } else {
-            queue.front().cloned()
-        }
-        .expect("a reply to give");
-        ResponseTemplate::new(reply.status).set_body_raw(reply.body, &reply.content_type)
+        self.0.with(|queue| {
+            let reply = if queue.len() > 1 {
+                queue.pop_front()
+            } else {
+                queue.front().cloned()
+            }
+            .expect("a reply to give");
+            ResponseTemplate::new(reply.status).set_body_raw(reply.body, &reply.content_type)
+        })
     }
 }
 
@@ -186,8 +187,8 @@ macro_rules! model_client_conformance {
 
 /// The cases, as plain async functions for harnesses that do not use the macro.
 pub mod cases {
+    use adam_cell::Cell;
     use std::collections::{BTreeMap, VecDeque};
-    use std::sync::Mutex;
     use std::time::Duration;
 
     use adam_model::{
@@ -232,7 +233,7 @@ pub mod cases {
         let route = format!("/v1{}", fixture.endpoint_path());
         Mock::given(method("POST"))
             .and(path(route.as_str()))
-            .respond_with(Sequence(Mutex::new(VecDeque::from(replies))))
+            .respond_with(Sequence(Cell::new(VecDeque::from(replies))))
             .mount(&server)
             .await;
         let client = fixture.client(&format!("{}/v1", server.uri()));

@@ -19,8 +19,9 @@
 //! `migrate` in queue mode), **not** by the schema migration: a deployment on the direct path has
 //! the same schema it always had.
 
+use adam_cell::Cell;
 use std::fmt;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use adam_core::{RunId, StoreError, StoreResult};
@@ -289,7 +290,7 @@ struct Inner {
     /// Woken by a consumer after it commits a result, so a waiter polls at once.
     results: Notify,
     prepared: OnceCell<()>,
-    tasks: Mutex<Vec<JoinHandle<()>>>,
+    tasks: Cell<Vec<JoinHandle<()>>>,
 }
 
 impl Drop for Inner {
@@ -341,7 +342,7 @@ impl Queued {
                 consumers: (0..settings.queues).map(|_| Notify::new()).collect(),
                 results: Notify::new(),
                 prepared: OnceCell::new(),
-                tasks: Mutex::new(Vec::new()),
+                tasks: Cell::new(Vec::new()),
             }),
         })
     }
@@ -383,11 +384,12 @@ impl Queued {
                         .map_err(classify)?;
                 }
                 tx.commit().await.map_err(classify)?;
-                let mut tasks = inner.tasks.lock().unwrap_or_else(|p| p.into_inner());
-                for index in 0..inner.names.len() {
-                    tasks.push(tokio::spawn(consume(Arc::downgrade(inner), index)));
-                }
-                Ok(())
+                inner.tasks.with(|tasks| {
+                    for index in 0..inner.names.len() {
+                        tasks.push(tokio::spawn(consume(Arc::downgrade(inner), index)));
+                    }
+                    Ok(())
+                })
             })
             .await?;
         Ok(())

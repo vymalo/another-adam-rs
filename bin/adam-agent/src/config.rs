@@ -71,11 +71,6 @@ pub struct WorkerConfig {
     /// `MEMORY_URL`: the deployment's L2, named by the scheme its adapter takes (`mongodb://`,
     /// `mongodb+srv://`). `None`: no L2, and L1 alone works (ADR 0081 decision 11).
     pub memory: Option<MemoryStore>,
-    /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
-    /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
-    /// folder, and for `a2a` a URL and a token), but this build has no adapter to run it yet, so
-    /// [`serve`](crate::serve) refuses it (exit 78) rather than serve with the pass silently off.
-    pub promotion: Option<adam_schedule::PromotionSettings>,
 }
 
 /// The L2 store `MEMORY_URL` names and its parse live in `adam-service`, so `adam-coder` and
@@ -112,7 +107,6 @@ impl std::fmt::Debug for WorkerConfig {
             .field("si_memory", &self.si_memory)
             .field("si_memory_dir", &self.si_memory_dir)
             .field("memory", &self.memory)
-            .field("promotion", &self.promotion)
             .finish()
     }
 }
@@ -140,35 +134,32 @@ impl Config {
         let agent_dir = parse_agent_dir(&lookup, &mut problems);
 
         // The workers' variables: a control plane neither needs nor validates them.
-        let worker = service.worker.is_some().then(|| {
-            let get = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
-            let memory = adam_service::parse_memory_url(&get, &mut problems);
-            let si_memory_dir = adam_service::parse_dir(&get, SI_MEMORY_DIR_ENV, &mut problems);
-            // The pass needs both halves it moves between (ADR 0096 decision 7).
-            let promotion = adam_schedule::parse_promotion(
-                &get,
-                memory.is_some(),
-                si_memory_dir.is_some(),
+        let worker = service.worker.is_some().then(|| WorkerConfig {
+            model: ModelConfig::parse(&lookup, &mut problems),
+            mcp: McpSettings::parse(&lookup, &mut problems),
+            extra_mcp_file: adam_service::parse_file(
+                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+                adam::EXTRA_MCP_FILE_ENV,
                 &mut problems,
-            );
-            WorkerConfig {
-                model: ModelConfig::parse(&lookup, &mut problems),
-                mcp: McpSettings::parse(&lookup, &mut problems),
-                extra_mcp_file: adam_service::parse_file(
-                    &get,
-                    adam::EXTRA_MCP_FILE_ENV,
-                    &mut problems,
-                ),
-                allow_insecure_remotes: adam_service::parse_flag(
-                    &get,
-                    ALLOW_INSECURE_REMOTES_ENV,
-                    &mut problems,
-                ),
-                si_memory: parse_si_memory(&get, &mut problems),
-                memory,
-                si_memory_dir,
-                promotion,
-            }
+            ),
+            allow_insecure_remotes: adam_service::parse_flag(
+                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+                ALLOW_INSECURE_REMOTES_ENV,
+                &mut problems,
+            ),
+            si_memory: parse_si_memory(
+                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+                &mut problems,
+            ),
+            memory: adam_service::parse_memory_url(
+                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+                &mut problems,
+            ),
+            si_memory_dir: adam_service::parse_dir(
+                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+                SI_MEMORY_DIR_ENV,
+                &mut problems,
+            ),
         });
 
         ConfigError::check(problems)?;
@@ -534,94 +525,6 @@ mod tests {
             "{error}"
         );
         assert_eq!(adam_service::exit_code(&error), 78);
-        vars.insert("ROLE".into(), "control-plane".into());
-        assert!(parse(&vars).unwrap().worker.is_none());
-    }
-
-    /// `MEMORY_PROMOTION*` (ADR 0096 decision 7, slice P2): `off` is the default and reads nothing
-    /// else; an unknown mode, a missing L2 or L1, and `a2a` without a URL or a token are exit 78;
-    /// a valid `builtin` or `a2a` is read (and refused later, by `serve`); a control plane does not
-    /// read it.
-    #[test]
-    fn memory_promotion_is_off_by_default_and_a_bad_one_stops_the_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let l1 = tempfile::tempdir().unwrap();
-        let mut vars = full(dir.path());
-        assert!(parse(&vars).unwrap().worker.unwrap().promotion.is_none());
-        // Off reads nothing else: a bad schedule beside it is not looked at.
-        vars.insert("MEMORY_PROMOTION".into(), "off".into());
-        vars.insert("MEMORY_PROMOTION_SCHEDULE".into(), "nonsense".into());
-        assert!(parse(&vars).unwrap().worker.unwrap().promotion.is_none());
-        vars.remove("MEMORY_PROMOTION_SCHEDULE");
-
-        // An unknown mode.
-        vars.insert("MEMORY_PROMOTION".into(), "sometimes".into());
-        let error = parse(&vars).unwrap_err();
-        assert!(
-            error
-                .problems
-                .iter()
-                .any(|p| p.contains("MEMORY_PROMOTION must be"))
-        );
-        assert_eq!(adam_service::exit_code(&error), 78);
-
-        // No L2, no L1, or neither.
-        vars.insert("MEMORY_PROMOTION".into(), "builtin".into());
-        let error = parse(&vars).unwrap_err();
-        assert!(
-            error.problems.iter().any(|p| p.contains("needs an L2")),
-            "{error}"
-        );
-        assert!(
-            error.problems.iter().any(|p| p.contains("needs an L1")),
-            "{error}"
-        );
-        assert_eq!(adam_service::exit_code(&error), 78);
-        vars.insert(MEMORY_URL_ENV.into(), "redis://cache:6379".into());
-        let error = parse(&vars).unwrap_err();
-        assert!(
-            error.problems.iter().all(|p| !p.contains("needs an L2")),
-            "{error}"
-        );
-        assert!(
-            error.problems.iter().any(|p| p.contains("needs an L1")),
-            "{error}"
-        );
-        vars.insert(SI_MEMORY_DIR_ENV.into(), l1.path().display().to_string());
-        let promotion = parse(&vars).unwrap().worker.unwrap().promotion.unwrap();
-        assert_eq!(promotion.schedule, "0 */6 * * *");
-
-        // `a2a` without a URL, without a token, with both.
-        vars.insert("MEMORY_PROMOTION".into(), "a2a".into());
-        let error = parse(&vars).unwrap_err();
-        assert!(
-            error
-                .problems
-                .iter()
-                .any(|p| p.contains("MEMORY_PROMOTION_URL")),
-            "{error}"
-        );
-        assert!(
-            error
-                .problems
-                .iter()
-                .any(|p| p.contains("MEMORY_PROMOTION_TOKEN")),
-            "{error}"
-        );
-        assert_eq!(adam_service::exit_code(&error), 78);
-        vars.insert(
-            "MEMORY_PROMOTION_URL".into(),
-            "https://judge.example/a2a".into(),
-        );
-        vars.insert("MEMORY_PROMOTION_TOKEN".into(), "judge-token-1".into());
-        let worker = parse(&vars).unwrap().worker.unwrap();
-        let shown = format!("{worker:?}");
-        assert!(
-            !shown.contains("judge-token-1") && !shown.contains("judge.example"),
-            "{shown}"
-        );
-        assert!(worker.promotion.unwrap().unbuilt().contains("slice P3"));
-
         vars.insert("ROLE".into(), "control-plane".into());
         assert!(parse(&vars).unwrap().worker.is_none());
     }

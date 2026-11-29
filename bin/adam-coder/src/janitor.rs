@@ -54,8 +54,9 @@
 //! stops the process. The janitor is a worker component of the host (`Agents::worker_component` of
 //! `adam-service`), so it runs in the `all` and `worker` roles and stops with the workers.
 
+use adam_cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use adam_core::{ConversationScope, RunId, RunQuery, RunRecord, Store, StoreError};
@@ -113,7 +114,7 @@ pub struct Janitor {
     /// Runs whose environment was released and whose scratch projects stayed, so that the sweeps
     /// after the first do not ask the environment again. Lost with the process, which only costs
     /// one more (idempotent) release.
-    released: Arc<Mutex<HashSet<String>>>,
+    released: Arc<Cell<HashSet<String>>>,
 }
 
 impl std::fmt::Debug for Janitor {
@@ -455,24 +456,15 @@ impl Janitor {
     }
 
     fn was_released(&self, run: &str) -> bool {
-        self.released
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(run)
+        self.released.read(|state| state.contains(run))
     }
 
     fn remember_released(&self, run: &str) {
-        self.released
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(run.to_owned());
+        self.released.with(|state| state.insert(run.to_owned()));
     }
 
     fn forget_released(&self, run: &str) {
-        self.released
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(run);
+        self.released.with(|state| state.remove(run));
     }
 
     /// The commands that keep running of `run` are stopped, and then what the environment holds for

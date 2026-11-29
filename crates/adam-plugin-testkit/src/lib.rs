@@ -10,8 +10,8 @@
 
 #![warn(missing_docs)]
 
+use adam_cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_error::ErrorClass;
@@ -165,7 +165,7 @@ impl Plugin for Sleeps {
 /// it is given.
 pub struct Records {
     subscriptions: Subscriptions,
-    seen: Mutex<Vec<HookEvent>>,
+    seen: Cell<Vec<HookEvent>>,
 }
 
 impl Records {
@@ -174,16 +174,13 @@ impl Records {
     pub fn new(subscriptions: Subscriptions) -> Self {
         Self {
             subscriptions,
-            seen: Mutex::new(Vec::new()),
+            seen: Cell::new(Vec::new()),
         }
     }
 
     /// The events it was offered, in order.
     pub fn events(&self) -> Vec<HookEvent> {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.seen.get()
     }
 
     /// The names of the events it was offered, in order.
@@ -202,10 +199,7 @@ impl Plugin for Records {
     }
 
     fn observe(&self, event: &HookEvent) -> Result<(), HookError> {
-        self.seen
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(event.clone());
+        self.seen.with(|state| state.push(event.clone()));
         Ok(())
     }
 }

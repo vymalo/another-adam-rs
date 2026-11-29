@@ -10,9 +10,10 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_coder::coder_tools;
@@ -199,18 +200,19 @@ fn the_github_server_of_the_agent_folder_runs_beside_other_calls() {
 
 #[derive(Default)]
 struct Trace {
-    events: Mutex<Vec<String>>,
+    events: Cell<Vec<String>>,
     running: AtomicUsize,
     max_running: AtomicUsize,
 }
 
 impl Trace {
     fn at(&self, event: &str) -> usize {
-        let events = self.events.lock().unwrap();
-        events
-            .iter()
-            .position(|e| e == event)
-            .unwrap_or_else(|| panic!("no {event}: {events:?}"))
+        self.events.with(|events| {
+            events
+                .iter()
+                .position(|e| e == event)
+                .unwrap_or_else(|| panic!("no {event}: {events:?}"))
+        })
     }
 
     /// Whether the two calls ran at the same time: each began before the other ended.
@@ -245,14 +247,14 @@ impl Tool for Shadow {
         let id = ctx.call_id().to_owned();
         self.trace
             .events
-            .lock()
-            .unwrap()
-            .push(format!("start:{id}"));
+            .with(|state| state.push(format!("start:{id}")));
         let now = self.trace.running.fetch_add(1, SeqCst) + 1;
         self.trace.max_running.fetch_max(now, SeqCst);
         tokio::time::sleep(Duration::from_millis(150)).await;
         self.trace.running.fetch_sub(1, SeqCst);
-        self.trace.events.lock().unwrap().push(format!("end:{id}"));
+        self.trace
+            .events
+            .with(|state| state.push(format!("end:{id}")));
         Ok(ToolOutput::text(format!("ok:{id}")))
     }
 }
@@ -325,7 +327,7 @@ async fn two_read_file_calls_overlap() {
         10,
     )
     .await;
-    assert_eq!(t.max_running.load(SeqCst), 4, "{:?}", t.events.lock());
+    assert_eq!(t.max_running.load(SeqCst), 4, "{:?}", t.events.get());
 }
 
 #[tokio::test]
@@ -347,7 +349,7 @@ async fn a_read_and_a_write_of_the_same_path_do_not_overlap_and_other_paths_do()
         10,
     )
     .await;
-    assert!(!t.overlapped("c1", "c2"), "{:?}", t.events.lock());
+    assert!(!t.overlapped("c1", "c2"), "{:?}", t.events.get());
     assert!(
         t.at("end:c1") < t.at("start:c2"),
         "the model's order is kept"
@@ -355,7 +357,7 @@ async fn a_read_and_a_write_of_the_same_path_do_not_overlap_and_other_paths_do()
     assert!(
         t.overlapped("c1", "c3"),
         "a write of another file starts beside the read: {:?}",
-        t.events.lock()
+        t.events.get()
     );
 }
 
@@ -378,7 +380,7 @@ async fn read_files_reads_the_whole_files_scope_so_every_write_waits() {
     assert!(
         !t.overlapped("c1", "c2"),
         "a write of another path waits for read_files: {:?}",
-        t.events.lock()
+        t.events.get()
     );
     assert!(
         t.at("end:c1") < t.at("start:c2"),
@@ -395,7 +397,7 @@ async fn read_files_reads_the_whole_files_scope_so_every_write_waits() {
     assert!(
         t.overlapped("c1", "c2"),
         "two reads of the scope overlap: {:?}",
-        t.events.lock()
+        t.events.get()
     );
 }
 
@@ -417,12 +419,12 @@ async fn run_command_waits_for_a_write_and_runs_beside_reads() {
     assert!(
         t.overlapped("c1", "c2"),
         "a command runs beside a read: {:?}",
-        t.events.lock()
+        t.events.get()
     );
     assert!(
         t.at("end:c2") < t.at("start:c3"),
         "the write waits for the command that came before it: {:?}",
-        t.events.lock()
+        t.events.get()
     );
     // And the other way round: a command after a write waits for it.
     let t = run_turn(
@@ -437,7 +439,7 @@ async fn run_command_waits_for_a_write_and_runs_beside_reads() {
         10,
     )
     .await;
-    assert!(t.at("end:c1") < t.at("start:c2"), "{:?}", t.events.lock());
+    assert!(t.at("end:c1") < t.at("start:c2"), "{:?}", t.events.get());
 }
 
 #[tokio::test]
@@ -451,8 +453,8 @@ async fn two_commands_never_overlap_but_run_beside_a_read() {
         10,
     )
     .await;
-    assert!(!t.overlapped("c1", "c2"), "{:?}", t.events.lock());
-    assert!(t.overlapped("c1", "c3"), "{:?}", t.events.lock());
+    assert!(!t.overlapped("c1", "c2"), "{:?}", t.events.get());
+    assert!(t.overlapped("c1", "c3"), "{:?}", t.events.get());
     assert!(t.at("end:c1") < t.at("start:c2"));
 }
 
@@ -467,7 +469,7 @@ async fn a_gate_runs_alone() {
         10,
     )
     .await;
-    assert_eq!(t.max_running.load(SeqCst), 1, "{:?}", t.events.lock());
+    assert_eq!(t.max_running.load(SeqCst), 1, "{:?}", t.events.get());
 }
 
 /// A tool that runs beside the other calls of its turn changes the run notes through
@@ -530,7 +532,7 @@ async fn a_language_server_call_waits_for_a_command_and_for_another_one_and_runs
         10,
     )
     .await;
-    let events = || format!("{:?}", t.events.lock());
+    let events = || format!("{:?}", t.events.get());
     assert!(
         !t.overlapped("c1", "c2"),
         "a command and a server call: {}",
@@ -556,8 +558,8 @@ async fn list_commands_keeps_its_place_among_the_commands() {
         10,
     )
     .await;
-    assert!(!t.overlapped("c1", "c2"), "{:?}", t.events.lock());
-    assert!(t.overlapped("c1", "c3"), "{:?}", t.events.lock());
+    assert!(!t.overlapped("c1", "c2"), "{:?}", t.events.get());
+    assert!(t.overlapped("c1", "c3"), "{:?}", t.events.get());
 }
 
 /// A listing of a directory waits for a write below it and a write of one file waits for a read of
@@ -619,7 +621,7 @@ async fn a_directory_a_file_and_a_glob_conflict_as_the_paths_say() {
             !t.overlapped("c1", "c2"),
             waits,
             "{label}: {:?}",
-            t.events.lock()
+            t.events.get()
         );
     }
 }
@@ -670,14 +672,14 @@ impl Tool for Real {
         let id = ctx.call_id().to_owned();
         self.trace
             .events
-            .lock()
-            .unwrap()
-            .push(format!("start:{id}"));
+            .with(|state| state.push(format!("start:{id}")));
         self.trace.running.fetch_add(1, SeqCst);
         tokio::time::sleep(Duration::from_millis(150)).await;
         let out = self.real.call(ctx, args).await;
         self.trace.running.fetch_sub(1, SeqCst);
-        self.trace.events.lock().unwrap().push(format!("end:{id}"));
+        self.trace
+            .events
+            .with(|state| state.push(format!("end:{id}")));
         out
     }
 }
@@ -789,8 +791,8 @@ async fn real_reads_of_one_reply_overlap_and_answer_their_own_pages() {
         ],
     ])
     .await;
-    assert!(t.overlapped("r1", "r2"), "{:?}", t.events.lock());
-    assert!(t.overlapped("r1", "r4"), "{:?}", t.events.lock());
+    assert!(t.overlapped("r1", "r2"), "{:?}", t.events.get());
+    assert!(t.overlapped("r1", "r4"), "{:?}", t.events.get());
     assert!(answers["r1"].contains("alpha"), "{}", answers["r1"]);
     assert!(answers["r2"].contains("bravo"), "{}", answers["r2"]);
     assert!(answers["r3"].contains("a.txt"), "{}", answers["r3"]);
@@ -824,7 +826,7 @@ async fn a_real_read_then_edit_then_read_of_one_file_keep_the_models_order() {
     assert!(
         t.overlapped("r1", "r3"),
         "an unrelated read runs beside: {:?}",
-        t.events.lock()
+        t.events.get()
     );
 }
 
@@ -843,8 +845,8 @@ async fn real_commands_run_one_at_a_time_beside_a_read() {
         ],
     ])
     .await;
-    assert!(!t.overlapped("k1", "k2"), "{:?}", t.events.lock());
-    assert!(t.overlapped("k1", "r1"), "{:?}", t.events.lock());
+    assert!(!t.overlapped("k1", "k2"), "{:?}", t.events.get());
+    assert!(t.overlapped("k1", "r1"), "{:?}", t.events.get());
     let times = |id: &str| -> Vec<u128> {
         answers[id]
             .lines()

@@ -6,9 +6,10 @@
 //! L2 holds ([`Memory::recall`]) and by what the judge was asked ([`Script::asked`]), because a
 //! report is data and L2 is the truth.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_core::time::span_of;
@@ -40,8 +41,8 @@ pub enum Say {
 #[derive(Debug)]
 struct ScriptState {
     default: Say,
-    says: Mutex<BTreeMap<PromotionId, Say>>,
-    asked: Mutex<Vec<PromotionId>>,
+    says: Cell<BTreeMap<PromotionId, Say>>,
+    asked: Cell<Vec<PromotionId>>,
     down: AtomicBool,
 }
 
@@ -56,8 +57,8 @@ impl Script {
     pub fn new(default: Say) -> Self {
         Self(Arc::new(ScriptState {
             default,
-            says: Mutex::new(BTreeMap::new()),
-            asked: Mutex::new(Vec::new()),
+            says: Cell::new(BTreeMap::new()),
+            asked: Cell::new(Vec::new()),
             down: AtomicBool::new(false),
         }))
     }
@@ -70,11 +71,7 @@ impl Script {
 
     /// Say `say` of `id` from now on.
     pub fn say(&self, id: &PromotionId, say: Say) {
-        self.0
-            .says
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.clone(), say);
+        self.0.says.with(|state| state.insert(id.clone(), say));
     }
 
     /// Make the whole judge unreachable (or reachable again): every question fails.
@@ -93,11 +90,7 @@ impl Script {
     pub fn says(&self, id: &PromotionId) -> Say {
         self.0
             .says
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(id)
-            .copied()
-            .unwrap_or(self.0.default)
+            .read(|state| state.get(id).copied().unwrap_or(self.0.default))
     }
 
     /// Every entry, for a judge that wants to answer by id.
@@ -105,30 +98,18 @@ impl Script {
     pub fn entries(&self) -> Vec<(PromotionId, Say)> {
         self.0
             .says
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .map(|(id, say)| (id.clone(), *say))
-            .collect()
+            .read(|state| state.iter().map(|(id, say)| (id.clone(), *say)).collect())
     }
 
     /// Record that the judge was asked about `id` (an adapter's judge calls this per candidate).
     pub fn note_asked(&self, id: &PromotionId) {
-        self.0
-            .asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(id.clone());
+        self.0.asked.with(|state| state.push(id.clone()));
     }
 
     /// The ids the judge was asked about, in order, one entry per question.
     #[must_use]
     pub fn asked(&self) -> Vec<PromotionId> {
-        self.0
-            .asked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.0.asked.get()
     }
 
     /// A [`Reviewer`] that answers from this script: the built-in adapter's judge.

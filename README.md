@@ -11,9 +11,9 @@ OpenAI-compatible model. Every piece of infrastructure (database, model, code ho
 |---|---|---|
 | **Assistant** | a chat-only agent: answers in plain words and asks when it needs to know more. It is [`adam-agent`](bin/adam-agent/README.md) serving the folder [`dev/agents/assistant`](dev/agents/assistant/agent/instructions.md) | `dev/chat.sh` |
 | **Adam** ([`adam-coder`](bin/adam-coder/README.md)) | a general agent that also takes a coding task to a checked pull request: worktree, edits, the project's own checks, push, pull request | `dev/chat.sh http://127.0.0.1:8080` |
-| **Your agent** | [`adam-agent`](bin/adam-agent/README.md) serves **any** agent folder (instructions, skills, subagents, MCP tools) with no build; the Painter in [`dev/agents/painter`](dev/agents/painter/agent/instructions.md) is one with tools | [write an agent](docs/how-to/write-an-agent.md) |
+| **Your agent** | [`adam-agent`](bin/adam-agent/README.md) serves **any** agent folder (instructions, skills, subagents, MCP tools) with no build; the Painter in [`dev/agents/painter`](dev/agents/painter/agent/instructions.md) is one with tools | [write an agent](docs/guides/write-an-agent.md) |
 | [`adam-egress`](bin/adam-egress/README.md) | an HTTPS-only forward proxy with an allow-list, for the sandboxes that run an agent's commands | its README |
-| The library | [`crates/`](docs/architecture.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/how-to/embed-adam.md) |
+| The library | [`crates/`](docs/architecture.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/guides/embed-adam.md) |
 
 All binaries ship in one image, `ghcr.io/vymalo/another-adam-rs/coder`.
 
@@ -22,7 +22,7 @@ All binaries ship in one image, `ghcr.io/vymalo/another-adam-rs/coder`.
 ✅ built and tested in CI · ⚠️ built, but partial or not yet proven end to end · 🚧 being built · 📋 planned · ⏸️ on hold. Updated with every change that moves a row.
 
 Checked against the code on 2026-11-27. A row proven only on mocks (a scripted model, a mock GitHub) is ⚠️. The
-library's own plan is [the roadmap](docs/reference/roadmap.md); every setting by surface is [Parity](docs/reference/parity.md).
+library's own plan is [the roadmap](docs/roadmap.md); every setting by surface is [Parity](docs/reference/parity.md).
 
 | Area | Feature | Status | Notes |
 |---|---|---|---|
@@ -37,8 +37,8 @@ library's own plan is [the roadmap](docs/reference/roadmap.md); every setting by
 | | A store service, so an agent's pod holds no database credential | 📋 | [ADR 0053](docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md), slices 4 and 5 |
 | | SQLite replicated per commit, resumed on a new machine | 📋 | proposed ([ADR 0078](docs/decisions/0078-a-sqlite-store-is-replicated-per-commit-and-a-new-machine-resumes-from-the-copies.md)) |
 | | The SQL adapters keep their rules in the database | 🚧 | decided 2026-11-27; P0 built (schema version 7, the `AD` SQLSTATEs, PostgreSQL 18 as the floor in the store, CI, compose and the chart), P1–P7 and S1–S2 to do ([ADR 0082](docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)) |
-| **Agents** | An agent as a Markdown folder, served by `adam-agent` with no build | ✅ | [Agent files](docs/reference/agent-files.md), [write an agent](docs/how-to/write-an-agent.md) |
-| | `#[tool]` functions in Rust | ✅ | [The tool contract](docs/reference/agent-files.md#the-tool-contract), [embed adam](docs/how-to/embed-adam.md) |
+| **Agents** | An agent as a Markdown folder, served by `adam-agent` with no build | ✅ | [Agent files](docs/reference/agent-files.md), [write an agent](docs/guides/write-an-agent.md) |
+| | `#[tool]` functions in Rust | ✅ | [The tool contract](docs/reference/agent-files.md#the-tool-contract), [embed adam](docs/guides/embed-adam.md) |
 | | Subagents, local and remote (A2A) | ✅ | [Child runs](docs/reference/child-runs.md) |
 | | MCP servers (stdio, streamable HTTP), with timeouts, instructions and prompts | ✅ | [Agent files](docs/reference/agent-files.md) |
 | | A lean first request: tools load in groups | ⚠️ | a server or a folder's tools load on demand; the coder's own groups are not built ([ADR 0066](docs/decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md)) |
@@ -60,17 +60,17 @@ library's own plan is [the roadmap](docs/reference/roadmap.md); every setting by
 | | Images in | ⚠️ | off by default; the provider's wire shape is unverified (ADR 0044, slice 15a) |
 | | Images out, made by the model | ⏸️ | deferred by the owner until a provider is named; an MCP server makes images today (ADR 0044, slice 15b) |
 | | Run pods: a run's commands in a pod that sees only its run | ⚠️ | CI applies the chart's objects to kind and runs commands in such a pod; a run on a real model through it is not proven ([ADR 0019](docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md), [0041](docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)) |
-| | The egress proxy (`adam-egress`) and the git sandbox | ⚠️ | the same kind job proves the refusals and the allowed hosts; the same limit ([ADR 0042](docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md), [network guide](docs/how-to/egress-and-run-pod-network.md)) |
+| | The egress proxy (`adam-egress`) and the git sandbox | ⚠️ | the same kind job proves the refusals and the allowed hosts; the same limit ([ADR 0042](docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md), [network guide](docs/guides/egress-and-run-pod-network.md)) |
 | | A repository's own environment, as a run pod of its image | ⚠️ | partly: lifecycle commands, `containerEnv` and the pulled digest are not built ([ADR 0052](docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)) |
 | | Editing workers, rules per agent, approvals, a check of who the person is, kept repository slots | 📋 | [ADR 0037](docs/decisions/0037-parallel-subagent-calls-and-an-editing-worker.md), [0039](docs/decisions/0039-the-agent-loop-takes-opencodes-structure-and-agents-get-plugins.md), [0072](docs/decisions/0072-the-coder-verifies-who-the-person-is-and-asks-github-before-it-touches-a-repository.md), [0073](docs/decisions/0073-a-conversation-keeps-its-repository-slots.md) |
-| **Deploy** | The image: every binary, static, smoke-tested, pushed | ✅ | [Deploy the coder](docs/how-to/deploy-the-coder.md) |
-| | Releases: `X.Y.Z` images and an OCI chart, signed, cut by release-please | ⚠️ | built; `v0.6.0` was never published and `v0.7.0`'s release run is queued, so no signed image or chart exists yet ([Releases](docs/how-to/releases.md), [ADR 0084](docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)) |
+| **Deploy** | The image: every binary, static, smoke-tested, pushed | ✅ | [Deploy the coder](docs/guides/deploy-the-coder.md) |
+| | Releases: `X.Y.Z` images and an OCI chart, signed, cut by release-please | ⚠️ | built; `v0.6.0` was never published and `v0.7.0`'s release run is queued, so no signed image or chart exists yet ([Releases](docs/guides/releases.md), [ADR 0084](docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)) |
 | | The Helm chart `deploy/coder` | ⚠️ | renders and goldens in CI; never applied with more than one worker ([chart README](deploy/coder/README.md)) |
 | | Resource governance: admission pools, the OS's limits on a command | ⚠️ | the OS limits are Linux only, and no listener serves the pools' metrics ([ADR 0065](docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)) |
 | | The activity route for scaling (`GET /internal/activity`) | 🚧 | built, with a listener and tokens of its own; no scaler has used it on a cluster (ADR 0083) |
 | | Metrics and traces, off by default | 📋 | proposed ([ADR 0075](docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)) |
 | | A secret replaced wherever it is a value | ✅ | [ADR 0070](docs/decisions/0070-a-secret-is-replaced-where-it-is-a-value.md) |
-| **Embedded** | `adam-engine`: adam inside an application, on a desktop or a phone | ⚠️ | a chat agent on SQLite, resumed after a kill, with the host's hooks and approvals (a yes runs the call once); phones are type-checked only; a local coding agent, Windows and macOS, and adam as an ACP agent are not built ([ADR 0047](docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), [embed in an app](docs/how-to/embed-in-an-app.md)) |
+| **Embedded** | `adam-engine`: adam inside an application, on a desktop or a phone | ⚠️ | a chat agent on SQLite, resumed after a kill, with the host's hooks and approvals (a yes runs the call once); phones are type-checked only; a local coding agent, Windows and macOS, and adam as an ACP agent are not built ([ADR 0047](docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), [embed in an app](docs/guides/embed-in-an-app.md)) |
 | **Bench** | adam-coder against OpenCode on the same tasks and model | ⚠️ | the dry run passed on Docker; never run against a real model ([ADR 0048](docs/decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md), [bench](bench/README.md)) |
 
 ## Install `adam-agent`
@@ -83,7 +83,7 @@ adam-agent --version
 ```
 
 It needs, to run on a laptop: **an agent folder** (a directory with `agent/instructions.md`, nothing else is
-required: [the smallest agent](docs/how-to/write-an-agent.md#the-smallest-agent)), **an OpenAI-compatible model
+required: [the smallest agent](docs/guides/write-an-agent.md#the-smallest-agent)), **an OpenAI-compatible model
 endpoint** with its key, and **a bearer token** your client will present. No database server: `DATABASE_URL=sqlite://<file>`
 keeps the runs in one file. Nothing else is read from disk, and nothing is installed beside the binary.
 
@@ -95,7 +95,7 @@ ADAM_AGENT_DIR=my-agent DATABASE_URL="sqlite://$PWD/adam.db" MODEL_BASE_URL=http
 
 Every variable: [`adam-agent`'s README](bin/adam-agent/README.md#configuration). The archives, their signed checksums and
 how to verify them are on each [GitHub release](https://github.com/vymalo/another-adam-rs/releases) and in
-[Deploy and check a release](docs/how-to/releases.md#check-an-adam-agent-archive). The macOS binaries are not notarized.
+[Releases](docs/guides/releases.md#the-adam-agent-binary-and-homebrew). The macOS binaries are not notarized.
 
 ## Try it in five minutes
 
@@ -119,7 +119,7 @@ docker compose -f compose.yaml -f dev/compose.real-model.yaml --profile app up -
 ```
 
 Adam still works on the local git server and the mock GitHub, so nothing but the model calls leaves your machine.
-The whole walk-through, the Painter and your own agent included: **[Try the agents](docs/tutorials/try-the-agents.md)**.
+The whole walk-through, the Painter and your own agent included: **[Try the agents](docs/guides/try-the-agents.md)**.
 
 ## Make your own agent
 
@@ -164,8 +164,8 @@ each step. Any worker can resume a run another one left: [the architecture](docs
 | | |
 |---|---|
 | [`docs/`](docs/README.md) | the index, by what you want to do |
-| Get started | [try the agents](docs/tutorials/try-the-agents.md), [run locally](docs/how-to/run-locally.md) |
-| Guides | [write an agent](docs/how-to/write-an-agent.md), [deploy the coder](docs/how-to/deploy-the-coder.md), [embed adam](docs/how-to/embed-adam.md), [embed in an application](docs/how-to/embed-in-an-app.md) |
+| Get started | [try the agents](docs/guides/try-the-agents.md), [run locally](docs/guides/run-locally.md) |
+| Guides | [write an agent](docs/guides/write-an-agent.md), [deploy the coder](docs/guides/deploy-the-coder.md), [embed adam](docs/guides/embed-adam.md), [embed in an application](docs/guides/embed-in-an-app.md) |
 | Reference | [the A2A server](docs/reference/a2a-server.md), [environment variables](docs/reference/environment.md), [agent files](docs/reference/agent-files.md), [errors](docs/reference/errors.md), [the local stack](docs/reference/dev-stack.md) |
 | [Architecture](docs/architecture.md) | how it works inside |
 | [Decisions](docs/decisions/README.md) | ADRs: why it is the way it is |
@@ -175,9 +175,9 @@ each step. Any worker can resume a run another one left: [the architecture](docs
 
 - **Roadmap:** the product roadmap to launch, with every open piece of work as an issue, is
   [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md).
-  The library's own roadmap, with what is missing, incomplete and long, is [`docs/reference/roadmap.md`](docs/reference/roadmap.md).
+  The library's own roadmap, with what is missing, incomplete and long, is [`docs/roadmap.md`](docs/roadmap.md).
 - **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md). Work on a branch and open a pull request against `main`;
-  commits are Conventional Commits; the checks CI runs are in [Testing](docs/how-to/testing.md#the-commands-ci-runs).
+  commits are Conventional Commits; the checks CI runs are in [Testing](docs/guides/testing.md#the-commands-ci-runs).
   Update the matching guide, reference or crate README in the same change as any change to behaviour.
 - **Security:** report a vulnerability privately, as [`SECURITY.md`](SECURITY.md) says.
 - **AI assistants:** `docs/` is written for people. A coding agent starts at [`CLAUDE.md`](CLAUDE.md) (`AGENTS.md`

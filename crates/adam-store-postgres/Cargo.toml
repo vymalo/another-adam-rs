@@ -17,6 +17,7 @@ memory = ["dep:adam-memory"]
 pgmq = ["dep:serde", "dep:tracing"]
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 adam-memory = { workspace = true, optional = true }

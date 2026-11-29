@@ -133,8 +133,8 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
 For an application (a desktop or a phone app) that runs adam itself, with no server, no protocol and nothing on
 the network of its own (ADR 0047, `docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md`:
 https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), depend on
-`crates/adam-engine` instead of the crates above. The human guide is `docs/how-to/embed-in-an-app.md`:
-https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.md.
+`crates/adam-engine` instead of the crates above. The human guide is `docs/guides/embed-in-an-app.md`:
+https://github.com/vymalo/another-adam-rs/blob/main/docs/guides/embed-in-an-app.md.
 
 * **The host gives everything**: `Engine::builder(store, agent, model, alias)` takes a `DynStore`
   (`adam_store_sqlite::SqliteStore::open(path)`, a file a killed process's next start resumes, one engine per file;
@@ -226,7 +226,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
 
 ## See also
 
-* `docs/how-to/embed-adam.md`, `docs/architecture.md`, `crates/adam-host/README.md`, `crates/adam-service/README.md`,
+* `docs/guides/embed-adam.md`, `docs/architecture.md`, `crates/adam-host/README.md`, `crates/adam-service/README.md`,
   `crates/adam/README.md`, `bin/adam-agent/README.md`.
 * `adam-agent-folder`, `adam-store-adapter`, `adam-upgrade`.
 * https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-service/README.md

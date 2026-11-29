@@ -37,27 +37,30 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test double
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
-type Out = Arc<Mutex<std::io::Stdout>>;
+type Out = Arc<Cell<std::io::Stdout>>;
 
 fn send(out: &Out, body: &Value) {
     let bytes = serde_json::to_vec(body).unwrap();
-    let mut out = out.lock().unwrap();
-    write!(out, "Content-Length: {}\r\n\r\n", bytes.len()).unwrap();
-    out.write_all(&bytes).unwrap();
-    out.flush().unwrap();
+    out.with(|out| {
+        write!(out, "Content-Length: {}\r\n\r\n", bytes.len()).unwrap();
+        out.write_all(&bytes).unwrap();
+        out.flush().unwrap();
+    })
 }
 
 fn raw(out: &Out, bytes: &[u8]) {
-    let mut out = out.lock().unwrap();
-    out.write_all(bytes).unwrap();
-    out.flush().unwrap();
+    out.with(|out| {
+        out.write_all(bytes).unwrap();
+        out.flush().unwrap();
+    })
 }
 
 fn substitute(value: &mut Value, file: &str, root: &str) {
@@ -212,7 +215,7 @@ fn main() {
         std::mem::forget(child);
     }
 
-    let out: Out = Arc::new(Mutex::new(std::io::stdout()));
+    let out: Out = Arc::new(Cell::new(std::io::stdout()));
     let stdin = std::io::stdin();
     let mut input = stdin.lock();
     let mut held: HashMap<String, String> = HashMap::new();

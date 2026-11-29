@@ -80,7 +80,7 @@ it was, and `ToolError::Transient(String)` has no class at all (`crates/adam-llm
 - `Ctx::attempt` and `ToolCtx::attempt` are unchanged.
 - A policy that retries for long keeps the run, and the coder's workspace of it, for as long: ten attempts with a 24 h
   hint each park a run for days, up to its deadline.
-- Docs: `docs/reference/errors.md`, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, and the READMEs
+- Docs: `docs/reference/errors.md`, `docs/reference/agent-files.md`, `docs/guides/write-an-agent.md`, and the READMEs
   of `adam-runtime`, `adam-llm-agent`, `adam-macros`, `adam-agent-fs` and `adam-assembly`.
 
 ## Slices

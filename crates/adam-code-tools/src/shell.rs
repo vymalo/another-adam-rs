@@ -5,10 +5,11 @@
 //! A command the shell cannot find is recognised ([`missing_tool`]) so that it is reported as a
 //! missing toolchain and not as a failing check.
 
+use adam_cell::Cell;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_budget::{ConversationId, Permit, Refused};
@@ -251,15 +252,12 @@ impl Tail {
     }
 }
 
-async fn pump(mut reader: impl AsyncRead + Unpin, tail: Arc<Mutex<Tail>>) {
+async fn pump(mut reader: impl AsyncRead + Unpin, tail: Arc<Cell<Tail>>) {
     let mut chunk = [0u8; 8192];
     loop {
         match reader.read(&mut chunk).await {
             Ok(0) | Err(_) => return,
-            Ok(n) => tail
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(&chunk[..n]),
+            Ok(n) => tail.with(|state| state.push(&chunk[..n])),
         }
     }
 }
@@ -600,7 +598,7 @@ async fn run_with(
         confined: Arc::clone(&confined),
     });
 
-    let tail = Arc::new(Mutex::new(Tail {
+    let tail = Arc::new(Cell::new(Tail {
         buf: Vec::new(),
         cap: tail_cap.max(1),
         total: 0,
@@ -682,23 +680,24 @@ async fn run_with(
         }
     }
 
-    let mut tail = tail.lock().unwrap_or_else(PoisonError::into_inner);
-    let (text, truncated) = tail.finish();
-    // Output that fits the tail is shown whole and not kept: nothing is held twice.
-    // A tail that is only the end of the output starts anywhere: its raw bytes, with the margin before
-    // them, go to whoever scrubs it (`output::settle`, or `ToolEnv::run` for a call that keeps
-    // nothing).
-    let (captured, tail_raw) = if truncated && capture {
-        let whole = tail.total <= tail.all.len() as u64;
-        let raw = if whole { Vec::new() } else { tail.raw() };
-        (std::mem::take(&mut tail.all), raw)
-    } else if truncated {
-        (Vec::new(), tail.raw())
-    } else {
-        (Vec::new(), Vec::new())
-    };
-    let total = tail.total;
-    drop(tail);
+    let (text, truncated, captured, tail_raw, total) = tail.with(|tail| {
+        let (text, truncated) = tail.finish();
+        // Output that fits the tail is shown whole and not kept: nothing is held twice.
+        // A tail that is only the end of the output starts anywhere: its raw bytes, with the margin before
+        // them, go to whoever scrubs it (`output::settle`, or `ToolEnv::run` for a call that keeps
+        // nothing).
+        let (captured, tail_raw) = if truncated && capture {
+            let whole = tail.total <= tail.all.len() as u64;
+            let raw = if whole { Vec::new() } else { tail.raw() };
+            (std::mem::take(&mut tail.all), raw)
+        } else if truncated {
+            (Vec::new(), tail.raw())
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let total = tail.total;
+        (text, truncated, captured, tail_raw, total)
+    });
     (
         Ok(ShellOutcome {
             exit_code,
@@ -926,8 +925,8 @@ mod tests {
     /// An environment that is this container and keeps a record of what it was asked.
     #[derive(Default)]
     struct Recording {
-        prepared: Mutex<Vec<ExecId>>,
-        killed: Mutex<Vec<ExecId>>,
+        prepared: Cell<Vec<ExecId>>,
+        killed: Cell<Vec<ExecId>>,
         refuse: bool,
     }
 
@@ -945,12 +944,13 @@ mod tests {
                 return Err(EnvError::Refused("not here".to_owned()));
             }
             let prepared = LocalSession.prepare(spec)?;
-            self.prepared.lock().unwrap().push(prepared.exec.clone());
+            self.prepared
+                .with(|state| state.push(prepared.exec.clone()));
             Ok(prepared)
         }
 
         async fn kill(&self, exec: &ExecId) {
-            self.killed.lock().unwrap().push(exec.clone());
+            self.killed.with(|state| state.push(exec.clone()));
         }
     }
 
@@ -1117,9 +1117,9 @@ mod tests {
         .await
         .unwrap();
         assert!(out.passed() && out.tail.contains("hi"), "{out:?}");
-        assert_eq!(session.prepared.lock().unwrap().len(), 1);
+        assert_eq!(session.prepared.read(|state| state.len()), 1);
         assert!(
-            session.killed.lock().unwrap().is_empty(),
+            session.killed.read(|state| state.is_empty()),
             "a command that ends on its own is not killed"
         );
     }
@@ -1138,8 +1138,8 @@ mod tests {
         .await
         .unwrap();
         assert!(out.timed_out, "{out:?}");
-        let prepared = session.prepared.lock().unwrap().clone();
-        let killed = session.killed.lock().unwrap().clone();
+        let prepared = session.prepared.get();
+        let killed = session.killed.get();
         assert_eq!(prepared.len(), 1);
         assert_eq!(
             killed, prepared,
@@ -1174,8 +1174,8 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(
-            session.killed.lock().unwrap().clone(),
-            session.prepared.lock().unwrap().clone(),
+            session.killed.get(),
+            session.prepared.get(),
             "the session is told which command was stopped"
         );
     }
@@ -1197,7 +1197,7 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(err, RunError::Cancelled), "{err:?}");
-        assert!(session.prepared.lock().unwrap().is_empty());
+        assert!(session.prepared.read(|state| state.is_empty()));
         assert!(!marker.exists());
     }
 
@@ -1639,8 +1639,8 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn a_package_json_that_is_a_pipe_is_not_waited_on() {
+    #[tokio::test]
+    async fn a_package_json_that_is_a_pipe_is_not_waited_on() {
         let dir = tempfile::tempdir().unwrap();
         assert!(
             std::process::Command::new("mkfifo")
@@ -1650,7 +1650,7 @@ mod tests {
                 .success()
         );
         let path = dir.path().to_owned();
-        let (done, answer) = std::sync::mpsc::channel();
+        let (done, answer) = tokio::sync::oneshot::channel();
         // A thread, so that a read that waits for a writer fails this test instead of hanging it.
         std::thread::spawn(move || {
             let hint = (
@@ -1659,9 +1659,10 @@ mod tests {
             );
             let _ = done.send(hint);
         });
-        let hint = answer
-            .recv_timeout(Duration::from_secs(5))
-            .expect("a pipe in place of package.json is not waited on");
+        let hint = tokio::time::timeout(Duration::from_secs(5), answer)
+            .await
+            .expect("a pipe in place of package.json is not waited on")
+            .expect("the thread answers");
         assert_eq!(hint, (None, None));
     }
 

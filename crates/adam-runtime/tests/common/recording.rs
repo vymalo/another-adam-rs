@@ -6,8 +6,8 @@
 
 #![allow(dead_code)] // one test binary includes this module
 
+use adam_cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use adam_core::time::Timestamp;
 use adam_core::{
@@ -30,11 +30,11 @@ pub enum Written {
 /// Wraps a store and keeps what the runtime wrote through it.
 pub struct RecordingStore {
     inner: DynStore,
-    written: Mutex<Vec<Written>>,
+    written: Cell<Vec<Written>>,
     /// Every `commit_run` update, successful or not: a CAS retry shows the same attempt twice.
-    attempts: Mutex<Vec<RunUpdate>>,
+    attempts: Cell<Vec<RunUpdate>>,
     /// The run of each successful commit, in the order of the `Committed` entries of `written`.
-    committed_runs: Mutex<Vec<RunId>>,
+    committed_runs: Cell<Vec<RunId>>,
     /// When set, the next `commit_run` answers `Conflict` without writing (a forced CAS retry).
     conflict_next: AtomicBool,
     /// Whether the wrapper reports that it keeps blobs (the inner store still does).
@@ -47,9 +47,9 @@ impl RecordingStore {
     pub fn new(inner: DynStore) -> Self {
         Self {
             inner,
-            written: Mutex::new(Vec::new()),
-            attempts: Mutex::new(Vec::new()),
-            committed_runs: Mutex::new(Vec::new()),
+            written: Cell::new(Vec::new()),
+            attempts: Cell::new(Vec::new()),
+            committed_runs: Cell::new(Vec::new()),
             conflict_next: AtomicBool::new(false),
             keeps_blobs: true,
             keeps_bodies: true,
@@ -71,10 +71,7 @@ impl RecordingStore {
 
     /// Everything written since the last [`reset`](Self::reset), in order.
     pub fn written(&self) -> Vec<Written> {
-        self.written
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.written.get()
     }
 
     /// The successful commits' updates, in order.
@@ -91,11 +88,7 @@ impl RecordingStore {
     /// The successful commits' updates of `run` alone, in order: another run of the runtime (a
     /// parent woken by the same clock) commits beside it.
     pub fn commits_of(&self, run: RunId) -> Vec<RunUpdate> {
-        let runs = self
-            .committed_runs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let runs = self.committed_runs.get();
         self.commits()
             .into_iter()
             .zip(runs)
@@ -117,10 +110,7 @@ impl RecordingStore {
 
     /// Every commit attempt's update, in order, including the ones that lost.
     pub fn attempts(&self) -> Vec<RunUpdate> {
-        self.attempts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.attempts.get()
     }
 
     /// Make the next `commit_run` answer `Conflict` without writing: the runtime retries the same
@@ -130,25 +120,13 @@ impl RecordingStore {
     }
 
     pub fn reset(&self) {
-        self.written
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.attempts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
-        self.committed_runs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        self.written.with(|state| state.clear());
+        self.attempts.with(|state| state.clear());
+        self.committed_runs.with(|state| state.clear());
     }
 
     fn record(&self, written: Written) {
-        self.written
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(written);
+        self.written.with(|state| state.push(written));
     }
 }
 
@@ -183,10 +161,7 @@ impl Store for RecordingStore {
         expected_version: u64,
         update: RunUpdate,
     ) -> StoreResult<RunRecord> {
-        self.attempts
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(update.clone());
+        self.attempts.with(|state| state.push(update.clone()));
         if self.conflict_next.swap(false, Ordering::SeqCst) {
             return Err(adam_core::StoreError::Conflict {
                 run: id,
@@ -197,13 +172,10 @@ impl Store for RecordingStore {
         let recorded = update.clone();
         let record = self.inner.commit_run(id, expected_version, update).await?;
         // One lock order for both, so the n-th `Committed` and the n-th run stay paired.
-        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        written.push(Written::Committed(Box::new(recorded)));
-        self.committed_runs
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(id);
-        drop(written);
+        self.written.with(|written| {
+            written.push(Written::Committed(Box::new(recorded)));
+            self.committed_runs.with(|state| state.push(id));
+        });
         Ok(record)
     }
 
