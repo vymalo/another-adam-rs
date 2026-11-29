@@ -32,3 +32,7 @@ workspace = true
 [[test]]
 name = "stronger_properties"
 required-features = ["stronger"]
+
+[[test]]
+name = "stronger_races"
+required-features = ["stronger"]

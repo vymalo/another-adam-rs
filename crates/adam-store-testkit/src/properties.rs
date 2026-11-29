@@ -1364,3 +1364,38 @@ macro_rules! store_properties {
 pub async fn sweep_lock() -> tokio::sync::MutexGuard<'static, ()> {
     crate::BLOB_SUITE.lock().await
 }
+
+/// Generate one test per concurrency case of [`races`](crate::races) (ADR 0095, slice T2).
+///
+/// `$make` is an `async fn() -> Option<`[`Stores`](crate::races::Stores)`>`: two handles over one
+/// database, built with a **small pool** (4 connections against 32 workers), and `None` skips the suite
+/// (or fails under `ADAM_TEST_REQUIRE_DB=1`). Case names that carry `purge` sweep blobs and fall in
+/// the nextest group of the global sweeps.
+#[macro_export]
+macro_rules! store_races {
+    ($make:path) => {
+        $crate::store_races!(@cases $make;
+            commits_have_one_winner_per_version, no_lost_write, a_write_key_retry_lands_once,
+            a_replay_overlapping_its_original_applies_once, a_loser_leaves_no_body_rows,
+            a_loser_leaves_no_blob_reference_purge, a_shared_digest_survives_refusals_purge,
+            a_claim_never_hands_a_run_to_two_workers, a_pinned_run_has_one_owner,
+            a_lease_has_one_holder, a_busy_conversation_admits_one_open_run,
+            the_journal_keeps_one_entry_per_key,
+            the_journal_and_a_purge_race_leave_no_orphan_purge,
+            a_push_claim_is_exclusive, push_commits_have_one_winner,
+        );
+    };
+    (@cases $make:path; $($case:ident),* $(,)?) => {
+        $(
+            #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+            async fn $case() {
+                let Some(stores) = $make().await else {
+                    $crate::skipped(&format!("{}: store not configured", stringify!($case)));
+                    return;
+                };
+                stores.migrate().await;
+                $crate::races::$case(stores, $crate::races::Load::from_env()).await;
+            }
+        )*
+    };
+}
