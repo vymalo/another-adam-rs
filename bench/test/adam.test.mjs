@@ -23,7 +23,7 @@ const SLUG = 'demo-1-aaaaaa';
 const LIMITS = { limitMs: 50 * 60 * 1000, steps: 150, cancelGraceMs: 30_000 };
 
 test('the settings: the meter\'s address, the bearer, the window, which is required', () => {
-  assert.deepEqual(adamSettings({ meterBaseUrl: METER, bearer: BEARER, contextWindow: 65536 }), { MODEL_BASE_URL: METER, A2A_BEARER_TOKENS: BEARER, MODEL_CONTEXT_WINDOW: '65536' });
+  assert.deepEqual(adamSettings({ meterBaseUrl: METER, bearer: BEARER, contextWindow: 65536 }), { MODEL_BASE_URL: METER, MODEL_WIRE: 'chat', A2A_BEARER_TOKENS: BEARER, MODEL_CONTEXT_WINDOW: '65536' });
   assert.throws(() => adamSettings({ meterBaseUrl: METER, bearer: BEARER }), /context window is required/);
   assert.throws(() => adamSettings({ meterBaseUrl: METER, bearer: BEARER, contextWindow: null }), /context window is required/);
 });
@@ -114,7 +114,7 @@ test('prepare: the folder with the configured turn limit, a clean database, the 
   const repo = runRepoName(SLUG, 'r1', 1);
   assert.match(calls[1][2], new RegExp(`push -q --force http://git-server:8080/bench/${repo}\\.git FETCH_HEAD:refs/heads/main`));
   assert.match(calls[1][2], /fetch -q \/work\/bench-base\/base\.git refs\/heads\/main/);
-  assert.deepEqual(calls[2][2], { MODEL_BASE_URL: METER, A2A_BEARER_TOKENS: BEARER, MODEL_CONTEXT_WINDOW: '131072' });
+  assert.deepEqual(calls[2][2], { MODEL_BASE_URL: METER, MODEL_WIRE: 'chat', A2A_BEARER_TOKENS: BEARER, MODEL_CONTEXT_WINDOW: '131072' });
   assert.deepEqual(calls[2][3], { image: task.image.ref });
   assert.match(ctx.stack.agentDir, new RegExp(`agent-folder/${PINS.coder.revision.slice(0, 12)}-t150$`));
 });

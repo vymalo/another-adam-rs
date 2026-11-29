@@ -706,6 +706,13 @@ jobs:
             -d '{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}]}' | grep -q '^data: \[DONE\]'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/chat/completions \
             -H 'X-Mock-Scenario: rate-limit' -d '{"messages":[]}')" = 429
+          # mock-openai, the Responses wire (ADR 0097): a text answer and a stream ending in response.completed.
+          curl -fsS http://127.0.0.1:8081/v1/responses \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"m","input":"hi"}' | grep -q '"output_text"'
+          curl -fsSN http://127.0.0.1:8081/v1/responses \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"m","stream":true,"input":"hi"}' | grep -q '^event: response.completed'
           # mock-openai, model mock-coder: the scripted coder starts by preparing the workspace.
           curl -fsS http://127.0.0.1:8081/v1/chat/completions \
             -H 'Content-Type: application/json' \

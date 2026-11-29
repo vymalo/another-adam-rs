@@ -193,6 +193,9 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/adam_test
       MODEL_BASE_URL: http://mock-openai:8080/v1
+      # The scripted models (mock-coder, mock-assistant, ...) answer Chat Completions; the default wire
+      # is Responses (ADR 0097), which the mock answers with one canned text only (MODEL_WIRE=responses).
+      MODEL_WIRE: ${MODEL_WIRE:-chat}
       MODEL_API_KEY: mock-api-key # dummy: the mock accepts anything
       # Scripted models (see above). CODER_MODEL=mock-model gives the canned
       # answers of the other mocks back: text, no tool call, no pull request.
@@ -312,6 +315,9 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/adam_test
       MODEL_BASE_URL: http://mock-openai:8080/v1
+      # The scripted models (mock-coder, mock-assistant, ...) answer Chat Completions; the default wire
+      # is Responses (ADR 0097), which the mock answers with one canned text only (MODEL_WIRE=responses).
+      MODEL_WIRE: ${MODEL_WIRE:-chat}
       MODEL_API_KEY: mock-api-key # dummy: the mock accepts anything
       # Scripted by the persona lines of the folder (see above).
       MODEL: ${AGENT_MODEL:-mock-assistant}

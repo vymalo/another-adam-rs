@@ -1,0 +1,53 @@
+{
+  "mappings": [
+    {
+      "name": "responses: canned text (stream)",
+      "priority": 5,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.stream",
+              "equalTo": "true"
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "bodyFileName": "responses-text.sse",
+        "transformers": [
+          "response-template"
+        ],
+        "headers": {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache"
+        },
+        "chunkedDribbleDelay": {
+          "numberOfChunks": 5,
+          "totalDuration": 250
+        }
+      }
+    },
+    {
+      "name": "responses: canned text",
+      "priority": 6,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses"
+      },
+      "response": {
+        "status": 200,
+        "bodyFileName": "responses-text.json",
+        "transformers": [
+          "response-template"
+        ],
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      }
+    }
+  ]
+}

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """A stand-in OpenAI-compatible model server for the container smoke test.
 
-Answers every POST .../chat/completions with one text-only completion
-("Nothing to do."), streamed as SSE when the request asks for `stream`, plain
-JSON otherwise, so the coder agent finishes its task without calling a tool.
+Answers every POST .../chat/completions (MODEL_WIRE=chat) and every POST
+.../responses (MODEL_WIRE=responses, the default wire, ADR 0097) with one
+text-only completion ("Nothing to do."), streamed as SSE when the request asks
+for `stream`, plain JSON otherwise, so the coder agent finishes its task
+without calling a tool.
 Standard library only.
 
     fake-model.py [port]        (default 18080; listens on 127.0.0.1)
@@ -32,6 +34,43 @@ def completion():
         ],
         "usage": {"prompt_tokens": 1, "completion_tokens": 3, "total_tokens": 4},
     }
+
+
+def response(status="completed"):
+    return {
+        "id": "resp_fake",
+        "object": "response",
+        "created_at": int(time.time()),
+        "status": status,
+        "model": MODEL,
+        "output": []
+        if status == "in_progress"
+        else [
+            {
+                "type": "message",
+                "id": "msg_fake",
+                "status": "completed",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": TEXT, "annotations": []}],
+            }
+        ],
+        "usage": {"input_tokens": 1, "output_tokens": 3, "total_tokens": 4},
+    }
+
+
+def responses_sse():
+    frames = [
+        {"type": "response.created", "response": response("in_progress")},
+        {
+            "type": "response.output_text.delta",
+            "item_id": "msg_fake",
+            "output_index": 0,
+            "content_index": 0,
+            "delta": TEXT,
+        },
+        {"type": "response.completed", "response": response()},
+    ]
+    return "".join("event: %s\ndata: %s\n\n" % (f["type"], json.dumps(f)) for f in frames)
 
 
 def chunk(delta, finish):
@@ -71,6 +110,12 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(raw)
         except ValueError:
             self._reply(400, {"error": {"message": "invalid JSON"}})
+            return
+        if self.path.rstrip("/").endswith("/responses"):
+            if request.get("stream"):
+                self._reply(200, responses_sse().encode(), "text/event-stream")
+            else:
+                self._reply(200, response())
             return
         if not self.path.rstrip("/").endswith("/chat/completions"):
             self._reply(404, {"error": {"message": "not found"}})
