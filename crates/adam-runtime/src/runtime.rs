@@ -1390,6 +1390,30 @@ impl Runtime {
     }
 
     /// Names of every registration, agents and starters alike, sorted.
+    /// The journal epochs the agents this runtime serves replay ([ADR 0076]): the **intersection**
+    /// of what each declares — the newest epoch any of them replays and the oldest any still
+    /// replays — because one image serves them all. A starter, which never replays a run, offers
+    /// the one epoch it writes. `None` when nothing is registered, or when the registrations do not
+    /// intersect: the answer is then unknown, which keeps an old workload rather than retiring it.
+    ///
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub fn epoch_range(&self) -> Option<(u32, u32)> {
+        let mut range: Option<(u32, u32)> = None;
+        for registered in self.inner.agents.values() {
+            let (newest, oldest) = match registered {
+                Registered::Agent(agent) => (agent.replay_epoch(), agent.min_replay_epoch()),
+                Registered::Starter(starter) => {
+                    (starter.replay_epoch(), starter.replay_epoch())
+                }
+            };
+            range = Some(match range {
+                None => (newest, oldest),
+                Some((replay, min)) => (replay.min(newest), min.max(oldest)),
+            });
+        }
+        range.filter(|(replay, min)| min <= replay)
+    }
+
     pub fn agent_names(&self) -> Vec<String> {
         let mut names: Vec<_> = self.inner.agents.keys().cloned().collect();
         names.sort();

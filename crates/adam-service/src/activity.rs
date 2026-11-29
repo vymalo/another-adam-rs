@@ -11,15 +11,20 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde_json::{Value, json};
 
-/// The route for `agents`, over `store`.
-pub(crate) fn router(store: DynStore, agents: Vec<String>) -> Router {
+/// The route for `agents`, over `store`, with the journal epochs its agents replay
+/// ([`Runtime::epoch_range`](adam_runtime::Runtime::epoch_range)).
+pub(crate) fn router(
+    store: DynStore,
+    agents: Vec<String>,
+    epochs: Option<(u32, u32)>,
+) -> Router {
     Router::new()
         .route("/internal/activity", get(activity))
-        .with_state((store, agents))
+        .with_state((store, agents, epochs))
 }
 
 async fn activity(
-    State((store, agents)): State<(DynStore, Vec<String>)>,
+    State((store, agents, epochs)): State<(DynStore, Vec<String>, Option<(u32, u32)>)>,
 ) -> Result<Json<Value>, StatusCode> {
     match store.activity(&agents, now()).await {
         Ok(activity) => {
@@ -35,6 +40,16 @@ async fn activity(
                     u64::try_from(at.0.duration_since(now().0).as_secs().max(0)).unwrap_or(0),
                 );
                 body["nextDueAt"] = Value::String(at.to_string());
+            }
+            // The range and the per-epoch counts are what a rolling deploy's drain reads
+            // (ADR 0076): an absent `openRuns` means the store cannot project epochs, never "no
+            // open runs".
+            if let Some((replay, min)) = epochs {
+                body["replayEpoch"] = json!(replay);
+                body["minReplayEpoch"] = json!(min);
+            }
+            if let Some(open) = &activity.open_runs {
+                body["openRuns"] = json!(open);
             }
             Ok(Json(body))
         }
