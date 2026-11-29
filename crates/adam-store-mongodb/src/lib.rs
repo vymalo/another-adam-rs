@@ -309,11 +309,14 @@ impl MongoStore {
 
     /// Append the blob references of `run`, ignoring the digests it already references: the set is
     /// append-only, and a commit that is retried writes each row once.
-    async fn insert_run_blobs(&self, run: RunId, digests: &[BlobId]) -> StoreResult<()> {
+    async fn insert_run_blobs(&self, run: RunId, digests: &[BlobId]) -> StoreResult<Vec<BlobId>> {
         let mut seen = HashSet::new();
-        let docs: Vec<Document> = digests
+        let fresh: Vec<&BlobId> = digests
             .iter()
             .filter(|digest| seen.insert(digest.as_str()))
+            .collect();
+        let docs: Vec<Document> = fresh
+            .iter()
             .map(|digest| {
                 doc! {
                     "_id": run_blob_id(run, digest),
@@ -323,8 +326,22 @@ impl MongoStore {
             })
             .collect();
         match self.run_blobs.insert_many(docs).ordered(false).await {
-            Ok(_) => Ok(()),
-            Err(err) if only_duplicate_keys(&err) => Ok(()),
+            Ok(_) => Ok(fresh.into_iter().cloned().collect()),
+            Err(err) if only_duplicate_keys(&err) => {
+                // The references that were already there are not this commit's to remove again.
+                let existing: HashSet<usize> = match err.kind.as_ref() {
+                    ErrorKind::InsertMany(e) => {
+                        e.write_errors.iter().flatten().map(|w| w.index).collect()
+                    }
+                    _ => (0..fresh.len()).collect(),
+                };
+                Ok(fresh
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(at, _)| !existing.contains(at))
+                    .map(|(_, digest)| digest.clone())
+                    .collect())
+            }
             Err(err) => Err(classify(err)),
         }
     }
@@ -1136,6 +1153,27 @@ impl Store for MongoStore {
                 written_at: t,
             });
         }
+        // Every refusal that needs no write (a state or a version that cannot be stored) comes
+        // before the first one: a refused commit writes nothing.
+        let mut set = doc! {
+            "status": status.as_str(),
+            "state": json_to_bson(&state)?,
+            "wake_at": opt_date(wake_at),
+            "sched_at": opt_date(sched_at(status, wake_at, t)),
+            "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
+            "updated_at": date(t),
+            "last_write_key": write_key.map_or(Bson::Null, Bson::String),
+        };
+        // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
+        // the filter cannot reach the arithmetic.
+        let expected_i = to_i64(expected, "version")?;
+        if let Some(head) = head {
+            let head_version = expected_i.checked_add(1).ok_or_else(|| {
+                StoreError::InvalidInput(format!("version {expected} of run {id} cannot advance"))
+            })?;
+            set.insert("head", json_to_bson(&storable(&head))?);
+            set.insert("head_version", head_version);
+        }
         #[cfg(test)]
         if body_plan.is_some() {
             let hook = self
@@ -1172,28 +1210,13 @@ impl Store for MongoStore {
         // The refs go first, as the head that names them would: there is no multi-document
         // transaction, so a commit that loses the CAS deletes them. They are ignored by every
         // reader and deleted with the run's purge.
-        if !blobs.is_empty() {
-            self.insert_run_blobs(id, &blobs).await?;
-        }
-        let mut set = doc! {
-            "status": status.as_str(),
-            "state": json_to_bson(&state)?,
-            "wake_at": opt_date(wake_at),
-            "sched_at": opt_date(sched_at(status, wake_at, t)),
-            "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
-            "updated_at": date(t),
-            "last_write_key": write_key.map_or(Bson::Null, Bson::String),
+        // What this commit added is what a refusal removes: a reference an earlier commit made
+        // stays.
+        let added = if blobs.is_empty() {
+            Vec::new()
+        } else {
+            self.insert_run_blobs(id, &blobs).await?
         };
-        // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
-        // the filter cannot reach the arithmetic.
-        let expected_i = to_i64(expected, "version")?;
-        if let Some(head) = head {
-            let head_version = expected_i.checked_add(1).ok_or_else(|| {
-                StoreError::InvalidInput(format!("version {expected} of run {id} cannot advance"))
-            })?;
-            set.insert("head", json_to_bson(&storable(&head))?);
-            set.insert("head_version", head_version);
-        }
         #[cfg(test)]
         {
             let hook = self
@@ -1260,12 +1283,7 @@ impl Store for MongoStore {
                     // The loser removes its own rows and refs, but never a row or a digest the
                     // winner's head names. A commit with refs but no body (a v4 commit) cleans
                     // its refs too.
-                    if let Some(plan) = &body_plan {
-                        self.delete_loser(id, Some((plan.generation, plan.writer)), &blobs)
-                            .await?;
-                    } else if !blobs.is_empty() {
-                        self.delete_loser(id, None, &blobs).await?;
-                    }
+                    self.undo_refused(id, body_plan.as_ref(), &added).await?;
                     Err(StoreError::Conflict {
                         run: id,
                         expected,
@@ -1273,11 +1291,21 @@ impl Store for MongoStore {
                     })
                 }
             },
-            Err(err) if is_duplicate_key(&err) => Err(StoreError::ConversationBusy {
-                agent: current.agent,
-                conversation_id: current.conversation_id.unwrap_or_default(),
-            }),
-            Err(err) => Err(classify(err)),
+            // Re-opening would give the conversation a second open run: refused, and a refused
+            // write changes nothing (ADR 0094 decision 2), so the rows and refs written before
+            // the CAS go, as they do for a lost one.
+            Err(err) if is_duplicate_key(&err) => {
+                self.undo_refused(id, body_plan.as_ref(), &added).await?;
+                Err(StoreError::ConversationBusy {
+                    agent: current.agent,
+                    conversation_id: current.conversation_id.unwrap_or_default(),
+                })
+            }
+            Err(err) => {
+                // Any other refusal after the writes leaves them behind the same way.
+                let _ = self.undo_refused(id, body_plan.as_ref(), &added).await;
+                Err(classify(err))
+            }
         }
     }
 
@@ -1897,6 +1925,25 @@ impl Store for MongoStore {
 }
 
 impl MongoStore {
+    /// Take back what a refused commit wrote before its compare-and-set: the rows of its `writer`
+    /// and the references it added, never what the current head names. Nothing is written for a
+    /// commit that carried no rows and no new reference, so a refusal of that kind costs nothing.
+    async fn undo_refused(
+        &self,
+        id: RunId,
+        plan: Option<&BodyPlan>,
+        added: &[BlobId],
+    ) -> StoreResult<()> {
+        match plan {
+            Some(plan) => {
+                self.delete_loser(id, Some((plan.generation, plan.writer)), added)
+                    .await
+            }
+            None if !added.is_empty() => self.delete_loser(id, None, added).await,
+            None => Ok(()),
+        }
+    }
+
     /// Delete the rows a losing commit inserted (its `writer`), and the references it added,
     /// except what the current head names. The head is read whether or not it is current: in the
     /// expand release its artifacts still name the state's file bytes, and its `body` names the

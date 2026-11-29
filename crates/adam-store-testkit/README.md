@@ -27,18 +27,17 @@ dependency.
   exclusivity, busy runs that a claim leaves alone, lease expiry/renew/release, what `lease_until` reports, pinned claims and the
   run owner, one open run per conversation, purge, the listing of a caller's runs (scoped, ordered, keyset pages, status and time filters, literal prefixes including ones that hold or end in `/`, `count_runs`; two creates with different ids in one conversation leave one open run), and the push-notification configs: put/replace, list, delete, claim rules, exclusive claims under concurrency, commit, stale versions, removal with the run).
   `make` is a path to `async fn() -> Option<DynStore>`; `None` skips the suite.
-* `blob_conformance!(make)` generates one `#[tokio::test]` per blob case (10 cases: put/get round
+* `blob_conformance!(make)` generates one `#[tokio::test]` per blob case (13 cases: put/get round
   trip, a 4 MiB round trip (a file artifact's cap), an idempotent put whose first bytes win, an
   unknown id answers `None`, `blob_stored` is false before a put and true after (and false for an
   unwritten id), empty bytes are a blob, a run's reference keeps a blob alive (including
 after a commit that names a different one), a shared
-  digest survives until the last referencing run is purged, `purge_blobs` respects its cutoff, and
-  `purge_finished` removes the run's references and the unreferenced blob). The cases that assert a purge deletes a digest write bytes unique to the run (a UUID in the content), so the suite passes twice in a row against the same database. Every case asserts `keeps_blobs()`: a store that keeps none is not
+  digest survives until the last referencing run is purged, `purge_blobs` respects its cutoff, `purge_finished` removes the run's references and the unreferenced blob, and a **refused commit changes nothing**: a commit to a run that is not there is `NotFound` and records no reference, and a commit refused as stale or as `ConversationBusy` records no reference of its own and drops none an earlier commit made). The cases that assert a purge deletes a digest write bytes unique to the run (a UUID in the content), so the suite passes twice in a row against the same database. Every case asserts `keeps_blobs()`: a store that keeps none is not
   given this suite. Blobs are global, so the cases take turns inside one test binary (the
   `BLOB_SUITE` lock, which the cases that purge take too); under nextest, where each test is its own
   process, `.config/nextest.toml` puts the same cases in one single-thread group. Runs are still
   isolated by agent name. `make` is the same `async fn() -> Option<DynStore>` as above.
-* `body_conformance!(make)` generates one `#[tokio::test]` per body case (15 cases: a row that
+* `body_conformance!(make)` generates one `#[tokio::test]` per body case (16 cases: a commit refused with `ConversationBusy` writes no row; a row that
   canonicalizes as it was written (the same message as above); an append writes
   only the rows after the head's `len`, so a generation holds the transcript once; the generation
   is stable across appends; a compaction starts a new generation and `gc_body` collects the old one

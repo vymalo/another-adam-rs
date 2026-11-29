@@ -1134,13 +1134,6 @@ impl Store for SqliteStore {
                         Err(e) => return Err(e.into()),
                     }
                 }
-                if let Some(blobs) = &blobs {
-                    execute(
-                        conn,
-                        &sql.run_blob_put,
-                        &[Value::Text(id.to_string()), Value::Text(blobs.clone())],
-                    )?;
-                }
                 let head_text = head.as_ref().map(json_text).transpose()?;
                 let updated = query_optional(
                     conn,
@@ -1184,6 +1177,16 @@ impl Store for SqliteStore {
                     }
                     Err(e) => return Err(e.into()),
                 };
+                // After the compare-and-set: a refused commit (no run, stale version, a busy
+                // conversation) answers its own error and writes nothing, and the reference needs
+                // the run's row. A retry (the miss above) has its references from the first attempt.
+                if let Some(blobs) = &blobs {
+                    execute(
+                        conn,
+                        &sql.run_blob_put,
+                        &[Value::Text(id.to_string()), Value::Text(blobs.clone())],
+                    )?;
+                }
                 Ok(record)
             };
             // A commit with no rows and no blob references is one statement, atomic by itself; the
