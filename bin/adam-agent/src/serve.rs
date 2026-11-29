@@ -74,7 +74,7 @@ pub async fn serve(
         );
     }
     if config.worker.is_some() {
-        folder.def = for_workers(folder.def, &config);
+        folder.def = for_workers(folder.def, &config).await;
     }
     let named_vars = folder.def.mcp_env_references();
 
@@ -137,7 +137,7 @@ fn hooks_of(config: &Config, agent: &str) -> Result<HookSet, AgentError> {
 /// The definition the workers bind: what the deployment decides of the folder's remote subagents
 /// applied, which is whether one may be at plain `http` on another machine (a service of the same
 /// cluster: `A2A_ALLOW_INSECURE_REMOTES`).
-fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
+async fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
     let Some(worker) = &config.worker else {
         return def;
     };
@@ -196,11 +196,13 @@ fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
                 url,
                 settings,
                 adam_memory::MemoryScope::new(name.clone()),
-            ) {
+            )
+            .await
+            {
                 // The table is schema version 10 of the run store's database; a deployment that
                 // shares that database has it already. `migrate` is idempotent and takes the same
                 // advisory lock, so a process that serves memory alone can create it here.
-                Ok(l2) => match l2.migrate() {
+                Ok(l2) => match l2.migrate().await {
                     Ok(()) => {
                         handle.with_l2(std::sync::Arc::new(l2), adam_memory::Audience::new(name))
                     }
@@ -225,7 +227,9 @@ fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
                 MEMORY_DATABASE,
                 settings,
                 adam_memory::MemoryScope::new(name.clone()),
-            ) {
+            )
+            .await
+            {
                 Ok(l2) => handle.with_l2(
                     std::sync::Arc::new(l2),
                     adam_memory::Audience::new(name.clone()),
@@ -251,8 +255,8 @@ mod tests {
 
     /// `A2A_ALLOW_INSECURE_REMOTES` reaches the binding of the remote subagents through `serve`'s
     /// own step: off, an in-cluster `http` remote stops the start; on, it binds.
-    #[test]
-    fn the_switch_reaches_the_remote_subagents() {
+    #[tokio::test]
+    async fn the_switch_reaches_the_remote_subagents() {
         let tmp = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(tmp.path().join("agent/subagents")).expect("the folders");
         std::fs::write(
@@ -289,10 +293,10 @@ mod tests {
             let config = config(flag);
             assert!(config.worker.is_some(), "the role runs workers");
             let def = crate::folder::load(tmp.path()).expect("the folder").def;
-            for_workers(def, &config).bind(ToolSet::new()).is_ok()
+            async move { for_workers(def, &config).await.bind(ToolSet::new()).is_ok() }
         };
-        assert!(!bind(None), "off by default");
-        assert!(!bind(Some("false")));
-        assert!(bind(Some("true")));
+        assert!(!bind(None).await, "off by default");
+        assert!(!bind(Some("false")).await);
+        assert!(bind(Some("true")).await);
     }
 }

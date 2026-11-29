@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use adam_core::Timestamp;
 
+use async_trait::async_trait;
+
 use crate::lesson::{prepare, sort_newest_first};
 use crate::{
     Audience, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError, MemoryResult,
@@ -88,8 +90,9 @@ impl InProcessMemory {
     }
 }
 
+#[async_trait]
 impl Memory for InProcessMemory {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
         self.scope.validate()?;
         let now = Timestamp::now();
         let prepared = prepare(&self.scope, draft, &self.settings, now)?;
@@ -120,7 +123,7 @@ impl Memory for InProcessMemory {
         Ok(lesson)
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
         self.scope.validate()?;
         audience.validate()?;
         let scopes = self.store.scopes();
@@ -139,7 +142,7 @@ impl Memory for InProcessMemory {
         Ok(lessons)
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.scope.validate()?;
         audience.validate()?;
         let now = Timestamp::now();

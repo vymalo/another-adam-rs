@@ -20,14 +20,19 @@
 //! adapter has the same shape behind a mutex; a deployment that needs the bound to hold under
 //! concurrency runs one writer per audience, which is what the promotion pass is (ADR 0081
 //! decision 8: it runs where L1 is, in the agent's own process).
+//!
+//! [`Memory`] is an async port (ADR 0093 decision 1) and this adapter uses the driver's async API
+//! directly: it owns no runtime and blocks no thread.
 
 use adam_core::Timestamp;
 use adam_memory::{
     Audience, Lesson, LessonDraft, LessonSettings, LessonState, Memory, MemoryError, MemoryResult,
     MemoryScope, prepare, sort_lessons_newest_first,
 };
+use async_trait::async_trait;
+use futures::TryStreamExt;
 use mongodb::bson::{Bson, Document, doc, from_document, to_document};
-use mongodb::sync::{Collection, Database};
+use mongodb::{Collection, Database};
 
 /// The collection a deployment's lessons live in: one per database, so two scopes on one database
 /// stay apart by their documents' `scope` field.
@@ -67,13 +72,13 @@ impl MongoMemory {
     /// # Errors
     ///
     /// A MongoDB error, when the client cannot be built.
-    pub fn connect(
+    pub async fn connect(
         uri: &str,
         database: &str,
         settings: LessonSettings,
         scope: MemoryScope,
     ) -> Result<Self, mongodb::error::Error> {
-        let client = mongodb::sync::Client::with_uri_str(uri)?;
+        let client = mongodb::Client::with_uri_str(uri).await?;
         Self::new(
             &client.database(database),
             LESSONS_COLLECTION,
@@ -95,19 +100,18 @@ impl MongoMemory {
     }
 
     /// Every lesson of one audience in this scope, with its document id.
-    fn load(&self, audience: &Audience) -> MemoryResult<Vec<(Bson, Lesson)>> {
+    async fn load(&self, audience: &Audience) -> MemoryResult<Vec<(Bson, Lesson)>> {
         let filter = doc! {
             "scope": self.scope.as_str(),
             "audience": audience.as_str(),
         };
-        let cursor = self
+        let mut cursor = self
             .collection
             .find(filter)
-            .run()
+            .await
             .map_err(MemoryError::backend)?;
         let mut lessons = Vec::new();
-        for document in cursor {
-            let document = document.map_err(MemoryError::backend)?;
+        while let Some(document) = cursor.try_next().await.map_err(MemoryError::backend)? {
             let id = document.get("_id").cloned().unwrap_or(Bson::Null);
             let lesson: Lesson = from_document(document).map_err(|error| MemoryError::Corrupt {
                 path: format!("mongodb collection {}", self.collection.name()),
@@ -119,11 +123,12 @@ impl MongoMemory {
     }
 }
 
+#[async_trait]
 impl Memory for MongoMemory {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
         let now = Timestamp::now();
         let mut lesson = prepare(&self.scope, draft, &self.settings, now)?;
-        let existing = self.load(&lesson.audience)?;
+        let existing = self.load(&lesson.audience).await?;
         let served = existing
             .iter()
             .filter(|(_, held)| held.state.is_served())
@@ -152,24 +157,25 @@ impl Memory for MongoMemory {
                 document.insert("_id", id.clone());
                 self.collection
                     .replace_one(doc! { "_id": id }, document)
-                    .run()
+                    .await
                     .map_err(MemoryError::backend)?;
             }
             None => {
                 self.collection
                     .insert_one(document)
-                    .run()
+                    .await
                     .map_err(MemoryError::backend)?;
             }
         }
         Ok(lesson)
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
         self.scope.validate()?;
         audience.validate()?;
         let mut lessons: Vec<Lesson> = self
-            .load(audience)?
+            .load(audience)
+            .await?
             .into_iter()
             .map(|(_, lesson)| lesson)
             .filter(|lesson| lesson.state.is_served())
@@ -178,12 +184,13 @@ impl Memory for MongoMemory {
         Ok(lessons)
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.scope.validate()?;
         audience.validate()?;
         let now = Timestamp::now();
         let (id, mut lesson) = self
-            .load(audience)?
+            .load(audience)
+            .await?
             .into_iter()
             .find(|(_, held)| held.root_cause == root_cause)
             .ok_or_else(|| MemoryError::LessonNotFound(root_cause.to_owned()))?;
@@ -199,7 +206,7 @@ impl Memory for MongoMemory {
             document.insert("_id", id.clone());
             self.collection
                 .replace_one(doc! { "_id": id }, document)
-                .run()
+                .await
                 .map_err(MemoryError::backend)?;
         }
         Ok(lesson)

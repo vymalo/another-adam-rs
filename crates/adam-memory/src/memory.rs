@@ -9,6 +9,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use adam_core::Timestamp;
 
+use async_trait::async_trait;
+
 use crate::validate::{prepare, prepare_observation};
 use crate::{
     AttemptDraft, AttemptId, MemoryError, MemoryResult, Observation, Problem, Scope, Settings,
@@ -42,8 +44,9 @@ impl InProcessSiMemory {
     }
 }
 
+#[async_trait]
 impl SiMemory for InProcessSiMemory {
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
         scope.validate()?;
         let now = Timestamp::now();
         let prepared = prepare(scope, draft, &self.settings, now)?;
@@ -70,10 +73,9 @@ impl SiMemory for InProcessSiMemory {
         Ok(problem.clone())
     }
 
-    fn observe(
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem> {
@@ -83,16 +85,18 @@ impl SiMemory for InProcessSiMemory {
         let mut scopes = self.scopes();
         let problem = scopes
             .get_mut(&scope.key())
-            .and_then(|problems| problems.get_mut(root_cause))
-            .ok_or_else(|| MemoryError::ProblemNotFound(root_cause.to_owned()))?;
-        let stored = problem
+            .and_then(|problems| {
+                problems
+                    .values_mut()
+                    .find(|problem| problem.attempts.iter().any(|stored| stored.id == *attempt))
+            })
+            .ok_or_else(|| MemoryError::AttemptNotFound(attempt.to_string()))?;
+        if let Some(stored) = problem
             .attempts
             .iter_mut()
             .find(|stored| stored.id == *attempt)
-            .ok_or_else(|| {
-                MemoryError::AttemptNotFound(attempt.to_string(), root_cause.to_owned())
-            })?;
-        if stored.observed.is_none() {
+            .filter(|stored| stored.observed.is_none())
+        {
             stored.observed = Some(observation);
             stored.observed_at = Some(now);
             problem.updated = now;
@@ -100,7 +104,7 @@ impl SiMemory for InProcessSiMemory {
         Ok(problem.clone())
     }
 
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
         scope.validate()?;
         let scopes = self.scopes();
         let mut problems: Vec<Problem> = scopes
@@ -111,7 +115,7 @@ impl SiMemory for InProcessSiMemory {
         Ok(problems)
     }
 
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         scope.validate()?;
         let mut scopes = self.scopes();
         let Some(problems) = scopes.get_mut(&scope.key()) else {

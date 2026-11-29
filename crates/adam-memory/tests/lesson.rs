@@ -13,7 +13,7 @@ fn store() -> &'static InProcessLessonStore {
     STORE.get_or_init(InProcessLessonStore::new)
 }
 
-fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
+async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
     Arc::new(InProcessMemory::shared(
         plan.settings.clone(),
         scope.clone(),

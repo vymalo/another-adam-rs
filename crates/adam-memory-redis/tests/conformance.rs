@@ -35,7 +35,7 @@ fn available() -> bool {
     adam_core::testing::test_env("ADAM_TEST_REDIS_URL").is_some()
 }
 
-fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
+async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
     let url = adam_core::testing::test_env("ADAM_TEST_REDIS_URL")
         .expect("the suite checked the variable");
     Arc::new(

@@ -149,7 +149,7 @@ async fn build_agent(
     // The deployment's L2 lesson store (`MEMORY_URL`): a prepared repository's approved lessons
     // follow its `AGENTS.md` block (ADR 0081 decisions 4, 5 and 11). A store that cannot be reached
     // is a warning and no lessons (decision 12).
-    settings.memory = l2_memory(worker, &redactor);
+    settings.memory = l2_memory(worker, &redactor).await;
 
     // The agent's definition: its own files, with the extra MCP servers `ADAM_EXTRA_MCP_FILE` names
     // added (a name the agent already has is refused: exit 78). Read before the environment, because
@@ -323,7 +323,10 @@ const MEMORY_DATABASE: &str = "adam_memory";
 /// Built exactly as `bin/adam-agent` builds its own over the same variables. A store that cannot be
 /// reached, or a PostgreSQL table that cannot be created, is a warning and no lessons: the runs go
 /// on (ADR 0081 decision 12), and `prepare_workspace` shows what it always showed.
-fn l2_memory(worker: &WorkerConfig, redactor: &Redactor) -> Option<crate::tools::LessonMemory> {
+async fn l2_memory(
+    worker: &WorkerConfig,
+    redactor: &Redactor,
+) -> Option<crate::tools::LessonMemory> {
     let store = worker.memory.as_ref()?;
     let scrub = {
         let redactor = redactor.clone();
@@ -333,11 +336,11 @@ fn l2_memory(worker: &WorkerConfig, redactor: &Redactor) -> Option<crate::tools:
     let scope = adam_memory::MemoryScope::new(AGENT_NAME);
     match store {
         adam_service::MemoryStore::Postgres(url) => {
-            match adam_store_postgres::PgMemory::connect(url, settings, scope) {
+            match adam_store_postgres::PgMemory::connect(url, settings, scope).await {
                 // The table is schema version 10 of the run store's database; a deployment that
                 // shares that database has it already. `migrate` is idempotent and takes the same
                 // advisory lock, so a process that serves memory alone can create it here.
-                Ok(l2) => match l2.migrate() {
+                Ok(l2) => match l2.migrate().await {
                     Ok(()) => Some(crate::tools::LessonMemory::new(Arc::new(l2))),
                     Err(error) => {
                         tracing::warn!(%error, "the L2 memory table cannot be created; runs serve no lessons");
@@ -356,7 +359,9 @@ fn l2_memory(worker: &WorkerConfig, redactor: &Redactor) -> Option<crate::tools:
                 MEMORY_DATABASE,
                 settings,
                 scope,
-            ) {
+            )
+            .await
+            {
                 Ok(l2) => Some(crate::tools::LessonMemory::new(Arc::new(l2))),
                 Err(error) => {
                     tracing::warn!(%error, "the L2 memory cannot be reached; runs serve no lessons");

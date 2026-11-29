@@ -5,9 +5,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use adam_core::Timestamp;
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::slug::{digest, name};
@@ -32,10 +33,17 @@ struct StoredProblem {
 /// L1's only adapter: one directory, one JSON file per problem, a subdirectory per scope.
 ///
 /// A write is a temp file and a rename, so a reader never sees half a problem; a `Mutex` serialises
-/// the writers of one instance. The ADR's topology is one folder per worker (two workers with two
+/// the writers of one instance. The file work is blocking, so every call of the port runs it on a
+/// blocking thread (`tokio::task::spawn_blocking`) and a call needs a Tokio runtime to run in
+/// (ADR 0093 decision 1). The ADR's topology is one folder per worker (two workers with two
 /// folders are two L1s), so two processes are not expected to share a folder; a second process that
 /// does would race at the rename and last-writer-wins.
 pub struct FolderSiMemory {
+    inner: Arc<Folder>,
+}
+
+/// The folder itself, shared with the blocking threads that work on it.
+struct Folder {
     root: PathBuf,
     settings: Settings,
     gate: Mutex<()>,
@@ -51,24 +59,40 @@ impl FolderSiMemory {
         let root = root.into();
         fs::create_dir_all(&root).map_err(MemoryError::backend)?;
         Ok(Self {
-            root,
-            settings,
-            gate: Mutex::new(()),
+            inner: Arc::new(Folder {
+                root,
+                settings,
+                gate: Mutex::new(()),
+            }),
         })
     }
 
     /// The directory it keeps its files in.
     #[must_use]
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.inner.root
     }
 
     /// The settings it was built with.
     #[must_use]
     pub fn settings(&self) -> &Settings {
-        &self.settings
+        &self.inner.settings
     }
 
+    /// Run `work` on a blocking thread, so file I/O never holds an executor thread.
+    async fn blocking<T, F>(&self, work: F) -> MemoryResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Folder) -> MemoryResult<T> + Send + 'static,
+    {
+        let folder = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || work(&folder))
+            .await
+            .map_err(MemoryError::backend)?
+    }
+}
+
+impl Folder {
     fn gate(&self) -> MutexGuard<'_, ()> {
         self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -181,7 +205,7 @@ impl FolderSiMemory {
     }
 }
 
-impl SiMemory for FolderSiMemory {
+impl Folder {
     fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
         scope.validate()?;
         let now = Timestamp::now();
@@ -225,10 +249,10 @@ impl SiMemory for FolderSiMemory {
         Ok(problem)
     }
 
+    /// Find the problem in `scope` that holds `attempt`, and stamp it.
     fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem> {
@@ -236,28 +260,21 @@ impl SiMemory for FolderSiMemory {
         let now = Timestamp::now();
         let observation = prepare_observation(scope, observation, &self.settings)?;
         let _gate = self.gate();
-        let path = self.problem_path(scope, root_cause);
-        let Some(stored) = self.read_stored(&path)? else {
-            return Err(MemoryError::ProblemNotFound(root_cause.to_owned()));
+        let Some((path, mut problem)) = self
+            .list_stored(scope)?
+            .into_iter()
+            .find(|(_, problem)| problem.attempts.iter().any(|stored| stored.id == *attempt))
+        else {
+            return Err(MemoryError::AttemptNotFound(attempt.to_string()));
         };
-        self.owned(&stored, scope, &path)?;
-        if stored.problem.root_cause != root_cause {
-            return Err(MemoryError::Corrupt {
-                path: path.display().to_string(),
-                reason: "the file holds another root cause".to_owned(),
-            });
-        }
-        let mut problem = stored.problem;
-        let stored_attempt = problem
+        if let Some(stored) = problem
             .attempts
             .iter_mut()
             .find(|stored| stored.id == *attempt)
-            .ok_or_else(|| {
-                MemoryError::AttemptNotFound(attempt.to_string(), root_cause.to_owned())
-            })?;
-        if stored_attempt.observed.is_none() {
-            stored_attempt.observed = Some(observation);
-            stored_attempt.observed_at = Some(now);
+            .filter(|stored| stored.observed.is_none())
+        {
+            stored.observed = Some(observation);
+            stored.observed_at = Some(now);
             problem.updated = now;
             self.write_stored(
                 &path,
@@ -313,5 +330,36 @@ impl SiMemory for FolderSiMemory {
             }
         }
         Ok(removed)
+    }
+}
+
+#[async_trait]
+impl SiMemory for FolderSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        let scope = scope.clone();
+        self.blocking(move |folder| folder.record(&scope, draft))
+            .await
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        let (scope, attempt) = (scope.clone(), attempt.clone());
+        self.blocking(move |folder| folder.observe(&scope, &attempt, observation))
+            .await
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        let scope = scope.clone();
+        self.blocking(move |folder| folder.recall(&scope)).await
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        let scope = scope.clone();
+        self.blocking(move |folder| folder.sweep(&scope, before))
+            .await
     }
 }
