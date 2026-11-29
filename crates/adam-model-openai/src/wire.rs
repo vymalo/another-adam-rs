@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 use adam_model::{
     ContentPart, FinishReason, ImageData, ImageRef, Message, ModelDelta, ModelError, ModelProfiles,
     ModelRequest, ModelResponse, ProviderTurn, ReasoningEffort, ReasoningWire, ToolCall,
-    ToolChoice, Usage, strip_adam_member,
+    ToolChoice, Usage, Wire, strip_adam_member,
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::errors::from_error_object;
 use crate::{MaxTokensField, ReasoningField};
+use adam_model_http::from_error_object;
 
 /// The members of a body that the runtime owns: `MODEL_EXTRA_BODY` may not set them.
 pub(crate) const RESERVED_BODY_KEYS: [&str; 5] =
@@ -488,7 +488,7 @@ fn wire_message<'a>(
             // produced them: a run that switched model drops them.
             let bound = provider
                 .as_ref()
-                .filter(|turn| turn.is_bound_to(model, endpoint));
+                .filter(|turn| turn.is_bound_to(model, Wire::Chat, endpoint));
             let mut wire_calls = Vec::with_capacity(tool_calls.len());
             for call in tool_calls {
                 // A call whose text was not JSON goes back as `{}`: the text is not echoed.
@@ -676,8 +676,10 @@ pub(crate) fn parse_completion(body: &[u8]) -> Result<ModelResponse, ModelError>
         *provider = Some(ProviderTurn {
             model: String::new(),
             endpoint: String::new(),
+            wire: Wire::Chat,
             members: opaque,
             reasoning: raw,
+            items: Vec::new(),
         });
     }
     Ok(response)
@@ -1200,8 +1202,10 @@ impl Assembler {
             *provider = Some(ProviderTurn {
                 model: String::new(),
                 endpoint: String::new(),
+                wire: Wire::Chat,
                 members: self.message_members,
                 reasoning: self.reasoning_raw,
+                items: Vec::new(),
             });
         }
         Ok(response)

@@ -11,6 +11,16 @@ gateway that mirrors that protocol. Agents hold an `adam_model::DynModel` and
 never see this crate's types. Retries are not done here: failures map onto
 `ModelError` and the runtime decides.
 
+It is the **chat wire** of [ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md):
+the request body and the reading of chat chunks live here (`src/wire.rs`), and everything the
+wires share (the HTTP client, the credentials asked for each call, the `401` retry, the refusal and
+status mapping, the SSE framing and its caps, the CA roots, the endpoint id) lives in
+[`adam-model-http`](../adam-model-http/README.md) (slice W0, no behaviour change). The public
+names below are unchanged: `ExtraRoots`, `MAX_CA_FILE_BYTES` and `endpoint_for_logs` are
+re-exported, and `OpenAiConfigError` is now an alias of `adam_model_http::HttpConfigError` (same
+variants, same classes). The suite every wire passes, `model_client_conformance!`, runs over this
+client in `tests/conformance.rs` ([`adam-model-testkit`](../adam-model-testkit/README.md)).
+
 ## API at a glance
 
 | Item | What |
@@ -23,7 +33,7 @@ never see this crate's types. Retries are not done here: failures map onto
 | `ReasoningField` | `ReasoningContent` (`reasoning_content`) or `Reasoning` (`reasoning`): the member that carries reasoning when a client echoes it |
 | `MaxTokensField` | `MaxTokens` (default) or `MaxCompletionTokens`, for models that want the newer field name |
 | `ExtraRoots`, `OpenAiCompatible::with_extra_roots(&roots)` | `MODEL_CA_FILE` ([ADR 0067](../../docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md) decision 9): `ExtraRoots::read(path)` or `from_pem(bytes)` reads a PEM bundle and checks it with the TLS backend (a file that cannot be read, is not PEM, holds no certificate or one the backend refuses is `InvalidCaFile`); `with_extra_roots` builds the client again trusting them **beside** the default roots, for the model endpoint only. `Debug` says how many |
-| `OpenAiConfigError` | invalid configuration: `InvalidBaseUrl`, `InvalidHeader`, `InvalidApiKey`, `ReservedBodyKey`, `InvalidCaFile { reason, source }`, `CaFileTooLarge { limit }` (a file over `MAX_CA_FILE_BYTES`, 1 MiB, not read past it), `CredentialHeader` (an `extra_headers` entry named `authorization` or `proxy-authorization`), `Client`; the last four are new and the enum is `#[non_exhaustive]`; see *Errors* |
+| `OpenAiConfigError` | `= adam_model_http::HttpConfigError`: invalid configuration: `InvalidBaseUrl`, `InvalidHeader`, `InvalidApiKey`, `ReservedBodyKey`, `InvalidCaFile { reason, source }`, `CaFileTooLarge { limit }` (a file over `MAX_CA_FILE_BYTES`, 1 MiB, not read past it), `CredentialHeader` (an `extra_headers` entry named `authorization` or `proxy-authorization`), `Client`; the last four are new and the enum is `#[non_exhaustive]`; see *Errors* |
 
 ```rust
 use std::sync::Arc;
@@ -109,7 +119,7 @@ on the message and on each call, and sends it back value for value:
 |---|---|
 | parse, completion | the unknown members of `choices[0].message` and of each `tool_calls[i]` (`extra_content`, and siblings) go into `Message::Assistant.provider.members` and `ToolCall.opaque`. The modelled members are not opaque: `role`, `content`, `tool_calls`, `reasoning_content`, `reasoning`, and the output-only `refusal`, `audio`, `function_call`, `annotations` on the message; `id`, `type`, `function` on the call |
 | parse, stream | a delta's own unknown members go to the message (the same filter); its unknown members on a tool call are accumulated per call (last value wins per key) and reach the finished call. A final chunk shaped as a whole `message` instead of a `delta` contributes its unknown members too — no provider we test sends one, so that path is defensive |
-| build | the members go out on the assistant message and on each call **only when the turn is bound to the request's model alias and endpoint**; the modelled keys win on a collision |
+| build | the members go out on the assistant message and on each call **only when the turn is bound to the request's model alias, to this wire (`Wire::Chat`) and to the endpoint** (`ProviderTurn::is_bound_to`, ADR 0097 W1: a turn another wire produced, and its `items`, are never sent here; a turn recorded before the wire existed is chat completions'); the modelled keys win on a collision |
 | adam's maker | `extra_content.adam` is adam's own ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md)). A build never sends `Message::Assistant.extra_content` or `Message::Tool.extra_content` (adam-only: another maker's members belong to the bound `provider.members` and go only to the model that produced them); a bound turn's members go out with adam's maker stripped, and none left means no member. A parse, streamed or not, drops only that key from the message's members and from each call's before the turn is recorded (a provider's empty `extra_content` stays as sent) |
 | provenance | a parse does not know either, so it leaves the turn unstamped; the client stamps `req.model` and its endpoint id in `complete` and in the streamed `Finished` |
 
@@ -119,13 +129,14 @@ every request that carries it. A signature is not one of them. `tool_call_id` is
 cannot collide with an assistant message's fields and replaying it is harmless — and both modelled
 sets name the same keys.
 
-The endpoint id is `openai:` and the first 16 hexadecimal digits of the SHA-256 of the client's
+The endpoint id is `openai:` (this wire's prefix: each wire has its own, so two wires on one base
+URL never share a binding, and journals written before the other wires existed still bind) and the first 16 hexadecimal digits of the SHA-256 of the client's
 normalised `base_url`, computed once when the client is built. It is not a secret, but a fingerprint
 of the base URL: it confirms a guess. **It cannot separate two clients on one base URL** — two
 tenants behind one gateway URL, told apart by an `extra_headers` value or a credential, are one
 endpoint to this carrier, and a signature from one would be sent to the other. A deployment that
 needs that separation must give each tenant a distinct base URL (a distinct path or host); a
-deployment-set endpoint id is a follow-up. A run that changes model or endpoint drops the old turn's
+deployment-set endpoint id is a follow-up. A run that changes model, wire or endpoint drops the old turn's
 members: they never reach another model. A message with no carrier is the bytes it always was.
 
 A **reasoning block** (a `reasoning` or `reasoning_content` value that is an object or array, not
@@ -384,7 +395,11 @@ adds roots to it. The crate reads no variable itself: `MODEL_CA_FILE` is read by
 | `ADAM_TEST_OPENAI_API_KEY` | its key |
 | `ADAM_TEST_OPENAI_MODEL` | model alias (default `gpt-4o-mini`) |
 
-`tests/live.rs` is not run in CI. No conformance testkit exists for `ModelClient` yet.
+`tests/live.rs` is not run in CI.
+
+* `tests/conformance.rs` (ADR 0097 W0): the chat client through `model_client_conformance!` (text, streamed text equal to the complete answer, a tool call round trip, a streamed tool call, usage with cached tokens, a refusal as a content-filter finish, each failing status by class, the same input the same bytes), with this wire's bodies as the fixture. No network.
+* `tests/provider_binding.rs` (ADR 0097 W1): a chat turn is written without `wire` or `items` and replayed to its own binding; what another wire produced, with its items, is never sent to a chat request; a turn from another endpoint is rendered neutral.
+* The unit tests of the parts that moved to `adam-model-http` (the SSE parser and its caps, the status mapping, `Retry-After`, the body cap, the TLS-failure walk) moved with them and are unchanged; `tests/http.rs`, `refusals.rs`, `credentials.rs`, `injector.rs`, `request_signature.rs`, `ca_file.rs` and `wiremock_compose.rs` were not touched.
 
 ## See also
 

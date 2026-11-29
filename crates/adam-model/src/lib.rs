@@ -98,7 +98,7 @@ pub use client::{DynModel, ModelClient};
 pub use credentials::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, FIRST_PARK, InjectedRun,
     MAX_PARK, MODEL_LOCKED_SLUG, ModelCredentials, OVER_LIMIT_SLUG, Park, ProblemType, RUN_HEADER,
-    Refusal, Rejection, RenewingCredentials, StaticBearer,
+    Refusal, Rejection, RenewingCredentials, StaticBearer, StaticKeyHeader,
 };
 pub use error::ModelError;
 pub use mock::{MockModel, RecordedCall};
@@ -115,6 +115,6 @@ pub use signed::{KeySource, SignedRequests, TURN_SIGNATURE_HEADER, request_targe
 pub use types::{
     ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,
     ImageOrigin, ImageRef, InputModalities, Message, ModelDelta, ModelRequest, ModelResponse,
-    ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, human_bytes,
+    ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, Wire, human_bytes,
     is_credential_header, strip_adam_member, type_word,
 };

@@ -10,11 +10,7 @@ use serde_json::Value;
 const BODY_SNIPPET: usize = 500;
 
 /// Map a non-2xx response.
-pub(crate) fn from_http(
-    status: StatusCode,
-    retry_after: Option<Duration>,
-    body: &str,
-) -> ModelError {
+pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) -> ModelError {
     let parsed: Option<Value> = serde_json::from_str(body).ok();
     let detail = parsed
         .as_ref()
@@ -65,7 +61,7 @@ fn is_problem_json(content_type: Option<&str>) -> bool {
 ///   a member that is not a string), and a body that is not a JSON object.
 ///
 /// The slug is the only part of a refusal's body an error keeps.
-pub(crate) fn problem_type(content_type: Option<&str>, body: &str) -> ProblemType {
+pub fn problem_type(content_type: Option<&str>, body: &str) -> ProblemType {
     if !is_problem_json(content_type) || body.trim().is_empty() {
         return ProblemType::Absent;
     }
@@ -98,7 +94,7 @@ pub(crate) fn problem_type(content_type: Option<&str>, body: &str) -> ProblemTyp
 ///
 /// Such an object is the upstream model's, never the gateway's refusal: a gateway refuses before a
 /// response streams, so a refusal is always an HTTP answer ([`from_http`]), and nothing here parks.
-pub(crate) fn from_error_object(value: &Value) -> ModelError {
+pub fn from_error_object(value: &Value) -> ModelError {
     let detail = error_message(value).unwrap_or_else(|| snippet(&value.to_string()));
     let message = format!("error in response body: {detail}");
     if is_context_length(value) {
@@ -118,7 +114,7 @@ pub(crate) fn from_error_object(value: &Value) -> ModelError {
 /// Parse a `Retry-After` header: delay-seconds, or an HTTP-date. A number of seconds too large for
 /// a `u64` is the longest wait there is, not none: the endpoint asked for a long one (a park clamps
 /// it, `adam_model::MAX_PARK`).
-pub(crate) fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
+pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     let value = value.trim();
     if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
         return Some(Duration::from_secs(

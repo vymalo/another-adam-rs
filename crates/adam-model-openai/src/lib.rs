@@ -93,59 +93,37 @@
 
 #![warn(missing_docs)]
 
-mod errors;
 mod sse;
 mod wire;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
-use adam_error::{BoxError, Classify, ErrorClass};
 use adam_model::{
-    AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, InputModalities,
-    MODEL_LOCKED_SLUG, Message, ModelClient, ModelDelta, ModelError, ModelProfile, ModelProfiles,
-    ModelRequest, ModelResponse, OVER_LIMIT_SLUG, Park, Refusal, Rejection, StaticBearer,
+    DynCredentials, InputModalities, Message, ModelClient, ModelDelta, ModelError, ModelProfile,
+    ModelProfiles, ModelRequest, ModelResponse, StaticBearer, Wire,
 };
+// What the wires share lives in `adam-model-http`; these are re-exported so this crate's public API
+// is what it was.
+pub use adam_model_http::{ExtraRoots, MAX_CA_FILE_BYTES, endpoint_for_logs};
+use adam_model_http::{HttpConfigError, HttpEndpoint, Post, Settings, read_body};
 use async_trait::async_trait;
-use bytes::Bytes;
 use futures::stream::{BoxStream, StreamExt};
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
 
-/// `url` as a log line may show it: its scheme, host and port, nothing else. A gateway's address is
-/// often a secret of the deployment (an internal host, a path that names a tenant, a key in the
-/// query or the user part), so no `Debug` of this crate or of a configuration built on it prints
-/// more. `"<unset>"` for a blank `url` and `"<set>"` for one that is not an absolute URL with a
-/// host, which says that something is configured and nothing of what.
-#[must_use]
-pub fn endpoint_for_logs(url: &str) -> String {
-    let url = url.trim();
-    if url.is_empty() {
-        return "<unset>".to_owned();
-    }
-    match reqwest::Url::parse(url) {
-        Ok(parsed) => match parsed.host_str() {
-            Some(host) => match parsed.port() {
-                Some(port) => format!("{}://{host}:{port}", parsed.scheme()),
-                None => format!("{}://{host}", parsed.scheme()),
-            },
-            None => "<set>".to_owned(),
-        },
-        Err(_) => "<set>".to_owned(),
-    }
-}
+/// The prefix of the id of a chat-completions endpoint. A journal written before the other wires
+/// existed holds ids with it, and they must still bind.
+const ENDPOINT_PREFIX: &str = "openai";
 
 /// The stable id of the endpoint at `base`: `openai:` and the first 16 hexadecimal digits of the
-/// SHA-256 of the normalised base URL. A provider's opaque members go back only to the endpoint
-/// (and model alias) that produced them, and this is how a client recognises its own. It is not a
-/// secret, but a fingerprint of the base URL: it confirms a guess.
+/// SHA-256 of the normalised base URL ([`adam_model_http::endpoint_id`]). The other wires have a
+/// prefix of their own, so two wires on one URL never share a binding.
+#[cfg(test)]
 fn endpoint_id(base: &str) -> String {
-    use sha2::{Digest as _, Sha256};
-    let digest = Sha256::digest(base.as_bytes());
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("openai:{}", &hex[..16])
+    adam_model_http::endpoint_id(ENDPOINT_PREFIX, base)
 }
 
 /// Configuration of an [`OpenAiCompatible`] client.
@@ -221,91 +199,21 @@ impl ReasoningField {
     }
 }
 
-/// The configuration could not be turned into a client.
-///
-/// Classified as [`ErrorClass::Invalid`] (the configuration is wrong), except
-/// [`Client`](Self::Client), which is [`ErrorClass::Internal`]. No message carries the URL or
-/// the key, which may hold credentials.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum OpenAiConfigError {
-    /// `base_url` is not an absolute http(s) URL.
-    #[error("invalid base_url: {reason}")]
-    InvalidBaseUrl {
-        /// What is wrong with it.
-        reason: String,
-        /// The parser's own error, when there is one.
-        #[source]
-        source: Option<BoxError>,
-    },
-    /// An entry of `extra_headers` is not a valid HTTP header.
-    #[error("invalid header `{0}`")]
-    InvalidHeader(String),
-    /// The API key contains characters that cannot appear in a header.
-    #[error("api_key is not a valid bearer token")]
-    InvalidApiKey,
-    /// The extra request body sets a member the runtime owns.
-    #[error("the extra request body may not set `{0}`: the runtime owns it")]
-    ReservedBodyKey(String),
-    /// The CA file of the model endpoint (`MODEL_CA_FILE`) cannot be used: it cannot be read, is
-    /// not PEM, holds no certificate, or holds one the TLS backend refuses.
-    #[error("the model endpoint's CA file cannot be used: {reason}")]
-    InvalidCaFile {
-        /// What is wrong with it.
-        reason: String,
-        /// The reader's or the TLS backend's own error, when there is one.
-        #[source]
-        source: Option<BoxError>,
-    },
-    /// The CA file of the model endpoint is larger than [`MAX_CA_FILE_BYTES`]: no bundle of
-    /// roots is, so it is not one.
-    #[error("the model endpoint's CA file is over {limit} bytes")]
-    CaFileTooLarge {
-        /// The cap, [`MAX_CA_FILE_BYTES`].
-        limit: u64,
-    },
-    /// An entry of `extra_headers` names a header that carries a credential (`authorization`,
-    /// `proxy-authorization`): credentials come from the provider alone ([ADR 0058], and ADR 0067
-    /// decision 1: with an injector nothing in the process may send one).
-    ///
-    /// [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
-    #[error("extra header `{0}` carries a credential: credentials come from the provider")]
-    CredentialHeader(String),
-    /// The HTTP client could not be built (for example, no TLS backend).
-    #[error("could not build the HTTP client")]
-    Client(#[source] BoxError),
-}
-
-impl Classify for OpenAiConfigError {
-    fn class(&self) -> ErrorClass {
-        match self {
-            Self::InvalidBaseUrl { .. }
-            | Self::InvalidHeader(_)
-            | Self::InvalidApiKey
-            | Self::InvalidCaFile { .. }
-            | Self::CaFileTooLarge { .. }
-            | Self::CredentialHeader(_)
-            | Self::ReservedBodyKey(_) => ErrorClass::Invalid,
-            Self::Client(_) => ErrorClass::Internal,
-        }
-    }
-}
+/// The configuration could not be turned into a client: the shared [`HttpConfigError`] of the wires
+/// (the URL, a header, the key, the extra body, the CA file, the HTTP client). Classified
+/// [`ErrorClass::Invalid`](adam_model::ErrorClass::Invalid), except the client itself, which is
+/// `Internal`. No message carries the URL or the key.
+pub type OpenAiConfigError = HttpConfigError;
 
 /// A [`ModelClient`] for any OpenAI-compatible chat-completions endpoint.
 ///
 /// Cheap to clone; clones share one connection pool.
 #[derive(Clone)]
 pub struct OpenAiCompatible {
-    http: reqwest::Client,
-    /// What the HTTP client was built with, so [`with_extra_roots`](Self::with_extra_roots) can
-    /// build it again.
-    default_headers: HeaderMap,
-    url: String,
-    /// The stable id of the endpoint, from its base URL: what a provider's opaque members are
-    /// bound to, beside the model alias. Not a secret, but a fingerprint of the base URL: it
-    /// confirms a guess.
-    endpoint: String,
-    credentials: DynCredentials,
+    /// The HTTP of the endpoint, shared by the wires (`adam-model-http`): the URL, the credentials
+    /// and the stable id of the endpoint (what a provider's opaque members are bound to, beside
+    /// the model alias and the wire).
+    http: HttpEndpoint,
     timeout: Duration,
     max_tokens_field: MaxTokensField,
     extra_body: Option<serde_json::Map<String, serde_json::Value>>,
@@ -326,7 +234,7 @@ pub const PROVIDER: &str = "openai";
 impl fmt::Debug for OpenAiCompatible {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OpenAiCompatible")
-            .field("url", &endpoint_for_logs(&self.url))
+            .field("url", &endpoint_for_logs(self.http.url()))
             // A provider's own `Debug` decides what it shows; the shipped ones show no value.
             .field("credentials", &"[provider]")
             .field("timeout", &self.timeout)
@@ -355,57 +263,32 @@ impl fmt::Debug for OpenAiCompatible {
 impl OpenAiCompatible {
     /// Build a client. Validates the URL and headers; makes no network call.
     pub fn new(config: OpenAiConfig) -> Result<Self, OpenAiConfigError> {
-        let base = config.base_url.trim().trim_end_matches('/');
-        let parsed = reqwest::Url::parse(base).map_err(|e| OpenAiConfigError::InvalidBaseUrl {
-            reason: e.to_string(),
-            source: Some(Box::new(e)),
-        })?;
-        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-            return Err(OpenAiConfigError::InvalidBaseUrl {
-                reason: "expected an absolute http(s) URL".into(),
-                source: None,
-            });
-        }
-
-        let mut headers = HeaderMap::new();
-        for (name, value) in &config.extra_headers {
-            let header_name = HeaderName::from_bytes(name.as_bytes())
-                .map_err(|_| OpenAiConfigError::InvalidHeader(name.clone()))?;
-            if header_name == reqwest::header::AUTHORIZATION
-                || header_name == reqwest::header::PROXY_AUTHORIZATION
-            {
-                return Err(OpenAiConfigError::CredentialHeader(name.clone()));
-            }
-            let mut header_value = HeaderValue::from_str(value)
-                .map_err(|_| OpenAiConfigError::InvalidHeader(name.clone()))?;
-            header_value.set_sensitive(true);
-            headers.insert(header_name, header_value);
-        }
         // The key is no default header: it is the default provider (ADR 0058), asked for each call
         // like any other, so `with_credentials` replaces it. Checked here, so a bad key still fails
         // at build time and never at the first call.
         let key = config.api_key.expose_secret();
-        if !key.is_empty() {
-            HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| OpenAiConfigError::InvalidApiKey)?;
+        let key_error = if key.is_empty() {
+            None
+        } else {
+            HeaderValue::from_str(&format!("Bearer {key}")).err()
+        };
+        let http = HttpEndpoint::new(
+            &Settings {
+                base_url: &config.base_url,
+                path: "/chat/completions",
+                endpoint_prefix: ENDPOINT_PREFIX,
+                user_agent: concat!("adam-model-openai/", env!("CARGO_PKG_VERSION")),
+                timeout: config.timeout,
+                extra_headers: &config.extra_headers,
+            },
+            Arc::new(StaticBearer::new(config.api_key.clone())),
+        )?;
+        if key_error.is_some() {
+            return Err(OpenAiConfigError::InvalidApiKey);
         }
-
-        let http = build_http(&headers, config.timeout, None)
-            .map_err(|e| OpenAiConfigError::Client(Box::new(e)))?;
 
         Ok(Self {
             http,
-            default_headers: headers,
-            // As the URL parser writes it, so the request target a signature names
-            // (`adam_model::request_target`) is the one sent.
-            url: reqwest::Url::parse(&format!("{base}/chat/completions"))
-                .map_err(|e| OpenAiConfigError::InvalidBaseUrl {
-                    reason: e.to_string(),
-                    source: Some(Box::new(e)),
-                })?
-                .to_string(),
-            endpoint: endpoint_id(base),
-            credentials: Arc::new(StaticBearer::new(config.api_key.clone())),
             timeout: config.timeout,
             max_tokens_field: MaxTokensField::default(),
             extra_body: None,
@@ -511,7 +394,7 @@ impl OpenAiCompatible {
             extra_body: self.extra_body.as_ref(),
             echo_reasoning: self.echo_reasoning,
             prompt_cache_key: self.prompt_cache_key,
-            endpoint: &self.endpoint,
+            endpoint: self.http.endpoint(),
             profiles: Some(self.profiles.as_ref()),
         }
     }
@@ -545,7 +428,10 @@ impl OpenAiCompatible {
                     .is_some_and(|members| !members.is_empty())
             });
             if provider.as_ref().is_some_and(|turn| {
-                turn.members.is_empty() && turn.reasoning.is_none() && !calls_opaque
+                turn.members.is_empty()
+                    && turn.reasoning.is_none()
+                    && turn.items.is_empty()
+                    && !calls_opaque
             }) {
                 *provider = None;
             }
@@ -556,7 +442,8 @@ impl OpenAiCompatible {
         } = &mut response.message
         {
             provider.model = model.to_owned();
-            self.endpoint.clone_into(&mut provider.endpoint);
+            provider.wire = Wire::Chat;
+            self.http.endpoint().clone_into(&mut provider.endpoint);
         }
         response
     }
@@ -574,7 +461,7 @@ impl OpenAiCompatible {
     /// more with new headers; a second `401` is the call's answer.
     #[must_use]
     pub fn with_credentials(mut self, credentials: DynCredentials) -> Self {
-        self.credentials = credentials;
+        self.http = self.http.with_credentials(credentials);
         self
     }
 
@@ -586,8 +473,7 @@ impl OpenAiCompatible {
     ///
     /// [`OpenAiConfigError::InvalidCaFile`] when the TLS backend refuses them.
     pub fn with_extra_roots(mut self, roots: &ExtraRoots) -> Result<Self, OpenAiConfigError> {
-        self.http = build_http(&self.default_headers, self.timeout, Some(roots))
-            .map_err(|e| ca_error("the TLS backend refused it", Some(Box::new(e))))?;
+        self.http = self.http.with_extra_roots(roots)?;
         Ok(self)
     }
 
@@ -602,374 +488,16 @@ impl OpenAiCompatible {
         prompt_statement: Option<&adam_model::PromptStatement>,
         call_headers: &BTreeMap<String, String>,
     ) -> Result<reqwest::Response, ModelError> {
-        let body = Bytes::from(body);
-        let call_headers = request_headers(call_headers)?;
-        let mut attempt = 0;
-        let response = loop {
-            let call = CredentialRequest {
-                method: "POST",
-                url: &self.url,
-                attempt,
+        self.http
+            .post(Post {
+                body: &body,
+                streaming,
+                model,
                 run,
                 prompt_statement,
-                body: &body,
-            };
-            let credentials = self.credentials.headers(call).await?;
-            let mut request = self
-                .http
-                .post(&self.url)
-                .headers(call_headers.clone())
-                .headers(credential_headers(&credentials)?)
-                .header(CONTENT_TYPE, "application/json")
-                .body(body.clone());
-            if streaming {
-                request = request.header(ACCEPT, "text/event-stream");
-            } else {
-                request = request.timeout(self.timeout);
-            }
-
-            // For streams the timeout covers only the wait for response headers.
-            let response = tokio::time::timeout(self.timeout, request.send())
-                .await
-                .map_err(|_| {
-                    ModelError::transient(format!("no response within {:?}", self.timeout))
-                })?
-                .map_err(transport_error)?;
-            if response.status() != reqwest::StatusCode::UNAUTHORIZED || attempt > 0 {
-                break response;
-            }
-            let rejection = rejection_of(&response);
-            if self.credentials.rejected(call, &rejection).await == AfterRejection::GiveUp {
-                break response;
-            }
-            attempt += 1;
-        };
-
-        let status = response.status();
-        if status.is_success() {
-            return Ok(response);
-        }
-        let retry_after = response
-            .headers()
-            .get(reqwest::header::RETRY_AFTER)
-            .and_then(|v| v.to_str().ok())
-            .and_then(|v| errors::parse_retry_after(v, SystemTime::now()));
-        let content_type = response
-            .headers()
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned);
-        let text = tokio::time::timeout(self.timeout, read_body(response))
+                headers: call_headers,
+            })
             .await
-            .ok()
-            .and_then(Result::ok)
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default();
-        // A refusal (ADR 0067 decision 3) is read by its problem type, and its provider says whether
-        // it parks the run. A gateway refuses before a response streams, so this is the only place
-        // a refusal is read: an error object inside a stream is the upstream model's (`sse.rs`,
-        // `errors::from_error_object`) and never parks.
-        if status.as_u16() >= 400 {
-            let refusal = Refusal::new(status.as_u16())
-                .with_problem(errors::problem_type(content_type.as_deref(), &text))
-                .with_retry_after(retry_after);
-            let park = self.credentials.parks(&refusal);
-            // A `402` is the person's usage limit reached for the model the call named, whatever the
-            // gateway called it (`over_limit`, `model_locked`, or no problem document): a run with
-            // another model tries it, and parks until it is woken when none is left (ADR 0067
-            // decision 3, amended 2026-11-25).
-            if refusal.status == 402 && park != Park::No {
-                return Err(ModelError::Refused {
-                    status: 402,
-                    slug: Some(OVER_LIMIT_SLUG.to_owned()),
-                    retry_after: refusal.retry_after,
-                    park,
-                });
-            }
-            if refusal.slug() == Some(MODEL_LOCKED_SLUG) {
-                return Err(ModelError::ModelLocked {
-                    model: model.to_owned(),
-                });
-            }
-            match park {
-                Park::No => {}
-                // The status, the slug and the wait only: the body and the headers stay here.
-                park => {
-                    return Err(ModelError::Refused {
-                        status: refusal.status,
-                        slug: refusal.slug().map(str::to_owned),
-                        retry_after: refusal.retry_after,
-                        park,
-                    });
-                }
-            }
-        }
-        Err(errors::from_http(status, retry_after, &text))
-    }
-}
-
-/// The HTTP client of the model endpoint: `headers` on every request, no redirect, and `roots`
-/// trusted beside the default roots.
-fn build_http(
-    headers: &HeaderMap,
-    timeout: Duration,
-    roots: Option<&ExtraRoots>,
-) -> Result<reqwest::Client, reqwest::Error> {
-    let mut builder = reqwest::Client::builder()
-        .default_headers(headers.clone())
-        .user_agent(concat!("adam-model-openai/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(timeout)
-        // Never replay a POST carrying credentials somewhere else.
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some(roots) = roots {
-        builder = builder.tls_certs_merge(roots.0.iter().cloned());
-    }
-    builder.build().map_err(reqwest::Error::without_url)
-}
-
-/// The largest CA file [`ExtraRoots::read`] reads: 1 MiB, far above any bundle of roots.
-pub const MAX_CA_FILE_BYTES: u64 = 1 << 20;
-
-fn ca_error(reason: &str, source: Option<BoxError>) -> OpenAiConfigError {
-    OpenAiConfigError::InvalidCaFile {
-        reason: reason.to_owned(),
-        source,
-    }
-}
-
-/// Certificates trusted for the model endpoint beside the default roots: the PEM file of
-/// `MODEL_CA_FILE` ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
-/// decision 9), for [`OpenAiCompatible::with_extra_roots`]. Only the model endpoint's client
-/// trusts them. Its `Debug` says how many.
-#[derive(Clone)]
-pub struct ExtraRoots(Vec<reqwest::Certificate>);
-
-impl ExtraRoots {
-    /// The certificates of a PEM bundle. Checked here, with the TLS backend, so a bad file fails
-    /// at startup and never at the first call.
-    ///
-    /// # Errors
-    ///
-    /// [`OpenAiConfigError::InvalidCaFile`] when the text is not PEM, holds no certificate, or
-    /// holds one the TLS backend refuses.
-    pub fn from_pem(pem: &[u8]) -> Result<Self, OpenAiConfigError> {
-        let certs = reqwest::Certificate::from_pem_bundle(pem)
-            .map_err(|e| ca_error("it is not PEM", Some(Box::new(e.without_url()))))?;
-        if certs.is_empty() {
-            return Err(ca_error("it holds no certificate", None));
-        }
-        let roots = Self(certs);
-        build_http(&HeaderMap::new(), Duration::from_secs(1), Some(&roots)).map_err(|e| {
-            ca_error(
-                "it holds a certificate the TLS backend refuses",
-                Some(Box::new(e)),
-            )
-        })?;
-        Ok(roots)
-    }
-
-    /// The certificates of the PEM file at `path`.
-    ///
-    /// # Errors
-    ///
-    /// [`OpenAiConfigError::InvalidCaFile`] when the file cannot be read, or as
-    /// [`from_pem`](Self::from_pem); [`OpenAiConfigError::CaFileTooLarge`] for a file over
-    /// [`MAX_CA_FILE_BYTES`], which is not read past the cap.
-    pub fn read(path: &std::path::Path) -> Result<Self, OpenAiConfigError> {
-        use std::io::Read as _;
-        let unreadable = |e: std::io::Error| {
-            let reason = format!("it cannot be read: {e}");
-            ca_error(&reason, Some(Box::new(e)))
-        };
-        let file = std::fs::File::open(path).map_err(unreadable)?;
-        let mut pem = Vec::new();
-        file.take(MAX_CA_FILE_BYTES + 1)
-            .read_to_end(&mut pem)
-            .map_err(unreadable)?;
-        if pem.len() as u64 > MAX_CA_FILE_BYTES {
-            return Err(OpenAiConfigError::CaFileTooLarge {
-                limit: MAX_CA_FILE_BYTES,
-            });
-        }
-        Self::from_pem(&pem)
-    }
-
-    /// How many certificates.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    /// Whether there is none (never, for a value [`from_pem`](Self::from_pem) gave).
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl fmt::Debug for ExtraRoots {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("ExtraRoots").field(&self.0.len()).finish()
-    }
-}
-
-/// The most bytes one response body may carry, read whole or streamed.
-pub(crate) const MAX_BODY_BYTES: usize = 16 << 20;
-
-/// Read a response body, refusing one over [`MAX_BODY_BYTES`] before it grows past it.
-async fn read_body(mut response: reqwest::Response) -> Result<Vec<u8>, ModelError> {
-    let mut body = BoundedBody::new(MAX_BODY_BYTES);
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_BODY_BYTES as u64)
-    {
-        return Err(body.over());
-    }
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
-        body.push(&chunk)?;
-    }
-    Ok(body.bytes)
-}
-
-/// A body being read under a cap.
-struct BoundedBody {
-    bytes: Vec<u8>,
-    cap: usize,
-}
-
-impl BoundedBody {
-    fn new(cap: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            cap,
-        }
-    }
-
-    fn push(&mut self, chunk: &[u8]) -> Result<(), ModelError> {
-        if self.bytes.len() + chunk.len() > self.cap {
-            return Err(self.over());
-        }
-        self.bytes.extend_from_slice(chunk);
-        Ok(())
-    }
-
-    fn over(&self) -> ModelError {
-        ModelError::protocol(format!("the model sent a body over {} bytes", self.cap))
-    }
-}
-
-/// The headers one call asks for ([`ModelRequest::headers`]): none that looks like a credential or
-/// frames the request, so a hook can never set the model's key. Values are hidden from `Debug`.
-fn request_headers(headers: &BTreeMap<String, String>) -> Result<HeaderMap, ModelError> {
-    const FRAMING: [&str; 5] = [
-        "content-type",
-        "content-length",
-        "accept",
-        "host",
-        "transfer-encoding",
-    ];
-    let mut out = HeaderMap::new();
-    for (name, value) in headers {
-        if adam_model::is_credential_header(name)
-            || FRAMING.iter().any(|f| name.eq_ignore_ascii_case(f))
-        {
-            return Err(ModelError::invalid_request(format!(
-                "the request asks for a header that cannot be sent: {name}"
-            )));
-        }
-        let refused =
-            || ModelError::invalid_request(format!("the request's header is not valid: {name}"));
-        let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| refused())?;
-        let mut header_value = HeaderValue::from_str(value).map_err(|_| refused())?;
-        header_value.set_sensitive(true);
-        out.insert(header_name, header_value);
-    }
-    Ok(out)
-}
-
-/// The headers a provider gave, as a request's: names checked, values sensitive (never in `Debug`).
-/// A provider may not set the headers that frame the request.
-fn credential_headers(credentials: &CredentialHeaders) -> Result<HeaderMap, ModelError> {
-    const FRAMING: [&str; 5] = [
-        "content-type",
-        "content-length",
-        "accept",
-        "host",
-        "transfer-encoding",
-    ];
-    let mut headers = HeaderMap::new();
-    for (name, value) in credentials.iter() {
-        let refused = || {
-            ModelError::invalid_request(format!(
-                "the credential provider gave a header that cannot be sent: {name}"
-            ))
-        };
-        if FRAMING.iter().any(|f| name.eq_ignore_ascii_case(f)) {
-            return Err(refused());
-        }
-        let header_name = HeaderName::from_bytes(name.as_bytes()).map_err(|_| refused())?;
-        let mut header_value =
-            HeaderValue::from_str(value.expose_secret()).map_err(|_| refused())?;
-        header_value.set_sensitive(true);
-        headers.insert(header_name, header_value);
-    }
-    Ok(headers)
-}
-
-/// What a provider is told about a `401`.
-fn rejection_of(response: &reqwest::Response) -> Rejection {
-    let text = |name: &str| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    };
-    Rejection {
-        status: response.status().as_u16(),
-        www_authenticate: text("www-authenticate"),
-        dpop_nonce: text("dpop-nonce"),
-    }
-}
-
-/// Whether `err`'s chain holds a [`rustls::Error`]. `tokio-rustls` wraps it in an `io::Error`, and
-/// hyper-rustls wraps that in another one; an `io::Error` built around an error does not give it as
-/// its `source` (it gives that error's source), so each `io::Error` is opened with `get_ref`.
-fn is_tls_failure(err: &(dyn std::error::Error + 'static)) -> bool {
-    let mut current = Some(err);
-    while let Some(err) = current {
-        if err.is::<rustls::Error>() {
-            return true;
-        }
-        if let Some(inner) = err
-            .downcast_ref::<std::io::Error>()
-            .and_then(std::io::Error::get_ref)
-            && is_tls_failure(inner)
-        {
-            return true;
-        }
-        current = err.source();
-    }
-    false
-}
-
-fn transport_error(e: reqwest::Error) -> ModelError {
-    // The URL is not secret, but it is noise; the key is never in it.
-    let e = e.without_url();
-    // A timeout first: a connection that timed out is a timeout, never `Unreachable` (ADR 0067
-    // decision 3: a timeout keeps today's retries and failure, and never parks a run). A failed TLS
-    // handshake (a CA not trusted, a name that does not match) is no endpoint that waiting brings
-    // back: `Transient`, as before, never `Unreachable`.
-    if e.is_timeout() {
-        ModelError::transient("request timed out").with_source(e)
-    } else if e.is_connect() && is_tls_failure(&e) {
-        ModelError::transient("TLS handshake failed").with_source(e)
-    } else if e.is_connect() {
-        ModelError::unreachable().with_source(e)
-    } else if e.is_builder() {
-        ModelError::invalid_request("the request could not be built").with_source(e)
-    } else {
-        ModelError::transient("transport error").with_source(e)
     }
 }
 
@@ -1000,7 +528,7 @@ impl ModelClient for OpenAiCompatible {
         self.profiles.profile(model)
     }
 
-    #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, url = %self.url))]
+    #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, url = %self.http.url()))]
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
         let body = wire::build_request(&req, false, self.options())?;
         let response = self
@@ -1027,7 +555,7 @@ impl ModelClient for OpenAiCompatible {
         parsed
     }
 
-    #[tracing::instrument(name = "model.stream", skip_all, fields(model = %req.model, url = %self.url))]
+    #[tracing::instrument(name = "model.stream", skip_all, fields(model = %req.model, url = %self.http.url()))]
     async fn stream(
         &self,
         req: ModelRequest,
@@ -1177,7 +705,7 @@ mod tests {
     #[test]
     fn base_url_is_normalised_and_validated() {
         let c = OpenAiCompatible::new(config("https://x.example/v1/")).unwrap();
-        assert_eq!(c.url, "https://x.example/v1/chat/completions");
+        assert_eq!(c.http.url(), "https://x.example/v1/chat/completions");
         for bad in ["", "not a url", "ftp://x.example", "/relative"] {
             assert!(
                 matches!(
@@ -1211,83 +739,11 @@ mod tests {
         // endpoint.
         let plain = OpenAiCompatible::new(config("https://x.example/v1")).unwrap();
         let slashed = OpenAiCompatible::new(config("https://x.example/v1/")).unwrap();
-        assert_eq!(plain.endpoint, slashed.endpoint);
+        assert_eq!(plain.http.endpoint(), slashed.http.endpoint());
     }
 
     #[test]
-    fn a_body_is_refused_before_it_grows_past_the_cap() {
-        let mut body = BoundedBody::new(8);
-        body.push(b"12345").expect("5 of 8");
-        body.push(b"678").expect("exactly 8");
-        let err = body.push(b"9").expect_err("the 9th byte");
-        assert!(matches!(err, ModelError::Protocol { .. }), "{err:?}");
-        assert!(err.to_string().contains("over 8 bytes"), "{err}");
-        assert_eq!(body.bytes, b"12345678");
-
-        // One chunk over the cap is refused whole: nothing is copied first.
-        let mut body = BoundedBody::new(4);
-        let err = body.push(b"12345").expect_err("one chunk over");
-        assert!(err.to_string().contains("over 4 bytes"), "{err}");
-        assert!(body.bytes.is_empty());
-    }
-
-    #[test]
-    fn the_default_body_cap_is_the_documented_one() {
-        assert_eq!(MAX_BODY_BYTES, 16 << 20, "one body: 16 MiB");
-    }
-
-    #[test]
-    fn a_rustls_error_is_found_however_it_is_wrapped() {
-        #[derive(Debug, thiserror::Error)]
-        #[error("outer")]
-        struct Outer(#[source] std::io::Error);
-        let tls = || rustls::Error::General("bad certificate".into());
-        // As tokio-rustls and hyper-rustls wrap it.
-        let wrapped =
-            std::io::Error::other(std::io::Error::new(std::io::ErrorKind::InvalidData, tls()));
-        assert!(is_tls_failure(&wrapped));
-        assert!(is_tls_failure(&Outer(wrapped)));
-        assert!(is_tls_failure(&tls()));
-        let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
-        assert!(!is_tls_failure(&refused));
-        assert!(!is_tls_failure(&Outer(std::io::Error::other("no route"))));
-    }
-
-    #[test]
-    fn config_error_class_table() {
-        #[derive(Debug, thiserror::Error)]
-        #[error("build")]
-        struct Build;
-        // Exhaustive: a new variant forces a class decision here.
-        let expected = |e: &OpenAiConfigError| match e {
-            OpenAiConfigError::InvalidBaseUrl { .. } => ErrorClass::Invalid,
-            OpenAiConfigError::InvalidHeader(_) => ErrorClass::Invalid,
-            OpenAiConfigError::InvalidApiKey => ErrorClass::Invalid,
-            OpenAiConfigError::ReservedBodyKey(_) => ErrorClass::Invalid,
-            OpenAiConfigError::InvalidCaFile { .. } => ErrorClass::Invalid,
-            OpenAiConfigError::CaFileTooLarge { .. } => ErrorClass::Invalid,
-            OpenAiConfigError::CredentialHeader(_) => ErrorClass::Invalid,
-            OpenAiConfigError::Client(_) => ErrorClass::Internal,
-        };
-        for e in [
-            OpenAiConfigError::InvalidBaseUrl {
-                reason: "x".into(),
-                source: None,
-            },
-            OpenAiConfigError::InvalidHeader("x".into()),
-            OpenAiConfigError::InvalidApiKey,
-            OpenAiConfigError::ReservedBodyKey("model".into()),
-            OpenAiConfigError::InvalidCaFile {
-                reason: "x".into(),
-                source: None,
-            },
-            OpenAiConfigError::CaFileTooLarge { limit: 1 },
-            OpenAiConfigError::CredentialHeader("authorization".into()),
-            OpenAiConfigError::Client(Box::new(Build)),
-        ] {
-            assert_eq!(e.class(), expected(&e), "{e}");
-            assert!(!e.is_retryable());
-        }
+    fn a_config_error_is_invalid_and_never_names_the_url() {
         let e = OpenAiCompatible::new(config("not a url")).unwrap_err();
         assert!(matches!(
             e,

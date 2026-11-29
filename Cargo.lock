@@ -819,11 +819,33 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "jiff",
+ "proptest",
  "secrecy",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "adam-model-http"
+version = "0.7.0"
+dependencies = [
+ "adam-error",
+ "adam-model",
+ "bytes",
+ "futures",
+ "httpdate",
+ "memchr",
+ "proptest",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]
@@ -850,23 +872,33 @@ dependencies = [
  "adam-core",
  "adam-error",
  "adam-model",
+ "adam-model-http",
+ "adam-model-testkit",
  "async-trait",
  "base64 0.22.1",
- "bytes",
  "futures",
  "httpdate",
  "jiff",
- "memchr",
  "proptest",
  "reqwest",
  "rustls",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror",
  "tokio",
  "tracing",
+ "wiremock",
+]
+
+[[package]]
+name = "adam-model-testkit"
+version = "0.7.0"
+dependencies = [
+ "adam-model",
+ "futures",
+ "serde_json",
+ "tokio",
  "wiremock",
 ]
 
