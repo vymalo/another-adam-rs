@@ -24,9 +24,9 @@ export = ["dep:adam-export"]
 
 [dependencies]
 a2a-lf.workspace = true
-adam-a2a.workspace = true
+adam-a2a = { workspace = true, default-features = true }
 adam-budget.workspace = true
-adam-a2a-runtime.workspace = true
+adam-a2a-runtime = { workspace = true, default-features = true }
 adam-agent-fs = { workspace = true, optional = true }
 adam-core.workspace = true
 adam-error.workspace = true
