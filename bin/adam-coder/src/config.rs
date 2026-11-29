@@ -134,6 +134,35 @@ use adam_workspace::{AppKey, AppOwners, WorkspaceError};
 use secrecy::{ExposeSecret as _, SecretString};
 use url::Url;
 
+/// The variable that is the deployment's ceiling on the self-improvement memory.
+pub const SI_MEMORY_ENV: &str = "SI_MEMORY";
+
+/// The variable that names the folder L1 keeps its problems in.
+pub const SI_MEMORY_DIR_ENV: &str = "SI_MEMORY_DIR";
+
+/// `SI_MEMORY`: `on` (the default) or `off`; anything else is a problem and the process does not
+/// start, as ADR 0081 decision 12 requires of a bad memory configuration. The same rule as
+/// `adam-agent`'s.
+fn parse_si_memory(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> adam::SiMemoryCeiling {
+    let Some(raw) = get(SI_MEMORY_ENV) else {
+        return adam::SiMemoryCeiling::On;
+    };
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "on" => adam::SiMemoryCeiling::On,
+        "off" => adam::SiMemoryCeiling::Off,
+        _ => {
+            problems.push(format!(
+                "{SI_MEMORY_ENV} must be `on` or `off`, got {:?}",
+                raw.trim()
+            ));
+            adam::SiMemoryCeiling::On
+        }
+    }
+}
+
 /// The variables the coder no longer uses: ignored when set, and named once at startup.
 ///
 /// `OPENCODE_MODEL`, `OPENCODE_COMMAND` and `OPENCODE_BINARY` were the coder's OpenCode (ADR 0038);
@@ -271,6 +300,14 @@ pub struct WorkerConfig {
     /// prepared repository's approved lessons after its `AGENTS.md` (ADR 0081 decisions 4 and 11).
     /// `None`: no L2, and the result is as it always was (decision 11).
     pub memory: Option<adam_service::MemoryStore>,
+    /// `SI_MEMORY`: the deployment's ceiling on the self-improvement memory, `on` by default (ADR
+    /// 0081 decision 11). It only narrows the folder's `si_memory:` key, never widens it; anything
+    /// but `on` or `off` is a problem (exit 78, decision 12).
+    pub si_memory: adam::SiMemoryCeiling,
+    /// `SI_MEMORY_DIR`: the folder L1 keeps its problems in (ADR 0081 decision 2, one folder per
+    /// process), an existing directory. No default: memory on with no directory means L1 is absent,
+    /// and `serve` says so once.
+    pub si_memory_dir: Option<PathBuf>,
     /// `RUN_ENVIRONMENT` and `RUN_POD_*`: this container, or a pod of its own for each run.
     pub run_environment: RunEnvironment,
     /// `ALLOW_COMMANDS_NEXT_TO_SECRETS`: the deployment accepts that a command can read a secret
@@ -795,6 +832,8 @@ impl std::fmt::Debug for WorkerConfig {
             .field("references_file", &self.references_file)
             // `MemoryStore`'s `Debug` prints the scheme's variant and never the URL.
             .field("memory", &self.memory)
+            .field("si_memory", &self.si_memory)
+            .field("si_memory_dir", &self.si_memory_dir)
             .field("run_environment", &self.run_environment)
             .field(
                 "allow_commands_next_to_secrets",
@@ -1190,6 +1229,8 @@ impl WorkerConfig {
             // The same shared parse `adam-agent` uses; a bad scheme is a problem naming
             // `MEMORY_URL`, and a non-empty problem list is exit 78 (ADR 0081 decision 12).
             memory: adam_service::parse_memory_url(get, problems),
+            si_memory: parse_si_memory(get, problems),
+            si_memory_dir: adam_service::parse_dir(get, SI_MEMORY_DIR_ENV, problems),
         };
         // The default is the safe deployment: a key a command can read is a configuration error
         // (exit 78) that the deployment accepts by name, not a line in a log that somebody may read.
@@ -1421,6 +1462,63 @@ mod tests {
         let mut vars = full();
         vars.insert("ROLE", "control-plane");
         vars.insert("MEMORY_URL", "redis://localhost");
+        assert!(parse(&vars).is_ok());
+    }
+
+    /// `SI_MEMORY` is the deployment's ceiling on the self-improvement memory (ADR 0081): `on` by
+    /// default and for a blank value, `off` narrows it, anything else is exit 78 (decision 12).
+    /// `SI_MEMORY_DIR` is the folder L1 keeps its problems in: unset is absent (no default), and a
+    /// path that is not a directory is exit 78. A control plane reads neither.
+    #[test]
+    fn the_memory_ceiling_and_folder_are_read_and_a_bad_one_stops_the_start() {
+        use adam::SiMemoryCeiling::{Off, On};
+        let ceiling = |value: Option<&'static str>| {
+            let mut vars = full();
+            if let Some(v) = value {
+                vars.insert("SI_MEMORY", v);
+            }
+            parse(&vars).map(|c| c.worker.unwrap().si_memory)
+        };
+        assert_eq!(ceiling(None).unwrap(), On, "on by default");
+        assert_eq!(ceiling(Some("on")).unwrap(), On);
+        assert_eq!(ceiling(Some(" OFF ")).unwrap(), Off);
+        assert_eq!(ceiling(Some("  ")).unwrap(), On, "blank is unset");
+        let err = ceiling(Some("sometimes")).unwrap_err();
+        assert!(
+            err.problems
+                .iter()
+                .any(|p| p.contains("SI_MEMORY must be `on` or `off`")),
+            "{err}"
+        );
+        assert_eq!(adam_service::exit_code(&err), 78);
+
+        assert_eq!(
+            parse(&full()).unwrap().worker.unwrap().si_memory_dir,
+            None,
+            "no default folder"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path: &'static str = Box::leak(dir.path().display().to_string().into_boxed_str());
+        let mut vars = full();
+        vars.insert("SI_MEMORY_DIR", path);
+        assert_eq!(
+            parse(&vars).unwrap().worker.unwrap().si_memory_dir,
+            Some(PathBuf::from(path))
+        );
+        vars.insert("SI_MEMORY_DIR", "/definitely/not/here");
+        let err = parse(&vars).unwrap_err();
+        assert!(
+            err.problems
+                .iter()
+                .any(|p| p.contains("SI_MEMORY_DIR") && p.contains("is not a directory")),
+            "{err}"
+        );
+        assert_eq!(adam_service::exit_code(&err), 78);
+        // A control plane runs no workers and reads none of it.
+        let mut vars = full();
+        vars.insert("ROLE", "control-plane");
+        vars.insert("SI_MEMORY", "sometimes");
+        vars.insert("SI_MEMORY_DIR", "/definitely/not/here");
         assert!(parse(&vars).is_ok());
     }
 

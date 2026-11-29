@@ -640,6 +640,24 @@ The coder's read-only references (values config.references): a JSON file of repo
 {{- if and .Values.config.references (include "coder.runsWorkers" .) -}}true{{- end -}}
 {{- end -}}
 
+{{/*
+The folder the coder's L1 self-improvement memory lives in (values config.siMemoryDir, SI_MEMORY_DIR; ADR 0081
+decision 2). Workers only. Renders the path, or nothing when it is unset.
+*/}}
+{{- define "coder.siMemoryDir" -}}
+{{- if and .Values.config.siMemoryDir (include "coder.runsWorkers" .) -}}{{ .Values.config.siMemoryDir }}{{- end -}}
+{{- end -}}
+
+{{/*
+The Secret and key that hold MEMORY_URL, the deployment's L2 store (values config.memory.urlSecret). Workers only.
+Renders "true" or nothing. The URL may carry a password, so it is never a value of the chart.
+*/}}
+{{- define "coder.memoryUrlSecret" -}}
+{{- $m := default dict .Values.config.memory -}}
+{{- $s := default dict $m.urlSecret -}}
+{{- if and $s.name (include "coder.runsWorkers" .) -}}true{{- end -}}
+{{- end -}}
+
 {{- define "coder.referencesConfigMapName" -}}{{ include "coder.fullname" . }}-references{{- end -}}
 
 {{- define "coder.referencesFile" -}}/etc/adam/references.json{{- end -}}

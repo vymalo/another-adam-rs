@@ -182,6 +182,13 @@ impl LessonMemory {
     pub fn new(memory: adam_memory::DynMemory) -> Self {
         Self(memory)
     }
+
+    /// The store itself, shared: the same connection `L1`'s `si_recall` reads lessons from, not a
+    /// second one.
+    #[must_use]
+    pub fn memory(&self) -> adam_memory::DynMemory {
+        Arc::clone(&self.0)
+    }
 }
 
 impl std::fmt::Debug for LessonMemory {

@@ -15,6 +15,8 @@ it makes `SiMemory` and `Memory` async, keys `observe` by the attempt rather tha
 port to L2, fixes the promotion rule as pure functions and the reviewer as a port. Decisions 1 to 12 above stand as
 written; decision 1's two traits change as 0093 says.
 
+**Amended 2026-11-29.** `adam-coder` wires L1: it is the first client of the memory. `SI_MEMORY` (`on` by default, `off`, anything else exit 78) and `SI_MEMORY_DIR` (no default; no folder means L1 is absent, logged once) are read by its worker roles, the folder is opened with `FolderSiMemory` and given to the agent's definition, and `si_recall`/`si_record` load as the lazy `memory` group (one loader line more in the first request; with the memory off the request is unchanged). The L2 store `MEMORY_URL` names is built once, for the repository's lessons, and added to the same handle, so `si_recall` shows the audience's lessons too. The chart `deploy/coder` gains `config.siMemory`, `config.siMemoryDir`, `config.siMemoryClaim` and `config.memory.urlSecret`, all empty by default and rendering nothing. `adam-agent` has the same wiring; decisions 1 to 12 stand as written.
+
 The owner said (2026-11-27):
 
 > *"We'll also add this [arXiv 2611.18856] to the adam-rs, in the form of a new crate on all coding agents. Also, we

@@ -776,8 +776,9 @@ si_memory:                # on, tuned
   instructions](coder-agent.md#project-instructions)). The audience a repository's lessons are served to is the
   **repository scope's key** `repository:<host>/<owner>/<name>` — the three fields of `adam_memory::Repository` from the
   slot's repository URL — the convention the promotion pass (M7/M8) records a lesson under; a run without that
-  repository is served none. `adam-coder` reads `MEMORY_URL` alone of the memory variables until the folder's
-  `si_memory:` key is wired there (ANR-1370).
+  repository is served none. `adam-coder` reads all three memory variables: with `SI_MEMORY_DIR` set, its runs are offered
+  `si_recall` and `si_record` too (it is the first client of the memory); its own folder has no `si_memory:` key, so
+  the deployment's `SI_MEMORY` alone decides.
 * **The deployment's ceiling wins downwards.** `SI_MEMORY=off` ([environment](environment.md#environment-variables))
   is off whatever the folder says; a folder's `off` is off whatever the deployment allows; an absent key follows the
   ceiling. Neither can widen the other.

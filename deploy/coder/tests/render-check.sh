@@ -2220,6 +2220,36 @@ check "a language_servers value that is not on or off is refused" fails helm tem
 check "a setting beside its extraEnv variable is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.languageServers=on --set config.extraEnv.LANGUAGE_SERVERS=on
 check "a reference with no description is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set 'config.references[0].name=x' --set 'config.references[0].url=u'
 
+# The coder's memory (adam ADR 0081): empty by default, so nothing is rendered; the folder is mounted where it is
+# named, the L2 URL comes from a Secret and is never a literal, and a bad value is refused.
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "by default no memory variable and no memory volume is rendered" lacks 'SI_MEMORY|MEMORY_URL|si-memory'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set config.siMemory=off > "$out"
+check "config.siMemory alone renders SI_MEMORY and nothing else of the memory" dhas StatefulSet 'name: SI_MEMORY$'
+check "... with its value" dhas StatefulSet 'name: SI_MEMORY$|value: "off"'
+check "... and no folder, no volume and no URL" lacks 'SI_MEMORY_DIR|MEMORY_URL|si-memory'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.siMemoryDir=/var/lib/adam/memory --set config.memory.urlSecret.name=coder-memory --set config.memory.urlSecret.key=url > "$out"
+check "config.siMemoryDir renders SI_MEMORY_DIR" dhas StatefulSet 'value: "/var/lib/adam/memory"'
+check "... mounted at that path" dhas StatefulSet 'mountPath: /var/lib/adam/memory'
+check "... from an emptyDir when no claim is named" dhas StatefulSet '^          emptyDir: \{\}$'
+check "... and SI_MEMORY stays unset (the binary's own default, on)" dlacks StatefulSet 'name: SI_MEMORY$'
+check "config.memory.urlSecret renders MEMORY_URL from that Secret's key" \
+  dhas StatefulSet 'name: coder-memory'
+check "... as a secretKeyRef, never a literal value" dlacks StatefulSet 'name: MEMORY_URL\n *value:'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.siMemoryDir=/var/lib/adam/memory --set config.siMemoryClaim=coder-memory > "$out"
+check "config.siMemoryClaim mounts that claim at the folder" \
+  dhas StatefulSet 'claimName: coder-memory'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split \
+  --set config.siMemoryDir=/var/lib/adam/memory --set config.siMemory=on --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k > "$out"
+check "a split render gives the workers the memory" dhas StatefulSet 'name: SI_MEMORY_DIR'
+check "... and the control plane none of it" dlacks Deployment 'SI_MEMORY|MEMORY_URL|si-memory'
+check "a config.siMemory that is not on or off is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.siMemory=maybe
+check "a relative config.siMemoryDir is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.siMemoryDir=memory
+check "a config.siMemoryClaim with no folder is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.siMemoryClaim=c
+check "a MEMORY_URL Secret without its key is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.memory.urlSecret.name=m
+
 # The turn key (adam ADR 0068): from the ExternalSecret only, mounted as a file, in every role.
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
 check "by default no turn key is rendered" lacks 'TURN_SIGNING|TURN_VERIFY|turn-signing'

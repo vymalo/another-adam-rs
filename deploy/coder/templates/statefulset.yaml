@@ -290,6 +290,24 @@ spec:
             {{- with (include "coder.sessionEnv" . | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if include "coder.runsWorkers" . }}
+            {{- /* The coder's memory (ADR 0081): config.siMemory (SI_MEMORY, on or off), config.siMemoryDir (SI_MEMORY_DIR, the folder L1 keeps its problems in) and config.memory.urlSecret (MEMORY_URL, the L2 store, always from a Secret and never a literal). Each unset renders nothing. */}}
+            {{- with .Values.config.siMemory }}
+            - name: SI_MEMORY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with include "coder.siMemoryDir" . }}
+            - name: SI_MEMORY_DIR
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if include "coder.memoryUrlSecret" . }}
+            - name: MEMORY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.config.memory.urlSecret.name }}
+                  key: {{ .Values.config.memory.urlSecret.key }}
+            {{- end }}
+            {{- end }}
             {{- if include "coder.references" . }}
             {{- /* config.references: the read-only repositories file. */}}
             - name: ADAM_REFERENCES_FILE
@@ -485,6 +503,10 @@ spec:
               mountPath: {{ include "coder.extraMcpDir" . }}
               readOnly: true
             {{- end }}
+            {{- if include "coder.siMemoryDir" . }}
+            - name: si-memory
+              mountPath: {{ include "coder.siMemoryDir" . }}
+            {{- end }}
             {{- if include "coder.references" . }}
             - name: references
               mountPath: {{ include "coder.referencesFile" . }}
@@ -518,7 +540,7 @@ spec:
               mountPath: {{ include "coder.turnSigningDir" . }}
               readOnly: true
             {{- end }}
-      {{- if or (include "coder.sharedWork" .) $githubApp (include "coder.extraMcp" .) (include "coder.modelProfiles" .) (include "coder.references" .) (include "coder.runPods" .) $cardSigning $turnSigning }}
+      {{- if or (include "coder.sharedWork" .) $githubApp (include "coder.extraMcp" .) (include "coder.modelProfiles" .) (include "coder.references" .) (include "coder.siMemoryDir" .) (include "coder.runPods" .) $cardSigning $turnSigning }}
       volumes:
         {{- if include "coder.sharedWork" . }}
         - name: work
@@ -548,6 +570,16 @@ spec:
             name: {{ include "coder.modelProfilesConfigMapName" . }}
             # The deployment's profiles file: no secret in it (a key never belongs in a model profile).
             defaultMode: 0444
+        {{- end }}
+        {{- if include "coder.siMemoryDir" . }}
+        - name: si-memory
+          {{- if .Values.config.siMemoryClaim }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.config.siMemoryClaim }}
+          {{- else }}
+          # No claim: the memory lives as long as the pod does. Name a claim (config.siMemoryClaim) to keep it.
+          emptyDir: {}
+          {{- end }}
         {{- end }}
         {{- if include "coder.references" . }}
         - name: references

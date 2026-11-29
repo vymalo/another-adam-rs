@@ -168,6 +168,24 @@ config:
   # no file, no variable. A name the agent already declares, or an address its workspace policy
   # refuses, stops the coder at startup (exit 78). Roles that run workers only.
   references: []
+  # The coder's memory (ADR 0081). All of it empty by default: nothing is rendered, and the binary's own
+  # defaults apply (SI_MEMORY on; with no folder the self-improvement memory is absent and runs go on without it).
+  # SI_MEMORY: the deployment's ceiling on the self-improvement memory, `on` or `off`. Empty: not set (on).
+  # `off` turns it off whatever the agent's own `si_memory:` key says. Roles that run workers only.
+  siMemory: ""
+  # SI_MEMORY_DIR: the folder L1 keeps its problems in (an absolute path). Setting it mounts a volume there:
+  # the claim `siMemoryClaim` names, else an emptyDir, which lives as long as the pod does. Empty: no L1.
+  siMemoryDir: ""
+  # An existing PersistentVolumeClaim for `siMemoryDir`, to keep the memory across pods. The volume is read and
+  # written by every replica: with more than one, the claim must allow ReadWriteMany. Empty: an emptyDir.
+  siMemoryClaim: ""
+  memory:
+    # MEMORY_URL, the deployment's L2 store, from a Secret you made (never a literal: the URL may carry a
+    # password). The key holds a `postgres://` or `mongodb://` URL. Both empty: no L2, and L1 alone works.
+    # Approved lessons also follow a prepared repository's AGENTS.md. Roles that run workers only.
+    urlSecret:
+      name: ""
+      key: ""
   # Failed run_checks after which the agent must stop and report.
   maxCheckCycles: 3
   # Time limit of one run_checks command, in seconds.
