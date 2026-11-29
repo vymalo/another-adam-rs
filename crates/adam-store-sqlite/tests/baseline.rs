@@ -603,5 +603,9 @@ async fn store_baseline() {
             p99.as_micros()
         );
     }
-    let _ = std::fs::remove_file(&path);
+    if std::env::var_os("ADAM_B1_KEEP").is_some() {
+        println!("file kept: {}", path.display());
+    } else {
+        let _ = std::fs::remove_file(&path);
+    }
 }
