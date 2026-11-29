@@ -761,6 +761,14 @@ jobs:
             -d '{"model":"m","stream":true,"input":"hi"}' | grep -q '^event: response.completed'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/v1/responses \
             -H 'X-Mock-Scenario: rate-limit' -d '{"input":[]}')" = 429
+          # mock-openai, the Messages wire (MODEL_WIRE=anthropic): a text answer and a stream ending in
+          # message_stop, under /v1 and under a gateway's /anthropic/v1.
+          curl -fsS http://127.0.0.1:8081/v1/messages \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"m","max_tokens":16,"messages":[{"role":"user","content":"hi"}]}' | grep -q '"stop_reason":"end_turn"'
+          curl -fsSN http://127.0.0.1:8081/anthropic/v1/messages \
+            -H 'Content-Type: application/json' \
+            -d '{"model":"m","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}' | grep -q '^event: message_stop'
           # mock-openai, model mock-coder: the scripted coder starts by preparing the workspace.
           curl -fsS http://127.0.0.1:8081/v1/responses \
             -H 'Content-Type: application/json' \

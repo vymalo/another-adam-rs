@@ -43,6 +43,7 @@ jiff.workspace = true
 adam-host.workspace = true
 adam-mcp = { workspace = true, optional = true }
 adam-model.workspace = true
+adam-model-anthropic = { workspace = true, features = ["aws-lc"] }
 adam-model-oauth = { workspace = true, features = ["aws-lc"] }
 adam-model-openai = { workspace = true, features = ["aws-lc"] }
 adam-model-responses = { workspace = true, features = ["aws-lc"] }

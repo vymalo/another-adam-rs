@@ -103,6 +103,7 @@ use adam_model::{
     DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ImageLimits, ImageOrigin, InputModalities, ModelProfiles,
     ReasoningWire, Wire,
 };
+use adam_model_anthropic::{AnthropicClient, AnthropicConfig, AuthStyle};
 use adam_model_openai::{
     ExtraRoots, OpenAiCompatible, OpenAiConfig, OpenAiConfigError, ReasoningField,
     endpoint_for_logs,
@@ -1497,8 +1498,14 @@ pub struct ModelConfig {
     /// `MODEL_BASE_URL`: the gateway, with its `/v1` prefix.
     pub base_url: String,
     /// `MODEL_WIRE`: the protocol the gateway is spoken to in (ADR 0097): `responses` (the
-    /// default), `chat`; `anthropic` is not built and is a startup error.
+    /// default), `chat` or `anthropic`; any other word is a startup error.
     pub wire: Wire,
+    /// `MODEL_ANTHROPIC_AUTH`: how the key is sent on `anthropic`: `x-api-key` (the default) or
+    /// `bearer`. Only set on that wire.
+    pub anthropic_auth: AuthStyle,
+    /// `MODEL_ANTHROPIC_VERSION`: the `anthropic-version` header on `anthropic`
+    /// ([`adam_model_anthropic::DEFAULT_VERSION`] unless set). Only set on that wire.
+    pub anthropic_version: String,
     /// `MODEL_API_KEY`: may be empty, for a gateway without auth.
     pub api_key: SecretString,
     /// `MODEL_AUTH=device` and `MODEL_OAUTH_*`: the provider that signs the process in with the
@@ -1636,6 +1643,7 @@ impl ModelConfig {
         let base_url = required("MODEL_BASE_URL");
         let alias = required("MODEL");
         let wire = parse_wire(&get("MODEL_WIRE"), problems);
+        let (anthropic_auth, anthropic_version) = parse_anthropic(&get, wire, problems);
         let (device, device_grant) = parse_device_grant(lookup, problems);
         let injected_run = is_injector(lookup);
         if injected_run {
@@ -1704,6 +1712,8 @@ impl ModelConfig {
         Self {
             base_url,
             wire,
+            anthropic_auth,
+            anthropic_version,
             api_key: SecretString::from(api_key),
             device_grant,
             injected_run,
@@ -1788,11 +1798,32 @@ impl ModelConfig {
                 client = client.with_profiles(self.profiles.clone());
                 Ok(std::sync::Arc::new(client))
             }
-            // `parse` turns the word into a problem, so a binary never reaches this; a program
-            // that builds the struct by hand gets the same refusal as an error, not a panic.
-            Wire::Anthropic => Err(OpenAiConfigError::UnsupportedWire(
-                Wire::Anthropic.to_string(),
-            )),
+            Wire::Anthropic => {
+                let mut config = AnthropicConfig::new(self.base_url.clone(), self.api_key.clone());
+                config.auth = self.anthropic_auth;
+                config.version.clone_from(&self.anthropic_version);
+                let mut client = AnthropicClient::new(config)?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
         }
     }
 
@@ -1810,7 +1841,14 @@ impl ModelConfig {
         }
         if let Some(keys) = &self.turn_keys {
             let inner = credentials.unwrap_or_else(|| {
-                std::sync::Arc::new(adam_model::StaticBearer::new(self.api_key.clone()))
+                if self.wire == Wire::Anthropic && self.anthropic_auth == AuthStyle::ApiKey {
+                    std::sync::Arc::new(adam_model::StaticKeyHeader::new(
+                        "x-api-key",
+                        self.api_key.clone(),
+                    ))
+                } else {
+                    std::sync::Arc::new(adam_model::StaticBearer::new(self.api_key.clone()))
+                }
             });
             credentials = Some(std::sync::Arc::new(adam_model::SignedRequests::new(
                 inner,
@@ -1821,19 +1859,13 @@ impl ModelConfig {
     }
 }
 
-/// `MODEL_WIRE` (ADR 0097): `responses` (also unset), `chat`; `anthropic` is not built yet (slice
-/// W5) and anything else is not a wire. Each is a startup problem, never a silent fallback.
+/// `MODEL_WIRE` (ADR 0097): `responses` (also unset), `chat` or `anthropic`; anything else is not a
+/// wire and is a startup problem, never a silent fallback.
 fn parse_wire(raw: &Option<String>, problems: &mut Vec<String>) -> Wire {
     match raw.as_deref().map(str::trim) {
         None | Some("responses") => Wire::Responses,
         Some("chat") => Wire::Chat,
-        Some("anthropic") => {
-            problems.push(
-                "MODEL_WIRE=anthropic is not built yet (ADR 0097, slice W5): use `responses` or `chat`"
-                    .into(),
-            );
-            Wire::Responses
-        }
+        Some("anthropic") => Wire::Anthropic,
         Some(_) => {
             problems.push("MODEL_WIRE must be `responses`, `chat` or `anthropic`".into());
             Wire::Responses
@@ -1841,12 +1873,65 @@ fn parse_wire(raw: &Option<String>, problems: &mut Vec<String>) -> Wire {
     }
 }
 
+/// `MODEL_ANTHROPIC_AUTH` (`x-api-key`, the default, or `bearer`) and `MODEL_ANTHROPIC_VERSION`
+/// (the `anthropic-version` header, [`adam_model_anthropic::DEFAULT_VERSION`] by default): they
+/// belong to the Messages wire, so on another one a value is a startup problem, never ignored.
+fn parse_anthropic(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> (AuthStyle, String) {
+    let auth = get("MODEL_ANTHROPIC_AUTH");
+    let version = get("MODEL_ANTHROPIC_VERSION");
+    if wire != Wire::Anthropic {
+        for (name, value) in [
+            ("MODEL_ANTHROPIC_AUTH", &auth),
+            ("MODEL_ANTHROPIC_VERSION", &version),
+        ] {
+            if value.is_some() {
+                problems.push(format!(
+                    "{name} only fits MODEL_WIRE=anthropic: unset it or set MODEL_WIRE=anthropic"
+                ));
+            }
+        }
+        return (
+            AuthStyle::ApiKey,
+            adam_model_anthropic::DEFAULT_VERSION.into(),
+        );
+    }
+    let auth = match auth.as_deref() {
+        None | Some("x-api-key") => AuthStyle::ApiKey,
+        Some("bearer") => AuthStyle::Bearer,
+        Some(_) => {
+            problems.push("MODEL_ANTHROPIC_AUTH must be `x-api-key` or `bearer`".into());
+            AuthStyle::ApiKey
+        }
+    };
+    let version = match version {
+        None => adam_model_anthropic::DEFAULT_VERSION.to_owned(),
+        Some(v)
+            if v.len() <= 32
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') =>
+        {
+            v
+        }
+        Some(_) => {
+            problems
+                .push("MODEL_ANTHROPIC_VERSION must be a version word such as `2023-06-01`".into());
+            adam_model_anthropic::DEFAULT_VERSION.to_owned()
+        }
+    };
+    (auth, version)
+}
+
 /// What a profile says that only fits the chat wire: `thinking_budget` is a chat gateway's
 /// `thinking` member, which Responses has no place for. The two effort-shaped words stay, because
 /// a profile cannot declare its levels without one; on Responses the level is `reasoning.effort`
 /// whichever it names.
 fn wire_refuses_profile_shapes(wire: Wire, profiles: &ModelProfiles, problems: &mut Vec<String>) {
-    if wire == Wire::Chat {
+    // The Messages wire has `thinking` with a budget of its own: the shape is that wire's.
+    if wire != Wire::Responses {
         return;
     }
     for (model, profile) in &profiles.profiles {
@@ -2220,7 +2305,16 @@ fn parse_extra_body(
     // The members the runtime owns on each wire (the clients refuse the same lists).
     let owned: &[&str] = match wire {
         Wire::Chat => &["model", "messages", "tools", "tool_choice", "stream"],
-        Wire::Responses | Wire::Anthropic => &[
+        Wire::Anthropic => &[
+            "model",
+            "max_tokens",
+            "system",
+            "messages",
+            "tools",
+            "tool_choice",
+            "stream",
+        ],
+        Wire::Responses => &[
             "model",
             "input",
             "instructions",
@@ -2243,14 +2337,25 @@ fn parse_extra_body(
     // A member of the chat shape on another wire is a request the provider answers with a 400
     // (or ignores): refused at startup, never dropped.
     if wire != Wire::Chat {
-        for key in [
-            "messages",
-            "reasoning_effort",
-            "max_tokens",
-            "max_completion_tokens",
-            "stream_options",
-            "thinking",
-        ] {
+        let chat_shaped: &[&str] = if wire == Wire::Anthropic {
+            // `thinking` and `max_tokens` are Messages members (the first is welcome, the second
+            // is the runtime's, refused above).
+            &[
+                "reasoning_effort",
+                "max_completion_tokens",
+                "stream_options",
+            ]
+        } else {
+            &[
+                "messages",
+                "reasoning_effort",
+                "max_tokens",
+                "max_completion_tokens",
+                "stream_options",
+                "thinking",
+            ]
+        };
+        for key in chat_shaped.iter().copied() {
             if map.contains_key(key) {
                 problems.push(format!(
                     "MODEL_EXTRA_BODY sets `{key}`, which only fits MODEL_WIRE=chat: on `{wire}` use the wire's own member (for the level, a profile's reasoning effort) or set MODEL_WIRE=chat"
@@ -3617,11 +3722,9 @@ mod tests {
         let (model, problems) = model_problems(&vars);
         assert!(problems.is_empty() && model.wire == Wire::Responses);
         vars.insert("MODEL_WIRE", "anthropic");
-        let (_, problems) = model_problems(&vars);
-        assert!(
-            mentions(&problems, "MODEL_WIRE=anthropic is not built yet"),
-            "{problems:?}"
-        );
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.wire, Wire::Anthropic);
         for bad in ["grpc", "Responses", "chat-completions"] {
             vars.insert("MODEL_WIRE", bad);
             let (_, problems) = model_problems(&vars);
@@ -3696,19 +3799,97 @@ mod tests {
     #[test]
     fn the_client_speaks_the_wire_that_was_asked_for() {
         let mut vars = model_vars();
-        for (word, wire) in [("responses", Wire::Responses), ("chat", Wire::Chat)] {
+        for (word, wire) in [
+            ("responses", Wire::Responses),
+            ("chat", Wire::Chat),
+            ("anthropic", Wire::Anthropic),
+        ] {
             vars.insert("MODEL_WIRE", word);
             let (model, problems) = model_problems(&vars);
             assert!(problems.is_empty(), "{problems:?}");
             assert_eq!(model.client().expect("a usable client").wire(), wire);
         }
-        let mut model = model_problems(&model_vars()).0;
-        model.wire = Wire::Anthropic;
-        let error = model.client().err().expect("not built");
-        assert!(
-            matches!(error, OpenAiConfigError::UnsupportedWire(_)),
-            "{error:?}"
+    }
+
+    /// `MODEL_ANTHROPIC_AUTH` and `MODEL_ANTHROPIC_VERSION`: defaults, each value, a bad one, and a
+    /// problem on every other wire.
+    #[test]
+    fn the_anthropic_settings_parse_and_fit_their_wire_only() {
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "anthropic");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.anthropic_auth, AuthStyle::ApiKey);
+        assert_eq!(
+            model.anthropic_version,
+            adam_model_anthropic::DEFAULT_VERSION
         );
+        for (word, style) in [
+            ("x-api-key", AuthStyle::ApiKey),
+            ("bearer", AuthStyle::Bearer),
+        ] {
+            vars.insert("MODEL_ANTHROPIC_AUTH", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.anthropic_auth, style);
+        }
+        vars.insert("MODEL_ANTHROPIC_VERSION", "2099-01-01");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.anthropic_version, "2099-01-01");
+        for (name, bad) in [
+            ("MODEL_ANTHROPIC_AUTH", "basic"),
+            ("MODEL_ANTHROPIC_AUTH", "Bearer"),
+            ("MODEL_ANTHROPIC_VERSION", "2023 06"),
+            ("MODEL_ANTHROPIC_VERSION", "a\r\nb"),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", "anthropic");
+            vars.insert(name, bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={bad:?}: {problems:?}");
+        }
+        for wire in ["responses", "chat"] {
+            for (name, value) in [
+                ("MODEL_ANTHROPIC_AUTH", "bearer"),
+                ("MODEL_ANTHROPIC_VERSION", "2023-06-01"),
+            ] {
+                let mut vars = model_vars();
+                vars.insert("MODEL_WIRE", wire);
+                vars.insert(name, value);
+                let (_, problems) = model_problems(&vars);
+                assert!(
+                    mentions(&problems, name)
+                        && problems[0].contains("only fits MODEL_WIRE=anthropic"),
+                    "{wire} {name}: {problems:?}"
+                );
+            }
+        }
+    }
+
+    /// The chat-only settings are startup problems on the Messages wire too, and its own members
+    /// are not: `thinking` in the extra body and a `thinking_budget` profile are its shape.
+    #[test]
+    fn a_setting_for_another_wire_is_a_problem_on_anthropic() {
+        for (name, value) in [
+            ("MODEL_ECHO_REASONING", "reasoning_content"),
+            ("MODEL_EXTRA_BODY", r#"{"reasoning_effort":"medium"}"#),
+            ("MODEL_EXTRA_BODY", r#"{"max_tokens":5}"#),
+            ("MODEL_EXTRA_BODY", r#"{"messages":[]}"#),
+            ("MODEL_EXTRA_BODY", r#"{"stream_options":{}}"#),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", "anthropic");
+            vars.insert(name, value);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+        }
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "anthropic");
+        vars.insert("MODEL_EXTRA_BODY", r#"{"thinking":{"type":"adaptive"}}"#);
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.extra_body.is_some());
     }
 
     #[test]
