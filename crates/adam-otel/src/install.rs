@@ -16,7 +16,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::logs::Logs;
-use crate::{Otel, OtelLayer, Settings};
+use crate::{Otel, OtelLayer, Settings, SettingsError};
 
 /// Installs the process's subscriber and starts the exporter the environment names.
 ///
@@ -27,7 +27,13 @@ use crate::{Otel, OtelLayer, Settings};
 ///
 /// Call it from an async `main`: the exporter's batch task runs on the process's Tokio runtime.
 pub fn init(filter: EnvFilter) -> Option<Otel> {
-    let (otel, problem) = start();
+    init_with(filter, Settings::from_env())
+}
+
+/// [`init`] with the settings already read: `Settings::from_lookup` over the configuration in
+/// force (ADR 0099), so the file's `otel.*` keys apply.
+pub fn init_with(filter: EnvFilter, settings: Result<Settings, SettingsError>) -> Option<Otel> {
+    let (otel, problem) = start(settings);
     compose(filter, otel.as_ref()).init();
     if let Some(problem) = problem {
         tracing::warn!(error = %problem, "tracing export is off");
@@ -35,9 +41,9 @@ pub fn init(filter: EnvFilter) -> Option<Otel> {
     otel
 }
 
-/// [`Settings::from_env`] then [`Otel::start`], with a refusal as a line rather than an exit.
-fn start() -> (Option<Otel>, Option<String>) {
-    let settings = match Settings::from_env() {
+/// The settings then [`Otel::start`], with a refusal as a line rather than an exit.
+fn start(settings: Result<Settings, SettingsError>) -> (Option<Otel>, Option<String>) {
+    let settings = match settings {
         Ok(settings) => settings,
         Err(error) => return (None, Some(error.to_string())),
     };

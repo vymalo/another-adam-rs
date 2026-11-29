@@ -34,6 +34,7 @@ adam-agent-fs = { workspace = true, optional = true }
 adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
+adam-config.workspace = true
 adam-otel.workspace = true
 opentelemetry.workspace = true
 adam-export = { workspace = true, optional = true }

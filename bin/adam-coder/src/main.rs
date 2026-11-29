@@ -1,6 +1,7 @@
 //! `adam-coder`: the coder agent as one process: the A2A server, the workers, or both (`ROLE`).
 //!
-//! Configuration is read from the environment, see [`adam_coder::config`].
+//! Configuration is an optional file (`--config <path>`, `ADAM_CONFIG`, `/etc/adam/adam.yaml`) under the
+//! environment, see [`adam_coder::config`] and ADR 0099.
 //! SIGTERM (and Ctrl-C) stop accepting connections and let the workers finish
 //! the steps they are in before the process exits; a step cut short by a hard
 //! kill is picked up by another replica when its lease expires. The work is
@@ -13,6 +14,7 @@ use std::future::Future;
 use std::process::ExitCode;
 
 use adam_coder::{Config, Redactor, RedactorFromConfig, exit_code};
+use adam_config::Settings;
 use anyhow::Context as _;
 
 /// The process-wide allocator: mimalloc in place of musl's own, which is slow under many threads
@@ -26,31 +28,42 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// the process's secrets, written by the same logger as everything else.
 #[tokio::main]
 async fn main() -> ExitCode {
+    // The configuration file is read first, before the logger and the traces, because it can set
+    // both (`log.filter`, `otel.*`). A problem with it is printed plainly: nothing is known to be
+    // secret yet, and none of its lines carries a value (ADR 0099).
+    let (settings, args) = match load_settings() {
+        Ok(loaded) => loaded,
+        Err(code) => return code,
+    };
     // `adam-coder export ...` writes records to standard output, so its log goes to standard error.
-    let export = adam_coder::export::subcommand(std::env::args_os().skip(1));
-    // `RUST_LOG` when set, else `info` with the MCP client library quiet (`adam_service::logging`).
-    // A short offline command exports no traces, and its records are on standard output; serving
-    // gets the OTel layer when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and nothing is built when it
-    // is not.
-    if export.is_some() {
-        tracing_subscriber::fmt()
-            .json()
-            .with_env_filter(adam_service::logging::env_filter())
-            .with_writer(std::io::stderr)
-            .init();
-    }
+    let export = adam_coder::export::subcommand(args.into_iter());
+    // `RUST_LOG` (or `log.filter`) when set, else `info` with the MCP client library quiet
+    // (`adam_service::logging`). A short offline command exports no traces, and its records are on
+    // standard output; serving gets the OTel layer when `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+    // `otel.endpoint`) is set, and nothing is built when it is not.
+    let filter = adam_service::logging::env_filter_from(|name| settings.get(name));
     let telemetry = match export {
-        Some(_) => None,
-        None => adam_otel::init(adam_service::logging::env_filter()),
+        Some(_) => {
+            tracing_subscriber::fmt()
+                .json()
+                .with_env_filter(filter)
+                .with_writer(std::io::stderr)
+                .init();
+            None
+        }
+        None => adam_otel::init_with(
+            filter,
+            adam_otel::Settings::from_lookup(|name| settings.get(name)),
+        ),
     };
 
     adam_service::harden::make_non_dumpable();
 
     if let Some(args) = export {
-        return export_runs(args).await;
+        return export_runs(args, &settings).await;
     }
 
-    let code = run().await;
+    let code = run(&settings).await;
     // Flush the batch queue before the process exits, so the spans of the last runs are not lost.
     if let Some(otel) = telemetry {
         otel.shutdown();
@@ -58,11 +71,32 @@ async fn main() -> ExitCode {
     code
 }
 
+/// `--config <path>` off the command line, then the file, the environment and the defaults. A
+/// problem is printed on standard error and is exit 78.
+fn load_settings() -> Result<(Settings, Vec<std::ffi::OsString>), ExitCode> {
+    let refuse = |e: adam_service::ConfigError| {
+        eprintln!("adam-coder: {e}");
+        ExitCode::from(adam_service::EX_CONFIG)
+    };
+    let (flag, args) =
+        adam_service::settings::take_config_flag(std::env::args_os().skip(1)).map_err(refuse)?;
+    let settings = adam_service::settings::load(adam_coder::config::keys(), flag.as_deref())
+        .map_err(refuse)?;
+    Ok((settings, args))
+}
+
+/// The lookup the parsers read through: the file, the environment and the defaults, and the
+/// environment alone for what has no key (the removed variables, the deprecated aliases).
+fn lookup(settings: &Settings) -> impl Fn(&str) -> Option<String> + Copy + '_ {
+    adam_service::settings::lookup(settings, adam_coder::config::ENV_ONLY)
+}
+
 /// The process's work, once the logger and the hardening are in place.
-async fn run() -> ExitCode {
+async fn run(settings: &Settings) -> ExitCode {
+    adam_service::settings::log_in_force(settings, adam_coder::config::keys());
     // Nothing is known to be secret until the configuration is read; its errors name variables,
     // never their values.
-    let config = match Config::from_env().context("reading the configuration") {
+    let config = match Config::from_settings(settings).context("reading the configuration") {
         Ok(config) => config,
         Err(e) => return fail(&e, &Redactor::default()),
     };
@@ -76,7 +110,7 @@ async fn run() -> ExitCode {
 
 /// `adam-coder export`: 0 when the records are written, 64 for a wrong command line, otherwise
 /// the code of the error, as for serving. A failure's chain is scrubbed of the database's password.
-async fn export_runs(args: Vec<std::ffi::OsString>) -> ExitCode {
+async fn export_runs(args: Vec<std::ffi::OsString>, settings: &Settings) -> ExitCode {
     use adam_service::export::{Command, EX_USAGE, parse_args, usage};
     match parse_args(args) {
         Ok(Command::Help) => {
@@ -87,15 +121,17 @@ async fn export_runs(args: Vec<std::ffi::OsString>) -> ExitCode {
             tracing::error!(error = %e, code = EX_USAGE, usage = %usage("adam-coder"), "adam-coder export: wrong command line");
             ExitCode::from(EX_USAGE)
         }
-        Ok(Command::Export(args)) => match adam_coder::export::run(&args).await {
-            Ok(_) => ExitCode::SUCCESS,
-            Err(e) => {
-                let redactor = Config::from_env()
-                    .map(|config| Redactor::from_config(&config))
-                    .unwrap_or_default();
-                fail(&e, &redactor)
+        Ok(Command::Export(args)) => {
+            match adam_coder::export::run_with(&args, lookup(settings)).await {
+                Ok(_) => ExitCode::SUCCESS,
+                Err(e) => {
+                    let redactor = Config::from_settings(settings)
+                        .map(|config| Redactor::from_config(&config))
+                        .unwrap_or_default();
+                    fail(&e, &redactor)
+                }
             }
-        },
+        }
     }
 }
 

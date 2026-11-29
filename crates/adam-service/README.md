@@ -274,3 +274,10 @@ refusing its token and no longer serving the route; `a_worker_serves_activity_on
 unit tests prove the refusals (`an_activity_address_without_its_own_tokens_is_refused`,
 `activity_tokens_without_an_address_are_refused`, `an_activity_token_that_is_also_an_a2a_token_is_refused`,
 `the_activity_address_must_be_an_address_on_another_port`). `activity_conformance!` proves the store half.
+
+## The shared table and the start (ADR 0099)
+
+`adam_service::KEYS` is the table of the rows both agents read (a `&[adam_config::Key]`); `settings::take_config_flag`, `load`,
+`lookup` and `log_in_force` are the start of a binary: take `--config`, load the file under the environment, read the
+parsers through the result (the deprecated aliases, `DEPRECATED_ALIASES`, stay environment only), and log the file and the
+key names it gave. `logging::env_filter_from` reads `RUST_LOG` through a lookup. `ConfigErrors` converts into `ConfigError` (exit 78).

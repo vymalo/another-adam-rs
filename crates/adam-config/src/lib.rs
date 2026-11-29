@@ -24,6 +24,8 @@ mod error;
 mod interp;
 mod key;
 mod source;
+#[cfg(feature = "testkit")]
+pub mod testkit;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;

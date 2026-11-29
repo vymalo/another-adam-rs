@@ -248,6 +248,27 @@ impl PgNotify {
         )
     }
 
+    /// [`new`](Self::new), reading [`LOCAL_ONLY_ENV`] through `lookup` (`None` is unset) in place of
+    /// the process environment: the configuration in force, where a file's `notify.local_only` sits
+    /// under the variable (ADR 0099).
+    pub fn with_lookup(
+        pool: Pool,
+        pg: PgConfig,
+        local: BroadcastSink,
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Self {
+        let (local_only, local_only_problem) = local_only_from(|name| lookup(name).map(Into::into));
+        Self::build(
+            pool,
+            pg,
+            local,
+            DEFAULT_PREFIX,
+            Uuid::new_v4(),
+            local_only,
+            local_only_problem,
+        )
+    }
+
     /// Use channels `{prefix}events` and `{prefix}signals` instead of the
     /// default prefix `adam_`, e.g. to host several isolated environments in
     /// one database. The rule is the store's table prefix: `[a-z0-9_]`, at most

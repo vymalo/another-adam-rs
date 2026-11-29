@@ -1,6 +1,14 @@
 # Environment variables
 
-Configuration of both agents is environment variables only. Problems are reported all at once at startup
+Both agents are configured by the environment, and optionally by a file under it
+([ADR 0099](../decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
+`--config <path>`, else `ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it exists, names a YAML or JSON file; each variable
+below is also a key in it (dotted snake_case, `MAX_PROCESSES` is `limits.max_processes`), the environment wins, a blank
+variable is unset, and a secret is written as `${VAR}` or `${file:/path}`. With no file, nothing changes. The keys are
+the table `adam_coder::config::keys()` and `adam_agent::config::keys()` (the shared rows are `adam_service::KEYS`), and
+a test keeps this page and those tables listing the same names; the other binaries (`run-signer`, `adam-egress`,
+`adam-git-sandbox`) stay environment only. A value that is a number or a word (`RUN_RETENTION_DAYS`, `COMMAND_MEMORY_MAX`,
+`MODEL_PARK_LIMIT`) is a string in the file: write `"30"`. Problems are reported all at once at startup
 (`invalid configuration`, exit 78). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
 `bin/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
 `bin/adam-egress/src/config.rs`, `bin/run-signer/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one

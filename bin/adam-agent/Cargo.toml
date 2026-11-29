@@ -18,6 +18,7 @@ name = "adam-agent"
 path = "src/main.rs"
 
 [dependencies]
+adam-cell.workspace = true
 # The L1 self-improvement memory's folder adapter (ADR 0081 decision 2).
 adam-memory.workspace = true
 # L2's adapters, chosen by `MEMORY_URL` (ADR 0081 decisions 4 and 11).
@@ -32,6 +33,7 @@ adam-export.workspace = true
 adam-hook-exec.workspace = true
 adam-llm-agent.workspace = true
 adam-model.workspace = true
+adam-config.workspace = true
 adam-otel = { workspace = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 # The folder's schedules: the scheduler agent and `reconcile_store` (ADR 0060).
@@ -49,9 +51,9 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true
-adam-cell.workspace = true
 adam-core.workspace = true
 adam-host.workspace = true
 adam-mcp-testkit.workspace = true
