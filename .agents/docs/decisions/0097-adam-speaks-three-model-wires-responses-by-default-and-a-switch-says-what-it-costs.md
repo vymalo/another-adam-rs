@@ -88,3 +88,15 @@ Against that, the facts (*verified 2026-11-29*, OpenAI documentation):
 * **W5**: the suite on `anthropic`; a `thinking` block with its signature round-trips through a tool call; changing a tool definition is not done by the run.
 * **W6**: `deploy/coder/tests/render-check.sh` and the goldens unchanged for existing values; a new golden for `modelWire`; the compose mocks (`dev/`) answer `/v1/responses` and `/v1/messages`; `docs/reference/environment.md`, `docs/reference/parity.md`, `deploy/coder/README.md` and the `adam-upgrade` skill gain the variable and the default flip.
 * **W7**: `bench/` (ADR 0048): the same task on each wire, with `cached_input_tokens / input_tokens` per call and cost; the result decides `MODEL_PROMPT_CACHE_KEY`'s default on `responses` and the text-delta path of decision 4.
+
+## Amended 2026-11-29: the owner's answers
+
+See the people page's amendment of the same date. For the slices:
+* **W4**: `MODEL_SWITCH_CONFIRM` defaults to `on`; a chosen switch parks the run on a confirmation (the existing ask
+  path) before the first call on the new binding; `off` warns and proceeds; the locked-model fallback never asks. Tests:
+  a pick waits, a confirmation proceeds, a refusal keeps the old binding and journals it, `off` proceeds.
+* **W3b** (new): the words a group load or a mode change adds (`ToolSource::appended_instructions`, the mode's prompt
+  part) become an in-history record at the point of the change; `instructions`/`system` are fixed at the first call
+  like `fixed_tools`; compaction folds them in. Proof: the prefix test with a group load and a mode change keeps the
+  `instructions` bytes equal on Responses.
+* **W5**: `ToolChoice::Allowed` renders as `auto` on Anthropic; the refusal enforces it.
