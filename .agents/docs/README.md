@@ -29,6 +29,7 @@ A page here that has a page for people sits at the same relative path, and the t
 | [Roadmap: the evidence](roadmap.md) | [Roadmap](../../docs/roadmap.md) | how to re-check each row of the roadmap, and what it was checked against |
 | [0082: the evidence](decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md) | [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md) | the survey of every rule the SQL adapters enforce in Rust, with `path:line`, the sources of the facts, and each slice's decisive cases and mutations |
 | [0090: the evidence](decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md) | [ADR 0090](../../docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md) | where `output` is in the code, the invariants of the success line, the tests of slice T1 |
+| [0095: the evidence](decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md) | [ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md) | what the property, concurrency, fault and budget suites build on (`path:line`), the first numbers of a budget, the third-party facts, and each slice's proof |
 
 ## Still mixed
 
