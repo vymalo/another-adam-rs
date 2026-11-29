@@ -7,7 +7,7 @@ use std::time::Duration;
 use crate::time::Timestamp;
 use async_trait::async_trait;
 use jiff::SignedDuration;
-use tokio::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use uuid::Uuid;
 
 use super::{
@@ -117,7 +117,7 @@ impl Store for MemoryStore {
     }
 
     async fn create_run(&self, new: NewRun) -> StoreResult<RunRecord> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if inner.runs.contains_key(&new.id) {
             return Err(StoreError::AlreadyExists(new.id));
         }
@@ -161,7 +161,7 @@ impl Store for MemoryStore {
 
     async fn load_run(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
         // The contract read: the head when it is current, the whole state otherwise.
-        Ok(self.inner.lock().await.runs.get(&id).map(Inner::served))
+        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).runs.get(&id).map(Inner::served))
     }
 
     async fn commit_run(
@@ -178,7 +178,7 @@ impl Store for MemoryStore {
             blobs,
             wake_at,
         } = update;
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let current = inner.runs.get(&id).ok_or(StoreError::NotFound(id))?;
         if current.run.version != expected {
             return Err(StoreError::Conflict {
@@ -303,7 +303,7 @@ impl Store for MemoryStore {
 
     async fn load_head(&self, id: RunId) -> StoreResult<Option<RunRecord>> {
         // The same read as `load_run`: the head when it is current, the whole state otherwise.
-        Ok(self.inner.lock().await.runs.get(&id).map(Inner::served))
+        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).runs.get(&id).map(Inner::served))
     }
 
     async fn open_run_for_conversation(
@@ -311,7 +311,7 @@ impl Store for MemoryStore {
         agent: &str,
         conversation_id: &str,
     ) -> StoreResult<Option<RunRecord>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner
             .open_run(agent, conversation_id, None)
             .and_then(|id| inner.runs.get(&id))
@@ -319,11 +319,11 @@ impl Store for MemoryStore {
     }
 
     async fn journal_get(&self, run: RunId, seq: u64) -> StoreResult<Option<JournalEntry>> {
-        Ok(self.inner.lock().await.journal.get(&(run, seq)).cloned())
+        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).journal.get(&(run, seq)).cloned())
     }
 
     async fn journal_put(&self, run: RunId, mut entry: JournalEntry) -> StoreResult<JournalEntry> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(existing) = inner.journal.get(&(run, entry.seq)) {
             if existing.name != entry.name {
                 return Err(StoreError::NonDeterminism {
@@ -345,7 +345,7 @@ impl Store for MemoryStore {
     }
 
     async fn journal_list(&self, run: RunId) -> StoreResult<Vec<JournalEntry>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner
             .journal
             .range((run, 0)..=(run, u64::MAX))
@@ -365,7 +365,7 @@ impl Store for MemoryStore {
     ) -> StoreResult<Vec<Lease>> {
         let now = truncate_ms(now);
         let until = add_ttl(now, ttl);
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut due: Vec<_> = inner
             .runs
             .values()
@@ -413,7 +413,7 @@ impl Store for MemoryStore {
         ttl: Duration,
     ) -> StoreResult<bool> {
         let now = truncate_ms(now);
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let Some(slot) = inner.runs.get_mut(&id) else {
             return Ok(false);
         };
@@ -427,7 +427,7 @@ impl Store for MemoryStore {
     }
 
     async fn release_lease(&self, id: RunId, worker: &str) -> StoreResult<()> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(slot) = inner.runs.get_mut(&id)
             && slot
                 .lease
@@ -440,7 +440,7 @@ impl Store for MemoryStore {
     }
 
     async fn release_worker_leases(&self, worker: &str) -> StoreResult<()> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         for slot in inner.runs.values_mut() {
             if slot
                 .lease
@@ -454,7 +454,7 @@ impl Store for MemoryStore {
     }
 
     async fn lease_until(&self, id: RunId) -> StoreResult<Option<Timestamp>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner
             .runs
             .get(&id)
@@ -464,7 +464,7 @@ impl Store for MemoryStore {
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let now = truncate_ms(now);
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut activity = StoreActivity::default();
         for slot in inner
             .runs
@@ -484,7 +484,7 @@ impl Store for MemoryStore {
     }
 
     async fn list_runs(&self, query: &RunQuery) -> StoreResult<Vec<RunRecord>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         // Sort references and clone the page only: a listing of a thousand runs must not copy a
         // thousand states to return ten of them. A served record is the head when it is current.
         let mut found: Vec<&Slot> = inner
@@ -503,7 +503,7 @@ impl Store for MemoryStore {
     }
 
     async fn count_runs(&self, query: &RunQuery) -> StoreResult<u64> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner
             .runs
             .values()
@@ -512,7 +512,7 @@ impl Store for MemoryStore {
     }
 
     async fn push_put(&self, new: NewPushConfig) -> StoreResult<PushRecord> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if !inner.runs.contains_key(&new.run) {
             return Err(StoreError::NotFound(new.run));
         }
@@ -548,7 +548,7 @@ impl Store for MemoryStore {
     }
 
     async fn push_list(&self, run: RunId) -> StoreResult<Vec<PushRecord>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner
             .push
             .range((run, String::new())..)
@@ -558,7 +558,7 @@ impl Store for MemoryStore {
     }
 
     async fn push_delete(&self, run: RunId, id: &str) -> StoreResult<bool> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner.push.remove(&(run, id.to_owned())).is_some())
     }
 
@@ -572,7 +572,7 @@ impl Store for MemoryStore {
     ) -> StoreResult<Vec<PushRecord>> {
         let now = truncate_ms(now);
         let until = add_ttl(now, ttl);
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut due: Vec<_> = inner
             .push
             .iter()
@@ -603,7 +603,7 @@ impl Store for MemoryStore {
         expected: u64,
         progress: PushProgress,
     ) -> StoreResult<PushRecord> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = inner
             .push
             .get_mut(&(run, id.to_owned()))
@@ -628,7 +628,7 @@ impl Store for MemoryStore {
     }
 
     async fn purge_finished(&self, agent: &str, before: Timestamp) -> StoreResult<u64> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let doomed: Vec<RunId> = inner
             .runs
             .values()
@@ -679,12 +679,12 @@ impl Store for MemoryStore {
         keep_generation: Uuid,
         before: Timestamp,
     ) -> StoreResult<u64> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(collect_bodies(&mut inner, run, keep_generation, before))
     }
 
     async fn body_list(&self, run: RunId, generation: Uuid) -> StoreResult<Vec<BodyRow>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner
             .bodies
             .range((run, generation, 0)..=(run, generation, u32::MAX))
@@ -700,11 +700,11 @@ impl Store for MemoryStore {
     }
 
     async fn blob_stored(&self, id: &BlobId) -> StoreResult<bool> {
-        Ok(self.inner.lock().await.blobs.contains_key(id))
+        Ok(self.inner.lock().unwrap_or_else(PoisonError::into_inner).blobs.contains_key(id))
     }
 
     async fn put_blob(&self, id: &BlobId, bytes: &[u8]) -> StoreResult<()> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         // Idempotent, and the bytes behind an id never change: the first put wins.
         inner.blobs.entry(id.clone()).or_insert_with(|| BlobSlot {
             bytes: bytes.to_vec(),
@@ -714,12 +714,12 @@ impl Store for MemoryStore {
     }
 
     async fn get_blob(&self, id: &BlobId) -> StoreResult<Option<Vec<u8>>> {
-        let inner = self.inner.lock().await;
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(inner.blobs.get(id).map(|slot| slot.bytes.clone()))
     }
 
     async fn purge_blobs(&self, before: Timestamp) -> StoreResult<u64> {
-        let mut inner = self.inner.lock().await;
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(sweep_blobs(&mut inner, before))
     }
 }
@@ -994,7 +994,7 @@ mod tests {
             )
             .await
             .expect("the append");
-        let inner = store.inner.lock().await;
+        let inner = store.inner.lock().unwrap_or_else(PoisonError::into_inner);
         assert_eq!(
             inner.body_rows_inserted, 4,
             "the append inserted the two new rows, not the four of the transcript"
@@ -1057,7 +1057,7 @@ mod tests {
         // Age the superseded generation past the cutoff, then collect with that cutoff.
         let cutoff = now();
         {
-            let mut inner = store.inner.lock().await;
+            let mut inner = store.inner.lock().unwrap_or_else(PoisonError::into_inner);
             for ((_, generation, _), slot) in inner.bodies.iter_mut() {
                 if *generation == first {
                     slot.written_at = cutoff - SignedDuration::from_hours(2);
@@ -1080,7 +1080,7 @@ mod tests {
         );
         // Even a cutoff in the future leaves the current generation alone.
         {
-            let mut inner = store.inner.lock().await;
+            let mut inner = store.inner.lock().unwrap_or_else(PoisonError::into_inner);
             assert_eq!(
                 collect_bodies(
                     &mut inner,
