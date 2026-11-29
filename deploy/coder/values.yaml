@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-ae53c43
+  tag: sha-dc1c163
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -79,6 +79,13 @@ config:
   # Model alias of the agent. (config.opencodeModel, the second alias of the coder's OpenCode, is gone with
   # OpenCode, ADR 0038: a value left in a values file changes no manifest, and NOTES.txt says it is ignored.)
   model: "coder"
+  # MODEL_WIRE (ADR 0097): the protocol the gateway is spoken to in: `responses` (POST /responses), `chat`
+  # (POST /chat/completions) or `anthropic` (not built yet: the process exits 78). Empty (default): nothing
+  # is rendered and the binary's own default applies, which is `responses` since the release that made it
+  # the default (BREAKING for a gateway that only speaks Chat Completions: set `chat` before upgrading).
+  # A setting that only fits the chat wire (modelEchoReasoning, a profile's thinking_budget, a chat-only
+  # member of modelExtraBody) exits 78 on another wire. Roles that run workers only.
+  modelWire: ""
   # MODEL_EXTRA_BODY: a JSON object merged into every chat-completions request, to make a gateway or a
   # model emit its reasoning (the chat shows it as a collapsed "Thinking" block). NOT a secret: it
   # is a value of the chart and shows in the pod's environment. A map (rendered as JSON) or a JSON
@@ -186,6 +193,27 @@ config:
     urlSecret:
       name: ""
       key: ""
+  # The promotion pass between L1 and L2 (adam ADR 0096): a scheduled run that sends L1's problems to L2 as
+  # evidence and records the approved ones as lessons. Empty `mode` (the default) renders nothing, and the binary's
+  # default is `off`. Roles that run workers only. `builtin` and `a2a` need config.memory.urlSecret (the L2) and
+  # config.siMemoryDir (the L1), or the coder stops at startup (exit 78). Neither adapter is built in the coder yet
+  # (ADR 0096 slices P2 to P3): a deployment that sets `builtin` or `a2a` is refused at startup, on purpose, rather
+  # than served with the pass silently off.
+  memoryPromotion:
+    # MEMORY_PROMOTION: `off`, `builtin` or `a2a`. Empty: not set (off).
+    mode: ""
+    # MEMORY_PROMOTION_SCHEDULE: a five-field cron expression, in UTC. Empty: the binary's default, `0 */6 * * *`
+    # (every six hours).
+    schedule: ""
+    # MEMORY_PROMOTION_URL: the delegate's A2A endpoint (`a2a` only): `https`, or `http` on a loopback host.
+    url: ""
+    # MEMORY_PROMOTION_TOKEN: the delegate's bearer token, from a Secret you made (never a literal). `a2a` only; both
+    # name and key, or neither.
+    tokenSecret:
+      name: ""
+      key: ""
+    # MEMORY_PROMOTION_TIMEOUT: how long one pass may take (`30s`, `10m`, `1h30m`). Empty: the binary's default, 10 minutes.
+    timeout: ""
   # Failed run_checks after which the agent must stop and report.
   maxCheckCycles: 3
   # Time limit of one run_checks command, in seconds.

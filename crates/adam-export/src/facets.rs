@@ -99,7 +99,7 @@ const NOT_A_CRATE: &[&str] = &[
 ];
 
 // The patterns are compiled once per thread: this crate does no I/O and has no async runtime of its own, so
-// a pattern is a `thread_local` and never a lock of `std`'s (ADR 0100). A `Regex` clones cheaply.
+// a pattern is a `thread_local` and never a lock of `std`'s (ADR 0101). A `Regex` clones cheaply.
 thread_local! {
     static USE_CRATE: Option<Regex> = Regex::new(r"(?m)^[\s\d:|│\t]*(?:pub(?:\([^)]*\))?\s+)?(?:use|extern\s+crate)\s+(?:::)?([A-Za-z_][A-Za-z0-9_]*)(?:::|\s*;|\s+as\b)").ok();
 

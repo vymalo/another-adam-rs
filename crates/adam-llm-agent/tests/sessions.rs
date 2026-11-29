@@ -1944,6 +1944,11 @@ mod cases {
         let session = child_run_id(parent, "c1");
         rig.parent_mock
             .push_tool_calls(vec![start_call("c1", true)])
+            // The parent reads the report first, so the child's round has ended and been told
+            // before the edit: without it the report could arrive at any step, and one that
+            // arrives after the model's last answer makes the run ask the model once more (the
+            // turn-end wait), more than this script has.
+            .push_tool_calls(vec![read_call("c1r", session, true)])
             .push_tool_calls(vec![edit_call(
                 "c2",
                 session,
@@ -3864,7 +3869,7 @@ mod cases {
     /// Every id the loop invents for a tool call is one every provider accepts
     /// (`^[a-zA-Z0-9_-]{1,64}$`). The loop invents one: the read that waits at the end of a turn
     /// (`wait_<turn>`); a model's own ids are the provider's (and `call_<16 hex>` when a provider
-    /// gives none, in `adam-model-openai`).
+    /// gives none, in the model clients).
     pub async fn the_ids_the_loop_invents_are_ones_every_provider_accepts(store: DynStore) {
         let rig = Rig::new().holding(0);
         rig.child_mock.push_text("late answer");

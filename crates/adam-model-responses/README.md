@@ -15,8 +15,9 @@ The suite every wire passes, `model_client_conformance!` ([`adam-model-testkit`]
 runs over this client in `tests/conformance.rs`. Its sibling for the older protocol is
 [`adam-model-openai`](../adam-model-openai/README.md).
 
-**Not selectable in a binary yet.** No crate depends on this one; `MODEL_WIRE` and the default flip
-are slice W6. A host that embeds adam can use it today.
+**The default wire of the binaries.** `adam-service`'s `ModelConfig::client` builds this client unless
+`MODEL_WIRE=chat` (ADR 0097, slice W6); it is breaking for a gateway that speaks Chat Completions only. A host
+that embeds adam can use it directly.
 
 ## API at a glance
 
@@ -103,7 +104,14 @@ about 0.8 KiB.
 `cargo test -p adam-model-responses`: `tests/conformance.rs` (the shared suite), `tests/wire.rs`
 (stateless request, an encrypted item replayed byte for byte, items never reaching another model,
 wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
-journal bound) and unit tests of the client. No network, no database. `tests/live.rs` makes
+journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`
+(moved here from `adam-model-openai` when the dev mocks went to this wire) is the client against the
+`mock-openai` WireMock of `compose.yaml` (text and tool-call answers, streamed or not, the error
+scenarios), and **every scripted model** (`mock-coder`, `mock-assistant`, `mock-researcher`,
+`mock-painter`) played from its first request to its final answer both as a completion and as a stream,
+which must say the same: the guard that the SSE twins of `dev/wiremock/mock-openai` do not drift from the
+scripts they copy. It passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the root of
+the mock, no `/v1`; CI's `compose` job sets it). `tests/live.rs` makes
 one real tool round trip (the second request replays the first turn's items) when
 `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set, else passes doing nothing; it
 has **not been run** (no key in the session that wrote it) and the nightly workflow does not run it

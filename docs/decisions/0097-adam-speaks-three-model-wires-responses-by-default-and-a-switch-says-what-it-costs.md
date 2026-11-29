@@ -136,7 +136,7 @@ costs them.
 | W2 | the Responses wire: request, SSE, errors, usage, `store: false` and encrypted reasoning | the suite on wiremock; a reasoning item survives a tool round trip; a live test behind the existing live variables |
 | W3 | the tool-list rules on Responses; `Message::ToolsAdded`; the tier through `allowed_tools` | `tests/prefix.rs` runs over the three wires; a tier change moves no byte of `tools`; `prompt_cache_diagnostics` never says `tools_changed` |
 | W4 | the switch: detection, the warning, the record, the confirm setting | a test per kind of switch; the warning precedes the call; the record is in the journal |
-| W5 | the Anthropic wire | the suite; a thinking block with its signature survives a tool round trip; a deferred tool keeps the cache |
+| W5 | the Anthropic wire (its path is a setting: Envoy AI Gateway serves Messages at `/anthropic/v1/messages`, a configurable prefix, not `/v1/messages`; *2026-11-29*, owner) | the suite; a thinking block with its signature survives a tool round trip; a deferred tool keeps the cache |
 | W6 | the default flips; `MODEL_WIRE`, chart value, docs, `adam-upgrade` | chart render and goldens unchanged; compose mocks for `/v1/responses` and `/v1/messages`; the e2e passes on `responses` |
 | W7 | the bench measures cache hit rate and cost per wire | a table in the bench report; the opt-in text-delta path is decided from it |
 
@@ -156,6 +156,15 @@ costs them.
 * **One generic wire with provider quirks.** That is today's `adam-model-openai` and it already carries four gateways' extensions; a fourth shape would make the quirks collide.
 * **One crate with three modules.** Simpler to publish, but a Responses change would rebuild and retest the other two, and a host could not leave the others out.
 * **Refuse a switch.** The person may have a good reason; informing is enough, and `MODEL_SWITCH_CONFIRM` is there for the deployment that disagrees.
+
+## Amended 2026-11-29: Responses is the de-facto wire in our system
+
+The owner's rule: *"Responses API must be the de-facto in our system, before other users, external, goes for Chat API.
+Even examples should avoid Chat API."* So everything of ours speaks Responses: the dev mocks (`dev/wiremock/mock-openai`),
+the tests of the binaries, the examples, the smoke tests and the compose stack all use `POST /responses`, and nothing in
+compose sets `MODEL_WIRE=chat` any more. `chat` stays built, as an opt-in for a gateway that serves Chat Completions
+only; its own tests stay in `adam-model-openai`. W6's row is now fully met for the mocks. W7 (the bench measuring
+the wires) is not built: the bench still pins `MODEL_WIRE=chat` because its meter forwards Chat Completions only.
 
 ## Amended 2026-11-29: the owner's answers
 

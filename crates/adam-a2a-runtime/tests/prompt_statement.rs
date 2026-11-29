@@ -1,5 +1,5 @@
 //! `prompt-statement/v1` from the A2A message to the wire (ADR 0077): a real `LlmAgent` on a real
-//! `Runtime`, its model calls made by `adam-model-openai` with `InjectedRun` (what
+//! `Runtime`, its model calls made by `adam-model-responses` with `InjectedRun` (what
 //! `MODEL_AUTH=injector` gives) to a WireMock server, which keeps the head of every call.
 //!
 //! * A message that activated the extension: every model call of its run carries
@@ -32,7 +32,7 @@ use adam_llm_agent::{
     Conversation, LlmAgent, SessionAgent, SessionTools, Tool, ToolCtx, ToolError, ToolOutput,
 };
 use adam_model::{DynModel, InjectedRun, SignedRequests, ToolSpec};
-use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_runtime::{BroadcastSink, Runtime, child_run_id};
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -108,38 +108,39 @@ struct Script(Cell<VecDeque<Value>>);
 
 impl Respond for Script {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
-        match self.0.with(|state| state.pop_front()) {
-            Some(message) => ResponseTemplate::new(200).set_body_json(json!({
-                "choices": [{"index": 0, "message": message, "finish_reason":
-                    if message.get("tool_calls").is_some() { "tool_calls" } else { "stop" }}],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+        match self.0.with(|q| q.pop_front()) {
+            Some(output) => ResponseTemplate::new(200).set_body_json(json!({
+                "id": "resp_1", "object": "response", "status": "completed", "model": "m",
+                "output": [output],
+                "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4}
             })),
             None => ResponseTemplate::new(500).set_body_string("the script is over"),
         }
     }
 }
 
+/// An output item of a Responses answer: a message of text.
 fn text(words: &str) -> Value {
-    json!({"role": "assistant", "content": words})
+    json!({"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+        "content": [{"type": "output_text", "text": words, "annotations": []}]})
 }
 
+/// An output item of a Responses answer: a call of a function.
 fn calls(id: &str, name: &str, args: Value) -> Value {
-    json!({"role": "assistant", "content": null, "tool_calls": [{
-        "id": id, "type": "function",
-        "function": {"name": name, "arguments": args.to_string()}
-    }]})
+    json!({"type": "function_call", "id": format!("fc_{id}"), "call_id": id, "name": name,
+        "arguments": args.to_string(), "status": "completed"})
 }
 
 async fn script(server: &MockServer, prefix: &str, answers: Vec<Value>) {
     Mock::given(method("POST"))
-        .and(path(format!("/{prefix}/v1/chat/completions")))
+        .and(path(format!("/{prefix}/v1/responses")))
         .respond_with(Script(Cell::new(answers.into())))
         .mount(server)
         .await;
 }
 
 fn model(server: &MockServer, prefix: &str, keys: Option<&DynTurnKeys>) -> DynModel {
-    let mut config = OpenAiConfig::new(
+    let mut config = ResponsesConfig::new(
         format!("{}/{prefix}/v1", server.uri()),
         SecretString::from(""),
     );
@@ -152,7 +153,7 @@ fn model(server: &MockServer, prefix: &str, keys: Option<&DynTurnKeys>) -> DynMo
         )),
     };
     Arc::new(
-        OpenAiCompatible::new(config)
+        ResponsesClient::new(config)
             .expect("client")
             .with_credentials(credentials),
     )

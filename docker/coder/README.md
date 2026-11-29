@@ -44,4 +44,4 @@ gateway, GitHub or a git remote.
 
 `.github/workflows/coder.yml` runs the build, `static-smoke.sh`, the other smoke tests and the compose
 scenarios. Deployment is in [`deploy/coder/README.md`](../../deploy/coder/README.md); the walk-through is
-[`docs/guides/deploy-the-coder.md`](../../docs/guides/deploy-the-coder.md).
+[`docs/how-to/deploy-the-coder.md`](../../docs/how-to/deploy-the-coder.md).

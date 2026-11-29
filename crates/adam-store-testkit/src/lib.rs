@@ -22,6 +22,10 @@
 
 pub mod counting;
 pub mod fault;
+#[cfg(feature = "stronger")]
+pub mod model;
+#[cfg(feature = "stronger")]
+pub mod properties;
 
 pub use adam_core::testing::skipped;
 

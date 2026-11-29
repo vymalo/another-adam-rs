@@ -32,7 +32,7 @@ adam_memory_testkit::si_memory_conformance!(crate::make);
 `$make` is a path to a `fn(&Plan) -> DynSiMemory`. In a file under `tests/`, that is `crate::make`;
 keep the function out of the generated module. The cases are synchronous: no runtime is needed.
 
-For L2 (a `static` is a `tokio::sync::OnceCell` read with `adam_cell::get_or_init`, [ADR 0100](../../docs/decisions/0100-only-tokio-sync-no-std-locks.md); add `adam-cell` to the test's `[dev-dependencies]`):
+For L2 (a `static` is a `tokio::sync::OnceCell` read with `adam_cell::get_or_init`, [ADR 0101](../../docs/decisions/0101-only-tokio-sync-no-std-locks.md); add `adam-cell` to the test's `[dev-dependencies]`):
 
 ```rust
 use std::sync::Arc;

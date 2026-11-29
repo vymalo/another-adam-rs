@@ -8,12 +8,17 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# The reference model and the property suite (ADR 0095, T1). Off by default: a pull request builds none of it.
+stronger = ["dep:proptest"]
+
 [dependencies]
 adam-cell.workspace = true
 adam-core.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 jiff.workspace = true
+proptest = { workspace = true, optional = true }
 serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
@@ -24,3 +29,7 @@ tokio.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "stronger_properties"
+required-features = ["stronger"]

@@ -88,7 +88,7 @@ enum Fault {
 type Answer = Result<Incoming, Fault>;
 
 /// One answer for the thread that waits for it. The sender stores it in a [`Cell`] and unparks the waiter; the
-/// waiter parks with a timeout, so neither side holds a lock of `std`'s or blocks on a tokio primitive (ADR 0100).
+/// waiter parks with a timeout, so neither side holds a lock of `std`'s or blocks on a tokio primitive (ADR 0101).
 /// The slot is made on the thread that waits.
 struct AnswerSlot {
     answer: Cell<Option<Answer>>,
@@ -143,7 +143,7 @@ enum Queued {
 }
 
 /// The lines waiting for the writer thread, which parks while there are none: a bounded queue that holds no lock of
-/// `std`'s (ADR 0100).
+/// `std`'s (ADR 0101).
 struct Queue {
     lines: Cell<Lines>,
     /// The writer thread, once it is running: it is unparked by a line and by the close.

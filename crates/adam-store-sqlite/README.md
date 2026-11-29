@@ -56,7 +56,7 @@ WAL, and is not durable.
 ## Concurrency
 
 Every call runs on a blocking thread (`tokio::task::spawn_blocking`) and takes the one connection
-behind an awaited `tokio::sync::Mutex` (ADR 0100; locked on the runtime and moved owned into the blocking task), so the async runtime never waits on the file; one process has one writer, and
+behind an awaited `tokio::sync::Mutex` (ADR 0101; locked on the runtime and moved owned into the blocking task), so the async runtime never waits on the file; one process has one writer, and
 nothing needs serializing beyond that lock. A call that is one statement (a headless commit, a
 create, a claim, a lease call, a journal append) runs on its own, atomic by itself; a commit that
 writes body rows or blob references, and a purge, is one `BEGIN IMMEDIATE` transaction around two
@@ -146,6 +146,10 @@ The adapter's own refusals are `InvalidInput` (the lock, a newer schema, a bad p
 that is not its position) and `Corrupt` (a file that is not a SQLite database, an unknown status, a
 negative version, a row that vanished). A unique violation on a create is `AlreadyExists` or
 `ConversationBusy`; a foreign-key violation is `NotFound`.
+
+## Properties against the reference model
+
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-sqlite --features stronger --test stronger_properties` (no server needed); `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md).
 
 ## Tests
 

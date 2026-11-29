@@ -171,50 +171,38 @@ async fn without_keys_the_transcript_is_exactly_what_it_was() {
 /// assistant and tool rows, and nothing of adam's member is in any request body.
 #[tokio::test]
 async fn the_signature_never_reaches_a_model_request() {
-    use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+    use adam_model_responses::{ResponsesClient, ResponsesConfig};
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let server = MockServer::start().await;
-    let sse = |chunks: Vec<Value>| {
-        let mut body = String::new();
-        for chunk in chunks {
-            body.push_str(&format!("data: {chunk}\n\n"));
-        }
-        body.push_str("data: [DONE]\n\n");
+    // A Responses stream: the terminal `response.completed` event carries the whole response.
+    let sse = |output: Value| {
+        let done = json!({"type": "response.completed", "response": {
+            "id": "r", "object": "response", "status": "completed", "model": "m", "output": [output]}});
+        let body = format!("event: response.completed\ndata: {done}\n\n");
         ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
     };
-    let chunk = |delta: Value, finish: Value| {
-        json!({"id": "r", "object": "chat.completion.chunk", "model": "m",
-               "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
-    };
-    let tool_call = sse(vec![
-        chunk(
-            json!({"role": "assistant", "tool_calls": [{"index": 0, "id": "c1", "type": "function",
-                   "function": {"name": "echo", "arguments": "{}"}}]}),
-            Value::Null,
-        ),
-        chunk(json!({}), json!("tool_calls")),
-    ]);
-    let text = sse(vec![
-        chunk(
-            json!({"role": "assistant", "content": "all done"}),
-            Value::Null,
-        ),
-        chunk(json!({}), json!("stop")),
-    ]);
+    let tool_call = sse(
+        json!({"type": "function_call", "id": "fc_c1", "call_id": "c1",
+        "name": "echo", "arguments": "{}", "status": "completed"}),
+    );
+    let text = sse(
+        json!({"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+        "content": [{"type": "output_text", "text": "all done", "annotations": []}]}),
+    );
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .respond_with(tool_call)
         .up_to_n_times(1)
         .mount(&server)
         .await;
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .respond_with(text)
         .mount(&server)
         .await;
-    let client = OpenAiCompatible::new(OpenAiConfig::new(
+    let client = ResponsesClient::new(ResponsesConfig::new(
         format!("{}/v1", server.uri()),
         secrecy::SecretString::from(""),
     ))
@@ -230,7 +218,7 @@ async fn the_signature_never_reaches_a_model_request() {
     assert_eq!(requests.len(), 2);
     let second = String::from_utf8(requests[1].body.clone()).unwrap();
     assert!(
-        second.contains("\"tool\""),
+        second.contains("function_call_output"),
         "the tool turn was sent: {second}"
     );
     for request in &requests {

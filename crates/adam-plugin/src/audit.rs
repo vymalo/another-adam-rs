@@ -22,7 +22,7 @@ const SEEN_MAX: usize = 65_536;
 /// The audit plugin over a writer.
 ///
 /// The writer is `Send + Sync`: the plugin is shared between threads and the state it keeps is changed
-/// in place by [`Plugin::observe`], which is not async (ADR 0100).
+/// in place by [`Plugin::observe`], which is not async (ADR 0101).
 pub struct Audit<W: Write + Send + Sync> {
     out: Cell<Option<State<W>>>,
 }

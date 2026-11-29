@@ -18,6 +18,8 @@
 mod agent;
 mod due;
 mod ids;
+mod promotion;
+mod promotion_settings;
 mod reconcile;
 
 pub use adam_agent_fs::{At, Cron, When};
@@ -27,6 +29,16 @@ pub use agent::{
 };
 pub use due::{Due, MISSED_MAX};
 pub use ids::{Trigger, fired_conversation_id, fired_run_id, schedule_conversation_id, trigger_of};
+pub use promotion::{
+    PASSES_KEPT, PROMOTION_CHANGED_REASON, PROMOTION_START_KIND, PROMOTION_SUFFIX, PassRecord,
+    PromotionAgent, PromotionReconciled, PromotionState, promotion_agent_name,
+    promotion_conversation_id, promotion_until_stopped, reconcile_promotion,
+};
+pub use promotion_settings::{
+    DEFAULT_SCHEDULE, DEFAULT_TIMEOUT, MEMORY_PROMOTION_ENV, MEMORY_PROMOTION_LABEL_KEY_ENV,
+    MEMORY_PROMOTION_SCHEDULE_ENV, MEMORY_PROMOTION_TIMEOUT_ENV, MEMORY_PROMOTION_TOKEN_ENV,
+    MEMORY_PROMOTION_URL_ENV, PromotionMode, PromotionSettings, parse_promotion,
+};
 pub use reconcile::{
     CHANGED_REASON, REMOVED_REASON, ReconcileError, Reconciled, reconcile, reconcile_store,
     reconcile_until_stopped,

@@ -33,7 +33,7 @@ impl SignInPrompt for Shown {
 fn call() -> CredentialRequest<'static> {
     CredentialRequest {
         method: "POST",
-        url: "https://models.example.test/v1/chat/completions",
+        url: "https://models.example.test/v1/responses",
         attempt: 0,
         run: None,
         prompt_statement: None,
@@ -356,9 +356,9 @@ async fn a_server_that_is_down_leaves_the_sign_in_to_be_tried_again() {
 }
 
 #[tokio::test]
-async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
+async fn with_the_responses_client_a_401_renews_and_the_call_succeeds() {
     use adam_model::{Message, ModelClient, ModelRequest};
-    use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+    use adam_model_responses::{ResponsesClient, ResponsesConfig};
     use secrecy::SecretString;
     use wiremock::matchers::header;
 
@@ -367,7 +367,7 @@ async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
     on_refresh(&idp, "rt-1", token("at-2", "rt-2", 900)).await;
     let models = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .and(header("authorization", "Bearer at-1"))
         .respond_with(
             ResponseTemplate::new(401).set_body_json(json!({"error": {"message": "expired"}})),
@@ -375,16 +375,18 @@ async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
         .mount(&models)
         .await;
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .and(header("authorization", "Bearer at-2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]
+            "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": "hello", "annotations": []}]}]
         })))
         .mount(&models)
         .await;
     let grant = grant(&idp, Arc::new(Shown::default()), Duration::from_secs(60));
     grant.start();
-    let client = OpenAiCompatible::new(OpenAiConfig::new(
+    let client = ResponsesClient::new(ResponsesConfig::new(
         format!("{}/v1", models.uri()),
         SecretString::from(""),
     ))

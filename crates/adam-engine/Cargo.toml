@@ -48,7 +48,7 @@ uuid.workspace = true
 # embedded check (normal dependencies) never sees them.
 [dev-dependencies]
 adam-admission-local.workspace = true
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-store-testkit.workspace = true
 secrecy.workspace = true
 tempfile.workspace = true

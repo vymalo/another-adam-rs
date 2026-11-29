@@ -1,5 +1,5 @@
 //! A [`Cell`]: state that code with no `await` (a `Drop`, a callback, a plain getter, a non-async port method)
-//! changes in place, with no lock of `std`'s (ADR 0100).
+//! changes in place, with no lock of `std`'s (ADR 0101).
 //!
 //! adam uses `tokio::sync` for every synchronisation primitive. An awaited `tokio::sync::Mutex` is the
 //! right lock where the caller is async. Where it is not, and where the state is only ever touched for a moment

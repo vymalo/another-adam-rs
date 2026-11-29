@@ -381,17 +381,13 @@ adds roots to it. The crate reads no variable itself: `MODEL_CA_FILE` is read by
   base64 and a block that is no certificate are each `InvalidCaFile`, with the cause kept as the source; a file over 1 MiB
   is `CaFileTooLarge` and one of exactly 1 MiB is read. Always runs. The fixtures are test only: `tests/fixtures/README.md`
   says how to make them again.
-* `tests/wiremock_compose.rs`: the client against the `mock-openai` WireMock of `compose.yaml` (text and tool-call answers,
-  streamed or not, the error scenarios), and **every scripted model** (`mock-coder`, `mock-assistant`, `mock-researcher`, `mock-painter`)
-  played from its first request to its final answer both as a completion and as a stream, which must say the same, with the
-  coder's last answer arriving over time: the guard that the SSE twins of `dev/wiremock/mock-openai` do not drift from the
-  scripts they copy. Passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (CI's `compose` job sets it).
+* No test of this crate reaches the `mock-openai` WireMock any more: its scripts speak the Responses wire (ADR 0097),
+  and `adam-model-responses`'s `tests/wiremock_compose.rs` plays them. This crate's own wire is held by the tests above.
 * `tests/live.rs`: optional, against a real endpoint. Passes without doing
   anything unless the variables are set.
 
 | Variable | Meaning |
 |---|---|
-| `ADAM_TEST_MOCK_OPENAI_URL` | the root of `mock-openai` (without `/v1`, for example `http://127.0.0.1:8081`); enables `tests/wiremock_compose.rs` |
 | `ADAM_TEST_OPENAI_BASE_URL` | endpoint (with `/v1`); with the key, enables `tests/live.rs` |
 | `ADAM_TEST_OPENAI_API_KEY` | its key |
 | `ADAM_TEST_OPENAI_MODEL` | model alias (default `gpt-4o-mini`) |
@@ -400,7 +396,7 @@ adds roots to it. The crate reads no variable itself: `MODEL_CA_FILE` is read by
 
 * `tests/conformance.rs` (ADR 0097 W0): the chat client through `model_client_conformance!` (text, streamed text equal to the complete answer, a tool call round trip, a streamed tool call, usage with cached tokens, a refusal as a content-filter finish, each failing status by class, the same input the same bytes), with this wire's bodies as the fixture. No network.
 * `tests/provider_binding.rs` (ADR 0097 W1): a chat turn is written without `wire` or `items` and replayed to its own binding; what another wire produced, with its items, is never sent to a chat request; a turn from another endpoint is rendered neutral.
-* The unit tests of the parts that moved to `adam-model-http` (the SSE parser and its caps, the status mapping, `Retry-After`, the body cap, the TLS-failure walk) moved with them and are unchanged; `tests/http.rs`, `refusals.rs`, `credentials.rs`, `injector.rs`, `request_signature.rs`, `ca_file.rs` and `wiremock_compose.rs` were not touched.
+* The unit tests of the parts that moved to `adam-model-http` (the SSE parser and its caps, the status mapping, `Retry-After`, the body cap, the TLS-failure walk) moved with them and are unchanged; `tests/http.rs`, `refusals.rs`, `credentials.rs`, `injector.rs`, `request_signature.rs`, and `ca_file.rs` were not touched.
 
 ## See also
 

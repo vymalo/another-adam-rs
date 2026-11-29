@@ -9,3 +9,10 @@ is used anywhere else. Do not edit the file: copy it again from the contract's v
 
 `crates/adam-core/tests/request_signature.rs` reproduces both strings with `adam_core::turn::sign_request_at`, verifies
 them with `verify_request`, and checks that a changed body, method, path, run or `prompt_jti` fails.
+
+`v7-responses-turn-signature.json` is **adam's own**, not the contract's: the same keys, run, `prompt_jti`, `iat` and
+nonce as V7, signing a `POST /v1/responses` request (ADR 0097; the default wire) instead of a chat one. It shows the
+signature is the same scheme on every wire, because it covers the method, the path and the body and nothing about which
+API the path names. `the_responses_vectors_give_the_exact_strings_and_bind_their_path` reproduces both strings. It is
+written by the ignored test `regenerate_the_responses_vectors` (`UPDATE_VECTORS=1`), so unlike the file above it may be
+regenerated.

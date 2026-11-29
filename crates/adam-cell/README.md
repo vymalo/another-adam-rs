@@ -1,6 +1,6 @@
 # adam-cell
 
-State that code with no `await` changes in place, with no lock of `std`'s (ADR 0100).
+State that code with no `await` changes in place, with no lock of `std`'s (ADR 0101).
 
 adam-rs's rule is `tokio::sync` and nothing else for synchronisation: no `std::sync::Mutex`, `RwLock`,
 `Condvar`, `Barrier`, `Once`, `OnceLock`, `LazyLock` or `mpsc`, no `parking_lot`, `once_cell::sync` or

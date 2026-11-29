@@ -770,7 +770,7 @@ impl LiveAssembly {
         }
         let live = self.clone();
         let quiet = self.shared.recipe.debounce;
-        // The reloading thread waits on a tokio channel inside a runtime of its own (ADR 0100).
+        // The reloading thread waits on a tokio channel inside a runtime of its own (ADR 0101).
         let waiter = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()

@@ -125,7 +125,7 @@ fn a_port_that_cannot_be_bound_exits_71() {
 struct Running {
     child: Child,
     lines: UnboundedReceiver<String>,
-    /// A thread of this test waits on a tokio channel inside a runtime of its own (ADR 0100).
+    /// A thread of this test waits on a tokio channel inside a runtime of its own (ADR 0101).
     waiter: tokio::runtime::Runtime,
     seen: Vec<String>,
 }

@@ -95,7 +95,7 @@ pub struct SqliteStore {
 
 struct Inner {
     /// One connection (a `rusqlite::Connection` is `Send` and not `Sync`): locked on the runtime, awaited, and then
-    /// moved owned into the blocking task (ADR 0100).
+    /// moved owned into the blocking task (ADR 0101).
     conn: Arc<tokio::sync::Mutex<Connection>>,
     path: PathBuf,
     /// The exclusive advisory lock on `<path>.lock`, held for the life of the store. The operating

@@ -35,7 +35,7 @@ impl Scrub for NoSecrets {
 }
 
 // Compiled once per thread: this crate does no I/O and starts no runtime, so a pattern is a `thread_local`
-// and never a lock of `std`'s (ADR 0100). A `Regex` clones cheaply.
+// and never a lock of `std`'s (ADR 0101). A `Regex` clones cheaply.
 thread_local! {
     /// Tokens of well-known shapes, which no deployment needs to declare: GitHub tokens, OpenAI- and
     /// Anthropic-style keys, AWS access key ids, Slack tokens, bearer headers, PEM private keys, and

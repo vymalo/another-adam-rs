@@ -423,7 +423,7 @@ A streaming A2A send submits a run and subscribes to it afterwards, and a worker
 model reply and the first tool call are over before anyone listens. Live events do not go in the durable record, so
 `BroadcastSink` keeps a small replay of each run's recent ones, and `subscribe_run(run)` delivers it first and then the
 live events, with no gap and no duplicate (`emit` records and sends, `subscribe_run` copies and subscribes, each under one
-`adam_cell::Cell` that is never held across an `.await`, ADR 0100).
+`adam_cell::Cell` that is never held across an `.await`, ADR 0101).
 
 * **Bounds** (`REPLAY_EVENTS_PER_RUN`, `REPLAY_MAX_AGE`, `REPLAY_MAX_RUNS`, `REPLAY_MAX_BYTES`): the newest 64 events
   of a run, none older than 30 seconds (pruned on `emit` and on `subscribe_run`), at most 64 runs (the run whose newest

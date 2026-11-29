@@ -1283,7 +1283,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let store = FileKept::new(root.path(), Redactor::default());
         // A blocking thread holds the lock until it is told to let go: a thread waits on a runtime
-        // handle, never on a lock of `std`'s (ADR 0100).
+        // handle, never on a lock of `std`'s (ADR 0101).
         let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
         let handle = tokio::runtime::Handle::current();

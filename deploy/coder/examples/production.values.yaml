@@ -10,7 +10,7 @@
 #
 # Put your own values in my-values.yaml, or edit the lines marked `set:`. image.tag is bumped by CI: do not set it.
 # tests/render-check.sh renders this file and asserts what it is for. Upgrading a deployment that runs without run pods:
-# docs/guides/deploy-the-coder.md, "Upgrading an App deployment".
+# docs/how-to/deploy-the-coder.md, "Upgrading an App deployment".
 
 # The model gateway (an OpenAI-compatible endpoint, with its /v1 prefix) and the alias of the model.
 config:
