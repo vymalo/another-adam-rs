@@ -29,8 +29,10 @@
 //! of the folder and the workers run its prompt.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
 use adam::{AGENT_DIR_ENV, SiMemoryCeiling};
+use adam_config::{Key, Kind, Settings};
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{ModelConfig, ServiceConfig};
 
@@ -92,6 +94,22 @@ pub const SI_MEMORY_DIR_ENV: &str = "SI_MEMORY_DIR";
 /// The variable that lets a remote subagent be at a plain `http` URL on another machine.
 pub const ALLOW_INSECURE_REMOTES_ENV: &str = "A2A_ALLOW_INSECURE_REMOTES";
 
+/// The rows `adam-agent` adds to [`adam_service::KEYS`] (ADR 0099): the one variable only this binary
+/// reads.
+const AGENT_KEYS: &[Key] = &[Key::new(
+    "a2a.allow_insecure_remotes",
+    ALLOW_INSECURE_REMOTES_ENV,
+    Kind::Bool,
+)
+.default_value("false")];
+
+/// The table of `adam-agent`: [`adam_service::KEYS`] and its own row, one row for each variable
+/// [`Config`] and `export` read.
+pub fn keys() -> &'static [Key] {
+    static TABLE: LazyLock<Vec<Key>> = LazyLock::new(|| [adam_service::KEYS, AGENT_KEYS].concat());
+    &TABLE
+}
+
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")
@@ -125,6 +143,17 @@ impl Config {
     /// [`ConfigError`] listing every missing or malformed variable.
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::from_lookup(|name| std::env::var(name).ok())
+    }
+
+    /// Read the configuration in force: the file, the process environment over it and the
+    /// defaults ([`keys`], ADR 0099). The deprecated aliases, which have no key, are read from the
+    /// environment as before.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] listing every missing or malformed variable.
+    pub fn from_settings(settings: &Settings) -> Result<Self, ConfigError> {
+        Self::from_lookup(adam_service::settings::lookup(settings, &[]))
     }
 
     /// Read variables through `lookup` (`None` = unset). Blank values count as unset, except

@@ -3302,3 +3302,16 @@ this change. (Not run by the author of this crate: no gateway or GitHub access
 in the environment it was written in.)
 
 Session limits ([ADR 0045](../../docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 4): `SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS` and `SESSION_IDLE_DAYS` (see `docs/reference/environment.md`) reach the coder's background helpers: `src/serve.rs` gives them to the definition before the agent is built, and the root's file may only lower them. Nothing under `src/tools` changed. There is no test that the coder's limits reach its agent: `build_agent` needs a model, GitHub and workspace configuration, so the wiring (one `session_limits` call) is covered by the assembly and `adam-agent` tests of the same call.
+
+## Configuration file
+
+Besides the environment, `adam-coder` reads an optional YAML or JSON file ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)): `--config <path>`, else
+`ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it exists. Every variable is also a key (`adam_coder::config::keys()`, the
+rows of `adam_service::KEYS` and its own); the environment wins, a blank variable is unset, a secret is written
+`${VAR}` or `${file:/path}`, and an unknown key or a bad value is exit 78 on standard error before the logger starts
+(`log.filter` and `otel.*` are read from the file too). The startup log names the file and the keys it gave, never
+their values. With no file nothing changes. `adam_coder::Config::from_settings` reads through the loader;
+`from_env` and `from_lookup` are as before. `tests/config_table.rs` keeps the table whole: every variable the parser
+asks for is a row and each row is asked for, the reference page lists the same names, each key alone in a file equals its
+variable alone, a table default equals the parser's own, and a deprecated alias has no key. The deprecated aliases
+and the removed variables (`adam_coder::config::ENV_ONLY`) have no key and are read from the environment only.

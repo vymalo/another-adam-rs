@@ -121,10 +121,12 @@
 //! in `Debug` output.
 
 use std::path::PathBuf;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use adam::AGENT_DIR_ENV;
 use adam_a2a::AccessTier;
+use adam_config::{Key, Kind, Settings};
 use adam_host::Placement;
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{
@@ -163,12 +165,19 @@ fn parse_si_memory(
     }
 }
 
+/// The variable whose value `podman` is refused: read apart from the others of [`ENV_ONLY`].
+const DEVCONTAINER_RUNTIME: &str = "DEVCONTAINER_RUNTIME";
+
 /// The variables the coder no longer uses: ignored when set, and named once at startup.
 ///
 /// `OPENCODE_MODEL`, `OPENCODE_COMMAND` and `OPENCODE_BINARY` were the coder's OpenCode (ADR 0038);
 /// the rest were the Podman devcontainer path (ADR 0052). `DEVCONTAINER_RUNTIME` is read apart,
 /// because one of its values is refused rather than ignored.
-const REMOVED_VARIABLES: [&str; 13] = [
+///
+/// They have **no key** in the configuration file: they are read only to warn (or refuse `podman`),
+/// from the process environment alone, so a deployment that still sets one gets its warning as
+/// before.
+pub const ENV_ONLY: &[&str] = &[
     "OPENCODE_MODEL",
     "OPENCODE_COMMAND",
     "OPENCODE_BINARY",
@@ -182,7 +191,150 @@ const REMOVED_VARIABLES: [&str; 13] = [
     "DEVCONTAINER_PODMAN",
     "DEVCONTAINER_CACHE_DIR",
     "CONTAINER_HOST",
+    DEVCONTAINER_RUNTIME,
 ];
+
+/// The coder's own rows of the table, beside [`adam_service::KEYS`] (ADR 0099): the GitHub
+/// credentials, the workspace, the checks, the language servers, the background commands and where
+/// a run's processes run.
+const CODER_KEYS: &[Key] = &[
+    Key::new(
+        "agent.references_file",
+        "ADAM_REFERENCES_FILE",
+        Kind::String,
+    ),
+    // The GitHub credentials: a token, or an App (an id, an installation or its owners, a key).
+    Key::new("github.token", "GITHUB_TOKEN", Kind::String).secret(),
+    Key::new("github.app.id", "GITHUB_APP_ID", Kind::String),
+    Key::new(
+        "github.app.installation_id",
+        "GITHUB_APP_INSTALLATION_ID",
+        Kind::Int,
+    ),
+    Key::new("github.app.owners", "GITHUB_APP_OWNERS", Kind::List),
+    Key::new(
+        "github.app.private_key_path",
+        "GITHUB_APP_PRIVATE_KEY_PATH",
+        Kind::String,
+    ),
+    Key::new(
+        "github.app.private_key",
+        "GITHUB_APP_PRIVATE_KEY",
+        Kind::String,
+    )
+    .secret(),
+    Key::new("github.api_url", "GITHUB_API_URL", Kind::String)
+        .default_value("https://api.github.com"),
+    Key::new("github.mcp_url", "GITHUB_MCP_URL", Kind::String)
+        .default_value("http://127.0.0.1:8082"),
+    Key::new(
+        "coder.allow_commands_next_to_secrets",
+        "ALLOW_COMMANDS_NEXT_TO_SECRETS",
+        Kind::Bool,
+    )
+    .default_value("false"),
+    Key::new("coder.allowed_repo_hosts", "ALLOWED_REPO_HOSTS", Kind::List)
+        .default_value("github.com"),
+    Key::new("coder.create_repo_owners", "CREATE_REPO_OWNERS", Kind::List),
+    Key::new("coder.max_access_tier", "MAX_ACCESS_TIER", Kind::String).default_value("auto"),
+    Key::new("coder.allow_local_repos", "ALLOW_LOCAL_REPOS", Kind::Bool).default_value("false"),
+    Key::new("coder.workspace.root", "WORKSPACE_ROOT", Kind::String).default_value("/work"),
+    Key::new("git_sandbox.socket", "GIT_SANDBOX_SOCKET", Kind::String),
+    Key::new(
+        "coder.workspace.placement",
+        "WORKSPACE_PLACEMENT",
+        Kind::String,
+    )
+    .default_value("shared"),
+    Key::new(
+        "coder.workspace.sweep_secs",
+        "WORKSPACE_SWEEP_SECS",
+        Kind::Int,
+    )
+    .default_value("300"),
+    Key::new("coder.scratch.idle_days", "SCRATCH_IDLE_DAYS", Kind::Int).default_value("7"),
+    Key::new("coder.checks.max_cycles", "MAX_CHECK_CYCLES", Kind::Int).default_value("3"),
+    Key::new(
+        "coder.scratch.check_cycles",
+        "SCRATCH_CHECK_CYCLES",
+        Kind::Int,
+    )
+    .default_value("5"),
+    Key::new("coder.checks.timeout_secs", "CHECK_TIMEOUT_SECS", Kind::Int).default_value("900"),
+    Key::new(
+        "coder.checks.output_tail_bytes",
+        "CHECK_OUTPUT_TAIL_BYTES",
+        Kind::Int,
+    )
+    .default_value("16384"),
+    Key::new("coder.background.max", "BACKGROUND_COMMANDS_MAX", Kind::Int).default_value("4"),
+    Key::new(
+        "coder.background.max_secs",
+        "BACKGROUND_COMMAND_MAX_SECS",
+        Kind::Int,
+    )
+    .default_value("3600"),
+    Key::new(
+        "coder.background.sweep_secs",
+        "BACKGROUND_SWEEP_SECS",
+        Kind::Int,
+    )
+    .default_value("15"),
+    // `on` or `off`.
+    Key::new(
+        "coder.language_servers.enabled",
+        "LANGUAGE_SERVERS",
+        Kind::String,
+    )
+    .default_value("on"),
+    Key::new(
+        "coder.language_servers.idle_secs",
+        "LANGUAGE_SERVER_IDLE_SECS",
+        Kind::Int,
+    )
+    .default_value("600"),
+    Key::new(
+        "coder.language_servers.max",
+        "LANGUAGE_SERVERS_MAX",
+        Kind::Int,
+    )
+    .default_value("4"),
+    Key::new("coder.git_author.name", "GIT_AUTHOR_NAME", Kind::String).default_value("adam-coder"),
+    Key::new("coder.git_author.email", "GIT_AUTHOR_EMAIL", Kind::String)
+        .default_value("adam-coder@users.noreply.github.com"),
+    Key::new("coder.pr_draft", "PR_DRAFT", Kind::Bool).default_value("false"),
+    Key::new("run_pod.environment", "RUN_ENVIRONMENT", Kind::String).default_value("local"),
+    Key::new(
+        "run_pod.template_file",
+        "RUN_POD_TEMPLATE_FILE",
+        Kind::String,
+    ),
+    Key::new("run_pod.namespace", "RUN_POD_NAMESPACE", Kind::String),
+    Key::new("run_pod.instance", "RUN_POD_INSTANCE", Kind::String),
+    Key::new("run_pod.container", "RUN_POD_CONTAINER", Kind::String).default_value("run"),
+    Key::new("run_pod.exec_binary", "RUN_POD_EXEC_BINARY", Kind::String)
+        .default_value("adam-kube-exec"),
+    Key::new(
+        "run_pod.ready_timeout_secs",
+        "RUN_POD_READY_TIMEOUT_SECS",
+        Kind::Int,
+    )
+    .default_value("300"),
+    Key::new("run_pod.idle_secs", "RUN_POD_IDLE_SECS", Kind::Int).default_value("900"),
+    Key::new("run_pod.wait_secs", "RUN_POD_WAIT_SECS", Kind::Int).default_value("600"),
+    Key::new(
+        "run_pod.repository_images",
+        "RUN_POD_REPOSITORY_IMAGES",
+        Kind::List,
+    ),
+];
+
+/// The table of `adam-coder`: [`adam_service::KEYS`] and the coder's own rows, one row for each
+/// variable [`Config`] reads (the removed ones apart, [`ENV_ONLY`]).
+pub fn keys() -> &'static [Key] {
+    static TABLE: LazyLock<Vec<Key>> = LazyLock::new(|| [adam_service::KEYS, CODER_KEYS].concat());
+    &TABLE
+}
 
 /// The binary's configuration.
 #[derive(Clone)]
@@ -881,6 +1033,17 @@ impl Config {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
+    /// Read the configuration in force: the file, the process environment over it and the
+    /// defaults ([`keys`], ADR 0099). The removed variables and the deprecated aliases, which have
+    /// no key, are read from the environment as before.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] listing every missing or malformed variable.
+    pub fn from_settings(settings: &Settings) -> Result<Self, ConfigError> {
+        Self::from_lookup(adam_service::settings::lookup(settings, ENV_ONLY))
+    }
+
     /// Read variables through `lookup` (`None` = unset). Blank values count as
     /// unset, except `MODEL_API_KEY`, which may be empty.
     ///
@@ -916,7 +1079,7 @@ impl Config {
 
         // ADR 0052, a hard cutover: a deployment that asked for the Podman path must not start and
         // silently run its commands in this container. Every other removed variable is ignored.
-        if get("DEVCONTAINER_RUNTIME")
+        if get(DEVCONTAINER_RUNTIME)
             .is_some_and(|value| value.trim().eq_ignore_ascii_case("podman"))
         {
             problems.push(
@@ -930,14 +1093,10 @@ impl Config {
             );
         }
 
-        let ignored = REMOVED_VARIABLES
-            .into_iter()
+        let ignored = ENV_ONLY
+            .iter()
+            .copied()
             .filter(|name| get(name).is_some())
-            .chain(
-                ["DEVCONTAINER_RUNTIME"]
-                    .into_iter()
-                    .filter(|name| get(name).is_some()),
-            )
             .collect();
 
         ConfigError::check(problems)?;
