@@ -59,15 +59,14 @@ mod memory;
 #[cfg(feature = "memory")]
 pub use memory::PgMemory;
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_core::store::{add_ttl, now, sched_at, storable, truncate_ms};
+use adam_core::store::{add_ttl, now, storable, truncate_ms};
 use adam_core::time::Timestamp;
 use adam_core::{
-    BlobId, BodyRow, BodyWrite, ClaimScope, ConversationScope, JournalEntry, Lease, NewPushConfig,
-    NewRun, PushProgress, PushRecord, PushState, RunHeader, RunId, RunQuery, RunRecord, RunStatus,
+    BlobId, BodyRow, ClaimScope, ConversationScope, JournalEntry, Lease, NewPushConfig, NewRun,
+    PushProgress, PushRecord, PushState, RunHeader, RunId, RunQuery, RunRecord, RunStatus,
     RunUpdate, Store, StoreActivity, StoreError, StoreResult,
 };
 use adam_error::ErrorClass;
@@ -122,7 +121,14 @@ use uuid::Uuid;
 ///   0068](../../docs/decisions/0068-adam-signs-its-own-history.md), decision 2), nullable so a
 ///   journal written before it replays as it is. Additive and metadata-only: a fresh database gets
 ///   the column in its `CREATE TABLE`, a version 10 one from `ADD COLUMN IF NOT EXISTS`.
-pub const SCHEMA_VERSION: i32 = 11;
+/// * 12: slices P3, P4 and P5 of ADR 0082 and K1 of [ADR
+///   0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
+///   `runs.last_write_key` (the idempotency key of a run's last commit, nullable) and the functions
+///   `<prefix>sched_at` (when a run is due; the create statement calls it), `<prefix>journal_put`
+///   (the append, the winner's read and the non-determinism check) and `<prefix>commit_run` (the
+///   version compare, the body plan and write, the blob references, the update and the collection
+///   of superseded generations, in one call).
+pub const SCHEMA_VERSION: i32 = 12;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the
 /// floor of [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
@@ -130,14 +136,9 @@ pub const SCHEMA_VERSION: i32 = 11;
 /// exit 78 in a binary) before any lock or DDL, so it is never half-migrated.
 pub const MIN_SERVER_VERSION_NUM: i32 = 180_000;
 
-/// How old a foreign attempt's body row must be before a commit may collect it: the insert→CAS gap
-/// is milliseconds, and the runtime's default lease is 30 s, so five minutes separates a dead
-/// attempt from a live one.
-const BODY_ORPHAN_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
-
-/// How old a superseded body generation must be before a commit collects it: a reader that opened
-/// the old head keeps a grace period, and the generation a head names is never collected.
-const BODY_GC_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_hours(1);
+// The grace periods of the body write (five minutes before a foreign attempt's row is an orphan,
+// one hour before a superseded generation is collected) are the `interval`s of the `commit_run`
+// function.
 
 /// Purge deletes in batches of this many runs (plus their journals).
 const PURGE_BATCH: i64 = 500;
@@ -627,13 +628,6 @@ impl PgStore {
 
 /// What a call knows when one of the store's functions refuses with an `AD` SQLSTATE: the run it
 /// names, the version a commit expected, and the journal step a `journal_put` asked for.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "P4 and P5 of ADR 0082 raise the codes; P0 builds the mapping"
-    )
-)]
 #[derive(Clone, Copy, Debug)]
 struct Call<'a> {
     run: RunId,
@@ -646,13 +640,6 @@ struct Call<'a> {
 /// The [`StoreError`] one of adam's own SQLSTATEs stands for (ADR 0082, decision 4; the codes and
 /// their classes are `adam_postgres::AdamSqlState`), or the driver's error back when it carries
 /// none of them, for the caller's own mapping.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "P4 and P5 of ADR 0082 raise the codes; P0 builds the mapping"
-    )
-)]
 fn refused(
     err: tokio_postgres::Error,
     call: Call<'_>,
@@ -667,13 +654,6 @@ fn refused(
 
 /// [`refused`]'s table, apart from the driver: the variant each code is, built from the error's
 /// message and `DETAIL`. `None` for a non-determinism the call cannot describe (no step).
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "P4 and P5 of ADR 0082 raise the codes; P0 builds the mapping"
-    )
-)]
 fn refusal(
     state: AdamSqlState,
     message: &str,
@@ -791,18 +771,12 @@ struct Sql {
     load_run: Arc<str>,
     load_head: Arc<str>,
     run_header: Arc<str>,
-    load_version: Arc<str>,
-    commit_run: Arc<str>,
-    commit_run_head: Arc<str>,
-    commit_context: Arc<str>,
-    body_insert: Arc<str>,
-    body_conflicts: Arc<str>,
-    body_collect: Arc<str>,
     body_list: Arc<str>,
     gc_body: Arc<str>,
     open_run: Arc<str>,
     journal_get: Arc<str>,
-    journal_insert: Arc<str>,
+    journal_put: Arc<str>,
+    commit_run: Arc<str>,
     journal_list: Arc<str>,
     claim_due: Arc<str>,
     renew_lease: Arc<str>,
@@ -823,7 +797,6 @@ struct Sql {
     put_blob: Arc<str>,
     get_blob: Arc<str>,
     blob_exists: Arc<str>,
-    commit_blobs: Arc<str>,
     purge_blobs: Arc<str>,
 }
 
@@ -1031,7 +1004,19 @@ impl Sql {
         //   recreating the function in the same transaction;
         // * `tests/functions.rs` lists every function and calls it on a fresh database.
         // Slices P0 and P1 create none (P1 adds the `served` column, above); P2 adds the claim.
-        let migrate_functions: Vec<Arc<str>> = vec![Arc::from(claim_due_function(p, &runs))];
+        // Schema version 12 adds `last_write_key` (K1, ADR 0094) after `served`, so a fresh and an
+        // upgraded table end with the same columns in the same order, and the functions of P3 to
+        // P5: `sched_at`, `journal_put` and `commit_run`. The column comes before the functions
+        // that name it.
+        migrate.push(Arc::from(format!(
+            "ALTER TABLE {runs} ADD COLUMN IF NOT EXISTS last_write_key TEXT"
+        )));
+        let migrate_functions: Vec<Arc<str>> = vec![
+            Arc::from(sched_at_function(p)),
+            Arc::from(claim_due_function(p, &runs)),
+            Arc::from(journal_put_function(p, &journal)),
+            Arc::from(commit_run_function(p, &runs, &body, &run_blob)),
+        ];
         migrate.extend(migrate_functions);
         // Schema version 10 (ADR 0081's L2): the memory lesson table, in every migration whatever
         // the `memory` feature says (see [`memory_lesson_ddl`]), before the version row. A fresh
@@ -1073,9 +1058,12 @@ impl Sql {
                 "SELECT value FROM {meta} WHERE key = 'schema_version'"
             )),
             insert_run: Arc::from(format!(
+                // `sched_at` is the database's rule (schema version 12, ADR 0082 slice P3), the
+                // one the commit function applies too; `$8` is the caller's clock.
                 "INSERT INTO {runs} (id, agent, conversation_id, parent_id, status, state, wake_at,
                                      sched_at, version, created_at, updated_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9, $9)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7::timestamptz,
+                         {p}sched_at($5::text, $7::timestamptz, $8::timestamptz), 1, $8, $8)
                  RETURNING {RUN_METADATA_COLUMNS}"
             )),
             load_run: Arc::from(format!(
@@ -1092,44 +1080,6 @@ impl Sql {
             run_header: Arc::from(format!(
                 "SELECT {RUN_HEADER_COLUMNS} FROM {runs} WHERE id = $1"
             )),
-            load_version: Arc::from(format!("SELECT version FROM {runs} WHERE id = $1")),
-            commit_run: Arc::from(format!(
-                "UPDATE {runs}
-                    SET status = $3, state = $4, wake_at = $5, sched_at = $6,
-                        version = version + 1, updated_at = $7
-                  WHERE id = $1 AND version = $2
-                 RETURNING {RUN_METADATA_COLUMNS}"
-            )),
-            commit_run_head: Arc::from(format!(
-                "UPDATE {runs}
-                    SET status = $3, state = $4, wake_at = $5, sched_at = $6,
-                        version = version + 1, updated_at = $7, head = $8, head_version = $9
-                  WHERE id = $1 AND version = $2
-                 RETURNING {RUN_METADATA_COLUMNS}"
-            )),
-            // The run row is locked for the length of a commit that writes a head, a body or
-            // refs: the version check, the foreign-writer check and the CAS are one transaction.
-            commit_context: Arc::from(format!(
-                "SELECT version, agent, conversation_id, head, head_version
-                   FROM {runs} WHERE id = $1 FOR UPDATE"
-            )),
-            // The rows of one append; `ON CONFLICT DO NOTHING` makes a retry idempotent, and a
-            // conflict is resolved by `body_conflicts` inside the same transaction.
-            body_insert: Arc::from(format!(
-                "INSERT INTO {body} (run_id, generation, idx, message, writer, written_at)
-                 SELECT $1, $2, idx, message, $5, $6
-                   FROM unnest($3::int[], $4::jsonb[]) AS t(idx, message)
-                 ON CONFLICT (run_id, generation, idx) DO NOTHING"
-            )),
-            body_conflicts: Arc::from(format!(
-                "SELECT idx, message, written_at FROM {body}
-                  WHERE run_id = $1 AND generation = $2 AND idx >= $3 AND idx < $4
-                    AND writer <> $5"
-            )),
-            body_collect: Arc::from(format!(
-                "DELETE FROM {body} WHERE run_id = $1 AND generation = $2 AND idx = ANY($3)
-                  AND writer <> $4"
-            )),
             body_list: Arc::from(format!(
                 "SELECT idx, message FROM {body} WHERE run_id = $1 AND generation = $2
                   ORDER BY idx"
@@ -1145,11 +1095,18 @@ impl Sql {
             journal_get: Arc::from(format!(
                 "SELECT seq, name, ok, payload, signature, recorded_at FROM {journal} WHERE run_id = $1 AND seq = $2"
             )),
-            journal_insert: Arc::from(format!(
-                "INSERT INTO {journal} (run_id, seq, name, ok, payload, signature, recorded_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 ON CONFLICT (run_id, seq) DO NOTHING
-                 RETURNING seq, name, ok, payload, signature, recorded_at"
+            // The append is a function (schema version 12, slice P4): the insert, the winner's
+            // read and the non-determinism check are one call.
+            journal_put: Arc::from(format!(
+                "SELECT seq, name, ok, payload, signature, recorded_at
+                   FROM {p}journal_put($1, $2, $3, $4, $5, $6, $7)"
+            )),
+            // The commit is a function (schema version 12, slices P3 and P5, and K1): the version
+            // compare, the body plan and write, the blob references, the update and the
+            // collection of superseded generations are one call.
+            commit_run: Arc::from(format!(
+                "SELECT outcome, actual, {RUN_METADATA_COLUMNS}
+                   FROM {p}commit_run($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
             )),
             journal_list: Arc::from(format!(
                 "SELECT seq, name, ok, payload, signature, recorded_at FROM {journal} WHERE run_id = $1 ORDER BY seq"
@@ -1240,13 +1197,6 @@ impl Sql {
             blob_exists: Arc::from(format!(
                 "SELECT EXISTS(SELECT 1 FROM {blob} WHERE digest = $1)"
             )),
-            // The refs of one commit. `ON CONFLICT DO NOTHING` makes a retried commit (or two
-            // artifacts with the same bytes) one no-op per digest already referenced.
-            commit_blobs: Arc::from(format!(
-                "INSERT INTO {run_blob} (run_id, digest)
-                 SELECT $1, digest FROM unnest($2::text[]) AS digest
-                 ON CONFLICT (run_id, digest) DO NOTHING"
-            )),
             // Unreferenced blobs older than the cutoff, in batches so a backlog never becomes one
             // huge transaction. `NOT EXISTS` on the digest index is the whole question.
             purge_blobs: Arc::from(format!(
@@ -1312,6 +1262,256 @@ fn claim_due_function(p: &str, runs: &str) -> String {
                FROM claimed c
               ORDER BY c.sched_at, c.id;
          END"
+    )
+}
+
+/// `<prefix>sched_at(status, wake_at, updated_at)` (schema version 12, ADR 0082 slice P3): when a
+/// run is due, the rule of `adam_core::store::sched_at`: runnable at its wake time or, with none,
+/// its last update; parked at its wake time; done and failed never. `IMMUTABLE`: a pure function
+/// of its arguments, so the create statement and the commit function share one rule.
+fn sched_at_function(p: &str) -> String {
+    format!(
+        "CREATE OR REPLACE FUNCTION {p}sched_at(
+             in_status text, in_wake_at timestamptz, in_updated_at timestamptz)
+         RETURNS timestamptz
+         LANGUAGE sql IMMUTABLE
+         RETURN CASE in_status
+                    WHEN 'runnable' THEN COALESCE(in_wake_at, in_updated_at)
+                    WHEN 'parked' THEN in_wake_at
+                    ELSE NULL
+                END"
+    )
+}
+
+/// `<prefix>journal_put(run, seq, name, ok, payload, signature, recorded_at)` (schema version 12,
+/// ADR 0082 slice P4): record a step once. The first writer of `(run, seq)` wins; a later one
+/// receives the winner's row, and a different step name is `AD002` (non-determinism) with the
+/// recorded name as the error's `DETAIL`. PL/pgSQL, `VOLATILE`: the winner is read by a second
+/// statement, which takes a fresh snapshot, so a write another transaction has just committed is
+/// seen. A missing run is the foreign key's `23503`, which the caller maps to `NotFound`. The
+/// signature is stored byte for byte (ADR 0068).
+fn journal_put_function(p: &str, journal: &str) -> String {
+    format!(
+        "CREATE OR REPLACE FUNCTION {p}journal_put(
+             in_run uuid, in_seq bigint, in_name text, in_ok boolean, in_payload jsonb,
+             in_signature text, in_recorded_at timestamptz)
+         RETURNS TABLE (seq bigint, name text, ok boolean, payload jsonb, signature text,
+                        recorded_at timestamptz)
+         LANGUAGE plpgsql VOLATILE
+         SET search_path FROM CURRENT
+         AS $fn$
+         #variable_conflict use_column
+         BEGIN
+             INSERT INTO {journal} AS j (run_id, seq, name, ok, payload, signature, recorded_at)
+             VALUES (in_run, in_seq, in_name, in_ok, in_payload, in_signature, in_recorded_at)
+             ON CONFLICT (run_id, seq) DO NOTHING
+             RETURNING j.seq, j.name, j.ok, j.payload, j.signature, j.recorded_at
+             INTO seq, name, ok, payload, signature, recorded_at;
+             IF FOUND THEN
+                 RETURN NEXT;
+                 RETURN;
+             END IF;
+             -- Someone else recorded this step first: theirs is the truth.
+             SELECT j.seq, j.name, j.ok, j.payload, j.signature, j.recorded_at
+               INTO seq, name, ok, payload, signature, recorded_at
+               FROM {journal} j WHERE j.run_id = in_run AND j.seq = in_seq;
+             IF NOT FOUND THEN
+                 RAISE EXCEPTION 'journal entry %/% vanished', in_run, in_seq
+                       USING ERRCODE = 'AD003';
+             END IF;
+             IF name <> in_name THEN
+                 RAISE EXCEPTION 'the journal of run % holds another step at %', in_run, in_seq
+                       USING ERRCODE = 'AD002', DETAIL = name;
+             END IF;
+             RETURN NEXT;
+         END
+         $fn$"
+    )
+}
+
+/// `<prefix>commit_run(..)` (schema version 12, ADR 0082 slices P3 and P5, and ADR 0094 K1): one
+/// commit, one call. It locks the run row (`FOR NO KEY UPDATE`: the commit changes no key column,
+/// so a journal or body insert's foreign-key check is not blocked), then:
+///
+/// * the run is missing: outcome `missing`; its version is not `in_expected`: outcome `conflict`
+///   with the version that won (`actual`), or, when `in_write_key` equals the key of the run's last
+///   commit and the version is `in_expected + 1`, outcome `replayed` with the recorded record and
+///   nothing written (K1: the retry of a commit that landed). A lost race is an answer, not an
+///   error, and is reported before anything is written;
+/// * with a body (`in_has_body`): the rows' indexes must be their positions and the append must not
+///   start past the rows (`AD001`); the generation is the caller's, else the current head's when
+///   the head is current, else a new one; only the rows after the head's `len` are written (a new
+///   generation writes all); a row another attempt left at a slot is adopted when it holds the same
+///   message (`jsonb` equality), collected once when it is older than five minutes, and a fresh
+///   different one is `AD004` (the rows written so far roll back with the statement); a slot still
+///   occupied after a collection is `AD003`; the head's `body` is patched to `{generation, len}`
+///   (`AD001` when the head has none);
+/// * blob references are added once per digest;
+/// * the run is updated (`sched_at` by the `sched_at` function; the head and its version only when
+///   a head is given; the write key always), and a commit with a body then collects the
+///   generations it superseded after one hour, best effort (a failure there never fails the
+///   commit).
+///
+/// `jsonb` arguments: a head or state is bound as the caller's `storable` value, an absent head is
+/// SQL `NULL`. Every time is the caller's (`in_now`). A unique violation of the open-conversation
+/// index (a status change that opens a second run of a conversation) is raised as the server
+/// raises it, and the caller maps it.
+fn commit_run_function(p: &str, runs: &str, body: &str, run_blob: &str) -> String {
+    format!(
+        "CREATE OR REPLACE FUNCTION {p}commit_run(
+             in_id uuid, in_expected bigint, in_status text, in_state jsonb,
+             in_wake_at timestamptz, in_now timestamptz, in_write_key text, in_head jsonb,
+             in_has_body boolean, in_body_generation uuid, in_writer uuid,
+             in_body_idx int[], in_body_messages jsonb[], in_blobs text[])
+         RETURNS TABLE (outcome text, actual bigint, id uuid, agent text, conversation_id text,
+                        parent_id uuid, status text, wake_at timestamptz, version bigint,
+                        created_at timestamptz, updated_at timestamptz)
+         LANGUAGE plpgsql VOLATILE
+         SET search_path FROM CURRENT
+         AS $fn$
+         #variable_conflict use_column
+         DECLARE
+             v_version bigint;
+             v_cur_head jsonb;
+             v_head_version bigint;
+             v_last_key text;
+             v_head jsonb := in_head;
+             v_gen uuid;
+             v_cur_gen uuid;
+             v_cur_len bigint;
+             v_start bigint;
+             v_n int;
+             v_pass int;
+             v_live bigint;
+             v_orphans int[];
+             v_bad_pos bigint;
+             v_bad_idx int;
+         BEGIN
+             SELECT r.version, CASE WHEN in_has_body THEN r.head END, r.head_version, r.last_write_key
+               INTO v_version, v_cur_head, v_head_version, v_last_key
+               FROM {runs} r WHERE r.id = in_id FOR NO KEY UPDATE;
+             IF NOT FOUND THEN
+                 outcome := 'missing';
+                 RETURN NEXT;
+                 RETURN;
+             END IF;
+             IF v_version <> in_expected THEN
+                 IF in_write_key IS NOT NULL AND v_version = in_expected + 1
+                    AND v_last_key = in_write_key THEN
+                     outcome := 'replayed';
+                     SELECT r.id, r.agent, r.conversation_id, r.parent_id, r.status, r.wake_at,
+                            r.version, r.created_at, r.updated_at
+                       INTO id, agent, conversation_id, parent_id, status, wake_at, version,
+                            created_at, updated_at
+                       FROM {runs} r WHERE r.id = in_id;
+                     RETURN NEXT;
+                     RETURN;
+                 END IF;
+                 outcome := 'conflict';
+                 actual := v_version;
+                 RETURN NEXT;
+                 RETURN;
+             END IF;
+
+             IF in_has_body THEN
+                 v_n := COALESCE(cardinality(in_body_idx), 0);
+                 SELECT t.pos - 1, t.idx INTO v_bad_pos, v_bad_idx
+                   FROM unnest(in_body_idx) WITH ORDINALITY AS t(idx, pos)
+                  WHERE t.idx <> t.pos - 1 ORDER BY t.pos LIMIT 1;
+                 IF FOUND THEN
+                     RAISE EXCEPTION 'body row % has index %', v_bad_pos, v_bad_idx
+                           USING ERRCODE = 'AD001';
+                 END IF;
+                 -- The generation the current head names, when that head is current.
+                 IF v_head_version = in_expected AND jsonb_typeof(v_cur_head -> 'body') = 'object'
+                    AND (v_cur_head #>> '{{body,generation}}') ~* '^[0-9a-f]{{8}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{4}}-[0-9a-f]{{12}}$'
+                    AND jsonb_typeof(v_cur_head #> '{{body,len}}') = 'number'
+                    AND (v_cur_head #>> '{{body,len}}') ~ '^[0-9]{{1,18}}$' THEN
+                     v_cur_gen := (v_cur_head #>> '{{body,generation}}')::uuid;
+                     v_cur_len := (v_cur_head #>> '{{body,len}}')::bigint;
+                 END IF;
+                 v_gen := COALESCE(in_body_generation, v_cur_gen, gen_random_uuid());
+                 v_start := CASE WHEN in_body_generation IS NOT NULL OR v_cur_gen IS NULL
+                                 THEN 0 ELSE v_cur_len END;
+                 IF v_start > v_n THEN
+                     RAISE EXCEPTION 'the body append starts at %, past the % rows given',
+                           v_start, v_n USING ERRCODE = 'AD001';
+                 END IF;
+                 IF v_head IS NOT NULL THEN
+                     IF jsonb_typeof(v_head -> 'body') IS DISTINCT FROM 'object' THEN
+                         RAISE EXCEPTION 'a v5 head must carry a body object'
+                               USING ERRCODE = 'AD001';
+                     END IF;
+                     v_head := jsonb_set(
+                         jsonb_set(v_head, '{{body,generation}}', to_jsonb(v_gen::text)),
+                         '{{body,len}}', to_jsonb(v_n));
+                 END IF;
+                 IF v_start < v_n THEN
+                     FOR v_pass IN 0..1 LOOP
+                         INSERT INTO {body} (run_id, generation, idx, message, writer, written_at)
+                         SELECT in_id, v_gen, t.idx, t.msg, in_writer, in_now
+                           FROM unnest(in_body_idx, in_body_messages) AS t(idx, msg)
+                          WHERE t.idx >= v_start
+                         ON CONFLICT (run_id, generation, idx) DO NOTHING;
+                         SELECT count(*) FILTER (WHERE b.message <> e.msg
+                                                   AND b.written_at >= in_now - interval '5 minutes'),
+                                array_agg(b.idx) FILTER (WHERE b.message <> e.msg
+                                                   AND b.written_at < in_now - interval '5 minutes')
+                           INTO v_live, v_orphans
+                           FROM {body} b
+                           JOIN unnest(in_body_idx, in_body_messages) AS e(idx, msg) ON e.idx = b.idx
+                          WHERE b.run_id = in_id AND b.generation = v_gen
+                            AND b.idx >= v_start AND b.writer <> in_writer;
+                         IF v_live > 0 THEN
+                             RAISE EXCEPTION 'a live attempt wrote a different body row of run %',
+                                   in_id USING ERRCODE = 'AD004';
+                         END IF;
+                         EXIT WHEN v_orphans IS NULL;
+                         IF v_pass = 1 THEN
+                             RAISE EXCEPTION 'body generation % of run %: a collected slot is still occupied',
+                                   v_gen, in_id USING ERRCODE = 'AD003';
+                         END IF;
+                         DELETE FROM {body}
+                          WHERE run_id = in_id AND generation = v_gen
+                            AND idx = ANY(v_orphans) AND writer <> in_writer;
+                     END LOOP;
+                 END IF;
+             END IF;
+
+             IF cardinality(in_blobs) > 0 THEN
+                 INSERT INTO {run_blob} (run_id, digest)
+                 SELECT DISTINCT in_id, d FROM unnest(in_blobs) AS d
+                 ON CONFLICT (run_id, digest) DO NOTHING;
+             END IF;
+
+             UPDATE {runs} r
+                SET status = in_status, state = in_state, wake_at = in_wake_at,
+                    sched_at = {p}sched_at(in_status, in_wake_at, in_now),
+                    version = r.version + 1, updated_at = in_now, last_write_key = in_write_key,
+                    head = CASE WHEN v_head IS NULL THEN r.head ELSE v_head END,
+                    head_version = CASE WHEN v_head IS NULL THEN r.head_version
+                                        ELSE in_expected + 1 END
+              WHERE r.id = in_id AND r.version = in_expected
+          RETURNING r.id, r.agent, r.conversation_id, r.parent_id, r.status, r.wake_at, r.version,
+                    r.created_at, r.updated_at
+               INTO id, agent, conversation_id, parent_id, status, wake_at, version, created_at,
+                    updated_at;
+
+             IF in_has_body THEN
+                 -- Superseded generations go after the update: a commit that lost named nothing.
+                 -- Best effort: a failure here never fails the commit.
+                 BEGIN
+                     DELETE FROM {body}
+                      WHERE run_id = in_id AND generation <> v_gen
+                        AND written_at < in_now - interval '1 hour';
+                 EXCEPTION WHEN OTHERS THEN
+                     NULL;
+                 END;
+             END IF;
+             outcome := 'ok';
+             RETURN NEXT;
+         END
+         $fn$"
     )
 }
 
@@ -1382,107 +1582,6 @@ fn to_i64(n: u64, what: &str) -> StoreResult<i64> {
 /// store converts at the edge instead of carrying a bridge type of its own.
 fn sql_time(t: Timestamp) -> jiff::Timestamp {
     t.0
-}
-
-/// How a commit that wrote a head, a body or refs ended, before its error is mapped (a driver
-/// error needs the connection back before it can be looked up).
-enum CommitOutcome {
-    Written(Row, Option<BodyPlan>),
-    Missing,
-    Conflict(u64),
-    Rejected(tokio_postgres::Error),
-}
-
-/// The rows one commit writes and where they go, resolved inside its transaction.
-struct BodyPlan {
-    generation: Uuid,
-    start: usize,
-    writer: Uuid,
-    rows: Vec<BodyRow>,
-    written_at: Timestamp,
-}
-
-/// Resolve the generation and the rows a commit writes, and patch the head it carries.
-fn plan_body(
-    head: &mut Option<Value>,
-    current_head: Option<&Value>,
-    head_version: Option<i64>,
-    expected: i64,
-    body: BodyWrite,
-    written_at: Timestamp,
-) -> StoreResult<BodyPlan> {
-    let BodyWrite {
-        generation,
-        rows,
-        writer,
-    } = body;
-    // The rows are a transcript: index `i` is the message at `i`. A wrong index would write the
-    // wrong offset while the head's `len` still matched.
-    for (position, row) in rows.iter().enumerate() {
-        let position = u32::try_from(position)
-            .map_err(|_| StoreError::InvalidInput("a transcript is longer than u32".into()))?;
-        if row.idx != position {
-            return Err(StoreError::InvalidInput(format!(
-                "body row {position} has index {}",
-                row.idx
-            )));
-        }
-    }
-    let current = if head_version == Some(expected) {
-        current_head.and_then(head_body)
-    } else {
-        None
-    };
-    let target = generation
-        .or(current.map(|(generation, _)| generation))
-        .unwrap_or_else(Uuid::new_v4);
-    // A new generation writes the whole transcript; an append writes only the rows after the
-    // head's `len`. The runtime guarantees the rows start with the old transcript.
-    let start = match (generation, current) {
-        (Some(_), _) | (None, None) => 0,
-        (None, Some((_, len))) => usize::try_from(len)
-            .map_err(|_| StoreError::InvalidInput("body length exceeds usize".into()))?,
-    };
-    if start > rows.len() {
-        return Err(StoreError::InvalidInput(format!(
-            "the body append starts at {start}, past the {} rows given",
-            rows.len()
-        )));
-    }
-    let len = u32::try_from(rows.len())
-        .map_err(|_| StoreError::InvalidInput("a transcript is longer than u32".into()))?;
-    if let Some(head) = head.as_mut() {
-        set_head_body(head, target, len)?;
-    }
-    Ok(BodyPlan {
-        generation: target,
-        start,
-        writer,
-        rows,
-        written_at,
-    })
-}
-
-/// The generation and length a v5 head names, if it names one.
-fn head_body(head: &Value) -> Option<(Uuid, u64)> {
-    let body = head.get("body")?;
-    let generation = body.get("generation")?.as_str()?.parse().ok()?;
-    let len = body.get("len")?.as_u64()?;
-    Some((generation, len))
-}
-
-/// Patch a v5 head's `body` to the generation and length its commit writes.
-fn set_head_body(head: &mut Value, generation: Uuid, len: u32) -> StoreResult<()> {
-    let body = head
-        .get_mut("body")
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| StoreError::InvalidInput("a v5 head must carry a body object".into()))?;
-    body.insert(
-        "generation".to_owned(),
-        Value::String(generation.to_string()),
-    );
-    body.insert("len".to_owned(), Value::from(len));
-    Ok(())
 }
 
 /// One column of a row, by name. A failure here is stored data that breaks an invariant (or a
@@ -1678,8 +1777,7 @@ impl Store for PgStore {
         let t = now();
         let wake_at = new.wake_at.map(truncate_ms);
         let parent = new.parent_id.map(|p| p.0);
-        let sched = sched_at(new.status, wake_at, t);
-        let (t, wake_at, sched) = (sql_time(t), wake_at.map(sql_time), sched.map(sql_time));
+        let (t, wake_at) = (sql_time(t), wake_at.map(sql_time));
         let status = new.status.as_str();
         let state = storable(&new.state);
         let params: &[&(dyn ToSql + Sync)] = &[
@@ -1690,7 +1788,6 @@ impl Store for PgStore {
             &status,
             state.as_ref(),
             &wake_at,
-            &sched,
             &t,
         ];
         let mut client = self.conn().await?;
@@ -1759,7 +1856,7 @@ impl Store for PgStore {
         update: RunUpdate,
     ) -> StoreResult<RunRecord> {
         let t = now();
-        let expected = to_i64(expected, "version")?;
+        let expected_i64 = to_i64(expected, "version")?;
         let RunUpdate {
             status,
             state,
@@ -1767,42 +1864,95 @@ impl Store for PgStore {
             body,
             blobs,
             wake_at,
+            write_key,
         } = update;
-        let wake_at = wake_at.map(truncate_ms);
-        let sched = sched_at(status, wake_at, t);
-        let (t_sql, wake_at_sql, sched_sql) =
-            (sql_time(t), wake_at.map(sql_time), sched.map(sql_time));
+        let wake_at = wake_at.map(truncate_ms).map(sql_time);
+        let now_sql = sql_time(t);
         let status_sql = status.as_str();
         let state_sql = storable(&state);
+        let head_sql = head.as_ref().map(storable);
+        let write_key = write_key.as_ref().map(|key| key.as_str());
+        // The rows are bound as two parallel arrays; the function checks that an index is its
+        // position, so a wrong one is refused there (`AD001`), not here.
+        let has_body = body.is_some();
+        let (generation, writer, idx, messages) = match &body {
+            Some(body) => {
+                let idx = body
+                    .rows
+                    .iter()
+                    .map(|row| {
+                        i32::try_from(row.idx).map_err(|_| {
+                            StoreError::InvalidInput(format!(
+                                "body index {} exceeds i32::MAX",
+                                row.idx
+                            ))
+                        })
+                    })
+                    .collect::<StoreResult<Vec<i32>>>()?;
+                let messages: Vec<Value> = body
+                    .rows
+                    .iter()
+                    .map(|row| storable(&row.message).into_owned())
+                    .collect();
+                (body.generation, Some(body.writer), idx, messages)
+            }
+            None => (None, None, Vec::new(), Vec::new()),
+        };
+        let digests: Vec<&str> = blobs.iter().map(BlobId::as_str).collect();
         let params: &[&(dyn ToSql + Sync)] = &[
             &id.0,
-            &expected,
+            &expected_i64,
             &status_sql,
             state_sql.as_ref(),
-            &wake_at_sql,
-            &sched_sql,
-            &t_sql,
+            &wake_at,
+            &now_sql,
+            &write_key,
+            &head_sql.as_ref().map(AsRef::as_ref),
+            &has_body,
+            &generation,
+            &writer,
+            &idx,
+            &messages,
+            &digests,
         ];
-        // A commit that writes no head, no body row and no reference is the single statement it
-        // always was: the headless commit (a delivery, a cancel, a park) pays no BEGIN.
-        if head.is_none() && body.is_none() && blobs.is_empty() {
-            // The connection is given back before a helper that needs another one runs: a pool
-            // whose every connection is held by a commit waiting for a second one deadlocks.
-            let result = {
-                let mut client = self.conn().await?;
-                let stmt = client
-                    .prepare_cached(&self.sql.commit_run)
-                    .await
-                    .map_err(classify)?;
-                client.query_opt(&stmt, params).await
-            };
-            return match result {
-                Ok(row) => self.finish_commit(row, id, expected as u64).await,
-                Err(err) => Err(self.commit_error(err, id).await?),
-            };
+        let result = {
+            let mut client = self.conn().await?;
+            let stmt = client
+                .prepare_cached(&self.sql.commit_run)
+                .await
+                .map_err(classify)?;
+            client.query_one(&stmt, params).await
+        };
+        let row = match result {
+            Ok(row) => row,
+            Err(err) => {
+                let call = Call {
+                    run: id,
+                    expected,
+                    step: None,
+                };
+                return Err(match refused(err, call) {
+                    Ok(refusal) => refusal,
+                    Err(err) => self.commit_error(err, id).await?,
+                });
+            }
+        };
+        let outcome: String = decode(&row, "outcome")?;
+        match outcome.as_str() {
+            "ok" | "replayed" => run_metadata_from_row(&row),
+            "missing" => Err(StoreError::NotFound(id)),
+            "conflict" => {
+                let actual: i64 = decode(&row, "actual")?;
+                Err(StoreError::Conflict {
+                    run: id,
+                    expected,
+                    actual: u64::try_from(actual).unwrap_or(0),
+                })
+            }
+            other => Err(StoreError::Corrupt(format!(
+                "commit_run answered the unknown outcome {other:?}"
+            ))),
         }
-        self.commit_parts(id, expected, params, head, body, &blobs, t)
-            .await
     }
 
     async fn open_run_for_conversation(
@@ -1855,34 +2005,28 @@ impl Store for PgStore {
             &entry.signature,
             &recorded_at,
         ];
-        // The connection is given back before `journal_get`, which needs one of its own.
-        let inserted = {
+        let result = {
             let mut client = self.conn().await?;
             let stmt = client
-                .prepare_cached(&self.sql.journal_insert)
+                .prepare_cached(&self.sql.journal_put)
                 .await
                 .map_err(classify)?;
-            client
-                .query_opt(&stmt, params)
-                .await
-                .map_err(|e| self.map_write_err(e, run, "", None))
-        }?;
-        if let Some(row) = inserted {
-            return entry_from_row(&row);
+            client.query_one(&stmt, params).await
+        };
+        match result {
+            Ok(row) => entry_from_row(&row),
+            Err(err) => {
+                let call = Call {
+                    run,
+                    expected: 0,
+                    step: Some((entry.seq, entry.name.as_str())),
+                };
+                Err(match refused(err, call) {
+                    Ok(refusal) => refusal,
+                    Err(err) => self.map_write_err(err, run, "", None),
+                })
+            }
         }
-        // Someone else recorded this step first: theirs is the truth.
-        let existing = self.journal_get(run, entry.seq).await?.ok_or_else(|| {
-            StoreError::Corrupt(format!("journal entry {run}/{} vanished", entry.seq))
-        })?;
-        if existing.name != entry.name {
-            return Err(StoreError::NonDeterminism {
-                run,
-                seq: entry.seq,
-                recorded: existing.name,
-                requested: entry.name,
-            });
-        }
-        Ok(existing)
     }
 
     async fn journal_list(&self, run: RunId) -> StoreResult<Vec<JournalEntry>> {
@@ -2339,281 +2483,6 @@ impl PgStore {
         }
     }
 
-    /// The row a failed commit writes no version for: the version moved, or the run is gone.
-    async fn commit_conflict(&self, id: RunId, expected: u64) -> StoreResult<RunRecord> {
-        let mut client = self.conn().await?;
-        let stmt = client
-            .prepare_cached(&self.sql.load_version)
-            .await
-            .map_err(classify)?;
-        let actual: Option<i64> = client
-            .query_opt(&stmt, &[&id.0])
-            .await
-            .map_err(classify)?
-            .map(|row| decode_at(&row, 0))
-            .transpose()?;
-        match actual {
-            None => Err(StoreError::NotFound(id)),
-            Some(actual) => Err(StoreError::Conflict {
-                run: id,
-                expected,
-                actual: actual as u64,
-            }),
-        }
-    }
-
-    /// The row a winning commit returned, or the version conflict it did not.
-    async fn finish_commit(
-        &self,
-        row: Option<Row>,
-        id: RunId,
-        expected: u64,
-    ) -> StoreResult<RunRecord> {
-        match row {
-            Some(row) => run_metadata_from_row(&row),
-            None => self.commit_conflict(id, expected).await,
-        }
-    }
-
-    /// A commit that writes a head, a body row or a blob reference: one transaction, with the
-    /// version check, the foreign-writer check and the CAS inside it.
-    ///
-    /// The run row is locked (`FOR UPDATE`) first, so two commits of one run serialize exactly
-    /// where the CAS would serialize them, and a commit that writes nothing never opens the
-    /// transaction (see [`commit_run`](Store::commit_run)).
-    // The arguments are the update's own fields plus the statement's bound parameters: bundling
-    // them in a struct would only move the same list one line down.
-    #[allow(clippy::too_many_arguments)]
-    async fn commit_parts(
-        &self,
-        id: RunId,
-        expected: i64,
-        params: &[&(dyn ToSql + Sync)],
-        mut head: Option<Value>,
-        body: Option<BodyWrite>,
-        blobs: &[BlobId],
-        t: Timestamp,
-    ) -> StoreResult<RunRecord> {
-        let mut client = self.conn().await?;
-        let outcome: StoreResult<CommitOutcome> = async {
-            let tx = client.transaction().await.map_err(classify)?;
-            let stmt = tx
-                .prepare_cached(&self.sql.commit_context)
-                .await
-                .map_err(classify)?;
-            let Some(row) = tx.query_opt(&stmt, &[&id.0]).await.map_err(classify)? else {
-                tx.rollback().await.map_err(classify)?;
-                return Ok(CommitOutcome::Missing);
-            };
-            let version: i64 = decode_at(&row, 0)?;
-            if version != expected {
-                tx.rollback().await.map_err(classify)?;
-                return Ok(CommitOutcome::Conflict(version as u64));
-            }
-            let current_head: Option<Value> = decode_at(&row, 3)?;
-            let head_version: Option<i64> = decode_at(&row, 4)?;
-            let plan = match body {
-                Some(body) => Some(plan_body(
-                    &mut head,
-                    current_head.as_ref(),
-                    head_version,
-                    expected,
-                    body,
-                    t,
-                )?),
-                None => None,
-            };
-            if let Some(plan) = &plan {
-                self.write_body(&tx, id, plan, expected).await?;
-            }
-            if !blobs.is_empty() {
-                // One statement for the set; a digest named twice in one commit is one row.
-                let mut seen = HashSet::new();
-                let digests: Vec<String> = blobs
-                    .iter()
-                    .filter(|digest| seen.insert(digest.as_str()))
-                    .map(|digest| digest.as_str().to_owned())
-                    .collect();
-                let stmt = tx
-                    .prepare_cached(&self.sql.commit_blobs)
-                    .await
-                    .map_err(classify)?;
-                tx.execute(&stmt, &[&id.0, &digests])
-                    .await
-                    .map_err(classify)?;
-            }
-            let head_sql = head.as_ref().map(storable);
-            let head_version = expected + 1;
-            let statement = if head_sql.is_some() {
-                &self.sql.commit_run_head
-            } else {
-                &self.sql.commit_run
-            };
-            let stmt = tx.prepare_cached(statement).await.map_err(classify)?;
-            let result = match &head_sql {
-                Some(head) => {
-                    let head_params: &[&(dyn ToSql + Sync)] = &[
-                        params[0],
-                        params[1],
-                        params[2],
-                        params[3],
-                        params[4],
-                        params[5],
-                        params[6],
-                        head.as_ref(),
-                        &head_version,
-                    ];
-                    tx.query_opt(&stmt, head_params).await
-                }
-                None => tx.query_opt(&stmt, params).await,
-            };
-            let row = match result {
-                Ok(row) => row,
-                Err(err) => {
-                    let _ = tx.rollback().await;
-                    return Ok(CommitOutcome::Rejected(err));
-                }
-            };
-            // The version check above and the row lock make this unreachable, but a CAS that
-            // matched nothing must roll back rather than commit rows no head will ever name.
-            let Some(row) = row else {
-                tx.rollback().await.map_err(classify)?;
-                return Ok(CommitOutcome::Conflict(expected as u64));
-            };
-            tx.commit().await.map_err(classify)?;
-            Ok(CommitOutcome::Written(row, plan))
-        }
-        .await;
-        // The connection is given back before a helper that needs another one runs.
-        drop(client);
-        match outcome? {
-            CommitOutcome::Written(row, plan) => {
-                // The superseded generations are collected only after the CAS: a commit that lost
-                // names nothing, so it has nothing to supersede.
-                if let Some(plan) = plan {
-                    let _ = self.gc_body(id, plan.generation, t - BODY_GC_GRACE).await;
-                }
-                run_metadata_from_row(&row)
-            }
-            CommitOutcome::Missing => Err(StoreError::NotFound(id)),
-            CommitOutcome::Conflict(actual) => Err(StoreError::Conflict {
-                run: id,
-                expected: expected as u64,
-                actual,
-            }),
-            CommitOutcome::Rejected(err) => Err(self.commit_error(err, id).await?),
-        }
-    }
-
-    /// Write the rows of one body plan inside the commit's transaction, resolving a slot another
-    /// writer left: an identical message is adopted, one older than [`BODY_ORPHAN_GRACE`] is
-    /// collected (once), anything else is a `Conflict`.
-    async fn write_body(
-        &self,
-        tx: &deadpool_postgres::Transaction<'_>,
-        id: RunId,
-        plan: &BodyPlan,
-        expected: i64,
-    ) -> StoreResult<()> {
-        let rows = &plan.rows[plan.start..];
-        if rows.is_empty() {
-            return Ok(());
-        }
-        let from = i32::try_from(plan.start)
-            .map_err(|_| StoreError::InvalidInput("body start exceeds i32".into()))?;
-        let to = i32::try_from(plan.rows.len())
-            .map_err(|_| StoreError::InvalidInput("a transcript is longer than i32".into()))?;
-        let idx = rows
-            .iter()
-            .map(|row| {
-                i32::try_from(row.idx).map_err(|_| {
-                    StoreError::InvalidInput(format!("body index {} exceeds i32::MAX", row.idx))
-                })
-            })
-            .collect::<StoreResult<Vec<_>>>()?;
-        let messages: Vec<Value> = rows
-            .iter()
-            .map(|row| storable(&row.message).into_owned())
-            .collect();
-        let written_at = sql_time(plan.written_at);
-        let insert = tx
-            .prepare_cached(&self.sql.body_insert)
-            .await
-            .map_err(classify)?;
-        // One retry: the first pass may collect an orphaned attempt's rows and insert again. A
-        // second duplicate is a live attempt (or an insert that cannot be completed).
-        for pass in 0..2 {
-            tx.execute(
-                &insert,
-                &[
-                    &id.0,
-                    &plan.generation,
-                    &idx,
-                    &messages,
-                    &plan.writer,
-                    &written_at,
-                ],
-            )
-            .await
-            .map_err(classify)?;
-            let stmt = tx
-                .prepare_cached(&self.sql.body_conflicts)
-                .await
-                .map_err(classify)?;
-            let conflicts = tx
-                .query(&stmt, &[&id.0, &plan.generation, &from, &to, &plan.writer])
-                .await
-                .map_err(classify)?;
-            if conflicts.is_empty() {
-                return Ok(());
-            }
-            let cutoff = plan.written_at - BODY_ORPHAN_GRACE;
-            let mut orphans = Vec::new();
-            for row in &conflicts {
-                let index: i32 = decode_at(row, 0)?;
-                let message: Value = decode_at(row, 1)?;
-                let at: jiff::Timestamp = decode_at(row, 2)?;
-                let position = usize::try_from(index)
-                    .map_err(|_| StoreError::Corrupt(format!("negative body index {index}")))?;
-                let row_expected = plan.rows.get(position).ok_or_else(|| {
-                    StoreError::Corrupt(format!("body row {index} is outside the transcript"))
-                })?;
-                if message == *storable(&row_expected.message) {
-                    // Another attempt wrote the same message at this slot: adopting it is
-                    // indistinguishable from our own row, and the CAS decides whose head names it.
-                    continue;
-                }
-                if Timestamp(at) < cutoff {
-                    orphans.push(index);
-                } else {
-                    // A live attempt's differing row: the append cannot be completed.
-                    return Err(StoreError::Conflict {
-                        run: id,
-                        expected: expected as u64,
-                        actual: expected as u64,
-                    });
-                }
-            }
-            if orphans.is_empty() {
-                return Ok(());
-            }
-            if pass == 1 {
-                return Err(StoreError::Corrupt(format!(
-                    "body generation {} of run {id}: a collected slot is still occupied",
-                    plan.generation
-                )));
-            }
-            let stmt = tx
-                .prepare_cached(&self.sql.body_collect)
-                .await
-                .map_err(classify)?;
-            tx.execute(&stmt, &[&id.0, &plan.generation, &orphans, &plan.writer])
-                .await
-                .map_err(classify)?;
-        }
-        Ok(())
-    }
-
     /// A failed `commit_run`: a unique violation is the open-conversation index, and the run tells
     /// which conversation is busy; anything else is the driver's error.
     async fn commit_error(&self, err: tokio_postgres::Error, id: RunId) -> StoreResult<StoreError> {
@@ -2771,9 +2640,9 @@ mod tests {
     /// fixture: a start on a current schema runs no DDL, so such a change would never reach a
     /// database (ADR 0082, decision 10).
     #[test]
-    fn the_statements_equal_the_version_11_fixture() {
+    fn the_statements_equal_the_version_12_fixture() {
         assert_eq!(
-            SCHEMA_VERSION, 11,
+            SCHEMA_VERSION, 12,
             "a new version gets a fixture of its own"
         );
         let sql = Sql::new("adam_");
@@ -2782,16 +2651,16 @@ mod tests {
             "the fixture must hold the whole migration"
         );
         let mut generated = String::from(
-            "-- The schema version 11 that adam-store-postgres emits.\n\
-             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_11_fixture\n",
+            "-- The schema version 12 that adam-store-postgres emits.\n\
+             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_12_fixture\n",
         );
         generated.push_str(&sql.migrate.join(";\n\n"));
         generated.push_str(";\n");
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v11.sql");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v12.sql");
         if std::env::var_os("ADAM_WRITE_FIXTURE").is_some() {
             std::fs::write(path, &generated).expect("write the fixture");
         }
-        let fixture = include_str!("../tests/fixtures/schema-v11.sql");
+        let fixture = include_str!("../tests/fixtures/schema-v12.sql");
         assert_eq!(
             normalise(&(sql.migrate.join("; ") + ";")),
             normalise(fixture)

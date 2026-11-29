@@ -71,7 +71,11 @@ use uuid::Uuid;
 ///   journal written before it replays as it is. SQLite has no `ADD COLUMN IF NOT EXISTS`, so a
 ///   file of an earlier version gets the column from an `ALTER TABLE` when it is missing; a fresh
 ///   file gets it from its `CREATE TABLE`.
-pub const SCHEMA_VERSION: i32 = 2;
+/// * 3: `<prefix>runs.last_write_key`, the idempotency key of a run's last commit ([ADR
+///   0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+///   K1), nullable. Added by `ALTER TABLE` to a fresh file as to an old one, so both end with the
+///   same columns in the same order.
+pub const SCHEMA_VERSION: i32 = 3;
 
 /// How old a foreign attempt's body row must be before a commit may collect it: the insert→CAS gap
 /// is milliseconds, and the runtime's default lease is 30 s, so five minutes separates a dead
@@ -516,6 +520,14 @@ impl Store for SqliteStore {
                     &[],
                 )?;
             }
+            // Schema version 3 (ADR 0094, K1): the key of a run's last commit.
+            if !has_column(&tx, &sql.runs, "last_write_key")? {
+                execute(
+                    &tx,
+                    &format!("ALTER TABLE {} ADD COLUMN last_write_key TEXT", sql.runs),
+                    &[],
+                )?;
+            }
             execute(
                 &tx,
                 &format!(
@@ -654,10 +666,12 @@ impl Store for SqliteStore {
             body,
             blobs,
             wake_at,
+            write_key,
         } = update;
         let wake_at = wake_at.map(truncate_ms);
         let sched = sched_at(status, wake_at, t);
         let state = json_text_owned(state)?;
+        let write_key = write_key.map(|key| key.as_str().to_owned());
         let status = status.as_str().to_owned();
         self.blocking(move |conn, sql| {
             let tx = conn
@@ -666,7 +680,7 @@ impl Store for SqliteStore {
             let context = query_optional(
                 &tx,
                 &format!(
-                    "SELECT version, agent, conversation_id, head, head_version
+                    "SELECT version, agent, conversation_id, head, head_version, last_write_key
                        FROM {} WHERE id = ?",
                     sql.runs
                 ),
@@ -680,14 +694,30 @@ impl Store for SqliteStore {
                         row.get::<_, Option<String>>("head").map_err(classify)?,
                         row.get::<_, Option<i64>>("head_version")
                             .map_err(classify)?,
+                        row.get::<_, Option<String>>("last_write_key")
+                            .map_err(classify)?,
                     ))
                 },
             )?;
-            let Some((version, agent, conversation_id, current_head, head_version)) = context
+            let Some((version, agent, conversation_id, current_head, head_version, last_key)) =
+                context
             else {
                 return Err(StoreError::NotFound(id));
             };
             if version != expected_i64 {
+                // The retry of a commit that landed (K1): the next version, under this key.
+                if version == expected_i64 + 1 && write_key.is_some() && write_key == last_key {
+                    return query_optional(
+                        &tx,
+                        &format!(
+                            "SELECT {RUN_METADATA_COLUMNS} FROM {} WHERE id = ?",
+                            sql.runs
+                        ),
+                        &[Value::Text(id.to_string())],
+                        metadata_from_row,
+                    )?
+                    .ok_or(StoreError::NotFound(id));
+                }
                 return Err(StoreError::Conflict {
                     run: id,
                     expected,
@@ -733,14 +763,14 @@ impl Store for SqliteStore {
                 &match head_text {
                     Some(_) => format!(
                         "UPDATE {} SET status = ?, state = ?, wake_at = ?, sched_at = ?,
-                                      version = version + 1, updated_at = ?, head = ?,
-                                      head_version = ?
+                                      version = version + 1, updated_at = ?, last_write_key = ?,
+                                      head = ?, head_version = ?
                           WHERE id = ? AND version = ?",
                         sql.runs
                     ),
                     None => format!(
                         "UPDATE {} SET status = ?, state = ?, wake_at = ?, sched_at = ?,
-                                      version = version + 1, updated_at = ?
+                                      version = version + 1, updated_at = ?, last_write_key = ?
                           WHERE id = ? AND version = ?",
                         sql.runs
                     ),
@@ -752,6 +782,7 @@ impl Store for SqliteStore {
                         opt_integer(wake_at.map(to_ms)),
                         opt_integer(sched.map(to_ms)),
                         Value::Integer(to_ms(t)),
+                        write_key.clone().map_or(Value::Null, Value::Text),
                         Value::Text(head.clone()),
                         Value::Integer(expected_i64 + 1),
                         Value::Text(id.to_string()),
@@ -763,6 +794,7 @@ impl Store for SqliteStore {
                         opt_integer(wake_at.map(to_ms)),
                         opt_integer(sched.map(to_ms)),
                         Value::Integer(to_ms(t)),
+                        write_key.clone().map_or(Value::Null, Value::Text),
                         Value::Text(id.to_string()),
                         Value::Integer(expected_i64),
                     ],

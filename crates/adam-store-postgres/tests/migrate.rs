@@ -166,7 +166,7 @@ async fn a_version_1_schema_migrates_to_the_current_one_and_keeps_its_runs() {
         "an upgraded journal has a fresh one's columns, in order"
     );
     assert_eq!(version(&pool, &p).await, SCHEMA_VERSION.to_string());
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     // The push table exists now (a missing table would be a backend error), and so does the L2
     // memory table schema version 10 adds to every migration (ADR 0081).
     assert!(has_table(&pool, &format!("{p}memory_lesson")).await);
@@ -252,14 +252,14 @@ async fn an_older_release_migrating_does_not_lower_the_version() {
         .with_table_prefix(&p)
         .unwrap();
     store.migrate().await.unwrap();
-    // A future release wrote version 11.
+    // A future release wrote a version above this binary's.
     support::exec(
         &pool,
-        &format!("UPDATE {p}meta SET value = '11' WHERE key = 'schema_version'"),
+        &format!("UPDATE {p}meta SET value = '99' WHERE key = 'schema_version'"),
     )
     .await;
     store.migrate().await.unwrap();
-    assert_eq!(version(&pool, &p).await, "11");
+    assert_eq!(version(&pool, &p).await, "99");
     drop_tables(&pool, &p).await;
 }
 

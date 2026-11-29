@@ -18,12 +18,32 @@ use deadpool_postgres::Pool;
 /// Every function of the store's schema: its name without the table prefix, its identity
 /// arguments as `pg_get_function_identity_arguments` prints them, and a statement that calls it,
 /// `{p}` standing for the prefix. Empty at slices P0 and P1 (P1 adds a column, not a function);
-/// P2 adds the claim, P3 to P7 add theirs.
-const FUNCTIONS: &[(&str, &str, &str)] = &[(
-    "claim_due",
-    "in_agents text[], in_worker text, in_pinned boolean, in_busy uuid[], in_now timestamp with time zone, in_until timestamp with time zone, in_limit bigint",
-    "SELECT * FROM {p}claim_due(ARRAY['nobody'], 'w', false, ARRAY[]::uuid[], now(), now(), 1)",
-)];
+/// P2 adds the claim, P3 the `sched_at` function and the commit, P4 the journal append, P5 the
+/// commit's body (the same function), and the later slices add theirs.
+const FUNCTIONS: &[(&str, &str, &str)] = &[
+    (
+        "sched_at",
+        "in_status text, in_wake_at timestamp with time zone, in_updated_at timestamp with time zone",
+        "SELECT {p}sched_at('runnable', NULL, now())",
+    ),
+    (
+        "claim_due",
+        "in_agents text[], in_worker text, in_pinned boolean, in_busy uuid[], in_now timestamp with time zone, in_until timestamp with time zone, in_limit bigint",
+        "SELECT * FROM {p}claim_due(ARRAY['nobody'], 'w', false, ARRAY[]::uuid[], now(), now(), 1)",
+    ),
+    (
+        "journal_put",
+        "in_run uuid, in_seq bigint, in_name text, in_ok boolean, in_payload jsonb, in_signature text, in_recorded_at timestamp with time zone",
+        // A run that does not exist: the function answers with the foreign key's refusal, which
+        // proves it ran. `SQLSTATE 23503` is checked by the caller below.
+        "DO $$ BEGIN PERFORM * FROM {p}journal_put(gen_random_uuid(), 0, 'n', true, '{}', NULL, now()); EXCEPTION WHEN foreign_key_violation THEN NULL; END $$",
+    ),
+    (
+        "commit_run",
+        "in_id uuid, in_expected bigint, in_status text, in_state jsonb, in_wake_at timestamp with time zone, in_now timestamp with time zone, in_write_key text, in_head jsonb, in_has_body boolean, in_body_generation uuid, in_writer uuid, in_body_idx integer[], in_body_messages jsonb[], in_blobs text[]",
+        "SELECT * FROM {p}commit_run(gen_random_uuid(), 1, 'runnable', '{}', NULL, now(), NULL, NULL, false, NULL, NULL, '{}', '{}', '{}')",
+    ),
+];
 
 /// A fresh prefix of the test's own, so no other store's functions match it.
 fn prefix(label: &str) -> String {

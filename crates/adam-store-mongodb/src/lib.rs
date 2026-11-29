@@ -275,7 +275,7 @@ impl MongoStore {
                 "agent": 1, "conversation_id": 1, "parent_id": 1, "version": 1, "created_at": 1,
                 // The head's `body` is all a commit resolves; its agent and artifacts are not
                 // transferred on every commit.
-                "head.body": 1, "head_version": 1
+                "head.body": 1, "head_version": 1, "last_write_key": 1
             })
             .await
             .map_err(classify)?;
@@ -671,6 +671,8 @@ struct CommitContext {
     head: Option<serde_json::Value>,
     /// The version the head was written at; a stale head names no current generation.
     head_version: Option<u64>,
+    /// The key of the run's last commit (ADR 0094, K1).
+    last_write_key: Option<String>,
 }
 
 fn commit_context_from_doc(d: &Document) -> StoreResult<CommitContext> {
@@ -690,6 +692,7 @@ fn commit_context_from_doc(d: &Document) -> StoreResult<CommitContext> {
         created_at: get_date(d, "created_at")?.ok_or_else(|| bad("created_at"))?,
         head,
         head_version,
+        last_write_key: get_str(d, "last_write_key")?,
     })
 }
 
@@ -1035,14 +1038,6 @@ impl Store for MongoStore {
             .commit_context(id)
             .await?
             .ok_or(StoreError::NotFound(id))?;
-        if current.version != expected {
-            return Err(StoreError::Conflict {
-                run: id,
-                expected,
-                actual: current.version,
-            });
-        }
-        let t = now();
         let RunUpdate {
             status,
             state,
@@ -1050,7 +1045,34 @@ impl Store for MongoStore {
             body,
             blobs,
             wake_at,
+            write_key,
         } = update;
+        let write_key = write_key.map(|key| key.as_str().to_owned());
+        if current.version != expected {
+            // The retry of a commit that landed (K1): the next version, under this key. What it
+            // wrote is read back; nothing is written again.
+            if write_key.is_some()
+                && current.version == expected + 1
+                && write_key == current.last_write_key
+            {
+                let found = self
+                    .runs
+                    .find_one(doc! { "_id": uuid(id), "purging": { "$ne": true } })
+                    .projection(doc! { "state": 0, "head": 0 })
+                    .await
+                    .map_err(classify)?;
+                if let Some(found) = found {
+                    return run_from_doc_with_state(&found, Value::Null);
+                }
+                return Err(StoreError::NotFound(id));
+            }
+            return Err(StoreError::Conflict {
+                run: id,
+                expected,
+                actual: current.version,
+            });
+        }
+        let t = now();
         let wake_at = wake_at.map(truncate_ms);
         let state = storable_owned(state);
         // The generation this commit writes to: a compaction names a new one, an append keeps the
@@ -1156,6 +1178,7 @@ impl Store for MongoStore {
             "sched_at": opt_date(sched_at(status, wake_at, t)),
             "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
             "updated_at": date(t),
+            "last_write_key": write_key.map_or(Bson::Null, Bson::String),
         };
         // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
         // the filter cannot reach the arithmetic.
