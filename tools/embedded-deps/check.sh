@@ -148,9 +148,12 @@ self_test() {
   done
   # The leak `gates_stay_off` exists for: the fixture taking `adam` with its defaults turns
   # `adam-assembly/remote` on in adam-assembly's own tests.
-  sed 's|^adam = { path = "../adam", default-features = false }$|adam = { path = "../adam" }|' \
+  # The workspace entry takes `adam` without its defaults (#650), so the leak is a member asking
+  # for them back.
+  sed 's|^adam = { workspace = true }$|adam = { workspace = true, features = ["default"] }|' \
     "$backup/fixture.toml" >"$FIXTURE"
-  grep -qx 'adam = { path = "../adam" }' "$FIXTURE" || { echo "embedded-deps self-test: could not plant the leak" >&2; return 1; }
+  grep -qx 'adam = { workspace = true, features = \["default"\] }' "$FIXTURE" ||
+    { echo "embedded-deps self-test: could not plant the leak" >&2; return 1; }
   if out=$(gates_stay_off 2>&1); then
     echo "embedded-deps self-test: the fixture's leak was not found" >&2
     return 1
