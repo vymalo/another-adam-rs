@@ -97,12 +97,12 @@ async fn apply_sources(
     request: &mut ModelRequest,
     inject: bool,
 ) -> Sourced {
-    let (notes, offered, carried) = match source_ctx {
+    let (notes, offered, carried, restricted) = match source_ctx {
         Some(source_ctx) => offered_by(sources, source_ctx, narrowing, request).await,
         None => {
             // No sources, but a session's `tools` and `deny_tools` hold all the same.
             narrowing.retain(&mut request.tools);
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
         }
     };
     let own = order::prepare(&mut request.tools, inject);
@@ -111,19 +111,127 @@ async fn apply_sources(
         own_order: own,
         offered,
         carried,
+        restricted,
     }
 }
 
 /// What [`apply_sources`] read of the request: the notes of the sources, the tools whose schema has
-/// `after_previous`, and the loaded tools the request carried **before** and **after** a source
-/// withheld any. The two sets differ when the access tier hides a loaded tool on this message:
-/// that is not a removal, so only the final set decides a growth, and only the first decides what
-/// the run no longer holds.
+/// `after_previous`, the loaded tools the request carried **before** and **after** a source
+/// withheld any, and the tools a source **restricts** on this message. A restricted tool stays in
+/// `request.tools` (the array of a run is never edited, ADR 0097); a tool a source does not offer
+/// is already out of it.
 struct Sourced {
     notes: Vec<ToolNote>,
     own_order: Vec<String>,
     offered: Vec<String>,
     carried: Vec<String>,
+    restricted: Vec<String>,
+}
+
+/// Whether the wire takes a tool added after a run's first call as a suffix of the tools array
+/// (`true`) or as a record in the input (`false`). The match is closed on purpose: a new wire
+/// fails to compile here until its cache rule is written down (ADR 0097, decision 4).
+///
+/// * Chat Completions has no place in the history for a tool: the array grows by a suffix, which
+///   the provider's prefix cache survives as a tail (`tools_appended` records the turn).
+/// * Responses keeps the array whole and declares the tool in an `additional_tools` item.
+/// * Anthropic (slice W5) will use `defer_loading` and a tool reference where the model allows it;
+///   until that is built it appends like chat.
+fn additions_extend_array(wire: adam_model::Wire) -> bool {
+    match wire {
+        adam_model::Wire::Chat | adam_model::Wire::Anthropic => true,
+        adam_model::Wire::Responses => false,
+    }
+}
+
+/// The tools array a request of this run sends: the run's fixed array and, on a wire whose
+/// additions extend the array, what the history records as added.
+fn sent_array(fixed: &[ToolSpec], added: &[ToolSpec], wire: adam_model::Wire) -> Vec<ToolSpec> {
+    let mut out = fixed.to_vec();
+    if additions_extend_array(wire) {
+        out.extend(added.iter().cloned());
+    }
+    out
+}
+
+/// What a model call's tools are, once the sources have said what they offer now.
+struct Settled {
+    /// The array to send.
+    array: Vec<ToolSpec>,
+    /// The array the run starts with, when this is its first call (or the first since a journal
+    /// that did not record one): to be written to [`Conversation::fixed_tools`].
+    fixed: Option<Vec<ToolSpec>>,
+    /// The tools this call adds to what the run had: recorded in the history, in front of the
+    /// answer, as [`Message::ToolsAdded`].
+    added: Vec<ToolSpec>,
+    /// The choice to send: the request's own, narrowed to the allowed set when a source restricts.
+    choice: ToolChoice,
+    /// The names of every tool the model has (the array and what was added), for the carried set.
+    in_play: Vec<String>,
+    /// Whether the array this request sends is longer than the one before it.
+    grew: bool,
+}
+
+/// Decide the tools of one model call (ADR 0097, decision 4): `current` is what the sources offer
+/// now, `restricted` what they hold back without taking it out of the array.
+///
+/// * First call: the array is `current`, and it is the run's from here on.
+/// * Later: the array is the fixed one; a tool in `current` that the run does not have is an
+///   **addition**, never an insertion; a tool the sources stopped offering stays listed and its
+///   call is refused.
+/// * Restriction: the allowed set is every tool in play that the sources still offer and do not
+///   restrict. The model is not told: it is the choice that narrows, on the wire that has the
+///   member, and the refusal at call time on every wire.
+fn settle_tools(
+    current: &[ToolSpec],
+    restricted: &[String],
+    fixed: &[ToolSpec],
+    added_before: &[ToolSpec],
+    wire: adam_model::Wire,
+    choice: &ToolChoice,
+) -> Settled {
+    let (base, added, first) = if fixed.is_empty() {
+        (current.to_vec(), Vec::new(), true)
+    } else {
+        let known = |name: &str| {
+            fixed
+                .iter()
+                .chain(added_before)
+                .any(|spec| spec.name == name)
+        };
+        let added: Vec<ToolSpec> = current
+            .iter()
+            .filter(|spec| !known(&spec.name))
+            .cloned()
+            .collect();
+        (fixed.to_vec(), added, false)
+    };
+    let mut all_added: Vec<ToolSpec> = added_before.to_vec();
+    all_added.extend(added.iter().cloned());
+    let array = sent_array(&base, &all_added, wire);
+    let in_play: Vec<String> = base
+        .iter()
+        .chain(all_added.iter())
+        .map(|spec| spec.name.clone())
+        .collect();
+    let allowed: Vec<String> = in_play
+        .iter()
+        .filter(|name| current.iter().any(|spec| &spec.name == *name) && !restricted.contains(name))
+        .cloned()
+        .collect();
+    let choice = match choice {
+        ToolChoice::Auto if !in_play.is_empty() && allowed.is_empty() => ToolChoice::None,
+        ToolChoice::Auto if allowed.len() < in_play.len() => ToolChoice::Allowed(allowed),
+        other => other.clone(),
+    };
+    Settled {
+        grew: !added.is_empty() && additions_extend_array(wire),
+        fixed: first.then(|| base.clone()),
+        added,
+        array,
+        choice,
+        in_play,
+    }
 }
 
 /// The loaded tools `request` carries, in the run's load order.
@@ -169,7 +277,7 @@ async fn offered_by(
     source_ctx: &SourceCtx,
     narrowing: &SessionNarrowing,
     request: &mut ModelRequest,
-) -> (Vec<ToolNote>, Vec<String>, Vec<String>) {
+) -> (Vec<ToolNote>, Vec<String>, Vec<String>, Vec<String>) {
     let (more, notes) = offered(sources, source_ctx, &request.tools).await;
     request.tools.extend(more);
     // What a source has already given the run during itself goes at the end, after everything:
@@ -194,10 +302,18 @@ async fn offered_by(
     // What a source holds back is not shown, the agent's own tools included.
     let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     let held = withheld(narrowing, sources, source_ctx, &names).await;
-    if !held.is_empty() {
+    // A tool a source does not offer leaves the array; one it restricts stays in it, and the run
+    // refuses its call (and a wire with an allowed set leaves it out of the set): the tier and a
+    // mode narrow what may be called, never the array the cache was made from (ADR 0097).
+    let restricted: Vec<String> = held
+        .iter()
+        .filter(|h| !h.is_unlisted())
+        .map(|h| h.tool.clone())
+        .collect();
+    if held.iter().any(Withheld::is_unlisted) {
         request
             .tools
-            .retain(|t| !held.iter().any(|h| h.tool == t.name));
+            .retain(|t| !held.iter().any(|h| h.is_unlisted() && h.tool == t.name));
     }
     let carried = carried_loaded(source_ctx, request);
     // What the sources add to the instructions (the agents a person mentioned).
@@ -207,7 +323,7 @@ async fn offered_by(
             _ => more,
         });
     }
-    (notes, offered, carried)
+    (notes, offered, carried, restricted)
 }
 
 /// The summary call of a compaction as the journal records it: the summary (none when the model said
@@ -328,8 +444,8 @@ fn does_work(session: &SessionSummary) -> bool {
     session.does_work()
 }
 use crate::source::{
-    DynToolSource, SourceCtx, ToolNote, ToolSource, appended_by, instructed, offered, refined,
-    withheld,
+    DynToolSource, SourceCtx, ToolNote, ToolSource, Withheld, appended_by, instructed, offered,
+    refined, withheld,
 };
 use crate::state::Extensions;
 use crate::step_io::StepIo;
@@ -1321,6 +1437,25 @@ struct Recorded {
     /// Absent when it did not, and in journals written before it existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     grew: bool,
+    /// The tools array this call fixed for the run, when it was the run's first (or the first
+    /// since a journal that held none): the transition writes it to
+    /// [`Conversation::fixed_tools`](crate::Conversation::fixed_tools). Absent on every later
+    /// call, and in journals written before it existed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "adam_model::stored_tools::optional"
+    )]
+    fixed: Option<Vec<ToolSpec>>,
+    /// The tools this call added to what the run had: the transition records them in the history
+    /// in front of the answer ([`Message::ToolsAdded`]), as the request carried them. Absent when
+    /// none, and in journals written before it existed.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
+    added: Vec<ToolSpec>,
     /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
     /// step itself: a replay that finds the step recorded asks no hook again, and the loop
     /// performs the action as its own journaled step after this one. Absent when no hook asked
@@ -3465,7 +3600,11 @@ impl LlmAgent {
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
-        let carried_before: Arc<[String]> = Arc::from(state.carried_tools.clone());
+        // The array the run fixed at its first call and what its history says was added since:
+        // read here, from the state, so the closure below decides the same on a replay.
+        let fixed_tools = state.fixed_tools.clone();
+        let added_before = state.added_tools();
+        let wire = self.model.wire();
         let need_loaders = loaders_needed(state.turns, &state.loaders);
         let seen = state.messages.len();
         let run = ctx.run_id();
@@ -3570,6 +3709,7 @@ impl LlmAgent {
                     own_order,
                     offered,
                     mut carried,
+                    restricted,
                 } = apply_sources(
                     &sources,
                     source_ctx.as_ref(),
@@ -3578,6 +3718,35 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The array of the run is its first call's and is never edited: what the sources
+                // offer now only adds (as a record in the history, or a suffix of the array, as
+                // the wire keeps its cache), and what the tier or a mode restricts narrows the
+                // choice and the call, not the array. The model is not told.
+                let settled = settle_tools(
+                    &request.tools,
+                    &restricted,
+                    &fixed_tools,
+                    &added_before,
+                    wire,
+                    &request.tool_choice,
+                );
+                request.tools = settled.array;
+                request.tool_choice = settled.choice;
+                if !settled.added.is_empty() {
+                    request.messages.push(Message::ToolsAdded {
+                        tools: settled.added.clone(),
+                    });
+                }
+                let (fixed_now, added_now, grew) = (settled.fixed, settled.added, settled.grew);
+                if let Some(source_ctx) = source_ctx.as_ref() {
+                    carried = source_ctx
+                        .loaded()
+                        .iter()
+                        .flat_map(|one| one.tools.iter())
+                        .filter(|tool| settled.in_play.contains(tool))
+                        .cloned()
+                        .collect();
+                }
                 let loaders = match source_ctx.as_ref() {
                     Some(ctx) if need_loaders => {
                         Some(crate::source::loaders_offered(&sources, ctx).await)
@@ -3596,21 +3765,14 @@ impl LlmAgent {
                 if turn == 0 {
                     for one in &task_loaded {
                         for tool in &one.tools {
-                            if !carried.contains(tool)
-                                && request.tools.iter().any(|spec| spec.name == *tool)
-                            {
+                            if !carried.contains(tool) && settled.in_play.contains(tool) {
                                 carried.push(tool.clone());
                             }
                         }
                     }
                 }
-                // The growth is judged on the final request, so a tier that hides every loaded
-                // tool records none; the loaders and the task-loaded groups are journaled on the
-                // first turn, with the answer, so a replay decides the same.
-                let grew = turn > 0
-                    && carried
-                        .iter()
-                        .any(|tool| !carried_before.iter().any(|before| before == tool));
+                // The growth is the array's: a wire that appends records the turn it did, one that
+                // declares additions in the input never grows the array.
                 // The reports are appended last: after the history, which is what the request
                 // before this one started with.
                 let (reports, sessions_open) = match report_plan {
@@ -3736,6 +3898,8 @@ impl LlmAgent {
                         loaders,
                         task_loaded,
                         grew,
+                        fixed: fixed_now,
+                        added: added_now,
                         action: step_action,
                         request: recorded_request,
                     });
@@ -3795,6 +3959,8 @@ impl LlmAgent {
                     loaders,
                     task_loaded,
                     grew,
+                    fixed: fixed_now,
+                    added: added_now,
                     action: step_action,
                     request: recorded_request,
                 })
@@ -3868,6 +4034,8 @@ impl LlmAgent {
                 loaders,
                 task_loaded,
                 grew,
+                fixed,
+                added,
                 action,
                 request,
             }) => {
@@ -3887,12 +4055,10 @@ impl LlmAgent {
                 }
                 state.note_task_loaded(task_loaded);
                 state.note_removed(&offered);
-                let explicit: Vec<String> = state
-                    .loaders
-                    .iter()
-                    .map(|loader| loader.name.clone())
-                    .collect();
-                state.note_tier_withheld(&explicit, &carried);
+                // The array the run sends from now on was decided by its first call.
+                if let Some(fixed) = fixed {
+                    state.fixed_tools = fixed;
+                }
                 state.note_growth(grew);
                 state.note_carried(carried);
                 seen_at = seen.unwrap_or(state.messages.len());
@@ -3906,6 +4072,14 @@ impl LlmAgent {
                 state.source_notes = notes;
                 // An answer recorded before a message that this transition read did not read it.
                 answered_stale = seen.is_some_and(|seen| seen < state.messages.len());
+                // What the request was given after the run's first call goes into the history in
+                // front of the answer, where the request carried it (the reports follow it, as
+                // they followed it there). An answer that did not read a message that arrived is
+                // not the last word: the next call finds the addition again.
+                if !answered_stale && !added.is_empty() {
+                    state.messages.push(Message::ToolsAdded { tools: added });
+                    seen_at += 1;
+                }
                 // What the model was told goes into the history in front of its answer. An answer
                 // that did not read a message that arrived is not the last word, and nor is its
                 // listing: the reports are left for the next call, which finds them again.
@@ -4399,6 +4573,9 @@ impl LlmAgent {
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
+        let fixed_tools = state.fixed_tools.clone();
+        let added_before = state.added_tools();
+        let wire = self.model.wire();
         let run = ctx.run_id();
         let cancel = ctx.cancel_token();
         let at = cut.index;
@@ -4436,6 +4613,12 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The summary request is the request before it and one message more: the run's
+                // own array, whatever the sources offer now (ADR 0097). A run that never fixed
+                // one (a journal from before it) is asked with what the sources offer.
+                if !fixed_tools.is_empty() {
+                    request.tools = sent_array(&fixed_tools, &added_before, wire);
+                }
                 // The compaction hooks (ADR 0050, slice H9) run here, inside the journaled step:
                 // a replay of a recorded summary asks none. A hook may add context to the request
                 // or veto the summary, and the history is shortened instead; it never writes the
@@ -9773,6 +9956,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9802,6 +9987,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9823,6 +10010,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9851,6 +10040,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9883,6 +10074,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };

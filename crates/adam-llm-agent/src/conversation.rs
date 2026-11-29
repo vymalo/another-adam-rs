@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adam_core::RunId;
 use adam_core::time::Timestamp;
-use adam_model::{Message, ToolCall, Usage};
+use adam_model::{Message, ToolCall, ToolSpec, Usage};
 use adam_runtime::{
     AgentError, Inbound, SESSION_STATE_KEY, SandboxUsage, SessionHeader, ShorteningUsage,
     UsageTotals,
@@ -671,6 +671,22 @@ pub struct Conversation {
     /// state written before it existed, and not written while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools_appended: Vec<u32>,
+    /// The tools array of the run, **decided at its first model call and never edited after**
+    /// (ADR 0097, decision 4): every request of the run sends these tools, in this order, byte
+    /// for byte. What the run was given later is not here but in the history, as
+    /// [`Message::ToolsAdded`] where it happened ([`added_tools`](Self::added_tools)); a
+    /// compaction folds those back into this list (`fold_added_tools`).
+    /// A tool the access tier or a mode restricts is **in** it: the restriction is the call's
+    /// refusal and the request's allowed set, not an edit. Empty before the first call, and in
+    /// state written before it existed (the run's next call then fixes it, once). A run that
+    /// continues this one carries it. Stored with each `parameters` as JSON text
+    /// ([`adam_model::stored_tools`]): PostgreSQL keeps state as `jsonb`, which re-orders keys.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
+    pub fixed_tools: Vec<ToolSpec>,
     /// Model calls made so far.
     #[serde(default)]
     pub turns: u32,
@@ -1467,6 +1483,7 @@ impl Conversation {
             loaded: self.loaded.clone(),
             loaders: self.loaders.clone(),
             removed_tools: self.removed_tools.clone(),
+            fixed_tools: self.fixed_tools.clone(),
             event_budget: self.event_budget.clone(),
             carried_tools: self.carried_tools.clone(),
             tools_appended: self.tools_appended.clone(),
@@ -1831,22 +1848,41 @@ impl Conversation {
         true
     }
 
-    /// A **task-loaded** group's member the access tier hid on this request is removed for the run:
-    /// it would otherwise appear later at its registration position, an insertion rather than the
-    /// suffix ADR 0044, decision 1 requires. An explicitly loaded group's member keeps the transient
-    /// behaviour: its loader appends, so a later request grows by a suffix. `explicit` names the
-    /// loaders the agent still offers (`loaders`), which exclude the task-matched groups.
-    pub(crate) fn note_tier_withheld(&mut self, explicit: &[String], carried: &[String]) {
-        for one in &self.loaded {
-            if explicit.iter().any(|name| name == &one.loader) {
-                continue;
-            }
-            for tool in &one.tools {
-                if !carried.contains(tool) && !self.removed_tools.contains(tool) {
-                    self.removed_tools.push(tool.clone());
+    /// The tools the history records as added after the run's first call, in order, each once
+    /// ([`Message::ToolsAdded`]): what the Responses wire declares in the input and the other
+    /// wires append to the array.
+    pub fn added_tools(&self) -> Vec<ToolSpec> {
+        let mut out: Vec<ToolSpec> = Vec::new();
+        for message in &self.messages {
+            if let Message::ToolsAdded { tools } = message {
+                for tool in tools {
+                    if !out.iter().any(|one| one.name == tool.name) {
+                        out.push(tool.clone());
+                    }
                 }
             }
         }
+        out
+    }
+
+    /// Fold what the history records as added into [`fixed_tools`](Self::fixed_tools): a
+    /// compaction rewrites the prefix anyway, so the array may change there, and what the model
+    /// was given one tool at a time is then declared once, after the tools it had. The records
+    /// themselves are dropped by [`drop_added_records`](Self::drop_added_records) once the history
+    /// is rewritten (the cut is an index into it).
+    pub(crate) fn fold_added_tools(&mut self) {
+        for tool in self.added_tools() {
+            if !self.fixed_tools.iter().any(|one| one.name == tool.name) {
+                self.fixed_tools.push(tool);
+            }
+        }
+    }
+
+    /// Drop the [`Message::ToolsAdded`] records the history still holds, after
+    /// [`fold_added_tools`](Self::fold_added_tools) took what they said.
+    pub(crate) fn drop_added_records(&mut self) {
+        self.messages
+            .retain(|message| !matches!(message, Message::ToolsAdded { .. }));
     }
 
     /// The model has been given the reports of `rounds`: remember them, each once, the oldest
@@ -2021,6 +2057,9 @@ impl Conversation {
             loaded: self.loaded.clone(),
             loaders: self.loaders.clone(),
             removed_tools: self.removed_tools.clone(),
+            // The array the run sent stays the array of the run that continues it, so the cache
+            // of the conversation holds across the two (what was added is in the history).
+            fixed_tools: self.fixed_tools.clone(),
             // A journal written before `loaded` existed names the servers in `loaded_servers`; the
             // continuation carries the field so its first turn can seed from it.
             loaded_servers: self.loaded_servers.clone(),

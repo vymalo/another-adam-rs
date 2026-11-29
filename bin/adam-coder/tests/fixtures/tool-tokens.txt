@@ -3,6 +3,7 @@ apply_patch	1180	295
 ask_user	10024	2506
 commit_and_push	1665	416
 create_repository	1511	377
+delete_repository	868	217
 edit_file	1873	468
 file_diagnostics	1608	402
 find_definition	1635	408
@@ -22,6 +23,7 @@ read_file	1331	332
 read_files	1330	332
 read_output	934	233
 read_skill_file	868	217
+rename_repository	801	200
 request_repository	1431	357
 run	2210	552
 run_checks	2948	737

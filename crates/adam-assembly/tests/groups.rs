@@ -10,7 +10,7 @@ use std::sync::Arc;
 use adam_assembly::Assembly;
 use adam_core::RunId;
 use adam_llm_agent::{Conversation, MESSAGE_KIND, ToolSet, user_message};
-use adam_model::{MockModel, ModelRequest, ToolCall};
+use adam_model::{Message, MockModel, ModelRequest, ToolCall};
 use adam_runtime::{Inbound, RunView, SessionConfig, SessionHeader};
 use serde_json::json;
 
@@ -823,6 +823,17 @@ async fn a_loader_called_twice_is_refused() {
     assert_eq!(state.tools_appended, [1], "one turn, not two");
 }
 
+/// The newest tool result of a request: a record of tools added after the first call (ADR 0097)
+/// may follow it, so the last message is not always the result.
+fn last_result(request: &ModelRequest) -> &Message {
+    request
+        .messages
+        .iter()
+        .rev()
+        .find(|m| matches!(m, Message::Tool { .. }))
+        .expect("a tool result")
+}
+
 /// A load costs one full re-prefill, and the result says so; no number is invented (the cost is
 /// the next call's `cached_input_tokens`, which only the provider reports).
 #[tokio::test]
@@ -831,7 +842,7 @@ async fn a_group_load_says_the_next_call_re_reads_the_prompt() {
     mock.push_tool_calls(vec![call_with("c1", "load__group__docs", json!({}))])
         .push_text("done");
     let (requests, _) = run_task(&mock, &assembly(&mock, MCP), "fix a typo").await;
-    let text = requests[1].messages.last().expect("the result").text();
+    let text = last_result(&requests[1]).text();
     assert!(text.contains("re-reads"), "{text}");
     assert!(text.contains("slower"), "it says the cost in time: {text}");
     assert!(!text.contains("token"), "the tool invents no cost: {text}");
@@ -1053,7 +1064,7 @@ async fn a_group_holds_only_the_tools_the_agent_selects() {
         ["load__group__docs", "read_output", "docs__search"],
         "the selected tool is appended; the one `tools:` left out is not"
     );
-    let text = requests[1].messages.last().expect("the result").text();
+    let text = last_result(&requests[1]).text();
     assert!(text.contains("docs__search"), "{text}");
     assert!(!text.contains("docs__read"), "{text}");
     assert_eq!(state_of(&view).loaded[0].tools, ["docs__search"]);
@@ -1084,17 +1095,13 @@ async fn a_forbidden_tool_is_in_no_loader_and_is_refused() {
         .push_tool_calls(vec![call("c2", "docs__read")])
         .push_text("done");
     let (requests, _) = run_task(&mock, &assembly, "fix a typo").await;
-    let load = requests[1]
-        .messages
-        .last()
-        .expect("the load's result")
-        .text();
+    let load = last_result(&requests[1]).text();
     assert!(load.contains("docs__search"), "{load}");
     assert!(
         !load.contains("docs__read"),
         "the forbidden tool is not in the load's result: {load}"
     );
-    let refused = requests[2].messages.last().expect("the refusal").text();
+    let refused = last_result(&requests[2]).text();
     assert!(refused.contains("docs__read"), "{refused}");
     assert!(
         !refused.contains("docs__read-out"),

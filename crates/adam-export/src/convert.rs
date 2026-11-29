@@ -348,6 +348,18 @@ pub(crate) fn chat_message(message: &Message, options: &ExportOptions) -> ChatMe
                 .filter(|_| options.include_reasoning)
                 .map(|reasoning| options.clean(reasoning)),
         },
+        // A developer message of the names, which is what a Responses model reads in its place
+        // (ADR 0097): it keeps the history's positions, which a sample is cut by.
+        Message::ToolsAdded { tools } => ChatMessage::System {
+            content: format!(
+                "Tools added: {}",
+                tools
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        },
         Message::Tool {
             call_id,
             content,

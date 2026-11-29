@@ -151,6 +151,10 @@ impl Arm {
 
 #[async_trait]
 impl ModelClient for Arm {
+    fn wire(&self) -> adam_model::Wire {
+        self.inner.wire()
+    }
+
     fn input_modalities(&self, model: &str) -> InputModalities {
         match &*self.modalities.lock().unwrap() {
             Some(set) => set.clone(),
@@ -469,8 +473,11 @@ async fn conversation(rt: &Runtime, view: &RunView) -> Conversation {
     serde_json::from_value(state).expect("state is a Conversation")
 }
 
+/// What a provider's cache is made from before the messages: `system` and `tools`. The choice is
+/// not in it: the access tier and a mode narrow it from one message to the next (ADR 0097,
+/// decision 4), and it leaves the cache of `tools` alone.
 fn head(request: &ModelRequest) -> String {
-    serde_json::to_string(&(&request.system, &request.tools, &request.tool_choice)).unwrap()
+    serde_json::to_string(&(&request.system, &request.tools)).unwrap()
 }
 
 /// The messages as the JSON array a provider is sent, without its closing bracket.
@@ -496,10 +503,6 @@ fn breaks(requests: &[ModelRequest], appended: &[u32]) -> Vec<u32> {
         let (a, b) = (&pair[0], &pair[1]);
         let turn = u32::try_from(n + 1).unwrap();
         if appended.contains(&turn) {
-            assert_eq!(
-                a.tool_choice, b.tool_choice,
-                "the choice does not move at the turn a load appended tools: {turn}"
-            );
             assert!(
                 b.tools.len() >= a.tools.len(),
                 "the tools array at turn {turn} did not shrink"
@@ -1750,7 +1753,7 @@ fn said(message: &Message) -> String {
             .map(adam_model::ContentPart::as_text)
             .collect::<Vec<_>>()
             .join("\n"),
-        Message::Tool { .. } => message.text(),
+        Message::Tool { .. } | Message::ToolsAdded { .. } => message.text(),
     }
 }
 
@@ -2425,7 +2428,7 @@ impl ToolSource for TaskGate {
         tools
             .iter()
             .filter(|tool| **tool == "big")
-            .map(|tool| Withheld::new(*tool, "big is not loaded for this run"))
+            .map(|tool| Withheld::unlisted(*tool, "big is not loaded for this run"))
             .collect()
     }
 
@@ -2483,7 +2486,7 @@ impl ToolSource for TaskSelects {
         tools
             .iter()
             .filter(|tool| **tool == "big")
-            .map(|tool| Withheld::new(*tool, "big is not loaded for this run"))
+            .map(|tool| Withheld::unlisted(*tool, "big is not loaded for this run"))
             .collect()
     }
 
@@ -2650,7 +2653,7 @@ impl ToolSource for Deferred {
             .iter()
             .filter(|spec| tools.contains(&spec.name.as_str()))
             .map(|spec| {
-                Withheld::new(
+                Withheld::unlisted(
                     spec.name.clone(),
                     format!("`{}` is not loaded for this run", spec.name),
                 )
@@ -3184,4 +3187,398 @@ async fn a_seeded_resume_names_a_different_task_loaded_group() {
     assert!(marker.contains("load__group__docs"), "{marker}");
     assert!(marker.contains("load__group__linear"), "{marker}");
     assert!(marker.contains("linear__list"), "{marker}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// ADR 0097, slice W3: the tools array of a run is fixed at its first call.
+// ---------------------------------------------------------------------------------------------
+
+/// A server a person attaches in the middle of a run: it offers nothing until `attached` is set,
+/// then `late__ping`. Written as the thread-tools source behaves, which lists what is attached now.
+struct Attached(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Attached {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        if !self.0.load(SeqCst) {
+            return Vec::new();
+        }
+        vec![ToolSpec {
+            name: "late__ping".into(),
+            description: "pings".into(),
+            parameters: json!({"type": "object"}),
+        }]
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        (name == "late__ping").then(|| Ok(ToolOutput::text("pong")))
+    }
+}
+
+/// An access tier that is lowered in the middle of a run: once `lowered` is set it restricts
+/// `handle`, as the coder's tier does with a tool above it.
+struct Lowered(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Lowered {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
+    async fn withhold(&self, _ctx: &SourceCtx, tools: &[&str]) -> Vec<Withheld> {
+        if !self.0.load(SeqCst) {
+            return Vec::new();
+        }
+        tools
+            .iter()
+            .filter(|tool| **tool == "handle")
+            .map(|tool| Withheld::new(*tool, "`handle` needs a higher access tier"))
+            .collect()
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        _name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        None
+    }
+}
+
+/// The run of the proof: it loads a group, has a server attached late and has its tier lowered.
+///
+/// | call | request has | the model answers |
+/// |---|---|---|
+/// | 0 | the first array | `big` (the server is attached after it) |
+/// | 1 | + `late__ping` | `load__group__docs` (the tier is lowered after it) |
+/// | 2 | + the group's tools, `handle` restricted | `handle` (refused) |
+/// | 3 | the same | `done` |
+async fn the_run_of_the_proof(wire: adam_model::Wire) -> (Vec<ModelRequest>, Conversation) {
+    let attached = Arc::new(AtomicBool::new(false));
+    let lowered = Arc::new(AtomicBool::new(false));
+    let (a, l) = (attached.clone(), lowered.clone());
+    let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+        with_deferred(b)
+            .tool_source(Attached(a))
+            .tool_source(Lowered(l))
+    });
+    rig.after_each_call(move |n| match n {
+        0 => attached.store(true, SeqCst),
+        1 => lowered.store(true, SeqCst),
+        _ => {}
+    });
+    rig.mock
+        .push_tool_calls(vec![big("c0", 5)])
+        .push_tool_calls(vec![call("c1", "load__group__docs", json!({}))])
+        .push_tool_calls(vec![call("c2", "handle", json!({}))])
+        .push_text("done");
+    let run = rig.start().await;
+    rig.finish(run).await
+}
+
+fn added_names(request: &ModelRequest) -> Vec<Vec<String>> {
+    request
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::ToolsAdded { tools } => Some(tools.iter().map(|t| t.name.clone()).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Responses: the tools array never changes, what appears later is declared in the history where
+/// it happened, and the tier narrows the choice: no byte of `tools` moves.
+#[tokio::test]
+async fn on_responses_no_byte_of_tools_moves_in_a_run_that_loads_attaches_and_lowers() {
+    let (requests, state) = the_run_of_the_proof(adam_model::Wire::Responses).await;
+    assert_eq!(requests.len(), 4);
+    for (n, request) in requests.iter().enumerate() {
+        assert_eq!(
+            request.tools, requests[0].tools,
+            "the whole array is the first call's, at request {n}"
+        );
+    }
+    assert_eq!(
+        tool_names(&requests[0]),
+        ["big", "handle", "load__group__docs"]
+    );
+    assert!(
+        state.tools_appended.is_empty(),
+        "the array never grows on this wire: {:?}",
+        state.tools_appended
+    );
+    assert_eq!(
+        state.fixed_tools, requests[0].tools,
+        "recorded in the state"
+    );
+    // The additions are in the history, in the order they came, and each request carries the ones
+    // before it as a prefix.
+    assert_eq!(added_names(&requests[0]), Vec::<Vec<String>>::new());
+    assert_eq!(added_names(&requests[1]), [["late__ping"]]);
+    assert_eq!(
+        added_names(&requests[3]),
+        [vec!["late__ping"], vec!["docs__search", "docs__read"]]
+    );
+    // The group's words follow the system prompt when it loads (turn 2): a suffix of `system`, the
+    // one thing besides the history that grows on this wire (see the agent page of ADR 0097). The
+    // array is asserted whole above.
+    assert_eq!(
+        breaks(&requests, &[2]),
+        Vec::<u32>::new(),
+        "every request starts with the one before it, whole array and all"
+    );
+    // The tier: nothing is taken out of the array and the model is not told; the choice names what
+    // may be called, and the call that was made anyway is refused.
+    assert_eq!(requests[1].tool_choice, ToolChoice::Auto);
+    match &requests[2].tool_choice {
+        ToolChoice::Allowed(allowed) => {
+            assert!(!allowed.iter().any(|n| n == "handle"), "{allowed:?}");
+            assert!(allowed.iter().any(|n| n == "docs__search"), "{allowed:?}");
+        }
+        other => panic!("the tier narrows the choice: {other:?}"),
+    }
+    assert!(
+        requests[3]
+            .messages
+            .iter()
+            .any(|m| m == &Message::tool_error("c2", "`handle` needs a higher access tier")),
+        "a call to a restricted tool is refused with its reason"
+    );
+    let system = requests[0].system.clone();
+    assert!(requests.iter().all(|r| {
+        !r.system
+            .as_deref()
+            .unwrap_or_default()
+            .contains("access tier")
+    }));
+    assert!(system.is_some());
+}
+
+/// Chat Completions and the wires that append: the array differs only where the state records an
+/// addition, and then only by a suffix; the tier moves nothing, and the model is not told.
+#[tokio::test]
+async fn on_chat_only_the_recorded_append_turns_differ_in_a_run_that_loads_attaches_and_lowers() {
+    for wire in [adam_model::Wire::Chat, adam_model::Wire::Anthropic] {
+        let (requests, state) = the_run_of_the_proof(wire).await;
+        assert_eq!(requests.len(), 4, "{wire:?}");
+        assert_eq!(
+            state.tools_appended,
+            [1, 2],
+            "the late server and the load: {wire:?}"
+        );
+        assert_eq!(
+            tool_names(&requests[3]),
+            [
+                "big",
+                "handle",
+                "load__group__docs",
+                "late__ping",
+                "docs__search",
+                "docs__read"
+            ],
+            "{wire:?}"
+        );
+        assert_eq!(
+            requests[3].tools, requests[2].tools,
+            "the tier moved no byte of the array: {wire:?}"
+        );
+        assert_eq!(
+            breaks(&requests, &state.tools_appended),
+            Vec::<u32>::new(),
+            "{wire:?}"
+        );
+        // The history is the same on every wire: the record is there, the wire renders it.
+        assert_eq!(added_names(&requests[1]), [["late__ping"]], "{wire:?}");
+    }
+}
+
+/// The run of the proof as the journal holds it, replayed after a lost commit at each model call,
+/// sends the same requests byte for byte.
+#[tokio::test]
+async fn a_lost_commit_replays_the_array_and_the_additions() {
+    for wire in [adam_model::Wire::Responses, adam_model::Wire::Chat] {
+        let (clean, _) = the_run_of_the_proof(wire).await;
+        let attached = Arc::new(AtomicBool::new(false));
+        let lowered = Arc::new(AtomicBool::new(false));
+        let (a, l) = (attached.clone(), lowered.clone());
+        let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+            with_deferred(b)
+                .tool_source(Attached(a))
+                .tool_source(Lowered(l))
+        });
+        rig.after_each_call(move |n| match n {
+            0 => attached.store(true, SeqCst),
+            1 => lowered.store(true, SeqCst),
+            _ => {}
+        });
+        rig.mock
+            .push_tool_calls(vec![big("c0", 5)])
+            .push_tool_calls(vec![call("c1", "load__group__docs", json!({}))])
+            .push_tool_calls(vec![call("c2", "handle", json!({}))])
+            .push_text("done");
+        // The commit of the step that made the second call is lost: that step is replayed.
+        rig.lose_the_commit_after_call(1, false);
+        let run = rig.start().await;
+        let (requests, _) = rig.finish(run).await;
+        let shapes = |rs: &[ModelRequest]| -> Vec<String> {
+            rs.iter()
+                .map(|r| serde_json::to_string(&(&r.tools, &r.messages, &r.tool_choice)).unwrap())
+                .collect()
+        };
+        // The retried call is made again with the same bytes as the call it replaces.
+        let again = shapes(&requests);
+        let first = shapes(&clean);
+        assert_eq!(again.last(), first.last(), "{wire:?}");
+        assert_eq!(again[1], first[1], "{wire:?}");
+    }
+}
+
+/// A journal written before the record existed decodes: no `fixed_tools`, no `ToolsAdded`, and the
+/// run's next call fixes the array once.
+#[test]
+fn a_state_written_before_the_fixed_array_decodes_and_writes_nothing_for_it() {
+    let old = json!({
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "go"}]}],
+        "turns": 2
+    });
+    let state: Conversation = serde_json::from_value(old).unwrap();
+    assert!(state.fixed_tools.is_empty());
+    assert!(state.added_tools().is_empty());
+    let written = serde_json::to_value(&state).unwrap();
+    assert!(written.get("fixed_tools").is_none(), "{written}");
+}
+
+/// A compaction folds the additions back into the array: the history says nothing of them after
+/// it and the array holds them once, after the tools it had.
+#[tokio::test]
+async fn a_compaction_folds_the_added_tools_into_the_array() {
+    let attached = Arc::new(AtomicBool::new(false));
+    let a = attached.clone();
+    let rig = Rig::build_with(
+        MockModel::new().with_wire(adam_model::Wire::Responses),
+        SIX_TURNS_BUDGET,
+        true,
+        move |b| b.tool_source(Attached(a)),
+    );
+    rig.after_each_call(move |n| {
+        if n == 0 {
+            attached.store(true, SeqCst);
+        }
+    });
+    rig.mock
+        .push_tool_calls(vec![big("c0", 700)])
+        .push_tool_calls(vec![big("c1", 700)])
+        .push_tool_calls(vec![big("c2", 3000)])
+        .push_tool_calls(vec![big("c3", 600)])
+        .push_tool_calls(vec![big("c4", 700)])
+        .push_text("SUMMARY: pinged")
+        .push_tool_calls(vec![big("c5", 10)])
+        .push_text("done");
+    let run = rig.start().await;
+    let (requests, state) = rig.finish(run).await;
+    assert_eq!(state.compactions.len(), 1, "the history was compacted");
+    let before = &requests[1];
+    assert_eq!(added_names(before), [["late__ping"]]);
+    assert!(
+        !before.tools.iter().any(|t| t.name == "late__ping"),
+        "declared in the history, not in the array"
+    );
+    let after = requests.last().unwrap();
+    assert_eq!(added_names(after), Vec::<Vec<String>>::new());
+    assert!(
+        state.added_tools().is_empty(),
+        "the records went with the rewrite"
+    );
+    let names: Vec<&str> = after.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names.iter().filter(|n| **n == "late__ping").count(),
+        1,
+        "{names:?}"
+    );
+    assert_eq!(
+        after.tools[..before.tools.len()],
+        before.tools[..],
+        "the array it had, then what was folded in"
+    );
+}
+
+/// A server a person detaches in the middle of a run: it offers `gone__ping` until `detached`.
+struct Vanishing(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Vanishing {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        if self.0.load(SeqCst) {
+            return Vec::new();
+        }
+        vec![ToolSpec {
+            name: "gone__ping".into(),
+            description: "pings".into(),
+            parameters: json!({"type": "object"}),
+        }]
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        (name == "gone__ping" && !self.0.load(SeqCst)).then(|| Ok(ToolOutput::text("pong")))
+    }
+}
+
+/// A tool the sources stop offering stays in the array (on every wire), the choice leaves it out
+/// and a call to it is refused with a reason: nothing is edited out from under the cache.
+#[tokio::test]
+async fn a_removed_tool_stays_listed_and_its_call_is_refused() {
+    for wire in [adam_model::Wire::Responses, adam_model::Wire::Chat] {
+        let detached = Arc::new(AtomicBool::new(false));
+        let d = detached.clone();
+        let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+            b.tool_source(Vanishing(d))
+        });
+        rig.after_each_call(move |n| {
+            if n == 0 {
+                detached.store(true, SeqCst);
+            }
+        });
+        rig.mock
+            .push_tool_calls(vec![big("c0", 5)])
+            .push_tool_calls(vec![call("c1", "gone__ping", json!({}))])
+            .push_text("done");
+        let run = rig.start().await;
+        let (requests, state) = rig.finish(run).await;
+        assert_eq!(requests.len(), 3, "{wire:?}");
+        for request in &requests {
+            assert!(
+                request.tools.iter().any(|t| t.name == "gone__ping"),
+                "still listed: {wire:?}"
+            );
+            assert_eq!(request.tools, requests[0].tools, "{wire:?}");
+        }
+        match &requests[1].tool_choice {
+            ToolChoice::Allowed(allowed) => {
+                assert!(!allowed.iter().any(|n| n == "gone__ping"), "{wire:?}")
+            }
+            other => panic!("the removed tool is not allowed: {other:?}"),
+        }
+        let refused = requests[2]
+            .messages
+            .iter()
+            .find(|m| matches!(m, Message::Tool { call_id, .. } if call_id == "c1"))
+            .expect("the call was answered");
+        assert!(
+            matches!(refused, Message::Tool { is_error: true, content, .. } if content.contains("gone__ping")),
+            "refused with a reason: {refused:?}"
+        );
+        assert!(state.tools_appended.is_empty(), "{wire:?}");
+    }
 }

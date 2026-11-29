@@ -803,7 +803,10 @@ the run's list from it (`Conversation::loaded`): from the
 the request, in the order the run loaded them ([`ToolSource::appended`](../adam-llm-agent/README.md#context-and-tool-sources)).
 That is the whole point: the request before stays a byte prefix of the one after it, and the loop records the
 turn where the head grew (`Conversation::tools_appended`), so the prefix test knows the one recorded exception.
-The append costs **one full history re-prefill** — the result says so in words, and the tool invents no number:
+On the Responses wire the array does not grow at all: the group's tools are declared by an `additional_tools` item in
+the history at the load and `tools_appended` stays empty (ADR 0097). The group's source holds the members back with
+`Withheld::unlisted` (not offered before the load, nor once removed), unlike a mode or the tier, which only restrict.
+On the other wires the append costs **one full history re-prefill** — the result says so in words, and the tool invents no number:
 what it cost is the next call's `Usage::cached_input_tokens`, which only the provider reports. A refused load
 changes nothing: a loader called twice, and one whose group the task already loaded. A group with no member the
 agent was given (its `tools:` narrowed the server's list, or an `optional` server was not reachable) has **no

@@ -564,6 +564,7 @@ async fn the_default_poll_refuses_and_a_user_message_queues_behind_the_result() 
                 Message::User { .. } => "user",
                 Message::Assistant { .. } => "assistant",
                 Message::Tool { .. } => "tool",
+                Message::ToolsAdded { .. } => "tools_added",
             })
             .collect();
         assert_eq!(

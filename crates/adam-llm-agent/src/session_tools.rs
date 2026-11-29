@@ -177,7 +177,7 @@ impl SessionNarrowing {
     /// The one tool `name`, if it is held back, with the words its call answers.
     pub(crate) fn hold(&self, name: &str) -> Option<Withheld> {
         self.holds_back(name)
-            .then(|| Withheld::new(name, refusal(name)))
+            .then(|| Withheld::unlisted(name, refusal(name)))
     }
 
     /// Which of `tools` are held back.

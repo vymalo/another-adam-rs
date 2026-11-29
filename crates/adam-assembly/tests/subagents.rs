@@ -1376,9 +1376,17 @@ async fn a_mode_that_names_the_session_tools_keeps_them() {
         .unwrap();
     wait_done(&rt, run).await;
     worker.stop().await;
+    // The mode restricts: the array holds the agent's own tools whole (ADR 0097), and the choice
+    // names the ones the mode lists.
+    let first = &model.requests()[0];
+    assert_eq!(offered(first), with_sessions(&["fetch", "other"]));
     assert_eq!(
-        offered(&model.requests()[0]),
-        ["fetch", "subagent_start", "subagent_read"]
+        first.tool_choice,
+        adam_model::ToolChoice::Allowed(vec![
+            "fetch".into(),
+            "subagent_start".into(),
+            "subagent_read".into()
+        ])
     );
 }
 

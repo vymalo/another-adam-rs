@@ -149,7 +149,7 @@ the conversation of the run before:
 |---|---|
 | **Carried** | the history, oldest first, and the user messages that were waiting behind an owed tool result (`deferred`), in arrival order; then the new user message |
 | **Answered** | the tool calls of a last assistant message that did not all get a result: a run that ended mid-turn (a cancel, a limit, a question nobody answered) leaves them, and a provider rejects a call without a result. Each owed call gets an error result, `STOPPED_BY_THE_PERSON`, after the results that did arrive: the model keeps what it asked for and is told which calls did not finish. The run state cannot tell a cancel from another ending, so a run that failed gets the same text. So `pending_calls` and `pending_wait` are always empty: a continued run never answers a question or a child run of the run before, and never runs a stopped call. The side effects of the calls are not undone |
-| **Reset** | `turns`, `shortenings` and `tools_appended` (the turns are this run's own), `tool_calls`, `usage`, `usage_totals`, `sandbox_usage` and `shortening_usage` (`Limits` are per run, and a new task counts its tokens afresh), `root_run` and `root_step`, `artifacts` (the final output lists what this run produced), `kept_outputs` (the texts a run keeps are the run's own) and `rounds_started` (a task counts its own rounds, ADR 0045); the `session` header of a round is carried. **`loaded`, `loaders` and `removed_tools` are carried** (the loaders are recomputed on the new run's first turn); **`carried_tools` starts empty**, because a continuation's first request has no request before it, so the first request offers the tools the run before ended with and a compaction writes the recap from the state it reads |
+| **Reset** | `turns`, `shortenings` and `tools_appended` (the turns are this run's own), `tool_calls`, `usage`, `usage_totals`, `sandbox_usage` and `shortening_usage` (`Limits` are per run, and a new task counts its tokens afresh), `root_run` and `root_step`, `artifacts` (the final output lists what this run produced), `kept_outputs` (the texts a run keeps are the run's own) and `rounds_started` (a task counts its own rounds, ADR 0045); the `session` header of a round is carried. **`loaded`, `loaders`, `removed_tools` and `fixed_tools` are carried** (the run before sent that array, so the cache of the conversation holds across the two; what the history lost of the additions, the new run adds again; the loaders are recomputed on the new run's first turn); **`carried_tools` starts empty**, because a continuation's first request has no request before it, so the first request offers the tools the run before ended with and a compaction writes the recap from the state it reads |
 | **Recorded** | `continued_from: Option<RunId>`, not written while `None`; `omitted_turns: u32`, not written while zero |
 | **Bounded** | over `MAX_CARRIED_BYTES` (256 KiB of JSON), in this order and only as far as needed: **(1) the tool outputs of the turns older than the newest are shortened**, oldest first, each keeping its head and ending in the `TRUNCATION_MARKER_PREFIX` marker (the same truncation a run does to its own history over `max_history_tokens`, with the same floor and pointer rules); **(2) whole old turns are dropped** (a turn is a user message and what follows it up to the next), one marker standing in for them; **(3) the newest prior turn's tool outputs are shortened, last**. Never dropped: **the first user message of the chain** (the task; kept verbatim as the first text part of the first message) and the **newest prior turn**. A newest turn whose own text is over the cap is carried over it. The waiting messages and the new one are counted, never cut |
 | **The marker** | the **second text part of the first user message**, starting with `OMITTED_MARKER_PREFIX` and naming the number of turns; `omitted_turns` (not the text) is what says the part is a marker, so a user message that merely starts with the prefix is an ordinary one. It is always the second part: before anything is dropped, a first message that has several parts (`[task, next]`, from a run that ended before the model answered) is reduced to its task, and the rest becomes a user message of its own (a turn like any other), then merged behind the marker. A rule that reads what the user said should read user messages part by part and skip that part (`Conversation::is_omission_marker`) |
@@ -255,17 +255,33 @@ the agent polls the tool that started the task, and a source's tool is not known
 A source can also **hold tools back** (`ToolSource::withhold(&SourceCtx, tools) -> Vec<Withheld>`, each `Withheld { tool, reason }`, `tools` the
 names the model is about to be shown or the one it is calling; the default holds nothing, so a source written before it keeps
 working): the named tools, **whoever offers them** (the agent's own,
-a source's, an MCP server's), are taken out of what the model is shown on that turn, and a call to one is **refused when it
+a source's, an MCP server's), may not be called on that turn, and a call to one is **refused when it
 would run**, inside the journaled step of the call, with the `reason` as its error result. The two moments read the run's context
 as it is then, so a limit a message sets (the coder's access tier) holds from the next model turn and the next call, and a replay
 reads nothing. It is a limit on what the agent may do, not a description: `refine` only rewrites text.
+
+**Two kinds of hold** (ADR 0097, W3; *breaking for a source that relied on the old meaning*). The tools array of a run is
+fixed at its first model call (`Conversation::fixed_tools`) and never edited. `Withheld::new(tool, reason)` **restricts**:
+the tool stays in the array, the model is not told, the request's `tool_choice` becomes `ToolChoice::Allowed(names)` (the
+Responses wire sends it as `allowed_tools`; chat sends `auto`) and the call is refused. That is what the access tier and a
+mode do. `Withheld::unlisted(tool, reason)` **does not offer**: the tool is left out of the first array (a group nobody
+loaded, a member a group dropped, a session's `tools` / `deny_tools`) and a call is refused too. `Withheld::new` used to
+mean "taken out of the request"; a source that wants that now says `unlisted`. With nothing allowed the choice is
+`ToolChoice::None`. Closing turns keep `None`.
 
 A source can also **append the tools the run has already been given** (`ToolSource::appended`, default none): the tools
 of a system the run loaded **during itself**, in the order it loaded them, which the loop puts after every other tool of
 the turn, whatever place they would have had in the agent's own list or in the source's listing. That is what keeps a load
 from breaking the cached prefix in the middle: the request before stays a byte prefix of the one after it, which grows by a
 suffix (ADR 0044, decision 1). The order is the source's and is never sorted, so a second load follows the first; the source
-must also stop holding the tool back (`withhold`), or the loop would take the appended copy out again. `adam-assembly`'s
+must also stop offering the tool until the load (`Withheld::unlisted`), or the run would have it from its first call.
+Anything a source offers after the run's first call is an **addition**, whoever offers it (a group, a server a person
+attached, a re-listed server): it never enters the array in the middle. How it reaches the model depends on the wire
+(`ModelClient::wire`): Responses records it in the history as `Message::ToolsAdded` and the wire sends an
+`additional_tools` item at that point, the array unchanged; chat (and, until W5, Anthropic) appends it to the array, which
+`Conversation::tools_appended` records as before, and the history holds the same record, which that wire does not send.
+A tool the sources stop offering stays in the array and its call is refused (the source's reason, else the unknown-tool
+result). A compaction folds the added tools into `fixed_tools` and drops the records. `adam-assembly`'s
 `Groups` is the one source that uses it: a group the run loads with `load__group__<name>` is appended from the next
 call on ([`adam-assembly`](../adam-assembly/README.md#a-server-loaded-only-when-the-task-asks-when)).
 
@@ -1381,7 +1397,7 @@ twenty changes of a plan drawn under one artifact id are one artifact in the run
 a replay), and a state with a member it does not know loads. `tests/remote_tasks.rs` also holds that a remote task's answer
 that carries a plan sets it and an error answer does not.
 
-`tests/withheld_tools.rs` covers `withhold`: a held-back tool (own or a source's) is not shown and a call to it is refused with the reason while the others run, a limit a later message lifts holds no more from the next turn, and a source that holds nothing changes nothing. `tests/context_and_sources.rs` is the suite of *Context and tool sources* (real `Runtime`, scripted `MockModel`, `MemoryStore`):
+`tests/withheld_tools.rs` covers `withhold`: a held-back tool (own or a source's) is not allowed (it stays in the array) and a call to it is refused with the reason while the others run, a limit a later message lifts holds no more from the next turn, and a source that holds nothing changes nothing. `tests/context_and_sources.rs` is the suite of *Context and tool sources* (real `Runtime`, scripted `MockModel`, `MemoryStore`):
 the context of the start message reaching a tool, replace/delete/keep across messages, a continued run carrying the
 context (and the new message winning), the expiry, the size bound (the protected keys kept past it), state stored before the context existed, a question
 that keeps its interface and the frozen shapes of old journals, a source read at every turn (a tool offered since the
@@ -1497,8 +1513,9 @@ changes; everything else only appends):
 | A recorded compaction: the request after it is the first of a new prefix (the summary request itself extends the one before it and is no model turn) | `compact_if_due`, the turns in `Conversation::compactions` |
 | The closing turn: appended to the request only, never kept, so a run reopened after it does not start with that request | `model_turn` (`CLOSING_TURN`) |
 | The interface-language turn: appended to the request only, never kept, and never in `system`, so it costs the prefix nothing | `model_turn` (`interface_language_turn`) |
-| A source's tools change: its listing, `refine` (the `show` description once the conversation's catalog is held), `withhold` (the access tier) | `offered`, `refined`, `withheld` in `src/source.rs` |
-| **A load during the run** (`load__group__<name>`): the loaded group's tools are appended, so the head grows by a suffix and the next request re-reads the whole prompt. The only recorded head break that is not a shortening or a compaction | `appended_by` in `src/source.rs`, the turns in `Conversation::tools_appended` |
+| A source's tools change: its listing, `refine` (the `show` description once the conversation's catalog is held), `withhold` (the access tier) | `offered`, `refined`, `withheld` in `src/source.rs`; the array is the run's own, `settle_tools` in `src/agent.rs` |
+| **A load during the run** (`load__group__<name>`), or any tool a source offers after the first call: on chat the array grows by a suffix and the next request re-reads the whole prompt (the only recorded head break that is not a shortening or a compaction); on Responses the array never changes and a `Message::ToolsAdded` is in the history | `settle_tools`, `additions_extend_array` in `src/agent.rs`, the turns in `Conversation::tools_appended` (chat only) |
+| The access tier or a mode narrows: **no byte of `tools` moves**; the choice names what may be called (`ToolChoice::Allowed`) and a call to the rest is refused | `Withheld::new`, `settle_tools` |
 | The cap pushes a tool out when a new one sorts before it | `offered` (`MAX_SOURCE_TOOLS`) |
 | What a source adds to the instructions: the agents a person mentioned, the access tier | `instructed` |
 | **Time**: a credential in the run's context that expires changes what sources offer and instruct, so `system` and `tools` can change with time alone | `Conversation::drop_expired_context` |
@@ -1542,9 +1559,9 @@ sent is the client's choice (`MODEL_PROMPT_CACHE_KEY`, `adam-service`).
 
 Proof: `tests/prefix.rs`, `a_session_report_keeps_the_prefix` and
 `the_start_result_survives_a_history_far_over_budget` in `tests/sessions.rs`, the tests of
-`src/history.rs`. The rule the test holds: `system`, `tools` and `tool_choice` are the same bytes in every
+`src/history.rs`. The rule the test holds: `system` and `tools` are the same bytes in every
 request that is not a summary request; a summary request (`tool_choice: none`, its last message ends with
-`COMPACTION_TURN`) extends the request before it; the requests that do not extend the one before are exactly
+`COMPACTION_TURN`) extends the request before it, and `tool_choice` is left out (the tier moves it from one message to the next); the requests that do not extend the one before are exactly
 the recorded shortenings, the recorded compactions and the recorded `tools_appended`; every request after a compaction
 extends the first one after it. At a `tools_appended` turn the head may grow, and only by a suffix: `tools` starts with
 the array before it, `system` starts with the prompt before it, and the messages still start with the ones before.

@@ -3,7 +3,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
-use crate::{InputModalities, ModelDelta, ModelError, ModelProfile, ModelRequest, ModelResponse};
+use crate::{
+    InputModalities, ModelDelta, ModelError, ModelProfile, ModelRequest, ModelResponse, Wire,
+};
 
 /// A language model behind some API.
 ///
@@ -24,6 +26,16 @@ pub trait ModelClient: Send + Sync + 'static {
         &self,
         req: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError>;
+
+    /// The wire this client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+    /// The loop reads it to decide how a tool that appears after the run's first call reaches the
+    /// model: the Responses wire keeps the tools array whole and takes an `additional_tools` item
+    /// in the history, the others take a suffix of the array. The default is [`Wire::Chat`], so a
+    /// client written before wires existed keeps today's behaviour; a client of another wire
+    /// **must** override it, and a wrapper must forward it.
+    fn wire(&self) -> Wire {
+        Wire::Chat
+    }
 
     /// The provider this client talks to, as a lower-case label for reports (`openai` for an
     /// OpenAI-compatible endpoint): what the `usage/v1` extension calls `provider`. `None` (the
@@ -84,6 +96,10 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
         (**self).stream(req).await
     }
 
+    fn wire(&self) -> Wire {
+        (**self).wire()
+    }
+
     fn provider(&self) -> Option<&str> {
         (**self).provider()
     }
@@ -105,6 +121,16 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
 mod tests {
     use super::*;
     use crate::{ImageLimits, ImageOrigin, MockModel, ReasoningEffort, ReasoningWire};
+
+    #[test]
+    fn a_client_speaks_chat_unless_it_says_otherwise_and_a_wrapper_forwards_it() {
+        let plain = Arc::new(MockModel::new());
+        assert_eq!(plain.wire(), Wire::Chat);
+        let responses = Arc::new(MockModel::new().with_wire(Wire::Responses));
+        assert_eq!(responses.wire(), Wire::Responses);
+        let dynamic: Arc<dyn ModelClient> = responses;
+        assert_eq!(Arc::new(dynamic).wire(), Wire::Responses);
+    }
 
     #[test]
     fn arc_forwards_input_modalities() {

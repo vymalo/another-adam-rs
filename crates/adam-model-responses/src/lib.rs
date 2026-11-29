@@ -357,6 +357,10 @@ impl adam_model_http::SseDecoder for wire::Assembler {
 
 #[async_trait]
 impl ModelClient for ResponsesClient {
+    fn wire(&self) -> adam_model::Wire {
+        adam_model::Wire::Responses
+    }
+
     fn provider(&self) -> Option<&str> {
         Some(PROVIDER)
     }

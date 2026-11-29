@@ -116,5 +116,5 @@ pub use types::{
     ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,
     ImageOrigin, ImageRef, InputModalities, Message, ModelDelta, ModelRequest, ModelResponse,
     ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, Wire, human_bytes,
-    is_credential_header, strip_adam_member, type_word,
+    is_credential_header, stored_tools, strip_adam_member, type_word,
 };
