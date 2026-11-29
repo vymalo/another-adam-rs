@@ -5,6 +5,11 @@ which states the decision. This page holds what it was checked against (*verifie
 paper, the code index, the proposals for a memory protocol, the details the page for people leaves out, and how to
 check a slice.
 
+**Amended 2026-11-28, the seam.** [0093's page](0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md)
+holds the evidence for the seam between the tiers. It changes the signatures recorded here: both ports are async, and
+`SiMemory::observe` takes `(scope, &AttemptId, Observation)` with no `root_cause`. The "Details" rows for the promotion
+rule and the reviewer are the functions and the port of its decisions 4 and 5. Nothing above is edited.
+
 The tiers follow the owner's second answer of 2026-11-27 (quoted on the page for people): L1 is every memory local to
 the agent (SIMemory and a code index), L2 every remote one, and L2's scope is its adapter's configuration.
 
@@ -13,8 +18,9 @@ feature `memory`): `connect`, `from_pool`, `with_table_prefix`, `pool`, `scope`,
 `recall` and `retire` with the in-process reference's semantics (`crates/adam-memory/src/lesson_memory.rs`). The
 adapter uses the port's own write path, exported for it: `prepare`, `MemoryError::backend`,
 `MemoryScope::validate`, `Audience::validate` (`crates/adam-memory/src/lesson.rs`, `error.rs`). The table
-`<prefix>memory_lesson` and its recall index are in `Sql::migrate` **unconditionally** — schema version 10
-(`memory_lesson_ddl`, `crates/adam-store-postgres/src/lib.rs`; `tests/fixtures/schema-v10.sql`) — so a binary built
+`<prefix>memory_lesson` and its recall index are in `Sql::migrate` **unconditionally** — schema version 10 added them
+(`memory_lesson_ddl`, `crates/adam-store-postgres/src/lib.rs`), and the current fixture, `tests/fixtures/schema-v11.sql`
+(version 11), carries them — so a binary built
 without the feature cannot leave one with it on a schema with no table. `record` is one transaction:
 `pg_advisory_xact_lock(hashtextextended(scope || chr(31) || audience, 0))` (64-bit keys), the served count
 and the key's state, the bound refused

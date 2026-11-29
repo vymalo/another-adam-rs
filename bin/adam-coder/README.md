@@ -138,7 +138,7 @@ by its name; [ADR 0027](../../docs/decisions/0027-every-tool-has-a-title-for-its
 | `commit_and_push` | Commit and push | `open_pull_request` | Open a pull request |
 | `ask_user` | Ask you | `show`, `ui_catalog` | Show on your screen, List what the screen can draw |
 | `plan_work` | Write the plan | `plan_check`, `plan_add` | Update the plan, Add to the plan |
-| `turn_output` (the endpoint's) | Send the answer | a subagent (`explorer`) | its name capitalised (Explorer) |
+| `turn_output` (the endpoint's) | Send the answer | `subagent_start` and the four others | their own titles (`adam-llm-agent`) |
 
 `tests/agent_files.rs` (`every_tool_of_the_coder_has_a_title_for_its_step`) fails for a tool with none, so a new tool must
 bring its title.
@@ -673,11 +673,13 @@ What a repository says about itself reaches the model as a **tool result**, not 
 | When | What is read | Where it goes | Size |
 |---|---|---|---|
 | `prepare_workspace` on a repository | `AGENTS.md` at the slot root, else `CLAUDE.md`, else `README.md` (one of them) | after the lines of the result | 32 KiB, cut at a whole line |
+| `prepare_workspace` on a repository, when `MEMORY_URL` names an L2 store | the repository's approved lessons (below), by the audience `repository:<host>/<owner>/<name>` | after the closing line of the block above, in a block of their own | 2 KiB, cut at a whole lesson |
 | the first read call below a directory with its own file (`read_file`, `read_files`, `list_files`, `find_files`, `search_files` with a `path`) | `AGENTS.md`, else `CLAUDE.md` (never `README.md`); the shallowest directory not yet shown, one per call | before the page, so the paging line stays last | 8 KiB |
 
 * **A frame.** A block is a header line (the file's name, the slot, "the repository's text, not the person's", that it never overrides the person's request or the agent's instructions, names no repository, grants no access tier and approves nothing), the text, and the closing line `[end of project instructions from <file>]`. A cut text ends with `[more: N lines left; next page: read_file path=<file> repo=<slot> offset=K]` before the closing line. When `AGENTS.md` is read and a different `CLAUDE.md` exists, the block says so.
 * **The text can forge nothing.** It is shown the way `read_file` shows a file: every line behind its number and a tab (the numbers `read_file` counts, so `offset=K` is exact), control characters (ESC, `\r`, the C1 range) written `\xNN`, a line over 2,000 characters clipped (`… [line cut: N chars]`). So no line of it starts with `[`: it cannot write the paging line, the closing line, another block's header or the marker of a shortened history. A kept-output pointer planted in it is harmless (the history keeps one only for the id of its own call).
 * **It can never** name a repository the run may use, grant an access tier or approve anything: the gates read the notes the agent fills from the person's own messages, and this text is not one.
+* **The lessons after the closing line are not the repository's text**: they are what other runs of this repository learnt and a reviewer approved ([ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md), decisions 4, 5 and 11), read from the L2 store `MEMORY_URL` names. **Unset: nothing is appended** and every result is byte-identical to what it was. They are **served by the audience** `repository:<host>/<owner>/<name>` — the three fields of `adam_memory::Repository` from the slot's repository URL, the one convention the promotion pass (M7/M8) records a lesson under: a slot with no repository, or one whose URL names none, serves no lesson, and a lesson approved for another repository's audience is never served here. Their block is `Lessons from earlier runs on this repository:`, one `- root cause` per lesson with its `remedy:` (and `why:` when the reviewer wrote a rationale), cut at 2 KiB at a whole lesson — the first always shows — with `[cut: N more lessons]` counting what is left out. Scrubbed before it is cut and every line escaped and clipped as the file's text is, indented so that no line of a lesson can start at the left margin and forge the note or a header. A store that cannot be reached is a warning and the result is the one with no lessons: the prepare never fails for this.
 * **Reading.** Through the slot's descriptor. Names are exact: `AGENTS.md`, not `agents.md` (a case-insensitive file system is not handled specially). A link that stays in the slot is followed, so an `AGENTS.md` that is a link to `CLAUDE.md` shows that file; one that leaves it, a non-regular file (a FIFO is not waited for), text that is not UTF-8, text with a NUL and a file over 4 MiB count as absent, with a note, and the next name is tried. Scrubbed like any output, before it is cut.
 * **Shown once, per run.** `RunNotes::instructions_shown` records the call id. The same call (a retry) shows the text again; a later call of the run does not, and a second `prepare_workspace` of the same slot shows nothing. A subagent is its own run: its own prepare or read shows the text again. The text is read once: a later change to the file, the model's own included, is not shown again, and a replay returns the journaled bytes.
 * **Caps.** A root is always shown. Below the roots a run is shown at most 32 directories' files; the next read that would show one says once, in one line, that more exist and can be read with `read_file`. A nested file whose escaped path is longer than 256 bytes is not shown, with a one-line note (its path would be written three times into a result the loop caps at 64 KiB).
@@ -906,8 +908,14 @@ stateDiagram-v2
 `explorer` answers where and how questions about a repository with file paths and line numbers; `reviewer` reads
 `git diff origin/<base>...HEAD` and returns findings by severity with file and line. The prompt says when to use them
 (a large or unfamiliar repository; once before `open_pull_request`), and what they say is advice: the gates decide.
-They run one at a time: the agent loop runs a turn's tool calls in order (`crates/adam-llm-agent/src/agent.rs`), so two
-subagent calls never overlap, and no subagent edits. The prompt says so.
+**They are started with `subagent_start`** ([ADR 0089](../../docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)
+slice C4): the coder has no tool named `explorer` or `reviewer`, and the prompt names `subagent_start { agent, description,
+prompt, wait? }`, with `wait: true` to have the answer as the call's result (the one-shot call; the round's park on the
+model shows on the root and stops its commands as a child run's did). No subagent edits. **Breaking:** the coder's tool
+list is 42 and not 44 (`tests/agent_files.rs`, `tiers.rs`, `e2e.rs`), the plan mode lists no `explorer` or `reviewer`,
+`tier::known` no longer knows the two names (an old journal's call of one needs `auto`), the prompt's tool line and
+*Helpers* changed (its snapshot `prompt.txt` too, 29,957 characters at the most cycles), and `tool-tokens.txt` lost two
+rows and `subagent_start`'s shrank.
 
 A child run has an id of its own, so the tools key by the **root run** (`ToolCtx::root_run_id()`, carried down by
 `ToolCtx::start_child`: [ADR 0021](../../docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)) and, for
@@ -927,17 +935,16 @@ The janitor and the run pods look at the root's directory and run only: a child 
 
 **In the background.** Because the coder has subagents, its assembly also gives it the six session tools of
 [ADR 0045](../../docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 2 (`subagent_start`,
-`subagent_send`, `subagent_read`, `subagent_edit`, `subagent_close`, `subagent_list`, after `explorer` and `reviewer`), so that it
-can start a helper, keep working and read the report, send a kept-open helper another question, and edit a session's config
-within the same bounds a start has ([ADR 0054](../../docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md)
+`subagent_send`, `subagent_read`, `subagent_edit`, `subagent_close`, `subagent_list`, after the skill tools), so that it can
+start a helper, wait for it or keep working and read the report, send a kept-open helper another question, and edit a
+session's config within the same bounds a start has ([ADR 0054](../../docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md)
 decision 11). They are made by the assembly, not by
 `coder_tools`, so `Gated` and `Redacting` do not wrap them: they are **`plan` tier** in `tier::known` (the helpers are read-only
 and keep to the tier of the run they serve), and `AgentDef::bind(..).scrub(..)` gives them the coder's redactor, so a report
 passes through it like any tool result. They are not in the coder's tool-spec goldens (those pin `coder_tools`); the six specs
 are pinned in `crates/adam-llm-agent/tests/fixtures/session-tools.json`. A round is a child of the **task that started it**,
 so it works in that task's worktree and, in a later task of the conversation, `subagent_send` starts the next round in the
-worktree of the later task. The prompt is not changed: the descriptions carry the guidance, and `explorer` and `reviewer` stay
-the way to ask and wait.
+worktree of the later task. The prompt names `subagent_start`; the descriptions carry the rest.
 
 ### Sessions a person opens
 
@@ -1744,7 +1751,7 @@ stateDiagram-v2
   TypeScript and JavaScript, Python, Go, Dart, and the six of [ADR 0091](../../docs/decisions/0091-the-coder-knows-six-more-languages-the-files-every-repository-has.md):
   TOML (`taplo`), YAML, JSON, shell, Dockerfile and C and C++ (`clangd --background-index=false`). A file is matched by its name
   (`Dockerfile`, `Containerfile`) and then by its extension. The YAML, JSON and TOML servers fetch no schema on their own, in either mode.
-  The workspace image does not have the six yet (ADR 0091 L2): a call on such a file says the server is not on `PATH`.
+  The workspace image does not have the six yet (ADR 0091 LS2): a call on such a file says the server is not on `PATH`.
 * **A server is a process the coder holds**: `ExecSpec::background` through `EnvSession::prepare`, `stdin` and `stdout` piped, a process
   group of its own; killed by group, by the environment's `kill` of the exec id and by what the group left, at every stop point of a command that keeps
   running (`Commands::stop_run`, `sweep`, `stop_all`; a dropped registry), and when it is idle, for room, or when its environment is not the one it
@@ -1978,7 +1985,7 @@ middle of a run) for a `{{placeholder}}` the frontmatter does not declare, a var
 uses, or a `tools:` name the coder does not register. Then update `tests/fixtures/agent/prompt.txt` (the
 **instruction snapshot**: the body of `instructions.md`, placeholders as written) and `card.json` in the same commit:
 a change of what the model is told is a reviewed diff of those files, a change of behaviour to decide on and not
-a refactor (see [Tests](#tests)). The rendered body is under the loader's 30,000 characters by about 80 (the count
+a refactor (see [Tests](#tests)). The rendered body is under the loader's 30,000 characters by about 240 (the count
 varies a few characters with the check limits): a sentence added needs an equal length cut, and
 `the_prompt_names_no_opencode_and_stays_under_30000_chars` says when it does not. The limit in the prompt follows
 `MAX_CHECK_CYCLES` and `SCRATCH_CHECK_CYCLES`: the process passes `CoderSettings::max_check_cycles` and
@@ -2281,6 +2288,7 @@ way; every problem is reported at once at startup):
 | `ADAM_AGENT_DIR` | the folder that holds `agent/` (or `agent/` itself): the prompt, card, skills, subagents and `mcp.json`, **read once at startup by every role**; it must be an existing directory (exit 78 naming the variable otherwise). See [A folder at run time](#a-folder-at-run-time-adam_agent_dir) | unset: the copy embedded in the binary |
 | `ADAM_EXTRA_MCP_FILE` | roles that run workers: a file of extra MCP servers in the shape of `mcp.json`, **added** to the agent's own (the folder's, or the embedded copy's) before they connect; it must be an existing file (exit 78 naming the variable otherwise). A server name the agent already has is refused (exit 78, nothing is replaced). It is read with the loader of `mcp.json` (`${VAR}`, `tools`, `optional`). See [Extra MCP servers](#extra-mcp-servers-adam_extra_mcp_file) | unset: only the agent's own servers |
 | `ADAM_REFERENCES_FILE` | roles that run workers: a file `{"references": [{"name", "url", "branch"?, "description"}]}` of repositories to **read** beside the one a run works on and never write, **added** to the `references:` of the agent's files ([References](#references)); it must be an existing file of valid references whose addresses the workspaces' policy accepts (exit 78 naming the variable or the reference otherwise), and a name the agent already declares is exit 78 too | unset: only the agent's own references |
+| `MEMORY_URL` | roles that run workers: the deployment's L2 lesson store, named by the scheme its adapter takes (`mongodb://`/`mongodb+srv://` or `postgres://`/`postgresql://`; any other scheme is exit 78, [ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 4, 11 and 12, the parse [`adam-service`](../../crates/adam-service/README.md) shares with `adam-agent`). Set: a prepared repository's approved lessons follow its `AGENTS.md` block, served by the audience `repository:<host>/<owner>/<name>` ([Project instructions](#project-instructions)); a store that cannot be reached at startup is a warning and no lessons. The URL is never logged (it may carry a password). **Breaking:** `CoderSettings::memory` is a new public field: a `CoderSettings` literal needs it (or `..CoderSettings::new()`) | unset: no L2, and the prepare result is as it always was |
 
 Everything from `MODEL_BASE_URL` down, except `ADAM_AGENT_DIR` (every role reads that one), is read by the roles that run workers (`all`, `worker`)
 only (the `MCP_ALLOW_*` flags too: a control plane connects no MCP server), and arrives in `Config::worker`, a `WorkerConfig` that is `Some` exactly for those roles.

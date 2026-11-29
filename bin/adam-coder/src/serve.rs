@@ -146,6 +146,10 @@ async fn build_agent(
         .when_unreachable(worker.model.injected_run);
     settings.draft_pull_requests = worker.pr_draft;
     settings.identity = GitIdentity::new(&worker.git_author_name, &worker.git_author_email);
+    // The deployment's L2 lesson store (`MEMORY_URL`): a prepared repository's approved lessons
+    // follow its `AGENTS.md` block (ADR 0081 decisions 4, 5 and 11). A store that cannot be reached
+    // is a warning and no lessons (decision 12).
+    settings.memory = l2_memory(worker, &redactor);
 
     // The agent's definition: its own files, with the extra MCP servers `ADAM_EXTRA_MCP_FILE` names
     // added (a name the agent already has is refused: exit 78). Read before the environment, because
@@ -305,6 +309,62 @@ async fn build_agent(
     .map_err(|e| *e)
     .context("assembling the coder agent")?;
     Ok((agent, janitor, sweep))
+}
+
+/// The database `MEMORY_URL` selects when its path names none, as in `bin/adam-agent`.
+const MEMORY_DATABASE: &str = "adam_memory";
+
+/// The L2 lesson store `MEMORY_URL` names: the adapter its scheme takes (`PgMemory` or
+/// `MongoMemory`) over one [`adam_memory::MemoryScope`] — the agent's name, as `adam-agent` scopes
+/// its own, so one store may hold several agents' lessons without mixing them. Lesson texts are
+/// scrubbed of this process's secrets on the way in and out, by the redactor every tool result
+/// passes.
+///
+/// Built exactly as `bin/adam-agent` builds its own over the same variables. A store that cannot be
+/// reached, or a PostgreSQL table that cannot be created, is a warning and no lessons: the runs go
+/// on (ADR 0081 decision 12), and `prepare_workspace` shows what it always showed.
+fn l2_memory(worker: &WorkerConfig, redactor: &Redactor) -> Option<crate::tools::LessonMemory> {
+    let store = worker.memory.as_ref()?;
+    let scrub = {
+        let redactor = redactor.clone();
+        adam_memory::Scrubber::new(move |text: &str| redactor.scrub(text).into_owned())
+    };
+    let settings = adam_memory::LessonSettings::new(scrub);
+    let scope = adam_memory::MemoryScope::new(AGENT_NAME);
+    match store {
+        adam_service::MemoryStore::Postgres(url) => {
+            match adam_store_postgres::PgMemory::connect(url, settings, scope) {
+                // The table is schema version 10 of the run store's database; a deployment that
+                // shares that database has it already. `migrate` is idempotent and takes the same
+                // advisory lock, so a process that serves memory alone can create it here.
+                Ok(l2) => match l2.migrate() {
+                    Ok(()) => Some(crate::tools::LessonMemory::new(Arc::new(l2))),
+                    Err(error) => {
+                        tracing::warn!(%error, "the L2 memory table cannot be created; runs serve no lessons");
+                        None
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "the L2 memory cannot be reached; runs serve no lessons");
+                    None
+                }
+            }
+        }
+        adam_service::MemoryStore::Mongo(url) => {
+            match adam_store_mongodb::memory::MongoMemory::connect(
+                url,
+                MEMORY_DATABASE,
+                settings,
+                scope,
+            ) {
+                Ok(l2) => Some(crate::tools::LessonMemory::new(Arc::new(l2))),
+                Err(error) => {
+                    tracing::warn!(%error, "the L2 memory cannot be reached; runs serve no lessons");
+                    None
+                }
+            }
+        }
+    }
 }
 
 /// Make the commands that keep running of `env` the janitor's too (it stops them before it releases

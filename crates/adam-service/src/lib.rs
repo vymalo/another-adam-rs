@@ -4,6 +4,7 @@
 
 mod activity;
 pub mod config;
+pub mod database;
 pub mod exit;
 #[cfg(feature = "export")]
 pub mod export;
@@ -22,9 +23,9 @@ pub use adam_model_openai::{OpenAiConfigError, endpoint_for_logs};
 #[cfg(feature = "mcp")]
 pub use config::McpSettings;
 pub use config::{
-    A2aSettings, ActivitySettings, CardSigning, ConfigError, MAX_CONTEXT_WINDOW, ModelConfig,
-    PromptCacheKey, PushSettings, ServiceConfig, SessionSettings, WorkerSettings, is_worker_id,
-    parse_dir, parse_file, parse_flag, parse_or,
+    A2aSettings, ActivitySettings, CardSigning, ConfigError, MAX_CONTEXT_WINDOW, MEMORY_URL_ENV,
+    MemoryStore, ModelConfig, PromptCacheKey, PushSettings, ServiceConfig, SessionSettings,
+    WorkerSettings, is_worker_id, parse_dir, parse_file, parse_flag, parse_memory_url, parse_or,
 };
 pub use exit::{
     EX_CONFIG, EX_GENERAL, EX_OSERR, EX_SOFTWARE, EX_UNAVAILABLE, exit_code, exit_code_with,
@@ -34,6 +35,6 @@ pub use hooks::{HOOKS_ALLOW, HOOKS_FILE, HooksSettings, Program};
 pub use prompt_commands::{card_with_commands, refuse_prompt_commands, with_prompt_commands};
 pub use serve::{
     Agents, Register, ServeError, card_with_reasoning, claim_scope_for, inline_upload_threshold,
-    open_store, serve, serve_on, serve_on_with_activity,
+    open_store, open_store_with, serve, serve_on, serve_on_with_activity,
 };
 pub use service::{LiveSignals, RuntimeOptions, Service, router, router_with_options};

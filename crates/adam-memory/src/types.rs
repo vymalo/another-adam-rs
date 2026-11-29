@@ -21,6 +21,16 @@ impl AttemptId {
         Self(id.into())
     }
 
+    /// The id of the attempt a tool call writes: `<run>/tool:<call id>`.
+    ///
+    /// The run is part of the key because providers reuse call ids across runs (`call_0`), so
+    /// the call id alone would drop a later run's attempt as a repeat. Every writer, and whatever
+    /// later looks the attempt up from a run and a call (an outcome observer), builds the key here.
+    #[must_use]
+    pub fn for_call(run: RunId, call_id: &str) -> Self {
+        Self(format!("{run}/tool:{call_id}"))
+    }
+
     /// The id as text.
     #[must_use]
     pub fn as_str(&self) -> &str {
@@ -319,5 +329,26 @@ impl Settings {
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_attempt_id_is_the_run_then_tool_then_the_call_id() {
+        let run = RunId::new();
+        let id = AttemptId::for_call(run, "call_0");
+        assert_eq!(id.as_str(), format!("{run}/tool:call_0"));
+        assert_eq!(id, AttemptId::for_call(run, "call_0"));
+    }
+
+    #[test]
+    fn the_same_call_id_in_two_runs_gives_two_attempt_ids() {
+        assert_ne!(
+            AttemptId::for_call(RunId::new(), "call_0"),
+            AttemptId::for_call(RunId::new(), "call_0")
+        );
     }
 }

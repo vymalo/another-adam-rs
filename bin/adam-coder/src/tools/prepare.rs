@@ -208,8 +208,9 @@ pub async fn prepare_workspace(
         text.push('\n');
         text.push_str(&note);
     }
-    // The skills the repository ships, before its instructions: a result that ends with the
-    // instructions block stays that way (see `skills`). Absent when the folder says `skills: []`.
+    // The skills the repository ships, before its instructions: the result ends with the
+    // instructions block (followed only by the lessons block, inside it, when the deployment has an
+    // L2 store: see `skills` and `project`). Absent when the folder says `skills: []`.
     if let Some(skills) = ctx.state::<super::skills::RepoSkills>()
         && let Some(block) = skills.at_prepare(ctx, &slot).await?
     {

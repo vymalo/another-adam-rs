@@ -228,6 +228,21 @@ boundary.
 Graceful shutdown gets 120 seconds: on SIGTERM the workers finish the steps they are in; a step cut short by
 SIGKILL is taken over once its lease expires.
 
+## The database behind a pooler
+
+Run PgBouncer (or a CloudNativePG `Pooler`) in **transaction mode** in front of the database and the coder works
+through it, with two conditions:
+
+| Condition | Why |
+|---|---|
+| `max_prepared_statements` above 0 (PgBouncer 1.21 or later) | the store prepares statements and reuses them across transactions; the pooler must track them. |
+| `database.directUrlSecret` names the database itself | the migration's session advisory lock and the notification listener's `LISTEN` need one server connection for their lifetime. |
+
+`DATABASE_URL` is the pooled URL. The statement timeout is set per transaction, so the pooler keeps it. Size the
+pool with `database.pool.*`; the values and their bounds are in the [chart README](../../deploy/coder/README.md#database).
+The facts about PgBouncer are in [ADR 0092](../decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md).
+Without a pooler leave all of it unset.
+
 ## Run pods
 
 `runPods.enabled: true` ([ADR 0019](../decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)) runs each active

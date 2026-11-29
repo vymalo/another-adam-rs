@@ -9,7 +9,7 @@ The chart sets these from its values: [chart README](../../deploy/coder/README.m
 files or logs; they are `SecretString`s and absent from `Debug`.
 
 The roles that run workers (`all`, `worker`) read everything below except where a row says otherwise.
-A `control-plane` reads only `ROLE`, `DATABASE_URL`, `ADAM_PG_POOL_SIZE`, `NOTIFY_LOCAL_ONLY`, `A2A_BEARER_TOKENS`, `PUBLIC_URL`, `LISTEN_ADDR`,
+A `control-plane` reads only `ROLE`, `DATABASE_URL`, the `ADAM_DATABASE_*` settings, `NOTIFY_LOCAL_ONLY`, `A2A_BEARER_TOKENS`, `PUBLIC_URL`, `LISTEN_ADDR`,
 `ADAM_AGENT_DIR`, the `SESSION_*` limits and the optional `A2A_PUSH_*`, `A2A_CARD_SIGNING_*` and `A2A_DOCS`, and a chart may set the rest for every role.
 
 ### The store `DATABASE_URL` selects
@@ -36,8 +36,15 @@ version newer than the binary's is refused ([store adapters](store-adapters.md#s
 |---|---|---|
 | `ROLE` | `all`, `control-plane` or `worker` | `all` |
 | `DATABASE_URL` | the run store: `postgres://` or `postgresql://` (PostgreSQL **18 or later**; an older server is refused at startup with exit 78, before any DDL, [ADR 0082](../decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)), `mongodb://` or `mongodb+srv://` (MongoDB; its path is the database, `adam` when absent), or `sqlite://<path>` (one SQLite file, one process). Any other scheme is exit 78, and so is `sqlite://` with `ROLE=worker` or `ROLE=control-plane` ([the store each scheme selects](#the-store-database_url-selects)) | required |
-| `ADAM_PG_POOL_SIZE` | **Postgres only**: connections in the Postgres store's pool, **per process** (2 to 65535; one is refused because an `adam-notify-postgres` listener holds a connection for the process's lifetime, so a one-connection pool would leave none for a query; **two is the floor, not a size to run** — the default 16 is the intended size). Read by `adam-store-postgres` when it connects, not by `adam-service`'s own configuration: a value that is not an integer in range fails that connect at startup | `16` |
-| `ADAM_PG_STATEMENT_TIMEOUT_MS` | **Postgres only**: the longest one statement of the store's pool may run, in milliseconds (0 to 86400000), set as the connections' `statement_timeout`. The server cancels a longer one (SQLSTATE `57014`, a transient error) and the pool stays usable, so one stuck statement cannot hold a pooled connection indefinitely. Migrations are exempt, and the notification listener's connection never gets it. Read by `adam-store-postgres` when it connects: a value that is not an integer in range fails that connect | unset (no bound) |
+| `ADAM_DATABASE_DIRECT_URL` | **Postgres only**: the database itself, for what a transaction-mode pooler cannot carry: the migration's session advisory lock and the notification listener's `LISTEN`. Never equal to `DATABASE_URL`. Secret | unset: `DATABASE_URL` |
+| `ADAM_DATABASE_POOL_MAX_CONNECTIONS` | **Postgres only**: the most connections the pool opens, **per process** (2 to 65535; one is refused: the pool also serves the notification publisher). Alias: `ADAM_PG_POOL_SIZE` (deprecated) | `16` |
+| `ADAM_DATABASE_POOL_MIN_CONNECTIONS` | **Postgres only**: connections kept open while idle, 0 to the maximum | `0` |
+| `ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS` | **Postgres only**: how long a request waits for a connection before it fails (a transient error), 1 to 2592000000 | `30000` |
+| `ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS` | **Postgres only**: an idle connection above the minimum is closed after this; `0` never, up to 2592000000 | `0` |
+| `ADAM_DATABASE_POOL_MAX_LIFETIME_MS` | **Postgres only**: a connection is replaced after this; `0` never, up to 2592000000 | `0` |
+| `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | **Postgres only**: `SET LOCAL statement_timeout` in each transaction the store opens (0 to 86400000; `0` none), never a start-up option, so a pooler keeps it. A longer statement is cancelled (SQLSTATE `57014`, transient). Migrations are exempt. Alias: `ADAM_PG_STATEMENT_TIMEOUT_MS` (deprecated) | `0` |
+
+A deprecated alias is read only when its new name is unset, with a warning at startup; both set to different values, a bad value or a minimum above the maximum is exit 78 naming the variable. Behind a pooler, see [the database behind a pooler](../guides/deploy-the-coder.md#the-database-behind-a-pooler)
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens; **none = no server** | required by `all`, `control-plane` |
 | `PUBLIC_URL` | where clients reach the JSON-RPC endpoint (goes in the agent card) | required by `all`, `control-plane` |
 | `LISTEN_ADDR` | the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated** | `0.0.0.0:8080` |
@@ -132,7 +139,8 @@ sign with the process turn key.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `RUN_CERT_ISSUER` | which adapter issues the chain: `broker` (built), or `openbao` once A6 lands; anything else is exit 78 | required with the others |
+| `RUN_CERT_ISSUER` | which adapter issues the chain: `broker` (the internal contract v1), or `openbao` (the PKI mount directly, A6); anything else is exit 78 | required with the others |
+| `RUN_CERT_OPENBAO_MOUNT`, `RUN_CERT_OPENBAO_ROLE`, `RUN_CERT_OPENBAO_AUTH_MOUNT`, `RUN_CERT_OPENBAO_AUTH_ROLE` | the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**required**); a missing role is exit 78. **The role must pin the SAN to the caller** — a role that signs whatever the pod presents turns a compromised pod into a CA for its own identity; that property is the deployment's to enforce (*unverified* against OpenBao's documentation) | `pki`, `kubernetes`; the roles are required |
 | `RUN_CERT_ISSUER_URL` | the broker's base URL; adam posts to `{URL}/internal/runs/{run}/certificate` (a path prefix on the URL is kept) | required |
 | `RUN_CERT_TOKEN_FILE` | the projected service-account token, **re-read on every call**, never from the environment's value; never in a log, `Debug` or an error | required |
 | `RUN_CERT_CA_FILE` | a PEM bundle trusted for the broker beside the system roots; a file that cannot be read or holds no certificate is exit 78 | unset: the system roots |
@@ -165,7 +173,8 @@ the JSON log on stdout already does.
 
 Metrics ride the same variable and the same switch (`adam.runs`, a counter of committed transitions labelled by the run's state; `adam.tool.duration`, a histogram of a tool call's latency labelled by the tool's registered name; `adam.llm.tokens`
 and `adam.llm.duration`, a model call's tokens by direction and its latency, labelled by the alias the call was
-made to): with an endpoint set, the process's meter exports to
+made to; `adam.store.busy` and `adam.store.next_due_seconds`, the store's activity with no labels at all): with an
+endpoint set, the process's meter exports to
 `{endpoint}/v1/metrics` on a periodic reader (15 s); unset, nothing is built. A label is one of the crate's closed
 sets (`adam_otel::labels`), so a metric names a run's state or a declared tool, never a person, an id or an amount.
 
@@ -202,7 +211,7 @@ cross-process listener: SQLite's notifier is always in-process, and MongoDB has 
 | `A2A_ALLOW_INSECURE_REMOTES` | `adam-agent`, roles that run workers: let a remote subagent (`a2a:`) be at plain `http` on another machine, such as a service of the same cluster; without it such a URL is exit 78. **The messages and the bearer then cross the pod network in clear text**: protect it with a NetworkPolicy that admits only the caller, or mesh mTLS. Plain `http` goes only to the card's own host, and never from an `https` card. Its token is the environment's too: `auth: bearer:VAR` names the variable ([remote subagents](agent-files.md#remote-subagents-a2a)) | `false` |
 | `SI_MEMORY` | the deployment's ceiling on the self-improvement memory (ADR 0081 decision 11), `on` or `off`; anything else is exit 78. It only **narrows** a folder's `si_memory:` key: `off` here is off whatever the folder says, and a folder's `off` is off whatever this says ([the key](agent-files.md#the-self-improvement-memory-si_memory)). Read by `adam-agent`'s worker roles; **`adam-coder` does not read it yet** — it serves an embedded agent whose `si_memory` key nothing wires, so `on`/`off` there has no effect until that wiring lands (ANR-1370) | `on` |
 | `SI_MEMORY_DIR` | the folder L1 keeps its problems in (ADR 0081 decision 2), one folder per process: `adam-agent` opens it with the folder adapter and offers `si_recall`/`si_record` to a run whose `si_memory:` key and `SI_MEMORY` both allow one. **No default**: memory on with no folder means L1 is absent and the run goes on without it (decision 12); a path that is not an existing directory is exit 78. Read by `adam-agent`'s worker roles | (none) |
-| `MEMORY_URL` | the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `postgres://`/`postgresql://` the PostgreSQL one (whose `memory_lesson` table is schema version 10 of the run store's database; the adapter creates it idempotently at startup when the deployment's own migration did not). **Unset: no L2, and L1 alone works** (decision 11); any other scheme is **exit 78**, because a deployment that asks for a store the process cannot reach would silently run without it (decision 12). A store that cannot be reached at startup is a warning and runs read L1 alone. The URL is never logged (it may carry a password). Read by `adam-agent`'s worker roles | (none) |
+| `MEMORY_URL` | the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `postgres://`/`postgresql://` the PostgreSQL one (whose `memory_lesson` table is schema version 10 of the run store's database; the adapter creates it idempotently at startup when the deployment's own migration did not). **Unset: no L2, and L1 alone works** (decision 11); any other scheme is **exit 78**, because a deployment that asks for a store the process cannot reach would silently run without it (decision 12). A store that cannot be reached at startup is a warning and runs read L1 alone. The URL is never logged (it may carry a password). Read by `adam-agent`'s worker roles, and by `adam-coder`'s, where a prepared repository's approved lessons follow its `AGENTS.md` block ([Project instructions](coder-agent.md#project-instructions), served by the repository scope's key `repository:<host>/<owner>/<name>`); `adam-coder` reads this alone of the memory variables, so `SI_MEMORY=off` does not turn those lessons off — unset `MEMORY_URL` for that | (none) |
 
 ## Export (`adam-agent export`, `adam-coder export`)
 

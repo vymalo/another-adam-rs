@@ -40,12 +40,17 @@ adam-export.workspace = true
 adam-hook-exec.workspace = true
 adam-host.workspace = true
 adam-llm-agent.workspace = true
+# The L2 lesson port (`adam_memory::Memory`) whose handle `CoderSettings` carries, and its two
+# database adapters, built from `MEMORY_URL` exactly as `bin/adam-agent` builds them.
+adam-memory.workspace = true
 adam-model.workspace = true
 adam-otel = { workspace = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 # The files' schedules: the scheduler and its `schedules` component (ADR 0060).
 adam-schedule = { path = "../../crates/adam-schedule", version = "0.7.0" } # x-release-please-version
 adam-service = { workspace = true, features = ["mcp", "export"] }
+adam-store-mongodb = { workspace = true, features = ["memory"] }
+adam-store-postgres = { workspace = true, features = ["memory"] }
 adam-ui.workspace = true
 adam-workspace.workspace = true
 anyhow.workspace = true
@@ -88,7 +93,7 @@ kube.workspace = true
 proptest.workspace = true
 rustls = { workspace = true, features = ["aws_lc_rs"] }
 adam-postgres.workspace = true
-tokio-postgres = { version = "0.7", features = ["with-jiff-0_2", "with-serde_json-1", "with-uuid-1"] }
+tokio-postgres = { workspace = true, features = ["with-jiff-0_2", "with-serde_json-1", "with-uuid-1"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 uuid.workspace = true

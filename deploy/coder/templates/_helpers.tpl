@@ -60,6 +60,32 @@ refuses to get here without one, see coder.validate). Indent it to the env list.
 {{- end -}}
 
 {{/*
+The database settings beyond DATABASE_URL (adam ADR 0092): ADAM_DATABASE_DIRECT_URL from
+`database.directUrlSecret` and the pool's numbers from `database.pool.*` and
+`database.statementTimeoutMs`. A value left null renders nothing, so the default render is the one
+before these values existed. `0` is a value (min, idle, lifetime and the statement timeout use it for
+"none"). Indent it to the env list; it may be empty.
+*/}}
+{{- define "coder.databasePoolEnv" -}}
+{{- $db := .Values.database -}}
+{{- $pool := default dict $db.pool -}}
+{{- $direct := default dict $db.directUrlSecret -}}
+{{- if $direct.name }}
+- name: ADAM_DATABASE_DIRECT_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ $direct.name }}
+      key: {{ default "uri" $direct.key }}
+{{- end }}
+{{- range $env, $value := dict "ADAM_DATABASE_POOL_MAX_CONNECTIONS" $pool.maxConnections "ADAM_DATABASE_POOL_MIN_CONNECTIONS" $pool.minConnections "ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS" $pool.acquireTimeoutMs "ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS" $pool.idleTimeoutMs "ADAM_DATABASE_POOL_MAX_LIFETIME_MS" $pool.maxLifetimeMs "ADAM_DATABASE_STATEMENT_TIMEOUT_MS" $db.statementTimeoutMs }}
+{{- if not (kindIs "invalid" $value) }}
+- name: {{ $env }}
+  value: {{ $value | int64 | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
 accessTiers.max (the highest access tier a person may pick), trimmed and folded to lower case. Empty
 means the coder's own default, auto, and nothing is rendered.
 */}}

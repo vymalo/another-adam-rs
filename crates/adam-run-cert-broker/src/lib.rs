@@ -36,6 +36,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod openbao;
+
+pub use openbao::{OpenBaoConfig, OpenBaoIssuer};
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;

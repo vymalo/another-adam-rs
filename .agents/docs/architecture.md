@@ -167,6 +167,47 @@ For people: [Signed turns](../../docs/architecture.md#signed-turns-each-assistan
   (resume, new task, session round, each with four forgeries and no model call; a carry signed again under the new run; adoption once;
   revoked key; an appended user row and a changed head field at a resume; a key outage at `prior_state`).
 
+## Signed journal entries (ADR 0068, slice T3a-4)
+
+For people: [Signed turns](../../docs/architecture.md#signed-turns-each-assistant-and-tool-turn-is-signed-when-it-is-committed).
+Built 2026-11-28.
+
+* **Field and payload.** `JournalEntry::signature: Option<String>` (`crates/adam-core/src/store/mod.rs:501`).
+  `adam_core::turn::step_payload` (`crates/adam-core/src/turn/step.rs`) is the JCS of `{typ: "adam-step/v1", run, seq,
+  name, ok, payload}`, with `payload` through `storable` (a NUL becomes U+FFFD, ADR 0051). `sign_step` and `verify_step`
+  are the detached JWS; `recorded_at` is not covered. Entries are not chained: each is checked on its own.
+* **Write.** `Ctx::step` and `ReservedStep::run` go through `settle` (`crates/adam-runtime/src/ctx.rs`), which, when the
+  runtime has a `sealer`, normalizes the payload with `storable_owned`, sets `entry.signature` from
+  `Sealer::sign_entry` (`crates/adam-runtime/src/seal.rs`), and checks the entry the store returned (another writer may
+  have won the race). An entry that comes back **unsigned** from a write the runtime signed lost its signature in the
+  store (a dropped column, a writer that nulled it) and is refused `Corrupt`, never kept for a replay to adopt: a run
+  signed once stays signed (decision 5).
+* **Re-entry.** `Ctx::recorded_at` is the one read a replay uses (`Ctx::step`, `reserve_steps`): it calls `Ctx::check_entry`,
+  which verifies a signed entry with `Sealer::check_entry_with` against a key set read **once per transition**
+  (`SignatureCache`; a key set can be remote, and `check_read` reads it once for a head and its turns the same way). An
+  entry with **no** signature is adopted only when no entry of the run carries one: the transition lists the journal once
+  (`SignatureCache` again, so one list per transition, and only a transition that replays an unsigned entry pays for it),
+  and an unsigned entry over a signed run is refused. That is decision 5's rule for turns applied to the journal; a journal
+  written before the feature (every entry unsigned) still replays, and stripping **every** signature is release N's
+  exposure (decision 11), not a mixed journal's. A refused entry is `RuntimeError::Corrupt`, mapped by `sealed` to
+  `AgentError::Store(StoreError::Corrupt(..))` (class `Corrupt`), so the run fails before the step's effect runs.
+* **No keys, no change.** A runtime without turn keys writes `None` and checks nothing; a store never signs or checks.
+* **Schema.** PostgreSQL `SCHEMA_VERSION = 11` (`journal.signature TEXT`, named last in a fresh `CREATE TABLE` and
+  `ALTER TABLE .. ADD COLUMN IF NOT EXISTS` for an existing database, so both end with the same column order), SQLite
+  `SCHEMA_VERSION = 2` (the same column, last for the same reason, added by an `ALTER TABLE` gated on `PRAGMA table_info`
+  because SQLite has no `ADD COLUMN IF NOT EXISTS`), MongoDB a `signature` member (string or `null`). The fixtures and
+  goldens follow (`tests/fixtures/schema-v11.sql`; `crates/adam-store-sqlite/tests/schema.rs` compares a fresh journal's
+  columns with an upgraded one's, and `crates/adam-store-postgres/tests/migrate.rs` pins an upgraded one's order).
+* **Tests.** `adam-store-testkit` `journal_signature_roundtrip` (every adapter: round trip byte for byte, `None`, an
+  altered entry refused by `verify_step`); `crates/adam-core/src/turn/step.rs` (the payload's members, an altered entry,
+  a NUL); `crates/adam-runtime/tests/head_signature.rs` `a_journaled_step_is_signed_and_verifies`,
+  `an_altered_journal_entry_fails_the_run_on_replay`, `an_unsigned_journal_entry_is_adopted_and_replayed`,
+  `an_entry_stripped_of_its_signature_is_not_adopted_over_a_signed_one`,
+  `a_journal_whose_every_entry_is_unsigned_is_adopted`, `a_store_that_drops_the_signature_of_a_write_fails_the_run`. The
+  stripped cases wrap a store (`tests/common/stripping.rs`) that answers entries with `signature = None`, which is what a
+  replay actually reads; the testkit's altered cases mutate a local clone and so exercise `verify_step`, not a store. The
+  SQL and MongoDB suites need their databases, which `ci.yml` and `nightly.yml` provide.
+
 ## Signed heads (ADR 0068, slice T3a-2)
 
 For people: [Signed turns](../../docs/architecture.md#signed-turns-each-assistant-and-tool-turn-is-signed-when-it-is-committed).
@@ -232,41 +273,45 @@ Read 2026-11-26 at the head of PR #453.
 * **Vector.** `crates/adam-llm-agent/tests/vectors/turn_chain_vector.py` regenerates the golden constants of `signing.rs`
   (checked identical 2026-11-26).
 
-## Child runs: a subagent's tool starts a one-shot session (ADR 0089, slice C1)
+## Child runs: every child is a session, started with subagent_start (ADR 0089, slices C1 and C4)
 
-For people: [Child runs](../../docs/architecture.md#child-runs). *Verified 2026-11-27* by reading the code and running the
+For people: [Child runs](../../docs/architecture.md#child-runs). *Verified 2026-11-28* by reading the code and running the
 tests named here.
 
-* **Where.** `SubagentTool::call` (`crates/adam-assembly/src/subagent.rs`) calls `ToolCtx::start_one_shot_session`
-  (`crates/adam-llm-agent/src/tool.rs`), which is `sessions::start_one_shot` (`crates/adam-llm-agent/src/sessions.rs`):
-  `first_header` (shared with `subagent_start`'s `Start::call`, so the two cannot disagree on `root`, `workspace`,
-  `visible`) with `closed: true`, then `ChildStarter::start_round(id, id, ..)`, the same path as `subagent_start`. The id is
-  `ToolCtx::child_run_id()`, unchanged, so a replay finds the child.
-* **Closed from the start.** `header.closed` makes `read_latest` (`crates/adam-runtime/src/session.rs`) read the session
-  closed while its round works, so `subagent_send` refuses it (`closed_words`), the A2A front refuses a message to its
-  context (`message_to_session`), and, new in C1, a message naming its round with `steer/v1` is refused too
-  (`submit_child` in `crates/adam-a2a-runtime/src/child_sessions.rs`; the answer to a question and a resume still pass).
-* **Told once.** `LlmAgent::note_answered_round` (`crates/adam-llm-agent/src/agent.rs`) adds the child to
-  `reported_rounds` at both `AwaitRun` answers, when the agent tells session reports (`session_agents` set), so `is_due`
-  never tells it again as a report. The window is 128 rounds (`MAX_REPORTED_ROUNDS`) and a listing one page of 100
-  (`MAX_SESSION_PAGE`), the open ones first, so a child answered long ago falls out of the listing before it falls out of
-  the window.
-* **What is not a session's.** No session limit (`max_open`, `max_working`) is checked, as none was before; the parent
-  is not "has started a session" (`has_started_session` reads `subagent_start` and `subagent_send` only), so
-  `end_sessions` and the turn-end wait do not change; the usage of the child is counted by `count_child`, as before.
-* **A child from before C1.** A journal whose call started a plain child (no conversation) is replayed: `start_round`
-  answers `InvalidSession` ("a run with this id exists and is not this round") and `start_one_shot` starts the plain
-  child again, which finds it. The same fallback covers a conversation id past `MAX_SESSION_CONVERSATION_BYTES` (a deeply
-  nested child).
-* **Not changed.** A remote subagent's own tool (`RemoteSubagentTool`) still calls the remote from the parent's step
-  (`AwaitRemote`): it has no child run to give a conversation to. C2 gives `subagent_start` its options for both.
-* **Tests.** `crates/adam-assembly/tests/subagents.rs`:
-  `a_subagents_call_is_a_one_shot_session_that_is_closed_after_its_round`,
+* **No tool per subagent (C4).** `session_roster` (`crates/adam-assembly/src/def.rs`, the walk's `Walk::agent`) checks the
+  names (`SubagentToolClash`, now also against `subagent_*` for a subagent so named), binds each remote's
+  `RemoteEndpoint` and its `RemoteRoundAgent`, and builds the roster (`session_targets`) for **every** agent with
+  subagents; `BoundDef::model` (`crates/adam-assembly/src/assembly.rs`) makes `SessionTools` per node (`session_tools`,
+  whose bounds read the node's own manifest through `manifest_of`). `SubagentTool` (`subagent.rs`) and
+  `RemoteSubagentTool` are deleted; `DEFAULT_SUBAGENT_MINUTES` moved to `def.rs`.
+* **The one-shot call** is `subagent_start` with `mode: one_shot`, `wait: true`: `Start::call`
+  (`crates/adam-llm-agent/src/sessions.rs`) starts round 1 under `ToolCtx::child_run_id()` (the id the named tool used, so
+  a replay finds the same child) and returns `ToolError::AwaitSession`; the loop's `PendingWait::Session` settles with
+  `poll_report`, the session's page. Its model park is carried up by `LlmAgent::carry_round_park`
+  (`crates/adam-llm-agent/src/agent.rs`, only when the waiting tool is `subagent_start`, whose round 1 is the run's own
+  child) into `PendingSession::model_wait`, as `PendingWait::Run` keeps a child's, and the coder's `commands_end_with`
+  (`bin/adam-coder/src/agent.rs`, `child_model_wait`) stops its commands for either.
+* **Modes.** `resolve_modes` (`def.rs`) counts the five as the agent's tools when it has subagents: they are made at
+  `model`, after the modes resolve, and before C4 a mode that listed them dropped them with a warning.
+* **The loader.** `names_a_subagent` (`crates/adam-agent-fs/src/source.rs`) refuses an agent's or a mode's `tools:` that
+  names one of the agent's subagents, at the `tools` line, naming `subagent_start` (decision 6).
+* **C1, kept for hosts.** `ToolCtx::start_one_shot_session` is still `sessions::start_one_shot`: `first_header` with
+  `closed: true`, `ChildStarter::start_round`, and the `InvalidSession` fallback that finds a plain child of before C1 or
+  a conversation id past `MAX_SESSION_CONVERSATION_BYTES`. No tool of the assembly calls it now.
+* **Upgrade.** A run parked on `PendingWait::Run` from a named tool settles from the store without the tool
+  (`answer_run`); a `PendingWait::Remote` from a remote's named tool reads "the tool `<name>` that started this task is
+  gone" (`LlmAgent::poll_remote`).
+* **Tests.** `crates/adam-assembly/tests/subagents.rs`: `a_parent_calls_its_subagent_which_calls_its_own_and_the_parent_goes_on`
+  (sessions at depth two, the conversation ids), `a_one_shot_start_that_waits_is_a_session_closed_after_its_round`,
   `two_calls_of_one_turn_are_two_sessions_with_their_own_conversations`,
-  `a_child_started_before_it_was_a_session_is_found_by_the_call`, and the conversation id in
-  `a_parent_restarted_mid_wait_still_gets_the_childs_answer`; `crates/adam-a2a-runtime/tests/child_sessions.rs`:
-  `a_one_shot_session_is_listed_and_takes_no_message_from_the_person`; `crates/adam-export/tests/export.rs`:
-  `a_subagents_run_is_a_record_of_its_own_linked_to_its_parent`.
+  `every_agent_with_subagents_gets_the_session_tools_and_no_other`, `a_mode_that_names_the_session_tools_keeps_them`,
+  `a_hosts_one_shot_tool_finds_a_child_started_before_it_was_a_session`,
+  `a_parent_parked_on_a_subagents_own_tool_of_before_is_answered_after_the_upgrade`; `tests/remote.rs` (the remote one-shot,
+  `the_remote_subagent_of_a_subagent_has_a_session_and_a_round_agent`); `crates/adam-agent-fs/tests/modes.rs`
+  `a_tools_list_that_names_a_subagent_is_refused_naming_subagent_start`; `crates/adam-llm-agent/tests/model_park.rs`
+  `a_start_that_waits_carries_its_rounds_park_and_a_message_wakes_the_round_through_it`;
+  `crates/adam-a2a-runtime/tests/child_sessions.rs` `a_one_shot_session_is_listed_and_takes_no_message_from_the_person`;
+  `crates/adam-export/tests/export.rs` `a_subagents_run_is_a_record_of_its_own_linked_to_its_parent`.
 
 ## L2 memory beside the run store
 
@@ -275,7 +320,7 @@ tests named here.
   feature says, so a binary without the feature that stamps version 10 cannot leave a feature-enabled one on a schema
   with no table. `root_cause` is `COLLATE "C"`, so the recall's tie-break is byte order as
   `sort_newest_first` (`crates/adam-memory/src/lesson.rs`) is. Fixture:
-  `crates/adam-store-postgres/tests/fixtures/schema-v10.sql`.
+  `crates/adam-store-postgres/tests/fixtures/schema-v11.sql`.
 * **The adapter.** `crates/adam-store-postgres/src/memory.rs`: `record` is one transaction that takes
   `pg_advisory_xact_lock(hashtextextended(scope || chr(31) || audience, 0))`, counts served lessons and upserts
   keeping `created`; `retire` takes the same lock in a CTE; the synchronous `Memory` port over the async pool is bridged

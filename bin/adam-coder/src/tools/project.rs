@@ -2,7 +2,8 @@
 //! result** (ADR 0044, decision 10).
 //!
 //! * **At prepare** `prepare_workspace` appends the text of the slot's `AGENTS.md`, else `CLAUDE.md`,
-//!   else `README.md` ([`at_prepare`]).
+//!   else `README.md` ([`at_prepare`]), and after its closing line, when the deployment named an L2
+//!   store (`MEMORY_URL`), the repository's approved lessons in a block of their own ([`lessons`]).
 //! * **Below the root** the first read tool call that touches a directory with an `AGENTS.md` or a
 //!   `CLAUDE.md` gets that file in front of its page ([`nested`]), once per run.
 //!
@@ -26,6 +27,18 @@
 //! the ones `read_file` counts, so `offset=K` of the paging line means what it says. A kept-output
 //! pointer planted in it is harmless: the history keeps one only for the id of its own call.
 //!
+//! **The lessons after the closing line are not the repository's text**: they are what other runs of
+//! this repository learnt and a reviewer approved (ADR 0081), read from the L2 store `MEMORY_URL`
+//! named and **served by the audience** `repository:<host>/<owner>/<name>` — the three fields of
+//! `adam_memory::Repository` from the slot's repository URL ([`audience_of`]), the one convention
+//! the promotion pass (M7/M8) records under and this block recalls from. A slot with no repository,
+//! or one whose URL names none, serves no lesson; no L2, no active lesson, or a read that fails
+//! (warned, never failed: decision 12) leaves the result exactly as it was. Their block sits after
+//! the closing line, is cut at [`LESSONS_CAP`] bytes at a whole lesson (the first always shows, as a
+//! cut file's first line does) with `[cut: N more lessons]` counting what is left out, and its
+//! lines pass the same escaping and clipping as the file's, indented so that none can start at the
+//! left margin and forge the note or a header.
+//!
 //! "Shown" is recorded in [`RunNotes::instructions_shown`] with the id of the call that showed it:
 //! the same call shows the text again (a retry of a step whose result was not journaled), any
 //! other call does not. The history may shorten what was shown like any old tool result; the
@@ -37,15 +50,20 @@ use std::sync::Arc;
 
 use adam::prelude::*;
 use adam_llm_agent::paging;
+use adam_memory::{Audience, Lesson, Repository};
 use adam_workspace::Slot;
 use adam_workspace::safe_fs::{BeneathError, SlotDir};
 
 use super::files::is_dot_git;
+use super::named::{key_of_argument, split_key};
 use super::notes::MAX_NESTED_INSTRUCTIONS;
 use super::{ToolEnv, notes_error};
 
 /// Most bytes of the root's instructions shown; the rest is read with `read_file`.
 pub const ROOT_CAP: usize = 32 * 1024;
+/// Most bytes of the lessons block shown; the rest is left out and counted by its note
+/// ([`render_lessons`]).
+pub const LESSONS_CAP: usize = 2 * 1024;
 /// Most bytes of a nested file shown. With the header and a full page of 50 KiB the result stays
 /// under the loop's 64 KiB backstop.
 pub const NESTED_CAP: usize = 8 * 1024;
@@ -54,6 +72,8 @@ const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// The files read at the root of a slot, in order; the first usable one wins.
 const ROOT_NAMES: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "README.md"];
+/// The heading of the lessons block: its own block, after the instructions' closing line.
+const LESSONS_HEADING: &str = "Lessons from earlier runs on this repository:";
 /// The files read below the root, in order. A README is not instructions.
 const NESTED_NAMES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
 /// A nested file whose escaped path is longer than this is not shown (its path would be written
@@ -256,8 +276,127 @@ fn render(found: Found, text: Option<String>, dir: &str, slot: &str, cap: usize)
     out
 }
 
+/// The audience the slot's repository's lessons are served to: the repository scope's key,
+/// `repository:<host>/<owner>/<name>` — the three fields of `adam_memory::Repository`, taken from
+/// the slot's repository URL as [`key_of_argument`] names it (http(s) URLs are compared without
+/// case, as the workspace's own keys are).
+///
+/// This is the one convention: the promotion pass (ADR 0081 M7/M8) records a repository's lessons
+/// under this audience and this block recalls them from it. Format it here through
+/// `adam_memory::Repository::key`, never by hand: a second spelling would split one repository's
+/// lessons in two. A URL that names no repository (`None`) serves no lessons.
+fn audience_of(url: &str) -> Option<Audience> {
+    let key = key_of_argument(url)?;
+    let (host, owner, name) = split_key(&key)?;
+    Some(Audience::new(Repository::new(host, owner, name).key()))
+}
+
+/// What `prepare_workspace` appends after the root instructions block: the repository's approved
+/// L2 lessons, in their own block ([`audience_of`] for who they are served to).
+///
+/// `None` when the deployment has no L2 (`MEMORY_URL` unset), the slot names no repository, there
+/// is no active lesson, or the read fails — a warning, never a failed prepare (ADR 0081 decision
+/// 12).
+fn lessons(env: &ToolEnv, ctx: &ToolCtx, slot: &Slot) -> Option<String> {
+    let l2 = env.settings.memory.as_ref()?;
+    let audience = audience_of(&slot.checkout()?.repo().url)?;
+    let found = match l2.0.recall(&audience) {
+        Ok(lessons) => lessons,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                slot = %slot.dir(),
+                "the repository's lessons cannot be read; the run goes on without them"
+            );
+            return None;
+        }
+    };
+    let active: Vec<&Lesson> = found
+        .iter()
+        .filter(|lesson| lesson.state.is_served())
+        .collect();
+    if active.is_empty() {
+        return None;
+    }
+    Some(render_lessons(&active, ctx))
+}
+
+/// One lesson as lines: its root cause under `- `, its remedy, and its rationale when there is one.
+/// Scrubbed first ([`ToolCtx::scrub`], as the file's text is) and only then cut: a secret cut in
+/// half would escape the layer that scrubs the result. Every line goes through
+/// [`paging::escape_text`] and [`clipped`], and a line of a field past the first is indented like a
+/// continuation, so **nothing in a lesson starts at the left margin** and can forge the note, a
+/// block's header or the marker of a shortened history.
+fn lesson_lines(lesson: &Lesson, ctx: &ToolCtx) -> Vec<String> {
+    let mut lines = Vec::new();
+    push_field(&mut lines, "- ", &ctx.scrub(&lesson.root_cause));
+    push_field(&mut lines, "  remedy: ", &ctx.scrub(&lesson.remedy));
+    if !lesson.rationale.is_empty() {
+        push_field(&mut lines, "  why: ", &ctx.scrub(&lesson.rationale));
+    }
+    lines
+}
+
+/// The lines of one lesson field: `lead` on its first line, `  ` on the rest.
+fn push_field(lines: &mut Vec<String>, lead: &str, text: &str) {
+    for (at, line) in text.split('\n').enumerate() {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let lead = if at == 0 { lead } else { "  " };
+        lines.push(format!(
+            "{lead}{}",
+            clipped(&paging::escape_text(line.as_bytes()))
+        ));
+    }
+}
+
+/// The lessons as their own block: [`LESSONS_HEADING`], one lesson per group of lines separated by
+/// a blank line, and, when the list is over [`LESSONS_CAP`], the `[cut: N more lessons]` note that
+/// counts what is not shown.
+///
+/// Cut at a whole lesson that fits the cap; the first lesson always shows, as the first line of a
+/// cut file does.
+fn render_lessons(lessons: &[&Lesson], ctx: &ToolCtx) -> String {
+    let bodies: Vec<Vec<String>> = lessons
+        .iter()
+        .map(|lesson| lesson_lines(lesson, ctx))
+        .collect();
+    let mut shown = 0usize;
+    let mut used = 0usize;
+    let mut items = String::new();
+    for body in &bodies {
+        // The lines and the blank line that separates one lesson from the next.
+        let size = body
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            .saturating_add(1);
+        if shown > 0 && used.saturating_add(size) > LESSONS_CAP {
+            break;
+        }
+        if shown > 0 {
+            items.push('\n');
+        }
+        for line in body {
+            items.push_str(line);
+            items.push('\n');
+        }
+        used = used.saturating_add(size);
+        shown += 1;
+    }
+    items.truncate(items.trim_end_matches('\n').len());
+    let mut out = format!("{LESSONS_HEADING}\n\n{items}");
+    let left = lessons.len() - shown;
+    if left > 0 {
+        let noun = if left == 1 { "lesson" } else { "lessons" };
+        out.push_str(&format!("\n[cut: {left} more {noun}]"));
+    }
+    out
+}
+
 /// What `prepare_workspace` appends for the slot it prepared: the instructions of its root, the
-/// first time a call makes them, and `None` when there are none or an earlier call showed them.
+/// first time a call makes them (with the repository's approved lessons after them, when the
+/// deployment has an L2 store: [`lessons`]), and `None` when there are none or an earlier call
+/// showed them.
 ///
 /// # Errors
 ///
@@ -302,7 +441,15 @@ pub(super) async fn at_prepare(
     if !mine {
         return Ok(None);
     }
-    Ok(Some(render(found, text, "", slot.dir(), ROOT_CAP)))
+    let mut shown = render(found, text, "", slot.dir(), ROOT_CAP);
+    // The repository's approved lessons, their own block after the closing line, shown with the
+    // instructions and once (the claim above covers both). Never a failure of the prepare: `lessons`
+    // warns and answers `None` when the read fails (ADR 0081 decision 12).
+    if let Some(block) = lessons(env, ctx, slot) {
+        shown.push_str("\n\n");
+        shown.push_str(&block);
+    }
+    Ok(Some(shown))
 }
 
 /// What a call may do with the instruction file below a directory: see [`nested`].
@@ -524,6 +671,41 @@ mod tests {
             "control characters are written out: {out:?}"
         );
         assert!(!out.contains('\u{1b}') && !out.contains('\r'), "{out:?}");
+    }
+
+    /// The audience is the repository scope's key, `repository:<host>/<owner>/<name>`: the three
+    /// fields of `adam_memory::Repository` from the slot's repository URL, as the promotion pass
+    /// (ADR 0081 M7/M8) records a repository's lessons under. A URL that names no repository serves
+    /// no lessons.
+    #[test]
+    fn the_audience_of_a_repository_is_its_scope_key() {
+        for (url, want) in [
+            (
+                "https://github.com/Acme/Widgets.git",
+                "repository:github.com/acme/widgets",
+            ),
+            (
+                "https://git.example.com:8443/acme/lib",
+                "repository:git.example.com_8443/acme/lib",
+            ),
+        ] {
+            assert_eq!(
+                audience_of(url).unwrap().as_str(),
+                want,
+                "{url}: one audience whatever case the URL carries"
+            );
+        }
+        // A local path is named too (local/<its hash>/<name>), and a text that is no repository
+        // URL is not.
+        let local = audience_of("/srv/remotes/remote.git").unwrap();
+        assert!(
+            local.as_str().starts_with("repository:local/") && local.as_str().ends_with("/remote"),
+            "{:?}",
+            local.as_str()
+        );
+        for none in ["", "owner/name", "ssh://git@github.com/acme/lib.git"] {
+            assert!(audience_of(none).is_none(), "{none:?} names no repository");
+        }
     }
 
     #[test]

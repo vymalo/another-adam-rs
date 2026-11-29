@@ -16,11 +16,11 @@ decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adap
 | `DynSiMemory` | `Arc<dyn SiMemory>`, what a host or a tool is given. |
 | `Scope` | The key: `deployment`, `caller`, `agent` and `Kind`. No entry crosses a caller. |
 | `Kind` | `Agent`, or `Repository(Repository)`. A closed set: a new kind must fail to compile everywhere. |
-| `Repository` | `host`, `owner`, `name`; the key is `repository:<host>/<owner>/<name>`. |
+| `Repository` | `host`, `owner`, `name`; `key()` is `repository:<host>/<owner>/<name>` — the key and the audience a repository-scoped lesson is served to. |
 | `Problem` | A short root cause, its attempts, `created` and `updated`. The root cause is the problem's identity inside the scope. |
 | `Attempt` | The remedy, the rationale, the prediction written before the outcome, the observation stamped after it, provenance, anchors as text, and `recorded`. A failed attempt is kept. |
 | `AttemptDraft` | What a caller writes; the adapter scrubs it, checks it and stamps it. |
-| `AttemptId` | The idempotency key, `<run>/tool:<call id>`: a record with an id the problem holds is a no-op. |
+| `AttemptId` | The idempotency key, `<run>/tool:<call id>`: a record with an id the problem holds is a no-op. `AttemptId::for_call(run, call_id)` builds it, so every writer and the outcome observer agree; the run is in it because providers reuse call ids across runs. |
 | `Observation`, `Outcome` | What an observer saw (`Success` or `Failure`) and a short account. The first observation is the record. |
 | `Provenance` | The run and conversation that wrote the attempt. |
 | `Settings`, `Limits`, `Scrubber` | The injected scrub and the bounds an adapter is built with. |

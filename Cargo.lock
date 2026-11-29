@@ -404,6 +404,7 @@ dependencies = [
  "adam-host",
  "adam-llm-agent",
  "adam-mcp-testkit",
+ "adam-memory",
  "adam-model",
  "adam-model-openai",
  "adam-otel",
@@ -411,6 +412,7 @@ dependencies = [
  "adam-runtime",
  "adam-schedule",
  "adam-service",
+ "adam-store-mongodb",
  "adam-store-postgres",
  "adam-store-testkit",
  "adam-ui",
@@ -700,6 +702,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -916,6 +919,8 @@ version = "0.7.0"
 dependencies = [
  "adam-error",
  "adam-plugin-testkit",
+ "futures",
+ "serde",
  "serde_json",
  "thiserror",
 ]

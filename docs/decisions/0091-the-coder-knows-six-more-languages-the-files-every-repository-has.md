@@ -63,24 +63,31 @@ YAML are part of almost every change.
 
 | Slice | What |
 |---|---|
-| L1 | The six `Language` variants, matching by name, markers, launch lines and settings (no network schemas); the scripted-server tests for each; `docs/reference/coder-agent.md`. |
-| L2 | The images repository installs the programs; `WORKSPACE_TAG` moves; the gated real-server suite runs on the six. |
-| L3 | Batch 2, when measured. |
+| LS1 | The six `Language` variants, matching by name, markers, launch lines and settings (no network schemas); the scripted-server tests for each; `docs/reference/coder-agent.md`. |
+| LS2 | The images repository installs the programs; `WORKSPACE_TAG` moves; the gated real-server suite runs on the six. |
+| LS3 | Batch 2, when measured. |
 
 ## Consequences
 
 * A change to `Cargo.toml`, a workflow or a Dockerfile can be checked before a command fails.
 * The tool descriptions list more languages, which moves the prompt's stable prefix once.
-* Until L2, the six answer "not installed" in the shipped image, as a missing toolchain does.
+* Until LS2, the six answer "not installed" in the shipped image, as a missing toolchain does.
 * No `Store`, `Notifier` or `ModelClient` method changes.
 
-## Amended 2026-11-28: L1 is built
+## Amended 2026-11-28: the slices are LS1 to LS3
+
+The slices were named L1 to L3. They are renamed LS1 to LS3 because L1 and L2 are the memory tiers of
+[ADR 0081](0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md);
+nothing else changed. The LS2 follow-up was filed as vymalo/another-agentic-images#21
+(https://github.com/vymalo/another-agentic-images/issues/21).
+
+## Amended 2026-11-28: LS1 is built
 
 The six variants are in the closed table (`Language::Toml`, `Yaml`, `Json`, `Shell`, `Dockerfile`, `C`), with the programs,
 launch lines, files and markers of decision 1, and every `match` on a language names them. The scripted-server tests run
 the production launch lines (`tests/language_servers.rs`), and the gated suite has a case for each
 (`tests/real_language_servers.rs`), which the servers the image lacks skip, even under `ADAM_TEST_REQUIRE_LANGUAGE_SERVERS=1`,
-until L2 adds them to its `IN_THE_IMAGE`. What differs from the decision as written:
+until LS2 adds them to its `IN_THE_IMAGE`. What differs from the decision as written:
 
 * **taplo fetches no schema either.** Its default catalog is the Schema Store's (*verified* 2026-11-28 in the strings of
   @taplo/cli 0.7.0), so decision 3 is applied to it too: it is told `evenBetterToml.schema.enabled: false`. A `Cargo.toml` is
@@ -95,7 +102,7 @@ until L2 adds them to its `IN_THE_IMAGE`. What differs from the decision as writ
   has parsed.
 * **The Dockerfile matches no other name**: `Dockerfile.prod` has no language, as the closed match of decision 2 says.
 
-### The follow-up for vymalo/another-agentic-images (L2)
+### The follow-up for vymalo/another-agentic-images (LS2)
 
 To paste as an issue there (the package names were *verified* on the npm registry on 2026-11-28; the rest is *unverified*):
 

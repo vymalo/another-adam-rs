@@ -80,6 +80,9 @@ spec:
             {{- . | nindent 12 }}
             {{- end }}
             {{- include "coder.databaseUrlEnv" . | nindent 12 }}
+            {{- with (include "coder.databasePoolEnv" . | trim) }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- with (include "coder.turnSigningEnv" . | trim) }}
             {{- . | nindent 12 }}
             {{- end }}

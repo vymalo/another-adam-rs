@@ -266,6 +266,11 @@ pub struct WorkerConfig {
     /// `ADAM_REFERENCES_FILE`: a file of references (repositories read and never written) added to
     /// the agent's own, an existing file. `None`: only the agent's own.
     pub references_file: Option<PathBuf>,
+    /// `MEMORY_URL`: the deployment's L2 memory store, named by the scheme its adapter takes
+    /// ([`adam_service::parse_memory_url`]). The coder builds the adapter at startup and serves a
+    /// prepared repository's approved lessons after its `AGENTS.md` (ADR 0081 decisions 4 and 11).
+    /// `None`: no L2, and the result is as it always was (decision 11).
+    pub memory: Option<adam_service::MemoryStore>,
     /// `RUN_ENVIRONMENT` and `RUN_POD_*`: this container, or a pod of its own for each run.
     pub run_environment: RunEnvironment,
     /// `ALLOW_COMMANDS_NEXT_TO_SECRETS`: the deployment accepts that a command can read a secret
@@ -788,6 +793,8 @@ impl std::fmt::Debug for WorkerConfig {
             .field("mcp", &self.mcp)
             .field("extra_mcp_file", &self.extra_mcp_file)
             .field("references_file", &self.references_file)
+            // `MemoryStore`'s `Debug` prints the scheme's variant and never the URL.
+            .field("memory", &self.memory)
             .field("run_environment", &self.run_environment)
             .field(
                 "allow_commands_next_to_secrets",
@@ -1180,6 +1187,9 @@ impl WorkerConfig {
             mcp,
             extra_mcp_file,
             references_file,
+            // The same shared parse `adam-agent` uses; a bad scheme is a problem naming
+            // `MEMORY_URL`, and a non-empty problem list is exit 78 (ADR 0081 decision 12).
+            memory: adam_service::parse_memory_url(get, problems),
         };
         // The default is the safe deployment: a key a command can read is a configuration error
         // (exit 78) that the deployment accepts by name, not a line in a log that somebody may read.
@@ -1367,6 +1377,51 @@ mod tests {
                 .any(|p| p.contains("GIT_SANDBOX_SOCKET") && p.contains("absolute")),
             "{err}"
         );
+    }
+
+    /// `MEMORY_URL` names the L2 store whose approved lessons the coder serves after a prepared
+    /// repository's `AGENTS.md` (ADR 0081 decisions 4 and 11): unset is no L2 and the result is as
+    /// it always was, each known scheme names its adapter, and any other scheme is a problem
+    /// naming the variable and exit 78 (decision 12: fail closed).
+    #[test]
+    fn memory_url_names_the_l2_store_and_a_bad_scheme_is_exit_78() {
+        let store = |value: &'static str| {
+            let mut vars = full();
+            vars.insert("MEMORY_URL", value);
+            parse(&vars).map(|c| c.worker.unwrap().memory)
+        };
+        assert_eq!(
+            parse(&full()).unwrap().worker.unwrap().memory,
+            None,
+            "unset: no L2"
+        );
+        for (url, want) in [
+            (
+                "postgres://u:hunter2@db/adam",
+                adam_service::MemoryStore::Postgres("postgres://u:hunter2@db/adam".into()),
+            ),
+            (
+                "mongodb://localhost:27017/adam",
+                adam_service::MemoryStore::Mongo("mongodb://localhost:27017/adam".into()),
+            ),
+        ] {
+            assert_eq!(store(url).unwrap(), Some(want), "{url}");
+        }
+        let err = store("redis://localhost").unwrap_err();
+        assert!(
+            err.problems.iter().any(|p| p.contains("MEMORY_URL")),
+            "{err}"
+        );
+        assert_eq!(
+            adam_service::exit_code(&err),
+            78,
+            "a bad memory configuration"
+        );
+        // A control plane runs no workers and reads none of it.
+        let mut vars = full();
+        vars.insert("ROLE", "control-plane");
+        vars.insert("MEMORY_URL", "redis://localhost");
+        assert!(parse(&vars).is_ok());
     }
 
     #[test]
