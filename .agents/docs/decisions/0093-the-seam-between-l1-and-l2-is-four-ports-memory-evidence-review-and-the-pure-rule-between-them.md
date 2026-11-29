@@ -208,6 +208,26 @@ Decisions the slice made where the ADRs were open:
 * **Not done, on purpose:** an agent-backed reviewer, the pass that runs `evidence`, `submit`, `gather`, `candidates`, `review`
   and `record`, and any wiring or binary change (0081's M7 and M8).
 
+## Amended 2026-11-29: the score is pluggable
+
+The owner, on the six clean successes the defaults need: "Keep 6. I hope that we can easily swap the algo used here (Wilson
+lower bound) so that another developer can choose something else." So the defaults stay (Wilson lower bound at z = 1.96,
+minimum 0.6, **6 clean successes the effective minimum**) and the algorithm is a strategy.
+
+* **API** (`crates/adam-memory/src/promotion.rs`): `trait SuccessScore: Send + Sync + Debug` with
+  `fn score(&self, successes: u64, total: u64) -> f64`; `WilsonLowerBound { z }` (default 1.96, calls `wilson_lower_bound`,
+  which stays a public helper); `PlainRate`. `PromotionPolicy.score: Arc<dyn SuccessScore>` with the builder
+  `score(impl SuccessScore + 'static)`. Renamed: `min_wilson_lower_bound` to `min_score` (and `.min_wilson_lower_bound(..)` to
+  `.min_score(..)`), `wilson_z` removed (it is `WilsonLowerBound::z`), `Candidate::wilson_lower_bound` to `Candidate::score`.
+* **Equality.** `PromotionPolicy` is `Clone` (the scorer is shared) and `Debug` (the scorer's own), no longer `PartialEq`:
+  nothing compared policies, and two scorers cannot be compared. Compare the fields.
+* **Fail closed.** A score that is NaN or outside `0.0..=1.0` is not a candidate (`candidate_of`), whatever `min_score`.
+* **It is only the confidence test.** Rules 1, 2, 3, 5 and 6 are untouched by a scorer.
+* **Evidence.** The Wilson values stay unit tests of `WilsonLowerBound` (5 of 5 is 0.565508, 6 of 6 is 0.609657, 10 of 10 is
+  0.722460, 8 of 10 is 0.490157). The suite gained `a_custom_score_decides_the_confidence_test`,
+  `a_custom_score_never_bypasses_the_other_rules` and `a_score_outside_zero_to_one_fails_closed`, and the double
+  `rule_doubles::score_blind()` fails the first and the last.
+
 ## What exists today
 
 | Fact | Where |
