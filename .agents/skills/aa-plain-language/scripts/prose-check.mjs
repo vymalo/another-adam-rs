@@ -2,7 +2,7 @@
 // Plain-language checks for Markdown files. Node standard library only.
 //
 //   node prose-check.mjs [--max-words N] [--vocab FILE]... [--strict]
-//                        [--diff REF] [--summary] [--no-passive] FILE...
+//                        [--diff REF] [--summary] [--no-passive] [--show-full] FILE...
 //
 // Text in backticks or double quotes is a mention, not prose, and is skipped.
 // Checks: sentences longer than --max-words (default 25), words the vocabulary
@@ -10,13 +10,20 @@
 // The vocabulary is the skill's references/word-list.md, plus docs/vocabulary.md
 // when the current directory has one, plus every --vocab FILE.
 // Exit 1 under --strict when a long sentence or a vocabulary word is found.
+// An evidence sentence (code spans, path:line citations and URLs are at least
+// half of its words) is exempt from the length rule only.
 //
 // --diff REF  check only the paragraphs that overlap lines changed since REF
 //             (`git diff -U0 REF -- FILE`); a file that is new since REF is
-//             checked whole. A ratchet for CI: untouched pages never fail.
+//             checked paragraph by paragraph. A paragraph whose text is a
+//             paragraph of any .md file at REF is skipped: it was moved
+//             verbatim, or only its link targets changed. A ratchet for CI:
+//             untouched pages never fail.
 // --summary   print one line per file (to fix, advisory), then the totals,
 //             instead of every finding.
 // --no-passive  drop the passive-voice advisories.
+// --show-full   print the whole sentence of a long-sentence finding, code
+//             spans included, instead of its first 60 characters.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -30,6 +37,7 @@ let strict = false;
 let diffRef = null;
 let summary = false;
 let noPassive = false;
+let showFull = false;
 const vocabFiles = [join(here, '..', 'references', 'word-list.md')];
 if (existsSync('docs/vocabulary.md')) vocabFiles.push('docs/vocabulary.md');
 const files = [];
@@ -47,8 +55,9 @@ for (let i = 0; i < args.length; i++) {
     }
   } else if (a === '--summary') summary = true;
   else if (a === '--no-passive') noPassive = true;
+  else if (a === '--show-full') showFull = true;
   else if (a === '--help' || a === '-h') {
-    console.log('usage: prose-check.mjs [--max-words N] [--vocab FILE]... [--strict] [--diff REF] [--summary] [--no-passive] FILE...');
+    console.log('usage: prose-check.mjs [--max-words N] [--vocab FILE]... [--strict] [--diff REF] [--summary] [--no-passive] [--show-full] FILE...');
     process.exit(0);
   } else files.push(a);
 }
@@ -120,13 +129,54 @@ function paragraphs(text) {
   return out;
 }
 
-function clean(s) {
+// Replace each mention with a word-like token, CODE, QUOTE or URL, followed by
+// an index into `store`, so the sentence can be printed whole later.
+function clean(s, store) {
+  const token = (kind) => (m) => `${kind}\u0001${store.push(m) - 1}\u0001`;
   return s
-    .replace(/`[^`]*`/g, 'CODE')
-    .replace(/"[^"]*"/g, 'QUOTE')
+    .replace(/`[^`]*`/g, token('CODE'))
+    .replace(/"[^"]*"/g, token('QUOTE'))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/https?:\/\/\S+/g, 'URL')
+    .replace(/https?:\/\/\S+/g, token('URL'))
     .replace(/[*_]{1,2}/g, '');
+}
+
+function restore(s, store) {
+  let out = s;
+  for (let n = 0; n < 5 && /\u0001\d+\u0001/.test(out); n++) {
+    out = out.replace(/(?:CODE|QUOTE|URL)\u0001(\d+)\u0001/g, (_, i) => store[Number(i)]);
+  }
+  return out;
+}
+
+// A sentence made mostly of code spans, `path:line` citations and URLs is a
+// list of evidence: it is exempt from the length rule.
+function isEvidence(sentence) {
+  const words = sentence.split(/\s+/).filter((w) => /\w/.test(w));
+  const evidence = words.filter((w) => /^(CODE|URL)\u0001|^[\w./-]+:\d+(-\d+)?[,;.)]*$/.test(w.replace(/^[(]/, '')));
+  return words.length > 0 && evidence.length * 2 >= words.length;
+}
+
+// Paragraphs compare equal when only whitespace and link targets differ.
+function normal(text) {
+  return text.replace(/\]\([^)]*\)/g, ']').replace(/\s+/g, ' ').trim();
+}
+
+// Every paragraph of every .md file at REF, normalised; built on first use.
+let atRef = null;
+function paragraphsAtRef() {
+  if (atRef) return atRef;
+  atRef = new Set();
+  const names = git(['ls-tree', '-r', '--full-tree', '--name-only', diffRef]).split('\n');
+  for (const name of names.filter((n) => n.endsWith('.md'))) {
+    const body = execFileSync('git', ['show', `${diffRef}:${name}`], {
+      encoding: 'utf8',
+      maxBuffer: 1 << 28,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    for (const p of paragraphs(body)) atRef.add(normal(p.text));
+  }
+  return atRef;
 }
 
 function git(argv) {
@@ -168,16 +218,19 @@ for (const file of files) {
   };
   for (const p of paragraphs(readFileSync(file, 'utf8'))) {
     if (!touched(p)) continue;
-    const text = clean(p.text);
+    if (diffRef && paragraphsAtRef().has(normal(p.text))) continue;
+    const store = [];
+    const text = clean(p.text, store);
     for (const sentence of text.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(])/)) {
       const words = sentence.split(/\s+/).filter((w) => /\w/.test(w)).length;
-      if (words > maxWords) {
+      if (words > maxWords && !isEvidence(sentence)) {
         fileFailing++;
-        say(`${file}:${p.line}: long: ${words} words, split it: "${sentence.slice(0, 60)}..."`);
+        const shown = restore(sentence, store);
+        say(`${file}:${p.line}: long: ${words} words, split it: "${showFull ? shown : shown.slice(0, 60) + '...'}"`);
       }
       if (!noPassive && passive.test(sentence)) {
         fileAdvisory++;
-        say(`${file}:${p.line}: maybe-passive: "${sentence.match(passive)[0]}"`);
+        say(`${file}:${p.line}: maybe-passive: "${restore(sentence.match(passive)[0], store)}"`);
       }
     }
     for (const r of vocab) {
