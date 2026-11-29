@@ -135,8 +135,10 @@ struct Sourced {
 /// * Chat Completions has no place in the history for a tool: the array grows by a suffix, which
 ///   the provider's prefix cache survives as a tail (`tools_appended` records the turn).
 /// * Responses keeps the array whole and declares the tool in an `additional_tools` item.
-/// * Anthropic (slice W5) will use `defer_loading` and a tool reference where the model allows it;
-///   until that is built it appends like chat.
+/// * Anthropic (slice W5) takes a suffix of the array too, and its client marks the tools the
+///   history records as added (`Message::ToolsAdded`) `defer_loading: true` when it has a tool
+///   search tool, which keeps the cache (a deferred tool is not in the prefix); without one the
+///   suffix costs what it costs on chat.
 fn additions_extend_array(wire: adam_model::Wire) -> bool {
     match wire {
         adam_model::Wire::Chat | adam_model::Wire::Anthropic => true,

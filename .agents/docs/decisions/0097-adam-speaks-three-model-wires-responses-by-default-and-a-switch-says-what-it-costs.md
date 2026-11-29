@@ -223,3 +223,61 @@ asserts the stored `parameters` is text; red with the attribute removed, also in
 `preserve_order`, where map order alone hides the bug) and `a_stored_tool_reads_parameters_written_as_an_object`; the
 three `sessions` cases above pass on PostgreSQL 18, MongoDB 8.0 and memory locally. The first two places alone were not
 enough: the journal step is replayed on resume, so the fix covers all three.
+
+## Slice W5 built (2026-11-29): the Anthropic Messages wire
+
+`adam-model-anthropic` (`crates/adam-model-anthropic`), not selectable in a binary (W6). `Wire::Anthropic` already existed (W1), so no
+variant is added and nothing breaks: every closed match already handled it (`additions_extend_array`, `agent.rs:140`).
+
+**Where.** `AnthropicClient` (`src/lib.rs:206`), `ModelClient` impl (`:472`, `wire()` answers `Wire::Anthropic`, `provider()` `anthropic`).
+Request: `build_request` (`src/wire.rs:47`), `tools` (`:232`, the breakpoint on the last tool the run started with, `defer_loading` for a tool a
+`Message::ToolsAdded` names, only with `with_tool_search`, `lib.rs:376`), `tool_choice` (`:285`, `Allowed` is `auto`), `messages` (`:318`, replay through
+`ProviderTurn::replay_items(model, Wire::Anthropic, endpoint)` at `:341`, the last non-thinking block takes the messages breakpoint),
+`reasoning_members` (`:136`). Response: `parse_message` (`:457`), `usage` (`:544`), `error_event` (`:587`), `refine_http_error` (`:572`), the
+stream `Assembler` (`:622`), which ends at `message_stop` and reads the assembled blocks with `parse_message`. The path is a setting
+(`AnthropicConfig::path`, `/messages`, appended to a base URL that carries its prefix: `…/anthropic/v1` for Envoy AI Gateway); the key is `x-api-key`
+(`AuthStyle::ApiKey`) or a bearer (`AuthStyle::Bearer`), and `anthropic-version` rides as a default header (`lib.rs`, `AnthropicClient::new`) so any
+credential provider, a signer included, leaves it alone. `StaticKeyHeader` (W0) is what sends the key.
+
+**Gates, and how each is proven** (`crates/adam-model-anthropic/tests`):
+
+| Gate | Test | Seen red |
+|---|---|---|
+| the suite | `conformance.rs`: the nine cases of `model_client_conformance!` | |
+| a thinking block with its signature survives a tool round trip | `wire.rs` `a_thinking_block_with_its_signature_survives_a_tool_round_trip`, complete and streamed: the second request's assistant blocks are equal to `ProviderTurn::items`, the signature and the `redacted_thinking` block included, thinking first; `thinking_goes_to_its_own_binding_only`: another alias or another endpoint renders neutral, no signature on the wire | with the replay disabled (2026-11-29) |
+| a deferred tool keeps the cache | `a_deferred_tool_keeps_the_cache`: the tools of request 1 are byte-equal in request 2, the breakpoint did not move, the new tool has `defer_loading` and no `cache_control`, `system` and the first message are equal; `without_tool_search_…` pins the cost when there is no search tool | with `defer_loading` not written (2026-11-29) |
+| restriction by refusal | `the_tool_choice_is_auto_for_an_allowed_set_and_the_rest_are_the_apis`: `Allowed` and `Auto` are the same bytes | |
+| cache order | `the_request_is_the_messages_shape_with_the_breakpoints_in_cache_order` (tools, system, messages) | |
+| gateway path and bearer | `a_gateway_with_a_bearer_and_a_prefix_is_a_setting` (`/anthropic/v1/messages`) | |
+| errors, usage, stop reasons | `an_error_event_is_classed_from_its_type`, `http_statuses_follow_…`, `usage_adds_the_cache_parts_…`, `the_stop_reasons_are_finishes`, `a_stream_cut_before_message_stop_…`, `a_streamed_call_with_arguments_that_are_not_json_…` | |
+
+**Facts** are listed, with the page each came from, in the crate README ("Facts the wire rests on"): all *verified 2026-11-29* from platform.claude.com
+(versioning, streaming, thinking, effort, prompt caching, tool use with prompt caching, tool search, handle tool calls, handling stop reasons, errors),
+read with a fetch of each page. *Unverified*: the wording of a context overflow (`prompt is too long`: the reference does not quote it), that the production
+gateways forward `thinking`, `output_config`, `cache_control` and `defer_loading`, that a deferred tool called in a history rendered without its raw
+blocks is accepted, and the cache effect on the live API (no live test: none was run, no key; W7 measures it).
+
+**Decisions that were mine, to check.**
+
+* *Where an addition goes on Anthropic.* `additions_extend_array` stays `true`: the loop sends the added tool as a **suffix of the array** and records
+  `Message::ToolsAdded`. The client reads the record and, **only when it has a tool search** (`with_tool_search`, off by default because the search tool is
+  part of every request's tools and is a model-dependent choice), marks those tools `defer_loading`. Without it the suffix costs the system and messages
+  cache once, like chat. The loop still records `tools_appended` for such a turn, which with a tool search overstates the cost: not changed (the loop does not
+  know the client's setting).
+* *Tool-search blocks.* `server_tool_use` and `tool_search_tool_result` blocks are kept in `items` and replayed; they have no neutral form, so on another
+  binding the model searches again.
+* *Reasoning levels.* A request's level is `output_config.effort` (`minimal` is `low`: the API has no lower), `none` is `thinking: disabled` (the newest
+  models refuse that at high effort or in some modes: the API says so with a `400`; `with_extra_body` is the escape hatch), and a profile on the
+  `thinking_budget` wire is `thinking: enabled` with its budget. A profile's other two reasoning wires are ignored on this wire, as on Responses.
+* *`max_tokens`* is required by the API: the request's cap, else `DEFAULT_MAX_TOKENS` (16384, a setting).
+* *`anthropic-version`* defaults to `2023-06-01`, not the newest `2026-10-21`, which rejects `temperature` and `top_p`.
+* *`pause_turn`* is `FinishReason::Other`; a server-tool loop is not resumed (no server tool but the search is sent).
+* *The endpoint id* is `anthropic:` plus the fingerprint of the base URL; the path is not in it.
+* *Not built:* `disable_parallel_tool_use`, citations, a `tool_reference` returned by a custom search tool, the beta headers (a gateway's or the API's
+  are `extra_headers`), a second rolling breakpoint for histories longer than the 20-block look-back, a live test.
+
+**What W6 must add for `anthropic`**: `MODEL_WIRE=anthropic` selects `AnthropicClient` in `crates/adam-assembly` (and the two binaries' builders) with
+`MODEL_BASE_URL`, the key as `AuthStyle::ApiKey` (or a bearer through a setting), a setting for the path (Envoy's prefix is in the base URL, so none is
+required) and for `anthropic-version`; `MODEL_ECHO_REASONING` and a profile's chat-only `reasoningWire` are exit 78 on it; the chart value `modelWire`
+allows `anthropic`; `docs/reference/environment.md` and the compose mock for `/v1/messages`; `tools/tls-provider/check.sh` already lists the crate. A switch
+to or from this wire is W4's warning: the thinking is lost, the cache is lost.
