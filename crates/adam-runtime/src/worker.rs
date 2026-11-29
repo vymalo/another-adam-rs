@@ -387,6 +387,10 @@ pub(crate) const CHILD_WAIT_POLL: Duration = Duration::from_secs(60);
 /// The cancel watch of a step in flight reads the parent at most this often.
 const PARENT_CHECK_EVERY: Duration = Duration::from_secs(1);
 
+/// How often the cancel watch reads the run when a notifier is attached: a cancel arrives as a
+/// signal, so this read only covers what a signal may miss (ANR-1669).
+const CANCEL_POLL_WITH_NOTIFIER: Duration = Duration::from_secs(5);
+
 /// A wake that arrives before its deadline (the clock of the store and the clock of this runtime
 /// disagree) parks the run again to the deadline plus this, and does not step the agent.
 const DEADLINE_SKEW: Duration = Duration::from_secs(1);
@@ -465,7 +469,18 @@ fn spawn_cancel_watch(
     watched: Watched,
     token: CancelToken,
 ) -> AbortOnDrop {
-    let every = inner.cfg.cancel_poll_interval.max(Duration::from_millis(1));
+    let every = if inner.notifier.is_some() && watched.deadline.is_none() {
+        // A cancel issued elsewhere arrives as a signal (`Signal::Finished` fires this run's
+        // token), so this read is only the safety net the notifier's contract keeps: 5 s, not
+        // 1 s (ANR-1669). A run with a deadline keeps the shorter interval — its limit is found
+        // here and nowhere else, and 5 s of lateness on a time limit is not worth the trade.
+        inner
+            .cfg
+            .cancel_poll_interval
+            .max(CANCEL_POLL_WITH_NOTIFIER)
+    } else {
+        inner.cfg.cancel_poll_interval.max(Duration::from_millis(1))
+    };
     AbortOnDrop(tokio::spawn(async move {
         let mut parent_read: Option<tokio::time::Instant> = None;
         loop {
