@@ -14,8 +14,8 @@ dependency.
 
 ## API at a glance
 
-* `store_conformance!(make)` generates one `#[tokio::test]` per case (51
-  cases: create/load, the millisecond precision of every timestamp (`.120` survives, finer truncates),
+* `store_conformance!(make)` generates one `#[tokio::test]` per case (53
+  cases (two are the commit's write key, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1: a retry after a lost acknowledgement lands once, and a different write at the same version is a `Conflict`; **a store that does not store `RunUpdate::write_key` fails the first**): create/load, the millisecond precision of every timestamp (`.120` survives, finer truncates),
   `run_header` against `load_run` + `lease_until`, state round trip, a message whose state, commit and
   journal payload canonicalize (RFC 8785) to the bytes written, with numbers either side of 2^53, `i64`'s extremes, floats in
   exponent form, `-0` and names that sort differently by UTF-16 (what a turn signature of
