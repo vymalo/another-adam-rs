@@ -27,7 +27,7 @@
 //!
 //! * **No retries.** Failures are mapped onto [`adam_model::ModelError`] and
 //!   returned; the runtime decides whether to retry
-//!   ([`Classify::is_retryable`]).
+//!   ([`Classify::is_retryable`](adam_error::Classify::is_retryable)).
 //!   `Retry-After` (seconds or HTTP-date) is surfaced in
 //!   [`ModelError::RateLimited`].
 //! * **Timeouts.** [`OpenAiConfig::timeout`] bounds a whole `complete` call.
@@ -39,7 +39,7 @@
 //!   times out is a timeout, and a TLS handshake that fails is `Transient`.
 //! * **Refusals** ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
 //!   decision 3). For an answer of status 400 or above the client builds a
-//!   [`Refusal`] (the status, the slug of an `application/problem+json`
+//!   [`Refusal`](adam_model::Refusal) (the status, the slug of an `application/problem+json`
 //!   body's `type`, the `Retry-After`) and asks the provider whether it parks
 //!   ([`ModelCredentials::parks`](adam_model::ModelCredentials::parks)). The slug `model_locked`
 //!   on a status other than `402` is [`ModelLocked`](adam_model::ModelError::ModelLocked) for every
