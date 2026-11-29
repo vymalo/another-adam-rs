@@ -88,3 +88,49 @@ Against that, the facts (*verified 2026-11-29*, OpenAI documentation):
 * **W5**: the suite on `anthropic`; a `thinking` block with its signature round-trips through a tool call; changing a tool definition is not done by the run.
 * **W6**: `deploy/coder/tests/render-check.sh` and the goldens unchanged for existing values; a new golden for `modelWire`; the compose mocks (`dev/`) answer `/v1/responses` and `/v1/messages`; `docs/reference/environment.md`, `docs/reference/parity.md`, `deploy/coder/README.md` and the `adam-upgrade` skill gain the variable and the default flip.
 * **W7**: `bench/` (ADR 0048): the same task on each wire, with `cached_input_tokens / input_tokens` per call and cost; the result decides `MODEL_PROMPT_CACHE_KEY`'s default on `responses` and the text-delta path of decision 4.
+
+## Amended 2026-11-29: the owner's answers
+
+See the people page's amendment of the same date. For the slices:
+* **W4**: `MODEL_SWITCH_CONFIRM` defaults to `on`; a chosen switch parks the run on a confirmation (the existing ask
+  path) before the first call on the new binding; `off` warns and proceeds; the locked-model fallback never asks. Tests:
+  a pick waits, a confirmation proceeds, a refusal keeps the old binding and journals it, `off` proceeds.
+* **W3b** (new): the words a group load or a mode change adds (`ToolSource::appended_instructions`, the mode's prompt
+  part) become an in-history record at the point of the change; `instructions`/`system` are fixed at the first call
+  like `fixed_tools`; compaction folds them in. Proof: the prefix test with a group load and a mode change keeps the
+  `instructions` bytes equal on Responses.
+* **W5**: `ToolChoice::Allowed` renders as `auto` on Anthropic; the refusal enforces it.
+
+## The production gateways, read 2026-11-29
+
+The owner: *"We're using envoy ai gateway in front and aisix behind"*. Read from their own docs on 2026-11-29 (*verified*
+where quoted; anything the docs do not say is *unverified* and needs a live probe):
+
+* **Envoy AI Gateway**, now named Agent Router (`aigateway.envoyproxy.io` redirects to theagentrouter.ai; v1.3.0, 2026-11-18).
+  `/v1/responses` is "✅ Fully Supported" with streaming, function calling and reasoning, for OpenAI and "Any OpenAI-compatible
+  provider"; the v1.1 notes say it "accepts the built-in `tool_search` tool and `additional_tools`, preserves unknown tool
+  types". Anthropic Messages is served at **`/anthropic/v1/messages`** (the prefix is configurable), not `/v1/messages`:
+  W5 must make the path a setting. `/v1/files` is supported for the OpenAI schema; `/v1/batches` is not documented.
+  `store`, `include`, `previous_response_id`, `background`, `allowed_tools`, `service_tier` and `prompt_cache_key` are not
+  mentioned (*unverified*). Sources: theagentrouter.ai/docs/capabilities/llm-integrations/supported-endpoints,
+  /files-api, /vendor-specific-fields, theagentrouter.ai/release-notes/v1.1, github.com/theagentrouter/agent-router/releases.
+* **AISIX** (api7/aisix, Rust, v1.12.1, 2026-11-27). Serves `/v1/responses`, `/v1/chat/completions`, `/v1/messages`,
+  `/v1/files`, `/v1/batches` (batches only for `openai` and `azure-openai` adapters) and `/passthrough/:provider/*`.
+  **Responses is native only where the provider key declares a native surface** (the `openai` adapter by default;
+  OpenRouter, Fireworks and DeepSeek when `apis.responses` is declared): "A request forwarded to a native Responses surface
+  reaches the upstream unchanged." **Everywhere else it bridges to chat**, and the bridge drops `store`,
+  `previous_response_id`, `service_tier`, `metadata`, `reasoning.summary`, keeps only the mode of `allowed_tools` ("the tool
+  subset it names is dropped"), and `encrypted_content` "is never read". AISIX tags `encrypted_content` and response ids
+  for multi-target models and removes the tags before forwarding. Sources: github.com/api7/aisix (README, releases),
+  docs.api7.ai/ai-gateway/endpoints/responses-api.md, /openai-compatible-chat.md, /provider-passthrough.md,
+  /providers/compatibility.md.
+
+What this means for the slices:
+* **The Responses wire is right for the OpenAI upstream and for providers declared native in AISIX.** For a bridged
+  upstream (Together, DeepInfra, and any provider key without `apis.responses`), the model sees Chat Completions anyway:
+  encrypted reasoning is lost and `allowed_tools` narrows nothing. The call-time refusal still enforces the tier (W3), so
+  nothing opens; but the deployment should set `MODEL_WIRE=chat` for such a model, or declare the native surface in
+  AISIX. W6 documents this per upstream.
+* **W7 adds a live probe** (`tests/live.rs` of `adam-model-responses`, run against the real gateway pair): a reasoning
+  turn whose encrypted item is replayed, an `allowed_tools` turn, an `additional_tools` turn, and `prompt_cache_key`, each
+  checked by its effect (cached tokens, a refused tool not chosen), because the docs do not say.
