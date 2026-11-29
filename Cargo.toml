@@ -52,6 +52,7 @@ adam-model = { path = "crates/adam-model", version = "0.7.0" } # x-release-pleas
 adam-model-http = { path = "crates/adam-model-http", version = "0.7.0", default-features = false } # x-release-please-version
 adam-model-oauth = { path = "crates/adam-model-oauth", version = "0.7.0", default-features = false } # x-release-please-version
 adam-model-openai = { path = "crates/adam-model-openai", version = "0.7.0", default-features = false } # x-release-please-version
+adam-model-responses = { path = "crates/adam-model-responses", version = "0.7.0", default-features = false } # x-release-please-version
 adam-notify-postgres = { path = "crates/adam-notify-postgres", version = "0.7.0" } # x-release-please-version
 adam-model-testkit = { path = "crates/adam-model-testkit", version = "0.7.0" } # x-release-please-version
 adam-notify-testkit = { path = "crates/adam-notify-testkit", version = "0.7.0" } # x-release-please-version

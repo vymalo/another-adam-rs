@@ -37,6 +37,7 @@
 //! | `SESSION_IDLE_DAYS` | days a kept-open session may sit idle before it reads closed, 1 to 365; the same on every process that serves one store ([`SessionSettings::idle_ttl`]) | `7` |
 //! | `WORKER_ID` | stable identity of this worker (the lease identity; the run owner for a binary that pins runs); letters, digits, `.`, `_`, `-` | random per process |
 //! | `MODEL_BASE_URL` | OpenAI-compatible gateway, with its `/v1` prefix ([`ModelConfig`]) | required for `all` and `worker` |
+//! | `MODEL_WIRE` | the protocol the gateway is spoken to in (ADR 0097): `responses` (`POST /responses`) or `chat` (`POST /chat/completions`); `anthropic` is not built yet and, like any other word, is a startup error. A setting that only fits `chat` (`MODEL_ECHO_REASONING`, a chat-only member of `MODEL_EXTRA_BODY`, a profile's `thinking_budget`) is a startup error on `responses`, never ignored ([`ModelConfig::wire`]). **Breaking:** the default flipped from Chat Completions to `responses`; a gateway that speaks only Chat Completions needs `MODEL_WIRE=chat` | `responses` |
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
@@ -50,7 +51,7 @@
 //! | `MODEL_OAUTH_SCOPE` | with `MODEL_AUTH=device`: the scope asked for | `offline_access` |
 //! | `MODEL` | model alias of the agent | required for `all` and `worker` |
 //! | `MODEL_ALIASES_FILE` | the per-model profiles (ADR 0063, ADR 0064): **JSON only for now**, one object with `profiles` and `presets`; a file that cannot be read or does not parse is a startup error naming the file and the key ([`ModelConfig::profiles`]) | unset (no profile) |
-//! | `MODEL_EXTRA_BODY` | a JSON object merged into every chat-completions request, to make a gateway or a model emit its reasoning (`{"reasoning_effort":"medium"}`); **not secret**; an invalid value is a startup error ([`ModelConfig::extra_body`]) | unset (nothing added) |
+//! | `MODEL_EXTRA_BODY` | a JSON object merged into every request (on `responses` it may not set `store`, `include`, `input`, `instructions` or `previous_response_id`, nor a member of the chat shape), to make a gateway or a model emit its reasoning (`{"reasoning_effort":"medium"}`); **not secret**; an invalid value is a startup error ([`ModelConfig::extra_body`]) | unset (nothing added) |
 //! | `MODEL_ECHO_REASONING` | send the reasoning of earlier turns back, under this member name (`reasoning_content` or `reasoning`), for a provider that requires it (DeepSeek's thinking mode with tools); `false` or unset sends none ([`ModelConfig::echo_reasoning`]) | unset (never sent) |
 //! | `DEFAULT_MODEL_CONTEXT_WINDOW` | the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), used only when that model's profile names no `contextWindow` (ADR 0088): the window its history budget, its output cap and each `usage/v1` call report on that alias take; an invalid value is a startup error ([`ModelConfig::context_window`]) | unset (the profile's, else none) |
 //! | `MODEL_CONTEXT_WINDOW` | **deprecated** alias of `DEFAULT_MODEL_CONTEXT_WINDOW`, read only when that is unset, with one warning at startup naming it; both set to different values is a startup error (two answers to one question), to equal values the value and the warning (ADR 0088 decision 2) | unset |
@@ -100,11 +101,13 @@ use adam_error::{Classify, ErrorClass};
 use adam_host::Role;
 use adam_model::{
     DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ImageLimits, ImageOrigin, InputModalities, ModelProfiles,
+    ReasoningWire, Wire,
 };
 use adam_model_openai::{
     ExtraRoots, OpenAiCompatible, OpenAiConfig, OpenAiConfigError, ReasoningField,
     endpoint_for_logs,
 };
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_run_cert_broker::{BrokerError, BrokerIssuer};
 use secrecy::SecretString;
 use std::collections::BTreeSet;
@@ -1493,6 +1496,9 @@ fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 pub struct ModelConfig {
     /// `MODEL_BASE_URL`: the gateway, with its `/v1` prefix.
     pub base_url: String,
+    /// `MODEL_WIRE`: the protocol the gateway is spoken to in (ADR 0097): `responses` (the
+    /// default), `chat`; `anthropic` is not built and is a startup error.
+    pub wire: Wire,
     /// `MODEL_API_KEY`: may be empty, for a gateway without auth.
     pub api_key: SecretString,
     /// `MODEL_AUTH=device` and `MODEL_OAUTH_*`: the provider that signs the process in with the
@@ -1586,6 +1592,7 @@ impl std::fmt::Debug for ModelConfig {
             // The gateway's address is a secret of the deployment: scheme and host only.
             .field("base_url", &endpoint_for_logs(&self.base_url))
             .field("alias", &self.alias)
+            .field("wire", &self.wire)
             .field("device_grant", &self.device_grant)
             .field("injected_run", &self.injected_run)
             .field("ca_roots", &self.ca_roots)
@@ -1628,6 +1635,7 @@ impl ModelConfig {
         };
         let base_url = required("MODEL_BASE_URL");
         let alias = required("MODEL");
+        let wire = parse_wire(&get("MODEL_WIRE"), problems);
         let (device, device_grant) = parse_device_grant(lookup, problems);
         let injected_run = is_injector(lookup);
         if injected_run {
@@ -1664,6 +1672,7 @@ impl ModelConfig {
         };
         let model_aliases_file = parse_file(&get, "MODEL_ALIASES_FILE", problems);
         let profiles = parse_profiles(model_aliases_file.as_deref(), problems);
+        wire_refuses_profile_shapes(wire, &profiles, problems);
         warn_about_aliases(model_aliases_file.as_deref(), &profiles, &alias);
         let context_window = parse_default_context_window(&get, problems);
         // The window the client will answer for `MODEL` (ADR 0088): the profile's, else the variable's.
@@ -1686,8 +1695,15 @@ impl ModelConfig {
                  clamped to the context window when one is known (ADR 0064)"
             );
         }
+        let echo_reasoning = parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems);
+        if wire != Wire::Chat && echo_reasoning.is_some() {
+            problems.push(format!(
+                "MODEL_ECHO_REASONING only fits MODEL_WIRE=chat: on `{wire}` the provider's own reasoning items go back, so there is no member to name; unset it or set MODEL_WIRE=chat"
+            ));
+        }
         Self {
             base_url,
+            wire,
             api_key: SecretString::from(api_key),
             device_grant,
             injected_run,
@@ -1698,8 +1714,8 @@ impl ModelConfig {
             alias,
             model_aliases_file,
             profiles,
-            extra_body: parse_extra_body(&get("MODEL_EXTRA_BODY"), problems),
-            echo_reasoning: parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems),
+            extra_body: parse_extra_body(&get("MODEL_EXTRA_BODY"), wire, problems),
+            echo_reasoning,
             context_window,
             prompt_cache_key: parse_prompt_cache_key(&get("MODEL_PROMPT_CACHE_KEY"), problems),
             images: parse_images(&get, problems),
@@ -1713,10 +1729,76 @@ impl ModelConfig {
     /// [`OpenAiConfigError`] for a `MODEL_BASE_URL` that is not an absolute http(s) URL or a key
     /// that cannot be a header value.
     pub fn client(&self) -> Result<DynModel, OpenAiConfigError> {
-        let mut client = OpenAiCompatible::new(OpenAiConfig::new(
-            self.base_url.clone(),
-            self.api_key.clone(),
-        ))?;
+        let credentials = self.credentials();
+        let cache_key = self.prompt_cache_key == PromptCacheKey::Conversation;
+        match self.wire {
+            Wire::Chat => {
+                let mut client = OpenAiCompatible::new(OpenAiConfig::new(
+                    self.base_url.clone(),
+                    self.api_key.clone(),
+                ))?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                let mut client = client
+                    .with_echo_reasoning(self.echo_reasoning)
+                    .with_prompt_cache_key(cache_key);
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+            Wire::Responses => {
+                let mut client = ResponsesClient::new(ResponsesConfig::new(
+                    self.base_url.clone(),
+                    self.api_key.clone(),
+                ))?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                let mut client = client.with_prompt_cache_key(cache_key);
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+            // `parse` turns the word into a problem, so a binary never reaches this; a program
+            // that builds the struct by hand gets the same refusal as an error, not a panic.
+            Wire::Anthropic => Err(OpenAiConfigError::UnsupportedWire(
+                Wire::Anthropic.to_string(),
+            )),
+        }
+    }
+
+    /// What signs the model calls in: the device grant, the injector, the run's turn keys over
+    /// either (or over the key), or `None` for the plain key.
+    fn credentials(&self) -> Option<adam_model::DynCredentials> {
         let mut credentials: Option<adam_model::DynCredentials> = None;
         if let Some(grant) = &self.device_grant {
             // The code is asked for now, so the person can sign in before the first run.
@@ -1735,29 +1817,44 @@ impl ModelConfig {
                 keys.clone(),
             )));
         }
-        if let Some(credentials) = credentials {
-            client = client.with_credentials(credentials);
-        }
-        if let Some(roots) = &self.ca_roots {
-            client = client.with_extra_roots(roots)?;
-        }
-        let mut client = client
-            .with_echo_reasoning(self.echo_reasoning)
-            .with_prompt_cache_key(self.prompt_cache_key == PromptCacheKey::Conversation);
-        if let Some(window) = self.context_window {
-            client = client.with_context_window(self.alias.clone(), window);
-        }
-        if let Some(limits) = &self.images {
-            client = client.with_input_modalities(
-                self.alias.clone(),
-                InputModalities::with_images(limits.clone()),
+        credentials
+    }
+}
+
+/// `MODEL_WIRE` (ADR 0097): `responses` (also unset), `chat`; `anthropic` is not built yet (slice
+/// W5) and anything else is not a wire. Each is a startup problem, never a silent fallback.
+fn parse_wire(raw: &Option<String>, problems: &mut Vec<String>) -> Wire {
+    match raw.as_deref().map(str::trim) {
+        None | Some("responses") => Wire::Responses,
+        Some("chat") => Wire::Chat,
+        Some("anthropic") => {
+            problems.push(
+                "MODEL_WIRE=anthropic is not built yet (ADR 0097, slice W5): use `responses` or `chat`"
+                    .into(),
             );
+            Wire::Responses
         }
-        if let Some(extra) = &self.extra_body {
-            client = client.with_extra_body(extra.clone())?;
+        Some(_) => {
+            problems.push("MODEL_WIRE must be `responses`, `chat` or `anthropic`".into());
+            Wire::Responses
         }
-        client = client.with_profiles(self.profiles.clone());
-        Ok(std::sync::Arc::new(client))
+    }
+}
+
+/// What a profile says that only fits the chat wire: `thinking_budget` is a chat gateway's
+/// `thinking` member, which Responses has no place for. The two effort-shaped words stay, because
+/// a profile cannot declare its levels without one; on Responses the level is `reasoning.effort`
+/// whichever it names.
+fn wire_refuses_profile_shapes(wire: Wire, profiles: &ModelProfiles, problems: &mut Vec<String>) {
+    if wire == Wire::Chat {
+        return;
+    }
+    for (model, profile) in &profiles.profiles {
+        if profile.reasoning_wire == Some(ReasoningWire::ThinkingBudget) {
+            problems.push(format!(
+                "MODEL_ALIASES_FILE: the profile of {model:?} names the `thinking_budget` reasoning wire, which only fits MODEL_WIRE=chat: use `reasoning_effort` or set MODEL_WIRE=chat"
+            ));
+        }
     }
 }
 
@@ -2095,6 +2192,7 @@ fn warns_no_output_limit(
 /// repeats the value (a parse error of `serde_json` says where, not what).
 fn parse_extra_body(
     raw: &Option<String>,
+    wire: Wire,
     problems: &mut Vec<String>,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let raw = raw.as_deref()?;
@@ -2119,12 +2217,46 @@ fn parse_extra_body(
         );
         return None;
     };
-    for key in ["model", "messages", "tools", "tool_choice", "stream"] {
-        if map.contains_key(key) {
+    // The members the runtime owns on each wire (the clients refuse the same lists).
+    let owned: &[&str] = match wire {
+        Wire::Chat => &["model", "messages", "tools", "tool_choice", "stream"],
+        Wire::Responses | Wire::Anthropic => &[
+            "model",
+            "input",
+            "instructions",
+            "tools",
+            "tool_choice",
+            "stream",
+            "store",
+            "include",
+            "previous_response_id",
+        ],
+    };
+    for key in owned {
+        if map.contains_key(*key) {
             problems.push(format!(
                 "MODEL_EXTRA_BODY may not set `{key}`: the runtime owns it"
             ));
             return None;
+        }
+    }
+    // A member of the chat shape on another wire is a request the provider answers with a 400
+    // (or ignores): refused at startup, never dropped.
+    if wire != Wire::Chat {
+        for key in [
+            "messages",
+            "reasoning_effort",
+            "max_tokens",
+            "max_completion_tokens",
+            "stream_options",
+            "thinking",
+        ] {
+            if map.contains_key(key) {
+                problems.push(format!(
+                    "MODEL_EXTRA_BODY sets `{key}`, which only fits MODEL_WIRE=chat: on `{wire}` use the wire's own member (for the level, a profile's reasoning effort) or set MODEL_WIRE=chat"
+                ));
+                return None;
+            }
         }
     }
     Some(map).filter(|map| !map.is_empty())
@@ -3418,6 +3550,8 @@ mod tests {
     #[test]
     fn the_extra_body_is_a_json_object_or_a_startup_problem() {
         let mut vars = model_vars();
+        // The chat wire's own list of members the runtime owns (the Responses one is below).
+        vars.insert("MODEL_WIRE", "chat");
         // Unset, blank and `{}` add nothing.
         for none in [None, Some(""), Some("  "), Some("{}")] {
             if let Some(v) = none {
@@ -3461,6 +3595,121 @@ mod tests {
         }
     }
 
+    /// ADR 0097 decision 1 and 6: `MODEL_WIRE` is `responses` unset, `chat`, or a startup problem.
+    #[test]
+    fn model_wire_defaults_to_responses_and_names_only_built_wires() {
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.wire, Wire::Responses);
+        for (word, wire) in [
+            ("responses", Wire::Responses),
+            ("chat", Wire::Chat),
+            (" chat ", Wire::Chat),
+        ] {
+            vars.insert("MODEL_WIRE", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word:?}: {problems:?}");
+            assert_eq!(model.wire, wire, "{word:?}");
+        }
+        vars.insert("MODEL_WIRE", "  ");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty() && model.wire == Wire::Responses);
+        vars.insert("MODEL_WIRE", "anthropic");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(&problems, "MODEL_WIRE=anthropic is not built yet"),
+            "{problems:?}"
+        );
+        for bad in ["grpc", "Responses", "chat-completions"] {
+            vars.insert("MODEL_WIRE", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_WIRE must be"),
+                "{bad}: {problems:?}"
+            );
+        }
+    }
+
+    /// A setting that only fits the chat wire is exit 78 on another one, never ignored.
+    #[test]
+    fn a_setting_for_the_chat_wire_alone_is_a_problem_on_responses() {
+        for (name, value) in [
+            ("MODEL_ECHO_REASONING", "reasoning_content"),
+            ("MODEL_EXTRA_BODY", r#"{"reasoning_effort":"medium"}"#),
+            ("MODEL_EXTRA_BODY", r#"{"max_tokens":5}"#),
+            ("MODEL_EXTRA_BODY", r#"{"thinking":{"type":"enabled"}}"#),
+            ("MODEL_EXTRA_BODY", r#"{"store":true}"#),
+            ("MODEL_EXTRA_BODY", r#"{"input":[]}"#),
+        ] {
+            let mut vars = model_vars();
+            vars.insert(name, value);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+            // The same value is the chat wire's own (`store` and `input` mean nothing to it).
+            vars.insert("MODEL_WIRE", "chat");
+            let (_, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{name}={value} on chat: {problems:?}");
+        }
+        // A member of its own is welcome, and the level a profile declares still works.
+        let mut vars = model_vars();
+        vars.insert("MODEL_EXTRA_BODY", r#"{"prompt_cache_retention":"24h"}"#);
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.extra_body.is_some());
+    }
+
+    /// A profile's `thinking_budget` wire is a chat gateway's member; the effort-shaped words stay,
+    /// because a profile cannot declare levels without one.
+    #[test]
+    fn a_thinking_budget_profile_is_a_problem_on_responses_only() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let file = dir.path().join("aliases.json");
+        let profile = |wire: &str, extra: &str| {
+            format!(
+                r#"{{"profiles":{{"large":{{"reasoningWire":"{wire}","reasoningEfforts":["low","high"]{extra}}}}}}}"#
+            )
+        };
+        let shown: &'static str = Box::leak(file.to_string_lossy().into_owned().into_boxed_str());
+        for (wire, extra, on_responses_ok) in [
+            ("reasoning_effort", "", true),
+            ("reasoning_object", "", true),
+            (
+                "thinking_budget",
+                r#","reasoningBudgets":{"low":1024,"high":8192}"#,
+                false,
+            ),
+        ] {
+            std::fs::write(&file, profile(wire, extra)).expect("the file");
+            let mut vars = model_vars();
+            vars.insert("MODEL_ALIASES_FILE", shown);
+            let (_, problems) = model_problems(&vars);
+            assert_eq!(problems.is_empty(), on_responses_ok, "{wire}: {problems:?}");
+            vars.insert("MODEL_WIRE", "chat");
+            let (_, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{wire} on chat: {problems:?}");
+        }
+    }
+
+    /// `client()` builds the wire `MODEL_WIRE` names, and says which it is.
+    #[test]
+    fn the_client_speaks_the_wire_that_was_asked_for() {
+        let mut vars = model_vars();
+        for (word, wire) in [("responses", Wire::Responses), ("chat", Wire::Chat)] {
+            vars.insert("MODEL_WIRE", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(model.client().expect("a usable client").wire(), wire);
+        }
+        let mut model = model_problems(&model_vars()).0;
+        model.wire = Wire::Anthropic;
+        let error = model.client().err().expect("not built");
+        assert!(
+            matches!(error, OpenAiConfigError::UnsupportedWire(_)),
+            "{error:?}"
+        );
+    }
+
     #[test]
     fn model_prompt_cache_key_parses_off_and_conversation_only() {
         let mut vars = model_vars();
@@ -3497,6 +3746,7 @@ mod tests {
     #[test]
     fn reasoning_is_echoed_only_when_asked_and_under_a_name_that_is_checked() {
         let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
         assert_eq!(model_problems(&vars).0.echo_reasoning, None);
         for (value, want) in [
             ("reasoning_content", Some(ReasoningField::ReasoningContent)),
