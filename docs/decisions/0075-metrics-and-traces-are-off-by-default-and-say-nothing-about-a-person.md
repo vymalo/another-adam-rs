@@ -43,16 +43,11 @@ here: capacity metrics (sys#292, ANR-100) and the trace context across the outbo
    other than `http/json`, headers on a plain `http` endpoint, an unknown `OTEL_*` key we claim to read) is **exit 78**.
    A tracing variable that a build tool injects into a build step must never stop a running agent: at run time a refused
    tracing setting warns once and runs with tracing off, as plat K5 does; `--check` refuses it.
-2. **Metrics.** Prometheus text on the listener. The names, all `adam_`, and their labels, from fixed closed sets:
-
-   | Metric | Type | Labels |
-   |---|---|---|
-   | `adam_runs` | gauge | `state` (the closed `RunStatus` set) |
-   | `adam_leases_held` | gauge | none |
-   | `adam_queue_oldest_age_seconds` | gauge | none (the age of the oldest due, unclaimed run) |
-   | `adam_step_duration_seconds` | histogram | `kind` (`model`, `tool`, `child`), `outcome` (`ok`, `error`, `retry`) |
-   | `adam_model_calls_total`, `adam_tool_calls_total` | counter | `outcome`; tools by `class` (`builtin`, `mcp`, `command`), **never a tool's name** |
-   | `adam_admission_*` | gauge | `pool` (today's series, unchanged) |
+2. **Metrics.** Prometheus-compatible series, exported as the [2026-11-28 amendment](#amended-2026-11-28-the-opentelemetry-crates-and-the-metrics-half-anr-1350-anr-1448)
+   describes (OTLP to `{endpoint}/v1/metrics`, off with no endpoint), from **`adam_otel::catalogue::EMITTED`** — the list the code holds a
+   test to and the list a dashboard is held to. **The instruments, their kinds and their labels are that list**; this
+   decision keeps no second copy of them (the table that stood here was the plan, and the shipped names differ: see the
+   [2026-11-29 amendment](#amended-2026-11-29-the-metric-table-is-the-codes-list-anr-1581)).
 
    **A label is a variant of an enum in the code, never a string from a run.** A person, a thread, a conversation, a run
    id, a token, a model alias chosen by a user, a tool name from an MCP server and a secret are never labels, and the test
@@ -149,3 +144,36 @@ half:
   `adam_core::store::RunStatus` by a test, and a shape-checked `Name` for the names a deployment declares. The shape
   check is **not** a secret filter (a token can have a name's shape: `ghp_0123…` is lower-case, digits and `_`), so
   what keeps a secret out of a metric is the closed set, never a value at hand.
+
+## Amended 2026-11-29: the metric table is the code's list (ANR-1581)
+
+Decision 2 first carried a table of proposed instruments. The implementation shipped a different set, and keeping both
+invited exactly the drift this amendment removes: the table said `adam_runs` as a **gauge**, while the code emits
+`adam.runs` as a **counter of committed transitions** (a rate, never a population); it listed five names that were never
+built and omitted five that were.
+
+The instruments today, as `catalogue::EMITTED` holds them (dotted OTel names; a Prometheus backend scrapes the
+underscored form with the unit suffix — `adam_runs_total`, `adam_tool_duration_seconds`, …):
+
+| Instrument | Kind | Labels |
+|---|---|---|
+| `adam.runs` | counter | `state` (the closed `RunStatus` set) |
+| `adam.tool.duration` | histogram, `s` | `tool` |
+| `adam.llm.tokens` | counter | `direction` (`input`/`output`), `model` (the alias the call was made to) |
+| `adam.llm.duration` | histogram, `s` | `model` |
+| `adam.store.busy` | gauge | none |
+| `adam.store.next_due_seconds` | gauge, `s` | none |
+
+The rule above is unchanged: every label is a variant of an enum or a value from a set the deployment declares.
+`adam_leases_held`, `adam_queue_oldest_age_seconds`, `adam_step_duration_seconds`, `adam_model_calls_total` and
+`adam_tool_calls_total` were never built under those names; what answers their intent is the table above — the
+activity's numbers are `adam.store.busy` and `adam.store.next_due_seconds`, a step's duration is `adam.tool.duration`
+for tools and `adam.llm.duration` for model calls.
+
+`adam_admission_*` is a different case and is **not** replaced: its gauges (`adam_admission_in_use`, `_limit`,
+`_waiting`, `_tokens_available`, `_tokens_limit`) are rendered as Prometheus text by `adam-service`'s
+`metrics::render`, from no OTel meter, and no listener serves them yet — the catalogue calls them "the next family to
+move here". They are absent from `EMITTED` because an instrument is listed once it is created from a meter, not when
+this decision names it.
+
+The `Slices` table above is left as the plan it was, and is read through this amendment.
