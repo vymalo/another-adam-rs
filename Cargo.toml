@@ -147,7 +147,7 @@ regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "stream", "json", "query"] }
 # The SQLite store (adam-store-sqlite): bundled SQLite, on the minor cratestack-rusqlite uses
 # (0.41.1), so an application that links both has one libsqlite3-sys (ADR 0053 decision 2).
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "cache", "trace"] }
 # The process-wide TLS provider (adam-env-kubernetes): kube builds its TLS configuration with it, and a binary whose tree enables both providers
 # (the coder's does) has to name one. Already in the tree under rustls.
 rustix = { version = "1", default-features = false }

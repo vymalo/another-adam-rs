@@ -208,6 +208,34 @@ impl SqliteStore {
         .await
     }
 
+    /// Count every top-level statement the connection starts from now on into `counter`: the
+    /// measurement of ADR 0094 (B1). A statement a trigger runs is not counted (SQLite marks its
+    /// text with a leading `--`), and `BEGIN` and `COMMIT` are, as they are round trips of the
+    /// other stores. Replaces an earlier counter.
+    ///
+    /// # Errors
+    ///
+    /// SQLite refuses the callback.
+    pub async fn trace_statements(
+        &self,
+        counter: Arc<std::sync::atomic::AtomicU64>,
+    ) -> StoreResult<()> {
+        self.blocking(move |conn, _| {
+            conn.trace_v2(
+                rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |event: rusqlite::trace::TraceEvent<'_>| {
+                    if let rusqlite::trace::TraceEvent::Stmt(_, text) = event
+                        && !text.starts_with("--")
+                    {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }),
+            )
+            .map_err(classify)
+        })
+        .await
+    }
+
     /// Run `f` on the blocking pool, with the one connection locked.
     async fn blocking<T, F>(&self, f: F) -> StoreResult<T>
     where
