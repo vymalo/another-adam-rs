@@ -299,6 +299,14 @@ use the absolute GitHub URLs it uses), one row per change, dated at the slice:
 `adam-coder-deploy` gains the chart facts (ConfigMap, checksum, `config.mode`); `adam-agent-folder` gains the boundary
 paragraph. Skills have no relative links (`writing-docs.md`).
 
+## The owner's answers (2026-11-29)
+
+All four questions below are answered (people page, "The owner's answers"): keys are **snake_case**; C4 has **no
+`config.mode: env` escape**, so drop it from C4 and from the announcement checklist (the platform re-renders at C4's
+revision); a **blank variable is unset**; the **three small binaries stay env-only**, so the inventory table's 14 sidecar
+rows leave C2 and the completeness test covers `adam-coder` and `adam-agent` only. The camelCase keys in the inventory
+table above become snake_case in C2.
+
 ## Questions that need the owner
 
 1. **Key names.** The proposed keys are camelCase and grouped (`limits.maxProcesses`, `model.baseUrl`, `a2a.push.allowedUrls`),

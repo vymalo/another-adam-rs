@@ -151,6 +151,15 @@ pin `config.mode: env` for the release in which it is still there.
   strings through a lookup. Writing structs would be a second definition of every range and default; the table is the
   one definition.
 
-## Open questions for the owner
+## The owner's answers (2026-11-29)
 
-The agent page lists them: [questions that need the owner](../../.agents/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md#questions-that-need-the-owner).
+Asked the four open questions the same day, the owner answered, and these override the decisions above where they differ:
+
+1. **Keys are snake_case** (*"snake_case"*): `model.base_url`, `model.context_window`, `store.write_path`,
+   `a2a.bearer_tokens`. The keys read like today's variables in lower case; the chart's own values keep their camelCase.
+2. **No escape** (*"No escape"*): the chart switches to the `adam.yaml` ConfigMap in one step, with no `config.mode: env`.
+   The C4 pull request says so, and the platform renders its parity goldens again at that revision.
+3. **A blank variable is unset** (*"No, blank is unset"*): as decision 4 says, a blank variable never clears the file's
+   value.
+4. **The three small binaries stay env-only** (*"Stay env-only"*): `adam-egress`, `run-signer` and `adam-git-sandbox` keep
+   their few variables. Only `adam-coder` and `adam-agent` read the file, and C2 shrinks by their 14 keys.
