@@ -44,7 +44,7 @@ any agent that speaks it.
 5. **The delegating adapter, `A2aPass`, sends one task to another agent.** It *proposes nothing it can write*:
    * **The local side keeps the rule.** The pass submits evidence and runs `candidates()` itself, as the built-in does.
    * **The task carries the candidates**, not the evidence store: for each, the promotion id, the audience, the scrubbed
-     root cause and remedy, the counts and the Wilson bound, and the L1 scope **labels**. It also carries the policy and the
+     root cause and remedy, the counts and the score (the Wilson lower bound by default, pluggable by the 2026-11-29 amendment of ADR 0093), and the L1 scope **labels**. It also carries the policy and the
      pass id. A label is an opaque hash chosen by the pass (a keyed hash of the L1 scope key), so the delegate sees how
      many scopes agreed and never who or where. **Never sent:** a token or secret (texts are scrubbed and a text with the
      redaction marker is refused before it is stored), an L1 key, a run, conversation, caller or person id, a message, a

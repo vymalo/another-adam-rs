@@ -64,12 +64,12 @@ first and sends only if the URI is there (as the skill says for every extension:
   "schema": "adam.promotion.request/v1",
   "pass_id": "...",
   "policy": { "window_seconds": 2592000, "min_successes": 5, "min_runs": 5, "min_conversations": 3,
-              "min_l1_scopes": 2, "min_wilson_lower_bound": 0.6, "recent_failures_window": 3 },
+              "min_l1_scopes": 2, "min_score": 0.6, "recent_failures_window": 3 },
   "candidates": [ {
       "promotion_id": "<64 hex>", "audience": "...",
       "root_cause": "...", "remedy": "...",
       "successes": 6, "failures": 0, "runs": 6, "conversations": 4,
-      "l1_scopes": ["l1:ab12...", "l1:cd34..."], "wilson_lower_bound": 0.6097 } ]
+      "l1_scopes": ["l1:ab12...", "l1:cd34..."], "score": 0.6097 } ]
 }
 ```
 
