@@ -5,6 +5,7 @@
 mod common;
 
 use adam_cell::Cell;
+#[cfg(feature = "remote")]
 use std::path::Path;
 use std::sync::Arc;
 
