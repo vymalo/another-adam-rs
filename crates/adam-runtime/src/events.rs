@@ -892,7 +892,7 @@ impl RunSubscription {
     }
 
     /// As [`recv`](Self::recv), but a lag is said instead of skipped: [`Received::Lagged`] with
-    /// how many events the subscriber missed, then the events the channel kept, in order. `None`
+    /// how many events the subscriber missed, then the events the channel kept, in order. `None
     /// once the sink is gone.
     pub async fn recv_or_lag(&mut self) -> Option<Received> {
         if let Some(event) = self.backlog.pop_front() {
@@ -904,6 +904,30 @@ impl RunSubscription {
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(n)) => return Some(Received::Lagged(n)),
                 Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+
+    /// [`recv_or_lag`](Self::recv_or_lag) without waiting: `None` when nothing is ready (or the
+    /// sink is gone, which the next blocking receive says).
+    ///
+    /// A consumer that has to know whether *something* is pending — the A2A front folds a burst of
+    /// status events into one read of the run — drains with this instead of one read per event
+    /// (ANR-1669).
+    pub fn try_recv_or_lag(&mut self) -> Option<Received> {
+        if let Some(event) = self.backlog.pop_front() {
+            return Some(Received::Event(event));
+        }
+        loop {
+            match self.rx.try_recv() {
+                Ok(e) if e.run == self.run => return Some(Received::Event(e.event)),
+                Ok(_) => {}
+                Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                    return Some(Received::Lagged(n));
+                }
+                Err(
+                    broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed,
+                ) => return None,
             }
         }
     }

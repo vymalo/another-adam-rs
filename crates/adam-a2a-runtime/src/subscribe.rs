@@ -13,7 +13,8 @@ use adam_a2a::{
     TEXT_STREAM_EXTENSION, TaskEvent, USAGE_EXTENSION,
 };
 use adam_runtime::{
-    AGENT_TEXT_KIND, ArtifactRef, FileRef, RunEvent, RunSubscription, RunView, StepEvent, StepState,
+    AGENT_TEXT_KIND, ArtifactRef, FileRef, Received, RunEvent, RunSubscription, RunView, StepEvent,
+    StepState,
 };
 use futures::StreamExt;
 use futures::stream::BoxStream;
@@ -665,7 +666,30 @@ async fn pump(
                     None => std::future::pending().await,
                 }
             } => match event {
-                Some(RunEvent::Status { .. }) => poll = true,
+                Some(RunEvent::Status { .. }) => {
+                    poll = true;
+                    // A burst of status changes between two reads is one read: drain what the
+                    // sink already holds, fold the events that carry news, and poll once
+                    // (ANR-1669). The order of what is sent does not change.
+                    let mut news: Vec<TaskEvent> = Vec::new();
+                    if let Some(sub) = live.as_mut() {
+                        while let Some(received) = sub.try_recv_or_lag() {
+                            match received {
+                                Received::Event(RunEvent::Status { .. }) => {}
+                                Received::Event(other) => news.extend(tracker.live(other)),
+                                Received::Lagged(n) => {
+                                    tracing::warn!(
+                                        skipped = n,
+                                        "the live events lagged; the read after this covers it"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if !news.is_empty() && queue.send(news).await.is_none() {
+                        return Ok(());
+                    }
+                }
                 Some(event) => {
                     let events = tracker.live(event);
                     if queue.send(events).await.is_none() {
