@@ -67,6 +67,8 @@ fn valid_env(database_url: &str, workspace: &Path) -> Vec<(String, String)> {
         env("MODEL_BASE_URL", "http://127.0.0.1:9/v1".to_owned()),
         env("MODEL_API_KEY", String::new()),
         env("MODEL", "test-model".to_owned()),
+        // The fakes of these tests answer Chat Completions; the default wire is Responses (ADR 0097).
+        env("MODEL_WIRE", "chat".to_owned()),
         env("GITHUB_TOKEN", GITHUB_TOKEN.to_owned()),
         env("A2A_BEARER_TOKENS", A2A_TOKEN.to_owned()),
         env("PUBLIC_URL", PUBLIC_URL.to_owned()),
@@ -258,6 +260,55 @@ fn failure(p: &Proc) -> Value {
         p.stderr()
     );
     lines[0]["fields"].clone()
+}
+
+/// `MODEL_WIRE` (ADR 0097): `anthropic` (not built) and a word that is no wire exit 78 naming the
+/// variable, and so does a setting that only fits the chat wire when the wire is the default.
+#[tokio::test]
+async fn an_unbuilt_or_unknown_model_wire_exits_78() {
+    let tmp = tempfile::tempdir().unwrap();
+    let refused = |extra: Vec<(&str, &str)>| {
+        let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", tmp.path());
+        env.retain(|(k, _)| k != "MODEL_WIRE");
+        env.extend(extra.into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())));
+        async move {
+            let mut p = Proc::spawn(&env);
+            let status = p.exit_within(Duration::from_secs(30)).await;
+            assert_eq!(status.code(), Some(78), "{}", p.logs());
+            failure(&p)["error"].as_str().unwrap().to_owned()
+        }
+    };
+    for (word, says) in [("anthropic", "not built yet"), ("grpc", "must be")] {
+        let err = refused(vec![("MODEL_WIRE", word)]).await;
+        assert!(err.contains("MODEL_WIRE") && err.contains(says), "{err}");
+    }
+    let err = refused(vec![("MODEL_ECHO_REASONING", "reasoning")]).await;
+    assert!(
+        err.contains("MODEL_ECHO_REASONING") && err.contains("MODEL_WIRE=chat"),
+        "{err}"
+    );
+}
+
+/// The process starts on each wire, and on none (which is `responses`).
+#[tokio::test]
+async fn the_process_starts_on_each_model_wire_and_on_none() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    for wire in [Some("responses"), Some("chat"), None] {
+        let mut env = valid_env(&db.url(), tmp.path());
+        env.retain(|(k, _)| k != "MODEL_WIRE");
+        if let Some(wire) = wire {
+            env.push(("MODEL_WIRE".to_owned(), wire.to_owned()));
+        }
+        let mut p = Proc::spawn(&env);
+        p.ready().await;
+        p.sigterm().await;
+        let status = p.exit_within(Duration::from_secs(15)).await;
+        assert_eq!(status.code(), Some(0), "{wire:?}: {}", p.logs());
+    }
+    db.finish().await;
 }
 
 /// A misconfigured deployment must be fixed in one round trip: every problem
