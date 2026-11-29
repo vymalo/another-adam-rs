@@ -8,8 +8,8 @@ name: cancel-stale-runs
 # whose event is `pull_request` or `push`, and whose head repository is this one. So it never cancels
 #   - a run on the default branch, on a tag or on any other branch;
 #   - a `workflow_dispatch`, `schedule` or any other event, even one started by hand on that branch;
-#   - its own run, or a run created at or after the moment the pull request closed (a workflow of its own
-#     `pull_request: closed` trigger);
+#   - its own run, or (when a pull request closed; a deleted branch has no cutoff and loses every run) a run
+#     created at or after the moment it closed, such as a workflow of its own `pull_request: closed` trigger;
 #   - anything for a pull request from a fork (its head branch lives in another repository).
 # A newer push is replaced where each workflow starts, by its `concurrency` group; this covers the merge and
 # the deletion, which start no run of the pull request's own.
