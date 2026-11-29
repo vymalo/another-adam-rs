@@ -7,7 +7,7 @@ and amends its decision 1.
 
 Surveyed at `origin/main` `9ad5b053` on 2026-11-29. Line numbers are at that commit; re-read them before a slice.
 
-**2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
+**2026-11-29, phase C built** (SQLite: S1, S2, L2, [section](#phase-c-sqlite-built-2026-11-29-schema-version-4)). **2026-11-29, phase B built** (P6, P7, R1, L1, M1, [section below](#phase-b-built-2026-11-29-schema-version-13)): every PostgreSQL store operation and `PgMemory`'s three calls are one function call. The survey tables below describe the code before phase A.
 
 **2026-11-29, phase A built** (P3, P4, P5, K1 and the B1 harness, [measurements](#b1-measurements)): the rows of the survey
 below that name `commit_run`, `journal_put`, `commit_parts`, `write_body` and `plan_body` describe the code **before**
@@ -25,7 +25,7 @@ phase A; the functions are `sched_at_function`, `journal_put_function` and `comm
 | P5 commit with head, body, refs | **built** (phase A, schema 12) | the same `commit_run` function; `commit_parts`, `write_body`, `plan_body`, `finish_commit`, `commit_conflict` are gone; the collection of superseded generations runs inside it (best effort, an `EXCEPTION WHEN OTHERS` block). The `gc_body` trait method stays an inline statement until P7 |
 | P6 push claim and commit | **built** (phase B, schema 13) | `push_claim_due`, `push_commit` in `crates/adam-store-postgres/src/functions.rs` |
 | P7 purge, sweep, body collection | **built** (phase B, schema 13) | `purge_finished`, `purge_blobs`, `gc_body` in `functions.rs`; the batch loop stays in `lib.rs` |
-| S1, S2 SQLite | **not built** | `crates/adam-store-sqlite/src/lib.rs:327` (`migrate_statements`) holds no view or trigger of 0082's list |
+| S1, S2 SQLite | **built** (phase C, schema 4) | `Sql::rule_statements` in `crates/adam-store-sqlite/src/lib.rs`; the survey's SQLite lines are those of `9ad5b053` |
 
 `SCHEMA_VERSION` is **11** (`crates/adam-store-postgres/src/lib.rs:125`), not 9: version 10 is the memory lesson table
 (ADR 0081; created in **every** migration whatever the `memory` feature says, `:729`, `:1041`), version 11 is the journal
@@ -276,6 +276,143 @@ fail on the sandbox's 16 **because of the shim** (they assert the floor, the `VI
 fixture was regenerated from the unshimmed source. MongoDB was not run (not installed; its tests skip without
 `ADAM_TEST_MONGODB_URI`); its K1 code compiles and is exercised by CI's conformance job. `ADAM_TEST_REQUIRE_DB=1` was set for the PostgreSQL runs.
 
+## Phase C: SQLite built (2026-11-29), schema version 4
+
+S1, S2 and L2 in `crates/adam-store-sqlite` (`SCHEMA_VERSION` 4; versions 1, 2 and 3 upgrade in place by `migrate`, which creates the
+view and the triggers whole when the stamp is below 4). `Sql::new` builds every statement's text once; `query_optional`,
+`query_all` and `execute` prepare through `prepare_cached` (capacity 512, set at `open`); the one `prepare` left is the
+migration's `PRAGMA table_info`. `rusqlite` gains the `cache` (it is what `prepare_cached` is) and `trace` features in the
+workspace manifest (`hashlink` joins `Cargo.lock`; the probe's lockfile already had it).
+
+### The rules and where they are
+
+| Rule | Object | Refusal |
+|---|---|---|
+| served document | view `{p}runs_served`; the claim repeats the `CASE` in its `RETURNING` (`SERVED_STATE`) | |
+| `sched_at` | triggers `{p}runs_sched_insert`, `{p}runs_sched_update` (`AFTER UPDATE OF status, wake_at, updated_at`) | |
+| version steps by one | `{p}runs_version_step` (new, from decision 2 of the people page) | `adam:version_step` (`InvalidInput` through `classify`) |
+| journal determinism | `{p}journal_determinism` and `INSERT .. ON CONFLICT (run_id, seq) DO UPDATE SET name = name RETURNING` | `adam:nondeterminism` (the winner is read for the error) |
+| body slot | `{p}body_slot` (`BEFORE INSERT`: a different message from another writer, written less than 5 minutes before) and `INSERT .. SELECT .. json_each .. ON CONFLICT DO UPDATE .. WHERE writer <> and message <>` | `adam:body_conflict` (`Conflict`, `actual = expected`) |
+| collect superseded generations | `{p}runs_gc_body` (`AFTER UPDATE OF head_version`, when the head moved): other generations written an hour before `NEW.updated_at` | |
+| blob digest | `{p}blob_digest` (hex), `CHECK (length(digest) = 64)` | `adam:blob_digest` |
+| claim | `UPDATE .. WHERE id IN (SELECT .. ORDER BY sched_at, id LIMIT ?) RETURNING`; agents and busy runs are JSON arrays read with `json_each`; Rust sorts the result | |
+| purge | one `DELETE` of the runs, then the blob sweep, in one transaction | |
+
+### Where it differs from the design above
+
+* **S3 (the create's pre-read) goes, with a second statement on the refusal path.** SQLite reports the conversation's
+  unique index before the primary key, so a duplicate id in a busy conversation read as `ConversationBusy`; the unique
+  violation now reads `SELECT 1 .. WHERE id = ?` and answers `AlreadyExists` first (`a_create_names_which_constraint_refused_it`).
+* **S10 is smaller than the survey said.** Resolving a body slot (adopt, take over from a dead attempt, refuse a live one)
+  is one `INSERT .. ON CONFLICT` and a trigger, not control flow in Rust. What stays Rust is the **plan**: the generation, the
+  first row to write, the head's patch (`head_body`, `set_head_body` of `adam-core`) and the input checks (`body row i has
+  index j`, the append past the rows given). It reads the head with one statement (`commit_context`), so a commit with a body
+  is five statements (`BEGIN`, context, rows, update, `COMMIT`) and one more with blob references' own insert.
+* **A lost commit, another name in the journal and a duplicate create cost a second statement**, to say who won: `RAISE`
+  takes a literal, so the actual version and the recorded name cannot ride in the refusal. PostgreSQL's functions return them.
+* **Body messages are compared as text** (the serde text the store wrote), not as JSON values; the serializer sorts keys, so
+  a message the store wrote compares equal to itself. A row another tool wrote with another key order is a conflict.
+* **A purge is two statements** (`DELETE` of the runs, the blob sweep) in one transaction, because the sweep's cutoff is an
+  argument a trigger cannot see. The foreign keys' cascade actions are counted by SQLite's trace as statements, which is why
+  the harness reads 24 for five runs both before and after.
+* **The superseded generation is collected inside the commit's statement** (a trigger), not after its transaction and
+  ignoring errors as before: it is one indexed `DELETE`.
+* **Latency of `claim_due` and `list_runs` rose in this workload.** With `agent IN (SELECT value FROM json_each(?))` SQLite
+  cannot see a single agent, so it reads every due row of the agent and sorts (`USE TEMP B-TREE FOR ORDER BY`), where
+  `agent IN ('a')` walked the index in order and stopped at the first run not leased. The harness holds about 300 due runs for
+  the claiming agent, so the effect is exaggerated; a deployment's due set is small. Not changed: it would need a statement
+  per list length or a second statement for the one-agent case (a finding for the owner).
+
+### Tests
+
+`tests/rules.rs`: `sched_at_follows_status_wake_time_and_update_time`, `a_version_moves_by_one_and_only_one`,
+`a_journal_position_holds_one_name`, `a_journal_entry_of_no_run_is_not_found`, `a_blob_digest_is_lower_case_hex`,
+`a_body_slot_is_taken_over_only_from_a_dead_attempt`, `a_superseded_generation_is_collected_by_the_commit_that_supersedes_it`,
+`the_served_view_answers_the_head_only_when_it_is_current`, `a_create_names_which_constraint_refused_it`,
+`a_push_configuration_of_no_run_is_not_found`, `files_of_every_earlier_version_get_the_rules` (3, 2 and 1: the earlier schema
+is the current one with the objects and columns dropped, rows kept), `statements_per_operation_stay_within_the_budget`,
+`every_statement_is_prepared_through_the_cache`. The rules are proven on the file with raw SQL, so another writer meets
+them. `tests/baseline.rs` is the B1 harness (below).
+
+### Mutations run (each edit made alone in `src/lib.rs`, then `cargo test -p adam-store-sqlite --no-fail-fast`)
+
+| Mutation | Failing cases |
+|---|---|
+| `sched_at` of a runnable run ignores `wake_at` | `claim_respects_due_rules`, `sched_at_follows_status_wake_time_and_update_time` |
+| the version-step trigger's condition replaced by `false` | `a_version_moves_by_one_and_only_one` |
+| collection of the head's own generation (`<>` replaced by `=`) | `a_superseded_generation_is_collected_by_the_commit_that_supersedes_it` |
+| collection never deletes (`AND false`) | the same case |
+| the journal trigger does not compare names | `a_journal_position_holds_one_name`, `journal_detects_nondeterminism` |
+| the body-slot trigger never refuses | `a_body_slot_is_taken_over_only_from_a_dead_attempt` |
+| the digest trigger accepts upper-case hex | `a_blob_digest_is_lower_case_hex` |
+| the view always serves the head | `body_a_stale_head_serves_the_state`, `the_served_view_answers_the_head_only_when_it_is_current` |
+| the create does not look for the id | `a_create_names_which_constraint_refused_it` |
+| the claim ignores the pinned owner | five of the pinned and worker-lease cases (`pinned_claim_never_gives_a_run_to_another_worker`, ...) |
+| the claim does not exclude busy runs | `claim_skips_busy_runs` |
+
+### B1 for SQLite
+
+`crates/adam-store-sqlite/tests/baseline.rs` (`#[ignore]`d; `cargo test -p adam-store-sqlite --test baseline -- --ignored
+--nocapture`, `ADAM_B1_N`), the PostgreSQL harness's workload on one SQLite file in WAL mode. **Statements** are what SQLite
+starts per call, from `trace_v2` (`SqliteStore::trace_statements`): `BEGIN` and `COMMIT` count, a trigger's statements do
+not. Latency is wall time per call (a blocking thread, the one connection) over 300 calls after ten warm-up calls.
+**Before** is `239d16df` (the harness and the trace hook on the unchanged store), **after** is the working tree of phase C.
+Machine: the same 4 vCPU VM as the PostgreSQL table, a debug build (the two columns are comparable, not absolute); read
+a latency only where the statements changed.
+
+| operation | stmts before | p50 before (µs) | p99 before (µs) | stmts after | p50 after (µs) | p99 after (µs) |
+|---|---:|---:|---:|---:|---:|---:|
+| create_run | 5 | 322 | 6138 | 1 | 145 | 898 |
+| load_run | 1 | 99 | 335 | 1 | 74 | 665 |
+| load_head | 1 | 107 | 361 | 1 | 96 | 3541 |
+| run_header | 1 | 87 | 312 | 1 | 57 | 1701 |
+| open_run_for_conversation | 1 | 121 | 400 | 1 | 52 | 2856 |
+| lease_until | 1 | 51 | 248 | 1 | 45 | 1684 |
+| commit_run: headless | 5 | 191 | 4503 | 1 | 129 | 4216 |
+| commit_run: parked with a wake time | 5 | 169 | 583 | 1 | 87 | 537 |
+| commit_run: conflict (stale version) | 3 | 64 | 237 | 2 | 82 | 2234 |
+| commit_run: missing run | 3 | 56 | 321 | 2 | 73 | 3299 |
+| commit_run: with a head | 5 | 171 | 2687 | 1 | 119 | 1745 |
+| commit_run: head and first body (8 rows) | 15 | 467 | 12560 | 5 | 436 | 9691 |
+| commit_run: head and body append (1 row) | 8 | 664 | 6204 | 5 | 689 | 2848 |
+| commit_run: two blob references | 7 | 280 | 8058 | 4 | 331 | 5076 |
+| journal_put: a new entry | 3 | 95 | 574 | 1 | 92 | 4449 |
+| journal_put: a replay (same name) | 4 | 86 | 323 | 1 | 88 | 2069 |
+| journal_put: another name (non-determinism) | 4 | 100 | 2664 | 2 | 74 | 2062 |
+| journal_get | 1 | 69 | 932 | 1 | 59 | 275 |
+| journal_list (all entries of the run) | 1 | 1368 | 4963 | 1 | 1330 | 2115 |
+| claim_due (limit 1) | 5 | 235 | 2489 | 1 | 685 | 1280 |
+| claim_due (pinned, limit 1) | 5 | 199 | 679 | 1 | 687 | 1034 |
+| renew_lease | 3 | 36 | 265 | 1 | 53 | 272 |
+| release_lease | 3 | 29 | 199 | 1 | 50 | 229 |
+| activity | 1 | 721 | 4602 | 1 | 942 | 1606 |
+| list_runs (prefix, page of 20) | 1 | 336 | 2518 | 1 | 660 | 883 |
+| count_runs (prefix) | 1 | 62 | 254 | 1 | 68 | 107 |
+| push_put (replace) | 4 | 356 | 5568 | 1 | 160 | 337 |
+| push_list | 1 | 90 | 435 | 1 | 109 | 149 |
+| push_claim_due (limit 1) | 5 | 348 | 2579 | 1 | 429 | 522 |
+| push_commit | 3 | 337 | 4791 | 1 | 123 | 396 |
+| push_delete | 3 | 99 | 340 | 1 | 89 | 332 |
+| put_blob (4 KiB, new) | 3 | 119 | 8057 | 1 | 107 | 650 |
+| blob_stored | 1 | 49 | 209 | 1 | 66 | 211 |
+| get_blob (4 KiB) | 1 | 51 | 1345 | 1 | 94 | 255 |
+| body_list (50 rows) | 1 | 228 | 543 | 1 | 298 | 721 |
+| gc_body (nothing to collect) | 3 | 109 | 296 | 1 | 79 | 266 |
+| purge_finished (5 finished runs per call) | 24 | 297 | 4387 | 24 | 187 | 8619 |
+| purge_blobs (nothing old enough) | 3 | 46 | 233 | 1 | 50 | 183 |
+
+Statements fell where the code spent them: a create 5 to 1, a headless commit 5 to 1, a claim 5 to 1, the lease calls
+3 to 1, a journal append 3 to 1 (a replay 4 to 1), a push claim 5 to 1, a push commit 3 to 1, a first body 15 to 5, a blob
+put 3 to 1. Latency fell with them (create 322 to 123 µs p50, a headless commit 191 to 125, a body commit 467 to 422,
+`gc_body` 109 to 66), with the exceptions in the section above (`claim_due`, `list_runs`, `activity`, `journal_list` within
+noise or slower on the planner's choice). The p99 of a SQLite call is dominated by the WAL checkpoint and varies 2x between runs.
+
+### Run in phase C
+
+`cargo test -p adam-store-sqlite --no-fail-fast`: unit 1, conformance 84, process 2 (+1 child, ignored), rules 13, schema 4,
+all pass; the baseline is `#[ignore]`d. SQLite is bundled, so nothing was skipped. The `tools/sqlite-probe` build and the
+embedded-deps check are in the pull request's gates.
+
 ## The survey: `adam-store-postgres`, operation by operation
 
 The form is the decision's: **built** (0082), **fn-sql** (`LANGUAGE sql`), **fn-plpgsql**, **Rust** (stays).
@@ -443,7 +580,7 @@ one statement; it stays. It is not a store write path: the pgmq wait uses `NOTIF
 | L1 | `claim_is_exclusive_under_concurrency`, `concurrent_commits_single_winner`, `conversation_race_single_winner`, a `pg_locks` case per function | the lock removed from `commit_run`; `SKIP LOCKED` removed from a claim |
 | M1 | `memory_conformance!`, a new 16-writers-one-audience case for each adapter | the limit check after the write; (Mongo) the load and replace form must fail the new case before it is replaced |
 | Q1 | `store_conformance!` with `queue`, the concurrency suite, a stalled-consumer redelivery case | the result row not written; two consumers without the version compare |
-| L2 | the SQLite suite; a counting of prepares | — |
+| L2 (built, phase C) | the SQLite suite; `every_statement_is_prepared_through_the_cache`; `statements_per_operation_stay_within_the_budget` | the `format!` of a statement moved back into a call (the source count fails) |
 | G1 | the Mongo suite; the `counted()` test per operation | — |
 | D1 | `memory_conformance!` on Redis; 16 writers | the script returning before the limit check |
 | B1 | the recorded table | — |

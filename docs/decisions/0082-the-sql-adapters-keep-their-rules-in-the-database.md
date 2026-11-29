@@ -1,6 +1,6 @@
 # 0082. The SQL adapters keep their rules in the database
 
-Status: **Accepted** (2026-11-27). Slices P0, P1 and P2 are built (2026-11-27), P3, P4, P5, P6 and P7 on 2026-11-29; S1 and S2 are not. The owner decided on 2026-11-27:
+Status: **Accepted** (2026-11-27). Slices P0, P1 and P2 are built (2026-11-27), P3, P4, P5, P6 and P7 on 2026-11-29, S1 and S2 (SQLite schema version 4) on 2026-11-29. The owner decided on 2026-11-27:
 
 > *"If something can be done in SQL, we better use SQL rather than rust"*
 >
@@ -239,8 +239,8 @@ function unless decision 1 says it carries a rule.
 | P5 | the commit with a head, a body and blob references | the body suite and the three body resolutions | built 2026-11-29 |
 | P6 | the push claim and the push commit (put, list and delete became functions too, by 0094 R1) | the push cases | built 2026-11-29 |
 | P7 | purge, blob sweep, body collection; one batch per call, the loop stays in Rust (decision 6) | purge and sweep cases | built 2026-11-29 |
-| S1 | SQLite: the view, the `sched_at` and digest triggers, version 2 | the store suite, and a version 1 file upgrades | to do |
-| S2 | SQLite: the journal trigger, the one-statement claim and purge, the body collection trigger | non-determinism, claim, purge and compaction cases | to do |
+| S1 | SQLite: the view, the `sched_at` and digest triggers (and a version-step trigger), schema version 4 | the store suite, `tests/rules.rs`, and files of version 1, 2 and 3 upgrade | built 2026-11-29 |
+| S2 | SQLite: the journal trigger, the one-statement claim and purge, the body collection trigger (and the body-slot trigger) | non-determinism, claim, purge and compaction cases | built 2026-11-29 |
 
 *2026-11-27, P0 built:* `migrate()` refuses a server older than 18 with `Invalid` before any lock or DDL; schema
 version 7 is the step the functions arrive in (none yet; each later slice that adds one bumps the version, decision

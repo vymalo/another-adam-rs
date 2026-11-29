@@ -5,7 +5,7 @@ which states the decision. This page holds the survey it was written from (every
 its `path:line`), the third-party facts with their sources, and what each slice must prove.
 
 Surveyed at `origin/main` `45abb141` on 2026-11-27. Line numbers are at that commit; re-read them before a slice.
-Slice P0 is built (2026-11-27): [its proofs](#p0-built-2026-11-27). Slice P1 is built (2026-11-27): [its proofs](#p1-built-2026-11-27). Slice P2 is built (2026-11-27): [its proofs](#p2-built-2026-11-27). Slices P3, P4 and P5 are built (2026-11-29, schema version 12): [their proofs](#p3-p4-and-p5-built-2026-11-29). The survey's `src/lib.rs` lines are still
+Slice P0 is built (2026-11-27): [its proofs](#p0-built-2026-11-27). Slice P1 is built (2026-11-27): [its proofs](#p1-built-2026-11-27). Slice P2 is built (2026-11-27): [its proofs](#p2-built-2026-11-27). Slices P3, P4 and P5 are built (2026-11-29, schema version 12): [their proofs](#p3-p4-and-p5-built-2026-11-29). Slices S1 and S2 are built (2026-11-29, SQLite schema version 4): [their proofs](#s1-and-s2-built-2026-11-29). The survey's `src/lib.rs` lines are still
 `45abb141`'s; P0 moved most of them down by about 150 lines.
 
 **Amended 2026-11-29:** see [0094, the evidence](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md); decision 1 is amended (reads become functions) and slices P3 to P7, S1, S2 are finished in the same pull request.
@@ -331,8 +331,17 @@ See [0094's table](0094-the-adapters-are-thin-and-every-store-operation-is-a-dat
 | P5 | `commit_run` with parts, `gc_body` | `body_conformance!`, `blob_a_run_reference_keeps_the_blob_alive`, `tests/body_writers.rs` (adopted, collected after the grace, `Conflict`); `transcript_measurement!` | adopt a different row; collect a row inside the grace |
 | P6 (built 2026-11-29, schema 13) | `push_claim_due` (`LANGUAGE sql`, `FOR NO KEY UPDATE SKIP LOCKED`), `push_commit` (PL/pgSQL, locks the configuration, outcomes `missing` / `conflict`); put, list and delete are functions too (0094 R1) | `push_*` cases of `store_conformance!`; `tests/concurrency.rs` (`push_commits_and_claims_have_one_winner`, `a_push_commit_locks_its_row_first`); `tests/claim.rs` | skip the version bump on a put; remove the commit's row lock, `SKIP LOCKED` or the claim's lock (each caught, [0094](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#mutations-run-on-the-phase-b-functions-fresh-prefix-postgresql-1615-with-the-shim)) |
 | P7 (built 2026-11-29, schema 13) | `purge_finished` (one batch of runs and the blobs they freed, PL/pgSQL), `purge_blobs` (one batch), `gc_body`; the loop stays in Rust, `tests/purge.rs` shows why | `tests/purge.rs`, `purge_finished_runs`, `blob_purge_respects_before`, `blob_purge_finished_removes_the_refs_and_the_blob`, `blob_a_shared_digest_survives_until_the_last_run_is_purged`, `body_purge_removes_the_rows` | purge a parked run; sweep a referenced blob; remove `SKIP LOCKED` from the purge or the run lock from `gc_body` (both caught) |
-| S1 | the view, the `sched_at` and digest triggers; SQLite schema 2 | `store_conformance!` (`claim_respects_due_rules`, the body read cases), `tests/schema.rs` (a version 1 file upgrades, a newer one is refused) | a trigger that ignores `wake_at` |
-| S2 | the journal and body-collection triggers, the one-statement claim and purge | `journal_detects_nondeterminism`, `claim_is_exclusive_under_concurrency`, `purge_finished_runs`, `body_a_compaction_starts_a_new_generation_and_the_gc_collects_the_old`, `worker_leases_conformance!` | the journal trigger raising on the same name |
+| S1 (built 2026-11-29, SQLite schema 4) | the view, the `sched_at`, version-step and digest triggers; SQLite schema 4, not 2 (2 and 3 were taken) | `store_conformance!` (`claim_respects_due_rules`, the body read cases), `tests/schema.rs` (a version 1 file upgrades, a newer one is refused) | a trigger that ignores `wake_at` |
+| S2 (built 2026-11-29) | the journal, body-slot and body-collection triggers, the one-statement claim and purge | `journal_detects_nondeterminism`, `claim_is_exclusive_under_concurrency`, `purge_finished_runs`, `body_a_compaction_starts_a_new_generation_and_the_gc_collects_the_old`, `worker_leases_conformance!` | the journal trigger raising on the same name |
 
 P2 and P5 also measure a claim and a commit against the statements of `45abb141` (cost of a call: *unverified* until
 then) and put the numbers in the pull request.
+
+## S1 and S2 built (2026-11-29)
+
+SQLite schema version **4** (not 2: versions 2 and 3 were the journal signature and the write key). The proofs are in
+[0094's SQLite section](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md#phase-c-sqlite-built-2026-11-29-schema-version-4):
+the objects, the cases (`crates/adam-store-sqlite/tests/rules.rs`), the mutations and the B1 numbers. Where it differs from
+the table above: S3 (the pre-read) is gone, but the duplicate create keeps a second statement on its refusal path (SQLite
+names the conversation's index before the primary key); S5 and S10 go further than planned (the body's slot resolution is
+one `INSERT .. ON CONFLICT` and a trigger; only the plan stays Rust); S12 keeps the blob sweep as a second statement.
