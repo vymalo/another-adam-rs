@@ -7,10 +7,11 @@
 //! read, overwrite or retire each other's lessons, because every key and every query carries the
 //! configured scope. Its semantics are the in-process reference's
 //! ([`InProcessMemory`](adam_memory::InProcessMemory)) exactly: a draft is prepared by the port's
-//! own [`prepare`], one transaction takes a `pg_advisory_xact_lock` over the scope and the
-//! audience, refuses `AudienceFull` when a new or revived served lesson would exceed the bound, and
-//! upserts keeping the stored creation time; `recall` serves only `active` lessons, the freshest
-//! first; `retire` keeps the lesson and stops serving it.
+//! own [`prepare`], then **one call** of the database function `memory_record` takes a
+//! `pg_advisory_xact_lock` over the scope and the audience, refuses `AudienceFull` when a new or revived served
+//! lesson would exceed the bound (the check is inside the function, so sixteen writers on one audience stay within
+//! the limit), and upserts keeping the stored creation time; `recall` (`memory_recall`) serves only `active` lessons,
+//! the freshest first; `retire` (`memory_retire`) keeps the lesson and stops serving it.
 //!
 //! # No bridge
 //!
@@ -50,77 +51,35 @@ const LESSON_COLUMNS: &str = "audience, root_cause, remedy, rationale, anchors, 
      retired_at";
 
 /// SQL text with table names baked in, built once per [`PgMemory`] (like [`Sql`](crate::Sql) for
-/// the store).
+/// the store). Every operation is one call of a database function (ADR 0094, M1): the audience
+/// limit, the lock and the upsert are inside `record`.
 #[derive(Clone, Debug)]
 struct MemSql {
     /// The advisory-lock key every migrator of this prefix takes (`PgStore::migrate`'s too).
     migrate_lock: String,
     migrate: Vec<Arc<str>>,
-    lock_scope_audience: Arc<str>,
     lock_migrate: Arc<str>,
-    served: Arc<str>,
-    upsert: Arc<str>,
+    record: Arc<str>,
     recall: Arc<str>,
     retire: Arc<str>,
 }
 
 impl MemSql {
     fn new(p: &str) -> Self {
-        let t = format!("{p}memory_lesson");
         Self {
             migrate: memory_lesson_ddl(p),
             migrate_lock: migrate_lock_key(p),
-            // The write is serialised per scope and audience, like the reference's one lock per
-            // store call: sixteen writers on one audience write one at a time.
-            lock_scope_audience: Arc::from(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1 || chr(31) || $2, 0))",
-            ),
             // The migration's own lock: `adam-rs:migrate:{prefix}`, the key every migrator of this
             // prefix takes (`PgStore::migrate`'s transaction takes it too).
             lock_migrate: Arc::from("SELECT pg_advisory_xact_lock(hashtext($1))"),
-            // How many lessons the audience serves and whether this key is among them: the bound
-            // counts what is served, and an update or a revival of a served lesson is not a new
-            // one.
-            served: Arc::from(format!(
-                "SELECT count(*) FILTER (WHERE state = 'active') AS served,
-                        max(state) FILTER (WHERE root_cause = $3) AS mine
-                   FROM {t} WHERE scope = $1 AND audience = $2"
+            record: Arc::from(format!(
+                "SELECT outcome, {LESSON_COLUMNS} FROM {p}memory_record($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"
             )),
-            // An upsert keeps the stored creation time, so a retried approval is one lesson, and a
-            // fresh approval of a retired lesson serves it again (`retired_at` cleared).
-            upsert: Arc::from(format!(
-                "INSERT INTO {t} (scope, audience, root_cause, remedy, rationale, anchors, sources,
-                                  review, state, created, updated, retired_at)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NULL)
-                 ON CONFLICT (scope, audience, root_cause) DO UPDATE
-                    SET remedy = EXCLUDED.remedy, rationale = EXCLUDED.rationale,
-                        anchors = EXCLUDED.anchors, sources = EXCLUDED.sources,
-                        review = EXCLUDED.review, state = EXCLUDED.state,
-                        updated = EXCLUDED.updated, retired_at = NULL,
-                        created = {t}.created
-                 RETURNING {LESSON_COLUMNS}"
-            )),
-            // The recall serves only active lessons, the freshest first (then by root cause so the
-            // answer is stable).
             recall: Arc::from(format!(
-                "SELECT {LESSON_COLUMNS} FROM {t}
-                  WHERE scope = $1 AND audience = $2 AND state = 'active'
-                  ORDER BY updated DESC, root_cause ASC"
+                "SELECT {LESSON_COLUMNS} FROM {p}memory_recall($1, $2)"
             )),
-            // One statement: retire unless already retired (then keep `retired_at` and `updated`,
-            // so retiring twice is one retirement), and return the stored row. A row the statement
-            // does not touch is either already retired (returned unchanged) or absent (refused).
-            // It takes the same scope/audience lock `record` takes, in the same implicit
-            // transaction, so a retire cannot interleave between a record's count and its upsert:
-            // the volatile function in the CTE is always evaluated.
             retire: Arc::from(format!(
-                "WITH lock AS (SELECT pg_advisory_xact_lock(hashtextextended($1 || chr(31) || $2, 0)))
-                 UPDATE {t}
-                    SET state = 'retired', retired_at = COALESCE(retired_at, $4),
-                        updated = CASE WHEN state = 'retired' THEN updated ELSE $4 END
-                   FROM lock
-                  WHERE scope = $1 AND audience = $2 AND root_cause = $3
-                 RETURNING {LESSON_COLUMNS}"
+                "SELECT {LESSON_COLUMNS} FROM {p}memory_retire($1, $2, $3, $4)"
             )),
         }
     }
@@ -238,35 +197,14 @@ impl PgMemory {
         tx.commit().await.map_err(classify)
     }
 
-    /// `record`, inside one transaction: the lock, the count, the upsert, the stored row.
+    /// `record`: one call of `memory_record`, which takes the audience's lock, checks the limit
+    /// and upserts.
     async fn record_stored(&self, prepared: &Lesson) -> MemoryResult<Lesson> {
-        let mut client = self.pool.get().await.map_err(MemoryError::backend)?;
-        let tx = client.transaction().await.map_err(MemoryError::backend)?;
+        let client = self.pool.get().await.map_err(MemoryError::backend)?;
         let scope = self.scope.as_str().to_owned();
         let audience = prepared.audience.as_str().to_owned();
-        let stmt = tx
-            .prepare_cached(&self.sql.lock_scope_audience)
-            .await
-            .map_err(MemoryError::backend)?;
-        tx.execute(&stmt, &[&scope, &audience])
-            .await
-            .map_err(MemoryError::backend)?;
-        let stmt = tx
-            .prepare_cached(&self.sql.served)
-            .await
-            .map_err(MemoryError::backend)?;
-        let row = tx
-            .query_one(&stmt, &[&scope, &audience, &prepared.root_cause])
-            .await
-            .map_err(MemoryError::backend)?;
-        let served: i64 = decode(&row, "served")?;
-        let mine: Option<String> = decode(&row, "mine")?;
         let limit = self.settings.limits.lessons_per_audience;
-        let already_served = mine.as_deref() == Some("active");
-        if !already_served && served >= limit as i64 {
-            // The dropped transaction rolls back: a refusal stores nothing.
-            return Err(MemoryError::AudienceFull { limit });
-        }
+        let limit_sql = i64::try_from(limit).unwrap_or(i64::MAX);
         let anchors = Value::Array(
             prepared
                 .anchors
@@ -296,18 +234,25 @@ impl PgMemory {
             &state,
             &created,
             &updated,
+            &limit_sql,
         ];
-        let stmt = tx
-            .prepare_cached(&self.sql.upsert)
+        let stmt = client
+            .prepare_cached(&self.sql.record)
             .await
             .map_err(MemoryError::backend)?;
-        let row = tx
+        let row = client
             .query_one(&stmt, params)
             .await
             .map_err(MemoryError::backend)?;
-        let lesson = lesson_from_row(&row)?;
-        tx.commit().await.map_err(MemoryError::backend)?;
-        Ok(lesson)
+        let outcome: String = decode(&row, "outcome")?;
+        match outcome.as_str() {
+            "ok" => lesson_from_row(&row),
+            // A refusal stores nothing.
+            "full" => Err(MemoryError::AudienceFull { limit }),
+            other => Err(corrupt(format!(
+                "memory_record answered the unknown outcome {other:?}"
+            ))),
+        }
     }
 
     async fn recall_stored(&self, audience: &str) -> MemoryResult<Vec<Lesson>> {

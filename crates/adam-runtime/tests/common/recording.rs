@@ -24,7 +24,7 @@ pub enum Written {
     /// A run's initial state ([`Store::create_run`]).
     Created(Value),
     /// A successful commit's whole update: the state, the head and the body.
-    Committed(RunUpdate),
+    Committed(Box<RunUpdate>),
 }
 
 /// Wraps a store and keeps what the runtime wrote through it.
@@ -82,7 +82,7 @@ impl RecordingStore {
         self.written()
             .into_iter()
             .filter_map(|written| match written {
-                Written::Committed(update) => Some(update),
+                Written::Committed(update) => Some(*update),
                 Written::Created(_) => None,
             })
             .collect()
@@ -198,7 +198,7 @@ impl Store for RecordingStore {
         let record = self.inner.commit_run(id, expected_version, update).await?;
         // One lock order for both, so the n-th `Committed` and the n-th run stay paired.
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        written.push(Written::Committed(recorded));
+        written.push(Written::Committed(Box::new(recorded)));
         self.committed_runs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

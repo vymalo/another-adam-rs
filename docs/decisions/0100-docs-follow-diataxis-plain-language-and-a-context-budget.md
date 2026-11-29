@@ -43,11 +43,11 @@ What this change moved, split or created:
 
 | From | To | Mode |
 |---|---|---|
-| `docs/getting-started.md`, `docs/guides/try-the-agents.md` | `docs/tutorials/` | tutorial |
-| the other twelve `docs/guides/` pages, `docs/contributing.md`, `docs/skills.md`, `docs/writing-docs.md` | `docs/how-to/` (`install-the-adam-skills.md`, `write-these-docs.md`, `contribute.md`) | how-to |
-| `docs/concepts.md` | `docs/explanation/concepts.md`, with its glossary in `docs/reference/glossary.md` | explanation, reference |
-| `docs/roadmap.md` | `docs/reference/roadmap.md` | reference |
-| `docs/guides/releases.md` | `docs/how-to/releases.md` (pin and check), `docs/explanation/how-a-release-happens.md`, `docs/reference/release-artifacts.md` | how-to, explanation, reference |
+| `docs/tutorials/getting-started.md`, `docs/tutorials/try-the-agents.md` | `docs/tutorials/` | tutorial |
+| the other twelve `docs/guides/` pages, `docs/how-to/contribute.md`, `docs/how-to/install-the-adam-skills.md`, `docs/how-to/write-these-docs.md` | `docs/how-to/` (`install-the-adam-skills.md`, `write-these-docs.md`, `contribute.md`) | how-to |
+| `docs/explanation/concepts.md` | `docs/explanation/concepts.md`, with its glossary in `docs/reference/glossary.md` | explanation, reference |
+| `docs/reference/roadmap.md` | `docs/reference/roadmap.md` | reference |
+| `docs/how-to/releases.md` | `docs/how-to/releases.md` (pin and check), `docs/explanation/how-a-release-happens.md`, `docs/reference/release-artifacts.md` | how-to, explanation, reference |
 | the layout table of `CLAUDE.md` | `docs/reference/repository-layout.md` | reference |
 
 ## Options considered

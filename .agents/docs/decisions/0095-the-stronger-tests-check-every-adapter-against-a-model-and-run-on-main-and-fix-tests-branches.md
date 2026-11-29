@@ -1,0 +1,247 @@
+# 0095: the evidence, the design details and the proofs
+
+For people: [0095. The stronger tests check every adapter against one model](../../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md),
+which states the decisions. This page holds what the suites build on (`path:line`), the numbers a budget starts from,
+the third-party facts with their sources, the invariant-to-case map, and each slice's proof. It extends
+[0094's page](0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
+
+Surveyed at `origin/main` `444245f1` on 2026-11-29. **ADR 0094's code is not on `main` at this commit**: the B1 harnesses,
+the pgmq path and the phase F and G numbers are on the branch `claude/thin-adapters` (`4ce62405`, `7b8a1abd`, `4f47f98d`).
+Their paths below are marked *(0094 branch)*. Re-read every line number before a slice.
+
+## What exists today
+
+| Piece | Where | Use in this ADR |
+|---|---|---|
+| `store_conformance!` (51 cases, one `#[tokio::test]` each) | `crates/adam-store-testkit/src/lib.rs:50` | stays on every pull request (people page, 5) |
+| `blob_`, `body_`, `activity_`, `worker_leases_`, `pool_stats_` conformance; `BLOB_SUITE` lock | `lib.rs:162`, `:198`, `:297`, `:244`, `:4282`; `:360` | stay; the property suite takes the lock for sweeps |
+| The six race cases | `concurrent_commits_single_winner` `:1932`, `journal_concurrent_writers_agree` `:2119`, `claim_is_exclusive_under_concurrency` `:2396`, `pinned_claims_are_exclusive_and_stable_under_concurrency` `:3008`, `conversation_race_single_winner` `:3175`, `push_claim_is_exclusive_under_concurrency` `:3561` | take `Load { workers, rounds }` (T7) |
+| `FaultyStore`: fail the n-th call, `Mode::Before` or `Mode::After` (lost acknowledgement), run-scoped | `crates/adam-store-testkit/src/fault.rs:164` (`fail_after_apply` `:195`, `fail_run_after_apply` `:214`, `Mode` `:109`, `Method` `:47`) | layer 1 of the fault suite |
+| `CountingStore` | `crates/adam-store-testkit/src/counting.rs:74` | counts calls and state bytes, not statements |
+| Memory testkits: `si_memory_conformance!`, `memory_conformance!`, `evidence_conformance!`, the sixteen-writers cases | `crates/adam-memory-testkit/src/lib.rs:1398`, `:1580`, `:2415`; `:778`, `:1354`, `:2370` | T6 |
+| The in-memory store | `crates/adam-core/src/store/memory.rs:21` (one `Mutex<Inner>`) | an adapter under test; **not** the model |
+| `test_env`, `require_db` | `crates/adam-core/src/testing.rs:39` | every new database case uses it (Rule 7) |
+| `proptest` | root `Cargo.toml:136`; `proptest!` in `crates/adam-store-mongodb/src/codec.rs:216` and 18 other files | unit properties stay on pull requests |
+| A killed process proved by the OS | `crates/adam-store-sqlite/tests/process.rs` (re-executes the test binary with `--ignored --exact`, `SIGKILL`) | the model for the client-kill case |
+| nextest profiles `default`, `ci`; group `store-global-sweeps` by name filter | `.config/nextest.toml:34`, `:51`; a test that purges carries `purge` in its name | the sweep property carries `purge` |
+| The main-only gate that opens and closes an issue | `.github/workflows/ci.yml:564` (`coverage`, `queue: max` `:574`), `:648` open, `:664` close | the model of the red-main job |
+| The conformance archive and arms | `ci.yml:448`, `:476` | the `stronger` archive follows it |
+| Database images | `compose.yaml:28` (PostgreSQL 18.7 by digest), `:46` (**`mongo:7`**), `:57` (Redis 8.2); CI: MongoDB 5.0 and 8.0 (`ci.yml:476`), coverage 8.0 | the stronger job runs MongoDB 5.0 and 8.0 like the conformance arms; compose is 7: see Questions |
+| B1 harnesses, `ADAM_B1_N`, `ADAM_B1_ASSERT`, the min column *(0094 branch)* | `crates/adam-store-postgres/tests/baseline.rs`, `crates/adam-store-sqlite/tests/baseline.rs`, `crates/adam-store-mongodb/tests/baseline.rs`, `memory_baseline.rs`, `crates/adam-memory-redis/tests/baseline.rs` | become the performance gate |
+| PostgreSQL concurrency cases and lock-mode test *(0094 branch)* | `crates/adam-store-postgres/tests/concurrency.rs` (`concurrent_commits_single_winner`, `two_claimers_never_both_own_a_lease`, `a_commit_locks_the_run_before_it_writes`, `each_write_function_takes_the_weakest_lock_that_serialises_it`, `blocked` helper at `:421`) | the deterministic gates generalise `blocked` |
+| The pgmq path *(0094 branch)* | `crates/adam-store-postgres/src/queued.rs`, feature `pgmq`, `ADAM_STORE_WRITE_PATH` | the same suites run with `queue` when it merges |
+| The caller's clock is an argument | `claim_due(.., now, ttl, ..)`, `renew_lease(.., now, ttl)` (`crates/adam-core/src/store/mod.rs:858`, `:871`) | skew is injectable with no server clock |
+
+`docs/how-to/testing.md` has no page here yet (`.agents/docs/how-to/testing.md` does not exist); T5 creates the pair.
+
+## The model and the property harness (T1)
+
+* **Where.** `crates/adam-store-testkit/src/model.rs` (the model), `src/properties.rs` (generator, runner, the macro
+  `store_properties!(make)`). The testkit gains `proptest` and `proptest-state-machine` as dependencies behind its own
+  feature `stronger`; adapter crates add `stronger = ["adam-store-testkit/stronger"]` and
+  `[[test]] name = "stronger_properties" required-features = ["stronger"]`. Without the feature the target is not
+  built (*verified 2026-11-29*, below), so the PR build is unchanged.
+* **The model** keeps `BTreeMap`s: runs (record, lease holder and expiry, owner pin, open key), journal `(run, seq)`,
+  bodies `(run, generation, idx)`, blobs and `run_blobs`, push configs `(run, id)`. It applies the contract of the `Store`
+  trait documentation (`crates/adam-core/src/store/mod.rs`): the version compare, first-writer-wins journal, claim rules,
+  one open run per conversation, purge. It returns the `StoreError` **class** (Rule 6), never an adapter's variant.
+* **Operations** (an enum, closed): `Create`, `Commit { run, version: Right | Stale | Future, update, key }`,
+  `Retry(n)` (resend operation n with the same write key), `JournalPut`, `Claim`, `Renew`, `Release`, `ReleaseWorker`,
+  the reads, `Push*`, `PutBlob`, `GcBody`, `Advance(duration)`, `Crash(n)`. A **crash** at operation n is an
+  *ambiguous outcome*: the model forks into "applied" and "not applied"; after it the harness reads the run through the
+  adapter, and the observed state must equal one fork, which then becomes the model's state. A third state fails.
+* **Comparison.** After each step: the answer's value or error class, plus the run's record by `load_run`. At the end of
+  the sequence: every run, journal, body, blob reference and push config through the listing calls. Timestamps are
+  compared at the millisecond (the conformance suite already pins that precision).
+* **Shrinking and seeds.** proptest's state-machine shrinking (below) removes transitions from the end, then shrinks
+  the rest from the front. The runner prints the seed at the start; `ADAM_TEST_SEED` fixes it (set through the
+  runner's configuration: whether `Config` has a fixed-seed field in the pinned proptest is *unverified*, check
+  `Cargo.lock`). Failures persist to `proptest-regressions/` next to the test, **committed** (the fix PR adds the file).
+* **Counts.** `ADAM_TEST_CASES` (cases) and `ADAM_TEST_MAX_OPS` (sequence length), read by the harness, not by
+  proptest's own variable: main 4096 and 80; `--full` 1024 and 60; default 256 and 40; `--quick` 32 and 20. Time check at
+  T1: a PostgreSQL operation costs 0.1 to 1.2 ms (B1 phase F, table below), so 4096 x 40 = 164,000 calls is about 1 to 3
+  minutes; the 15-minute limit leaves room for MongoDB and a loaded runner.
+* **Isolation.** A case creates its own agent name; runs of a case never see another's. The sweep property (purge,
+  blobs) is its own test named with `purge`, so the nextest group serializes it.
+
+## The concurrency suite (T2)
+
+The case functions are `pub async fn name(store: DynStore, load: Load)` in the testkit; `store_conformance!` calls them
+with `Load::SMOKE` (8 workers, 1 round), `store_races!` with the main load.
+
+| Invariant (0094 decision 2) | Case | Check |
+|---|---|---|
+| no lost write | `no_lost_write` | N workers each read the run, append their id to its state and commit at the version they read, reloading on `Conflict`; the final state holds every id once and the version is 1 + N |
+| no double apply | `one_write_key_applies_once` | N tasks send one commit with one write key; exactly one version step, every task gets the same record (K1) |
+| a defined order | `versions_have_no_gap`, `journal_seq_has_no_gap` | commits and journal appends from N workers; versions 1..n, seq 0..n-1, no repeat; `journal_list` is ordered |
+| one open run per conversation | `conversation_race_single_winner` (kept), `a_closing_commit_races_a_create` | N creates: one `Ok`, N-1 `ConversationBusy`; a create racing the commit that closes the run is either busy or a new run, never two open |
+| one owner per lease | `claim_is_exclusive` (kept), `renew_and_expiry_race`, `a_stale_owner_is_refused` | N claimants, one winner; claim, renew, release with a short ttl and a stepped clock: at each read the store names at most one holder; a non-owner renew is `false` |
+| a refused write changes nothing | `a_loser_leaves_no_trace` | losing commits carry a head, body rows, blob references and a push progress; the final state equals the winner's alone (compared with a sequential run of the winner) |
+
+Extra shapes: **more workers than the pool** (N = 32 against the pool of 4, ADR 0092: a bound of 30 s per round turns a
+deadlock into a failure); **two store instances** on one database (two pools, as two processes); **a scheduler shim** for
+`MemoryStore` and SQLite: a wrapper that awaits a seeded gate before and after each call, so the order of calls between
+tasks is a function of the seed (deterministic between calls, not inside one). **PostgreSQL gates** (extension of `blocked`
+at `tests/concurrency.rs:421` *(0094 branch)*): a second connection holds `FOR UPDATE` on the run row; the test starts the
+call, polls `pg_locks` until it waits, releases, and checks the outcome. MongoDB and Redis have no gate: barrier and rounds.
+`loom`: not adopted (people page); revisit if a lock-free structure is added.
+
+## The fault suite (T3)
+
+* **Sweep.** For a scripted run of K store calls (create, claims, K1 commits with bodies, journal appends, a release),
+  for each index n in 1..=K and each `Mode`, wrap the store in `FaultyStore` (`fail_run_after_apply`, `fail_run`), run the
+  runtime's retry path, and compare the final state with the fault-free run's. With K1 the two are equal.
+* **Proxy.** A compose profile `faults` adds toxiproxy in front of PostgreSQL, MongoDB and Redis (ports of their own, the
+  stack's ports stay). The harness drives the HTTP API (`POST /proxies/{proxy}/toxics`, no client crate): `reset_peer` on
+  the `upstream` stream is a request lost, on the `downstream` stream a lost acknowledgement, `timeout` and `latency`
+  past `ADAM_PG_STATEMENT_TIMEOUT_MS` a stall; `limit_data` cuts mid-message. Each operation of the trait is run under each toxic; the
+  next call, with the same write key, must give the answer the table of the people page (2) allows; `pool_numbers`
+  (`the_pool_numbers_are_coherent`, `lib.rs:4230`) must be coherent afterwards (no leaked connection).
+* **Kills.** (a) a backend terminated (`pg_terminate_backend`) while a function waits on a gate: the state is the one
+  before; (b) the database container killed (`kill -9`) after M acknowledged commits and restarted: all M are there. **This
+  leg needs `fsync = on` and `synchronous_commit = on`**, the image's defaults: B1 ran with both off, the fault job
+  must not; MongoDB's acknowledgement level for (b) is *unverified* (read the driver's write concern in
+  `crates/adam-store-mongodb/src/lib.rs` before the case); (c) a child process re-executed as `process.rs` does, killed at
+  a random operation of a loop, the parent checks the acknowledged operations it was told about.
+* **MongoDB mid-commit.** The commit with a body is several commands with a compensation (0094 page, *the other
+  adapters*). The proxy cannot cut between two commands, so the case uses a counting hook that fails the n-th command
+  (the driver's command events cannot fail a call: the case wraps the collection calls in a fault shim of the adapter's
+  own, a test-only seam) and checks the repair path for a head newer than its body. MongoDB's `failCommand` fail point
+  (`configureFailPoint`, needs a server flag) is the alternative; it is *unverified* and not used until read.
+* **Clock skew.** Workers pass `now` offset by +-2 ttl, +-1 h, a step backwards, and equal instants; the property and
+  concurrency cases run again under each offset. What must hold is the people page's (2). A fast clock steals a lease
+  early by design; the old owner's commit is refused by the version.
+* **Lossy notifier.** A `Notifier` wrapper drops, duplicates and delays signals (`crates/adam-notify-testkit`); a run must
+  still progress by polling (Rule 5).
+
+## The performance gate (T4)
+
+* **Files.** `crates/<adapter>/tests/budgets.toml`: per operation, `max_statements` (exact) and `max_ratio` (to
+  `load_run`; for Redis memory, to `recall`). The gate is the existing harness plus a checker; `ADAM_B1_ASSERT=1` stays
+  as the inner statement assertion. The harness writes `b1.json` (min, p50, p99, count per operation); the job uploads it.
+* **The rule.** `ratio = min(op) / min(reference)`, both over `ADAM_B1_N` = 500 calls (300 for MongoDB and Redis) in
+  one process on one database; run twice, take each operation's lower ratio; red only above `max_ratio`. Statements are
+  not noise-tolerant: they are the same on every machine, so any rise is red.
+* **First budgets.** Recorded at T4 from three clean runs of the job on the CI runner: `max_ratio` = twice the highest
+  of the three. Phase F's numbers give the scale (PostgreSQL 18.7, release build, min over 500, best of two, a shared
+  4 vCPU VM; `load_run` 91 us):
+
+  | Operation | min after (us) | ratio to `load_run` |
+  |---|---:|---:|
+  | `commit_run`: headless | 336 | 3.7 |
+  | `commit_run`: head and first body (8 rows) | 696 | 7.6 |
+  | `journal_put`: new entry | 296 | 3.3 |
+  | `claim_due` (limit 1) | 882 | 9.7 |
+  | `put_blob` (4 KiB) | 235 | 2.6 |
+  | `gc_body` (nothing to collect) | about 100 (phase G) | 1.1 |
+  | `purge_finished` (5 runs) | 463 | 5.1 |
+  | memory `record` | 332 | 3.6 |
+
+  These are scale, not budgets: the budgets are the CI runner's own numbers. Statements: 1 for every PostgreSQL operation
+  (the non-determinism row reads 0 because `pg_stat_statements` does not record a failed statement: the gate asserts
+  "at most 1").
+* **pg_stat_statements in CI.** A service container takes an image and `options` (docker-create flags), not a server
+  command (*unverified*: not re-read for this ADR), so the job starts the digest-pinned PostgreSQL 18.7 image itself:
+  `docker run -d postgres:18.7@sha256:64c8b0d3... -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=top`,
+  then `CREATE EXTENSION`. The extension is in the official image (the harness already runs
+  `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`, *0094 branch*). Locally, `dev/compose.stronger.yaml` is a compose
+  override with the same command, in the pattern of `dev/compose.hooks.yaml`.
+* **The queue path** has its own table (phase F: 4 to 6 ms p50 over the direct path, 13 to 18 statements) and is gated only
+  when `pgmq` is built; a budget is a ceiling, not a promise that the queue ships.
+
+## The workflow, the script and the red-main loop (T5)
+
+* **Workflow** `.github/workflows/stronger.yml`: `on: push: branches: [main, 'fix/tests/**']` with `paths-ignore` for
+  docs, plus `workflow_dispatch`. No `pull_request`. `concurrency: group: stronger-${{ github.ref }}`,
+  `cancel-in-progress: false` (a pending run is replaced by GitHub, 0084; `queue: max` as the coverage job uses
+  would test every merge and cost the minutes of every merge: not chosen, see Questions).
+  Jobs: `archive` (build once with `--features` the three `stronger` features), then legs
+  `properties` (matrix: memory, sqlite, postgres, mongodb 5.0 and 8.0, redis), `races`, `faults` (compose `faults` profile),
+  `perf` (own PostgreSQL), `issue` (`needs` all, `if: always()`). Limits: each leg 45 minutes, the properties 15, races 10,
+  faults 20, perf 10 in the plan; the workflow under 45 minutes wall.
+* **nextest.** Profile `stronger`: `retries = 0`, `fail-fast = false`, `slow-timeout = { period = "60s", terminate-after = 20 }`,
+  and the filter `-E 'binary(~stronger_)'` passed on the command line. A per-profile `default-filter` is *unverified*
+  (the configuration page does not mention it); the command-line filter is used instead.
+* **Script** `tools/stronger-tests.sh [--quick|--full] [--only postgres|sqlite|mongodb|redis|memory|faults|perf]`: picks
+  `docker compose` or `podman compose` (whichever is installed; the stack is the same file), starts the services, exports
+  the `ADAM_TEST_*` variables of `docs/how-to/testing.md`, sets the counts, runs `cargo nextest run --profile stronger
+  --features ...`, and stops what it started. POSIX sh, `shellcheck` clean.
+* **Issue steps** copy `ci.yml:648` and `:664`: title `the stronger tests are red on main`, the body names the run, the
+  failing cases with their seeds (from the `--no-fail-fast` output) and `git log <last green>..<sha>`. The "last green" is
+  stored as the issue's closing comment. The `fix/tests/**` runs never open or close the issue (`if: github.ref == 'refs/heads/main'`).
+* **Merging a fix.** Whether the branch ruleset can require the `stronger` check on a pull request whose run was a
+  `push` (the check attaches to the head commit's sha) is *unverified* and is the owner's setting: without it, "merge when
+  green" is the author's duty, stated in `CONTRIBUTING.md` (T5 edits it, with `docs/how-to/testing.md` and its new agent page).
+
+## Invariants to check when a slice changes
+
+1. The stronger targets are not built without the feature (`cargo nextest run --workspace --locked --features <CLAUDE.md line>` lists none of them).
+2. No new case skips: each is gated with `test_env` (Rule 7), and the job sets `ADAM_TEST_REQUIRE_DB=1`.
+3. No `retries`, no `#[ignore]` on a stronger case, no `skip`: grep the workflow and the profile.
+4. A budget is never raised in the same pull request as the code it measures without the pull request saying why.
+5. The model is not derived from `MemoryStore`; `MemoryStore` has its own `store_properties!` run.
+6. Every random choice comes from the printed seed.
+
+## Evidence (third-party facts)
+
+| Claim | Status | Source |
+|---|---|---|
+| `proptest-state-machine`: a `ReferenceStateMachine` (State, Transition) and a `StateMachineTest` bound to the system; `prop_state_machine!` runs sequences (`sequential 1..20`); shrinking removes transitions from the end, shrinks the rest from the front, then the initial state; preconditions keep shrunk sequences valid | *verified 2026-11-29* | https://proptest-rs.github.io/proptest/proptest/state-machine.html |
+| proptest saves the **seed** of a failing case in a `proptest-regressions` tree named after the source file, replays it before new cases, and recommends committing it | *verified 2026-11-29* | https://proptest-rs.github.io/proptest/proptest/failure-persistence.html |
+| `PROPTEST_CASES`, the default case count, and a fixed-seed `Config` field | *unverified* (the page is silent); the harness reads its own variables | the same page |
+| toxiproxy toxics `latency`, `bandwidth`, `slow_close`, `timeout`, `reset_peer`, `slicer`, `limit_data`, `packet_loss`; the HTTP API on port 8474 (`POST /proxies/{proxy}/toxics`, `stream` `upstream`/`downstream`, `toxicity`); `down` is a proxy disabled | *verified 2026-11-29* | https://github.com/Shopify/toxiproxy |
+| toxiproxy's container image name, tag and digest | *unverified*: T3 pins it by tag and digest after reading the registry, as `compose.yaml` does for the others | — |
+| loom permutes concurrent executions of a test under the C11 memory model, with state reduction; `SeqCst` loads and stores are treated as `AcqRel`; some executions (load buffering) are not explored; run with `RUSTFLAGS="--cfg loom"`. The README says nothing on I/O or a server or an async runtime | *verified 2026-11-29* (limits), *unverified* (that it cannot model them: inferred from the README's silence and its scope) | https://github.com/tokio-rs/loom |
+| `required-features` on a `[[test]]` target: if a listed feature is off the target is skipped and not built | *verified 2026-11-29* | https://doc.rust-lang.org/cargo/reference/cargo-targets.html |
+| nextest profiles are selected with `-P`/`--profile`; `retries` is a profile key that the command line overrides | *verified 2026-11-29* | https://nexte.st/docs/configuration/ |
+| nextest `default-filter` per profile; filtersets with `-E` (the repository already uses `-E` on the command line and `filter =` in `.config/nextest.toml`) | `default-filter` *unverified*; `-E` use is the repository's own, `ci.yml:553` | — |
+| A GitHub Actions service container cannot be given server arguments | *unverified* | — |
+| A branch rule can require a check produced by a `push`-triggered workflow on a pull request's head commit | *unverified* | — |
+| `pg_stat_statements` counts a statement only when it succeeds; `track = top` counts the client's statements, `all` the nested ones | *verified 2026-11-29* (0094's page, the PostgreSQL 18 manual) | https://www.postgresql.org/docs/18/pgstatstatements.html |
+
+## Slice proofs
+
+| Slice | Decisive cases | Broken on purpose (each must fail the named suite) |
+|---|---|---|
+| T1 | `store_properties!` green on memory, SQLite, PostgreSQL, MongoDB at the main counts, three seeds; the model's own tests (its answers on the conformance sequences equal `MemoryStore`'s) | the commit's version compare removed; `first-writer-wins` replaced by overwrite in the journal; `claim_due` ignoring the lease; the open key not enforced; `purge` removing a referenced blob; a `Crash` resolved to a third state |
+| T5 | a dry run on a `fix/tests/t5-dry-run` branch; a throwaway red branch (a mutation) opens the issue on a run of `main`'s configuration through `workflow_dispatch`, the next green run closes it | the issue step's `if`; a deleted label |
+| T2 | the table above; the PostgreSQL gates; 32 workers on 4 connections | `FOR NO KEY UPDATE` removed from `commit_run`; `SKIP LOCKED` removed from a claim; the write-key compare removed (0094's K1 mutation); the key compared but not stored; the run lock removed from `journal_put`. Each caught in 20 of 20 job runs; the gate cases catch the lock ones on the first run |
+| T3 | the sweep green; the proxy cases per toxic; the kills; the skew re-runs | the write key not stored (a lost-ack retry double applies); a head committed without its body; a lease renew that ignores the owner; a pool that leaks on a reset |
+| T4 | the gate on all adapters; five consecutive runs of the job on the CI runner with no red | an added statement to `commit_run` (red on the exact count); a deliberately slow function (a `pg_sleep(0.002)`: red on the ratio) |
+| T6 | a model for `Memory`, `SiMemory`, `Evidence`; 32 writers on one audience stay within the limit on PostgreSQL, MongoDB, Redis, memory | the limit checked after the write (0094's M1 mutation); MongoDB's old load-and-replace form |
+| T7 | the six race cases and the sixteen-writers cases take `Load`; green on `main` twice | — |
+
+## What complicates the plan
+
+1. **0094 is not merged.** The model needs K1's semantics (a retry with the same key returns the record) and the order
+   rules; the queue path and the B1 harnesses are on `claude/thin-adapters`. T1 waits for the merge.
+2. **MongoDB has no transactions** and its commit with a body is several commands; "never torn" is checked through the
+   repair path, and the model's "applied or not" fork may be a third, repairable state for a moment. The case reads
+   through the repair before it compares. The MongoDB memory is one document now (0094 phase E), so its limit is exact.
+3. **`MemoryStore` is itself a store**, so the model cannot be its copy; the model is written from the trait's text, and a
+   disagreement is first read as a defect in the doc comment of the trait, then in the code.
+4. **Timestamps** have millisecond precision (conformance pins it); the model truncates the same way and the clock
+   steps are whole milliseconds.
+5. **Sweeps are global**: `purge_*` and blob sweeps delete across agents, so they cannot share a database with the
+   parallel property; the `purge` name convention puts them in the one-thread group (`.config/nextest.toml:34`).
+6. **A race has no seed.** A sequential property replays exactly; a concurrency round replays its operations, not the
+   server's scheduling. A failed round is therefore turned into a gated, deterministic case in the fix (people page, 4).
+7. **`compose.yaml` runs `mongo:7`**, CI runs 5.0 and 8.0: a local green on 7 does not prove 5.0. The script can take
+   `MONGODB_IMAGE` (the compose file already reads port variables); changing the compose image is not part of this ADR.
+8. **B1 ran with `fsync = off`**: its latencies are not a guide for the kill leg, which needs durability on.
+9. **Runner cost**: about 40 runner-minutes a push (legs in parallel, 6 to 8 legs), against the coverage job's 60-minute limit.
+10. **`podman compose`** is a thin front over a compose provider; whether the healthchecks and `--wait` behave as with
+    docker is *unverified* here; the script waits itself (`pg_isready`, `mongosh ping`, `redis-cli ping`) rather than rely on `--wait`.
+
+## Questions for the owner
+
+1. **Scope of "all tests".** This ADR redoes the persistence layer (store, memory, evidence, notifier). Do the
+   runtime, A2A, model-client and tool suites get the same treatment in a later ADR, or is it not wanted?
+2. **A queued run per merge or the newest only.** Testing every merge to `main` (`queue: max`) costs the minutes of
+   every merge and names the guilty commit; the newest-only default is cheaper and names a range. Chosen: newest only.
+3. **A required check on the fix branch's pull request** (ruleset setting; unverified that a push run can satisfy it).
+4. **A nightly deep run on `main`** at ten times the counts (the owner said `main` and `fix/tests/*`; a schedule on `main`
+   fits, but it was not asked for). Not included.
+5. **`workflow_dispatch` on any ref**, so an author can run the suite on a branch without opening `fix/tests/*`. Included
+   as a convenience; remove if "only main and fix/tests/*" is meant strictly.
+6. **The compose MongoDB version** (7) against CI's 5.0 and 8.0.

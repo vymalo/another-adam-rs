@@ -447,6 +447,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-config"
+version = "0.7.0"
+dependencies = [
+ "adam-error",
+ "secrecy",
+ "serde-saphyr 1.3.0",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "adam-confine"
 version = "0.7.0"
 dependencies = [
@@ -819,11 +831,33 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "jiff",
+ "proptest",
  "secrecy",
  "serde",
  "serde_json",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "adam-model-http"
+version = "0.7.0"
+dependencies = [
+ "adam-error",
+ "adam-model",
+ "bytes",
+ "futures",
+ "httpdate",
+ "memchr",
+ "proptest",
+ "reqwest",
+ "rustls",
+ "secrecy",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "wiremock",
 ]
 
 [[package]]
@@ -850,23 +884,51 @@ dependencies = [
  "adam-core",
  "adam-error",
  "adam-model",
+ "adam-model-http",
+ "adam-model-testkit",
  "async-trait",
  "base64 0.22.1",
- "bytes",
  "futures",
  "httpdate",
  "jiff",
- "memchr",
  "proptest",
  "reqwest",
  "rustls",
  "secrecy",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "thiserror",
  "tokio",
  "tracing",
+ "wiremock",
+]
+
+[[package]]
+name = "adam-model-responses"
+version = "0.7.0"
+dependencies = [
+ "adam-model",
+ "adam-model-http",
+ "adam-model-testkit",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "reqwest",
+ "secrecy",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "wiremock",
+]
+
+[[package]]
+name = "adam-model-testkit"
+version = "0.7.0"
+dependencies = [
+ "adam-model",
+ "futures",
+ "serde_json",
+ "tokio",
  "wiremock",
 ]
 
@@ -1147,6 +1209,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+ "tracing",
  "url",
  "uuid",
 ]
@@ -2068,9 +2131,9 @@ dependencies = [
 
 [[package]]
 name = "curve25519-dalek"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5eed333089e2e1c1ac8c6c0398e5e2497b4c9926ca6d0365ed1e099afa5bc23"
+checksum = "94c1aa5a9b7626ed65ac0cf5ea9d4f1547af89017fbac20bd4de40022fff516f"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
@@ -2853,6 +2916,15 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash 0.2.0",
+]
+
+[[package]]
+name = "hashlink"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb"
+dependencies = [
+ "hashbrown 0.17.1",
 ]
 
 [[package]]
@@ -4842,6 +4914,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "ryu",
+ "sha1_smol",
  "socket2",
  "tokio",
  "tokio-rustls",
@@ -5034,6 +5107,7 @@ dependencies = [
  "bitflags 2.13.2",
  "fallible-iterator 0.3.0",
  "fallible-streaming-iterator",
+ "hashlink",
  "libsqlite3-sys",
  "smallvec",
 ]
@@ -5477,6 +5551,12 @@ dependencies = [
  "cpufeatures 0.3.1",
  "digest 0.11.3",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"

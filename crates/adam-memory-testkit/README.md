@@ -150,6 +150,31 @@ The cases are also plain functions in `reviewer_cases` taking a `&dyn Reviewer`.
 | `the_same_candidate_twice_is_reviewed_independently` | a candidate, another, and the first again are each reviewed: no hidden state a re-review lacks |
 | `an_unreachable_reviewer_is_a_transient_error` (only with the second argument) | a reviewer that cannot answer is an `Err` of class `Transient`, never a verdict |
 
+## The promotion pass suite
+
+`promotion_pass_conformance!(make)` holds a `PromotionPass` (ADR 0096 slice P1) to the cases below. `make` is
+`fn(&PassFixture, &Script) -> DynPromotionPass`: it builds the adapter over the fixture's in-process L1, evidence and
+memory, judged by the script. `Script` says `Approve`, `Reject` or `Defer` by promotion id, can take the whole judge
+down (`set_down`), and records what it was asked (`asked`); `script.reviewer()` is the built-in adapter's judge, and
+`fixture.builtin(&script)` is the reference adapter. `PassStores` puts several fixtures (memory scopes) on one store.
+
+| Case | Proves |
+|---|---|
+| `the_same_evidence_twice_is_one_lesson` | two passes, in turn and at once, leave one lesson |
+| `a_rejected_candidate_is_never_served` | a reject writes nothing, is reported, and the next pass asks again |
+| `one_l1_scope_alone_is_never_a_candidate` | the judge is not asked |
+| `a_failed_judge_advances_nothing` | `Err` of class `Transient`, no lesson; the same input succeeds when the judge is back |
+| `a_verdict_that_breaks_the_rule_is_refused` | an approval for a problem the rule did not make a candidate writes nothing |
+| `a_deferred_candidate_is_judged_again` | asked again with nothing resubmitted by L1 |
+| `the_watermark_selects_what_l1_resubmits` | first pass sends all, the next only what changed, never backwards |
+| `two_scopes_never_see_each_other` | scope A's pass writes nothing in scope B, B does not count A's L1 scopes |
+
+Doubles, each failing one case (the testkit's `pass_tests` prove it): `pass_doubles::WatermarkAlwaysAdvances`
+(answers `Ok` with a moved watermark on a failure; `a_failed_judge_advances_nothing`), `records_on_reject`
+(`a_rejected_candidate_is_never_served`), `promotes_one_l1_scope_alone` (`one_l1_scope_alone_is_never_a_candidate`)
+and `TrustsAnyIdFromTheJudge` (`a_verdict_that_breaks_the_rule_is_refused`). The cases need `tokio` with `macros` and
+`rt-multi-thread`.
+
 ## `Plan`
 
 `Plan::default()` injects a scrubber that replaces `SECRET` (`"conformance-secret"`) with
@@ -303,7 +328,7 @@ implementation passes.
 
 `cargo test -p adam-memory-testkit` runs the doubles' rejection tests and the reference's passing
 cases. The suites themselves run in `adam-memory` (`tests/in_process.rs`, `tests/folder.rs`,
-`tests/lesson.rs`, `tests/evidence.rs`, `tests/promotion.rs`, `tests/promotion_wrapped.rs`, `tests/reviewer.rs`). The testkit's own `reviewer_tests` run the
+`tests/lesson.rs`, `tests/evidence.rs`, `tests/promotion.rs`, `tests/promotion_wrapped.rs`, `tests/reviewer.rs`, `tests/pass.rs`). The testkit's own `reviewer_tests` run the
 S4 proof end to end: `candidates` then `RejectAll` then `lesson_draft` leaves `InProcessMemory` empty, `ApproveAll`
 leaves one `Active` lesson (also after a retried pass), and `UnreachableReviewer` is an error of class `Transient`
 that records nothing.

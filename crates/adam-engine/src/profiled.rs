@@ -52,6 +52,10 @@ impl ModelClient for Profiled {
         self.inner.stream(req).await
     }
 
+    fn wire(&self) -> adam_model::Wire {
+        self.inner.wire()
+    }
+
     fn provider(&self) -> Option<&str> {
         self.inner.provider()
     }

@@ -412,3 +412,79 @@ async fn a_head_a_later_commit_did_not_rebuild_is_not_served() {
         "the rows stay for the next split"
     );
 }
+
+/// A store that last saw a long transcript sends only the rows after it, and a hint that turned out
+/// to be too high (another process compacted the run to a shorter generation meanwhile) is not
+/// trusted: the function answers `need_rows` and the store sends again from the real start, so the
+/// body is whole. Without that answer the rows between the real length and the hint are lost while
+/// the head claims them.
+#[tokio::test]
+async fn a_stale_body_hint_is_corrected_by_the_function() {
+    let Some(url) = support::test_url() else {
+        return;
+    };
+    let (pool, first, prefix, run) = setup(&url).await;
+    let second = PgStore::from_pool(pool.clone())
+        .with_table_prefix(&prefix)
+        .unwrap();
+    let messages = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let head = || json!({"v": 5, "body": {}});
+    // `first` writes eight rows: it now believes the run's body is eight long.
+    first
+        .commit_run(
+            run.id,
+            1,
+            RunUpdate::new(RunStatus::Runnable, json!({}))
+                .head(head())
+                .body(BodyWrite {
+                    generation: None,
+                    rows: rows(&messages),
+                    writer: Uuid::new_v4(),
+                }),
+        )
+        .await
+        .unwrap();
+    // `second` compacts to a new generation of two rows.
+    let compacted = Uuid::new_v4();
+    second
+        .commit_run(
+            run.id,
+            2,
+            RunUpdate::new(RunStatus::Runnable, json!({}))
+                .head(head())
+                .body(BodyWrite {
+                    generation: Some(compacted),
+                    rows: rows(&["x", "y"]),
+                    writer: Uuid::new_v4(),
+                }),
+        )
+        .await
+        .unwrap();
+    // `first` appends two rows to the run it believes holds eight: it sends from row 4 of 4... the
+    // function says the run holds two, and the store sends rows 2 and 3.
+    first
+        .commit_run(
+            run.id,
+            3,
+            RunUpdate::new(RunStatus::Runnable, json!({}))
+                .head(head())
+                .body(BodyWrite {
+                    generation: None,
+                    rows: rows(&["x", "y", "z", "w"]),
+                    writer: Uuid::new_v4(),
+                }),
+        )
+        .await
+        .unwrap();
+    let stored = first.load_run(run.id).await.unwrap().unwrap();
+    let (generation, len) = adam_core::store::head_body(&stored.state).expect("a head with a body");
+    assert_eq!((generation, len), (compacted, 4));
+    let body: Vec<_> = first
+        .body_list(run.id, compacted)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.message)
+        .collect();
+    assert_eq!(body, [json!("x"), json!("y"), json!("z"), json!("w")]);
+}

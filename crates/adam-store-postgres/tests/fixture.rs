@@ -1,6 +1,6 @@
 //! A database built by the previous (`sqlx`) release opens with no migration, and the upgrade to
 //! the current schema adds the head and the body (version 6), the functions step (version 7), the
-//! `served` column (version 8), the L2 memory table (version 10) and the journal's signature (version 11).
+//! `served` column (version 8), the L2 memory table (version 10), the journal's signature (version 11) and the write key with the commit, journal and `sched_at` functions (version 12, and 13 for the rest of the functions).
 //!
 //! `tests/fixtures/schema-v5.sql` is the schema exactly as that release emitted it. This applies it
 //! with `batch_execute` into a database of its own, opens the store **without calling `migrate`**
@@ -9,7 +9,7 @@
 
 mod support;
 
-use adam_core::{BodyRow, BodyWrite, NewRun, RunStatus, RunUpdate, Store};
+use adam_core::{BodyRow, BodyWrite, RunStatus, RunUpdate, Store};
 use adam_postgres::PgConfig;
 use adam_store_postgres::{PgStore, SCHEMA_VERSION};
 use serde_json::json;
@@ -64,16 +64,36 @@ async fn a_sqlx_migrated_database_opens_and_upgrades_to_the_head_and_body() {
         .expect("the version row")
         .get(0);
     assert_eq!(version, "5");
-    drop(client);
-
-    // No `migrate`: the fixture is what the old release left behind. A run can be created (the
-    // insert names no v6 column), but a read is the contract's read and needs the served column.
-    let store = PgStore::from_pool(PgConfig::parse(&url).expect("URL").pool(2).expect("pool"));
-    let run = store
-        .create_run(NewRun::new("fixture-agent", json!({"turn": 1})).conversation("c:1"))
+    // The old release's own insert: the run the new build finds after the upgrade. The new build's
+    // create is a call of the `sched_at` function (version 12), so it needs the migration too.
+    let run_id = Uuid::new_v4();
+    let created = jiff::Timestamp::now();
+    client
+        .execute(
+            "INSERT INTO adam_runs (id, agent, conversation_id, status, state, sched_at, version,
+                                    created_at, updated_at)
+             VALUES ($1, 'fixture-agent', 'c:1', 'runnable', $2, $3, 1, $3, $3)",
+            &[&run_id, &json!({"turn": 1}), &created],
+        )
         .await
         .expect("create a run in the old schema");
-    assert_eq!(run.version, 1);
+    drop(client);
+
+    // No `migrate`: the fixture is what the old release left behind. A read is the contract's read
+    // and needs the served column.
+    let store = PgStore::from_pool(PgConfig::parse(&url).expect("URL").pool(2).expect("pool"));
+    let run = adam_core::RunRecord {
+        id: adam_core::RunId(run_id),
+        agent: "fixture-agent".to_owned(),
+        conversation_id: Some("c:1".to_owned()),
+        parent_id: None,
+        status: RunStatus::Runnable,
+        state: json!({"turn": 1}),
+        wake_at: None,
+        version: 1,
+        created_at: adam_core::Timestamp(created),
+        updated_at: adam_core::Timestamp(created),
+    };
     assert!(
         store.load_run(run.id).await.is_err(),
         "a version 5 database has no served column: migrate before reading"
@@ -93,7 +113,7 @@ async fn a_sqlx_migrated_database_opens_and_upgrades_to_the_head_and_body() {
             .get(0)
     };
     assert_eq!(version, SCHEMA_VERSION.to_string());
-    assert_eq!(version, "11");
+    assert_eq!(version, "13");
 
     // The old run reads as it was written: no head, so the whole state is served.
     let loaded = store

@@ -13,6 +13,8 @@ Checked 2026-11-28 against `main` at `024ba0f5` plus this branch, by reading the
 | Store testkit | `store_conformance!` | `crates/adam-store-testkit/src/lib.rs:50` |
 | Notifier | `trait Notifier` | `crates/adam-runtime/src/notify.rs:68` |
 | Notifier testkit | `notifier_conformance!` | `crates/adam-notify-testkit/src/lib.rs:66` |
+| Model wires' shared HTTP | `HttpEndpoint` (credentials per call, the `401` retry, status mapping), `SseDecoder` | `crates/adam-model-http/src/client.rs:38`, `crates/adam-model-http/src/sse.rs:231` |
+| Model testkit | `model_client_conformance!` (`WireFixture`) | `crates/adam-model-testkit/src/lib.rs:163` |
 | Role | `enum Role` | `crates/adam-host/src/role.rs:21` |
 | Placement | `enum Placement` | `crates/adam-host/src/placement.rs:23` |
 | The whole process | `serve` | `crates/adam-service/src/serve.rs:735` |

@@ -256,7 +256,7 @@ jobs:
           key: ${{ matrix.target }}
       - run: cargo check -p adam-engine --locked --target ${{ matrix.target }}
 
-  # A host that installs its own TLS provider builds adam-model-openai and adam-model-oauth without their
+  # A host that installs its own TLS provider builds adam-model-openai, adam-model-responses and adam-model-oauth without their
   # defaults and must not link aws-lc-rs. The self-test plants it back and expects the check to fail.
   tls-provider:
     runs-on: ubuntu-latest
@@ -540,10 +540,17 @@ jobs:
           docker rm "$id" > /dev/null
           "$RUNNER_TEMP/github-mcp-server" --version
           echo "ADAM_TEST_GITHUB_MCP_SERVER=$RUNNER_TEMP/github-mcp-server" >> "$GITHUB_ENV"
+      # Extracted into the checkout's own `target/`, where the archive job built it: a test that
+      # reads a binary's path with `env!("CARGO_BIN_EXE_..")` (the ACP fake agent, adam-coder,
+      # adam-agent, run-signer, the hook and egress binaries) has that path baked in at build time,
+      # and a temporary extraction directory left it pointing at nothing. The `#[tool]` compile
+      # tests (`adam::ui`) are left to the `ui` job: trybuild builds a crate of its own, which needs
+      # the registry this job never fetches.
       - name: Tests (memory, Postgres, MongoDB, coder end to end)
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
-          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
+          --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --profile ci
+          -E 'not binary_id(adam::ui)'
       # Run the database suites a second time: this pass exercises migrate() on
       # an existing schema. The offline suites (coder end to end) do not repeat.
       - name: Database suites again, on the migrated schema
@@ -551,8 +558,49 @@ jobs:
         # nextest's.
         run: >-
           cargo nextest run --archive-file "$RUNNER_TEMP/adam-tests.tar.zst"
-          --workspace-remap "$GITHUB_WORKSPACE" --profile ci
+          --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --profile ci
           -E 'package(adam-store-postgres) | package(adam-store-mongodb) | package(adam-runtime) | package(adam-a2a-runtime) | package(adam-notify-postgres)'
+
+  # ADR 0094 Q1: the pgmq write path. pgmq is installed into the service's database as plain SQL
+  # (pgmq 1.13.2, `pgmq-extension/sql/pgmq.sql` at the release tag, checked by hash; *verified
+  # 2026-11-29*), then the queue cases and the whole store conformance run through the queue
+  # (`ADAM_STORE_WRITE_PATH=queue`). The feature is off in every other job, so the default build never
+  # sees it.
+  postgres-pgmq:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        # The same pinned image as every Postgres of CI (see `conformance`).
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: adam_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    env:
+      ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/adam_test
+      ADAM_TEST_REQUIRE_DB: "1"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install pgmq as plain SQL
+        run: |
+          set -eu
+          curl -fsSL -o "$RUNNER_TEMP/pgmq.sql" https://raw.githubusercontent.com/pgmq/pgmq/v1.13.2/pgmq-extension/sql/pgmq.sql
+          echo "35917a3c256ff13bbeced16852f92cbbc81531529a7ca611bef4376093d593bf  $RUNNER_TEMP/pgmq.sql" | sha256sum -c -
+          PGPASSWORD=postgres psql -h localhost -U postgres -d adam_test -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/pgmq.sql"
+      - name: The queue cases
+        run: cargo test -p adam-store-postgres --features pgmq --locked --test queue
+      - name: The store conformance through the queue
+        env:
+          ADAM_STORE_WRITE_PATH: queue
+        run: cargo test -p adam-store-postgres --features pgmq --locked --test conformance
 
   # Line coverage of the whole workspace against the newest servers. The lcov
   # file is an artifact; the summary is on the run page; the gate ratchets.

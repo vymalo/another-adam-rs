@@ -43,6 +43,7 @@ version newer than the binary's is refused ([store adapters](store-adapters.md#s
 | `ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS` | **Postgres only**: an idle connection above the minimum is closed after this; `0` never, up to 2592000000 | `0` |
 | `ADAM_DATABASE_POOL_MAX_LIFETIME_MS` | **Postgres only**: a connection is replaced after this; `0` never, up to 2592000000 | `0` |
 | `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | **Postgres only**: `SET LOCAL statement_timeout` in each transaction the store opens (0 to 86400000; `0` none), never a start-up option, so a pooler keeps it. A longer statement is cancelled (SQLSTATE `57014`, transient). Migrations are exempt. Alias: `ADAM_PG_STATEMENT_TIMEOUT_MS` (deprecated) | `0` |
+| `ADAM_STORE_WRITE_PATH` | **Postgres only**: `direct` (the commit and the journal append call the database function from the caller) or `queue` (they are [pgmq](https://github.com/pgmq/pgmq) messages that a consumer applies by calling the same function, [ADR 0094](../decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)). `queue` needs a binary built with the `pgmq` feature of `adam-service` (the published image is not) and pgmq in the database; without either the process exits 78. Any other value is exit 78 | `direct` |
 
 A deprecated alias is read only when its new name is unset, with a warning at startup; both set to different values, a bad value or a minimum above the maximum is exit 78 naming the variable. Behind a pooler, see [the database behind a pooler](../how-to/deploy-the-coder.md#the-database-behind-a-pooler)
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens; **none = no server** | required by `all`, `control-plane` |
@@ -381,7 +382,7 @@ Put these in a `.env` next to `compose.yaml`.
 | `ADAM_TEST_STDIO_SILENCE_SECS` | seconds of silence with stdin open in the framed-stdio tests (local, run pod); default 20 |
 | `ADAM_TEST_REQUIRE_SYSTEMD=1` | `adam-confine`'s scope tests (`crates/adam-confine/tests/conformance.rs`) **fail** instead of skipping when the machine has no systemd user manager that delegates the memory, cpu and pids controllers (the `confine` job of `.github/workflows/ci.yml` sets it) |
 | `ADAM_TEST_REQUIRE_MOUNTS=1` | `deploy/coder/tests/git-in-run-pod.sh` (git under a run pod's mounts) fails instead of skipping when it cannot make a mount namespace (CI sets it) |
-| `ADAM_TEST_OPENAI_BASE_URL`, `ADAM_TEST_OPENAI_API_KEY`, `ADAM_TEST_OPENAI_MODEL` | a live model for `adam-model-openai/tests/live.rs` |
+| `ADAM_TEST_OPENAI_BASE_URL`, `ADAM_TEST_OPENAI_API_KEY`, `ADAM_TEST_OPENAI_MODEL` | a live model for `adam-model-openai/tests/live.rs` and `adam-model-responses/tests/live.rs` (the model of the second reasons by default: `gpt-5-mini`) |
 | `ADAM_TEST_OPENCODE=1` | the live OpenCode test of `adam-acp` (a library no binary uses now) |
 | `ADAM_ENGINE_TEST_RESUME_CHILD` | set by `crates/adam-engine/tests/resume_process.rs` on the child process it starts (the store's directory); never set it yourself |
 | `ADAM_ENGINE_TEST_RESUME_FIXED_ID` | set by the same test on the child it starts when both halves use the fixed worker id; never set it yourself |

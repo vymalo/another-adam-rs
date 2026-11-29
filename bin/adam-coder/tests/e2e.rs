@@ -492,6 +492,10 @@ async fn add_hello_txt_streams_working_progress_checks_artifact_completed(store:
             "commit_and_push",
             "open_pull_request",
             "merge_pull_request",
+            // Above the default tier (`auto`): in the array all the same, which is the run's
+            // and never edited (ADR 0097); the choice below leaves them out.
+            "rename_repository",
+            "delete_repository",
             "ask_user",
             "show",
             "ui_catalog",
@@ -508,6 +512,13 @@ async fn add_hello_txt_streams_working_progress_checks_artifact_completed(store:
             "subagent_list"
         ]
     );
+    match &requests[0].tool_choice {
+        adam_model::ToolChoice::Allowed(allowed) => {
+            assert!(!allowed.iter().any(|n| n == "delete_repository"));
+            assert!(allowed.iter().any(|n| n == "merge_pull_request"));
+        }
+        other => panic!("the tier narrows the choice: {other:?}"),
+    }
 }
 
 // ------------------------------------------------------------------ editing files itself
@@ -1228,6 +1239,7 @@ async fn a_plain_text_stop_is_a_question_and_the_answer_resumes_the_run(store: D
                     .join(",")
             ),
             adam_model::Message::Tool { content, .. } => format!("tool:{content}"),
+            adam_model::Message::ToolsAdded { tools } => format!("added:{}", tools.len()),
         })
         .collect();
     assert_eq!(

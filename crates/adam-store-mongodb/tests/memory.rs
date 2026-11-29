@@ -241,3 +241,230 @@ async fn an_empty_configured_scope_is_refused_by_every_method() {
             .expect_err("retire refuses an empty scope"),
     );
 }
+
+// --- The audience limit under concurrency (ADR 0094 M1, phase E) -------------------------------
+
+use std::sync::Arc;
+
+use mongodb::bson::{Document, doc};
+
+/// A memory with a limit of `limit` over its own scope, and the collection it writes.
+async fn limited(
+    scope_key: &str,
+    limit: usize,
+) -> Option<(Arc<MongoMemory>, mongodb::Collection<Document>)> {
+    let uri = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI")?;
+    let database = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
+    let client = mongodb::Client::with_uri_str(&uri).await.expect("client");
+    let mut plan = LessonPlan::default();
+    plan.settings.limits.lessons_per_audience = limit;
+    let database = client.database(&database);
+    let memory = MongoMemory::new(&database, collection(), plan.settings, scope(scope_key))
+        .expect("a collection");
+    let documents = database.collection::<Document>(collection());
+    Some((Arc::new(memory), documents))
+}
+
+fn audience_id(scope_key: &str, audience: &str) -> String {
+    format!("aud:{}:{scope_key}{audience}", scope_key.len())
+}
+
+/// M1: sixteen writers record sixteen different lessons on one audience whose limit is four: four
+/// are stored, twelve are refused `AudienceFull`, and the audience serves exactly four. A check
+/// before the write (the load-then-write form this replaced) lets several pass together. Repeated
+/// over five audiences, the first write of each racing to create the document.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sixteen_writers_on_one_audience_stay_within_its_limit() {
+    let Some((memory, _)) = limited("limit-16", 4).await else {
+        return;
+    };
+    for round in 0..5 {
+        let audience = Arc::new(Audience::new(format!("limit-{round}")));
+        let mut writers = Vec::new();
+        for i in 0..16 {
+            let memory = Arc::clone(&memory);
+            let audience = Arc::clone(&audience);
+            writers.push(tokio::spawn(async move {
+                memory
+                    .record(lesson_draft(&audience, &format!("lesson {i}")))
+                    .await
+            }));
+        }
+        let (mut stored, mut full) = (0, 0);
+        for writer in writers {
+            match writer.await.expect("a writer task does not panic") {
+                Ok(_) => stored += 1,
+                Err(MemoryError::AudienceFull { limit }) => {
+                    assert_eq!(limit, 4);
+                    full += 1;
+                }
+                Err(other) => panic!("round {round}: {other:?}"),
+            }
+        }
+        assert_eq!((stored, full), (4, 12), "round {round}");
+        assert_eq!(
+            memory.recall(&audience).await.expect("recall").len(),
+            4,
+            "round {round}: the audience serves more than its limit"
+        );
+    }
+}
+
+/// Sixteen writers of one root cause land one lesson, and sixteen retirements of it retire it once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sixteen_writers_of_one_root_cause_leave_one_lesson() {
+    let Some((memory, documents)) = limited("one-cause", 2).await else {
+        return;
+    };
+    let audience = Arc::new(Audience::new("one-cause"));
+    let mut writers = Vec::new();
+    for _ in 0..16 {
+        let memory = Arc::clone(&memory);
+        let audience = Arc::clone(&audience);
+        writers.push(tokio::spawn(async move {
+            memory
+                .record(lesson_draft(&audience, "the same cause"))
+                .await
+        }));
+    }
+    for writer in writers {
+        writer.await.expect("task").expect("every writer succeeds");
+    }
+    assert_eq!(memory.recall(&audience).await.unwrap().len(), 1);
+    let held = documents
+        .find_one(doc! { "_id": audience_id("one-cause", "one-cause") })
+        .await
+        .unwrap()
+        .expect("the audience document");
+    assert_eq!(held.get_array("lessons").unwrap().len(), 1, "one lesson");
+    let mut retirements = Vec::new();
+    for _ in 0..16 {
+        let memory = Arc::clone(&memory);
+        let audience = Arc::clone(&audience);
+        retirements.push(tokio::spawn(async move {
+            memory.retire(&audience, "the same cause").await
+        }));
+    }
+    let mut stamps = std::collections::BTreeSet::new();
+    for retirement in retirements {
+        let lesson = retirement.await.expect("task").expect("every retirement");
+        stamps.insert(lesson.retired_at);
+    }
+    assert_eq!(
+        stamps.len(),
+        1,
+        "the loser of a retirement reads the winner's time"
+    );
+    assert!(memory.recall(&audience).await.unwrap().is_empty());
+}
+
+/// Records, retirements and revivals of one audience race: the served count never passes the
+/// limit, and every answer matches the stored state afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn records_retirements_and_revivals_race_within_the_limit() {
+    let Some((memory, _)) = limited("churn", 3).await else {
+        return;
+    };
+    let audience = Arc::new(Audience::new("churn"));
+    let mut tasks = Vec::new();
+    for i in 0..12 {
+        let memory = Arc::clone(&memory);
+        let audience = Arc::clone(&audience);
+        tasks.push(tokio::spawn(async move {
+            for round in 0..6 {
+                let cause = format!("cause {}", (i + round) % 6);
+                match (i + round) % 3 {
+                    0 => {
+                        let _ = memory.retire(&audience, &cause).await;
+                    }
+                    _ => match memory.record(lesson_draft(&audience, &cause)).await {
+                        Ok(_) | Err(MemoryError::AudienceFull { .. }) => {}
+                        Err(other) => panic!("{other:?}"),
+                    },
+                }
+                let served = memory.recall(&audience).await.expect("recall").len();
+                assert!(served <= 3, "{served} served over a limit of 3");
+            }
+        }));
+    }
+    for task in tasks {
+        task.await.expect("no task panics");
+    }
+}
+
+/// A retired lesson is history, bounded: past twice the limit the oldest-written retired lesson
+/// goes, a served lesson never does, and the document does not grow without bound.
+#[tokio::test(flavor = "multi_thread")]
+async fn retired_lessons_are_bounded_and_served_ones_are_never_evicted() {
+    let Some((memory, documents)) = limited("bounded", 2).await else {
+        return;
+    };
+    let audience = Audience::new("bounded");
+    memory
+        .record(lesson_draft(&audience, "keeper"))
+        .await
+        .unwrap();
+    for i in 0..10 {
+        let cause = format!("old {i}");
+        memory
+            .record(lesson_draft(&audience, &cause))
+            .await
+            .unwrap();
+        memory.retire(&audience, &cause).await.unwrap();
+    }
+    let held = documents
+        .find_one(doc! { "_id": audience_id("bounded", "bounded") })
+        .await
+        .unwrap()
+        .expect("the audience document");
+    assert!(
+        held.get_array("lessons").unwrap().len() <= 4,
+        "twice the limit"
+    );
+    let served = memory.recall(&audience).await.unwrap();
+    assert_eq!(served.len(), 1);
+    assert_eq!(served[0].root_cause, "keeper");
+    // The newest retired lesson is still there; the oldest was dropped.
+    memory.retire(&audience, "old 9").await.unwrap();
+    assert!(matches!(
+        memory.retire(&audience, "old 0").await,
+        Err(MemoryError::LessonNotFound(_))
+    ));
+}
+
+/// A refused write changes nothing: the document after an `AudienceFull` is the one before it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_record_changes_nothing() {
+    let Some((memory, documents)) = limited("refused", 1).await else {
+        return;
+    };
+    let audience = Audience::new("refused");
+    memory.record(lesson_draft(&audience, "one")).await.unwrap();
+    let id = doc! { "_id": audience_id("refused", "refused") };
+    let before = documents.find_one(id.clone()).await.unwrap().unwrap();
+    let error = memory
+        .record(lesson_draft(&audience, "two"))
+        .await
+        .expect_err("full");
+    assert!(matches!(error, MemoryError::AudienceFull { limit: 1 }));
+    let after = documents.find_one(id).await.unwrap().unwrap();
+    assert_eq!(before.get_array("lessons"), after.get_array("lessons"));
+}
+
+/// A full audience still accepts the rewrite of a lesson it serves (an update, not a new place),
+/// and keeps its creation time.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_audience_accepts_the_rewrite_of_a_served_lesson() {
+    let Some((memory, _)) = limited("rewrite", 2).await else {
+        return;
+    };
+    let audience = Audience::new("rewrite");
+    let first = memory.record(lesson_draft(&audience, "a")).await.unwrap();
+    memory.record(lesson_draft(&audience, "b")).await.unwrap();
+    let again = memory
+        .record(lesson_draft(&audience, "a"))
+        .await
+        .expect("a served lesson is rewritten in a full audience");
+    assert_eq!(again.created, first.created);
+    assert_eq!(memory.recall(&audience).await.unwrap().len(), 2);
+}

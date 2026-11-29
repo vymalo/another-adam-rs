@@ -13,8 +13,8 @@ use uuid::Uuid;
 use super::{
     BlobId, BodyRow, BodyWrite, ClaimScope, JournalEntry, Lease, NewPushConfig, NewRun,
     PushProgress, PushRecord, PushState, RunId, RunQuery, RunRecord, RunUpdate, Store,
-    StoreActivity, StoreError, StoreResult, add_ttl, head_body, now, set_head_body, storable_owned,
-    truncate_ms,
+    StoreActivity, StoreError, StoreResult, WriteKey, add_ttl, head_body, now, set_head_body,
+    storable_owned, truncate_ms,
 };
 
 #[derive(Default)]
@@ -64,6 +64,8 @@ struct Slot {
     /// tombstoned run (`state = null`), never over a v4 state.
     head: Option<serde_json::Value>,
     head_version: Option<u64>,
+    /// The key of the last commit (ADR 0094, K1).
+    last_write_key: Option<WriteKey>,
 }
 
 /// The journal epoch a run started on ([ADR 0076]): the v5 head carries it, a v4 state does, and a
@@ -166,6 +168,7 @@ impl Store for MemoryStore {
                 owner: None,
                 head: None,
                 head_version: None,
+                last_write_key: None,
             },
         );
         // The contract of `create_run`: the caller has the state it wrote.
@@ -199,10 +202,21 @@ impl Store for MemoryStore {
             body,
             blobs,
             wake_at,
+            write_key,
         } = update;
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let current = inner.runs.get(&id).ok_or(StoreError::NotFound(id))?;
         if current.run.version != expected {
+            // The retry of a commit that landed (K1): the next version, written under this key.
+            if let Some(key) = &write_key
+                && current.run.version == expected + 1
+                && current.last_write_key.as_ref() == Some(key)
+            {
+                return Ok(RunRecord {
+                    state: serde_json::Value::Null,
+                    ..current.run.clone()
+                });
+            }
             return Err(StoreError::Conflict {
                 run: id,
                 expected,
@@ -280,6 +294,7 @@ impl Store for MemoryStore {
             slot.run.wake_at = wake_at.map(truncate_ms);
             slot.run.version += 1;
             slot.run.updated_at = now();
+            slot.last_write_key = write_key;
             if let Some(head) = head {
                 slot.head = Some(storable_owned(head));
                 slot.head_version = Some(slot.run.version);

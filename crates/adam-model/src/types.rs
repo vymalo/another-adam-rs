@@ -158,25 +158,84 @@ pub enum ToolChoice {
     Required,
     /// The model must call the named tool.
     Tool(String),
+    /// The model decides, but only among the named tools: the array of `tools` stays whole and
+    /// only these may be called (ADR 0097, decision 4). How the access tier and a mode narrow a
+    /// run without editing the array. On the Responses wire it is `tool_choice`
+    /// `{type: "allowed_tools", mode: "auto"}`; a wire with no such member does not send it, and
+    /// the call is refused when it is made, which the loop does on every wire (rule 4).
+    Allowed(Vec<String>),
 }
 
-/// Opaque members a provider attached to a turn, kept value for value and bound to the model alias
-/// and endpoint that produced them. Never interpreted, never sent to another model.
+/// The protocol a model client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+///
+/// Part of the binding of a [`ProviderTurn`]: what one wire's provider attached to a turn (typed
+/// items, signatures) means to that wire alone. Closed on purpose: a new wire must fail to compile
+/// in every host and store that matches on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wire {
+    /// Chat completions (`POST /chat/completions`), the wire adam spoke before the others: the
+    /// default of a turn that names none, so a journal written before the wire existed still binds.
+    #[default]
+    Chat,
+    /// The Responses API (`POST /responses`).
+    Responses,
+    /// Anthropic's Messages API (`POST /messages`).
+    Anthropic,
+}
+
+impl Wire {
+    /// The name as a journal and a setting spell it: `chat`, `responses`, `anthropic`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Responses => "responses",
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    /// Whether this is [`Wire::Chat`]: the default, which a turn does not write.
+    #[must_use]
+    pub const fn is_chat(&self) -> bool {
+        matches!(self, Self::Chat)
+    }
+}
+
+impl std::fmt::Display for Wire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// What a provider attached to a turn, kept value for value and bound to the model alias, the wire
+/// and the endpoint that produced it. Never interpreted here, never sent to another binding.
 ///
 /// A provider may attach members this client does not model (Gemini's
 /// `extra_content.google.thought_signature`, and siblings) to an assistant message or to one of its
-/// tool calls. They are part of the next request's bytes or the provider refuses it, so they ride
-/// the conversation's JSON (journal, stored history, a resume, a compaction) and are sent back
-/// unchanged — but only to the model alias and endpoint that made them. A run that switches model
-/// (the frontier fallback, a person's choice) drops them: [`Message::Assistant::provider`]'s
-/// `model` and `endpoint` must both match the request's.
+/// tool calls, and a typed wire attaches whole items ([`items`](Self::items): the Responses API's
+/// encrypted `reasoning` items, Anthropic's `thinking` blocks with their signatures). They are part
+/// of the next request's bytes or the provider refuses it (or forgets what the model thought), so
+/// they ride the conversation's JSON (journal, stored history, a resume, a compaction) and are sent
+/// back unchanged — but only to the model alias, wire and endpoint that made them. A run that
+/// switches model, wire or gateway (the frontier fallback, a person's choice, a configuration
+/// change) renders the turn from its neutral fields instead ([`Message::Assistant`]'s `content`,
+/// `tool_calls` and `reasoning`), so a switch loses what the provider kept and nothing else.
+///
+/// A turn written before the wire existed has none and is [`Wire::Chat`]'s; its bytes are the same
+/// as before, and so are the bytes of every turn of that wire ([`wire`](Self::wire) is not written
+/// for it).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderTurn {
     /// The request's model alias that produced these members.
     pub model: String,
-    /// The endpoint's stable id (the client computes it; not a secret, but a fingerprint of the
-    /// base URL: it confirms a guess).
+    /// The endpoint's stable id (the client computes it, with a prefix of its wire's; not a secret,
+    /// but a fingerprint of the base URL: it confirms a guess).
     pub endpoint: String,
+    /// The wire of the client that produced them. Absent in a journal written before it existed
+    /// (chat completions, the only wire then) and not written for chat completions.
+    #[serde(default, skip_serializing_if = "Wire::is_chat")]
+    pub wire: Wire,
     /// The assistant message's members this client does not model (`extra_content`, and siblings).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<String, Value>,
@@ -185,29 +244,64 @@ pub struct ProviderTurn {
     /// reasoning at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Value>,
+    /// The provider's output items of the turn, value for value, in the order it sent them
+    /// (Responses: `reasoning` with `encrypted_content`, `message`, `function_call`; Anthropic:
+    /// `thinking` blocks with their signatures). A request to the same binding replays them
+    /// ([`replay_items`](Self::replay_items)); any other renders the neutral fields. Empty for a
+    /// wire that has none (chat completions), and then not written. Opaque and large: never logged,
+    /// never shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Value>,
 }
 
 impl ProviderTurn {
-    /// A turn with no members, bound to the model alias `model` and the endpoint id `endpoint`.
+    /// A turn of chat completions with no members and no items, bound to the model alias `model` and
+    /// the endpoint id `endpoint`. [`with_wire`](Self::with_wire) says another wire.
     pub fn new(model: impl Into<String>, endpoint: impl Into<String>) -> Self {
         Self {
             model: model.into(),
             endpoint: endpoint.into(),
+            wire: Wire::Chat,
             members: BTreeMap::new(),
             reasoning: None,
+            items: Vec::new(),
         }
     }
 
-    /// Whether this turn was produced by the model alias `model` at `endpoint`. Both sides must be
-    /// non-empty: an unstamped turn, or a client that does not know its endpoint, matches nothing
-    /// (fail closed).
-    pub fn is_bound_to(&self, model: &str, endpoint: &str) -> bool {
+    /// The same turn, produced by `wire`.
+    #[must_use]
+    pub fn with_wire(mut self, wire: Wire) -> Self {
+        self.wire = wire;
+        self
+    }
+
+    /// The same turn with the provider's `items`, in the order it sent them.
+    #[must_use]
+    pub fn with_items(mut self, items: Vec<Value>) -> Self {
+        self.items = items;
+        self
+    }
+
+    /// Whether this turn was produced by the model alias `model` over `wire` at `endpoint`. All
+    /// three must match, and the model and the endpoint must be non-empty on both sides: an
+    /// unstamped turn, or a client that does not know its endpoint, matches nothing (fail closed).
+    pub fn is_bound_to(&self, model: &str, wire: Wire, endpoint: &str) -> bool {
         !self.model.is_empty()
             && !self.endpoint.is_empty()
             && !model.is_empty()
             && !endpoint.is_empty()
             && self.model == model
+            && self.wire == wire
             && self.endpoint == endpoint
+    }
+
+    /// The raw items to send back in place of this turn's neutral fields: `Some` only when the
+    /// turn is bound to the request's model, wire and endpoint ([`is_bound_to`](Self::is_bound_to))
+    /// and holds items; `None` otherwise, and the request renders the neutral fields. This is the
+    /// one place the rule is decided, so a wire never replays what another produced.
+    pub fn replay_items(&self, model: &str, wire: Wire, endpoint: &str) -> Option<&[Value]> {
+        (self.is_bound_to(model, wire, endpoint) && !self.items.is_empty())
+            .then_some(self.items.as_slice())
     }
 }
 
@@ -265,6 +359,18 @@ pub enum Message {
         /// The same carrier as [`Message::Assistant::extra_content`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extra_content: Option<BTreeMap<String, Value>>,
+    },
+    /// Tools the run was given **after** its first call, at this point of the history (ADR 0097,
+    /// decision 4): a group it loaded, a server a person attached. The tools array of a run is
+    /// never edited, so an addition is recorded where it happened and each wire renders it the
+    /// way it keeps its cache: Responses as an `additional_tools` item here, chat completions
+    /// as a suffix of the array. Written by the loop, never by a model. A binary older than this
+    /// variant cannot read a journal that holds one (drain, then upgrade).
+    ToolsAdded {
+        /// The added tools, in the order they were appended. Stored with each `parameters` as
+        /// JSON text ([`stored_tools`]), so a store that re-orders keys keeps their bytes.
+        #[serde(with = "stored_tools")]
+        tools: Vec<ToolSpec>,
     },
 }
 
@@ -355,6 +461,7 @@ impl Message {
                 content.iter().map(ContentPart::as_text).collect()
             }
             Self::Tool { content, .. } => content.clone(),
+            Self::ToolsAdded { .. } => String::new(),
         }
     }
 
@@ -370,6 +477,7 @@ impl Message {
                 })
                 .collect(),
             Self::Tool { images, .. } => images.iter().collect(),
+            Self::ToolsAdded { .. } => Vec::new(),
         }
     }
 
@@ -554,6 +662,97 @@ pub struct ToolSpec {
     pub description: String,
     /// JSON Schema of the tool's arguments.
     pub parameters: Value,
+}
+
+/// Serde for tools a run **stores** (the fixed array, [`Message::ToolsAdded`]): each tool's
+/// `parameters` is kept as its JSON **text**, not as an object. A store may keep state in a
+/// form that re-orders object keys (PostgreSQL `jsonb` sorts them by length, then bytes); the
+/// tools array of a run must come back byte for byte (ADR 0097, decision 4; ADR 0044), and a
+/// string survives any JSON store unchanged. Reading also accepts `parameters` as an object.
+pub mod stored_tools {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::Value;
+
+    use super::ToolSpec;
+
+    #[derive(Serialize)]
+    struct Out<'a> {
+        name: &'a str,
+        description: &'a str,
+        parameters: String,
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        name: String,
+        description: String,
+        parameters: Value,
+    }
+
+    /// Write each tool with its `parameters` as JSON text.
+    pub fn serialize<S: Serializer>(tools: &[ToolSpec], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut out = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let parameters =
+                serde_json::to_string(&tool.parameters).map_err(serde::ser::Error::custom)?;
+            out.push(Out {
+                name: &tool.name,
+                description: &tool.description,
+                parameters,
+            });
+        }
+        out.serialize(serializer)
+    }
+
+    /// Read tools whose `parameters` is JSON text (as written) or an object.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<ToolSpec>, D::Error> {
+        read(Vec::<In>::deserialize(deserializer)?)
+    }
+
+    fn read<E: serde::de::Error>(raw: Vec<In>) -> Result<Vec<ToolSpec>, E> {
+        raw.into_iter()
+            .map(|tool| {
+                let parameters = match tool.parameters {
+                    Value::String(text) => serde_json::from_str(&text).map_err(E::custom)?,
+                    other => other,
+                };
+                Ok(ToolSpec {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters,
+                })
+            })
+            .collect()
+    }
+
+    /// The same for an `Option<Vec<ToolSpec>>` (null is `None`).
+    pub mod optional {
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        use super::{In, ToolSpec};
+
+        /// Write `Some` tools as the parent module does, `None` as null.
+        pub fn serialize<S: Serializer>(
+            tools: &Option<Vec<ToolSpec>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            match tools {
+                Some(tools) => super::serialize(tools, serializer),
+                None => serializer.serialize_none(),
+            }
+        }
+
+        /// Read null as `None`, anything else as the parent module does.
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Vec<ToolSpec>>, D::Error> {
+            Option::<Vec<In>>::deserialize(deserializer)?
+                .map(super::read)
+                .transpose()
+        }
+    }
 }
 
 /// The `arguments` of a call whose text was not JSON.
@@ -793,6 +992,10 @@ impl Usage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+// `Finished` carries the whole response, whose provider turn now holds the wire and the provider's
+// items (ADR 0097): one per call, and boxing it would break every consumer's pattern for a call
+// that costs a network round trip.
+#[allow(clippy::large_enum_variant)]
 pub enum ModelDelta {
     /// A piece of generated text.
     Text(String),
@@ -837,6 +1040,99 @@ mod tests {
         let json = serde_json::to_string(&value).expect("serialize");
         let back: T = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(value, back, "via {json}");
+    }
+
+    /// Re-order every object's keys the way PostgreSQL `jsonb` does: shorter keys first, then by
+    /// bytes.
+    fn jsonb_order(value: Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+                entries.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
+                Value::Object(
+                    entries
+                        .into_iter()
+                        .map(|(k, v)| (k, jsonb_order(v)))
+                        .collect(),
+                )
+            }
+            Value::Array(items) => Value::Array(items.into_iter().map(jsonb_order).collect()),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_stored_tool_keeps_its_bytes_through_a_store_that_reorders_keys() {
+        let parameters: Value = serde_json::from_str(
+            r#"{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string"},"mode":{"type":"string"}}}"#,
+        )
+        .expect("schema");
+        let sent = serde_json::to_string(&parameters).expect("text");
+        let message = Message::ToolsAdded {
+            tools: vec![ToolSpec {
+                name: "subagent_start".into(),
+                description: "Start one.".into(),
+                parameters,
+            }],
+        };
+        let written = serde_json::to_value(&message).expect("value");
+        // Text, whatever `serde_json`'s map order is in this build: only text keeps its bytes.
+        assert_eq!(
+            written["tools"][0]["parameters"],
+            Value::String(sent.clone())
+        );
+        let stored = jsonb_order(written);
+        let back: Message = serde_json::from_value(stored).expect("read");
+        let Message::ToolsAdded { tools } = back else {
+            panic!("not ToolsAdded");
+        };
+        assert_eq!(
+            serde_json::to_string(&tools[0].parameters).expect("text"),
+            sent
+        );
+    }
+
+    #[test]
+    fn a_stored_tool_reads_parameters_written_as_an_object() {
+        let back: Message = serde_json::from_value(json!({
+            "role": "tools_added",
+            "tools": [{"name": "t", "description": "d", "parameters": {"type": "object"}}],
+        }))
+        .expect("read");
+        let Message::ToolsAdded { tools } = back else {
+            panic!("not ToolsAdded");
+        };
+        assert_eq!(tools[0].parameters, json!({"type": "object"}));
+    }
+
+    /// ADR 0097: the record of an addition and the allowed set round trip, in the shape a journal
+    /// holds, and the messages written before them are the same bytes.
+    #[test]
+    fn a_tools_added_record_and_an_allowed_set_round_trip_and_older_messages_do_not_move() {
+        let added = Message::ToolsAdded {
+            tools: vec![ToolSpec {
+                name: "late__ping".into(),
+                description: "pings".into(),
+                parameters: json!({"type": "object"}),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&added).unwrap(),
+            json!({"role": "tools_added", "tools": [{
+                "name": "late__ping", "description": "pings", "parameters": "{\"type\":\"object\"}"
+            }]})
+        );
+        roundtrip(added.clone());
+        assert_eq!(added.text(), "");
+        roundtrip(ToolChoice::Allowed(vec!["a".into(), "b".into()]));
+        assert_eq!(
+            serde_json::to_value(ToolChoice::Allowed(vec!["a".into()])).unwrap(),
+            json!({"allowed": ["a"]})
+        );
+        // A message of the three older roles is read and written as it was.
+        let old = json!({"role": "user", "content": [{"type": "text", "text": "hi"}]});
+        let message: Message = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), old);
     }
 
     #[test]
@@ -1156,18 +1452,21 @@ mod tests {
                 "reasoning": {"blocks": [{"text": "thought"}]},
             })
         );
-        assert!(provider.is_bound_to("gw-model", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("other", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("gw-model", "openai:fedcba9876543210"));
+        assert!(provider.is_bound_to("gw-model", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("other", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("gw-model", Wire::Chat, "openai:fedcba9876543210"));
         // Fail closed when either side is empty: an unstamped turn, or a client that does not
         // know its endpoint, matches nothing.
         assert!(
-            !ProviderTurn::new("", "openai:0123456789abcdef")
-                .is_bound_to("", "openai:0123456789abcdef")
+            !ProviderTurn::new("", "openai:0123456789abcdef").is_bound_to(
+                "",
+                Wire::Chat,
+                "openai:0123456789abcdef"
+            )
         );
-        assert!(!ProviderTurn::new("gw-model", "").is_bound_to("gw-model", ""));
-        assert!(!provider.is_bound_to("", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("gw-model", ""));
+        assert!(!ProviderTurn::new("gw-model", "").is_bound_to("gw-model", Wire::Chat, ""));
+        assert!(!provider.is_bound_to("", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("gw-model", Wire::Chat, ""));
     }
 
     #[test]

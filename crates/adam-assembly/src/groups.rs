@@ -438,7 +438,7 @@ impl ToolSource for Groups {
         let mut held = Vec::new();
         for tool in tools {
             if ctx.removed_tools().iter().any(|removed| removed == tool) {
-                held.push(Withheld::new(*tool, removed(tool)));
+                held.push(Withheld::unlisted(*tool, removed(tool)));
                 continue;
             }
             let Some(group) = self
@@ -449,7 +449,7 @@ impl ToolSource for Groups {
                 continue;
             };
             if !self.is_loaded(group, ctx) {
-                held.push(Withheld::new(*tool, reason(group, tool)));
+                held.push(Withheld::unlisted(*tool, reason(group, tool)));
             }
         }
         held

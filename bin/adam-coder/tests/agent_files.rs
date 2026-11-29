@@ -671,14 +671,17 @@ async fn a_run_sends_the_old_request_and_journals_the_old_step_names() {
         Some(expected_prompt(3).as_str())
     );
     assert_eq!(first.max_output_tokens, Some(128_000));
-    // No message named a tier, so the run works under the default, `auto`: the model is not shown the
-    // two tools that need `bypass`. Every other tool is, in the same order.
+    // No message named a tier, so the run works under the default, `auto`: the two tools that need
+    // `bypass` stay in the array (it is the run's, never edited, ADR 0097) and are left out of what
+    // the model may call. Every other tool is allowed, in the same order.
     let names: Vec<&str> = first.tools.iter().map(|t| t.name.as_str()).collect();
-    let expected: Vec<&str> = TOOLS
+    assert_eq!(names, TOOLS.to_vec());
+    let expected: Vec<String> = TOOLS
         .into_iter()
         .filter(|name| !matches!(*name, "rename_repository" | "delete_repository"))
+        .map(str::to_owned)
         .collect();
-    assert_eq!(names, expected);
+    assert_eq!(first.tool_choice, adam_model::ToolChoice::Allowed(expected));
 
     let journal = store.journal_list(run).await.unwrap();
     let steps: Vec<&str> = journal.iter().map(|e| e.name.as_str()).collect();

@@ -278,7 +278,7 @@ impl adam_llm_agent::ToolSource for DocsSource {
         let mut held = Vec::new();
         for tool in tools {
             if ctx.removed_tools().iter().any(|removed| removed == tool) {
-                held.push(adam_llm_agent::Withheld::new(
+                held.push(adam_llm_agent::Withheld::unlisted(
                     *tool,
                     format!("`{tool}` is not available in this conversation now"),
                 ));
@@ -286,7 +286,7 @@ impl adam_llm_agent::ToolSource for DocsSource {
             }
             if !self.loaded(ctx) {
                 if *tool == "docs__search" || *tool == "docs__read" || *tool == "docs__page" {
-                    held.push(adam_llm_agent::Withheld::new(
+                    held.push(adam_llm_agent::Withheld::unlisted(
                         *tool,
                         format!("`{tool}` is not loaded for this run"),
                     ));
@@ -301,7 +301,7 @@ impl adam_llm_agent::ToolSource for DocsSource {
                 continue;
             }
             if self.shrunk && *tool == "docs__read" {
-                held.push(adam_llm_agent::Withheld::new(
+                held.push(adam_llm_agent::Withheld::unlisted(
                     *tool,
                     format!("`{tool}` is not loaded for this run"),
                 ));
@@ -1062,10 +1062,12 @@ async fn a_transiently_withheld_tool_is_not_a_removal() {
     );
 }
 
-/// A load whose tools the tier hides on the request after it records no growth: the final request
-/// did not carry them.
+/// A load whose tools the tier hides on the request after it still appends them: the array of a run
+/// only grows and never loses a tool to the tier (ADR 0097; this test said the request did not grow,
+/// because the tier took the tools out of it). The tier leaves them out of the allowed set, and a
+/// call to one is refused.
 #[tokio::test]
-async fn a_load_whose_tools_are_all_hidden_records_no_growth() {
+async fn a_load_whose_tools_are_all_hidden_still_appends_them() {
     let rig = Rig::with(MockModel::new(), BUDGET, |b| {
         with_docs(b, Arc::new(AtomicBool::new(false)), false, false, true)
     });
@@ -1073,13 +1075,27 @@ async fn a_load_whose_tools_are_all_hidden_records_no_growth() {
     rig.mock
         .push_tool_calls(vec![call("c0", "load__group__docs", json!({}))])
         .push_text("done");
-    let (_, state) = rig.finish(run).await;
+    let (requests, state) = rig.finish(run).await;
     assert_eq!(state.loaded.len(), 1);
-    assert!(
-        state.tools_appended.is_empty(),
-        "the request did not grow: {:?}",
-        state.tools_appended
+    assert_eq!(
+        state.tools_appended,
+        [1],
+        "the request after the load grew by a suffix"
     );
+    let first: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
+    let second: Vec<&str> = requests[1].tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        second[..first.len()],
+        first[..],
+        "a suffix, nothing inserted"
+    );
+    assert!(second.contains(&"docs__page"));
+    match &requests[1].tool_choice {
+        ToolChoice::Allowed(allowed) => assert!(!allowed.iter().any(|n| n.starts_with("docs__"))),
+        // The closing turn: the choice is `none`, which allows nothing either.
+        ToolChoice::None => {}
+        other => panic!("the hidden members are not allowed: {other:?}"),
+    }
 }
 
 /// A tier hide and a shrink in one run: the shrunk member is removed, the tier-hidden one is not
@@ -1118,10 +1134,13 @@ async fn a_tier_hide_and_a_shrink_in_one_run() {
     assert!(text.contains("docs__page-out"), "{text}");
 }
 
-/// A task-loaded member the tier hides is permanent: it would otherwise appear later at its
-/// registration position, an insertion rather than a suffix (ADR 0044, decision 1).
+/// A task-loaded member the tier hides on one message is no removal either (ADR 0097): it is in
+/// the array from the first call, the tier only leaves it out of that message's allowed set and
+/// refuses a call to it, and the recap and the later requests still have it. This test said the
+/// hide was permanent, because a member that came back would have been an insertion in the array;
+/// the array is fixed now, so nothing can be inserted.
 #[tokio::test]
-async fn a_task_loaded_tier_hide_is_permanent() {
+async fn a_task_loaded_tier_hide_removes_nothing() {
     let transient = Arc::new(AtomicBool::new(true));
     let rig = Rig::with(MockModel::new(), BUDGET, |b| {
         with_docs(b, Arc::clone(&transient), false, true, false)
@@ -1138,23 +1157,34 @@ async fn a_task_loaded_tier_hide_is_permanent() {
         .push_text("done");
     let (requests, state) = rig.finish(run).await;
     assert!(
-        state.removed_tools.iter().any(|tool| tool == "docs__page"),
-        "the tier-hidden task member is removed: {:?}",
+        state.removed_tools.is_empty(),
+        "a tier hide removes nothing: {:?}",
         state.removed_tools
     );
+    let names = |request: &ModelRequest| -> Vec<String> {
+        request.tools.iter().map(|t| t.name.clone()).collect()
+    };
+    assert!(
+        names(&requests[0]).iter().any(|n| n == "docs__page"),
+        "the hidden member is in the array of the first request"
+    );
+    match &requests[0].tool_choice {
+        ToolChoice::Allowed(allowed) => assert!(!allowed.iter().any(|n| n == "docs__page")),
+        other => panic!("the tier narrows the choice, not the array: {other:?}"),
+    }
     let marker = state.messages[0].text();
-    assert!(!marker.contains("docs__page"), "{marker}");
+    assert!(marker.contains("docs__page"), "{marker}");
     let text = requests
         .iter()
         .flat_map(|request| request.messages.iter())
         .map(Message::text)
         .collect::<Vec<_>>()
         .join("\n");
+    assert!(text.contains("docs__page-out"), "{text}");
     assert!(
-        text.contains("not available in this conversation now"),
-        "the removed member is refused: {text}"
+        !text.contains("not available in this conversation now"),
+        "it was never refused as removed: {text}"
     );
-    assert!(!text.contains("docs__page-out"), "{text}");
 }
 
 /// A group the task's keywords loaded is journaled on the first turn, so the recap names it, and
@@ -1252,7 +1282,7 @@ fn assert_paired(messages: &[Message]) {
                 );
                 open.retain(|id| id != call_id);
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
 }
