@@ -841,7 +841,7 @@ dependencies = [
 
 [[package]]
 name = "adam-model-anthropic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "adam-model",
  "adam-model-http",
