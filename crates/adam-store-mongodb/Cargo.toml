@@ -38,5 +38,9 @@ tokio.workspace = true
 name = "memory"
 required-features = ["memory"]
 
+[[test]]
+name = "memory_baseline"
+required-features = ["memory"]
+
 [lints]
 workspace = true

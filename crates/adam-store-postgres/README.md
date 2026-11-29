@@ -536,6 +536,9 @@ ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/adam_test \
 CI runs it against PostgreSQL 18, the floor, with MongoDB 5.0 and with 8.0 (`conformance` job in
 `.github/workflows/ci.yml`; the image is pinned by tag and digest there).
 
+
+`tests/baseline.rs` (`#[ignore]`d, B1 of ADR 0094): statements per operation (from `pg_stat_statements`, so the extension must be preloaded; `ADAM_B1_ASSERT=1` fails the run when an operation takes more than one) and latency (p50, p99, min) for every `Store` operation and the memory's three; `ADAM_B1_N` is the count. With the feature `pgmq` and `ADAM_STORE_WRITE_PATH=queue` the commit and the journal append go through the queue, to compare the two paths: `cargo test -p adam-store-postgres --features memory,pgmq --test baseline -- --ignored --nocapture`.
+
 ## See also
 
 [`adam-store-mongodb`](../adam-store-mongodb/README.md), the other adapter;

@@ -51,7 +51,7 @@ struct Bench {
     admin: Pool,
     counting: bool,
     n: usize,
-    rows: Vec<(String, Option<i64>, Duration, Duration)>,
+    rows: Vec<(String, Option<i64>, Duration, Duration, Duration)>,
 }
 
 impl Bench {
@@ -113,7 +113,8 @@ impl Bench {
         times.sort();
         let p50 = times[times.len() / 2];
         let p99 = times[(times.len() * 99 / 100).min(times.len() - 1)];
-        self.rows.push((name.to_owned(), statements, p50, p99));
+        self.rows
+            .push((name.to_owned(), statements, p50, p99, times[0]));
     }
 }
 
@@ -174,6 +175,16 @@ async fn store_baseline() {
     let store = PgStore::from_pool(support::pool(&url, 4))
         .with_table_prefix(&prefix)
         .unwrap();
+    // `ADAM_STORE_WRITE_PATH=queue` (feature `pgmq`, pgmq in the database) measures the commit and
+    // the journal append through the queue; the other operations stay direct.
+    #[cfg(feature = "pgmq")]
+    let store = if std::env::var("ADAM_STORE_WRITE_PATH").as_deref() == Ok("queue") {
+        store
+            .with_write_path(adam_store_postgres::WritePath::Queue)
+            .unwrap()
+    } else {
+        store
+    };
     store.migrate().await.unwrap();
     let store = &store;
     let mut b = Bench {
@@ -701,14 +712,15 @@ async fn store_baseline() {
         adam_store_postgres::SCHEMA_VERSION
     );
     println!();
-    println!("| operation | statements | p50 (µs) | p99 (µs) |");
-    println!("|---|---:|---:|---:|");
-    for (name, statements, p50, p99) in &b.rows {
+    println!("| operation | statements | p50 (µs) | p99 (µs) | min (µs) |");
+    println!("|---|---:|---:|---:|---:|");
+    for (name, statements, p50, p99, min) in &b.rows {
         let statements = statements.map_or_else(|| "n/a".to_owned(), |n| n.to_string());
         println!(
-            "| {name} | {statements} | {} | {} |",
+            "| {name} | {statements} | {} | {} | {} |",
             p50.as_micros(),
-            p99.as_micros()
+            p99.as_micros(),
+            min.as_micros()
         );
     }
 
@@ -718,8 +730,8 @@ async fn store_baseline() {
         let over: Vec<_> = b
             .rows
             .iter()
-            .filter(|(_, statements, _, _)| statements.is_some_and(|n| n > 1))
-            .map(|(name, statements, _, _)| format!("{name}: {statements:?}"))
+            .filter(|(_, statements, _, _, _)| statements.is_some_and(|n| n > 1))
+            .map(|(name, statements, _, _, _)| format!("{name}: {statements:?}"))
             .collect();
         assert!(over.is_empty(), "operations above one statement: {over:?}");
     }

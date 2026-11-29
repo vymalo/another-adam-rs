@@ -277,6 +277,9 @@ ADAM_TEST_MONGODB_URI=mongodb://localhost:27017 cargo test -p adam-store-mongodb
 
 CI runs it against MongoDB 5.0 and 8.0.
 
+
+`tests/baseline.rs` and `tests/memory_baseline.rs` (`#[ignore]`d, B1 of ADR 0094; the second needs the feature `memory`): the server commands the driver starts per `Store` and `Memory` operation (from its command events, handshakes ignored) and the latency (p50, p99, min); `ADAM_B1_N` is the count. `ADAM_TEST_MONGODB_URI=… cargo test -p adam-store-mongodb --features memory --test baseline -- --ignored --nocapture`.
+
 ## See also
 
 [`adam-store-postgres`](../adam-store-postgres/README.md), the other adapter;
