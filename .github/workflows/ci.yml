@@ -125,6 +125,9 @@ jobs:
       # ADR 0084: every version a release moves is marked for release-please, and the Cargo lines agree.
       - name: The release's version lines are marked and agree
         run: sh tools/release/check-versions.sh
+      # release.yml's gate waits for a coder.yml job by name: that job must exist.
+      - name: The job the release waits for exists in coder.yml
+        run: sh tools/release/check-gate-job.sh
       # ADR 0082 decision 11: every PostgreSQL of CI, the release workflow and compose is one pinned image.
       - name: Every postgres image is the same pinned one
         run: sh tools/release/check-postgres-pin.sh
