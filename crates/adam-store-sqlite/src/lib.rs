@@ -1212,6 +1212,8 @@ impl Store for SqliteStore {
                         busy: u64::try_from(busy)
                             .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
                         next_due_at: opt_time_col(row, "next_due_at")?,
+                        // ANR-1575 adds the column this would be grouped from.
+                        open_runs: None,
                     })
                 },
             )?

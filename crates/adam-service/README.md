@@ -65,7 +65,7 @@ an agent does.
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens (fail closed: none = no server) | required by `all` and `control-plane` |
 | `PUBLIC_URL` | where clients reach the JSON-RPC endpoint (agent card) | required by `all` and `control-plane` |
 | `LISTEN_ADDR` | bind address: the A2A server, or a worker's `/healthz` listener | `0.0.0.0:8080` |
-| `ACTIVITY_LISTEN_ADDR` | turns on the activity listener: `GET /internal/activity` alone, on this address, behind `ACTIVITY_BEARER_TOKENS`; the route then leaves `LISTEN_ADDR`. Any role; another port than `LISTEN_ADDR`'s (ADR 0083) | unset: the route stays on `LISTEN_ADDR` (deprecated) |
+| `ACTIVITY_LISTEN_ADDR` | turns on the activity listener: `GET /internal/activity` alone, on this address, behind `ACTIVITY_BEARER_TOKENS`; the route then leaves `LISTEN_ADDR`. Any role; another port than `LISTEN_ADDR`'s (ADR 0083). The body: `busy`, `nextDueAt`, `replayEpoch` and `minReplayEpoch` (the registered agents' declared journal range, read per request) and `openRuns` (open runs per journal epoch, omitted — not empty — when the store cannot project an epoch yet) | unset: the route stays on `LISTEN_ADDR` (deprecated) |
 | `ACTIVITY_BEARER_TOKENS` | comma-separated tokens of the activity listener, none an A2A token; required with `ACTIVITY_LISTEN_ADDR` (exit 78), refused without it | unset |
 | `A2A_PUSH_ALLOWED_URLS` | turns A2A push notifications **on** and names the webhooks they may reach: comma-separated URL prefixes or hosts (`PushSettings`); a client's webhook that matches none, is not `https` or is a private address is refused | unset: off, the card says so |
 | `A2A_PUSH_ALLOW_PRIVATE` | also allow loopback, private and link-local webhooks and `http` to loopback: development only | `false` |

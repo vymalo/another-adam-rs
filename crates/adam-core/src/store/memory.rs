@@ -66,6 +66,22 @@ struct Slot {
     head_version: Option<u64>,
 }
 
+/// The journal epoch a run started on ([ADR 0076]): the v5 head carries it, a v4 state does, and a
+/// run stored before the field existed is epoch 0.
+///
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+fn epoch_of(slot: &Slot) -> u32 {
+    let value = slot
+        .head
+        .as_ref()
+        .and_then(|head| head.get("epoch"))
+        .or_else(|| slot.run.state.get("epoch"));
+    value
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|epoch| u32::try_from(epoch).ok())
+        .unwrap_or(0)
+}
+
 impl MemoryStore {
     pub fn new() -> Self {
         Self::default()
@@ -484,11 +500,18 @@ impl Store for MemoryStore {
         let now = truncate_ms(now);
         let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         let mut activity = StoreActivity::default();
+        let mut by_epoch: std::collections::BTreeMap<u32, u64> = std::collections::BTreeMap::new();
         for slot in inner
             .runs
             .values()
             .filter(|s| agents.contains(&s.run.agent))
         {
+            // The epoch count is every **open** run, a parked one waiting on an approval or a
+            // message included: `sched_at` is `None` for those, and they are exactly the runs a
+            // rolling deploy must not retire an old workload under.
+            if slot.run.status.is_open() {
+                *by_epoch.entry(epoch_of(slot)).or_insert(0) += 1;
+            }
             let Some(due) = slot.run.sched_at() else {
                 continue;
             };
@@ -498,6 +521,7 @@ impl Store for MemoryStore {
                 activity.next_due_at = Some(due);
             }
         }
+        activity.open_runs = Some(by_epoch);
         Ok(activity)
     }
 

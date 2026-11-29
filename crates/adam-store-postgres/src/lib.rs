@@ -2003,6 +2003,8 @@ impl Store for PgStore {
             busy: u64::try_from(busy)
                 .map_err(|_| StoreError::Corrupt(format!("negative count {busy}")))?,
             next_due_at: opt_time(&row, "next_due_at")?,
+            // ANR-1575 groups the open runs by epoch here; until then the answer says unknown.
+            open_runs: None,
         })
     }
 

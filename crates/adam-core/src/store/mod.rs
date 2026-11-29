@@ -44,6 +44,7 @@ pub mod memory;
 pub mod push;
 pub mod query;
 
+use std::collections::BTreeMap;
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
@@ -389,12 +390,22 @@ impl RunRecord {
 }
 
 /// What a store says about its work (see [`Store::activity`]): no secret, no run content.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoreActivity {
     /// Open runs with a live lease: a worker is stepping them.
     pub busy: u64,
     /// The earliest due time of an open run no worker holds, if there is one.
     pub next_due_at: Option<Timestamp>,
+    /// Open runs by the journal epoch they started on ([ADR 0076]), ascending: the counts a
+    /// rolling deploy's drain reads to keep an old workload until its own runs end.
+    ///
+    /// `None` for a store that cannot project a run's epoch yet — SQLite, PostgreSQL and MongoDB
+    /// until ANR-1575 — so the answer says **unknown** rather than "no open runs", which a drain
+    /// reads as permission to retire the old workload. A store that can answer gives `Some`, an
+    /// empty map included when nothing is open.
+    ///
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub open_runs: Option<BTreeMap<u32, u64>>,
 }
 
 /// What a store's connection pool says about itself (ADR 0075, ANR-1505): the numbers an operator

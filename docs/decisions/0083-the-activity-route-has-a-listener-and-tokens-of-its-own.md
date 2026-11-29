@@ -5,7 +5,7 @@ Status: **Accepted** (2026-11-27). The owner decided on 2026-11-27, for the plat
 
 ## Context
 
-`GET /internal/activity` answers `{"busy": N, "nextDueAt": "..."}` from the run store: how many runs a worker holds a
+`GET /internal/activity` answers `{"busy": N, "nextDueAt": "...", "replayEpoch": E, "minReplayEpoch": M, "openRuns": {"<epoch>": C}}` from the run store: how many runs a worker holds a
 live lease on, and when the next open run is due. It carries no run content and no secret. It was added for a caller
 that scales the service, the platform's operator (its decision AD-058, slice A1), and no ADR recorded it.
 
@@ -40,8 +40,8 @@ sequenceDiagram
   participant Store as Run store
   Op->>Act: GET /internal/activity, activity token
   Act->>Store: activity(agents, now)
-  Store-->>Act: busy, nextDueAt
-  Act-->>Op: 200, busy and nextDueAt
+  Store-->>Act: busy, nextDueAt, openRuns
+  Act-->>Op: 200, busy, nextDueAt, the range and openRuns
   Op->>A2A: any request, activity token
   A2A-->>Op: 401
   Op->>Act: GET /healthz or A2A path
@@ -75,3 +75,11 @@ port, and the router of that port has no A2A route to reach.
 - The chart's render is read by the platform's parity goldens: a change to what it renders for `activity.*` is said in
   the pull request.
 - Not built: the removal of the compatible form, and a check that the platform's operator reads the new port.
+
+## Amended 2026-11-29: the answer's epoch view (ANR-1574)
+
+The body gained `replayEpoch` and `minReplayEpoch` — the **registered agents' declared journal range** ([ADR 0076]),
+read per request — and `openRuns`, the open runs counted by the journal epoch each started on. The store answers only
+what it owns (`openRuns`); the declaration is the route's to add. `openRuns` is **omitted, never empty**, when the store
+cannot project a run's epoch yet: a drain reads a missing count as "keep the old workload", an empty map as "nothing left
+to finish".
