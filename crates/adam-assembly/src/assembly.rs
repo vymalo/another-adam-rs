@@ -42,6 +42,7 @@ pub struct BoundDef {
     wait_poll: Option<Duration>,
     max_parallel: Option<usize>,
     model_parking: Option<ModelParking>,
+    switch_confirm: Option<adam_model::SwitchConfirm>,
     admission: Option<DynAdmission>,
     session_limits: SessionLimits,
     #[cfg(feature = "sessions")]
@@ -117,6 +118,7 @@ impl BoundDef {
             wait_poll: None,
             max_parallel: None,
             model_parking: None,
+            switch_confirm: None,
             admission: None,
             session_limits,
             #[cfg(feature = "sessions")]
@@ -237,6 +239,17 @@ impl BoundDef {
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = Some(parking);
+        self
+    }
+
+    /// Whether every agent asks its person before it calls another model, gateway or wire than its
+    /// last call's ([`LlmAgentBuilder::model_switch_confirm`], [ADR 0097]): the deployment's
+    /// `MODEL_SWITCH_CONFIRM`. Without it the loop's default: `on`.
+    ///
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    #[must_use]
+    pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
+        self.switch_confirm = Some(confirm);
         self
     }
 
@@ -967,6 +980,9 @@ impl BoundDef {
         }
         if let Some(parking) = self.model_parking {
             builder = builder.model_parking(parking);
+        }
+        if let Some(confirm) = self.switch_confirm {
+            builder = builder.model_switch_confirm(confirm);
         }
         if let Some(admission) = &self.admission {
             builder = builder.admission(Arc::clone(admission));

@@ -120,14 +120,16 @@ name: reusing the name would leave every existing database on the old keys, sile
 `<prefix>blob` holds the bytes: `_id` is the digest (64 lower-case hex, a SHA-256), `bytes` is a
 binary, `size` its length and `created_at` when it was first written; the GC index `adam_blob_gc`
 is `{created_at: 1}`. `<prefix>run_blob` is the append-only set of digests one run references,
-`_id = "<run>:<digest>"` with `run_id` and `digest`, indexed by `adam_run_blob_digest` (the GC's
+one document per commit attempt and digest, `_id = "<run>:<digest>:<attempt>"` (documents of the earlier form `<run>:<digest>` are still read: readers match on `run_id` and `digest`, never on the `_id`), with `run_id` and `digest`, indexed by `adam_run_blob_digest` (the GC's
 "does any run name this digest") and `adam_run_blob_run` (a purge batch's "which digests does this
 run name"). A `put_blob` is one `insertOne`; a duplicate key is a no-op, because the bytes behind a
 digest never change.
 
-A commit inserts its references **before** the CAS, in one unordered `insertMany` (duplicates
-ignored): there is no cross-document transaction, so a commit that loses the CAS leaves rows nothing
-names, and they are deleted with the run's purge. A commit whose run was purged between the refs and
+A commit inserts its references **before** the CAS, in one unordered `insertMany` with a fresh attempt token in each
+`_id`: there is no cross-document transaction, so a commit that loses the CAS removes exactly the documents it wrote,
+and never the one a racing commit naming the same digest relies on (with one document per `(run, digest)` the
+inserter's cleanup took the winner's reference; `a_shared_digest_survives_refusals_purge`, ADR 0095 T2). A digest a run
+names in several commits is several documents. A commit whose run was purged between the refs and
 the CAS removes them itself.
 
 `purge_finished` deletes the purged runs' references and sweeps unreferenced blobs written before its
@@ -166,7 +168,7 @@ every foreign row has the message this attempt would write, it is **adopted** an
 whose head names it; else if every foreign row is older than the orphan grace (5 minutes, far longer
 than the insert→CAS gap of a live attempt — milliseconds; the default lease is 30 s), its attempt
 died before its CAS, so the rows are deleted and the insert retried once; else a live attempt owns
-the slots and the commit is a `Conflict`. The runtime drops the result of a conflict and the next
+the slots and the commit is a `Conflict`; the version it names is the one the run reached, so the attempt re-reads it (up to 200 round trips, no timer) while the live attempt has not moved it yet, and only if it never moves (that attempt died) does it name the version the run is at (`a_loser_leaves_no_body_rows`, ADR 0095 T2). The runtime drops the result of a conflict and the next
 claim steps the run again. After a crash in the insert→CAS window the run is re-stepped and each
 attempt's result is dropped until the grace expires — minutes of wasted store round trips; the
 journaled steps replay, so no model call or tool side effect is repeated. A run wedged by an older
@@ -246,7 +248,7 @@ the feature in the conformance job, which is where MongoDB is.
 
 ## Properties against the reference model
 
-Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-mongodb --features stronger --test stronger_properties`; `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md).
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-mongodb --features stronger --test stronger_properties`; `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (two clients with a pool of four connections); run it with `cargo nextest run -p adam-store-mongodb --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`).
 
 ## Tests
 

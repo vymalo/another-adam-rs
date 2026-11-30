@@ -26,6 +26,8 @@ pub mod fault;
 pub mod model;
 #[cfg(feature = "stronger")]
 pub mod properties;
+#[cfg(feature = "stronger")]
+pub mod races;
 
 pub use adam_core::testing::skipped;
 

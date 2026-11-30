@@ -474,6 +474,10 @@ impl ModelClient for AnthropicClient {
         adam_model::Wire::Anthropic
     }
 
+    fn endpoint(&self) -> Option<&str> {
+        Some(self.http.endpoint())
+    }
+
     fn provider(&self) -> Option<&str> {
         Some(PROVIDER)
     }

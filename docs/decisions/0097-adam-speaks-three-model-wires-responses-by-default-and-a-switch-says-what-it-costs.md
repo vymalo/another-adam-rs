@@ -174,6 +174,8 @@ the wires) is not built: the bench still pins `MODEL_WIRE=chat` because its mete
   (*proposed*) now defaults to `on`, and a deployment may set `off` to warn and proceed. A switch the person did not
   choose (the locked-model fallback) still proceeds with the warning, since nobody is there to ask. The alternative
   rejected *"Refuse a switch"* stands; W4 builds the confirmation.
+  *Built in W4 (2026-11-29):* `MODEL_SWITCH_CONFIRM` is `on` (default) or `off`; a refusal keeps the old model, and a run
+  whose old gateway or wire is gone ends instead.
 * **A group's or a mode's words move into the history.** Loading a group or changing the mode still appended its words
   to the system prompt, which on Responses costs the cache of the whole input (W3's finding). The owner chose to *"Move
   into history"*: those words become an in-history record at the point of the load or the change, like the tools

@@ -280,6 +280,27 @@ impl MongoStore {
         found.as_ref().map(commit_context_from_doc).transpose()
     }
 
+    /// The version to report when a live attempt of another writer holds a body slot this attempt
+    /// needs. That attempt has usually not moved the version yet (it inserted its rows and is about
+    /// to compare-and-set), and a `Conflict` that says "expected 3, found 3" names no writer that
+    /// moved anything. The version is read again, a bounded number of round trips, until it has
+    /// moved; if it never does (the other attempt died: its rows wait for the orphan grace) the
+    /// answer is the version it is, which is all there is to say.
+    async fn version_after_a_live_conflict(
+        &self,
+        id: RunId,
+        expected: u64,
+    ) -> StoreResult<Option<u64>> {
+        let mut seen = self.live_version(id).await?;
+        for _ in 0..LIVE_CONFLICT_READS {
+            if seen != Some(expected) {
+                break;
+            }
+            seen = self.live_version(id).await?;
+        }
+        Ok(seen)
+    }
+
     /// The version of a live run, or `None` if it is gone (or tombstoned by a purge): what a failed
     /// CAS reports, without reading the document.
     async fn live_version(&self, id: RunId) -> StoreResult<Option<u64>> {
@@ -301,43 +322,45 @@ impl MongoStore {
         found.as_ref().map(entry_from_doc).transpose()
     }
 
-    /// Append the blob references of `run`, ignoring the digests it already references: the set is
-    /// append-only, and a commit that is retried writes each row once.
-    async fn insert_run_blobs(&self, run: RunId, digests: &[BlobId]) -> StoreResult<Vec<BlobId>> {
+    /// Append the blob references of one commit attempt of `run`, and return the `(_id, digest)` of
+    /// each document written.
+    ///
+    /// **One document per attempt and digest** (ADR 0095, T2): the `_id` carries the attempt's own
+    /// token, so a commit that loses removes exactly the documents it wrote and never the one a
+    /// racing commit of the same digest relies on. With one document per `(run, digest)` two
+    /// attempts naming the same digest meet at one `_id`: one inserts it, the other skips it as
+    /// present, and if the inserter loses and cleans up, the winner's reference is gone. Readers ask
+    /// "does a document with this `digest` exist" and "which documents has this `run_id`", so a
+    /// digest named twice by one run is two documents and the same answers. A commit that is
+    /// retried after a lost acknowledgement is answered by the replay and writes none.
+    async fn insert_run_blobs(
+        &self,
+        run: RunId,
+        digests: &[BlobId],
+        attempt: Uuid,
+    ) -> StoreResult<Vec<(String, BlobId)>> {
         let mut seen = HashSet::new();
-        let fresh: Vec<&BlobId> = digests
+        let fresh: Vec<(String, BlobId)> = digests
             .iter()
             .filter(|digest| seen.insert(digest.as_str()))
+            .map(|digest| (run_blob_id(run, digest, attempt), digest.clone()))
             .collect();
         let docs: Vec<Document> = fresh
             .iter()
-            .map(|digest| {
+            .map(|(id, digest)| {
                 doc! {
-                    "_id": run_blob_id(run, digest),
+                    "_id": id.as_str(),
                     "run_id": uuid(run),
                     "digest": digest.as_str(),
                 }
             })
             .collect();
-        match self.run_blobs.insert_many(docs).ordered(false).await {
-            Ok(_) => Ok(fresh.into_iter().cloned().collect()),
-            Err(err) if only_duplicate_keys(&err) => {
-                // The references that were already there are not this commit's to remove again.
-                let existing: HashSet<usize> = match err.kind.as_ref() {
-                    ErrorKind::InsertMany(e) => {
-                        e.write_errors.iter().flatten().map(|w| w.index).collect()
-                    }
-                    _ => (0..fresh.len()).collect(),
-                };
-                Ok(fresh
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(at, _)| !existing.contains(at))
-                    .map(|(_, digest)| digest.clone())
-                    .collect())
-            }
-            Err(err) => Err(classify(err)),
-        }
+        self.run_blobs
+            .insert_many(docs)
+            .ordered(false)
+            .await
+            .map_err(classify)?;
+        Ok(fresh)
     }
 }
 
@@ -358,14 +381,20 @@ fn opt_date(t: Option<Timestamp>) -> Bson {
     t.map(date).unwrap_or(Bson::Null)
 }
 
+/// How many times a refused attempt re-reads the version while a live attempt of another writer has
+/// not moved it yet (see `version_after_a_live_conflict`).
+const LIVE_CONFLICT_READS: usize = 200;
+
 fn journal_id(run: RunId, seq: u64) -> String {
     format!("{run}:{seq}")
 }
 
-/// The `_id` of one run's reference to a digest: a run id is 36 characters, so the join is
-/// unambiguous.
-fn run_blob_id(run: RunId, digest: &BlobId) -> String {
-    format!("{run}:{digest}")
+/// The `_id` of one commit attempt's reference to a digest. A run id is 36 characters and a digest
+/// 64, so the join is unambiguous; the attempt token (a fresh UUID per commit call) keeps two racing
+/// attempts apart, so each removes only its own document. Documents written before this form are
+/// `<run>:<digest>`; readers never parse the `_id`.
+fn run_blob_id(run: RunId, digest: &BlobId, attempt: Uuid) -> String {
+    format!("{run}:{digest}:{attempt}")
 }
 
 /// A body generation id as BSON.
@@ -774,18 +803,6 @@ pub(crate) fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
     }
 }
 
-/// Whether every write of an unordered `insert_many` failed only because the document is already
-/// there: the operation's answer for "the rows I asked for exist".
-fn only_duplicate_keys(err: &mongodb::error::Error) -> bool {
-    match err.kind.as_ref() {
-        ErrorKind::InsertMany(e) => e
-            .write_errors
-            .as_ref()
-            .is_some_and(|errs| !errs.is_empty() && errs.iter().all(|w| w.code == DUPLICATE_KEY)),
-        _ => is_duplicate_key(err),
-    }
-}
-
 // ---------------------------------------------------------------------------
 
 #[async_trait]
@@ -1185,7 +1202,7 @@ impl Store for MongoStore {
             // this attempt's rows (if any landed) are not named by anything and go with the
             // conflict, the foreign attempt's stay. The version is read on the error path, so the
             // conflict reports where the run is now rather than echoing `expected`.
-            let actual = self.live_version(id).await?;
+            let actual = self.version_after_a_live_conflict(id, expected).await?;
             self.delete_loser(id, Some((plan.generation, plan.writer)), &[])
                 .await?;
             return match actual {
@@ -1205,7 +1222,7 @@ impl Store for MongoStore {
         let added = if blobs.is_empty() {
             Vec::new()
         } else {
-            self.insert_run_blobs(id, &blobs).await?
+            self.insert_run_blobs(id, &blobs, Uuid::new_v4()).await?
         };
         #[cfg(test)]
         {
@@ -1918,7 +1935,7 @@ impl MongoStore {
         &self,
         id: RunId,
         plan: Option<&BodyPlan>,
-        added: &[BlobId],
+        added: &[(String, BlobId)],
     ) -> StoreResult<()> {
         match plan {
             Some(plan) => {
@@ -1938,7 +1955,7 @@ impl MongoStore {
         &self,
         id: RunId,
         rows: Option<(Uuid, Uuid)>,
-        refs: &[BlobId],
+        refs: &[(String, BlobId)],
     ) -> StoreResult<()> {
         let found = self
             .runs
@@ -1973,12 +1990,12 @@ impl MongoStore {
         }
         let doomed: Vec<&str> = refs
             .iter()
-            .filter(|digest| !keep_digests.contains(*digest))
-            .map(BlobId::as_str)
+            .filter(|(_, digest)| !keep_digests.contains(digest))
+            .map(|(id, _)| id.as_str())
             .collect();
         if !doomed.is_empty() {
             self.run_blobs
-                .delete_many(doc! { "run_id": uuid(id), "digest": { "$in": doomed } })
+                .delete_many(doc! { "_id": { "$in": doomed } })
                 .await
                 .map_err(classify)?;
         }
@@ -2820,17 +2837,13 @@ mod body_loser_tests {
             .insert_many(&rows)
             .await
             .expect("insert the loser rows");
-        store
-            .insert_run_blobs(run.id, &[digest.clone(), other.clone()])
+        let added = store
+            .insert_run_blobs(run.id, &[digest.clone(), other.clone()], Uuid::new_v4())
             .await
             .expect("refs");
 
         store
-            .delete_loser(
-                run.id,
-                Some((generation, loser)),
-                &[digest.clone(), other.clone()],
-            )
+            .delete_loser(run.id, Some((generation, loser)), &added)
             .await
             .expect("delete the loser");
         let rows = store.body_list(run.id, generation).await.expect("rows");

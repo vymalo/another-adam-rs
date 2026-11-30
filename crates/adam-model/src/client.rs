@@ -37,6 +37,17 @@ pub trait ModelClient: Send + Sync + 'static {
         Wire::Chat
     }
 
+    /// The stable id of the endpoint this client calls (a fingerprint of its base URL, with a
+    /// prefix of its wire; the id [`ProviderTurn::endpoint`](crate::ProviderTurn::endpoint) carries),
+    /// or `None` (the default) when the client does not say. The loop records it beside the model
+    /// and the wire of each call, to tell a run that goes on at another gateway from one that does
+    /// not ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+    /// decision 5). A wrapper must forward it; a client that does not say it is never reported as
+    /// having switched gateway.
+    fn endpoint(&self) -> Option<&str> {
+        None
+    }
+
     /// The provider this client talks to, as a lower-case label for reports (`openai` for an
     /// OpenAI-compatible endpoint): what the `usage/v1` extension calls `provider`. `None` (the
     /// default) when the client does not say.
@@ -98,6 +109,10 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
 
     fn wire(&self) -> Wire {
         (**self).wire()
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        (**self).endpoint()
     }
 
     fn provider(&self) -> Option<&str> {

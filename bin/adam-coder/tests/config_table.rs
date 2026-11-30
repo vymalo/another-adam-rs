@@ -185,6 +185,7 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("MODEL_PROMPT_CACHE_KEY", "conversation"),
         ("MODEL_WIRE", "chat"),
         ("MODEL_PARK_LIMIT", "2h"),
+        ("MODEL_SWITCH_CONFIRM", "off"),
         ("RUN_RETENTION_DAYS", "30"),
         ("COMMAND_MEMORY_MAX", "2GB"),
         ("COMMAND_CPU_MAX", "500m"),

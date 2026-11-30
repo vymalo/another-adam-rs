@@ -67,6 +67,7 @@ pub struct MockModel {
     profiles: ModelProfiles,
     images: Option<ImageLimits>,
     wire: crate::Wire,
+    endpoint: Option<String>,
 }
 
 impl std::fmt::Debug for MockModel {
@@ -105,6 +106,14 @@ impl MockModel {
     #[must_use]
     pub fn with_wire(mut self, wire: crate::Wire) -> Self {
         self.wire = wire;
+        self
+    }
+
+    /// Say `endpoint` as the [`ModelClient::endpoint`] (a mock says none by default): what a test
+    /// of a run that goes on at another gateway names.
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = Some(endpoint.into());
         self
     }
 
@@ -204,6 +213,10 @@ impl ModelClient for MockModel {
 
     fn wire(&self) -> crate::Wire {
         self.wire
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
     }
 
     fn provider(&self) -> Option<&str> {
