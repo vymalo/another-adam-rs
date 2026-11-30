@@ -830,6 +830,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-memory-a2a"
+version = "0.9.0"
+dependencies = [
+ "a2a-client-lf",
+ "a2a-lf",
+ "adam-a2a",
+ "adam-cell",
+ "adam-core",
+ "adam-error",
+ "adam-memory",
+ "adam-memory-testkit",
+ "async-trait",
+ "axum",
+ "futures",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "adam-memory-redis"
 version = "0.9.0"
 dependencies = [
