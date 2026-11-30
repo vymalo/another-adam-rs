@@ -1,0 +1,12 @@
+# The settings of the coder as a file (ADR 0099, slice C4): adam.yaml, mounted at /etc/adam/adam.yaml. The combined
+# StatefulSet and the split worker read this one. No secret is in it: a secret is a ${VAR} reference to a variable
+# the pod gets from a Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "coder.configMapName" . }}
+  labels:
+    {{- include "coder.labels" . | nindent 4 }}
+data:
+  adam.yaml: |
+    {{- include "coder.configYaml" (include "coder.workerEnvSplit" .) | nindent 4 }}

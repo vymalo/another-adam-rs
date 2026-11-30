@@ -22,6 +22,7 @@ decision 11), so they start in any x86-64 Linux image whatever its C library. Th
 | `Cluster` (CNPG) | `database.enabled` (the default) only: the coder's database; `DATABASE_URL` is the `uri` key of the `<release>-db-app` Secret CNPG creates. With `database.enabled: false` no Cluster is rendered and `DATABASE_URL` is read from `database.existingSecret`, see [Database](#database) |
 | `ExternalSecret` | `ssegning-aws` / `prod/meta/test-app`; the property of each value is in `externalSecrets.properties` |
 | `ConfigMap`, `ServiceAccount`, `Role`, `RoleBinding`, `PriorityClass`, `ResourceQuota`, `ValidatingAdmissionPolicy` and its binding, a second `NetworkPolicy`, the egress proxy (a `Deployment`, a `Service`, a `PodDisruptionBudget`, a `ServiceAccount`, a `ConfigMap` and a third `NetworkPolicy`), and, in the coder pod, the `git-sandbox` container | `runPods.enabled` only, on the roles that run workers: a pod of its own for each active run, see [Run pods](#run-pods) |
+| `ConfigMap` | always: `<release>-config`, the settings of the coder as one `adam.yaml` mounted read-only at `/etc/adam/adam.yaml`, with `checksum/config` on the pod; `topology: split` adds `<release>-coder-front-config` for the front. See [Settings are a file](#settings-are-a-file) |
 | `ConfigMap` | `mcp.websearch.url` set or `mcp.context7.enabled` only: `<release>-coder-mcp`, one file of extra MCP servers in the shape of `mcp.json`, mounted in the pods that run workers and named by `ADAM_EXTRA_MCP_FILE`, see [Extra MCP servers](#extra-mcp-servers-web-search-and-context7) |
 | `ConfigMap` | `config.modelProfiles` non-empty only: `<release>-coder-model-profiles`, the per-model profiles file (`model-profiles.json`, JSON only for now) mounted in the pods that run workers at `/etc/adam/model-profiles.json` and named by `MODEL_ALIASES_FILE`, see [Model profiles](#model-profiles) |
 
@@ -42,8 +43,38 @@ That is development. A **release** `vX.Y.Z` publishes this chart as `oci://ghcr.
 at version `X.Y.Z` with `image.tag: X.Y.Z`, set in the packaged copy and never in `values.yaml`; `Chart.yaml`'s `version` and `appVersion`
 are release-please's, and move with the crates' version
 ([Releases](../../docs/how-to/releases.md), [ADR 0084](../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
-Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the four goldens again, which a
+Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
+
+## Settings are a file
+
+The chart renders every setting that is not a secret into an `adam.yaml` ConfigMap, and the pod carries only secrets and
+per-pod values in its environment ([ADR 0099](../../docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md), slice C4).
+There is **no `config.mode: env` escape**: the chart makes the change in one step, and no chart value is renamed or removed,
+so a values file renders without edits.
+
+| | Where it is |
+|---|---|
+| A setting (a model name, a limit, a URL, a list, a switch) | a key of `adam.yaml`, in the dotted snake_case key of the [key table](../../docs/reference/environment.md) (`config.workers` is `workers`, `database.pool.maxConnections` is `database.pool.max_connections`) |
+| A secret (`MODEL_API_KEY`, `GITHUB_TOKEN`, `A2A_BEARER_TOKENS`, `DATABASE_URL`, and the others that come from a Secret) | **still a `secretKeyRef` variable of the pod**; the file names it as a `${VAR}` reference and never holds a value |
+| A per-pod value | **still a variable**: `ROLE` (the front and the worker of `topology: split` differ by it), `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE` (the Downward API: a file shared by the pods cannot hold a pod's own name) |
+| `config.extraEnv` | **still a variable**, and it wins: the binary reads the environment above the file |
+
+* **The mount.** `/etc/adam/adam.yaml` is where `adam-coder` looks when no `--config` or `ADAM_CONFIG` names a file, so the
+  chart sets neither. Only the coder container mounts it (the git sandbox, the run pods and the egress proxy read no settings file).
+* **A change is a restart.** The pod template carries `checksum/config`, the hash of the rendered ConfigMap, so a changed
+  value rolls the pods. The binaries do not reload the file.
+* **Two files in `topology: split`.** The front reads fewer settings than the worker (no model, GitHub or workspace), so each
+  has its own ConfigMap. A setting both read (`config.maxParallelToolCalls`, the database) is in both.
+* **See what is in force.** `kubectl exec <pod> -- adam-coder config print --sources` prints the effective configuration with
+  each secret redacted and the layer each value came from (the file, or the environment).
+* **Checked by** `tests/render-check.sh` (the ConfigMap exists in every topology and role, is mounted at the path, and its checksum
+  moves with a setting; no setting is left in `env`; every secret is still a `secretKeyRef`; `config.extraEnv` is still rendered;
+  the chart's key table is the schema's) and by `coder.yml`, which runs `adam-coder config check` on each rendered file in the built image.
+* **How the chart does it.** The templates still write the environment they always wrote (`coder.workerEnvRaw` and
+  `coder.frontEnvRaw` in `templates/_config.tpl`); `coder.configSplit` moves each variable that has a row in the table to the file,
+  typed by the row (a number, a boolean, a list, a JSON object). A variable without a row stays in `env`. A new setting is a
+  row in the Rust table first, which regenerates the schema, then the same row in `_config.tpl` (the render check fails until it is).
 
 ## Where a run's commands run
 
@@ -245,7 +276,7 @@ roles that run workers, both empty by default (nothing is rendered, and the defa
 | Value | Variable | What |
 |---|---|---|
 | `config.modelWire` | `MODEL_WIRE` | `responses`, `chat` or `anthropic` ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)). Empty (default): **nothing is rendered**, so every existing value renders what it did, and the binary's own default applies, which is `responses`. **Breaking for a gateway that speaks Chat Completions only: set `chat` before moving to the image that flips the default.** `anthropic` speaks Anthropic Messages (`POST <modelBaseUrl>/messages`: the base URL carries the gateway's prefix). The chart refuses another word, and one given beside `config.extraEnv.MODEL_WIRE`. A chat-only setting (`modelEchoReasoning`, a chat-shaped member of `modelExtraBody`) exits 78 on `responses`. Roles that run workers only |
-| `config.modelExtraBody` | `MODEL_EXTRA_BODY` | A JSON object merged into every model request, to make a gateway or a model emit its reasoning: a map (rendered as compact JSON) or a JSON string, for example `{reasoning_effort: medium}`, `{thinking: {type: enabled}}`, `{chat_template_kwargs: {enable_thinking: true}}`. **Not a secret**: it is in the pod's environment and in git. The chart refuses a value that is not a JSON object, one that sets `model`, `messages`, `tools`, `tool_choice` or `stream`, and one given beside `config.extraEnv.MODEL_EXTRA_BODY`; the binary refuses the same at startup (exit 78). It reaches the agent's own model calls, not OpenCode's |
+| `config.modelExtraBody` | `MODEL_EXTRA_BODY` | A JSON object merged into every model request, to make a gateway or a model emit its reasoning: a map (rendered as compact JSON) or a JSON string, for example `{reasoning_effort: medium}`, `{thinking: {type: enabled}}`, `{chat_template_kwargs: {enable_thinking: true}}`. **Not a secret**: it is in the pod's `adam.yaml` and in git. The chart refuses a value that is not a JSON object, one that sets `model`, `messages`, `tools`, `tool_choice` or `stream`, and one given beside `config.extraEnv.MODEL_EXTRA_BODY`; the binary refuses the same at startup (exit 78). It reaches the agent's own model calls, not OpenCode's |
 | `config.modelAnthropicAuth` | `MODEL_ANTHROPIC_AUTH` | `x-api-key` or `bearer`: how the key is sent on the `anthropic` wire. Empty (default): nothing is rendered and the binary sends `x-api-key`. Refused with another word, without `config.modelWire: anthropic`, and beside `config.extraEnv.MODEL_ANTHROPIC_AUTH`. Roles that run workers only |
 | `config.modelAnthropicVersion` | `MODEL_ANTHROPIC_VERSION` | the `anthropic-version` header on the `anthropic` wire. Empty (default): nothing is rendered and the binary sends `2023-06-01`. Same refusals. Roles that run workers only |
 | `config.modelEchoReasoning` | `MODEL_ECHO_REASONING` | `reasoning_content` or `reasoning`: send the reasoning of earlier turns back to the model under that name. Needed by DeepSeek's thinking mode with tools, which answers a request without it with a 400 (*verified 2026-10-05*, <https://api-docs.deepseek.com/guides/thinking_mode>); wrong for almost every other model. On, the reasoning is stored in the run's history. The chart refuses another value, and one given beside `config.extraEnv.MODEL_ECHO_REASONING` |

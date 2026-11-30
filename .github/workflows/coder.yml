@@ -405,6 +405,17 @@ jobs:
         env:
           EXPECT_REVISION: ${{ github.sha }}
         run: sh docker/coder/test/agent-smoke.sh coder:smoke
+      # ADR 0099, slice C4: the adam.yaml the chart renders (default, split, control plane, run pods, database
+      # pool, the model's reasoning, the production example) is accepted by the binary of this image:
+      # `adam-coder config check` exits 0 on each, with the file at /etc/adam/adam.yaml and a fake value for
+      # each ${VAR} it names. The fake values are not credentials.
+      - uses: azure/setup-helm@v5
+        if: steps.guard.outputs.ready == 'true'
+        with:
+          version: ${{ env.HELM_VERSION }}
+      - name: The rendered adam.yaml passes config check, in the image
+        if: steps.guard.outputs.ready == 'true'
+        run: sh deploy/coder/tests/config-check-in-image.sh coder:smoke
       # The gated suite of the real language servers (ADR 0044 slice 17), in the image that was just
       # built: its workspace base carries rust-analyzer, typescript-language-server, pyright-langserver
       # and gopls (another-agentic-images#15), and the Dart server comes with the base's Flutter SDK.

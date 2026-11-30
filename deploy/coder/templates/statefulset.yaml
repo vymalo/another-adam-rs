@@ -28,11 +28,12 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- if or .Values.podAnnotations (include "coder.extraMcp" .) (include "coder.modelProfiles" .) (include "coder.runPods" .) }}
       annotations:
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- /* A changed value is a deploy: adam.yaml is read at startup only (ADR 0099, no hot reload). */}}
+        checksum/config: {{ include (print $.Template.BasePath "/config-configmap.yaml") . | sha256sum }}
         {{- if include "coder.extraMcp" . }}
         {{- /* A changed servers file is a deploy: the file is read at startup only. */}}
         checksum/extra-mcp: {{ include (print $.Template.BasePath "/extra-mcp-configmap.yaml") . | sha256sum }}
@@ -45,7 +46,6 @@ spec:
         {{- /* The same for the run pod template. */}}
         checksum/run-pod: {{ include (print $.Template.BasePath "/run-pods-configmap.yaml") . | sha256sum }}
         {{- end }}
-      {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -177,330 +177,16 @@ spec:
             {{- . | nindent 12 }}
             {{- end }}
             {{- end }}
+            {{- /* The settings leave the environment for adam.yaml (ADR 0099, slice C4); what stays is a secret, a per-pod value and config.extraEnv. */}}
+            {{- $env := (include "coder.workerEnvSplit" . | fromJson).env }}
+            {{- if or $env .Values.config.extraEnv }}
           env:
-            - name: LISTEN_ADDR
-              value: "0.0.0.0:8080"
-            {{- if include "coder.runsWorkers" . }}
-            - name: WORKSPACE_ROOT
-              value: /work
-            {{- with include "coder.placement" . }}
-            - name: WORKSPACE_PLACEMENT
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if or (include "coder.pinsRuns" .) (include "coder.runPods" .) }}
-            {{- /* A pinned run stays with the worker of that name: the pod name is stable per StatefulSet ordinal. Run pods are annotated with it, and a worker sweeps only its own. */}}
-            - name: WORKER_ID
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.name
-            {{- end }}
-            {{- end }}
-            {{- /* topology=split: this StatefulSet is the worker; the front is its own Deployment. */}}
-            {{- with (ternary "worker" .Values.config.role $split) }}
-            - name: ROLE
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if not $split }}
-            - name: PUBLIC_URL
-              value: {{ include "coder.publicUrl" . | quote }}
-            {{- end }}
-            {{- with include "coder.maxAccessTier" . }}
-            {{- /* accessTiers.max: the highest access tier a person may pick, read by every role. Nothing is rendered for the default (auto). */}}
-            - name: MAX_ACCESS_TIER
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.uploadsInlineMaxBytes" . }}
-            {{- /* uploads.inlineMaxBytes: the largest upload the card lists (uploads/v1). Nothing is rendered for the default. */}}
-            - name: UPLOADS_INLINE_MAX_BYTES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.maxParallelToolCalls" . }}
-            {{- /* config.maxParallelToolCalls: the tool calls of a model turn that run at once (ADR 0049), read by every role for the session bounds a control plane holds a person's start.config to (ADR 0054). Unset: the binary's 10. */}}
-            - name: MAX_PARALLEL_TOOL_CALLS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if include "coder.runsWorkers" . }}
-            - name: MODEL_BASE_URL
-              {{- if include "coder.modelBaseUrlFromSecret" . }}
-              {{- /* config.modelBaseUrlFromSecret: the gateway's URL is in AWS, never in values or git. */}}
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: MODEL_BASE_URL
-              {{- else }}
-              value: {{ .Values.config.modelBaseUrl | quote }}
-              {{- end }}
-            - name: MODEL
-              value: {{ .Values.config.model | quote }}
-            {{- with include "coder.modelAuth" . }}
-            {{- /* config.modelAuth: key, device or injector (MODEL_AUTH). */}}
-            - name: MODEL_AUTH
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.modelWire }}
-            {{- /* config.modelWire: responses, chat or anthropic (MODEL_WIRE, ADR 0097); nothing is rendered when it is empty. */}}
-            - name: MODEL_WIRE
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.modelAnthropicAuth }}
-            {{- /* config.modelAnthropicAuth: x-api-key or bearer (MODEL_ANTHROPIC_AUTH, the anthropic wire only). */}}
-            - name: MODEL_ANTHROPIC_AUTH
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.modelAnthropicVersion }}
-            {{- /* config.modelAnthropicVersion: the anthropic-version header (MODEL_ANTHROPIC_VERSION, the anthropic wire only). */}}
-            - name: MODEL_ANTHROPIC_VERSION
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.modelExtraBody" . }}
-            {{- /* config.modelExtraBody: a JSON object merged into every model request (not a secret). */}}
-            - name: MODEL_EXTRA_BODY
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.modelEchoReasoning }}
-            - name: MODEL_ECHO_REASONING
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.modelContextWindow" . }}
-            {{- /* config.modelContextWindow: the window of a model whose profile names none (ADR 0088). */}}
-            - name: DEFAULT_MODEL_CONTEXT_WINDOW
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if include "coder.modelProfiles" . }}
-            {{- /* config.modelProfiles: the per-model profiles file (ADR 0063, ADR 0064). */}}
-            - name: MODEL_ALIASES_FILE
-              value: {{ include "coder.modelProfilesFile" . | quote }}
-            {{- end }}
-            - name: WORKERS
-              value: {{ .Values.config.workers | quote }}
-            {{- /* The process pools and the limits of one command (ADR 0065). Unset: nothing is rendered and the binary's own defaults apply. */}}
-            {{- with include "coder.settingText" .Values.config.maxProcesses }}
-            - name: MAX_PROCESSES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.settingText" .Values.config.maxGitProcesses }}
-            - name: MAX_GIT_PROCESSES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.settingText" .Values.config.commandMemoryMax }}
-            - name: COMMAND_MEMORY_MAX
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.settingText" .Values.config.commandCpuMax }}
-            - name: COMMAND_CPU_MAX
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.modelPromptCacheKey }}
-            - name: MODEL_PROMPT_CACHE_KEY
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.modelInputModalities }}
-            - name: MODEL_INPUT_MODALITIES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.config.languageServers }}
-            - name: LANGUAGE_SERVERS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with (include "coder.sessionEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- if include "coder.runsWorkers" . }}
-            {{- /* The coder's memory (ADR 0081): config.siMemory (SI_MEMORY, on or off), config.siMemoryDir (SI_MEMORY_DIR, the folder L1 keeps its problems in) and config.memory.urlSecret (MEMORY_URL, the L2 store, always from a Secret and never a literal). Each unset renders nothing. */}}
-            {{- with .Values.config.siMemory }}
-            - name: SI_MEMORY
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.siMemoryDir" . }}
-            - name: SI_MEMORY_DIR
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if include "coder.memoryUrlSecret" . }}
-            - name: MEMORY_URL
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.config.memory.urlSecret.name }}
-                  key: {{ .Values.config.memory.urlSecret.key }}
-            {{- end }}
-            {{- /* The promotion pass (ADR 0096): config.memoryPromotion.mode (MEMORY_PROMOTION), .schedule, .url, .timeout, and the delegate's token from a Secret, never a literal. Nothing renders while the mode is empty. */}}
-            {{- with include "coder.memoryPromotionMode" . }}
-            - name: MEMORY_PROMOTION
-              value: {{ . | quote }}
-            {{- with $.Values.config.memoryPromotion.schedule }}
-            - name: MEMORY_PROMOTION_SCHEDULE
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with $.Values.config.memoryPromotion.timeout }}
-            - name: MEMORY_PROMOTION_TIMEOUT
-              value: {{ . | quote }}
-            {{- end }}
-            {{- if eq . "a2a" }}
-            - name: MEMORY_PROMOTION_URL
-              value: {{ $.Values.config.memoryPromotion.url | quote }}
-            {{- end }}
-            {{- end }}
-            {{- if include "coder.memoryPromotionTokenSecret" . }}
-            - name: MEMORY_PROMOTION_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.config.memoryPromotion.tokenSecret.name }}
-                  key: {{ .Values.config.memoryPromotion.tokenSecret.key }}
-            {{- end }}
-            {{- end }}
-            {{- if include "coder.references" . }}
-            {{- /* config.references: the read-only repositories file. */}}
-            - name: ADAM_REFERENCES_FILE
-              value: {{ include "coder.referencesFile" . | quote }}
-            {{- end }}
-            - name: MAX_CHECK_CYCLES
-              value: {{ .Values.config.maxCheckCycles | quote }}
-            - name: CHECK_TIMEOUT_SECS
-              value: {{ .Values.config.checkTimeoutSecs | quote }}
-            - name: WORKSPACE_SWEEP_SECS
-              value: {{ .Values.config.workspaceSweepSecs | quote }}
-            {{- /* Kept for one release: a vendored agent folder written before the GitHub MCP server became a sidecar (ADR 0017, D4) still starts it as a child process. The shipped mcp.json no longer does. The image sets nothing; a control plane connects no MCP server. */}}
-            - name: MCP_ALLOW_STDIO
-              value: "true"
-            {{- if include "coder.extraMcp" . }}
-            {{- /* The extra MCP servers (mcp.*): merged over the agent's own mcp.json at startup. */}}
-            - name: ADAM_EXTRA_MCP_FILE
-              value: {{ include "coder.extraMcpFile" . | quote }}
-            {{- end }}
-            {{- if include "coder.mcpInsecure" . }}
-            {{- /* mcp.websearch.allowInsecure: plain http to another machine, for EVERY server of the agent and for the thread-tools endpoints a sender announces. Never automatic. */}}
-            - name: MCP_ALLOW_INSECURE
-              value: "true"
-            {{- end }}
-            {{- if include "coder.githubMcp" . }}
-            {{- /* The sidecar below, on loopback: the coder gives each call to it the credentials of that call. The shipped mcp.json names port 8082. */}}
-            - name: GITHUB_MCP_URL
-              value: {{ printf "http://127.0.0.1:%d" (int64 .Values.githubMcp.port) | quote }}
-            {{- end }}
-            - name: ALLOWED_REPO_HOSTS
-              value: {{ join "," .Values.config.allowedRepoHosts | quote }}
-            - name: GITHUB_API_URL
-              value: {{ .Values.config.githubApiUrl | quote }}
-            {{- with .Values.github.createRepoOwners }}
-            {{- /* Off (no variable) unless owners are listed: the coder may create a repository for these, after the person agrees. */}}
-            - name: CREATE_REPO_OWNERS
-              value: {{ join "," . | quote }}
-            {{- end }}
-            {{- if $githubApp }}
-            {{- /* github.auth=app: no GITHUB_TOKEN; the key is a file from the Secret mounted below. */}}
-            - name: GITHUB_APP_ID
-              value: {{ include "coder.githubAppId" . | quote }}
-            {{- if include "coder.githubAppPinned" . }}
-            {{- /* A pin: this installation serves every repository. */}}
-            - name: GITHUB_APP_INSTALLATION_ID
-              value: {{ include "coder.githubAppInstallationId" . | quote }}
-            {{- else }}
-            {{- /* No pin: the installation of each repository's owner is found, for these accounts only. */}}
-            - name: GITHUB_APP_OWNERS
-              value: {{ include "coder.githubAppOwners" . | quote }}
-            {{- end }}
-            - name: GITHUB_APP_PRIVATE_KEY_PATH
-              value: /var/run/secrets/github-app/private-key.pem
-            {{- end }}
-            {{- if include "coder.allowCommandsNextToSecrets" . }}
-            {{- /* runPods.allowCommandsNextToSecrets: the deployment accepts that a command can read the App's key file. Only ever rendered true. */}}
-            - name: ALLOW_COMMANDS_NEXT_TO_SECRETS
-              value: "true"
-            {{- end }}
-            - name: PR_DRAFT
-              value: {{ .Values.config.prDraft | quote }}
-            - name: GIT_AUTHOR_NAME
-              value: {{ .Values.config.gitAuthorName | quote }}
-            - name: GIT_AUTHOR_EMAIL
-              value: {{ .Values.config.gitAuthorEmail | quote }}
-            {{- if include "coder.runPods" . }}
-            {{- /* runPods.enabled (ADR 0019): a run's processes run in a pod of their own, made from the template below. */}}
-            - name: RUN_ENVIRONMENT
-              value: kubernetes
-            - name: RUN_POD_TEMPLATE_FILE
-              value: {{ include "coder.runPodTemplateFile" . | quote }}
-            - name: RUN_POD_NAMESPACE
-              valueFrom:
-                fieldRef:
-                  fieldPath: metadata.namespace
-            - name: RUN_POD_INSTANCE
-              value: {{ .Release.Name | quote }}
-            - name: RUN_POD_CONTAINER
-              value: {{ .Values.runPods.container | quote }}
-            - name: RUN_POD_READY_TIMEOUT_SECS
-              value: {{ .Values.runPods.readyTimeoutSecs | quote }}
-            - name: RUN_POD_IDLE_SECS
-              value: {{ .Values.runPods.idleSecs | quote }}
-            - name: RUN_POD_WAIT_SECS
-              value: {{ .Values.runPods.waitSecs | quote }}
-            {{- with include "coder.runPodRepositoryImages" . }}
-            {{- /* ADR 0052: the image prefixes a repository's devcontainer.json may name (use_repository_environment). */}}
-            - name: RUN_POD_REPOSITORY_IMAGES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- /* The git sandbox container below: the coder's git commands that carry no credential run there, and are never run here instead. */}}
-            - name: GIT_SANDBOX_SOCKET
-              value: {{ include "coder.gitSandboxSocket" . | quote }}
-            {{- end }}
+            {{- with $env }}
+            {{- include "coder.envItems" . | trim | nindent 12 }}
             {{- end }}
             {{- range $name, $value := .Values.config.extraEnv }}
             - name: {{ $name }}
               value: {{ $value | quote }}
-            {{- end }}
-            {{- with (include "coder.otelEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- include "coder.databaseUrlEnv" . | nindent 12 }}
-            {{- with (include "coder.databasePoolEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- with (include "coder.turnSigningEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- if .Values.externalSecrets.enabled }}
-            {{- if include "coder.runsWorkers" . }}
-            - name: MODEL_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: MODEL_API_KEY
-            {{- if not $githubApp }}
-            - name: GITHUB_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: GITHUB_TOKEN
-            {{- end }}
-            {{- if include "coder.mcpWebsearch" . }}
-            - name: SEARCH_MCP_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: SEARCH_MCP_TOKEN
-            {{- end }}
-            {{- if include "coder.mcpContext7" . }}
-            - name: CONTEXT7_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: CONTEXT7_API_KEY
-            {{- end }}
-            {{- end }}
-            {{- if not $split }}
-            - name: A2A_BEARER_TOKENS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: A2A_BEARER_TOKENS
-            {{- end }}
-            {{- end }}
-            {{- if not $split }}
-            {{- /* a2a.*: the optional A2A features, off by default; the split worker serves no A2A. */}}
-            {{- with (include "coder.a2aEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- /* activity.*: its listener and its own tokens, from the Secret that was named. */}}
-            {{- with (include "coder.activityEnv" . | trim) }}
-            {{- . | nindent 12 }}
             {{- end }}
             {{- end }}
           startupProbe:
@@ -532,6 +218,10 @@ spec:
           volumeMounts:
             - name: work
               mountPath: /work
+            - name: config
+              mountPath: {{ include "coder.configFile" . }}
+              subPath: adam.yaml
+              readOnly: true
             {{- if $githubApp }}
             - name: github-app
               mountPath: /var/run/secrets/github-app
@@ -579,8 +269,12 @@ spec:
               mountPath: {{ include "coder.turnSigningDir" . }}
               readOnly: true
             {{- end }}
-      {{- if or (include "coder.sharedWork" .) $githubApp (include "coder.extraMcp" .) (include "coder.modelProfiles" .) (include "coder.references" .) (include "coder.siMemoryDir" .) (include "coder.runPods" .) $cardSigning $turnSigning }}
       volumes:
+        - name: config
+          configMap:
+            name: {{ include "coder.configMapName" . }}
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
         {{- if include "coder.sharedWork" . }}
         - name: work
           persistentVolumeClaim:
@@ -687,7 +381,6 @@ spec:
                 path: verify-keys.json
               {{- end }}
         {{- end }}
-      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
