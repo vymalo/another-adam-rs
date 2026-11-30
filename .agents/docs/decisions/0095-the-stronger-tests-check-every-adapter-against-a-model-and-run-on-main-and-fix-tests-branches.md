@@ -574,6 +574,75 @@ What it does **not** cover: the grace of one hour that `gc_body` of the memory s
 
 The proxy (reset on the request path, on the reply path, a timeout, a latency past the statement timeout) and the kills (a backend terminated, the server killed after acknowledged commits, a client process killed), MongoDB mid-commit, the pool numbers after a reset; a clock for the commit's wall stamp (the grace of `gc_body`); the sweep at main counts in `stronger.yml` (the workflow must pass `ADAM_TEST_FAULT_SCRIPTS`).
 
+## Slice T4 built (2026-11-30)
+
+Branch `fix/tests/statement-budgets`, on `main` after #727 (T3a). Proposed tier: **medium** (a test gate, a workflow job and a script change; no production code). The only
+edit outside tests, docs and CI is `Cargo.toml` (`toml = "1"` as a dev-dependency of `adam-store-postgres`; already in `Cargo.lock` through `trybuild`, so the lock gains one
+dependency line and no package).
+
+### What is built
+
+| File | What |
+|---|---|
+| `crates/adam-store-postgres/tests/budgets.toml` | per operation `statements` (exact), `max_ratio`, optional `requires = "memory"`; the reference is `load_run`. Where the ADR put it |
+| `crates/adam-store-postgres/tests/stronger_budgets.rs` | the gate (target `stronger_budgets`, `required-features = ["stronger"]`, so `binary(~stronger_)` selects it) and five DB-free checker tests (an added or a removed statement is red; both passes must exceed for latency; an operation without a budget or a budget without an operation is red; a malformed file is refused) |
+| `crates/adam-store-postgres/tests/b1/mod.rs` | the B1 workload of `baseline.rs`, moved unchanged into `run(url, n) -> Report` and shared by both targets; `baseline.rs` prints the same table as before |
+| `.github/workflows/stronger.yml` | the job `budgets`; the issue job needs it and reports red when either job is red; the all-adapters leg names its adapters (`--only memory ...`) so it does not include the budgets |
+| `tools/stronger-tests.sh` | `--only budgets`; `--quick` sets `ADAM_TEST_BUDGETS=statements`, `--full` `all`; `--only budgets` sets `ADAM_TEST_REQUIRE_PG_STAT=1`; the default selection includes the budgets but they skip without the module |
+| `.config/nextest.toml` | `stronger_budgets` has `threads-required = "num-cpus"`: it runs alone, because `pg_stat_statements` counts the whole database |
+
+### The rule as built
+
+* Statements: the first pass and the second must both equal `statements`. Counting is B1's (`pg_stat_statements_reset()`, then `sum(calls)` of the database after one counted call, the module's own queries left out; `track = top`).
+* Latency: `ratio = min(op) / min(load_run)` of **one** pass, `ADAM_B1_N` = 500 timed calls; two passes in one process, each operation's lower ratio counts; red only when both exceed `max_ratio`. p50 and p99 are printed and written to `b1.json` (`ADAM_B1_JSON`, default cargo's target tmp directory; the job uploads it as `b1-json`).
+* Skips: no URL follows Rule 7 (`ADAM_TEST_REQUIRE_DB`); a server without the module skips with a message, and `ADAM_TEST_REQUIRE_PG_STAT=1` fails it. Evidence: `skipped: pg_stat_statements is not loaded: ...` against the compose server (port 55431), and the panic `... ADAM_TEST_REQUIRE_PG_STAT=1 forbids skipping` with the variable set.
+
+### The numbers
+
+Measured here, on a throwaway container of the pinned image (`postgres:18.7@sha256:64c8b0d3...`, `-c shared_preload_libraries=pg_stat_statements`), `ADAM_B1_N=500`, a shared 4 vCPU VM.
+
+* **Statements: 1 for 40 of 41 operations** (the ADR's "1 for every PostgreSQL operation" holds), including the refusals, `commit_run` on a stale version and on a missing run (the function returns a status). The exception is **`journal_put: another name (non-determinism)`: 0**, the ADR's own case (the statement raises, so the server does not record it). The set is the 38 operations of `baseline.rs` plus the memory's three (`requires = "memory"`).
+* **Ratios** (best of two, three runs; the budget is twice the highest of the three, rounded up to 0.5): reads near 1 (`load_head` 0.93, `run_header` 0.95, `lease_until` 0.81, budgets 2.0); `commit_run: headless` 3.4 to 4.8 (10.0); `commit_run: head and first body (8 rows)` 6.0 to 6.5 (13.5); `journal_put: a new entry` 3.2 to 3.6 (7.5); `claim_due` 6.5 to 6.9 (14.0); `put_blob` 2.3 to 2.8 (6.0); `purge_finished` 3.9 to 4.5 (9.5); `memory record` 3.9 to 4.7 (9.5); the outlier `journal_list` 13.1 to 14.4 (29.0; it returns every entry of the run). The ADR's phase F table (a quieter machine) reads 2.6 to 9.7 for the same operations. Every number is in `budgets.toml`.
+* **Provisional.** These are local. The ADR records `max_ratio` from three clean runs of the job on the CI runner; the pull request that does so replaces the numbers (it may lower them; it never raises one to get a run through).
+
+### The job
+
+`budgets` starts the pinned image with `docker run` (the digest of the service containers, `-c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=top`), waits on `pg_isready` over TCP (the image's init server listens on the socket only), runs `CREATE EXTENSION`, then `sh tools/stronger-tests.sh --full --only budgets` and writes the table to the job summary from `b1.json` (nextest hides a passing test's output, so the log carries no table on a green run; `NEXTEST_NO_CAPTURE=1` did not change that, as runs 46360460648 to 46376705934 show). Permissions are the workflow's (`contents: read`). Cost: a cold build of `adam-store-postgres` with the feature (the cache of the job is its own) plus about 2 minutes of measurement (two passes of 41 operations x 511 calls, 76 to 113 s here): about 8 to 12 minutes, in parallel with the legs, so the workflow's total stays under 45 minutes. The job's own `timeout-minutes` is 30.
+
+### The gate's own evidence (an added statement fails)
+
+A second statement in `PgStore::run_header` (`client.batch_execute("SELECT 1")` before the prepared one), the gate in `--quick` mode:
+
+```sh
+ADAM_TEST_BUDGETS=statements ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:55441/adam_test \
+  cargo test -p adam-store-postgres --features stronger,memory --test stronger_budgets every_operation
+# the performance budgets (crates/adam-store-postgres/tests/budgets.toml) are exceeded:
+#   run_header: statements Some(2), budget 1 (exact; pass 1)
+# test result: FAILED. 0 passed; 1 failed
+```
+
+Reverted (`git checkout` of `lib.rs`); the unmutated tree is green (`6 passed`, 113 s at full counts, 2 s in `--quick`).
+
+### Deviations and limits
+
+* **Calibrated on the CI runner (2026-11-30).** The first three clean runs of the `budgets` job (stronger.yml 46360460648,
+  46364659173, 46372096744) agreed within about 10 % and gave budgets of twice the highest best-of-two, rounded up to
+  0.5, never above the provisional local value (`claim_due` 14.0 to 7.0). The next run of the same code (46376705934)
+  did not agree: `claim_due` read 6.5 against 7.0 (93 % of its budget; its second pass, 8.2, was over), and the writes
+  ran up to twice the first three. Six more runs by hand (46386745773 to 46389799113, all green) ranged between. A budget
+  that a green run uses 93 % of would have been a false red within a few runs, so the rule was applied again to **all
+  ten** runs: twice the highest best-of-two, rounded up to 0.5, never above the provisional value, and never below the
+  value it replaces. Most rose from the three-run values (`claim_due` 7.0 to 13.0, `commit_run: head and first body`
+  6.0 to 10.0, `activity` 7.5 to 12.5); none is above the provisional local value, and an added statement is caught by the exact
+  `statements` count, not by the ratio. The gate was not yet live, so no run was passed by raising a number; the
+  evidence for each is the ten `b1.json` files. The statement counts agree in all ten.
+* **Then five runs without a false red** at the final numbers, recorded in the pull request; the gate is met only when
+  all five are green with no re-run.
+* A latency ratio needs a quiet server: the job gives it one; locally, `threads-required` only keeps the other stronger suites off it, not another client of the same server.
+* `pg_stat_statements` is global to the database: the gate's counts are valid only while nothing else runs there. The default local selection runs the budgets in nextest's exclusive slot after the others finish; `--only budgets` is the clean way.
+* The compose server has no module; `dev/compose.stronger.yaml` of the ADR is not built (the one-line `docker run` is in `docs/how-to/testing.md`).
+* SQLite, MongoDB and the Redis memory have no budgets yet (the ADR names `crates/<adapter>/tests/budgets.toml` for each; the statement counts of those adapters are command counts, and the harnesses of 0094 for them are `baseline.rs` in their crates).
+
 ### The skew cases are capped (2026-11-30, after #727)
 
 The first `--full` run of T3a on GitHub (run 46353552745, its `fix/tests/fault-sweep` push) took 38 minutes for the

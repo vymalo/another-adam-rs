@@ -6,18 +6,23 @@
 #
 #   --quick   (default) 256 sequences of up to 20 operations, 20 race rounds: the local run before a pull request
 #   --full    the counts `main` runs: 4096 sequences of up to 80 operations, 200 race rounds
-#   --only    run one adapter (repeatable); the default is all four
+#   --only    run one adapter (repeatable); the default is all four and the budgets. `budgets` is the performance gate
+#             of the PostgreSQL store (ADR 0095, T4): `--quick` gates statements only, `--full` statements and latency
 #
 # Needs: cargo and cargo-nextest, and the databases of docs/how-to/testing.md (`docker compose up -d --wait`):
 #   ADAM_TEST_POSTGRES_URL  ADAM_TEST_MONGODB_URI   (sqlite and the memory store need nothing)
+#   `budgets` also needs the PostgreSQL started with `-c shared_preload_libraries=pg_stat_statements` (the compose
+#   stack's server has no such module; docs/how-to/testing.md has the one-line `docker run`).
 # A selected adapter whose variable is unset FAILS (ADAM_TEST_REQUIRE_DB=1 is set here, as in CI): a run that skipped
-# is not a run. Unselect it with --only.
+# is not a run. Unselect it with --only. The budgets run SKIPS (with a message) when `pg_stat_statements` is not
+# loaded, unless `--only budgets` names it: then ADAM_TEST_REQUIRE_PG_STAT=1 is set and the run fails instead.
 #
 # Environment (all optional, each overrides the mode):
 #   ADAM_TEST_SEED       the seed of the run. Unset: this script picks one and prints it. A failure is replayed with
 #                        `ADAM_TEST_SEED=<seed> sh tools/stronger-tests.sh` (and the case's own line, printed by the test).
 #   ADAM_TEST_CASES      sequences per property        ADAM_TEST_MAX_OPS     operations per sequence
 #   ADAM_TEST_RACE_ROUNDS, ADAM_TEST_RACE_WORKERS   the race load (the suite's defaults: 20 rounds, 32 workers)
+#   ADAM_TEST_BUDGETS    `statements` (the --quick default) or `all` (--full): what the budgets gate; ADAM_B1_N the timed calls
 #   CARGO_TOOLCHAIN      a `+toolchain` for cargo, e.g. CARGO_TOOLCHAIN=+1.100.1 (default: the repository's rustup choice)
 #
 # Exit status: that of nextest (non-zero when any case failed), 2 for a bad argument.
@@ -32,22 +37,26 @@ while [ "$#" -gt 0 ]; do
     --only)
       [ "$#" -ge 2 ] || { echo "stronger-tests: --only needs an adapter" >&2; exit 2; }
       case "$2" in
-        memory|sqlite|postgres|mongodb) only="$only $2" ;;
-        *) echo "stronger-tests: unknown adapter '$2' (memory, sqlite, postgres, mongodb)" >&2; exit 2 ;;
+        memory|sqlite|postgres|mongodb|budgets) only="$only $2" ;;
+        *) echo "stronger-tests: unknown adapter '$2' (memory, sqlite, postgres, mongodb, budgets)" >&2; exit 2 ;;
       esac
       shift
       ;;
-    -h|--help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "stronger-tests: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift
 done
-[ -n "$only" ] || only="memory sqlite postgres mongodb"
+# `budgets` named on the command line must run; in the default selection it may skip.
+require_pg_stat=0
+case "$only" in *budgets*) require_pg_stat=1 ;; esac
+[ -n "$only" ] || only="memory sqlite postgres mongodb budgets"
 
 case "$mode" in
-  quick) cases=256; max_ops=20; rounds=20 ;;
-  full) cases=4096; max_ops=80; rounds=200 ;;
+  quick) cases=256; max_ops=20; rounds=20; budgets=statements ;;
+  full) cases=4096; max_ops=80; rounds=200; budgets=all ;;
 esac
+ADAM_TEST_BUDGETS="${ADAM_TEST_BUDGETS:-$budgets}"
 ADAM_TEST_CASES="${ADAM_TEST_CASES:-$cases}"
 ADAM_TEST_MAX_OPS="${ADAM_TEST_MAX_OPS:-$max_ops}"
 ADAM_TEST_RACE_ROUNDS="${ADAM_TEST_RACE_ROUNDS:-$rounds}"
@@ -57,23 +66,40 @@ if [ -z "${ADAM_TEST_SEED:-}" ]; then
   ADAM_TEST_SEED=$(( $(date +%s) % 1000000000 ))
 fi
 ADAM_TEST_REQUIRE_DB=1
-export ADAM_TEST_CASES ADAM_TEST_MAX_OPS ADAM_TEST_RACE_ROUNDS ADAM_TEST_SEED ADAM_TEST_REQUIRE_DB
+export ADAM_TEST_CASES ADAM_TEST_MAX_OPS ADAM_TEST_RACE_ROUNDS ADAM_TEST_SEED ADAM_TEST_REQUIRE_DB ADAM_TEST_BUDGETS
+if [ "$require_pg_stat" = 1 ]; then
+  ADAM_TEST_REQUIRE_PG_STAT=1
+  export ADAM_TEST_REQUIRE_PG_STAT
+fi
 [ -z "${ADAM_TEST_RACE_WORKERS:-}" ] || export ADAM_TEST_RACE_WORKERS
 
 pkgs=""
 features=""
+filter='binary(~stronger_)'
 for a in $only; do
   case "$a" in
     memory) crate=adam-store-testkit ;;
+    budgets) crate=adam-store-postgres ;;
     *) crate="adam-store-$a" ;;
   esac
-  pkgs="$pkgs -p $crate"
+  case " $pkgs " in *" -p $crate "*) ;; *) pkgs="$pkgs -p $crate" ;; esac
   features="${features:+$features,}$crate/stronger"
+  # The budgets measure the memory's calls too (the `memory` feature of the PostgreSQL store).
+  [ "$a" != budgets ] || features="$features,adam-store-postgres/memory"
 done
+# The budgets target runs only when `budgets` is selected: `--only postgres` is the property, race and fault suites.
+case " $only " in
+  *" budgets "*) ;;
+  *) filter="$filter & !binary(=stronger_budgets)" ;;
+esac
+# `--only budgets` is the performance gate alone, not the PostgreSQL suites with it.
+case "$only" in
+  " budgets") filter='binary(=stronger_budgets)' ;;
+esac
 
 echo "stronger-tests: mode=$mode seed=$ADAM_TEST_SEED cases=$ADAM_TEST_CASES max_ops=$ADAM_TEST_MAX_OPS race_rounds=$ADAM_TEST_RACE_ROUNDS adapters=$only"
 echo "stronger-tests: replay with ADAM_TEST_SEED=$ADAM_TEST_SEED sh tools/stronger-tests.sh --$mode$(for a in $only; do printf ' --only %s' "$a"; done)"
 
 # shellcheck disable=SC2086 # $pkgs and $CARGO_TOOLCHAIN are words on purpose
 exec cargo ${CARGO_TOOLCHAIN:-} nextest run --profile stronger --locked $pkgs --features "$features" \
-  -E 'binary(~stronger_)'
+  -E "$filter"

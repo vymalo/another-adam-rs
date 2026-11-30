@@ -38,8 +38,26 @@ The script needs `cargo-nextest` and, for each adapter you select, its database 
 It picks a seed, prints it first, and prints the line that replays the run. `ADAM_TEST_SEED`, `ADAM_TEST_CASES`,
 `ADAM_TEST_MAX_OPS`, `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` override the mode.
 
+### The performance budgets
+
+`crates/adam-store-postgres/tests/budgets.toml` holds, for every PostgreSQL store operation, the **exact** number of statements the
+server runs for one call and a **latency ratio** to `load_run`. The target `stronger_budgets` runs the B1 workload and fails with
+the operation, the budget and the measure. Latency is read twice and the better pass counts; it is red only when both exceed the
+ratio, and the p99 is printed, not gated. It needs a PostgreSQL with `pg_stat_statements` loaded, which the compose server lacks:
+
+```sh
+docker run -d --name pgstat -p 127.0.0.1:5433:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=adam_test \
+  postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
+  -c shared_preload_libraries=pg_stat_statements
+ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5433/adam_test sh tools/stronger-tests.sh --only budgets   # --quick: statements only
+```
+
+Without the module the target **skips** with a message; `ADAM_TEST_REQUIRE_PG_STAT=1` (set by `--only budgets`) makes that a failure.
+Nothing else may use that server while it measures. A budget changes only in a pull request that says why, and never rises to get
+a run through.
+
 CI runs the same script in the workflow `stronger.yml` on every push to `main` and to a `fix/tests/<name>` branch (not on pull
-requests, and not for a docs-only push), or by hand. A red `main` opens one issue, "the stronger tests are red on main", with the run,
+requests, and not for a docs-only push), or by hand; its job `budgets` starts the PostgreSQL with the module itself. A red `main` opens one issue, "the stronger tests are red on main", with the run,
 the seed and the commits since the last green run; a green run closes it. Fix it on a `fix/tests/<name>` branch: every push to it
 runs the whole suite, and the pull request merges when that run is green. A case is never skipped, retried or quarantined.
 

@@ -74,3 +74,10 @@ final-status-level = "fail"
 [[profile.stronger.overrides]]
 filter = 'test(/blob_|purge/)'
 test-group = "store-global-sweeps"
+
+# ADR 0095, T4: the performance gate counts the statements the **server** runs in a database
+# (`pg_stat_statements`), so no other test may use that PostgreSQL while it measures, and its latencies
+# are ratios of a quiet machine. A test that asks for every thread runs alone.
+[[profile.stronger.overrides]]
+filter = 'binary(=stronger_budgets)'
+threads-required = "num-cpus"
