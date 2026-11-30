@@ -3529,6 +3529,249 @@ async fn a_compaction_folds_the_added_tools_into_the_array() {
     );
 }
 
+// ---------------------------------------------------------------------------------------------
+// Slice W3b (ADR 0097): the words a group load or a mode adds are in the history, not in `system`
+// ---------------------------------------------------------------------------------------------
+
+/// A mode a message picks in the middle of a run: it says its words while `on` is set, as the
+/// assembly's mode source does with `instructions`.
+struct Moded(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Moded {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
+    async fn instructions(&self, _ctx: &SourceCtx) -> Option<String> {
+        self.0
+            .load(SeqCst)
+            .then(|| "## Mode: plan\n\nChange nothing.".to_owned())
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        _name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        None
+    }
+}
+
+fn scripted_words_run(rig: &Rig, mode: Arc<AtomicBool>) {
+    rig.after_each_call(move |n| match n {
+        0 => mode.store(true, SeqCst),
+        2 => mode.store(false, SeqCst),
+        _ => {}
+    });
+    rig.mock
+        .push_tool_calls(vec![big("c0", 5)])
+        .push_tool_calls(vec![call("c1", "load__group__docs", json!({}))])
+        .push_tool_calls(vec![big("c2", 5)])
+        .push_text("done");
+}
+
+/// The run of the proof: call 0 has no words; a mode comes on after it (call 1 has its words), the
+/// run loads a group (call 2 has the group's), and the mode goes off after call 2 (call 3 takes
+/// the mode's words back).
+async fn the_words_run(wire: adam_model::Wire) -> (Vec<ModelRequest>, Conversation) {
+    let mode = Arc::new(AtomicBool::new(false));
+    let m = mode.clone();
+    let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+        with_deferred(b).tool_source(Moded(m))
+    });
+    scripted_words_run(&rig, mode);
+    let run = rig.start().await;
+    rig.finish(run).await
+}
+
+fn words_records(request: &ModelRequest) -> Vec<String> {
+    request
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::WordsAdded { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// On every wire a run that switches a mode and loads a group moves no byte of `system`: the words
+/// are records in the history, in the order they came, each request carrying the ones before it;
+/// the tools are the first call's (on chat and Anthropic plus the suffix of the load).
+#[tokio::test]
+async fn on_every_wire_a_mode_and_a_load_move_no_byte_of_system() {
+    for wire in [
+        adam_model::Wire::Responses,
+        adam_model::Wire::Chat,
+        adam_model::Wire::Anthropic,
+    ] {
+        let (requests, state) = the_words_run(wire).await;
+        assert_eq!(requests.len(), 4, "{wire:?}");
+        for (n, request) in requests.iter().enumerate() {
+            assert_eq!(
+                request.system, requests[0].system,
+                "system is the first call's bytes at request {n}: {wire:?}"
+            );
+            assert!(
+                request.tools.starts_with(&requests[0].tools),
+                "the first array is a prefix at request {n}: {wire:?}"
+            );
+        }
+        if wire == adam_model::Wire::Responses {
+            assert!(
+                requests.iter().all(|r| r.tools == requests[0].tools),
+                "no byte of tools moves on Responses"
+            );
+        }
+        assert!(words_records(&requests[0]).is_empty(), "{wire:?}");
+        let one = words_records(&requests[1]);
+        assert_eq!(one.len(), 1, "{wire:?}: {one:?}");
+        assert!(one[0].contains("## Mode: plan"), "{wire:?}");
+        let two = words_records(&requests[2]);
+        assert_eq!(two.len(), 2, "{wire:?}: {two:?}");
+        assert_eq!(two[0], one[0], "the earlier record is a prefix: {wire:?}");
+        assert!(two[1].ends_with("> docs words"), "{wire:?}: {two:?}");
+        let three = words_records(&requests[3]);
+        assert_eq!(three.len(), 3, "{wire:?}: {three:?}");
+        assert!(
+            three[2].starts_with("These instructions no longer apply:\n- ## Mode: plan"),
+            "{wire:?}: {three:?}"
+        );
+        // Each record is where it came: after the history the request before carried.
+        assert!(
+            requests[3].messages.starts_with(&requests[2].messages),
+            "{wire:?}"
+        );
+        let fixed = state.fixed_system.expect("the prompt is recorded");
+        assert_eq!(Some(fixed.text), requests[0].system, "{wire:?}");
+        assert_eq!(fixed.words.len(), 1, "the group's words are in force");
+    }
+}
+
+/// The same run, with the commit of the model call lost at each call, sends the same words and
+/// the same system as the clean one.
+#[tokio::test]
+async fn a_lost_commit_replays_the_words_and_the_system() {
+    for wire in [
+        adam_model::Wire::Responses,
+        adam_model::Wire::Chat,
+        adam_model::Wire::Anthropic,
+    ] {
+        let (clean, _) = the_words_run(wire).await;
+        for lost in [1usize, 2, 3] {
+            let mode = Arc::new(AtomicBool::new(false));
+            let m = mode.clone();
+            let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+                with_deferred(b).tool_source(Moded(m))
+            });
+            scripted_words_run(&rig, mode);
+            rig.lose_the_commit_after_call(lost, false);
+            let run = rig.start().await;
+            let (requests, state) = rig.finish(run).await;
+            let shape =
+                |r: &ModelRequest| serde_json::to_string(&(&r.system, &r.messages)).expect("json");
+            assert_eq!(
+                shape(requests.last().expect("last")),
+                shape(clean.last().expect("last")),
+                "{wire:?}, lost at {lost}"
+            );
+            assert_eq!(
+                requests.last().expect("last").system,
+                requests[0].system,
+                "{wire:?}, lost at {lost}"
+            );
+            let records = state
+                .messages
+                .iter()
+                .filter(|m| matches!(m, Message::WordsAdded { .. }))
+                .count();
+            assert_eq!(
+                records, 3,
+                "each change is recorded once: {wire:?}, lost at {lost}"
+            );
+        }
+    }
+}
+
+/// A compaction folds the words in force into the system prompt and drops the records: the
+/// request after it says them once, in `system`, and no record remains.
+#[tokio::test]
+async fn a_compaction_folds_the_words_in_force_into_the_system() {
+    let mode = Arc::new(AtomicBool::new(false));
+    let m = mode.clone();
+    let rig = Rig::build_with(
+        MockModel::new().with_wire(adam_model::Wire::Responses),
+        SIX_TURNS_BUDGET,
+        true,
+        move |b| b.tool_source(Moded(m)),
+    );
+    rig.after_each_call(move |n| {
+        if n == 0 {
+            mode.store(true, SeqCst);
+        }
+    });
+    rig.mock
+        .push_tool_calls(vec![big("c0", 700)])
+        .push_tool_calls(vec![big("c1", 700)])
+        .push_tool_calls(vec![big("c2", 3000)])
+        .push_tool_calls(vec![big("c3", 600)])
+        .push_tool_calls(vec![big("c4", 700)])
+        .push_text("SUMMARY: planned")
+        .push_tool_calls(vec![big("c5", 10)])
+        .push_text("done");
+    let run = rig.start().await;
+    let (requests, state) = rig.finish(run).await;
+    assert_eq!(state.compactions.len(), 1, "the history was compacted");
+    let before = &requests[1];
+    assert_eq!(words_records(before).len(), 1);
+    assert!(
+        !before
+            .system
+            .as_deref()
+            .unwrap_or_default()
+            .contains("Mode: plan")
+    );
+    let after = requests.last().expect("last");
+    assert!(
+        words_records(after).is_empty(),
+        "the records went with the rewrite"
+    );
+    let system = after.system.as_deref().unwrap_or_default();
+    assert_eq!(system.matches("## Mode: plan").count(), 1, "{system}");
+    assert!(system.starts_with("be brief"), "{system}");
+    let fixed = state.fixed_system.expect("fixed");
+    assert_eq!(fixed.text, system);
+}
+
+/// A state written before the fixed prompt existed decodes and writes nothing for it; a state with
+/// one round trips.
+#[test]
+fn a_state_written_before_the_fixed_prompt_decodes_and_writes_nothing_for_it() {
+    let old = json!({
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "go"}]}],
+        "turns": 2
+    });
+    let state: Conversation = serde_json::from_value(old).unwrap();
+    assert!(state.fixed_system.is_none());
+    let written = serde_json::to_value(&state).unwrap();
+    assert!(written.get("fixed_system").is_none(), "{written}");
+    let mut with = state;
+    with.fixed_system = Some(adam_llm_agent::FixedSystem::first(
+        Some("be brief"),
+        vec!["## docs\n\nwords".into()],
+    ));
+    with.messages.push(Message::WordsAdded {
+        text: "more words".into(),
+    });
+    let back: Conversation = serde_json::from_value(serde_json::to_value(&with).unwrap()).unwrap();
+    assert_eq!(back, with);
+    let fixed = back.fixed_system.unwrap();
+    assert_eq!(fixed.text, "be brief\n\n## docs\n\nwords");
+    assert_eq!(fixed.base(), "be brief");
+}
+
 /// A server a person detaches in the middle of a run: it offers `gone__ping` until `detached`.
 struct Vanishing(Arc<AtomicBool>);
 
