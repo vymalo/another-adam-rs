@@ -573,3 +573,11 @@ What it does **not** cover: the grace of one hour that `gc_body` of the memory s
 ### Left for T3b and later
 
 The proxy (reset on the request path, on the reply path, a timeout, a latency past the statement timeout) and the kills (a backend terminated, the server killed after acknowledged commits, a client process killed), MongoDB mid-commit, the pool numbers after a reset; a clock for the commit's wall stamp (the grace of `gc_body`); the sweep at main counts in `stronger.yml` (the workflow must pass `ADAM_TEST_FAULT_SCRIPTS`).
+
+### The skew cases are capped (2026-11-30, after #727)
+
+The first `--full` run of T3a on GitHub (run 46353552745, its `fix/tests/fault-sweep` push) took 38 minutes for the
+all-adapters leg against the job's 45: each of MongoDB's six skew properties ran over 420 s at 4096 cases, next to
+the property itself (over 780 s for the purge case). `run_skewed` now reads `ADAM_TEST_SKEW_CASES`, else
+`ADAM_TEST_CASES` capped at `MAX_SKEW_CASES` (1024) (`crates/adam-store-testkit/src/properties.rs`); `run`, the plain
+property, keeps every case. Each skew mutation of T3a was caught at 256 cases, so 1024 keeps four times that margin.
