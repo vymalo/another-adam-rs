@@ -52,7 +52,8 @@ jobs:
         # The oldest and newest supported MongoDB, as `ci.yml`'s conformance arms. PostgreSQL is 18 in both rows (ADR 0082,
         # decision 11). The oldest MongoDB leg runs the MongoDB adapter only: the others do not depend on it.
         include:
-          - { name: "all adapters, MongoDB 8.0", mongodb: "8.0", only: "" }
+          # Named, not the default: the default selection includes the budgets, which need the `budgets` job's PostgreSQL.
+          - { name: "all adapters, MongoDB 8.0", mongodb: "8.0", only: "--only memory --only sqlite --only postgres --only mongodb" }
           - { name: "MongoDB 5.0", mongodb: "5.0", only: "--only mongodb" }
     name: stronger (${{ matrix.name }})
     services:
@@ -100,13 +101,74 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # ADR 0095, T4: the performance gate (`budgets.toml`): the statements per store operation (exact) and the latency
+  # ratio to `load_run`, read from `pg_stat_statements`. A service container takes an image and docker-create options,
+  # not the server's command line, so it cannot load the module: this job starts the same pinned PostgreSQL itself.
+  # Its own job (not a step of the all-adapters leg): the gate counts every statement the server runs, so nothing else
+  # may use that server, and the leg already takes about half an hour.
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/adam_test
+      ADAM_B1_JSON: ${{ github.workspace }}/b1.json
+      # Line tables only, as in the other jobs: the test binaries fit the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: PostgreSQL with pg_stat_statements
+        run: |
+          set -eu
+          # The image of the service containers (keep ci.yml, coder.yml, stronger.yml and compose.yaml in step).
+          docker run -d --name pgstat -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=adam_test \
+            postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328 \
+            -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=top
+          for _ in $(seq 1 60); do
+            docker exec pgstat pg_isready -U postgres -h 127.0.0.1 -d adam_test && break
+            sleep 2
+          done
+          docker exec pgstat pg_isready -U postgres -h 127.0.0.1 -d adam_test
+          docker exec pgstat psql -U postgres -d adam_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE EXTENSION IF NOT EXISTS pg_stat_statements' \
+            -c 'SHOW shared_preload_libraries'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: The budgets (statements exact, latency twice and the better counts)
+        env:
+          # The table is printed by the test: show it on a green run too (nextest hides a passing test's output).
+          NEXTEST_NO_CAPTURE: "1"
+        run: |
+          set -o pipefail
+          sh tools/stronger-tests.sh --full --only budgets 2>&1 | tee budgets.log
+      - name: The table
+        if: always()
+        run: |
+          {
+            echo "### budgets: statements and latency ratio per store operation"
+            echo
+            grep -E '^(\| |server )' budgets.log || echo "no table: the gate did not run to the end"
+            echo
+            grep -E 'budgets.toml\) are exceeded|^  .*(statements|ratio|measured)' budgets.log | sort -u | head -n 40 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: b1-json
+          path: b1.json
+          if-no-files-found: ignore
+
   # Nothing else follows up a red `main`: one open issue per ref (found by its exact title), with the run's link, the
   # seed and the commits since the last green run; a green run closes it. A `fix/tests/**` push never opens or closes
   # an issue (its run is the pull request's evidence); a manual run does, when asked, so the loop can be tried on a branch.
   issue:
-    needs: [seed, stronger]
+    needs: [seed, stronger, budgets]
     if: >-
-      always() && (needs.stronger.result == 'success' || needs.stronger.result == 'failure') &&
+      always() && contains(fromJSON('["success", "failure"]'), needs.stronger.result) &&
+      contains(fromJSON('["success", "failure"]'), needs.budgets.result) &&
       (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.issue))
     # Two runs' reports never interleave (an older run finishing after a newer one would close the issue of a red
     # `main`, or open one for a green `main`): the workflow's own group, `stronger-<ref>`, runs one run of a ref at a
@@ -120,7 +182,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RESULT: ${{ needs.stronger.result }}
+      RESULT: ${{ (needs.stronger.result == 'failure' || needs.budgets.result == 'failure') && 'failure' || 'success' }}
       SEED: ${{ needs.seed.outputs.seed }}
       REF_NAME: ${{ github.ref_name }}
       SHA: ${{ github.sha }}
