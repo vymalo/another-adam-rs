@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.10.1](https://github.com/vymalo/another-adam-rs/compare/v0.10.0...v0.10.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **memory:** the promotion refusal names the missing evidence store, not slice P3 ([#730](https://github.com/vymalo/another-adam-rs/issues/730)) ([a39748c](https://github.com/vymalo/another-adam-rs/commit/a39748c2105cfa5220fbcc40e9bed3901e939f57))
+
+
+### Documentation
+
+* **memory:** the promotion pass in the reference, the architecture and the chart (ADR 0096 P5) ([#729](https://github.com/vymalo/another-adam-rs/issues/729)) ([e0c1bcb](https://github.com/vymalo/another-adam-rs/commit/e0c1bcb4a8d20f5014bae58ff1dff5310f560aed))
+
+
+### Tests
+
+* **a2a-runtime:** wait for the stores' millisecond clock before creating newer runs ([#719](https://github.com/vymalo/another-adam-rs/issues/719)) ([3e482cd](https://github.com/vymalo/another-adam-rs/commit/3e482cd30d1f249c3aa864c5bea1df059a06281b))
+* **deploy:** the run-pods pod check reads the sandbox socket from adam.yaml ([#720](https://github.com/vymalo/another-adam-rs/issues/720)) ([b1067ad](https://github.com/vymalo/another-adam-rs/commit/b1067add1676da6c18b633e549f1f17fbc3064d0))
+* **store:** cap each skew profile at 1024 cases unless ADAM_TEST_SKEW_CASES asks ([#728](https://github.com/vymalo/another-adam-rs/issues/728)) ([9a12a13](https://github.com/vymalo/another-adam-rs/commit/9a12a135654140605871da82c34fbbcf973719ac))
+* **store:** the fault sweep, clock skew and a lossy notifier (ADR 0095, T3a) ([#727](https://github.com/vymalo/another-adam-rs/issues/727)) ([73a545f](https://github.com/vymalo/another-adam-rs/commit/73a545fd452ea03c95ea25d49008e1e4ad9bbe31))
+
+
+### Continuous Integration
+
+* **tests:** run the stronger tests on main and fix/tests branches, and open an issue when main is red ([#722](https://github.com/vymalo/another-adam-rs/issues/722)) ([dbc4a7b](https://github.com/vymalo/another-adam-rs/commit/dbc4a7bbe610f9fa9972efd6fa8614e0382ccb92))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-73a545f ([0ec8bd1](https://github.com/vymalo/another-adam-rs/commit/0ec8bd127871fafb9c41067d8b08785d1a5731e3))
+* **deploy:** bump coder to sha-b1067ad ([c05793b](https://github.com/vymalo/another-adam-rs/commit/c05793bb4ce16d4b903849fbc2605e2860af62fb))
+
 ## [0.10.0](https://github.com/vymalo/another-adam-rs/compare/v0.9.0...v0.10.0) (2026-11-30)
 
 
