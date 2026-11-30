@@ -917,6 +917,11 @@ pub struct Usage {
     /// when the provider says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_input_tokens: Option<u64>,
+    /// Set when the call ran more immediately, so dearer, than it asked: what it asked for and
+    /// what it got ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// decision 4). `None` when it ran as asked, and then left out of the JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<crate::UrgencyNote>,
 }
 
 impl Usage {
@@ -947,6 +952,13 @@ impl Usage {
     #[must_use]
     pub fn with_cache_write_input_tokens(mut self, tokens: u64) -> Self {
         self.cache_write_input_tokens = Some(tokens);
+        self
+    }
+
+    /// With the note of a call that ran more immediately than it asked.
+    #[must_use]
+    pub fn with_urgency(mut self, note: crate::UrgencyNote) -> Self {
+        self.urgency = Some(note);
         self
     }
 
@@ -994,6 +1006,12 @@ impl Usage {
                 self.cache_write_input_tokens,
                 other.cache_write_input_tokens,
             ),
+            // Two calls have no one note: it survives only when both say the same.
+            urgency: if self.urgency == other.urgency {
+                self.urgency
+            } else {
+                None
+            },
         }
     }
 }

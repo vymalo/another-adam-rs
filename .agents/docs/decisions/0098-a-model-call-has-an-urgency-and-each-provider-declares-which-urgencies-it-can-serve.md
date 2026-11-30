@@ -120,3 +120,23 @@ crate that changes (rule 1), and an *Amended* note here when a slice changes a d
    waiting on a provider job?
 4. Is "the nearest more immediate level, never lazier, never silent" the fallback intended by the owner's cheaper-or-equal
    wording? (The ADR reads it that way.)
+
+## Slice D1, built 2026-11-30
+
+| Piece | Where |
+|---|---|
+| `Urgency` (ordered `Interactive < Deferred < Bulk`, closed), `Mechanism`, `Retention`, `MechanismSupport`, `Serves`, `Fallback`, `RetentionPolicy`, `UrgencyPolicy`, `Downgrade`, `UrgencyNote`, `Resolution`, `resolve` | `crates/adam-model/src/urgency.rs` |
+| `ModelClient::serves` (provided; `Arc`, `ProfiledModel` and the gate forward it) | `crates/adam-model/src/client.rs`, `crates/adam-engine/src/profiled.rs`, `crates/adam-llm-agent/src/gate.rs` |
+| `ModelError::Unsupported`, class `Unsupported` | `crates/adam-model/src/error.rs` |
+| `Usage::urgency: Option<UrgencyNote>` (left out of the JSON when `None`; a sum keeps it only when both are equal) | `crates/adam-model/src/types.rs` |
+| the three settings: `ModelConfig::urgency`, `parse_urgency_policy`; keys `model.urgency.{ceiling,fallback,retention}` | `crates/adam-service/src/config.rs`, `crates/adam-service/src/keys.rs` |
+
+Proofs: the table test `every_urgency_against_every_serves_under_the_default_policy` (and under `fail` and each
+ceiling), the property `never_lazier_than_asked`, `fail_refuses_what_is_not_served_with_class_unsupported_and_serves_what_is`,
+the log and note test, `the_urgency_settings_default_take_their_words_and_refuse_the_rest` (exit 78 through the shared
+`problems`), and the compile tests `crates/adam/tests/ui/pass/urgency_exhaustive.rs` and
+`crates/adam/tests/ui/rustc/urgency_missing_arm.rs` (rustc-worded, so `ADAM_TRYBUILD=1`, toolchain 1.98).
+
+Choices the ADR left open: within a level `resolve` takes the first mechanism the client lists; the ceiling is applied
+before support, so a lowered call is not a failure under `fail`; a mechanism skipped only by `forbid` reports
+`Downgrade::Retention`; `Serves::wires` is declared but `resolve` does not read it until D6 (the signature is the ADR's three arguments).

@@ -109,7 +109,8 @@ after a commit that names a different one), a shared
   (`fail`, `fail_always`, `fail_after_apply`, `heal`, `calls`, `calls_about(method, run)` (the calls that name one run), `injected`, and `claimed(run)`, how many times
   `claim_due` handed a run to its caller; and `fail_run` /
   `fail_run_after_apply`, which strike only the calls about one run, to break one link of a chain such as
-  the message a finished child sends its parent), with
+  the message a finished child sends its parent; and `fail_nth(n, mode)`, which fails the `n`-th call from now **whatever its method**,
+  once, with `total_calls()` and `struck()` (the `Strike` it hit: call, method, mode, run), the sweep's way in), with
   `fault::Method` and `fault::Mode` selecting the method and whether the
   operation is applied before the error is returned. `fault::Method` is **not** `#[non_exhaustive]`:
   a new variant breaks an exhaustive `match` on it (`ReleaseWorkerLeases` is the worker-lease
@@ -123,7 +124,7 @@ after a commit that names a different one), a shared
     and **not** from `MemoryStore`. It answers each operation with the value or the refusal the documentation names
     (`Conflict { expected, actual }`, `ConversationBusy`, `NonDeterminism`, ...), and keeps its own clock (the contract
     takes the caller's `now`).
-  * `properties` generates **sequences** of operations (creates, commits with versions, write keys, heads and bodies,
+  * `properties` (with the submodules `faults` and `skew`) generates **sequences** of operations (creates, commits with versions, write keys, heads and bodies,
     blobs, the journal, claims with scopes and `busy`, leases, push configurations, listings, purge), applies each to the
     model and to the adapter, and compares **every answer** and, at the end, the whole observable state of every run.
   * `store_properties!(make)` (or `store_properties!(make, release_worker_leases = true)` for a store that implements the
@@ -147,6 +148,26 @@ after a commit that names a different one), a shared
     orphan, a push claim is exclusive, a push commit has one winner. Cases whose name carries `purge` sweep blobs and run
     in the single-thread sweep group. Each adapter crate has a `[[test]] stronger_races` with
     `required-features = ["stronger"]`.
+  * `store_faults!(make)` (or `store_faults!(make, release_worker_leases = true)`; slice T3a) is the **fault sweep** and
+    the **clock skew**. Ten tests per adapter. `store_survives_every_fault` and
+    `store_survives_every_fault_across_purge_and_blobs` (blobs and the two sweeps; the name carries `purge`) run a
+    **scripted run** (one hand-written script that touches every method, then `ADAM_TEST_CASES` generated ones, at most
+    `ADAM_TEST_FAULT_SCRIPTS`, default 8, of `ADAM_TEST_MAX_OPS` operations at most `ADAM_TEST_FAULT_MAX_OPS`, default 30) through a
+    `FaultyStore` once to count its `K` store calls, then again with `fail_nth(n, mode)` for **every** `n` in `1..=K`
+    and **both** modes: `Before` (a request lost) and `After` (the call applied and its acknowledgement lost). After each
+    fault every run is read back whole and compared with the model (the state before, or after, never a torn one),
+    then the call is made again, as the runtime does (a retry with the write key returns the recorded record and changes
+    nothing), and the script goes on to the end. A failure prints the fault, the call index and method, the step, the
+    state found against the model's, the script, and a replay line (`ADAM_TEST_FAULT_SCRIPT`, `ADAM_TEST_FAULT_CALL`,
+    `ADAM_TEST_FAULT_MODE=before|after` narrow a run to one fault). The six `store_agrees_with_the_model_*clocks` /
+    `*_after_a_step_back_*` / `*_after_a_jump_back_*` tests run the property again with the three workers' clocks moved by a
+    `Skew` profile (`equal`, `ahead`, `behind`, `spread`, `a_step_back_of_two_ttl`, `a_jump_back_of_an_hour`), each with
+    `ADAM_TEST_SKEW_CASES` sequences, else `ADAM_TEST_CASES` up to `MAX_SKEW_CASES` (1024: six profiles at the main job's 4096
+    would cost six property runs; the plain property keeps every case), and two
+    deterministic cases (`a_fast_clock_takes_a_lease_early_and_the_old_owner_is_refused`,
+    `a_clock_that_jumps_back_loses_the_lease_to_a_right_clock`) pin down the one-owner-row and refused-by-the-version
+    rules. No new trait method, no seam: the caller's clock was already an argument of the store. Each adapter crate has a
+    `[[test]] stronger_faults` with `required-features = ["stronger"]`. The proxy and the kills of the same ADR are T3b.
   * What the generator leaves out, and why, is in the
     [agent page of ADR 0095](../../.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md).
 
@@ -179,7 +200,7 @@ failure (see `adam_core::testing`).
   `Any` claim neither reads nor sets it; 4 workers racing on 48 runs split them exactly once and
   each gets back exactly its own.
 * The `push_*` cases: a put creates then replaces (version, state and cursor reset, `created_at` kept), needs its run, lists per run in id order, round-trips configs with unusual keys, deletes idempotently; a claim takes only active, due configs of the asked agents, honours the limit and the lease, and 8 workers racing on 40 configs split them exactly once; a commit advances the version, drops the lease and fails with `Conflict` on a stale or replaced version and `NotFound` once deleted; configs go with their purged run.
-* `src/fault.rs`: unit tests and a doctest of `FaultyStore`.
+* `src/fault.rs`: unit tests and a doctest of `FaultyStore` (including `fail_nth`).
 * `src/counting.rs`: unit tests of the counters (calls per method, reads through `load_run`,
   `list_runs` and `claim_due`, the write total and its high-water mark, a failed commit that
   counts nothing, a forwarded header whose default read inside the adapter the wrapper cannot

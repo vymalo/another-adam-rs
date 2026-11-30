@@ -4,7 +4,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 
 use crate::{
-    InputModalities, ModelDelta, ModelError, ModelProfile, ModelRequest, ModelResponse, Wire,
+    InputModalities, ModelDelta, ModelError, ModelProfile, ModelRequest, ModelResponse, Serves,
+    Wire,
 };
 
 /// A language model behind some API.
@@ -89,6 +90,17 @@ pub trait ModelClient: Send + Sync + 'static {
         let _ = model;
         None
     }
+
+    /// What this client can serve for the model the alias `model` names: which
+    /// [`Urgency`](crate::Urgency) levels, by which mechanisms, with which limits
+    /// ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// decision 3). [`resolve`](crate::resolve) reads it. The default serves
+    /// [`Urgency::Interactive`](crate::Urgency::Interactive) only, by the stream, so a client
+    /// written before urgencies existed keeps today's behaviour; a wrapper must forward it.
+    fn serves(&self, model: &str) -> Serves {
+        let _ = model;
+        Serves::default()
+    }
 }
 
 /// A shared, type-erased [`ModelClient`].
@@ -129,6 +141,10 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
 
     fn profile(&self, model: &str) -> Option<&ModelProfile> {
         (**self).profile(model)
+    }
+
+    fn serves(&self, model: &str) -> Serves {
+        (**self).serves(model)
     }
 }
 
@@ -198,6 +214,39 @@ mod tests {
         assert_eq!(windowed.context_window("other"), None, "no profile");
         let bare: DynModel = Arc::new(Profiled(ModelProfile::default()));
         assert_eq!(bare.context_window("m"), None, "a profile without one");
+    }
+
+    /// A client that declares a batch, to test the default and the forward.
+    struct Batching;
+
+    #[async_trait]
+    impl ModelClient for Batching {
+        async fn complete(&self, _req: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Err(ModelError::invalid_request(
+                "a test client completes nothing",
+            ))
+        }
+
+        async fn stream(
+            &self,
+            _req: ModelRequest,
+        ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
+            Err(ModelError::invalid_request("a test client streams nothing"))
+        }
+
+        fn serves(&self, _model: &str) -> Serves {
+            Serves::default().and(crate::MechanismSupport::new(crate::Mechanism::Batch))
+        }
+    }
+
+    #[test]
+    fn a_client_serves_interactive_only_unless_it_says_otherwise_and_arc_forwards_it() {
+        let plain: DynModel = Arc::new(MockModel::new());
+        assert_eq!(plain.serves("m"), Serves::interactive_only());
+        let batching: DynModel = Arc::new(Batching);
+        assert!(batching.serves("m").serves(crate::Urgency::Bulk));
+        let twice: Arc<DynModel> = Arc::new(batching);
+        assert!(twice.serves("m").serves(crate::Urgency::Bulk));
     }
 
     #[test]

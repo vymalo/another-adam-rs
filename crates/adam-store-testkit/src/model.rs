@@ -62,11 +62,17 @@ pub enum Fail {
         requested: String,
     },
     Invalid,
+    /// A fault of a [`FaultyStore`](crate::fault::FaultyStore): the call failed on purpose. The
+    /// model never expects one; the fault sweep (ADR 0095, T3) recognises it and recovers.
+    Injected,
     Other(String),
 }
 
 impl Fail {
     pub fn of(error: &StoreError) -> Self {
+        if crate::fault::is_injected(error) {
+            return Self::Injected;
+        }
         match error {
             StoreError::AlreadyExists(id) => Self::AlreadyExists(*id),
             StoreError::NotFound(id) => Self::NotFound(*id),

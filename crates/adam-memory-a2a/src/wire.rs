@@ -40,18 +40,24 @@ pub const MAX_ANSWER_BYTES: usize = 256 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct WirePolicy {
     /// How far back evidence counted, in seconds.
+    #[serde(deserialize_with = "whole::u64")]
     pub window_seconds: u64,
     /// The successes a candidate needed.
+    #[serde(deserialize_with = "whole::u32")]
     pub min_successes: u32,
     /// The distinct runs it needed.
+    #[serde(deserialize_with = "whole::u32")]
     pub min_runs: u32,
     /// The distinct conversations it needed.
+    #[serde(deserialize_with = "whole::u32")]
     pub min_conversations: u32,
     /// The distinct L1 scopes it needed.
+    #[serde(deserialize_with = "whole::u32")]
     pub min_l1_scopes: u32,
     /// The least score it needed.
     pub min_score: f64,
     /// How many of the newest outcomes of each record had to hold no failure.
+    #[serde(deserialize_with = "whole::u32")]
     pub recent_failures_window: u32,
 }
 
@@ -85,12 +91,16 @@ pub struct WireCandidate {
     /// The scrubbed remedy.
     pub remedy: String,
     /// Attempts observed as successes.
+    #[serde(deserialize_with = "whole::u64")]
     pub successes: u64,
     /// Attempts observed as failures.
+    #[serde(deserialize_with = "whole::u64")]
     pub failures: u64,
     /// Distinct runs (a count, never an id).
+    #[serde(deserialize_with = "whole::u64")]
     pub runs: u64,
     /// Distinct conversations (a count, never an id).
+    #[serde(deserialize_with = "whole::u64")]
     pub conversations: u64,
     /// The opaque labels of the L1 scopes that agreed: `l1:` and 16 hexadecimal digits.
     pub l1_scopes: Vec<String>,
@@ -114,6 +124,49 @@ impl WireCandidate {
             l1_scopes: candidate.l1_scopes.clone(),
             score: candidate.score,
         }
+    }
+}
+
+/// Whole numbers as they cross A2A. A task's or a message's data is a protobuf `Struct`, whose only
+/// number is a double, so a count sent as `6` can come back as `6.0`. A whole double is that number; a
+/// fraction, a negative number, a value that is not finite or one past 2^53 (where a double stops
+/// being exact) is refused, never rounded: a count that is not the one sent is never read as one.
+mod whole {
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer};
+
+    /// Past 2^53 a double no longer names one whole number.
+    const MAX_EXACT: u64 = 1 << 53;
+
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Number {
+        Whole(u64),
+        Double(f64),
+    }
+
+    pub(super) fn u64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        match Number::deserialize(deserializer)? {
+            Number::Whole(whole) => Ok(whole),
+            Number::Double(double) => {
+                if !double.is_finite()
+                    || double < 0.0
+                    || double.fract() != 0.0
+                    || double > MAX_EXACT as f64
+                {
+                    return Err(D::Error::custom(format!(
+                        "{double} is not a whole number from 0 to 2^53"
+                    )));
+                }
+                // Exact: a whole double no larger than 2^53.
+                Ok(double as u64)
+            }
+        }
+    }
+
+    pub(super) fn u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+        let whole = u64(deserializer)?;
+        u32::try_from(whole).map_err(|_| D::Error::custom(format!("{whole} is past {}", u32::MAX)))
     }
 }
 

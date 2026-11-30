@@ -160,6 +160,25 @@ pub const KEYS: &[Key] = &[
     // Whole seconds, or a number with `s`, `m`, `h` or `d`: a string.
     k("model.park_limit", "MODEL_PARK_LIMIT", Kind::String).default_value("24h"),
     k("model.switch_confirm", "MODEL_SWITCH_CONFIRM", Kind::String).default_value("on"),
+    // ADR 0098, slice D1: what a call may wait for. A word each; an unknown one is exit 78.
+    k(
+        "model.urgency.ceiling",
+        "MODEL_URGENCY_CEILING",
+        Kind::String,
+    )
+    .default_value("bulk"),
+    k(
+        "model.urgency.fallback",
+        "MODEL_URGENCY_FALLBACK",
+        Kind::String,
+    )
+    .default_value("nearest"),
+    k(
+        "model.urgency.retention",
+        "MODEL_URGENCY_RETENTION",
+        Kind::String,
+    )
+    .default_value("allow"),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

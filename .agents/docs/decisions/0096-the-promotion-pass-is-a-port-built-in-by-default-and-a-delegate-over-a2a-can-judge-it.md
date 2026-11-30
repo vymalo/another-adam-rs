@@ -2,7 +2,7 @@
 
 For people: [0096. The promotion pass is a port](../../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
 which states the decision. This page holds what it was checked against (*verified 2026-11-29 at `23505043`*, branch
-`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slices P1, P2 and P3 are built (below); P4 and P5 are not.
+`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slices P1, P2, P3 and P5 are built (below); P4 is not (open pull request).
 
 ## What exists, and what the pass reuses
 
@@ -315,9 +315,9 @@ normal dependency of `adam-memory-a2a` now, without its server feature).
 first change that wires `A2aPass` into `serve` should point the script at the real binary.
 
 **Interop finding.** A task's data crosses A2A as a protobuf `Struct`, which has only doubles: a count arrives as `6.0`, and
-`serde` refuses it for a `u64`. The wire structs deserialize the *answer* (strings and no counts), so `A2aPass` is not
-affected, but `PromotionRequest` cannot be read back from a request on the server side. The sample reads the request as JSON
-and the counts as numbers; a delegate written against these structs would fail the same way. The skill says so.
+`serde` refuses it for a `u64`. The wire structs of `adam-memory-a2a` now read a whole double as that number (see the crate's
+*Numbers on the wire*), so `PromotionRequest` can be read back on the server side. The sample still reads the request as JSON and
+the counts as numbers, which a delegate in another language must do too. The skill says so.
 
 **CI.** No e2e script is in `ci.yml`; those of `coder.yml` need the image and compose. `dev/promotion-e2e.sh` needs only cargo,
 curl and jq and could be a step of the Rust job; it is not wired (the slice's gate is that the script runs one pass).
@@ -330,3 +330,28 @@ The unit test `the_promotion_entry_is_the_adrs_word_for_word` holds the URI word
 **Change record (aa-ssdlc).** *Risk tier:* **medium** (a public constant and constructor in `adam-a2a`, additive; a dev-only
 sample; no change to the pass, the wire or any deployment). Proposed, not lowered from anything. The sample takes a bearer
 token (a dummy by default) and binds loopback by default.
+
+## Slice P5 built (2026-11-30)
+
+Docs only; no Rust and no chart render changed. Checked against the code on `origin/main` before writing, not against this ADR.
+
+**Where.**
+
+* `docs/reference/environment.md:232` to `:237`: the six `MEMORY_PROMOTION*` rows, each with its file key (`memory.promotion.mode`, `.schedule`, `.url`, `.token`, `.timeout`, `.label_key`, from `crates/adam-service/src/keys.rs:303` to `:327`), its exit 78 cases and what a deployment can do today.
+* `docs/architecture.md:1509`, `## The promotion pass`: a flowchart and a sequence diagram, a table of the fail-closed rules, and the status.
+* `deploy/coder/README.md:317` to `:319`: the chart values, the `adam.yaml` keys they render (ADR 0099 slice C4) and the limit.
+
+**What a deployment can and cannot do (verified 2026-11-30).** `off` or unset: nothing changes. `builtin` or `a2a` with a valid configuration: both binaries refuse to start, exit 78, before anything connects (`bin/adam-agent/src/serve.rs:41`, `bin/adam-coder/src/serve.rs:525`, text from `PromotionSettings::unbuilt` in `crates/adam-schedule/src/promotion_settings.rs:96`). Reason: no `Evidence` store but `InProcessEvidence` exists (`crates/adam-memory/src/evidence_memory.rs:50`), and no `Reviewer` exists outside the testkit. `A2aPass` is built (`crates/adam-memory-a2a/src/pass.rs`) and referenced by no binary.
+
+**Corrections made to the existing text.**
+
+* `MEMORY_PROMOTION_TOKEN` said "read from the environment of a Secret and never from a file". Since ADR 0099 a secret key is written in the file as `${VAR}` or `${file:/path}` (`docs/reference/environment.md:5`; the generated examples say so), so the row now says that. The first sentence of a row is the schema's and the examples' description, so the four generated files (`docs/reference/adam-{coder,agent}.config.schema.json`, `config-examples/adam-{coder,agent}.full.yaml`) were edited by the same string; `cargo test -p adam-coder --test config_schema` and the agent's must still hold (not run here: no Rust).
+* The `MEMORY_PROMOTION` row said the delegate "is built ... but needs the same durable evidence store"; it now says what is built and that no binary connects it.
+
+**Found, not fixed (docs only).**
+
+* `PromotionSettings::unbuilt` (`crates/adam-schedule/src/promotion_settings.rs:104`) still says for `a2a` "the A2A delegate is not built yet (ADR 0096 slice P3)", and the comments at `bin/adam-agent/src/serve.rs:38` and `bin/adam-coder/src/serve.rs:522` say the delegate is slice P3. P3 is built; the real reason is the missing evidence store. The `a2a` error line at `promotion_settings.rs:180` says the token is "read from a secret, never from a file", which ADR 0099 contradicts.
+* The chart has no value for `MEMORY_PROMOTION_LABEL_KEY` although `deploy/coder/templates/_config.tpl:93` has a row for it.
+* `deploy/coder/values.yaml:205` to `:209` still says "slices P2 to P3" for the unbuilt adapters.
+
+**Checks.** `node tools/docs-check/check-docs.mjs` prints docs OK.

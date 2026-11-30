@@ -12,6 +12,7 @@
 //!   database. The *sweep* property (its test name carries `purge`, so nextest runs it in the
 //!   single-thread group) adds blobs, `purge_blobs` and `purge_finished`.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -28,7 +29,13 @@ use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::fault::{FaultyStore, Mode as FaultMode, is_injected};
 use crate::model::{Call, Caps, Fail, HeaderObs, JournalObs, Model, Ms, Obs, PushObs, RunObs};
+
+pub mod faults;
+pub mod skew;
+
+pub use skew::Skew;
 
 /// Which operations a property may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +357,15 @@ fn dur(s: u64) -> Duration {
 
 struct Exec {
     store: DynStore,
+    /// The wrapper around `store` that a fault sweep arms (ADR 0095, T3); `None` for the property.
+    fault: Option<Arc<FaultyStore>>,
+    /// The clocks of the three workers (ADR 0095, T3): equal by default.
+    skew: Skew,
+    /// Operations run so far, for a skew that changes at a step.
+    step_no: usize,
+    /// The cutoff the sweeps of blobs, bodies and finished runs use: the wall clock plus an hour,
+    /// whatever `model.base` is, so "far" and "not far" mean the same under a skew.
+    cut: Ms,
     model: Model,
     nonce: u64,
     counter: u64,
@@ -368,6 +384,12 @@ struct Failure {
 
 impl Exec {
     fn new(store: DynStore, caps: Caps, seed: u64) -> Self {
+        Self::new_at(store, caps, seed, 0)
+    }
+
+    /// `ahead_ms` moves the model's clock later still, so that a worker whose clock runs that far
+    /// behind it still reads an instant after every wall-clock stamp.
+    fn new_at(store: DynStore, caps: Caps, seed: u64, ahead_ms: Ms) -> Self {
         let nonce = splitmix(
             seed ^ NONCE
                 .fetch_add(1, Ordering::Relaxed)
@@ -375,9 +397,14 @@ impl Exec {
                 ^ u64::try_from(wall_now().0.as_nanosecond() & i128::from(u64::MAX)).unwrap_or(0)
                 ^ u64::from(std::process::id()),
         );
-        let base = wall_now().0.as_millisecond() + 3_600_000;
+        let cut = wall_now().0.as_millisecond() + 3_600_000;
+        let base = cut + ahead_ms;
         let mut exec = Self {
             store,
+            fault: None,
+            skew: Skew::none(),
+            step_no: 0,
+            cut,
             model: Model::new(caps, base),
             nonce,
             counter: 0,
@@ -415,6 +442,11 @@ impl Exec {
             1 => vec![self.agents[1].clone()],
             _ => self.agents.to_vec(),
         }
+    }
+
+    /// The instant worker `w` believes it is: the model's, moved by the worker's skew.
+    fn clock(&self, w: u8) -> Ms {
+        self.model.now + self.skew.offset(usize::from(w % 3), self.step_no)
     }
 
     fn after(&self, offset: u8) -> Ms {
@@ -590,7 +622,7 @@ impl Exec {
             Op::Renew(run, worker, ttl) => Call::Renew {
                 id: self.pick(*run),
                 worker: self.worker(*worker),
-                now: self.model.now,
+                now: self.clock(*worker),
                 ttl_s: [1, 10, 60][usize::from(ttl % 3)],
             },
             Op::Release(run, worker) => Call::Release(self.pick(*run), self.worker(*worker)),
@@ -764,6 +796,7 @@ impl Exec {
     async fn real(&mut self, call: &Call) -> Result<Obs, Fail> {
         let s = self.store.clone();
         let base = self.model.base;
+        let cut = self.cut;
         let res: Result<Obs, adam_core::StoreError> = async {
             Ok(match call {
                 Call::Create(new) => {
@@ -881,7 +914,7 @@ impl Exec {
                         .collect(),
                 ),
                 Call::GcBody { run, keep, far } => {
-                    let before = if *far { ts(base) } else { ts(base - 7_200_000) };
+                    let before = if *far { ts(cut) } else { ts(cut - 7_200_000) };
                     Obs::Count(s.gc_body(*run, *keep, before).await?)
                 }
                 Call::PutBlob(id, bytes) => {
@@ -891,11 +924,11 @@ impl Exec {
                 Call::GetBlob(id) => Obs::Blob(s.get_blob(id).await?),
                 Call::BlobStored(id) => Obs::Bool(s.blob_stored(id).await?),
                 Call::PurgeBlobs { far } => {
-                    let before = if *far { ts(base) } else { ts(base - 7_200_000) };
+                    let before = if *far { ts(cut) } else { ts(cut - 7_200_000) };
                     Obs::Count(s.purge_blobs(before).await?)
                 }
                 Call::PurgeFinished { agent, far } => {
-                    let before = if *far { ts(base) } else { ts(base - 7_200_000) };
+                    let before = if *far { ts(cut) } else { ts(cut - 7_200_000) };
                     Obs::Count(s.purge_finished(agent, before).await?)
                 }
                 Call::Claim { .. } | Call::PushClaim { .. } => {
@@ -907,9 +940,55 @@ impl Exec {
         res.map_err(|e| Fail::of(&e))
     }
 
+    /// Compare one call with the model. Under a fault sweep a call may fail on purpose: the state
+    /// is then checked against the model, and the call is made again (see [`faults`]).
     async fn compare(&mut self, call: &Call) -> Result<(), String> {
+        if self.fault.is_none() {
+            return self.compare_raw(call).await;
+        }
+        let before = self.model.clone();
         let expected = self.model.apply(call);
         let actual = self.real(call).await;
+        if actual != Err(Fail::Injected) {
+            return self.judge(call, expected, actual);
+        }
+        // The call failed on purpose. Before: it was not performed, the model is as it was.
+        // After: it was performed, and the model has applied it.
+        let strike = self.strike()?;
+        if strike.mode == FaultMode::Before {
+            self.model = before;
+        }
+        self.check_runs()
+            .await
+            .map_err(|e| format!("right after {strike:?}, before any retry: {e}"))?;
+        // The next call works: the same call again answers what the model says (for a commit with
+        // a write key that is the recorded record, and nothing changes: K1).
+        let expected = self.model.apply(call);
+        let actual = self.real(call).await;
+        self.judge(call, expected, actual)
+            .map_err(|e| format!("the retry after {strike:?}: {e}"))
+    }
+
+    /// The call a [`FaultyStore`] fault has just struck.
+    fn strike(&self) -> Result<crate::fault::Strike, String> {
+        self.fault
+            .as_ref()
+            .and_then(|f| f.struck())
+            .ok_or_else(|| "an injected fault that the wrapper does not remember".to_owned())
+    }
+
+    async fn compare_raw(&mut self, call: &Call) -> Result<(), String> {
+        let expected = self.model.apply(call);
+        let actual = self.real(call).await;
+        self.judge(call, expected, actual)
+    }
+
+    fn judge(
+        &mut self,
+        call: &Call,
+        expected: Result<Obs, Fail>,
+        actual: Result<Obs, Fail>,
+    ) -> Result<(), String> {
         let mut expected = expected;
         let mut actual = actual;
         if let (Ok(Obs::Runs(_)), Ok(Obs::Runs(r))) = (&expected, &mut actual) {
@@ -934,24 +1013,34 @@ impl Exec {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // one claim, described by its parts
     async fn claim(
         &mut self,
         agents: Vec<String>,
         worker: String,
         scope: ClaimScope,
         busy: Vec<RunId>,
+        now: Ms,
         ttl_s: u64,
         limit: usize,
     ) -> Result<(), String> {
-        let now = self.model.now;
         let cands = self
             .model
             .claim_candidates(&agents, &worker, scope, &busy, now);
-        let got = self
+        let got = match self
             .store
             .claim_due(&agents, &worker, scope, &busy, ts(now), dur(ttl_s), limit)
             .await
-            .map_err(|e| format!("claim_due failed: {e}"))?;
+        {
+            Ok(got) => got,
+            Err(e) if is_injected(&e) => {
+                self.lost_claim(&worker, scope, now, ttl_s, limit, &cands)
+                    .await?;
+                // The next call works.
+                return Box::pin(self.claim(agents, worker, scope, busy, now, ttl_s, limit)).await;
+            }
+            Err(e) => return Err(format!("claim_due failed: {e}")),
+        };
         let ids: Vec<RunId> = got.iter().map(|l| l.run.id).collect();
         let call = format!(
             "Claim {{ agents: {agents:?}, worker: {worker}, scope: {scope:?}, busy: {busy:?}, now: {now}, ttl_s: {ttl_s}, limit: {limit} }}"
@@ -1007,20 +1096,82 @@ impl Exec {
         self.violations_to_err()
     }
 
+    /// A `claim_due` failed on purpose (ADR 0095, T3). If it was performed (a lost acknowledgement)
+    /// the runs it leased are found by their headers, checked against what a claim may take, and
+    /// given to the model; then every run is compared with the model.
+    #[allow(clippy::too_many_arguments)] // one claim, described by its parts
+    async fn lost_claim(
+        &mut self,
+        worker: &str,
+        scope: ClaimScope,
+        now: Ms,
+        ttl_s: u64,
+        limit: usize,
+        cands: &[(RunId, crate::model::SchedKey)],
+    ) -> Result<(), String> {
+        let strike = self.strike()?;
+        if strike.mode == FaultMode::After {
+            let until = now + i64::try_from(ttl_s).unwrap_or(0) * 1000;
+            let mut taken = Vec::new();
+            for id in self.model.order.clone() {
+                let header = self
+                    .store
+                    .run_header(id)
+                    .await
+                    .map_err(|e| format!("reading the header of {id} after {strike:?}: {e}"))?;
+                let lease = header
+                    .and_then(|h| h.lease_until)
+                    .map(|t| t.0.as_millisecond());
+                if lease == Some(until) && self.model.lease_of(id) != lease {
+                    taken.push(id);
+                }
+            }
+            let want = limit.min(cands.len());
+            if taken.len() != want || taken.iter().any(|t| !cands.iter().any(|(c, _)| c == t)) {
+                return Err(format!(
+                    "{strike:?}: the claim whose acknowledgement was lost leased {taken:?}; \
+                     it may take {want} of the candidates {cands:?}"
+                ));
+            }
+            self.model.claim_take(&taken, worker, scope, now, ttl_s);
+        }
+        self.check_runs()
+            .await
+            .map_err(|e| format!("right after {strike:?}, before any retry: {e}"))
+    }
+
     async fn push_claim(
         &mut self,
         agents: Vec<String>,
         worker: String,
+        now: Ms,
         ttl_s: u64,
         limit: usize,
     ) -> Result<(), String> {
-        let now = self.model.now;
         let cands = self.model.push_claim_candidates(&agents, now);
-        let got = self
+        let got = match self
             .store
             .push_claim_due(&agents, &worker, ts(now), dur(ttl_s), limit)
             .await
-            .map_err(|e| format!("push_claim_due failed: {e}"))?;
+        {
+            Ok(got) => got,
+            Err(e) if is_injected(&e) => {
+                let strike = self.strike()?;
+                let mut now = now;
+                if strike.mode == FaultMode::After {
+                    // The lease of a push configuration cannot be read back, so the model cannot
+                    // be told which were leased. The clock of the case moves past the longest
+                    // ttl instead: whatever was leased has run out, for the store and the model.
+                    self.model.now += 61_000;
+                    now += 61_000;
+                }
+                self.check_runs()
+                    .await
+                    .map_err(|e| format!("right after {strike:?}, before any retry: {e}"))?;
+                return Box::pin(self.push_claim(agents, worker, now, ttl_s, limit)).await;
+            }
+            Err(e) => return Err(format!("push_claim_due failed: {e}")),
+        };
         let call = format!(
             "PushClaim {{ agents: {agents:?}, worker: {worker}, now: {now}, ttl_s: {ttl_s}, limit: {limit} }}"
         );
@@ -1066,6 +1217,12 @@ impl Exec {
     }
 
     async fn step(&mut self, op: &Op) -> Result<(), String> {
+        let result = self.step_inner(op).await;
+        self.step_no += 1;
+        result
+    }
+
+    async fn step_inner(&mut self, op: &Op) -> Result<(), String> {
         match op {
             Op::Claim {
                 agents,
@@ -1076,6 +1233,7 @@ impl Exec {
                 limit,
             } => {
                 let agents = self.agents_of(*agents);
+                let now = self.clock(*worker);
                 let worker = self.worker(*worker);
                 let busy = busy.iter().map(|b| self.pick(*b)).collect();
                 let scope = if *pinned {
@@ -1088,6 +1246,7 @@ impl Exec {
                     worker,
                     scope,
                     busy,
+                    now,
                     [1, 10, 60][usize::from(ttl % 3)],
                     [1, 2, 100][usize::from(limit % 3)],
                 )
@@ -1100,10 +1259,12 @@ impl Exec {
                 limit,
             } => {
                 let agents = self.agents_of(*agents);
+                let now = self.clock(*worker);
                 let worker = self.worker(*worker);
                 self.push_claim(
                     agents,
                     worker,
+                    now,
                     [1, 10, 60][usize::from(ttl % 3)],
                     [1, 2, 100][usize::from(limit % 3)],
                 )
@@ -1116,8 +1277,11 @@ impl Exec {
         }
     }
 
-    /// Everything observable, for every run the case made, compared at the end.
-    async fn final_state(&mut self, mode: Mode) -> Result<(), String> {
+    /// Every run the case made, read back whole (the run, its header and lease, its journal, its
+    /// push configurations, every body generation the model knows) and compared with the model.
+    /// A fault sweep calls it right after a fault: a state that is neither the one before nor the
+    /// one after, such as a head without its body, shows here.
+    async fn check_runs(&mut self) -> Result<(), String> {
         let ids: Vec<RunId> = self.model.runs().map(|r| r.id).collect();
         for id in ids {
             let mut calls = vec![
@@ -1136,16 +1300,20 @@ impl Exec {
                 );
             }
             for call in calls {
-                self.compare(&call)
-                    .await
-                    .map_err(|e| format!("final state: {e}"))?;
+                self.compare_raw(&call).await?;
             }
         }
         for gone in self.purged.clone() {
-            self.compare(&Call::Load(gone))
-                .await
-                .map_err(|e| format!("final state: {e}"))?;
+            self.compare_raw(&Call::Load(gone)).await?;
         }
+        Ok(())
+    }
+
+    /// Everything observable, for every run the case made, compared at the end.
+    async fn final_state(&mut self, mode: Mode) -> Result<(), String> {
+        self.check_runs()
+            .await
+            .map_err(|e| format!("final state: {e}"))?;
         for agent in 0..2 {
             for statuses in 0..6 {
                 let q = self.query(agent, 0, statuses);
@@ -1175,11 +1343,13 @@ async fn run_case(
     mode: Mode,
     seed: u64,
     ops: &[Op],
+    skew: &Skew,
 ) -> Result<(), Failure> {
-    let mut exec = Exec::new(store.clone(), caps, seed);
+    let mut exec = Exec::new_at(store.clone(), caps, seed, skew.model_ahead());
+    exec.skew = skew.clone();
     if mode == Mode::Sweep {
         // The sweeps are global: start from a database with no unreferenced blob of anyone's.
-        let far = ts(exec.model.base);
+        let far = ts(exec.cut);
         store.purge_blobs(far).await.map_err(|e| Failure {
             step: 0,
             message: format!("the initial sweep failed: {e}"),
@@ -1206,6 +1376,30 @@ fn splitmix(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+/// The proptest runner a seed names: a pure function of the seed.
+fn runner_for(seed: u64) -> TestRunner {
+    let mut bytes = [0_u8; 32];
+    for (n, chunk) in bytes.chunks_mut(8).enumerate() {
+        chunk.copy_from_slice(&splitmix(seed.wrapping_add(n as u64)).to_le_bytes());
+    }
+    TestRunner::new_with_rng(
+        Config {
+            failure_persistence: None,
+            ..Config::default()
+        },
+        TestRng::from_seed(RngAlgorithm::ChaCha, &bytes),
+    )
+}
+
+/// The sequence the seed names, of `min_ops` to `max_ops` operations.
+fn sequence(mode: Mode, caps: Caps, seed: u64, min_ops: usize, max_ops: usize) -> Vec<Op> {
+    let strategy = proptest::collection::vec(op_strategy(mode, caps), min_ops..=max_ops);
+    strategy
+        .new_tree(&mut runner_for(seed))
+        .expect("a sequence")
+        .current()
+}
+
 fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok())
 }
@@ -1227,8 +1421,41 @@ fn case_seed(base: u64, i: u64) -> u64 {
 ///
 /// When the adapter and the model disagree.
 pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
-    store.migrate().await.expect("migrate");
     let cases = env_u64("ADAM_TEST_CASES").unwrap_or(32);
+    run_cases(store, caps, mode, test_name, &Skew::none(), cases).await;
+}
+
+/// [`run`] with the three workers' clocks set by `skew` (ADR 0095, T3): a claim or a renewal by
+/// worker `n` passes the model's instant moved by that worker's offset. The model takes the
+/// instant as an argument, as the contract does (0082), so what must hold is what always holds:
+/// no lost write, no double apply, one open run, a refused write changes nothing, and a lease
+/// that is free for the caller's clock is taken whoever else thinks it is held.
+///
+/// # Panics
+///
+/// When the adapter and the model disagree.
+///
+/// Its sequences are `ADAM_TEST_SKEW_CASES`, else `ADAM_TEST_CASES` up to [`MAX_SKEW_CASES`]: the
+/// suite runs six profiles, so the main job's 4096 cases each would cost six property runs.
+pub async fn run_skewed(store: DynStore, caps: Caps, mode: Mode, test_name: &str, skew: &Skew) {
+    let cases = env_u64("ADAM_TEST_SKEW_CASES")
+        .unwrap_or_else(|| env_u64("ADAM_TEST_CASES").unwrap_or(32).min(MAX_SKEW_CASES));
+    run_cases(store, caps, mode, test_name, skew, cases).await;
+}
+
+/// The most sequences a skew profile runs unless `ADAM_TEST_SKEW_CASES` asks for more: a quarter
+/// of the main job's 4096 (each skew mutation of T3a was caught at 256).
+pub const MAX_SKEW_CASES: u64 = 1024;
+
+async fn run_cases(
+    store: DynStore,
+    caps: Caps,
+    mode: Mode,
+    test_name: &str,
+    skew: &Skew,
+    cases: u64,
+) {
+    store.migrate().await.expect("migrate");
     let max_ops = usize::try_from(env_u64("ADAM_TEST_MAX_OPS").unwrap_or(20))
         .unwrap_or(20)
         .max(1);
@@ -1242,27 +1469,18 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
     };
     let started = std::time::Instant::now();
     eprintln!(
-        "store_properties {test_name}: seed={base} cases={cases} max_ops={max_ops} mode={mode:?} caps={caps:?}"
+        "store_properties {test_name}: seed={base} cases={cases} max_ops={max_ops} mode={mode:?} clocks={} caps={caps:?}",
+        skew.name()
     );
     let strategy = proptest::collection::vec(op_strategy(mode, caps), 1..=max_ops);
     let mut applied = 0_usize;
     for i in 0..cases {
         let seed = case_seed(base, i);
-        let mut bytes = [0_u8; 32];
-        for (n, chunk) in bytes.chunks_mut(8).enumerate() {
-            chunk.copy_from_slice(&splitmix(seed.wrapping_add(n as u64)).to_le_bytes());
-        }
-        let mut runner = TestRunner::new_with_rng(
-            Config {
-                failure_persistence: None,
-                ..Config::default()
-            },
-            TestRng::from_seed(RngAlgorithm::ChaCha, &bytes),
-        );
+        let mut runner = runner_for(seed);
         let mut tree = strategy.new_tree(&mut runner).expect("a sequence");
         let original = tree.current();
         applied += original.len();
-        let Err(first) = run_case(&store, caps, mode, seed, &original).await else {
+        let Err(first) = run_case(&store, caps, mode, seed, &original, skew).await else {
             continue;
         };
         // Shrink: keep simplifying while it still fails, step back when it stops failing.
@@ -1272,7 +1490,7 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
             loop {
                 budget = budget.saturating_sub(1);
                 let current = tree.current();
-                match run_case(&store, caps, mode, seed, &current).await {
+                match run_case(&store, caps, mode, seed, &current, skew).await {
                     Err(f) => {
                         best = current;
                         failure = f;
@@ -1293,9 +1511,10 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
             .collect();
         panic!(
             "the adapter disagrees with the model\n\
-             seed: {seed} (case {i} of base seed {base}), max_ops {max_ops}\n\
+             seed: {seed} (case {i} of base seed {base}), max_ops {max_ops}, clocks {}\n\
              replay: ADAM_TEST_SEED={seed} ADAM_TEST_CASES=1 ADAM_TEST_MAX_OPS={max_ops} cargo nextest run --features stronger {test_name}\n\
              original sequence: {} operations; shrunk to {} (failing step {}):\n{listing}\n{}",
+            skew.name(),
             original.len(),
             best.len(),
             failure.step,
@@ -1357,6 +1576,97 @@ macro_rules! store_properties {
             )
             .await;
         }
+    };
+}
+
+/// Generate the fault and clock-skew cases of a store (ADR 0095, T3a).
+///
+/// `$make` and `release_worker_leases` are as for [`store_properties!`]. Ten tests:
+///
+/// * `store_survives_every_fault` and `store_survives_every_fault_across_purge_and_blobs`: the
+///   [fault sweep](crate::properties::faults), a fault at every store call of a scripted run in
+///   both modes, with the state compared with the model after each. The second adds blobs and the
+///   two sweeps, so its name carries `purge` (the nextest group of the global sweeps).
+/// * `store_agrees_with_the_model_with_<profile>_clocks`, six of them: the property again, with the
+///   workers' clocks set by a [`Skew`] profile.
+/// * the two deterministic [skew cases](crate::properties::skew).
+#[macro_export]
+macro_rules! store_faults {
+    ($make:path) => {
+        $crate::store_faults!($make, release_worker_leases = false);
+    };
+    ($make:path, release_worker_leases = $leases:expr) => {
+        #[tokio::test]
+        async fn store_survives_every_fault() {
+            let Some(store) = $make().await else { return };
+            let caps = $crate::properties::caps_of(&store, $leases);
+            $crate::properties::faults::run(
+                store,
+                caps,
+                $crate::properties::Mode::Main,
+                "store_survives_every_fault",
+            )
+            .await;
+        }
+
+        #[tokio::test]
+        async fn store_survives_every_fault_across_purge_and_blobs() {
+            let Some(store) = $make().await else { return };
+            let caps = $crate::properties::caps_of(&store, $leases);
+            let _turn = $crate::properties::sweep_lock().await;
+            $crate::properties::faults::run(
+                store,
+                caps,
+                $crate::properties::Mode::Sweep,
+                "store_survives_every_fault_across_purge_and_blobs",
+            )
+            .await;
+        }
+
+        $crate::store_faults!(@skew $make, $leases;
+            store_agrees_with_the_model_with_equal_clocks = "equal",
+            store_agrees_with_the_model_with_ahead_clocks = "ahead",
+            store_agrees_with_the_model_with_behind_clocks = "behind",
+            store_agrees_with_the_model_with_spread_clocks = "spread",
+            store_agrees_with_the_model_after_a_step_back_of_two_ttl = "a_step_back_of_two_ttl",
+            store_agrees_with_the_model_after_a_jump_back_of_an_hour = "a_jump_back_of_an_hour",
+        );
+
+        $crate::store_faults!(@cases $make;
+            a_fast_clock_takes_a_lease_early_and_the_old_owner_is_refused,
+            a_clock_that_jumps_back_loses_the_lease_to_a_right_clock,
+        );
+    };
+    (@skew $make:path, $leases:expr; $($name:ident = $profile:literal),* $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $name() {
+                let Some(store) = $make().await else { return };
+                let caps = $crate::properties::caps_of(&store, $leases);
+                let skew = $crate::properties::Skew::named($profile).expect("a known clock profile");
+                $crate::properties::run_skewed(
+                    store,
+                    caps,
+                    $crate::properties::Mode::Main,
+                    stringify!($name),
+                    &skew,
+                )
+                .await;
+            }
+        )*
+    };
+    (@cases $make:path; $($case:ident),* $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $case() {
+                let Some(store) = $make().await else {
+                    $crate::skipped(&format!("{}: store not configured", stringify!($case)));
+                    return;
+                };
+                store.migrate().await.expect("migrate");
+                $crate::properties::skew::$case(store).await;
+            }
+        )*
     };
 }
 

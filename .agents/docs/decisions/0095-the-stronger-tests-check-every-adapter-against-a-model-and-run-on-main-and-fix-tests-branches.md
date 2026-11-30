@@ -215,7 +215,8 @@ the MongoDB adapter on 5.0), not the leg-per-suite plan above; PostgreSQL and Re
 | T1 | `store_properties!` green on memory, SQLite, PostgreSQL, MongoDB at the main counts, three seeds; the model's own tests (its answers on the conformance sequences equal `MemoryStore`'s) | the commit's version compare removed; `first-writer-wins` replaced by overwrite in the journal; `claim_due` ignoring the lease; the open key not enforced; `purge` removing a referenced blob; a `Crash` resolved to a third state |
 | T5 | a dry run on a `fix/tests/t5-dry-run` branch; a throwaway red branch (a mutation) opens the issue on a run of `main`'s configuration through `workflow_dispatch`, the next green run closes it | the issue step's `if`; a deleted label |
 | T2 | the table above; the PostgreSQL gates; 32 workers on 4 connections | `FOR NO KEY UPDATE` removed from `commit_run`; `SKIP LOCKED` removed from a claim; the write-key compare removed (0094's K1 mutation); the key compared but not stored; the run lock removed from `journal_put`. Each caught in 20 of 20 job runs; the gate cases catch the lock ones on the first run |
-| T3 | the sweep green; the proxy cases per toxic; the kills; the skew re-runs | the write key not stored (a lost-ack retry double applies); a head committed without its body; a lease renew that ignores the owner; a pool that leaks on a reset |
+| T3a | the sweep green on every adapter; the skew re-runs and the two deterministic skew cases; the lossy notifier cases (built, [T3a built](#slice-t3a-built-2026-11-30)) | the write key not stored (a lost-ack retry double applies); a head committed without its body; a lease renew that ignores the owner; the caller's clock ignored by a claim; the worker's poll removed |
+| T3b | the proxy cases per toxic; the kills (the compose profile `faults`) | a pool that leaks on a reset; a backend killed mid-commit that leaves a torn state |
 | T4 | the gate on all adapters; five consecutive runs of the job on the CI runner with no red | an added statement to `commit_run` (red on the exact count); a deliberately slow function (a `pg_sleep(0.002)`: red on the ratio) |
 | T6 | a model for `Memory`, `SiMemory`, `Evidence`; 32 writers on one audience stay within the limit on PostgreSQL, MongoDB, Redis, memory | the limit checked after the write (0094's M1 mutation); MongoDB's old load-and-replace form |
 | T7 | the six race cases and the sixteen-writers cases take `Load`; green on `main` twice | — |
@@ -481,3 +482,102 @@ The whole `stronger_races` binary of the four crates in one nextest run: about 2
 ### Left for T3 and later
 
 The fault suite and skew (the grace of an hour, the body-slot trigger by a sequential case), the budgets, the workflow and CI (`stronger_races` is not in `.config/nextest.toml` or CI yet; the `purge` names are already in the sweep group), `Load` for the older race cases in the conformance suite (T7).
+
+## Slice T3a built (2026-11-30)
+
+Branch `fix/tests/fault-sweep`, on `main` at `15bdfa36`. **Low tier**: tests and testkit code only; no production code and no trait changed (`Store`, `Notifier` and the runtime are as they were), the mutations below were applied to the source and reverted. T3 is split, as the *Amended (2026-11-30)* note of the people page says: this is layer 1 of the fault suite, the skew and the lossy notifier; **T3b** (toxiproxy, the kills, MongoDB mid-commit) is not built.
+
+### What exists
+
+| Piece | Where |
+|---|---|
+| `FaultyStore::fail_nth(n, mode)`: fail the n-th call from now, any method, once; `total_calls()`, `struck()` and `Strike { call, method, mode, run }` | `crates/adam-store-testkit/src/fault.rs` |
+| The sweep: `faults::run`, the canonical script, `Exec`'s recovery after an injected error (`compare`, `lost_claim`, `push_claim`, `check_runs`) | `crates/adam-store-testkit/src/properties/faults.rs`, `properties.rs` |
+| Clock skew: `Skew` (six profiles), `Exec::clock`, `run_skewed`, two deterministic cases | `crates/adam-store-testkit/src/properties/skew.rs`, `properties.rs` |
+| `store_faults!(make)` (ten tests) and the `stronger_faults` targets | `properties.rs`; `crates/adam-store-{testkit,sqlite,postgres,mongodb}/tests/stronger_faults.rs` |
+| `LossyNotifier` and `Fault` (`None`, `DropAll`, `Drop { per_mille, seed }`, `Duplicate(n)`, `Delay(d)`), and six cases | `crates/adam-notify-testkit/src/lossy.rs`, `tests/lossy.rs` |
+
+`Fail::Injected` is a new variant of the testkit's own `Fail` (model.rs); `Fail::of` maps `is_injected(error)` to it. The three binaries of nextest's `binary(~stronger_)` filter now include `stronger_faults`; the sweep that carries blobs has `purge` in its name, so it runs in the single-thread group of `.config/nextest.toml`.
+
+### How the sweep decides
+
+1. A script (`Vec<Op>`: the hand-written canonical one, then `ADAM_TEST_CASES` generated ones, at most 8 unless `ADAM_TEST_FAULT_SCRIPTS`, of half to all of `min(ADAM_TEST_MAX_OPS, 30)` operations) is run once through a `FaultyStore` with no fault. The run must agree with the model, and `total_calls()` is `K`, the number of store calls the operations make.
+2. For `n` in `1..=K` and `Mode::{Before, After}` it is run again on fresh agent names with `fail_nth(n, mode)`. The error is recognised in `Exec::compare` (and in `claim`, `push_claim`): `Before` restores the model from a clone, `After` keeps what the model applied.
+3. **Right after the fault**, before any retry, `check_runs` reads every run back (`load_run`, header and lease, `lease_until`, journal, push list, every body generation the model knows) and compares it with the model. That is where a torn state shows.
+4. The call is made **again** and compared with the model's answer: a keyed commit answers the recorded record, an unkeyed one `Conflict`, a create `AlreadyExists`. That is "the next call works" and K1.
+5. The script goes on, and the final state is compared as in the property.
+
+A lost `claim_due` acknowledgement leased runs the caller never heard of: they are the runs whose header names `now + ttl` and the model does not, checked against the candidates (`limit.min(candidates)` runs, all candidates) and given to the model. A lost `push_claim_due` is not observable (a push lease is not in `PushRecord`), so the case's clock moves 61 s, past the longest ttl, and the leases it may have taken run out for the store and the model alike.
+
+### The counts (debug build, one VM, databases local, seed 1, ADAM_TEST_REQUIRE_DB=1)
+
+Default counts (`ADAM_TEST_CASES` 32 is capped at 8 generated scripts): the canonical script plus 8 generated, every call index in both modes.
+
+| Adapter | Canonical: calls (Main / Sweep) | All 9 scripts: calls, faults (Main) | (Sweep) | Time (Main / Sweep / the binary) |
+|---|---|---|---|---|
+| memory store | 33 / 40 | 132, 264 | 135, 270 | 0.2 s / 0.2 s / 0.5 s |
+| SQLite | 33 / 40 | 132, 264 | 135, 270 | 3.2 s / 4.4 s / 9.2 s |
+| PostgreSQL 18 | 32 / 39 | 130, 260 | 138, 276 | 6.0 s / 8.1 s / 17.5 s |
+| MongoDB | 32 / 39 | 130, 260 | 138, 276 | 21.0 s / 57.5 s / 88 s |
+
+(The faults are twice the calls: the canonical script's 33 calls are 66 faults. `worker_leases` is on for the memory store and SQLite, whence the one call more.) A moderate run, `ADAM_TEST_SEED=20261130 ADAM_TEST_CASES=256 ADAM_TEST_MAX_OPS=60 ADAM_TEST_FAULT_SCRIPTS=40 ADAM_TEST_FAULT_MAX_OPS=60`, 41 scripts each, no divergence anywhere:
+
+| Adapter | Main: calls, faults, time | Sweep: calls, faults, time | The six skew properties (256 cases, 7,613 operations each) |
+|---|---|---|---|
+| memory store | 1,718, 3,436, 57 s | 1,751, 3,502, 57 s | 0.5 s each |
+| SQLite | 1,718, 3,436, 98 s | 1,751, 3,502, 100 s | 4 s each |
+| PostgreSQL | 1,729, 3,458, 181 s | 1,733, 3,466, 191 s | 10 s each |
+| MongoDB | 1,729, 3,458, 432 s | 1,733, 3,466, 687 s | 22 s each |
+
+(The memory store and SQLite ran the canonical script with one more call, a `Retry` step that was then removed, see below: the numbers differ by at most one call per script.) The moderate run of MongoDB took 21 minutes in all, over the table's 20: the main job sets `ADAM_TEST_FAULT_SCRIPTS` (about 20 keeps MongoDB near 10 minutes) and does not rely on `ADAM_TEST_CASES=4096`, which this suite caps at `ADAM_TEST_FAULT_SCRIPTS` on purpose, since each script costs `2K` runs of itself.
+
+**A real bug in a store: none.** Every adapter agrees with the model after every fault of every script above, and under every clock profile.
+
+### The gate: a mutation per fault class, caught
+
+Each applied alone to the source, the suite run, then `git checkout` of the file. Default counts unless said.
+
+| Class | Mutation | Command | Caught by | What it printed |
+|---|---|---|---|---|
+| the write key not stored | memory store, `commit_run`: `slot.last_write_key = None` | `cargo test -p adam-store-testkit --features stronger --test stronger_faults` | the two sweep tests only (8 of 10 pass: the property at 32 cases does not see it; at 256 cases of 60 operations all six property runs do) | `fault: after (an acknowledgement lost) on call 5 of 33; it struck CommitRun about run ...; failing step 4 of 34` and `model: Ok(Rec(RunObs { ... version: 2 }))` against `adapter: Err(Conflict { ..., expected: 1, actual: 2 })`, with the replay line `ADAM_TEST_FAULT_SCRIPT=canonical ADAM_TEST_FAULT_CALL=5 ADAM_TEST_FAULT_MODE=after` |
+| the same | SQLite `commit_run`: `opt_text(write_key.as_deref())` for `opt_text(None)` | `cargo test -p adam-store-sqlite --features stronger --test stronger_faults` | the two sweep tests (8 of 10 pass) | the same, call 5 of 33 |
+| the same | PostgreSQL: `commit_run` binds no key (`write_key` is `None`) | `cargo test -p adam-store-postgres --features stronger --test stronger_faults -- store_survives` | the two sweep tests | call 5 of 32, `Conflict { expected: 1, actual: 2 }` |
+| the same | MongoDB: the stored `last_write_key` is `Null` | `cargo test -p adam-store-mongodb --features stronger --test stronger_faults -- store_survives` | the two sweep tests | call 5 of 32, the same `Conflict` |
+| a head without its body | memory store: the rows of a body are never written | the first command | 8 of 10: the sweep (the clean pass: `the script canonical disagrees with the model before any fault was injected`) and the six properties | the head names rows the store does not have |
+| a torn state **after a fault** | the testkit's `FaultyStore::commit_run` applies the commit without its body when the fault is `After` (an adapter that dies between the head and the rows) | the first command, `-- store_survives` | the two sweep tests | `right after Strike { call: 5, method: CommitRun, mode: After, ... }, before any retry: final state: Load(...)`, the model's head names generation `...006`, the adapter's `generation: Null` |
+| a lease renewal that ignores the owner | memory store, `renew_lease`: `Some((owner, until)) if owner == worker && *until > now` for `Some((_, until)) if *until > now` | the first command | the two deterministic skew cases (`the earlier owner no longer holds the lease`, `a no longer holds it`); at 256 cases of 60 operations all six property runs | |
+| the caller's clock ignored | memory store, `claim_due`: a lease is free when `u <= now()` (the wall clock) for `u <= now` | the first command | `a_fast_clock_takes_a_lease_early_and_the_old_owner_is_refused` (`a worker whose clock is ahead takes the lease early`, left `0`, right `1`); at 256 cases of 60 operations all six property runs | |
+| a notification treated as the truth | `crates/adam-runtime/src/worker.rs`, the idle `tokio::time::sleep(inner.cfg.poll_interval)` arm of the worker loop replaced by `std::future::pending()` | `cargo test -p adam-notify-testkit --test lossy` | `a_run_completes_with_every_signal_dropped` (`timed out waiting for done`, after 10 s); the other five pass, because they let some signal through | |
+
+The first row is why the canonical script has **no `Retry` step**: with it, the mutation was caught by the clean pass, before any fault, and the evidence would have been the property's and not the sweep's. The deterministic skew cases are the ones that name the ADR's two rules; the property under a skew profile is the same property as T1 with other clocks, and finds the same bugs at the main counts.
+
+### Clock skew, as built
+
+No seam was needed and no trait changed. `claim_due`, `renew_lease` and `push_claim_due` already take the caller's `now` (0082), and the model takes it as an argument, so `Exec::clock(worker)` gives each of the three workers the model's instant plus an offset, and the model says what is allowed for any set of clocks. Profiles (`Skew::NAMES`): `equal`; `ahead` (0, +2 ttl, +1 h); `behind` (0, -2 ttl, -1 h); `spread` (-1 h, 0, +1 h); `a_step_back_of_two_ttl` (every clock steps back two ttl at operation 6); `a_jump_back_of_an_hour` (the second worker is an hour ahead until operation 6 and an hour behind after). A profile with a clock behind starts the model's clock two hours later (`Exec::new_at`), so that the earliest instant a worker reads is still after every wall-clock stamp (the premise the model's page gives); the sweeps keep the cutoff `Exec::cut` (the wall clock plus an hour), so `far` and not far mean what they did.
+
+What it does **not** cover: the grace of one hour that `gc_body` of the memory store and SQLite's trigger read from the *commit's* wall clock. `gc_body` takes its `before` as an argument and the property covers that; the commit's own stamp is read inside the store and has no seam, so the T2 mutation "the `gc_body` trigger collects the head's own generation" is still not caught. A seam would be a change to the adapters (a clock passed to `commit_run`, or an injectable clock in the store), which is a design decision, not a test. Skew and faults are not combined in one run.
+
+### The lossy notifier, as built
+
+`LossyNotifier` wraps any `Notifier` and applies a `Fault` to what is published through it (the fault is kept in two atomics, not a lock: ADR 0101). `tests/lossy.rs`: two runtimes over the in-memory store (no server, always on) share one. `a_run_completes_with_every_signal_dropped`, `a_late_signal_still_wakes_the_worker` (a 300 ms delay, a 30 s poll: the run parks after at least 250 ms), `duplicated_signals_do_not_apply_a_step_twice` (five copies of each signal, two workers, eight runs: exactly two steps per run), `half_of_the_signals_lost_leaves_every_run_complete` (seeded, 12 runs, two workers), `a_cancel_with_every_signal_dropped_is_found_by_the_watch`, and the control `with_a_slow_poll_a_dropped_signal_leaves_the_run_waiting` (a 30 s poll and every signal dropped: no step runs in 700 ms, which proves the wrapper silences the notifier and the other cases mean what they say). Ten runs in a row, no failure. The tests assert that the fault bit (`dropped`, `duplicated`, `delayed`). A drop of every signal is the only fault that distinguishes polling from signals in the worker loop; the half-lost case passes without a poll because any signal that arrives wakes the worker for every due run (the wake is a watch per worker).
+
+### Deviations and limits
+
+* **`fail_nth`, not `fail_run_after_apply` per method.** The sweep needs "the n-th call, any method"; the existing per-method and per-run scripts cannot say that, so `FaultyStore` got one more rule. The old scripts are unchanged.
+* **The retry is the testkit's, not the runtime's.** After a fault the sweep makes the same call again, as the runtime's loop does. The runtime's own handling of a lost acknowledgement (`commit_ack_lost_is_survived`, `store_outage_during_claim_is_survived`, ...) stays in `crates/adam-runtime/tests/runtime.rs`; the sweep proves the store half, which the table in 2 names.
+* **Layer 1 cannot tear an atomic adapter.** The PostgreSQL function and SQLite's transaction are one statement or one transaction: a fault before or after the call leaves the state before or the state after. The sweep would show a torn state if there were one (the `FaultyStore` mutation above), and MongoDB's several commands are the case that can tear: a fault *between* them is T3b.
+* **The push lease is not checked after a lost acknowledgement** (above). The run leases are.
+* **The sweep's script is the same on every adapter**; a generated script's operations depend on the adapter's capabilities (`worker_leases`, bodies, blobs), as the property's do, so the seeds are per adapter.
+* **Nothing is skipped or weakened**; `retries` is not touched; the new targets are named `stronger_faults`, so `binary(~stronger_)` picks them up. `tools/stronger-tests.sh` and `.github/workflows/stronger.yml` are not in this branch's base and were not created.
+
+### Left for T3b and later
+
+The proxy (reset on the request path, on the reply path, a timeout, a latency past the statement timeout) and the kills (a backend terminated, the server killed after acknowledged commits, a client process killed), MongoDB mid-commit, the pool numbers after a reset; a clock for the commit's wall stamp (the grace of `gc_body`); the sweep at main counts in `stronger.yml` (the workflow must pass `ADAM_TEST_FAULT_SCRIPTS`).
+
+### The skew cases are capped (2026-11-30, after #727)
+
+The first `--full` run of T3a on GitHub (run 46353552745, its `fix/tests/fault-sweep` push) took 38 minutes for the
+all-adapters leg against the job's 45: each of MongoDB's six skew properties ran over 420 s at 4096 cases, next to
+the property itself (over 780 s for the purge case). `run_skewed` now reads `ADAM_TEST_SKEW_CASES`, else
+`ADAM_TEST_CASES` capped at `MAX_SKEW_CASES` (1024) (`crates/adam-store-testkit/src/properties.rs`); `run`, the plain
+property, keeps every case. Each skew mutation of T3a was caught at 256 cases, so 1024 keeps four times that margin.
