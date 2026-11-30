@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.10.0](https://github.com/vymalo/another-adam-rs/compare/v0.9.0...v0.10.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deploy:** render adam.yaml, the settings leave the pod's env ([#718](https://github.com/vymalo/another-adam-rs/issues/718))
+* **llm-agent:** a loaded group's or a mode's words go into the history, and system stays fixed (ADR 0097 W3b) ([#714](https://github.com/vymalo/another-adam-rs/issues/714))
+* **llm-agent:** a mid-run model, gateway or wire switch warns, and asks first by default (ADR 0097 W4) ([#709](https://github.com/vymalo/another-adam-rs/issues/709))
+
+### Features
+
+* **config:** a JSON Schema per binary, and config print and config check (ADR 0099 C3) ([#711](https://github.com/vymalo/another-adam-rs/issues/711)) ([4330fef](https://github.com/vymalo/another-adam-rs/commit/4330fef3d4642e123ee0ec66b3e8bfbe81676708))
+* **deploy:** render adam.yaml, the settings leave the pod's env ([#718](https://github.com/vymalo/another-adam-rs/issues/718)) ([f733a8b](https://github.com/vymalo/another-adam-rs/commit/f733a8b97615446ab61f9fa2634d8dfdb5934214))
+* **docker:** a slim agent image for adam-agent ([#713](https://github.com/vymalo/another-adam-rs/issues/713)) ([17fbb6a](https://github.com/vymalo/another-adam-rs/commit/17fbb6ae204dad14fc9232af2fab42e648cc2a04))
+* **llm-agent:** a loaded group's or a mode's words go into the history, and system stays fixed (ADR 0097 W3b) ([#714](https://github.com/vymalo/another-adam-rs/issues/714)) ([4a418a8](https://github.com/vymalo/another-adam-rs/commit/4a418a800a991519736024380717de4658ae58ce))
+* **llm-agent:** a mid-run model, gateway or wire switch warns, and asks first by default (ADR 0097 W4) ([#709](https://github.com/vymalo/another-adam-rs/issues/709)) ([077898e](https://github.com/vymalo/another-adam-rs/commit/077898e17c7165a2c203e3c6919289e284d2c58b))
+* **memory:** the promotion pass delegated over A2A, with suggested text (ADR 0096 P3) ([#717](https://github.com/vymalo/another-adam-rs/issues/717)) ([9271cc7](https://github.com/vymalo/another-adam-rs/commit/9271cc737f0389510d8f98613a8f90768c66f9a2))
+* **service:** MODEL_WIRE=anthropic selects the Anthropic Messages wire (ADR 0097) ([#707](https://github.com/vymalo/another-adam-rs/issues/707)) ([220583d](https://github.com/vymalo/another-adam-rs/commit/220583dd4a6761a3e28d5aa723e14bc4b49d56cc))
+
+
+### Performance
+
+* **model:** the history is shared behind an Arc, and for_sending copies nothing (ANR-1699) ([#712](https://github.com/vymalo/another-adam-rs/issues/712)) ([97f0f00](https://github.com/vymalo/another-adam-rs/commit/97f0f0054e88225d34dd86a8664066b5ec4981be))
+
+
+### Documentation
+
+* **config:** the docs and skills say the settings are a file (ADR 0099, C5) ([#721](https://github.com/vymalo/another-adam-rs/issues/721)) ([b5ef366](https://github.com/vymalo/another-adam-rs/commit/b5ef36602e460df3d0d881849b2712fa5c9cd74e))
+
+
+### Tests
+
+* **runtime:** advance the clock only when no look at a parked child is in flight ([#715](https://github.com/vymalo/another-adam-rs/issues/715)) ([c58c65c](https://github.com/vymalo/another-adam-rs/commit/c58c65c508986a85e8c1a46c5804a40fdf8e2eed))
+* **runtime:** count the parent's reads, not the polls, in the watch-rate test ([#716](https://github.com/vymalo/another-adam-rs/issues/716)) ([9653d67](https://github.com/vymalo/another-adam-rs/commit/9653d672371db478e54d560290e49ddff996f470))
+* **store-testkit:** store_races!, and two MongoDB race fixes (ADR 0095 T2) ([#708](https://github.com/vymalo/another-adam-rs/issues/708)) ([15fd161](https://github.com/vymalo/another-adam-rs/commit/15fd161bbe9350251be4cadc9f26f72b1e5ce46b))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-077898e ([48c4b02](https://github.com/vymalo/another-adam-rs/commit/48c4b0268a91f4c770130b2e56e2c41a0340fea6))
+* **deploy:** bump coder to sha-15fd161 ([113d6a2](https://github.com/vymalo/another-adam-rs/commit/113d6a27749ee68c67135407ae236527e11256e8))
+* **deploy:** bump coder to sha-3062f84 ([4b96836](https://github.com/vymalo/another-adam-rs/commit/4b9683647861261e14b661d10afcd36f04a027b1))
+* **deploy:** bump coder to sha-4330fef ([0dddb41](https://github.com/vymalo/another-adam-rs/commit/0dddb41bfdc871834e162c4705f7a1f20b05f147))
+* **deploy:** bump coder to sha-6cdb565 ([79b2516](https://github.com/vymalo/another-adam-rs/commit/79b2516c3083daca38ede5f2f1abc336b18bc222))
+* **deploy:** bump coder to sha-9653d67 ([15bdfa3](https://github.com/vymalo/another-adam-rs/commit/15bdfa3613ff9f7e648e451e402fbdb43dfa154a))
+* **deploy:** bump coder to sha-97f0f00 ([e5a4ee3](https://github.com/vymalo/another-adam-rs/commit/e5a4ee3b1fca390f9f2742331c5ae8d0adb7d7f1))
+
 ## [0.9.0](https://github.com/vymalo/another-adam-rs/compare/v0.8.0...v0.9.0) (2026-11-29)
 
 
