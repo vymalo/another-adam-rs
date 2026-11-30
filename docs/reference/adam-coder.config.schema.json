@@ -897,7 +897,7 @@
               "x-adam-env": "MEMORY_PROMOTION_TIMEOUT"
             },
             "token": {
-              "description": "`a2a` only: the delegate's bearer token, read from the environment of a Secret and never from a file; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+              "description": "`a2a` only: the delegate's bearer token; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
               "pattern": "\\$\\{[^}]+\\}",
               "type": "string",
               "x-adam-env": "MEMORY_PROMOTION_TOKEN",
