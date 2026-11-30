@@ -175,3 +175,12 @@ containers a test can kill. The table in 2, the three layers in 1 and the rest o
 `stronger.yml`, `tools/stronger-tests.sh`, the nextest profile `stronger` and the issue job exist. The workflow runs on `main`, on `fix/tests/**` and by hand, and runs
 what exists today (the property and race suites of the four adapters; faults, budgets and Redis follow with T3, T4 and T6). A push to `fix/tests/**` cancels the
 run it supersedes; `main` is not cancelled while running. The issue is opened and closed by `main`'s runs (and by a manual run that asks for it, to try the loop on a branch), not by a `fix/tests/**` push.
+
+## Amended 2026-11-30: T4 built
+
+`crates/adam-store-postgres/tests/budgets.toml`, the target `stronger_budgets` and the job `budgets` of `stronger.yml` exist. Three departures from the text above, none of
+them in what is gated. The budget names the exact count `statements`, not `max_statements`: a count above or below it is red (an operation that got cheaper changes its
+budget in the same pull request), and a call that fails by design reads `0`, because the server does not record a failed statement. The job `budgets` is a job of its own
+beside the legs, not a step of the all-adapters leg: the gate counts every statement the server runs, so nothing else may use that PostgreSQL, and the leg already takes half
+an hour. Its `max_ratio` values start **provisional**, twice the highest of three local runs; the three clean runs of the CI runner that the text asks for replace them in
+the pull request that records them. The gate is for the PostgreSQL store; SQLite, MongoDB and the Redis memory follow with their own `budgets.toml`.
