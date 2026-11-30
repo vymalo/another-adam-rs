@@ -45,6 +45,6 @@ coder workflow bumps it.
   `ci.yml`), `issue`. Group `stronger-<ref>`: `fix/tests/**` cancels the superseded run, `main` does not (GitHub still replaces a *pending* run, ADR 0084).
 * The `issue` job runs on `main` (and on a dispatch with `issue: true`, a dry run on any ref) when `stronger` is `success` or `failure`, never `cancelled`; a `fix/tests/**`
   push never opens or closes an issue. Title `the stronger tests are red on <ref>`, found by its exact title; a red run opens it or comments on it with the run, the seed
-  and a compare link from the last green run of the workflow on that ref; a green run closes it. Group `stronger-issue-<ref>` with `queue: max`; `issues: write` on that job only.
+  and a compare link from the last green run of the workflow on that ref; a green run closes it. No group of its own: the workflow's `stronger-<ref>` group runs one run of a ref at a time, so two reports never interleave; `issues: write` on that job only.
 * Check the invariants of [the 0095 page](../decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md): no `retries`,
   `#[ignore]` or skip, and the feature keeps the targets out of the default build.

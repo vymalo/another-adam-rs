@@ -180,7 +180,7 @@ The properties and races exist for memory, SQLite, PostgreSQL and MongoDB; T5 wi
 variables of [commands](../reference/commands.md#the-stronger-tests-adr-0095-t5)). The workflow has one `stronger` job in a two-row matrix (all adapters on MongoDB 8.0,
 the MongoDB adapter on 5.0), not the leg-per-suite plan above; PostgreSQL and Redis images are `ci.yml`'s; `pg_stat_statements` waits for T4. The seed is made once by a
 `seed` job. The `issue` job also runs on a manual dispatch with `issue: true` so the loop can be tried on a branch (title per ref); the compare link replaces
-`git log` (no checkout). Unverified: that GitHub's `queue: max` behaves in this workflow as in `ci.yml` (the same syntax is used there), the ruleset question above.
+`git log` (no checkout). Unverified: the ruleset question above. (`queue: max` is not used here: actionlint 1.7.7 does not parse it, and the workflow's own group already serialises the `issue` job.)
 
 ## Invariants to check when a slice changes
 
