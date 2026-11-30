@@ -2197,11 +2197,11 @@ async fn llm_continuation_scenario(store: DynStore) {
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(
-        requests[0].messages,
+        requests[0].messages.as_slice(),
         [ModelMessage::user_text("first task")]
     );
     assert_eq!(
-        requests[1].messages,
+        requests[1].messages.as_slice(),
         [
             ModelMessage::user_text("first task"),
             ModelMessage::assistant_text("answer one"),

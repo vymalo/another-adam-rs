@@ -209,7 +209,7 @@ fn tool_choice(choice: &ToolChoice) -> Value {
 /// neutral fields.
 fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Vec<Value>, ModelError> {
     let mut items = Vec::with_capacity(req.messages.len() + 4);
-    for message in &req.messages {
+    for message in req.messages.iter() {
         match message {
             Message::User { content } => items.push(json!({
                 "role": "user",

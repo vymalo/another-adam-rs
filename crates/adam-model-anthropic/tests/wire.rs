@@ -80,7 +80,7 @@ fn tool(name: &str) -> ToolSpec {
 fn request(tools: &[&str]) -> ModelRequest {
     let mut req = ModelRequest::new(MODEL);
     req.system = Some("be brief".into());
-    req.messages.push(Message::user_text("question"));
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("question"));
     req.tools = tools.iter().map(|n| tool(n)).collect();
     req.max_output_tokens = Some(2048);
     req
@@ -366,9 +366,8 @@ async fn a_thinking_block_with_its_signature_survives_a_tool_round_trip() {
         );
 
         let mut second = request(&["search"]);
-        second.messages.push(first.message.clone());
-        second
-            .messages
+        std::sync::Arc::make_mut(&mut second.messages).push(first.message.clone());
+        std::sync::Arc::make_mut(&mut second.messages)
             .push(Message::tool_result("toolu_1", "paris: 2.1M"));
         let last = client.complete(second).await.unwrap();
         assert_eq!(last.message.text(), "Paris.");
@@ -412,8 +411,8 @@ async fn thinking_goes_to_its_own_binding_only() {
     let history = |model: &str| {
         let mut req = request(&["search"]);
         req.model = model.into();
-        req.messages.push(first.message.clone());
-        req.messages.push(Message::tool_result("toolu_1", "ok"));
+        std::sync::Arc::make_mut(&mut req.messages).push(first.message.clone());
+        std::sync::Arc::make_mut(&mut req.messages).push(Message::tool_result("toolu_1", "ok"));
         req
     };
     // Another model alias: the neutral fields, no thinking, the same call.
@@ -462,7 +461,7 @@ async fn parallel_results_are_one_user_message_and_the_results_come_first() {
     let mut req = request(&["a"]);
     let mut call_a = adam_model::ToolCall::new("t1", "a", json!({"q": "x"}));
     call_a.opaque = None;
-    req.messages.push(Message::Assistant {
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::Assistant {
         content: vec![],
         tool_calls: vec![
             call_a,
@@ -472,9 +471,9 @@ async fn parallel_results_are_one_user_message_and_the_results_come_first() {
         provider: None,
         extra_content: None,
     });
-    req.messages.push(Message::tool_result("t1", "one"));
-    req.messages.push(Message::tool_error("t2", "bad input"));
-    req.messages.push(Message::user_text("and then?"));
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::tool_result("t1", "one"));
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::tool_error("t2", "bad input"));
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("and then?"));
     client_at(&server)
         .with_prompt_cache(None)
         .complete(req)
@@ -519,10 +518,10 @@ async fn images_go_as_base64_blocks_and_a_missing_one_as_its_line() {
         origin: ImageOrigin::Workspace,
     };
     let mut req = request(&[]);
-    req.messages = vec![
+    req.messages = std::sync::Arc::new(vec![
         Message::user_with_images("look", vec![image("aa"), image("bb")]),
         Message::tool_result_with_images("t", "seen", vec![image("aa")]),
-    ];
+    ]);
     req.image_data.insert("aa", Arc::from(&b"\x01\x02\x03"[..]));
     client_at(&server)
         .with_prompt_cache(None)
@@ -566,11 +565,11 @@ async fn a_deferred_tool_keeps_the_cache() {
     client.complete(first.clone()).await.unwrap();
     // The run loads a tool: the array it sends grows by a suffix, the history records where.
     let mut second = first.clone();
-    second.messages.push(Message::assistant_text("calling"));
-    second.messages.push(Message::ToolsAdded {
+    std::sync::Arc::make_mut(&mut second.messages).push(Message::assistant_text("calling"));
+    std::sync::Arc::make_mut(&mut second.messages).push(Message::ToolsAdded {
         tools: vec![tool("c")],
     });
-    second.messages.push(Message::user_text("go on"));
+    std::sync::Arc::make_mut(&mut second.messages).push(Message::user_text("go on"));
     second.tools.push(tool("c"));
     client.complete(second).await.unwrap();
     let bodies = sent(&server).await;
@@ -617,7 +616,7 @@ async fn words_added_are_a_user_block_after_the_results_and_move_nothing_before(
     let client = client_at(&server);
     let plain = request(&["a", "b"]);
     let mut with = request(&["a", "b"]);
-    with.messages.push(Message::WordsAdded {
+    std::sync::Arc::make_mut(&mut with.messages).push(Message::WordsAdded {
         text: "Instructions added during this run.\n\n## docs".into(),
     });
     client.complete(plain).await.unwrap();
@@ -652,7 +651,7 @@ async fn without_tool_search_an_added_tool_is_appended_and_the_breakpoint_stays_
     .await;
     let client = client_at(&server);
     let mut req = request(&["a", "b"]);
-    req.messages.push(Message::ToolsAdded {
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::ToolsAdded {
         tools: vec![tool("c")],
     });
     req.tools.push(tool("c"));

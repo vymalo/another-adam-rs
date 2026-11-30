@@ -124,7 +124,8 @@ async fn tool_results(rt: &Runtime, view: &RunView) -> Vec<(String, bool)> {
     let state: Conversation = serde_json::from_value(state).unwrap();
     state
         .messages
-        .into_iter()
+        .iter()
+        .cloned()
         .filter_map(|m| match m {
             Message::Tool {
                 content, is_error, ..

@@ -11,6 +11,7 @@
 
 use adam_model::{ContentPart, Message};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::conversation::{Conversation, Loaded, Loader, OMITTED_MARKER_PREFIX};
 use crate::history::message_chars;
@@ -858,18 +859,20 @@ pub(crate) fn apply(
     ];
     parts.extend(sayings.into_iter().map(ContentPart::text));
     parts.extend(task_images);
-    let tail = state.messages.split_off(cut);
+    let tail = Arc::make_mut(&mut state.messages).split_off(cut);
     state.pinned_calls.retain(|id| {
         tail.iter()
             .any(|m| matches!(m, Message::Tool { call_id, .. } if call_id == id))
     });
-    state.messages = std::iter::once(Message::User { content: parts })
-        .chain(tail)
-        .collect();
+    state.messages = Arc::new(
+        std::iter::once(Message::User { content: parts })
+            .chain(tail)
+            .collect(),
+    );
     state.drop_added_records();
     // The tail moved to other positions behind other bytes: its turn signatures no longer hold,
     // and the next commit signs those rows again (ADR 0068).
-    crate::signing::unsign_from(&mut state.messages, 1);
+    crate::signing::unsign_from(Arc::make_mut(&mut state.messages).as_mut_slice(), 1);
     state.summary = Some(body);
     state.last_prompt = None;
 }
@@ -880,6 +883,7 @@ mod tests {
     use adam_model::{ProviderTurn, ToolCall};
     use serde_json::json;
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     fn loaded(loader: &str, tools: &[&str], note: &str) -> Loaded {
         Loaded {
@@ -1652,11 +1656,8 @@ mod tests {
     fn history_of(n: usize) -> Conversation {
         let mut state = Conversation::new("go");
         for turn in 0..n {
-            state
-                .messages
-                .push(call(&format!("c{turn}"), "t", json!({})));
-            state
-                .messages
+            Arc::make_mut(&mut state.messages).push(call(&format!("c{turn}"), "t", json!({})));
+            Arc::make_mut(&mut state.messages)
                 .push(Message::tool_result(format!("c{turn}"), "result"));
         }
         state.turns = u32::try_from(n).unwrap();
@@ -1682,7 +1683,9 @@ mod tests {
             "extra_content".into(),
             json!({"google": {"thought_signature": "kept-sig"}}),
         )]);
-        let Message::Assistant { provider: slot, .. } = &mut state.messages[kept_at] else {
+        let Message::Assistant { provider: slot, .. } =
+            &mut Arc::make_mut(&mut state.messages)[kept_at]
+        else {
             panic!("a turn's answer");
         };
         *slot = Some(provider);
@@ -1736,16 +1739,11 @@ mod tests {
         );
         assert_eq!(state.omitted_turns, 6);
         for turn in 10..16 {
-            state
-                .messages
-                .push(call(&format!("c{turn}"), "t", json!({})));
-            state
-                .messages
+            Arc::make_mut(&mut state.messages).push(call(&format!("c{turn}"), "t", json!({})));
+            Arc::make_mut(&mut state.messages)
                 .push(Message::tool_result(format!("c{turn}"), "result"));
         }
-        state
-            .messages
-            .insert(1, user_parts(&["a later word of the person"]));
+        Arc::make_mut(&mut state.messages).insert(1, user_parts(&["a later word of the person"]));
         state.last_prompt = Some(PromptSize {
             input_tokens: 9000,
             messages: 3,

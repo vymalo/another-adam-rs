@@ -458,7 +458,7 @@ mod tests {
 
     fn conversation() -> Conversation {
         Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::user_with_images("look at this", vec![image()]),
                 assistant(
                     "",
@@ -476,7 +476,7 @@ mod tests {
                 ),
                 Message::tool_error("c2", "arguments were not valid JSON"),
                 assistant("done", Vec::new(), None, Some("big")),
-            ],
+            ]),
             turns: 2,
             tool_calls: 2,
             usage: Usage::new(10, 5),

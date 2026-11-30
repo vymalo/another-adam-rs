@@ -516,7 +516,7 @@ mod cases {
         let child = child_run_id(parent, "c1");
         assert_eq!(
             rig.child_mock.requests()[0].messages,
-            vec![Message::user_text("review it")]
+            std::sync::Arc::new(vec![Message::user_text("review it")])
         );
         let record = store.load_run(child).await.unwrap().unwrap();
         assert_eq!(record.parent_id, Some(parent));

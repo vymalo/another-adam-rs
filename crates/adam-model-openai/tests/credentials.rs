@@ -30,7 +30,7 @@ fn base(server: &MockServer) -> OpenAiCompatible {
 
 fn request() -> ModelRequest {
     let mut req = ModelRequest::new("gw-model");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     req
 }
 

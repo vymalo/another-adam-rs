@@ -364,7 +364,7 @@ impl Rig {
         conversation.turns = turns;
         for n in 0..history {
             let id = format!("old{n}");
-            conversation.messages.push(Message::Assistant {
+            Arc::make_mut(&mut conversation.messages).push(Message::Assistant {
                 extra_content: None,
                 content: Vec::new(),
                 tool_calls: vec![ToolCall {
@@ -376,7 +376,7 @@ impl Rig {
                 reasoning: None,
                 provider: None,
             });
-            conversation.messages.push(Message::Tool {
+            Arc::make_mut(&mut conversation.messages).push(Message::Tool {
                 extra_content: None,
                 call_id: id,
                 content: format!("old{n}:{}", "x".repeat(1200)),
@@ -3762,7 +3762,7 @@ fn a_state_written_before_the_fixed_prompt_decodes_and_writes_nothing_for_it() {
         Some("be brief"),
         vec!["## docs\n\nwords".into()],
     ));
-    with.messages.push(Message::WordsAdded {
+    std::sync::Arc::make_mut(&mut with.messages).push(Message::WordsAdded {
         text: "more words".into(),
     });
     let back: Conversation = serde_json::from_value(serde_json::to_value(&with).unwrap()).unwrap();

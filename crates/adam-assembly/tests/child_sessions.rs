@@ -252,7 +252,7 @@ async fn the_bound_session_tools_hold_the_effective_limits_and_helpers_of_the_de
     assert_eq!(listed, names(&card), "the tool lists the card's helpers");
     let results: Vec<(String, bool, String)> = requests
         .iter()
-        .flat_map(|r| &r.messages)
+        .flat_map(|r| r.messages.iter())
         .filter_map(|m| match m {
             adam_model::Message::Tool {
                 call_id,

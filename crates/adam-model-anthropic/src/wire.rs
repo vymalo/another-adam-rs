@@ -317,7 +317,7 @@ fn push_turn(turns: &mut Vec<Turn>, role: &'static str, blocks: Vec<Value>) {
 /// neutral fields.
 fn messages(req: &ModelRequest, options: RequestOptions<'_>) -> Result<Vec<Value>, ModelError> {
     let mut turns: Vec<Turn> = Vec::with_capacity(req.messages.len());
-    for message in &req.messages {
+    for message in req.messages.iter() {
         match message {
             Message::User { content } => {
                 let blocks = content

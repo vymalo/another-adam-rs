@@ -201,6 +201,7 @@ pub mod cases {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{Answer, Reply, Sequence, WireFixture};
+    use std::sync::Arc;
 
     /// The question every case asks.
     const QUESTION: &str = "what is the weather in Paris?";
@@ -208,7 +209,7 @@ pub mod cases {
     fn request(fixture: &dyn WireFixture) -> ModelRequest {
         let mut req = ModelRequest::new(fixture.model());
         req.system = Some("be brief".into());
-        req.messages.push(Message::user_text(QUESTION));
+        Arc::make_mut(&mut req.messages).push(Message::user_text(QUESTION));
         req.tools = vec![ToolSpec {
             name: "weather".into(),
             description: "Get the weather of a city".into(),
@@ -324,9 +325,8 @@ pub mod cases {
         assert_eq!(calls[0].arguments, json!({"city": "Paris"}));
 
         let mut second = request(fixture);
-        second.messages.push(first.message.clone());
-        second
-            .messages
+        Arc::make_mut(&mut second.messages).push(first.message.clone());
+        Arc::make_mut(&mut second.messages)
             .push(Message::tool_result("call_conformance_1", "sunny, 21C"));
         let last = client.complete(second).await.unwrap();
         assert_eq!(last.message.text(), "Sunny, 21 degrees.");

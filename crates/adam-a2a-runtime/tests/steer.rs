@@ -370,7 +370,7 @@ async fn a_submitted_task_takes_a_steer_before_its_first_step() {
         worker.stop().await;
 
         assert_eq!(
-            rig.mock.requests()[0].messages,
+            rig.mock.requests()[0].messages.as_slice(),
             [
                 ModelMessage::user_text("first"),
                 ModelMessage::user_text("second")
@@ -580,7 +580,7 @@ async fn a_message_sent_during_the_final_model_call_is_answered() {
 
         assert_eq!(answer(&done), "the colour is blue", "{backend}");
         assert_eq!(
-            rig.mock.requests()[1].messages,
+            rig.mock.requests()[1].messages.as_slice(),
             [
                 ModelMessage::user_text("which colour?"),
                 ModelMessage::assistant_text("the colour is red"),

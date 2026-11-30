@@ -326,6 +326,7 @@ mod tests {
     use adam_llm_agent::{Compaction, CompactionReason, LimitHit, LimitKind};
     use adam_model::{ProviderTurn, ToolCall, ToolSpec};
     use serde_json::json;
+    use std::sync::Arc;
 
     use super::*;
     use crate::Pseudonyms;
@@ -380,14 +381,14 @@ mod tests {
     /// Three calls: two that read a file each, and the answer.
     fn three_turns() -> Conversation {
         Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::user_text("fix the bug"),
                 answer("", vec![read("a")]),
                 Message::tool_result("a", "fn a() {}"),
                 answer("and b", vec![read("b")]),
                 Message::tool_result("b", "fn b() {}"),
                 answer("fixed", Vec::new()),
-            ],
+            ]),
             turns: 3,
             tool_calls: 2,
             request: Some(adam_llm_agent::RecordedRequest {
@@ -525,14 +526,14 @@ mod tests {
             ],
         };
         let conversation = Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 marker,
                 answer("", vec![read("c")]),
                 Message::tool_result("c", "fn c() {}"),
                 answer("", vec![read("d")]),
                 Message::tool_result("d", "fn d() {}"),
                 answer("fixed", Vec::new()),
-            ],
+            ]),
             turns: 5,
             compactions: vec![Compaction {
                 turn: 3,
@@ -604,7 +605,7 @@ mod tests {
             extra_content: None,
         };
         let conversation = Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::user_text("fix the bug"),
                 answer("", vec![read("a")]),
                 Message::tool_result("a", "fn a() {}"),
@@ -613,7 +614,7 @@ mod tests {
                 reports,
                 Message::tool_result("report_0123", "the session's report"),
                 answer("fixed", Vec::new()),
-            ],
+            ]),
             turns: 3,
             ..three_turns()
         };
@@ -671,9 +672,9 @@ mod tests {
             |id: &str| ToolCall::new(id, SUBAGENT_READ, json!({"session": "s", "wait": true}));
         let with_wait = |id: &str| {
             let mut conversation = three_turns();
-            conversation.messages[3] = answer("and b", vec![read("b"), wait(id)]);
-            conversation
-                .messages
+            Arc::make_mut(&mut conversation.messages)[3] =
+                answer("and b", vec![read("b"), wait(id)]);
+            Arc::make_mut(&mut conversation.messages)
                 .insert(5, Message::tool_result(id, "the session's report"));
             conversation
         };

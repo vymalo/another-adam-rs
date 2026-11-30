@@ -49,7 +49,7 @@ fn client_with(url: &str, credentials: DynCredentials, timeout: Duration) -> Ope
 
 fn request() -> ModelRequest {
     let mut req = ModelRequest::new(MODEL);
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     req.run = Some(ROOT.to_owned());
     req
 }

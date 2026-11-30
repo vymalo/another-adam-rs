@@ -42,9 +42,9 @@ fn client(server: &MockServer) -> OpenAiCompatible {
 
 fn request(history: Vec<Message>) -> ModelRequest {
     let mut req = ModelRequest::new(MODEL);
-    req.messages.push(Message::user_text("hello"));
-    req.messages.extend(history);
-    req.messages.push(Message::user_text("and then?"));
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("hello"));
+    std::sync::Arc::make_mut(&mut req.messages).extend(history);
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("and then?"));
     req
 }
 
