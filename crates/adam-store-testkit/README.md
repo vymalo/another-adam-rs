@@ -163,7 +163,7 @@ against one shared database with no cleanup.
 
 ## Features and environment
 
-One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
+One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `sh tools/stronger-tests.sh` runs the stronger targets of every store crate with one printed seed (`--quick`, `--full`, `--only <adapter>`), and `.github/workflows/stronger.yml` runs it on `main` and `fix/tests/**`; `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` set the race load. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
 failure (see `adam_core::testing`).
 
 ## Tests
