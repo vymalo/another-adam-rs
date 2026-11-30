@@ -13,7 +13,7 @@ a test keeps this page and those tables listing the same names; the other binari
 (`--sources` names each value's layer, every secret is `<redacted>`), `config print --emit-file` writes a file from the
 environment with `${VAR}` references, and `config check` validates without serving (exit 0 or 78). The JSON Schema of the
 file is [`adam-coder.config.schema.json`](adam-coder.config.schema.json) and [`adam-agent.config.schema.json`](adam-agent.config.schema.json),
-generated from the same tables, with examples in `config-examples/` ([coder, minimal](config-examples/adam-coder.minimal.yaml), [coder, full](config-examples/adam-coder.full.yaml), [agent, minimal](config-examples/adam-agent.minimal.yaml), [agent, full](config-examples/adam-agent.full.yaml)). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
+generated from the same tables, with examples in `config-examples/` ([coder, minimal](config-examples/adam-coder.minimal.yaml) (also [as JSON](config-examples/adam-coder.minimal.json)), [coder, full](config-examples/adam-coder.full.yaml), [agent, minimal](config-examples/adam-agent.minimal.yaml), [agent, full](config-examples/adam-agent.full.yaml)). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
 `bin/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
 `bin/adam-egress/src/config.rs`, `bin/run-signer/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
 row below `crates/adam-notify-postgres/src/lib.rs`.
