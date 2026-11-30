@@ -176,6 +176,12 @@ before you rely on a detail here.
    Pin the image by `sha-<7>` tag and digest (`adam-upgrade`). `A2A_BEARER_TOKENS` and `PUBLIC_URL`
    are required by roles that serve A2A (fail closed: no token, no server); `MODEL_*` by
    roles that run workers. All variables: "Configuration" in `bin/adam-agent/README.md`.
+   **Settings can also be a file** (ADR 0099): `--config <path>`, else `ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it
+   exists, a YAML or JSON file whose keys are the variables in dotted snake_case (`MODEL_BASE_URL` is `model.base_url`).
+   The environment beats the file, a secret is written `${VAR}` or `${file:/path}` and never as a literal, and an unknown key
+   is exit 78. The file configures the process (database, model, limits); the folder still configures the agent, and
+   nothing in the folder reads the file. See what is in force with `adam-agent config print --sources`, and validate with
+   `adam-agent config check` (exit 0 or 78). `config print --emit-file` writes a file from the current environment.
 7. **In a compose stack**, copy the service `agent` of `compose.yaml` in the repository (profile
    `app`: the folder mounted at `/etc/adam/agent`, `AGENT_FOLDER` to choose it, port from
    `AGENT_PORT`, the coder's database). A new agent is a folder and about a dozen lines of
@@ -189,7 +195,9 @@ before you rely on a detail here.
 
 ## Verify
 
-* **Exit codes**: 78 is configuration (a missing `ADAM_AGENT_DIR`, a bad file, a `vars` mistake,
+* **The process's settings**: `adam-agent config check` exits 0 or 78 without serving; `config print --sources` shows each
+  value and whether it came from a default, the file or the environment (secrets are `<redacted>`).
+* **Exit codes**: 78 is configuration (a missing `ADAM_AGENT_DIR`, a bad file, a bad `adam.yaml`, a `vars` mistake,
   an unset `${VAR}`, a refused MCP policy); every finding is listed as `path:line: error: ...`
   in the one `adam-agent failed` log line. 69 is a dependency that is down (Postgres, an MCP
   server): a supervisor can restart until it is up.

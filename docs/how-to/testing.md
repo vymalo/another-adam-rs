@@ -19,6 +19,30 @@ their cases by agent name, so they run in parallel on one shared database with n
 it in every job that has the databases. Gate a new database test with
 `adam_core::testing::test_env("ADAM_TEST_...")`, which honours the flag.
 
+## The stronger tests
+
+The property and race suites of every store (ADR [0095](../decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md))
+sit behind the cargo feature `stronger`, so a pull request does not build them. Run them before you push a change to a store, the
+testkit or the runtime's commit and lease paths:
+
+```sh
+docker compose up -d --wait
+export ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_test
+export ADAM_TEST_MONGODB_URI=mongodb://127.0.0.1:27017
+sh tools/stronger-tests.sh            # --quick, the default: 256 sequences, 20 race rounds
+sh tools/stronger-tests.sh --full     # the counts `main` runs: 4096 sequences, 200 rounds
+sh tools/stronger-tests.sh --only postgres
+```
+
+The script needs `cargo-nextest` and, for each adapter you select, its database variable (a missing one fails, it does not skip).
+It picks a seed, prints it first, and prints the line that replays the run. `ADAM_TEST_SEED`, `ADAM_TEST_CASES`,
+`ADAM_TEST_MAX_OPS`, `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` override the mode.
+
+CI runs the same script in the workflow `stronger.yml` on every push to `main` and to a `fix/tests/<name>` branch (not on pull
+requests, and not for a docs-only push), or by hand. A red `main` opens one issue, "the stronger tests are red on main", with the run,
+the seed and the commits since the last green run; a green run closes it. Fix it on a `fix/tests/<name>` branch: every push to it
+runs the whole suite, and the pull request merges when that run is green. A case is never skipped, retried or quarantined.
+
 ## The commands CI runs
 
 ```sh

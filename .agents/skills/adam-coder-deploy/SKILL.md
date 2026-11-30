@@ -211,7 +211,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    wrote, `coder.configSplit` moves each variable with a row of its key table to the file, typed by the row. **A new setting is
    a row in the Rust key table first (`adam_coder::config::keys()`, which regenerates `docs/reference/adam-coder.config.schema.json`),
    then the same `VARIABLE key kind` line in `_config.tpl`**: `render-check.sh` compares the two tables. A variable with no row
-   stays in `env`. Read the effective settings of a pod with `kubectl exec <pod> -- adam-coder config print --sources`.
+   stays in `env`. Read the effective settings of a pod with `kubectl exec <pod> -- adam-coder config print --sources` (each secret is `<redacted>`, each value says `default`, `file` or `env`); check a rendered file before you roll it with `adam-coder config check --config <file>` (exit 0 or 78; set the variables its `${VAR}` references name). A secret is never a literal in the file: it is `${VAR}` or `${file:/path}`. A consumer moving across C4 reads the `adam-upgrade` row of ADR 0099.
    `coder.yml` runs `adam-coder config check` on each rendered file in the built image
    (`deploy/coder/tests/config-check-in-image.sh`). Rendering the goldens again changes the platform's parity goldens
    (another-agentic-platform, its parity `regen.sh`): say so in the pull request.
