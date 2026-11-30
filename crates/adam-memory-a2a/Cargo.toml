@@ -1,0 +1,40 @@
+[package]
+name = "adam-memory-a2a"
+description = "The delegating promotion pass of adam-rs: A2aPass sends the candidates of a pass to another A2A agent and applies its verdicts, after validating the whole answer (ADR 0096)"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+a2a-client-lf.workspace = true
+a2a-lf.workspace = true
+adam-core.workspace = true
+adam-error.workspace = true
+adam-memory.workspace = true
+async-trait.workspace = true
+# The HTTP client of the agent-card fetch and of the A2A transports; the same build as the remote
+# subagents of `adam-assembly` (`rustls`, no redirects).
+reqwest = { workspace = true, features = ["rustls"] }
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
+adam-cell.workspace = true
+adam-memory-testkit.workspace = true
+futures.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

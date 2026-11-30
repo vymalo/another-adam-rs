@@ -327,7 +327,11 @@ the whole `window`, so a *deferred* candidate is asked about again. The caller m
 `PassReport::next_watermark` only on `Ok`; a judge that answers none of the candidates is `PassError::Judge`
 (`Transient` for an unreachable reviewer), so a failed pass advances nothing. A rejection writes nothing; a reviewer
 error on one candidate defers it (`Deferral`, a closed enum); a backend failure of `record` fails the pass.
-`PassInput`, `PassReport` and `PassError` are `#[non_exhaustive]`. No schedule, environment variable or A2A here (slices P2, P3).
+`PassInput`, `PassReport` and `PassError` are `#[non_exhaustive]`. No schedule, environment variable or A2A here: the
+delegating adapter is [`adam-memory-a2a`](../adam-memory-a2a/README.md) (slice P3). `PassLocal` is the two local halves
+every adapter shares (the L1 half that submits evidence, and the candidates the pure rule finds over the whole window),
+and `PassInput::next_watermark` is the watermark a pass that answered `Ok` reports; `BuiltinPass` is built over a
+`PassLocal`, so adapters cannot drift on the rule. Both are additive.
 
 ## Bounds
 

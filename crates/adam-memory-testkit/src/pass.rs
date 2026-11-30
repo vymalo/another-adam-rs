@@ -492,6 +492,18 @@ pub mod pass_cases {
     ///
     /// When the deferred candidate is not asked about, or L1 resubmits what did not change.
     pub async fn a_deferred_candidate_is_judged_again(make: MakePass) {
+        a_deferred_candidate_is_judged_again_as(make, Deferral::Unavailable).await;
+    }
+
+    /// [`a_deferred_candidate_is_judged_again`] for an adapter whose judge says "not now" in its own
+    /// words: the deferral must be exactly `expected` (the built-in's reviewer is
+    /// [`Deferral::Unavailable`]; a delegate's own `defer` is [`Deferral::Delegate`], whose reason
+    /// is compared by variant only).
+    ///
+    /// # Panics
+    ///
+    /// As [`a_deferred_candidate_is_judged_again`], and when the deferral is another variant.
+    pub async fn a_deferred_candidate_is_judged_again_as(make: MakePass, expected: Deferral) {
         let fixture = PassFixture::standalone();
         fixture.make_candidate("the lockfile was stale").await;
         fixture
@@ -510,7 +522,11 @@ pub mod pass_cases {
         assert_eq!(first.promoted, std::slice::from_ref(&kept), "{first:?}");
         assert_eq!(first.deferred.len(), 1, "{first:?}");
         assert_eq!(first.deferred[0].0, later);
-        assert_eq!(first.deferred[0].1, Deferral::Unavailable);
+        assert_eq!(
+            std::mem::discriminant(&first.deferred[0].1),
+            std::mem::discriminant(&expected),
+            "{first:?}"
+        );
         assert_eq!(fixture.lessons().await, ["the lockfile was stale"]);
 
         tick().await;
@@ -646,6 +662,9 @@ pub mod pass_cases {
 #[macro_export]
 macro_rules! promotion_pass_conformance {
     ($make:path) => {
+        $crate::promotion_pass_conformance!($make, $crate::Deferral::Unavailable);
+    };
+    ($make:path, $deferral:expr) => {
         #[allow(missing_docs)]
         mod promotion_pass_conformance {
             #[allow(unused_imports)]
@@ -678,7 +697,7 @@ macro_rules! promotion_pass_conformance {
 
             #[::tokio::test(flavor = "multi_thread")]
             async fn a_deferred_candidate_is_judged_again() {
-                $crate::pass_cases::a_deferred_candidate_is_judged_again($make).await;
+                $crate::pass_cases::a_deferred_candidate_is_judged_again_as($make, $deferral).await;
             }
 
             #[::tokio::test(flavor = "multi_thread")]

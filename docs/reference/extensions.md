@@ -11,7 +11,7 @@ rest of the server looks from outside: [The A2A server](a2a-server.md). The deci
 
 ## The table
 
-Eighteen URIs, one row each. **Listed** says when the card carries the URI, for the coder (`adam-coder`) and for a
+Nineteen URIs, one row each. **Listed** says when the card carries the URI, for the coder (`adam-coder`) and for a
 folder agent (`adam-agent`). **Served** says whether anything in adam acts on it once a client activates it. **Contract**
 is the page on [the system's site](https://vymalo.github.io/another-agentic-system/api/extensions), where the
 orchestration layer writes what a client sends and reads. The system's pages were checked to exist on its `main` on
@@ -37,6 +37,7 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 | Model pick | `https://agents.vymalo.com/a2a/extensions/model-pick/v1` | when the deployment offers a model besides the agent's own | the same | yes | [`model-pick-v1`](https://vymalo.github.io/another-agentic-system/api/model-pick-v1) |
 | Prompt statement | `https://agents.vymalo.com/a2a/extensions/prompt-statement/v1` | with `MODEL_AUTH=injector` or a turn signing key | the same | yes, on adam's side: the headers go on every model call | no contract page yet; adam's side is [ADR 0077](../decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md) |
 | Uploads | `https://agents.vymalo.com/a2a/extensions/uploads/v1` | always | always | **partly**: the coder's `share_file` sends a file over the inline threshold by reference; a folder agent has no tool that does, and `files: true` results from MCP servers still go inline | [`uploads-v1`](https://vymalo.github.io/another-agentic-system/api/uploads-v1) |
+| Promotion | `https://agents.vymalo.com/a2a/extensions/promotion/v1` | never: it is the **delegate's** to declare, a judge of the promotion pass | never | yes, on the client side: `A2aPass` (`adam-memory-a2a`) reads the delegate's card and sends nothing without it; no adam agent serves it yet (a sample delegate and the card entry are slice P4) | no contract page yet; adam's side is [ADR 0096](../decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) |
 
 ## What to read from it
 

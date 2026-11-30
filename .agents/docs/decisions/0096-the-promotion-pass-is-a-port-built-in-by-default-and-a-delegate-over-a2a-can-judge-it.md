@@ -2,7 +2,7 @@
 
 For people: [0096. The promotion pass is a port](../../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
 which states the decision. This page holds what it was checked against (*verified 2026-11-29 at `23505043`*, branch
-`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slices P1 and P2 are built (below); P3 to P5 are not.
+`claude/adr-promotion-pass`), the wire shapes, the failure table and how to check a slice. Slices P1, P2 and P3 are built (below); P4 and P5 are not.
 
 ## What exists, and what the pass reuses
 
@@ -222,3 +222,75 @@ valid pass at `bin/adam-agent/src/serve.rs:41` and `bin/adam-coder/src/serve.rs:
 **Mutations seen red** (`cargo test -p adam-schedule --test promotion`): setting the watermark in the failure arm fails
 `a_failed_pass_keeps_the_watermark_and_the_next_due_time_tries_again` and `a_pass_that_hangs_is_a_failed_pass`.
 
+## Slice P3 built (2026-11-30)
+
+**Where.** A new crate, `crates/adam-memory-a2a` (`A2aPass`, `Delegate`, the wire in `wire.rs`). Not `adam-assembly`:
+that crate holds the A2A client but would bring agent manifests and templating into the memory side; the new crate
+depends on the same `a2a-client-lf` and `a2a-lf` and nothing of adam's A2A server (that is a dev-dependency, for the fake).
+`adam-memory` gains `PassLocal` (the L1 half and the candidate search, extracted from `BuiltinPass`, whose behaviour is
+unchanged) and `PassInput::next_watermark`, both additive.
+
+**The wire.** `adam.promotion.request/v1` (`PromotionRequest`, `WirePolicy`, `WireCandidate`) and
+`adam.promotion.verdicts/v1` (`PromotionVerdicts`, `WireVerdict`, `Decision`), `deny_unknown_fields`, one `DataPart` of
+`application/vnd.adam.promotion+json`. The URI constant is `adam_memory_a2a::PROMOTION_EXTENSION`; slice P4 adds the one in
+`adam-a2a` and a test that holds the two equal (as `remote.rs` does for `steer`). Message id `promo:<pass id>`; the pass id is
+16 bytes of SHA-256 over the scope label, the audience, the period `now` falls in (default one hour, `A2aPass::period`) **and
+the sorted candidate ids**. That last input is a deviation from "scope and period": a delegate that deduplicates by message
+id must not answer a second pass of the same period over other candidates with the first one's verdicts.
+
+**Deviations and decisions (P3).**
+
+* **The suggestion carries `root_cause` and `audience` as optional echoes**, because a flat `remedy` and `rationale` cannot
+  differ in root cause. A different echo refuses the suggestion. A different **promotion id** is an unsent id, which refuses
+  the whole answer (the id is the key of the entry), not a refused suggestion. A suggestion on a `reject` or `defer` is
+  `Invalid` for the whole answer. A blank suggested remedy is refused.
+* **Suggestions are checked with `adam_memory::prepare`** (the scrub, marker, address check, bounds) and the `LessonSettings`
+  the pass is given, which must be the ones `Memory` was built with. `Memory::record` checks again, so the pass check is the
+  early, whole-answer one.
+* **`Lesson.provenance.review`** is `delegate`, or `delegate:<pass id>` when the text is the delegate's.
+* **Errors**: the failure table's `Delegate`, `NotSupported`, `Timeout`, `Answer` are `DelegateError` inside
+  `PassError::Adapter { class, .. }`. A task that is `input-required` or `auth-required` is `Rejected` and cancelled (the
+  table does not name it). A JSON-RPC error `-32000` is `Unauthenticated` (HTTP 401 reaches the client as that, since adam's
+  server answers it as JSON-RPC); `-32603` and transport failures are `Transient`.
+* **Limits**: 64 candidates and 256 KiB a request, 256 KiB an answer; the rest of the candidates are `NoVerdict`.
+* **The testkit**: `a_deferred_candidate_is_judged_again` demanded `Deferral::Unavailable`, which is the built-in reviewer's
+  word; the macro takes a second argument with the deferral an adapter's judge says (`Deferral::Delegate(..)`), by variant.
+  The default is unchanged and strict.
+* **Not wired.** The binaries still refuse `MEMORY_PROMOTION=a2a` at startup (P2): no durable `Evidence` store exists, so a pass
+  would forget its evidence at each restart. The first adapter that has one adds `A2aPass`, built from
+  `MEMORY_PROMOTION_URL` and `_TOKEN`, to `serve`. No variable, chart value or key-table row changed in P3.
+* **Not done (P4):** the extension in `adam-a2a`'s card and skill, a sample delegate in `dev/`, the e2e script.
+
+**Change record (aa-ssdlc).** *Intent:* a pass can be judged by another A2A agent; users: deployments that want the
+judgement elsewhere; out of scope: wiring, the sample delegate, the card. *Risk tier:* **high** (a new public wire, an outbound
+call to another system with a bearer token, text from that system that can reach L2). *Decisions:* ADR 0096 and its
+amendment (accepted); the crate placement and the pass-id input are reversible, recorded above. *Guardrails:* the tests below,
+written before the code they cover was trusted (mutations seen red).
+
+**Threat note.** Touches: the bearer token (a secret), L2 lessons, candidate text. Entry points: the delegate's agent card and
+its answer, from another service across the network. New parts: a new crate, an outbound HTTPS call; no new third-party crate
+(`a2a-client-lf`, `a2a-lf`, `reqwest`, `sha2` are in the tree already).
+
+| Threat | Answer |
+|---|---|
+| S: a card or interface aimed elsewhere, so the token goes to another host | only interfaces on the configured origin are used; no redirect; URL https or loopback, no credentials (`a_pass_cannot_be_built_without_a_url_and_a_token`) |
+| S: a wrong delegate is trusted | the token is the deployment's; the delegate is the deployment's choice (ADR 0096 consequences); a card without the extension is sent nothing (`a_card_without_the_extension_sends_nothing`) |
+| T: the answer names a lesson the rule did not make, or changes its basis | the whole answer is validated first; an unsent id, a repeat or any extra field refuses it all (`a_verdict_for_an_unsent_id_applies_nothing`, `an_invalid_answer_is_invalid_and_applies_nothing`); a suggestion keeps the root cause and audience |
+| I: the request leaks keys, ids or the token | its shape is fixed and read off the wire (`a_request_holds_no_key_or_id`); the token is a `SecretString`, in no `Debug`, error or log (`no_log_line_holds_the_token`, `assert_no_token` on every failure) |
+| D: a slow or endless delegate, a huge answer | a deadline, the task cancelled, 256 KiB bound, 64 candidates (`no_answer_in_time_is_transient_and_cancels_the_task`, `a_request_holds_at_most_the_bound_and_defers_the_rest`) |
+| E / AI: prompt injection in suggested text; excess agency | a suggestion is data: scrubbed, marker, address and size checks, then `Memory::record`; the delegate cannot write L2 (`a_suggestion_that_fails_a_check_is_refused_alone`) |
+| R: who worded a lesson | `provenance.review` is `delegate:<pass id>` (`a_valid_suggestion_is_the_text_recall_serves`) |
+
+**Gates, by test** (`cargo nextest run -p adam-memory-a2a`, 27 tests): *a verdict for an unsent id applies nothing*
+`a_verdict_for_an_unsent_id_applies_nothing`; *a down delegate advances nothing* `a_down_delegate_advances_nothing`,
+`promotion_pass_conformance::a_failed_judge_advances_nothing`; *a request holds no key or id* `a_request_holds_no_key_or_id`.
+Failure rows: down `a_down_delegate_advances_nothing`; no extension `a_card_without_the_extension_sends_nothing`; 401
+`a_refused_token_is_unauthenticated`; failed, cancelled, rejected, input-required `a_task_that_ends_badly_is_a_failed_pass_with_its_class`;
+timeout `no_answer_in_time_is_transient_and_cancels_the_task`; invalid answers `an_invalid_answer_is_invalid_and_applies_nothing`
+(twelve shapes); no URL or token `a_pass_cannot_be_built_without_a_url_and_a_token`; a retry is one message id
+`a_retry_of_one_pass_is_one_message_id`. The conformance suite passes as it is (with the delegate's deferral).
+
+**Mutations seen red** (on `crates/adam-memory-a2a/src/pass.rs`): skipping the `prepare` check of a suggestion (`.ok()?` to
+`.ok()`) fails `a_suggestion_that_fails_a_check_is_refused_alone`; accepting a changed root cause fails it and
+`a_refused_suggestion_leaves_the_candidate_judged_again`; making a refused suggestion fail the whole answer fails both too.
+All reverted.

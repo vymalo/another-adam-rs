@@ -105,6 +105,9 @@ mod pass;
 mod promotion;
 mod reviewer;
 
+/// Re-exported for `promotion_pass_conformance!`, which names the deferral a judge's "not now" is.
+pub use adam_memory::Deferral;
+
 pub use pass::{
     MakePass, PassFixture, PassStores, Say, Script, ScriptedReviewer, pass_cases, pass_doubles,
 };

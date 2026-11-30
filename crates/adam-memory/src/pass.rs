@@ -63,6 +63,13 @@ impl PassInput {
         }
     }
 
+    /// The watermark a pass that answered `Ok` reports: the input's, or `now` when that is later,
+    /// never before the held one.
+    #[must_use]
+    pub fn next_watermark(&self) -> Timestamp {
+        self.watermark.map_or(self.now, |held| held.max(self.now))
+    }
+
     /// The previous pass's watermark.
     #[must_use]
     pub fn watermark(mut self, watermark: Timestamp) -> Self {
@@ -219,13 +226,9 @@ impl<T: PromotionPass + ?Sized> PromotionPass for Arc<T> {
 /// * [`Memory::record`](crate::Memory::record) refusing a lesson defers that candidate; a backend
 ///   failure fails the pass, and what was recorded stays (each write is idempotent).
 pub struct BuiltinPass {
-    l1: DynSiMemory,
-    l1_scope: Scope,
-    l1_label: String,
-    evidence: DynEvidence,
+    local: PassLocal,
     memory: DynMemory,
     reviewer: DynReviewer,
-    limits: EvidenceLimits,
     review_label: String,
 }
 
@@ -243,14 +246,60 @@ impl BuiltinPass {
         reviewer: DynReviewer,
     ) -> Self {
         Self {
+            local: PassLocal::new(l1, l1_scope, l1_label, evidence, memory.clone()),
+            memory,
+            reviewer,
+            review_label: "reviewer".to_owned(),
+        }
+    }
+
+    /// The evidence adapter's bounds, when they are not the defaults.
+    #[must_use]
+    pub fn limits(mut self, limits: EvidenceLimits) -> Self {
+        self.local = self.local.limits(limits);
+        self
+    }
+
+    /// The label a lesson's review provenance carries (default `reviewer`). It must be non-blank.
+    #[must_use]
+    pub fn review_label(mut self, label: impl Into<String>) -> Self {
+        self.review_label = label.into();
+        self
+    }
+}
+
+/// The two local halves of a pass, which every adapter shares (ADR 0096): the **L1 half** (submit the
+/// evidence of the problems the watermark selects) and the **judge half's input** (the candidates the
+/// pure rule finds over the whole window). What differs between adapters is who judges them, so
+/// [`BuiltinPass`] and a delegating adapter are built over one of these and cannot drift on the rule.
+pub struct PassLocal {
+    l1: DynSiMemory,
+    l1_scope: Scope,
+    l1_label: String,
+    evidence: DynEvidence,
+    memory: DynMemory,
+    limits: EvidenceLimits,
+}
+
+impl PassLocal {
+    /// This process's L1 `l1` (read at `l1_scope`), filing its evidence under the opaque label
+    /// `l1_label` (never an L1 key: ADR 0096 decision 5) into `evidence`; `memory` is read to find
+    /// the lessons L2 already serves, so a lesson is never made a candidate twice.
+    #[must_use]
+    pub fn new(
+        l1: DynSiMemory,
+        l1_scope: Scope,
+        l1_label: impl Into<String>,
+        evidence: DynEvidence,
+        memory: DynMemory,
+    ) -> Self {
+        Self {
             l1,
             l1_scope,
             l1_label: l1_label.into(),
             evidence,
             memory,
-            reviewer,
             limits: EvidenceLimits::default(),
-            review_label: "reviewer".to_owned(),
         }
     }
 
@@ -261,15 +310,12 @@ impl BuiltinPass {
         self
     }
 
-    /// The label a lesson's review provenance carries (default `reviewer`). It must be non-blank.
-    #[must_use]
-    pub fn review_label(mut self, label: impl Into<String>) -> Self {
-        self.review_label = label.into();
-        self
-    }
-
     /// The L1 half: submit the evidence of the problems the watermark selects; how many.
-    async fn submit_evidence(&self, input: &PassInput) -> Result<u32, PassError> {
+    ///
+    /// # Errors
+    ///
+    /// [`PassError::Memory`] when L1 cannot be read or L2 refuses or cannot take the evidence.
+    pub async fn submit_evidence(&self, input: &PassInput) -> Result<u32, PassError> {
         let problems = self.l1.recall(&self.l1_scope).await?;
         let selected = select(problems, &input.audience, input.watermark);
         let drafts = evidence(
@@ -289,7 +335,11 @@ impl BuiltinPass {
     }
 
     /// The judge half's input: the candidates over the whole window, whatever the watermark.
-    async fn candidates(&self, input: &PassInput) -> Result<Vec<Candidate>, PassError> {
+    ///
+    /// # Errors
+    ///
+    /// [`PassError::Memory`] when L2 cannot be read.
+    pub async fn candidates(&self, input: &PassInput) -> Result<Vec<Candidate>, PassError> {
         let since = input.now - span_of(input.policy.window);
         let records = self.evidence.gather(since).await?;
         let mut audiences: Vec<&Audience> = records.iter().map(|record| &record.audience).collect();
@@ -369,11 +419,11 @@ fn select(
 #[async_trait]
 impl PromotionPass for BuiltinPass {
     async fn run(&self, input: &PassInput) -> Result<PassReport, PassError> {
-        let next_watermark = input
-            .watermark
-            .map_or(input.now, |held| held.max(input.now));
-        let mut out = PassReport::new(self.submit_evidence(input).await?, next_watermark);
-        let candidates = self.candidates(input).await?;
+        let mut out = PassReport::new(
+            self.local.submit_evidence(input).await?,
+            input.next_watermark(),
+        );
+        let candidates = self.local.candidates(input).await?;
 
         let mut verdicts = Vec::with_capacity(candidates.len());
         let mut first_error: Option<ReviewError> = None;
