@@ -1121,6 +1121,12 @@
           "type": "string",
           "x-adam-env": "MODEL_PROMPT_CACHE_KEY"
         },
+        "switch_confirm": {
+          "default": "on",
+          "description": "whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29)",
+          "type": "string",
+          "x-adam-env": "MODEL_SWITCH_CONFIRM"
+        },
         "tokens_per_minute": {
           "anyOf": [
             {
