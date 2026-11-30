@@ -189,6 +189,13 @@ model:
   switch_confirm: "on"
   # the model's tokens per minute, 1 to 100000000; anything else is exit 78.
   tokens_per_minute: 60
+  # the laziest urgency a model call may have (ADR 0098): `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling)
+  urgency:
+    ceiling: "bulk"
+    # what a call does when its client cannot serve the urgency it asked for: `nearest` (the nearest more immediate level, logged and noted in the usage report) or `fail` (refused as unsupported)
+    fallback: "nearest"
+    # `allow`, or `forbid` to never choose a mechanism that keeps data at the provider
+    retention: "allow"
   # the protocol the model gateway is spoken to in (ADR 0097): `responses` (`POST {base}/responses`) or `chat` (`POST {base}/chat/completions`)
   wire: "responses"
 

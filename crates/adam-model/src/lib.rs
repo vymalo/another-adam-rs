@@ -95,6 +95,7 @@ mod prompt;
 mod signed;
 mod switch;
 mod types;
+mod urgency;
 
 pub use adam_error::{Classify, ErrorClass};
 pub use client::{DynModel, ModelClient};
@@ -121,4 +122,8 @@ pub use types::{
     ImageOrigin, ImageRef, InputModalities, Message, ModelDelta, ModelRequest, ModelResponse,
     ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, Wire, human_bytes,
     is_credential_header, stored_tools, strip_adam_member, type_word,
+};
+pub use urgency::{
+    Downgrade, Fallback, Mechanism, MechanismSupport, Resolution, Retention, RetentionPolicy,
+    Serves, Urgency, UrgencyNote, UrgencyPolicy, resolve,
 };

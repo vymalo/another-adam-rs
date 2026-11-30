@@ -146,6 +146,10 @@ impl ModelClient for Admitted {
         self.inner.input_modalities(model)
     }
 
+    fn serves(&self, model: &str) -> adam_model::Serves {
+        self.inner.serves(model)
+    }
+
     fn profile(&self, model: &str) -> Option<&ModelProfile> {
         self.inner.profile(model)
     }

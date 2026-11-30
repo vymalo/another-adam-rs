@@ -200,3 +200,21 @@ sequenceDiagram
 2. ~~May a batch carry several runs' lines?~~ Answered 2026-11-29: yes, signed as a whole through a manifest
    (decision 7, slice D11).
 3. Is the `usage/v1` extension allowed to gain optional members for the urgency served and the discount?
+
+## Amended 2026-11-30: slice D1 is built
+
+Slice D1 is in `adam-model`: `Urgency`, `Mechanism`, `Serves`, `UrgencyPolicy` and the pure `resolve`, plus the provided
+`ModelClient::serves` (default: `Interactive` only). The rest of the ADR is unchanged and nothing calls `resolve` yet.
+The names the ADR left open are now fixed:
+
+| Setting | Values | Default |
+|---|---|---|
+| `MODEL_URGENCY_CEILING` | `interactive`, `deferred`, `bulk` | `bulk` (no ceiling) |
+| `MODEL_URGENCY_FALLBACK` | `nearest`, `fail` | `nearest` |
+| `MODEL_URGENCY_RETENTION` | `allow`, `forbid` | `allow` |
+
+Any other word is exit 78. `MODEL_UPSTREAM` and the `urgency` field of a request are not built: they belong to the
+slices that read them (D2, D6, D10). A ceiling is a cap, not a lack of support, so `fail` does not refuse a call the
+ceiling lowered. `ModelError::Unsupported` (class `Unsupported`) is the refusal, and `Usage` gains an optional
+`urgency` note (`asked` beside `served`). The evidence is on the
+[agent page](../../.agents/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md).

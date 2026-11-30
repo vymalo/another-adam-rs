@@ -260,4 +260,7 @@ argument"), and a return type that is not a tool result.
   rustc itself produces (`tests/ui/rustc/*.rs`) change wording between toolchains, so they run only with
   `ADAM_TRYBUILD=1`, in the CI job pinned to one toolchain. To regenerate snapshots:
   `TRYBUILD=overwrite cargo test -p adam --test ui` (and with `ADAM_TRYBUILD=1` for the rustc ones).
+* `tests/ui/pass/urgency_exhaustive.rs` and `tests/ui/rustc/urgency_missing_arm.rs` are not about `#[tool]`: they hold the
+  urgency enums of `adam-model` closed (ADR 0098, rule 3): a `match` naming every variant compiles, one that misses a
+  variant is E0004.
 * The example above is a doctest.
