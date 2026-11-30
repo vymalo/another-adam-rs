@@ -17,7 +17,7 @@ generated from the same tables, with examples in `config-examples/` ([coder, min
 `bin/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
 `bin/adam-egress/src/config.rs`, `bin/run-signer/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
 row below `crates/adam-notify-postgres/src/lib.rs`.
-The chart sets these from its values: [chart README](../../deploy/coder/README.md). Secrets are never in
+The chart sets these from its values: it renders every setting that is not a secret into the `adam.yaml` ConfigMap it mounts at `/etc/adam/adam.yaml`, and the pod's environment keeps the secrets (each named in the file as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which still wins over the file ([chart README](../../deploy/coder/README.md#settings-are-a-file)). Secrets are never in
 files or logs; they are `SecretString`s and absent from `Debug`.
 
 The roles that run workers (`all`, `worker`) read everything below except where a row says otherwise.
