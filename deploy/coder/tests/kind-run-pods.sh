@@ -645,7 +645,10 @@ ok "the chart's coder pod runs: the git sandbox started (its startup probe, an a
 
 say "the pod, as the cluster holds it: no token for the sandbox, no process namespace shared"
 kubectl get pod "$sandbox_pod" -n "$namespace" -o json > "$work/sandbox-pod.live.json"
-python3 - "$work/sandbox-pod.live.json" <<'PY' || die "the coder pod is not shaped as the sandbox needs (above)"
+# ADR 0099 C4: the coder reads the socket from adam.yaml, the ConfigMap mounted at /etc/adam/adam.yaml.
+kubectl get configmap coder-config -n "$namespace" -o jsonpath='{.data.adam\.yaml}' > "$work/adam.live.yaml" \
+  || die "the cluster holds no coder-config ConfigMap"
+python3 - "$work/sandbox-pod.live.json" "$work/adam.live.yaml" <<'PY' || die "the coder pod is not shaped as the sandbox needs (above)"
 import json, sys
 pod = json.load(open(sys.argv[1]))
 spec = pod["spec"]
@@ -694,10 +697,26 @@ if work_paths["coder"] != "/work" or work_paths["git-sandbox"] != "/work":
     bad.append("the work volume is not at /work in both containers: %s" % work_paths)
 if not sandbox["securityContext"].get("readOnlyRootFilesystem"):
     bad.append("the sandbox's root file system is writable")
-sock = {e["name"]: e.get("value") for e in containers["coder"]["env"]}.get("GIT_SANDBOX_SOCKET")
+config_mount = [m for m in containers["coder"]["volumeMounts"] if m["mountPath"] == "/etc/adam/adam.yaml"]
+if not config_mount or volumes[config_mount[0]["name"]].get("configMap", {}).get("name") != "coder-config":
+    bad.append("the coder container does not mount the coder-config ConfigMap at /etc/adam/adam.yaml")
+def file_socket(path):
+    # git_sandbox.socket in the rendered adam.yaml: a top-level map and its child, as the chart renders them.
+    inside = False
+    for line in open(path):
+        if line.rstrip() == "git_sandbox:":
+            inside = True
+        elif inside and line.startswith("  socket:"):
+            return line.split(":", 1)[1].strip().strip('"')
+        elif inside and line[:1] not in (" ", ""):
+            inside = False
+    return None
+# A variable overrides the file (ADR 0099), so the socket the coder uses is the variable's when one is set.
+env_sock = {e["name"]: e.get("value") for e in containers["coder"].get("env", [])}.get("GIT_SANDBOX_SOCKET")
+sock = env_sock if env_sock is not None else file_socket(sys.argv[2])
 listen = {e["name"]: e.get("value") for e in sandbox["env"]}.get("GIT_SANDBOX_LISTEN")
 if not sock or sock != listen:
-    bad.append("the coder's GIT_SANDBOX_SOCKET (%s) is not the sandbox's GIT_SANDBOX_LISTEN (%s)" % (sock, listen))
+    bad.append("the coder's git_sandbox.socket (%s) is not the sandbox's GIT_SANDBOX_LISTEN (%s)" % (sock, listen))
 if bad:
     print("\n".join(bad), file=sys.stderr)
     sys.exit(1)
