@@ -23,6 +23,7 @@ if [ -z "$image" ] && [ -z "${ADAM_CHECK_BIN:-}" ]; then
 fi
 
 work=$(mktemp -d)
+n=0
 trap 'rm -rf "$work"' EXIT
 fail=0
 
@@ -87,8 +88,8 @@ check_file() {
   else
     set -- docker run --rm -e ROLE="$role" -e WORKER_ID=coder-0 -e RUN_POD_NAMESPACE=coder-ns -e RUN_POD_INSTANCE=coder
     for v in $refs; do set -- "$@" -e "$v=$(dummy "$v")"; done
-    n=0
     for p in $paths; do
+      # One counter for the whole script: each file is made once, read-only (0444, below), and never written again.
       n=$((n + 1))
       case $p in
         *.json) printf '{}' > "$work/path$n" ;;

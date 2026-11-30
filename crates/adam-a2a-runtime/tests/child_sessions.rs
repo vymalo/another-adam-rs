@@ -425,9 +425,12 @@ async fn updated_at(store: &DynStore, run: RunId) -> Timestamp {
 /// Wait until the store's clock is strictly past `at`, so a run created next is strictly later
 /// than `at` by both stamps. The stores keep milliseconds, so two runs made back to back can share
 /// one; a test that means "created later" says so by waiting for the clock rather than by timing.
+/// The clock waited on is the stores' own, truncated to the millisecond: `at` is a stored stamp, so
+/// the nanosecond clock is already "past" it for the rest of the millisecond it was written in,
+/// and a run made then would share it and win the `(updated_at, id)` order by its random id.
 async fn clock_past(at: Timestamp) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while Timestamp::now() <= at {
+    while adam_core::store::now() <= at {
         assert!(
             Instant::now() < deadline,
             "the clock did not move past {at:?}"

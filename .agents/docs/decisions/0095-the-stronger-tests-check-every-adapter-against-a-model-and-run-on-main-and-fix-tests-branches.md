@@ -173,6 +173,15 @@ call, polls `pg_locks` until it waits, releases, and checks the outcome. MongoDB
   `push` (the check attaches to the head commit's sha) is *unverified* and is the owner's setting: without it, "merge when
   green" is the author's duty, stated in `CONTRIBUTING.md` (T5 edits it, with `docs/how-to/testing.md` and its new agent page).
 
+### As built (T5, 2026-11-30)
+
+The properties and races exist for memory, SQLite, PostgreSQL and MongoDB; T5 wires what exists. Faults, perf and Redis legs are T3, T4 and T6.
+`tools/stronger-tests.sh` takes `--quick` (default), `--full` and `--only <adapter>`, and does not start compose (the developer's databases, the
+variables of [commands](../reference/commands.md#the-stronger-tests-adr-0095-t5)). The workflow has one `stronger` job in a two-row matrix (all adapters on MongoDB 8.0,
+the MongoDB adapter on 5.0), not the leg-per-suite plan above; PostgreSQL and Redis images are `ci.yml`'s; `pg_stat_statements` waits for T4. The seed is made once by a
+`seed` job. The `issue` job also runs on a manual dispatch with `issue: true` so the loop can be tried on a branch (title per ref); the compare link replaces
+`git log` (no checkout). Unverified: the ruleset question above. (`queue: max` is not used here: actionlint 1.7.7 does not parse it, and the workflow's own group already serialises the `issue` job.)
+
 ## Invariants to check when a slice changes
 
 1. The stronger targets are not built without the feature (`cargo nextest run --workspace --locked --features <CLAUDE.md line>` lists none of them).
@@ -364,7 +373,7 @@ show the properties catch the same rules in the reference adapter). SQLite and M
 ### Left for T2 to T7
 
 The races (T2), the fault sweep, the proxy, kills and skew (T3), the budgets (T4), the workflow, `tools/stronger-tests.sh` and the
-issue automation (T5; the `stronger` feature exists but `.config/nextest.toml` and CI do not build it yet), the models of
+issue automation (T5, built: [as built](#as-built-t5-2026-11-30)), the models of
 `Memory`, `SiMemory` and `Evidence` (T6), `Load` for the existing race cases (T7). The two adapter bugs above need their fix
 pull requests, on `fix/tests/*` branches; a regression case is the seed.
 
