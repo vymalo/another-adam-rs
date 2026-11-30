@@ -1754,7 +1754,9 @@ fn said(message: &Message) -> String {
             .map(adam_model::ContentPart::as_text)
             .collect::<Vec<_>>()
             .join("\n"),
-        Message::Tool { .. } | Message::ToolsAdded { .. } => message.text(),
+        Message::Tool { .. } | Message::ToolsAdded { .. } | Message::WordsAdded { .. } => {
+            message.text()
+        }
     }
 }
 
@@ -3082,13 +3084,29 @@ async fn a_load_appends_to_a_prompt_another_source_already_grew() {
         before.ends_with("the person named helper"),
         "the other source's words are in the prompt from the first request: {before:?}"
     );
+    // MEANING CHANGED (ADR 0097, slice W3b): the system prompt used to grow by a suffix at the
+    // load; it is now byte-identical, and the group's words are a `WordsAdded` record in the
+    // history, after everything the request before carried.
+    assert_eq!(after, before, "the system prompt does not move at the load");
+    let added: Vec<String> = requests[1]
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::WordsAdded { text } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(added.len(), 1, "{added:?}");
     assert!(
-        after.starts_with(before),
-        "the system prompt at the load is the one before it plus a suffix: {after:?}"
+        added[0].ends_with("> docs words"),
+        "the loaded group's words are the record: {added:?}"
     );
     assert!(
-        after.ends_with("> docs words"),
-        "the loaded group's words follow everything: {after:?}"
+        matches!(
+            requests[1].messages.last(),
+            Some(Message::WordsAdded { .. })
+        ),
+        "the record follows the history"
     );
     assert_eq!(state.tools_appended, [1]);
     assert_eq!(breaks(&requests, &state.tools_appended), Vec::<u32>::new());
@@ -3327,11 +3345,12 @@ async fn on_responses_no_byte_of_tools_moves_in_a_run_that_loads_attaches_and_lo
         added_names(&requests[3]),
         [vec!["late__ping"], vec!["docs__search", "docs__read"]]
     );
-    // The group's words follow the system prompt when it loads (turn 2): a suffix of `system`, the
-    // one thing besides the history that grows on this wire (see the agent page of ADR 0097). The
-    // array is asserted whole above.
+    // MEANING CHANGED (ADR 0097, slice W3b): the group's words used to be a suffix of `system` at
+    // the load (turn 2); they are now a `WordsAdded` record in the history, so `system` too is
+    // the first call's bytes at every request. The array is asserted whole above.
+    assert!(requests.iter().all(|r| r.system == requests[0].system));
     assert_eq!(
-        breaks(&requests, &[2]),
+        breaks(&requests, &[]),
         Vec::<u32>::new(),
         "every request starts with the one before it, whole array and all"
     );

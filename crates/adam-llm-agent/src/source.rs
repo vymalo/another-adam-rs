@@ -714,11 +714,12 @@ pub(crate) async fn withheld(
     held
 }
 
-/// What the sources add to the agent's instructions for this turn, in order, as one text (blank-line
-/// separated); `None` when none says anything. What a source gave the run **during** itself
-/// ([`ToolSource::appended_instructions`]) goes after everything else, the way its tools do: a load
-/// appends to the prompt and never inserts into it.
-pub(crate) async fn instructed(sources: &[DynToolSource], ctx: &SourceCtx) -> Option<String> {
+/// What the sources say to the agent's instructions for this turn, in order, one part each (a part
+/// is trimmed, none is empty). What a source gave the run **during** itself
+/// ([`ToolSource::appended_instructions`]) goes after everything else. The loop compares the parts
+/// with the ones the run has told the model: the first call's are in its system prompt, a later
+/// one's difference is a record in the history (ADR 0097, slice W3b), never an edit of the prompt.
+pub(crate) async fn instructed(sources: &[DynToolSource], ctx: &SourceCtx) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for source in sources {
         if let Some(text) = source.instructions(ctx).await
@@ -734,5 +735,5 @@ pub(crate) async fn instructed(sources: &[DynToolSource], ctx: &SourceCtx) -> Op
             parts.push(text.trim().to_owned());
         }
     }
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
+    parts
 }

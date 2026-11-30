@@ -372,6 +372,18 @@ pub enum Message {
         #[serde(with = "stored_tools")]
         tools: Vec<ToolSpec>,
     },
+    /// Words the run was given **after** its first call, at this point of the history (ADR 0097,
+    /// slice W3b): a group it loaded, a mode a message picked. The system prompt of a run is the
+    /// bytes of its first call and is never edited, so the words are recorded where they came and
+    /// each wire renders them in the input, after the cache breakpoint of the system: Responses as
+    /// a `developer` message, chat completions and Anthropic as a user message. Written by the loop,
+    /// never by a model; the text is complete (the lead-in is part of it), so every wire sends the
+    /// same words. A binary older than this variant cannot read a journal that holds one (drain,
+    /// then upgrade).
+    WordsAdded {
+        /// The words, as the model reads them.
+        text: String,
+    },
 }
 
 /// The maker name of adam's own members in a message's `extra_content`. It is adam's alone: a
@@ -462,6 +474,7 @@ impl Message {
             }
             Self::Tool { content, .. } => content.clone(),
             Self::ToolsAdded { .. } => String::new(),
+            Self::WordsAdded { text } => text.clone(),
         }
     }
 
@@ -477,7 +490,7 @@ impl Message {
                 })
                 .collect(),
             Self::Tool { images, .. } => images.iter().collect(),
-            Self::ToolsAdded { .. } => Vec::new(),
+            Self::ToolsAdded { .. } | Self::WordsAdded { .. } => Vec::new(),
         }
     }
 
@@ -1090,6 +1103,22 @@ mod tests {
             serde_json::to_string(&tools[0].parameters).expect("text"),
             sent
         );
+    }
+
+    /// ADR 0097, slice W3b: the record of words added mid-run is a string, so a store that
+    /// re-orders keys cannot move a byte of it; it round trips in the shape a journal holds and
+    /// says its words as its text.
+    #[test]
+    fn a_words_added_record_round_trips_through_a_store_that_reorders_keys() {
+        let message = Message::WordsAdded {
+            text: "## docs\n\n> the {\"b\":1,\"a\":2} words".into(),
+        };
+        let written = serde_json::to_value(&message).expect("value");
+        assert_eq!(written["role"], "words_added");
+        let back: Message = serde_json::from_value(jsonb_order(written)).expect("read");
+        assert_eq!(back, message);
+        assert_eq!(back.text(), "## docs\n\n> the {\"b\":1,\"a\":2} words");
+        assert!(back.images().is_empty());
     }
 
     #[test]

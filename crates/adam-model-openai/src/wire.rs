@@ -481,6 +481,10 @@ fn wire_message<'a>(
                 "a tools-added record has no chat message",
             ));
         }
+        // Words the run was given after its first call: a user message at the point they came, so
+        // `system` keeps the bytes of the first call (ADR 0097, slice W3b). Not a second `system`
+        // message: gateways and chat templates differ on one that is not the first.
+        Message::WordsAdded { text } => text_message("user", text),
         Message::User { content } => WireMessage {
             role: "user",
             // An empty user message is still a message; send an empty string.

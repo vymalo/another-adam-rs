@@ -360,6 +360,11 @@ pub(crate) fn chat_message(message: &Message, options: &ExportOptions) -> ChatMe
                     .join(", ")
             ),
         },
+        // The words a run was given after its first call, as the developer message they were:
+        // it keeps the history's positions, which a sample is cut by (ADR 0097, slice W3b).
+        Message::WordsAdded { text } => ChatMessage::System {
+            content: text.clone(),
+        },
         Message::Tool {
             call_id,
             content,

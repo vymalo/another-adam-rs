@@ -804,6 +804,9 @@ pub(crate) fn apply(
     // What the model was given after the run's first call is declared once from here on, in the
     // array: the prefix is rewritten by this compaction anyway (ADR 0097, decision 4).
     state.fold_added_tools();
+    // The words it was given in the history, and what it was told no longer applies, are in the
+    // system prompt once, too (slice W3b).
+    state.fold_added_words();
     let dropped = &state.messages[..cut];
     let facts = facts_of(dropped, &state.pinned_calls, output_id_of);
     let sayings = kept_sayings(sayings_of(dropped, marked));
