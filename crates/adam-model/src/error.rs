@@ -85,6 +85,14 @@ pub enum ModelError {
         /// The model the request named (its alias, [`ModelRequest::model`](crate::ModelRequest::model)).
         model: String,
     },
+    /// The call asks for something this client or this deployment does not offer: an urgency no
+    /// mechanism serves under the policy ([`resolve`](crate::resolve), ADR 0098). Permanent: the
+    /// same call never succeeds, so a caller decides from [`ErrorClass::Unsupported`].
+    #[error("unsupported model call: {message}")]
+    Unsupported {
+        /// What was asked and what is missing.
+        message: String,
+    },
     /// No connection to the endpoint could be made (refused, no route, a name that does not
     /// resolve): not a timeout, not a stream cut off. Retryable, so a short drop costs seconds.
     #[error("the model endpoint could not be reached")]
@@ -115,6 +123,13 @@ impl ModelError {
     /// No connection to the endpoint could be made ([`Unreachable`](Self::Unreachable)).
     pub fn unreachable() -> Self {
         Self::Unreachable { source: None }
+    }
+
+    /// A call no mechanism can serve ([`Unsupported`](Self::Unsupported)).
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::Unsupported {
+            message: message.into(),
+        }
     }
 
     /// A response that cannot be understood ([`Protocol`](Self::Protocol)).
@@ -163,6 +178,7 @@ impl Classify for ModelError {
                 _ => ErrorClass::Rejected,
             },
             Self::ModelLocked { .. } => ErrorClass::Rejected,
+            Self::Unsupported { .. } => ErrorClass::Unsupported,
         }
     }
 
@@ -204,6 +220,7 @@ mod tests {
             },
             ModelError::ModelLocked { .. } => (ErrorClass::Rejected, false),
             ModelError::Unreachable { .. } => (ErrorClass::Transient, true),
+            ModelError::Unsupported { .. } => (ErrorClass::Unsupported, false),
         }
     }
 
@@ -237,6 +254,7 @@ mod tests {
                 model: "big-model".into(),
             },
             ModelError::unreachable(),
+            ModelError::unsupported("no mechanism serves bulk"),
         ]
     }
 

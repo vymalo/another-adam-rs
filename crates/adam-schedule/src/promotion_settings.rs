@@ -101,8 +101,9 @@ impl PromotionSettings {
                  unset {MEMORY_PROMOTION_ENV} or set it to `off`"
             ),
             PromotionMode::A2a { .. } => format!(
-                "{MEMORY_PROMOTION_ENV}=a2a is configured, but the A2A delegate is not built yet \
-                 (ADR 0096 slice P3): unset {MEMORY_PROMOTION_ENV} or set it to `off`"
+                "{MEMORY_PROMOTION_ENV}=a2a is configured, but this build has no durable evidence \
+                 store to give the A2A delegate its candidates yet (ADR 0093): unset \
+                 {MEMORY_PROMOTION_ENV} or set it to `off`"
             ),
         }
     }
@@ -177,7 +178,8 @@ pub fn parse_promotion(
         if token.is_none() {
             problems.push(format!(
                 "{MEMORY_PROMOTION_ENV}=a2a needs {MEMORY_PROMOTION_TOKEN_ENV}: no token means no \
-                 delegation (it is read from a secret, never from a file)"
+                 delegation (a secret: the variable, or `${{VAR}}` or `${{file:/path}}` in the settings file, \
+                 never a literal)"
             ));
         }
         PromotionMode::A2a {
@@ -493,6 +495,11 @@ mod tests {
         )
         .0
         .unwrap();
-        assert!(a2a.unbuilt().contains("slice P3") && !a2a.unbuilt().contains("s3cret"));
+        assert!(
+            a2a.unbuilt().contains("no durable evidence store")
+                && !a2a.unbuilt().contains("s3cret"),
+            "{}",
+            a2a.unbuilt()
+        );
     }
 }

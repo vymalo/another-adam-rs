@@ -1421,7 +1421,8 @@ fn case_seed(base: u64, i: u64) -> u64 {
 ///
 /// When the adapter and the model disagree.
 pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
-    run_skewed(store, caps, mode, test_name, &Skew::none()).await;
+    let cases = env_u64("ADAM_TEST_CASES").unwrap_or(32);
+    run_cases(store, caps, mode, test_name, &Skew::none(), cases).await;
 }
 
 /// [`run`] with the three workers' clocks set by `skew` (ADR 0095, T3): a claim or a renewal by
@@ -1433,9 +1434,28 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
 /// # Panics
 ///
 /// When the adapter and the model disagree.
+///
+/// Its sequences are `ADAM_TEST_SKEW_CASES`, else `ADAM_TEST_CASES` up to [`MAX_SKEW_CASES`]: the
+/// suite runs six profiles, so the main job's 4096 cases each would cost six property runs.
 pub async fn run_skewed(store: DynStore, caps: Caps, mode: Mode, test_name: &str, skew: &Skew) {
+    let cases = env_u64("ADAM_TEST_SKEW_CASES")
+        .unwrap_or_else(|| env_u64("ADAM_TEST_CASES").unwrap_or(32).min(MAX_SKEW_CASES));
+    run_cases(store, caps, mode, test_name, skew, cases).await;
+}
+
+/// The most sequences a skew profile runs unless `ADAM_TEST_SKEW_CASES` asks for more: a quarter
+/// of the main job's 4096 (each skew mutation of T3a was caught at 256).
+pub const MAX_SKEW_CASES: u64 = 1024;
+
+async fn run_cases(
+    store: DynStore,
+    caps: Caps,
+    mode: Mode,
+    test_name: &str,
+    skew: &Skew,
+    cases: u64,
+) {
     store.migrate().await.expect("migrate");
-    let cases = env_u64("ADAM_TEST_CASES").unwrap_or(32);
     let max_ops = usize::try_from(env_u64("ADAM_TEST_MAX_OPS").unwrap_or(20))
         .unwrap_or(20)
         .max(1);

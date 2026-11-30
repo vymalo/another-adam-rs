@@ -124,7 +124,7 @@ memory:
     schedule: "example"
     # how long one pass may take before it is abandoned and counted as failed (the watermark does not move; the next due time tries again): whole numbers with a unit, largest first (`30s`, `10m`, `1h30m`); a bad value is exit 78.
     timeout: "30"
-    # `a2a` only: the delegate's bearer token, read from the environment of a Secret and never from a file; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
+    # `a2a` only: the delegate's bearer token; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
     token: "${MEMORY_PROMOTION_TOKEN}"
     # `a2a` only: the delegate's A2A endpoint, `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`); credentials in the URL are refused.
     url: "example"
@@ -189,6 +189,13 @@ model:
   switch_confirm: "on"
   # the model's tokens per minute, 1 to 100000000; anything else is exit 78.
   tokens_per_minute: 60
+  # the laziest urgency a model call may have (ADR 0098): `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling)
+  urgency:
+    ceiling: "bulk"
+    # what a call does when its client cannot serve the urgency it asked for: `nearest` (the nearest more immediate level, logged and noted in the usage report) or `fail` (refused as unsupported)
+    fallback: "nearest"
+    # `allow`, or `forbid` to never choose a mechanism that keeps data at the provider
+    retention: "allow"
   # the protocol the model gateway is spoken to in (ADR 0097): `responses` (`POST {base}/responses`) or `chat` (`POST {base}/chat/completions`)
   wire: "responses"
 

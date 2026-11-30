@@ -635,3 +635,11 @@ Reverted (`git checkout` of `lib.rs`); the unmutated tree is green (`6 passed`, 
 * `pg_stat_statements` is global to the database: the gate's counts are valid only while nothing else runs there. The default local selection runs the budgets in nextest's exclusive slot after the others finish; `--only budgets` is the clean way.
 * The compose server has no module; `dev/compose.stronger.yaml` of the ADR is not built (the one-line `docker run` is in `docs/how-to/testing.md`).
 * SQLite, MongoDB and the Redis memory have no budgets yet (the ADR names `crates/<adapter>/tests/budgets.toml` for each; the statement counts of those adapters are command counts, and the harnesses of 0094 for them are `baseline.rs` in their crates).
+
+### The skew cases are capped (2026-11-30, after #727)
+
+The first `--full` run of T3a on GitHub (run 46353552745, its `fix/tests/fault-sweep` push) took 38 minutes for the
+all-adapters leg against the job's 45: each of MongoDB's six skew properties ran over 420 s at 4096 cases, next to
+the property itself (over 780 s for the purge case). `run_skewed` now reads `ADAM_TEST_SKEW_CASES`, else
+`ADAM_TEST_CASES` capped at `MAX_SKEW_CASES` (1024) (`crates/adam-store-testkit/src/properties.rs`); `run`, the plain
+property, keeps every case. Each skew mutation of T3a was caught at 256 cases, so 1024 keeps four times that margin.

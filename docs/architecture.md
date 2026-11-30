@@ -1506,6 +1506,59 @@ journaled step `model:<turn>` lists the sessions first and records the reports i
 
 The sessions of a conversation are limited by `SESSION_MAX_OPEN`, `SESSION_MAX_WORKING` and `SESSION_MAX_ROUNDS` (the root's file may lower them), and a kept-open session idle for `SESSION_IDLE_DAYS` reads closed: the runtime computes it when it lists or reads, nothing is written. Every role reads the settings. The workers' tools use them today; the A2A front takes them through `ChildSessions::with_limits`, which nothing calls yet (slice 6 part c wires it, with the root's effective limits) ([child runs](reference/child-runs.md)).
 
+## The promotion pass
+
+A lesson reaches L2 only when several L1 memories agree on it. The **promotion pass** is the step that moves
+evidence from the L1 folders to L2 and records the approved lessons
+([ADR 0096](decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)).
+It is the `PromotionPass` port of `adam-memory`. Two adapters judge it: `BuiltinPass` (a `Reviewer` in this process) and
+`A2aPass` (`adam-memory-a2a`: another A2A agent that declares the promotion extension). The rule that finds candidates is
+local and pure in both. The judge only chooses among them.
+
+```mermaid
+flowchart LR
+    L1["L1 folder (SiMemory)"] -->|"evidence since the watermark"| P["PromotionPass"]
+    P -->|"submit"| E["Evidence (L2)"]
+    E -->|"gather the whole window"| R["candidates(): the pure rule"]
+    R -->|"builtin"| V["Reviewer"]
+    R -->|"a2a: one task"| D["delegate agent"]
+    V --> W["verdicts"]
+    D --> W
+    W -->|"validated whole, then lesson_draft"| M["Memory (L2)"]
+```
+
+```mermaid
+sequenceDiagram
+    participant S as schedule (a parked run)
+    participant P as the pass
+    participant L2 as Evidence and Memory (L2)
+    participant J as judge (reviewer or delegate)
+    S->>P: run(now, policy, watermark)
+    P->>L2: submit evidence of L1 since the watermark
+    P->>L2: gather, then candidates()
+    P->>J: the candidates
+    J-->>P: verdicts
+    P->>P: validate the whole answer
+    P->>L2: record each approved lesson
+    P-->>S: report and next watermark
+    Note over P,J: any failure before the writes: nothing recorded, watermark unchanged
+```
+
+| Rule | What it means |
+|---|---|
+| A scheduled run | The pass is a parked run on a cron schedule ([ADR 0060](decisions/0060-schedules-are-parked-runs.md)); a downtime runs one pass, not one for each missed due time |
+| The watermark | It lives in the run's state and says what L1 resubmits, not what is judged: every pass judges the whole window, so a deferred candidate is seen again. It moves only when a pass succeeds |
+| The same evidence twice | One lesson. Evidence is an upsert, a lesson is recorded once by its key, so a crash or a second scheduler converges |
+| A down delegate | A connect error, a timeout or a failed task advances nothing and writes nothing; the next due time tries again |
+| A verdict for an unsent id | The whole answer is refused and nothing is applied; a candidate the answer omits is deferred |
+| A delegate chooses, never invents | It can only approve, reject or defer candidates the local rule made, and may suggest the lesson's wording; a suggestion goes through the same scrubber and bounds, and a refused one rejects that verdict only |
+| What leaves the process | Scrubbed candidate text, counts and opaque scope labels. Never an L1 key, a run or person id, a message, a path or a host, and the token only in the `Authorization` header |
+
+**Status.** The port, both adapters, the schedule and the `MEMORY_PROMOTION*` settings are built. No binary runs the pass
+yet: with `MEMORY_PROMOTION` set to `builtin` or `a2a`, the worker roles of `adam-agent` and `adam-coder` stop at startup
+with exit 78, because no durable evidence store exists to keep what a pass submits
+([environment](reference/environment.md)). The default, `off`, changes nothing.
+
 ## Errors
 
 Every library error enum implements `adam_error::Classify`: a variant says **what happened**, its

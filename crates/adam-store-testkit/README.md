@@ -161,7 +161,9 @@ after a commit that names a different one), a shared
     state found against the model's, the script, and a replay line (`ADAM_TEST_FAULT_SCRIPT`, `ADAM_TEST_FAULT_CALL`,
     `ADAM_TEST_FAULT_MODE=before|after` narrow a run to one fault). The six `store_agrees_with_the_model_*clocks` /
     `*_after_a_step_back_*` / `*_after_a_jump_back_*` tests run the property again with the three workers' clocks moved by a
-    `Skew` profile (`equal`, `ahead`, `behind`, `spread`, `a_step_back_of_two_ttl`, `a_jump_back_of_an_hour`), and two
+    `Skew` profile (`equal`, `ahead`, `behind`, `spread`, `a_step_back_of_two_ttl`, `a_jump_back_of_an_hour`), each with
+    `ADAM_TEST_SKEW_CASES` sequences, else `ADAM_TEST_CASES` up to `MAX_SKEW_CASES` (1024: six profiles at the main job's 4096
+    would cost six property runs; the plain property keeps every case), and two
     deterministic cases (`a_fast_clock_takes_a_lease_early_and_the_old_owner_is_refused`,
     `a_clock_that_jumps_back_loses_the_lease_to_a_right_clock`) pin down the one-owner-row and refused-by-the-version
     rules. No new trait method, no seam: the caller's clock was already an argument of the store. Each adapter crate has a

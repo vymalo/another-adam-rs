@@ -535,7 +535,7 @@
               "x-adam-env": "MEMORY_PROMOTION_TIMEOUT"
             },
             "token": {
-              "description": "`a2a` only: the delegate's bearer token, read from the environment of a Secret and never from a file; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+              "description": "`a2a` only: the delegate's bearer token; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
               "pattern": "\\$\\{[^}]+\\}",
               "type": "string",
               "x-adam-env": "MEMORY_PROMOTION_TOKEN",
@@ -776,6 +776,30 @@
           ],
           "description": "the model's tokens per minute, 1 to 100000000; anything else is exit 78.",
           "x-adam-env": "MODEL_TOKENS_PER_MINUTE"
+        },
+        "urgency": {
+          "additionalProperties": false,
+          "properties": {
+            "ceiling": {
+              "default": "bulk",
+              "description": "the laziest urgency a model call may have (ADR 0098, slice D1; no call is sent at another urgency than `interactive` yet, so the three `MODEL_URGENCY_*` settings are read and checked and nothing more): `interactive` (no waiting anywhere)...",
+              "type": "string",
+              "x-adam-env": "MODEL_URGENCY_CEILING"
+            },
+            "fallback": {
+              "default": "nearest",
+              "description": "what a model call does when its client cannot serve the urgency it asked for: `nearest` runs it at the nearest more *immediate* level that is served (never a lazier one), writes a log line and puts a note in the usage report that says wh...",
+              "type": "string",
+              "x-adam-env": "MODEL_URGENCY_FALLBACK"
+            },
+            "retention": {
+              "default": "allow",
+              "description": "whether a model call may be served by a mechanism that keeps data at the provider (OpenAI background mode, a batch's output files): `allow`, or `forbid` to never choose one.",
+              "type": "string",
+              "x-adam-env": "MODEL_URGENCY_RETENTION"
+            }
+          },
+          "type": "object"
         },
         "wire": {
           "default": "responses",

@@ -1666,6 +1666,7 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         run_cert: None,
         park_limit: std::time::Duration::from_secs(24 * 60 * 60),
         switch_confirm: adam_model::SwitchConfirm::default(),
+        urgency: adam_model::UrgencyPolicy::default(),
         alias: "m".into(),
         model_aliases_file: None,
         profiles: Default::default(),
