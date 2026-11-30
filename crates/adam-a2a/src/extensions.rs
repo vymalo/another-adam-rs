@@ -1,6 +1,6 @@
 //! The A2A extensions an agent that draws on a screen declares: the URIs, and the card entries.
 //!
-//! Eighteen extensions, each optional (a client that does not know one ignores it), detected by the
+//! Nineteen extensions, each optional (a client that does not know one ignores it), detected by the
 //! client from the card it reads, and removable without breaking plain A2A:
 //!
 //! | Extension | URI | What it is |
@@ -20,6 +20,7 @@
 //! | `locale/v1` | [`LOCALE_EXTENSION`] | a message names the person's interface language (a BCP 47 tag) and the agent answers in it, unless the person writes in another; a hint for the agent's own words, never a translation layer (ADR 0069) |
 //! | `reasoning/v1` | [`REASONING_EXTENSION`] | the card lists the root model's reasoning levels and the resolved default, and an activated message names one (`effort`); a level the model does not take is refused (ADR 0063, decision 5) |
 //! | `uploads/v1` | [`UPLOADS_EXTENSION`] | the card lists it with no `params`; a message that activates it carries the orchestrator's limits |
+//! | `promotion/v1` | [`PROMOTION_EXTENSION`] | a **delegate's** extension, not an agent's own: the card of an agent that can judge a promotion pass declares it, and a deployment's `A2aPass` (`adam-memory-a2a`) reads the card first and sends a request (`adam.promotion.request/v1`) only to a card that does; the answer is `adam.promotion.verdicts/v1` (ADR 0096) |
 //! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the prompt statement and the person's envelope (two JWS); every model call of the run carries them as headers to the injector in front of the model (ADR 0077) |
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
@@ -167,6 +168,15 @@ pub const PROMPT_STATEMENT_EXTENSION: &str =
 /// no `params`, so the card carries none. The setting of this repository, the largest file sent
 /// inline, is the agent's own and is never on the card.
 pub const UPLOADS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/uploads/v1";
+
+/// The URI of the `promotion/v1` extension (ADR 0096): the agent can judge a promotion pass, the
+/// candidate lessons a deployment's rule made, and answer with a verdict for each. It is a
+/// **delegate's** extension: the card of the agent that judges declares it, no adam agent declares
+/// it of itself, and a request activates it (`A2A-Extensions` and `message.extensions`). The wire
+/// (`adam.promotion.request/v1` and `adam.promotion.verdicts/v1`) is
+/// `adam-memory-a2a`'s `wire` module; the pass reads the card first and sends nothing to a card
+/// without the URI. The entry has no `params`.
+pub const PROMOTION_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/promotion/v1";
 
 /// The most the inline threshold of `uploads/v1` may be: the orchestrator's own ceiling for one
 /// file, `artifacts.maxFileBytes`, 256 MiB (`sys:docs/api/config.md`, verified 2026-11-25). Its
@@ -646,6 +656,17 @@ impl ExtensionConfig {
         extension
     }
 
+    /// The `promotion/v1` extension, for the card of a delegate that judges a promotion pass (ADR
+    /// 0096). No `params`; optional, and not declared by the shipped agents.
+    pub fn promotion() -> Self {
+        let mut extension = Self::new(PROMOTION_EXTENSION);
+        extension.description = Some(
+            "Judges the candidate lessons of a promotion pass and answers with a verdict for each."
+                .into(),
+        );
+        extension
+    }
+
     /// The `uploads/v1` extension: the agent can ask the thread tools for a presigned `PUT` for a
     /// file larger than a message carries. The entry has no `params` (the contract gives it none).
     /// Optional.
@@ -815,6 +836,18 @@ mod tests {
             PROMPT_STATEMENT_EXTENSION,
             "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1"
         );
+    }
+
+    #[test]
+    fn the_promotion_entry_is_the_adrs_word_for_word() {
+        assert_eq!(
+            PROMOTION_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/promotion/v1"
+        );
+        let e = ExtensionConfig::promotion();
+        assert_eq!(e.uri, PROMOTION_EXTENSION);
+        assert!(e.params.is_empty());
+        assert!(!e.required);
     }
 
     #[test]

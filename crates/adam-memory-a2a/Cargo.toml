@@ -11,6 +11,8 @@ rust-version.workspace = true
 [dependencies]
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true
+# Only the extension URI (the card and extension data, no server): the default features are off.
+adam-a2a.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 adam-memory.workspace = true
@@ -35,6 +37,15 @@ futures.workspace = true
 axum.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tracing-subscriber.workspace = true
+
+# The sample delegate and the runner of `dev/promotion-e2e.sh` (ADR 0096, slice P4) live in `dev/`.
+[[example]]
+name = "promotion-delegate"
+path = "../../dev/promotion-delegate/main.rs"
+
+[[example]]
+name = "promotion-pass"
+path = "../../dev/promotion-delegate/run_pass.rs"
 
 [lints]
 workspace = true
