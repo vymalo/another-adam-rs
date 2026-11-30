@@ -625,12 +625,19 @@ Reverted (`git checkout` of `lib.rs`); the unmutated tree is green (`6 passed`, 
 
 ### Deviations and limits
 
-* **Calibrated on the CI runner (2026-11-30).** Three clean runs of the `budgets` job (stronger.yml 46360460648,
-  46364659173, 46372096744) agree within about 10 % on every operation and with each other on every statement count.
-  Each `max_ratio` is now twice the highest best-of-two of the three, rounded up to 0.5, never above the provisional
-  local value: most fell (`create_run` 7.5 to 4.0, `claim_due` 14.0 to 7.0, `journal_list` 29.0 to 23.0), none rose.
-* **Then five runs without a false red**, recorded in the pull request; the gate is met only when all five are green with
-  no re-run.
+* **Calibrated on the CI runner (2026-11-30).** The first three clean runs of the `budgets` job (stronger.yml 46360460648,
+  46364659173, 46372096744) agreed within about 10 % and gave budgets of twice the highest best-of-two, rounded up to
+  0.5, never above the provisional local value (`claim_due` 14.0 to 7.0). The next run of the same code (46376705934)
+  did not agree: `claim_due` read 6.5 against 7.0 (93 % of its budget; its second pass, 8.2, was over), and the writes
+  ran up to twice the first three. Six more runs by hand (46386745773 to 46389799113, all green) ranged between. A budget
+  that a green run uses 93 % of would have been a false red within a few runs, so the rule was applied again to **all
+  ten** runs: twice the highest best-of-two, rounded up to 0.5, never above the provisional value, and never below the
+  value it replaces. Most rose from the three-run values (`claim_due` 7.0 to 13.0, `commit_run: head and first body`
+  6.0 to 10.0, `activity` 7.5 to 12.5); none is above the provisional local value, and an added statement is caught by the exact
+  `statements` count, not by the ratio. The gate was not yet live, so no run was passed by raising a number; the
+  evidence for each is the ten `b1.json` files. The statement counts agree in all ten.
+* **Then five runs without a false red** at the final numbers, recorded in the pull request; the gate is met only when
+  all five are green with no re-run.
 * A latency ratio needs a quiet server: the job gives it one; locally, `threads-required` only keeps the other stronger suites off it, not another client of the same server.
 * `pg_stat_statements` is global to the database: the gate's counts are valid only while nothing else runs there. The default local selection runs the budgets in nextest's exclusive slot after the others finish; `--only budgets` is the clean way.
 * The compose server has no module; `dev/compose.stronger.yaml` of the ADR is not built (the one-line `docker run` is in `docs/how-to/testing.md`).
