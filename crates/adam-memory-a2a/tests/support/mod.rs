@@ -51,6 +51,8 @@ pub enum Mode {
     ExtraField,
     /// A verdict with a decision that is not one of the three.
     UnknownDecision,
+    /// An answer with no verdict at all.
+    Omits,
     /// A verdict with a blank reason.
     BlankReason,
     /// A verdict with a reason over the bound.
@@ -266,6 +268,7 @@ impl Backend {
                     verdicts.push(first);
                 }
             }
+            Mode::Omits => verdicts.clear(),
             Mode::BlankReason => {
                 if let Some(first) = verdicts.first_mut() {
                     first.reason = "   ".to_owned();
@@ -446,23 +449,43 @@ impl PromotionPass for WithFake {
     }
 }
 
-pub fn make(fixture: &adam_memory_testkit::PassFixture, script: &Script) -> DynPromotionPass {
-    use adam_memory::{LessonSettings, PassLocal, Scrubber};
-    let fake = FakeDelegate::start(script);
-    let delegate = adam_memory_a2a::Delegate::new(&fake.url(), SecretString::from(TOKEN))
+/// The settings the pass checks a suggested text with: no scrubbing, the default bounds.
+pub fn plain_settings() -> adam_memory::LessonSettings {
+    adam_memory::LessonSettings::new(adam_memory::Scrubber::new(|text| text.to_owned()))
+}
+
+/// A pass over `fixture` whose delegate is at `url`.
+pub fn build(
+    fixture: &adam_memory_testkit::PassFixture,
+    url: &str,
+    token: &str,
+    timeout: Duration,
+    settings: adam_memory::LessonSettings,
+) -> adam_memory_a2a::A2aPass {
+    let delegate = adam_memory_a2a::Delegate::new(url, SecretString::from(token))
         .unwrap()
-        .timeout(Duration::from_secs(5))
+        .timeout(timeout)
         .poll(Duration::from_millis(10), Duration::from_millis(50));
-    let local = PassLocal::new(
+    let local = adam_memory::PassLocal::new(
         fixture.l1.clone(),
         fixture.l1_scope.clone(),
         fixture.l1_label.clone(),
         fixture.evidence.clone(),
         fixture.memory.clone(),
     );
-    let settings = LessonSettings::new(Scrubber::new(|text| text.to_owned()));
-    let pass = adam_memory_a2a::A2aPass::new(local, fixture.memory.clone(), settings, delegate)
-        .scope_label(fixture.memory_scope.as_str());
+    adam_memory_a2a::A2aPass::new(local, fixture.memory.clone(), settings, delegate)
+        .scope_label(fixture.memory_scope.as_str())
+}
+
+pub fn make(fixture: &adam_memory_testkit::PassFixture, script: &Script) -> DynPromotionPass {
+    let fake = FakeDelegate::start(script);
+    let pass = build(
+        fixture,
+        &fake.url(),
+        TOKEN,
+        Duration::from_secs(5),
+        plain_settings(),
+    );
     Arc::new(WithFake { pass, fake })
 }
 
