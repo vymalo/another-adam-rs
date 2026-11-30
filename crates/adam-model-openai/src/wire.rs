@@ -1889,6 +1889,27 @@ mod tests {
         );
     }
 
+    /// ADR 0097, slice W3b: words the run was given after its first call are a user message at
+    /// their place, so `system` is the first call's bytes and the body before it is a prefix.
+    #[test]
+    fn words_added_are_a_user_message_and_the_system_does_not_move() {
+        let plain = request();
+        let mut with = request();
+        with.messages.push(Message::WordsAdded {
+            text: "Instructions added during this run.\n\n## docs".into(),
+        });
+        let a = body(&plain, false, MaxTokensField::MaxTokens);
+        let b = body(&with, false, MaxTokensField::MaxTokens);
+        assert_eq!(a["messages"][0], b["messages"][0], "system");
+        assert_eq!(a["tools"], b["tools"]);
+        let n = a["messages"].as_array().unwrap().len();
+        assert_eq!(b["messages"].as_array().unwrap().len(), n + 1);
+        assert_eq!(
+            b["messages"][n],
+            json!({"role": "user", "content": "Instructions added during this run.\n\n## docs"})
+        );
+    }
+
     /// The body of a request that appends messages to another's starts with the other's bytes
     /// (through the last of the shared messages), and what follows the messages is the same.
     #[test]

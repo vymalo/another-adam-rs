@@ -766,6 +766,41 @@ async fn an_addition_is_an_input_item_and_a_restriction_is_an_allowed_set() {
     assert_eq!(sent[1]["tool_choice"], "auto");
 }
 
+/// ADR 0097, slice W3b: words the run was given after its first call are a `developer` message at
+/// their place in the input; `instructions` and `tools` are the same bytes with and without it.
+#[tokio::test]
+async fn words_added_are_a_developer_message_at_their_place_and_instructions_do_not_move() {
+    let server = serve(vec![
+        json_reply(vec![message_item("x")], &Usage::new(1, 1)),
+        json_reply(vec![message_item("x")], &Usage::new(1, 1)),
+    ])
+    .await;
+    let plain = request(vec![Message::user_text("and now?")]);
+    let with = request(vec![
+        Message::user_text("and now?"),
+        Message::WordsAdded {
+            text: "Instructions added during this run.\n\n## docs".into(),
+        },
+    ]);
+    client(&server).complete(plain).await.unwrap();
+    client(&server).complete(with).await.unwrap();
+    let sent = bodies(&server).await;
+    assert_eq!(sent[0]["instructions"], sent[1]["instructions"]);
+    assert_eq!(sent[0]["tools"], sent[1]["tools"]);
+    assert_eq!(
+        sent[1]["input"][2],
+        json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": "Instructions added during this run.\n\n## docs"}]
+        })
+    );
+    assert_eq!(
+        sent[1]["input"][0], sent[0]["input"][0],
+        "the history before is untouched"
+    );
+}
+
 #[test]
 fn the_client_says_its_wire() {
     assert_eq!(client_at("http://localhost/v1").wire(), Wire::Responses);

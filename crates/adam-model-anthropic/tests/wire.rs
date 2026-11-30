@@ -601,6 +601,44 @@ async fn a_deferred_tool_keeps_the_cache() {
     );
 }
 
+/// ADR 0097, slice W3b: words the run was given after its first call are a text block of the user
+/// turn at their place, after the tool results; `system`, `tools` and the cache breakpoints do not
+/// move for them.
+#[tokio::test]
+async fn words_added_are_a_user_block_after_the_results_and_move_nothing_before() {
+    let reply = || {
+        common::json_reply(
+            vec![common::text_block("ok")],
+            "end_turn",
+            &Usage::new(1, 1),
+        )
+    };
+    let server = serve("/v1/messages", vec![reply(), reply()]).await;
+    let client = client_at(&server);
+    let plain = request(&["a", "b"]);
+    let mut with = request(&["a", "b"]);
+    with.messages.push(Message::WordsAdded {
+        text: "Instructions added during this run.\n\n## docs".into(),
+    });
+    client.complete(plain).await.unwrap();
+    client.complete(with).await.unwrap();
+    let bodies = sent(&server).await;
+    assert_eq!(bodies[0]["system"], bodies[1]["system"]);
+    assert_eq!(bodies[0]["tools"], bodies[1]["tools"]);
+    let content = bodies[1]["messages"][0]["content"].as_array().unwrap();
+    let last = content.last().unwrap();
+    assert_eq!(last["type"], "text");
+    assert_eq!(
+        last["text"],
+        "Instructions added during this run.\n\n## docs"
+    );
+    assert_eq!(
+        bodies[1]["messages"].as_array().unwrap().len(),
+        1,
+        "one user turn"
+    );
+}
+
 #[tokio::test]
 async fn without_tool_search_an_added_tool_is_appended_and_the_breakpoint_stays_on_the_old_one() {
     let server = serve(
