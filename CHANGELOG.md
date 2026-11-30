@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.11.0](https://github.com/vymalo/another-adam-rs/compare/v0.10.1...v0.11.0) (2026-11-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **model:** adam_service::ModelConfig gains the public field `urgency` (an UrgencyPolicy); code that builds a ModelConfig with a struct literal adds `urgency: Default::default()`. ModelError gains the variant Unsupported.
+
+### Features
+
+* **a2a:** the promotion/v1 extension URI, a sample delegate and one promotion pass e2e ([#725](https://github.com/vymalo/another-adam-rs/issues/725)) ([c635734](https://github.com/vymalo/another-adam-rs/commit/c635734948ad86aa13be0172b04a9fd9541f073b))
+* **model:** an urgency, what a client serves, and resolve (ADR 0098 D1) ([#724](https://github.com/vymalo/another-adam-rs/issues/724)) ([c29d7d4](https://github.com/vymalo/another-adam-rs/commit/c29d7d4d61d94924e5c96293754be08613d1446f))
+
+
+### Bug Fixes
+
+* **memory:** the promotion wire reads a whole double as its count ([#726](https://github.com/vymalo/another-adam-rs/issues/726)) ([af7cee1](https://github.com/vymalo/another-adam-rs/commit/af7cee1f5ca8ab69559e4dc57f8a35e511395298))
+
+
+### Tests
+
+* **store:** the PostgreSQL performance budgets gate and its pg_stat_statements job (ADR 0095, T4) ([#731](https://github.com/vymalo/another-adam-rs/issues/731)) ([860592d](https://github.com/vymalo/another-adam-rs/commit/860592d297384959e75c01c9be7a3421ed0fcfe2))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-91c3c4a ([36d8601](https://github.com/vymalo/another-adam-rs/commit/36d86013bd422ba912e93e57807c7e431bd7241b))
+* **deploy:** bump coder to sha-af7cee1 ([a67542b](https://github.com/vymalo/another-adam-rs/commit/a67542b17dfc425ea153d9c20018652300c910d5))
+
 ## [0.10.1](https://github.com/vymalo/another-adam-rs/compare/v0.10.0...v0.10.1) (2026-11-30)
 
 
