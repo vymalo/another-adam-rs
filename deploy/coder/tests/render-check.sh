@@ -11,7 +11,9 @@ set -eu
 chart="$(dirname "$0")/.."
 out=$(mktemp)
 vals=$(mktemp)
-trap 'rm -f "$out" "$vals"' EXIT
+docbuf=$(mktemp)
+viewbuf=$(mktemp)
+trap 'rm -f "$out" "$vals" "$docbuf" "$viewbuf"' EXIT
 fail=0
 
 check() { # check <description> <command...>
@@ -23,21 +25,109 @@ check() { # check <description> <command...>
     fail=1
   fi
 }
-has() { grep -Eq -- "$1" "$out"; }
-lacks() { ! grep -Eq -- "$1" "$out"; }
-count() { [ "$(grep -Ec -- "$1" "$out")" -eq "$2" ]; }
+# --- Where a setting is (ADR 0099, slice C4) --------------------------------------------------------------------------
+# A setting that is not a secret and not per pod is no longer a variable of the pod: it is a key of the adam.yaml the
+# chart renders into a ConfigMap. The checks below were written about the variables (`name: MODEL_AUTH`,
+# `value: "key"`), and they still are: `view` writes each setting of an adam.yaml back as the variable it was, in
+# the shape the pod's `env` had it, and `has`, `doc` and the rest read the render with that view appended. So "the
+# worker gets MODEL_AUTH=key" is still what is asserted, and it is true of the file the pod reads. The checks that
+# are about the new shape (the ConfigMap, the mount, what is left in `env`) read the render itself: `raw_*`.
+keytable=$chart/templates/_config.tpl
+# cfgtext <worker|front> [file]: the adam.yaml of that workload's ConfigMap.
+cfgtext() {
+  awk -v want="$1" '
+    function flush() {
+      if (buf ~ /(^|\n)kind: ConfigMap\n/ && buf ~ /\n  adam\.yaml: \|\n/) {
+        match(buf, /\n  name: [^\n]*\n/); nm = substr(buf, RSTART + 9, RLENGTH - 10)
+        front = (nm ~ /-front-config$/); work = (nm ~ /-config$/ && !front)
+        if ((want == "front" && front) || (want == "worker" && work)) {
+          n = split(buf, ls, "\n"); on = 0
+          for (i = 1; i <= n; i++) {
+            if (ls[i] == "  adam.yaml: |") { on = 1; continue }
+            if (on && ls[i] ~ /^    /) print substr(ls[i], 5); else if (on && ls[i] !~ /^ *$/) on = 0
+          }
+        }
+      }
+      buf = ""
+    }
+    /^---$/ { flush(); next }
+    { buf = buf $0 "\n" }
+    END { flush() }' "${2:-$out}"
+}
+# cfgflat <worker|front> [file]: the keys of that adam.yaml as `a.b.c=value`, a list as its items joined by commas.
+cfgflat() {
+  cfgtext "$1" "${2:-$out}" | awk '
+    function unq(v) { sub(/^[ ]+/, "", v); if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2); return v }
+    function path(d,   i, p) { p = ""; for (i = 0; i <= d; i++) p = p (i ? "." : "") k[i]; return p }
+    /^#/ || /^ *$/ { next }
+    /^ *- / { n = match($0, /[^ ]/); d = int((n - 1) / 2); v = $0; sub(/^ *- /, "", v)
+      f = path(d); if (f in list) list[f] = list[f] "," unq(v); else { order[++cnt] = f; list[f] = unq(v) }; next }
+    { n = match($0, /[^ ]/); d = int((n - 1) / 2); line = substr($0, n); c = index(line, ":")
+      key = substr(line, 1, c - 1); v = substr(line, c + 1); sub(/^ +/, "", v); k[d] = key
+      if (v != "") { print path(d) "=" unq(v) } }
+    END { for (i = 1; i <= cnt; i++) print order[i] "=" list[order[i]] }'
+}
+# setting <worker|front> <VAR> [file]: the value the adam.yaml gives the variable; fails when it gives none.
+setting() {
+  cfgflat "$1" "${3:-$out}" | awk -F= -v var="$2" -v table="$keytable" '
+    BEGIN { while ((getline l < table) > 0) { n = split(l, f, " "); if (n == 3 && f[1] == var && f[3] ~ /^[sibjl]$/) key = f[2] } }
+    $1 == key { sub(/^[^=]*=/, ""); print; found = 1; exit } END { exit !found }'
+}
+# view <worker|front> [file]: the settings of that adam.yaml as the variables they were. A secret is named in the file
+# as ${VAR} and is still a variable of the pod, so that line is left out; a JSON value (model.extra_body) is one
+# variable whatever it holds, with its keys as the text.
+view() {
+  cfgflat "$1" "${2:-$out}" | awk -F= -v table="$keytable" '
+    BEGIN { while ((getline l < table) > 0) { n = split(l, f, " ")
+              if (n == 3 && f[1] ~ /^[A-Z][A-Z0-9_]+$/ && f[2] ~ /^[a-z_.0-9]+$/ && f[3] ~ /^[sibjl]$/) { var[f[2]] = f[1]; kind[f[2]] = f[3] } } }
+    { k = $1; v = substr($0, length($1) + 2)
+      if (!(k in var)) { for (c in var) if (kind[c] == "j" && index(k, c ".") == 1) { k = c; v = "{json}" } }
+      if (!(k in var) || (k in seen)) next
+      if (v == "${" var[k] "}") next
+      seen[k] = 1
+      printf "            - name: %s\n              value: \"%s\"\n", var[k], v }'
+}
+# viewed [file]: the render, with the settings of each adam.yaml appended as the variables they were.
+viewed() { cat "${1:-$out}"; view worker "${1:-$out}"; view front "${1:-$out}"; }
+has() { viewed | grep -Eq -- "$1"; }
+lacks() { ! has "$1"; }
+count() { [ "$(viewed | grep -Ec -- "$1")" -eq "$2" ]; }
 fails() { ! "$@"; }
-# doc <Kind> [file]: the YAML document(s) of one kind from the render (or a file).
-doc() {
+# rawdoc <Kind> [file]: the YAML document(s) of one kind from the render (or a file), as rendered.
+rawdoc() {
   awk -v k="$1" '
     function flush() { if (buf ~ ("(^|\n)kind: " k "\n")) printf "%s", buf; buf = "" }
     /^---$/ { flush(); next }
     { buf = buf $0 "\n" }
     END { flush() }' "${2:-$out}"
 }
+# doc <Kind> [file]: the same, and for a StatefulSet or the split front, with its settings written back into the env of
+# its coder container as the variables they were.
+doc() {
+  rawdoc "$1" "${2:-$out}" > "$docbuf"
+  _pod=
+  case "$1" in
+    StatefulSet) _pod=worker ;;
+    Deployment) if grep -Eq '^  name: [a-z0-9.-]+-front$' "$docbuf"; then _pod=front; fi ;;
+  esac
+  if [ -z "$_pod" ]; then cat "$docbuf"; return; fi
+  view "$_pod" "${2:-$out}" > "$viewbuf"
+  awk -v vf="$viewbuf" '
+    { print }
+    /^      containers:$/ { c = 1 }
+    c && /^          env:$/ { while ((getline l < vf) > 0) print l; c = 0 }' "$docbuf"
+}
 dhas() { doc "$1" | grep -Eq -- "$2"; }
 dlacks() { ! doc "$1" | grep -Eq -- "$2"; }
 dcount() { [ "$(doc "$1" | grep -Ec -- "$2")" -eq "$3" ]; }
+# pod_volumes: the names of the pod-level volumes of the StatefulSet, in one line.
+pod_volumes() {
+  rawdoc StatefulSet | awk '/^      volumes:$/ { on = 1; next } /^      [a-zA-Z]/ { on = 0 } on && /^        - name: / { sub(/^        - name: /, ""); printf "%s%s", sep, $0; sep = " " }'
+}
+raw_has() { grep -Eq -- "$1" "$out"; }
+raw_lacks() { ! grep -Eq -- "$1" "$out"; }
+rdhas() { rawdoc "$1" | grep -Eq -- "$2"; }
+rdlacks() { ! rawdoc "$1" | grep -Eq -- "$2"; }
 # env_value <name>: from stdin, the text of one container, the value of the variable of that name.
 env_value() {
   awk -v v="$1" '
@@ -48,7 +138,7 @@ env_value() {
 # The parts of a StatefulSet that must not change between topologies: its
 # name, the immutable selector and the volume claim (so the PVC is reused).
 sts_identity() { # sts_identity <file>
-  doc StatefulSet "$1" | awk '
+  rawdoc StatefulSet "$1" | awk '
     /^  name: / && !n { print; n = 1 }
     /^  serviceName:/ { print }
     /^  selector:/ { on = 1 } /^  template:/ { on = 0 }
@@ -75,7 +165,8 @@ helm_reasoning() { helm template coder "$chart" --namespace coder-ns --set image
 helm_reasoning --set config.modelExtraBody.reasoning_effort=medium --set config.modelEchoReasoning=reasoning_content > "$out"
 check "a map becomes MODEL_EXTRA_BODY as compact JSON, in the StatefulSet's env" \
   dhas StatefulSet 'name: MODEL_EXTRA_BODY'
-check "... with the JSON as its value" dhas StatefulSet 'value: "\{\\"reasoning_effort\\":\\"medium\\"\}"'
+check "... with the object as its value, a mapping in adam.yaml" \
+  [ "$(cfgflat worker | grep -Fx 'model.extra_body.reasoning_effort=medium')" ]
 check "... and it is a plain value, never a secret reference" \
   dlacks Secret 'MODEL_EXTRA_BODY'
 check "config.modelEchoReasoning becomes MODEL_ECHO_REASONING" \
@@ -420,7 +511,7 @@ check "split: the Service selects the front pods" dhas Service '^    app.kuberne
 check "split: the agent card URL is still the Service" has 'http://coder.coder-ns.svc.cluster.local:8080/'
 check "split: the Deployment is the front" dhas Deployment '^  name: coder-front$'
 check "split: the Deployment is a control plane" dhas Deployment 'value: "control-plane"'
-check "split: the Deployment has no volume" dlacks Deployment 'volumeMounts:|volumeClaimTemplates:|mountPath:'
+check "split: the Deployment has no volume but its settings" rdlacks Deployment 'volumeClaimTemplates:|mountPath: /work|claimName'
 check "split: the Deployment has no model or GitHub settings" dlacks Deployment "$model_and_github"
 check "split: the Deployment has no workspace or check settings" dlacks Deployment "$workspace_and_checks"
 check "split: the Deployment allows no local-process MCP server" dlacks Deployment 'name: MCP_ALLOW_STDIO'
@@ -473,7 +564,8 @@ helm template coder "$chart" --namespace coder-ns > "$out"
 check "default: no placement env (the golden is the per-pod volume)" lacks "$placement_env"
 check "default: a volumeClaimTemplates volume" count '^  volumeClaimTemplates:$' 1
 check "default: no PersistentVolumeClaim object" lacks '^kind: PersistentVolumeClaim$'
-check "default: no pod-level volumes" lacks '^      volumes:$'
+check "default: the only pod-level volume is the settings file" \
+  [ "$(pod_volumes)" = "config" ]
 
 for p in isolated affinity shared; do
   for n in 1 3; do
@@ -505,7 +597,7 @@ helm template coder "$chart" --namespace coder-ns --set workspace.placement=isol
 check "isolated: per-pod volumeClaimTemplates on the persistence class" dhas StatefulSet 'storageClassName: "longhorn"'
 check "isolated: one claim template, ReadWriteOnce" dcount StatefulSet '^          - ReadWriteOnce$' 1
 check "isolated: no shared claim object" lacks '^kind: PersistentVolumeClaim$'
-check "isolated: no pod-level volumes" dlacks StatefulSet '^      volumes:$'
+check "isolated: the only pod-level volume is the settings file" [ "$(pod_volumes)" = "config" ]
 
 for p in affinity shared; do
   helm template coder "$chart" --namespace coder-ns --set workspace.placement=$p \
@@ -555,7 +647,7 @@ for p in isolated affinity shared; do
   check "split + $p: the worker has the placement" dhas StatefulSet "^              value: \"$p\"$"
   check "split + $p: the worker runs 3 replicas" dhas StatefulSet '^  replicas: 3$'
   check "split + $p: the worker is still ROLE=worker" dhas StatefulSet 'value: "worker"'
-  check "split + $p: the front has no placement env, volume or claim" dlacks Deployment "$placement_env|volumes:|claimName|volumeMounts:"
+  check "split + $p: the front has no placement env, volume or claim" rdlacks Deployment "$placement_env|claimName|mountPath: /work"
   check "split + $p: the front is still a control plane" dhas Deployment 'value: "control-plane"'
 done
 helm template coder "$chart" --namespace coder-ns --set topology=split \
@@ -610,13 +702,13 @@ check "app: the pod gets the App's ID, installation and key path" count "$app_en
 check "app: GITHUB_APP_ID is values-driven" dhas StatefulSet '^              value: "1234567"$'
 check "app: GITHUB_APP_INSTALLATION_ID is values-driven" dhas StatefulSet '^              value: "98765432"$'
 check "app: the key is a file under /var/run/secrets/github-app" \
-  dhas StatefulSet '^              value: /var/run/secrets/github-app/private-key.pem$'
+  dhas StatefulSet '^              value: "/var/run/secrets/github-app/private-key.pem"$'
 check "app: no GITHUB_TOKEN, in the pod or in the ExternalSecret" lacks 'GITHUB_TOKEN'
 check "app: the ExternalSecret keeps the model key and the A2A tokens" dcount ExternalSecret 'secretKey:' 2
 check "app: the key comes from the named Secret, read-only" \
   dhas StatefulSet '^            secretName: coder-github-app$'
 check "app: the Secret is mounted read-only, and only the key" \
-  dcount StatefulSet '^              (mountPath: /var/run/secrets/github-app|readOnly: true)$' 2
+  [ "$(rawdoc StatefulSet | grep -A1 -E '^              mountPath: /var/run/secrets/github-app$' | grep -c '^              readOnly: true$')" = 1 ]
 check "app: the key file is group-readable only" dhas StatefulSet '^            defaultMode: 288$|^            defaultMode: 0440$'
 check "app: the per-pod /work volume is untouched" dhas StatefulSet '^  volumeClaimTemplates:$'
 check "app: no Secret object and no key in the render" lacks '^kind: Secret$|PRIVATE KEY'
@@ -657,7 +749,7 @@ done
 helm_app --set topology=split > "$out"
 check "split + app: the worker gets the App's variables" dcount StatefulSet "$app_env" 3
 check "split + app: the worker mounts the key Secret" dhas StatefulSet '^            secretName: coder-github-app$'
-check "split + app: the front has no App variable, volume or mount" dlacks Deployment "$app_env|github-app|volumes:|volumeMounts:"
+check "split + app: the front has no App variable, volume or mount" rdlacks Deployment "$app_env|github-app|claimName|mountPath: /work"
 check "split + app: the StatefulSet identity equals the combined one (the PVC is reused)" \
   [ "$(sts_identity "$out")" = "$(sts_identity "$golden")" ]
 check "split + app without the three values fails (the worker needs them)" \
@@ -815,7 +907,7 @@ helm_owners --set config.role=control-plane > "$out"
 check "owners: a control plane gets no App variable and no key volume" lacks "$owners_env|github-app"
 helm_owners --set topology=split > "$out"
 check "split + owners: the worker gets the owners" dhas StatefulSet 'name: GITHUB_APP_OWNERS$'
-check "split + owners: the front has no App variable, volume or mount" dlacks Deployment "$owners_env|github-app|volumes:|volumeMounts:"
+check "split + owners: the front has no App variable, volume or mount" rdlacks Deployment "$owners_env|github-app|claimName|mountPath: /work"
 # Guards.
 message=$(helm_owners --set github.app.installationId=98765432 2>&1 || true)
 check "a pin and owners together fail" fails helm_owners --set github.app.installationId=98765432
@@ -848,7 +940,8 @@ check "token mode renders no GITHUB_APP_OWNERS" lacks 'GITHUB_APP_OWNERS'
 # files. The keys come from the ExternalSecret as env vars that the file names as ${VAR}; never as chart values.
 helm template coder "$chart" --namespace coder-ns > "$out"
 check "off: no ConfigMap, no ADAM_EXTRA_MCP_FILE, no extra key, no MCP_ALLOW_INSECURE, no checksum" \
-  lacks 'kind: ConfigMap|ADAM_EXTRA_MCP_FILE|extra-mcp|SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|MCP_ALLOW_INSECURE|checksum/'
+  lacks 'ADAM_EXTRA_MCP_FILE|extra-mcp|SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|MCP_ALLOW_INSECURE|checksum/(extra|model|run)'
+check "off: the only ConfigMap is the settings" count '^kind: ConfigMap$' 1
 check "the chart ships no copy of the agent's files" [ ! -e "$chart/agent" ]
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set mcp.websearch.url= --set mcp.context7.enabled=false > "$out"
 check "off, set explicitly: the render equals the golden" cmp -s "$out" "$golden"
@@ -862,7 +955,7 @@ search_url=http://search-mcp.coder-ns.svc.cluster.local:8080/mcp
 helm_mcp() { helm template coder "$chart" --namespace coder-ns "$@"; }
 
 helm_mcp --set mcp.websearch.url=$search_url --set mcp.websearch.allowInsecure=true > "$out"
-check "websearch: one ConfigMap, the servers file" count '^kind: ConfigMap$' 1
+check "websearch: the settings and the servers file, two ConfigMaps" count '^kind: ConfigMap$' 2
 check "websearch: it parses as JSON" jqt '.'
 check "websearch: only mcpServers at the top" jqt 'keys == ["mcpServers"]'
 check "websearch: only websearch (no github: that is the agent's own, nothing is copied)" jqt '.mcpServers | keys == ["websearch"]'
@@ -963,17 +1056,17 @@ check "... and sets no MCP_ALLOW_INSECURE" lacks 'MCP_ALLOW_INSECURE'
 
 # Roles: only a worker connects a server, so only a worker gets the file and the keys.
 helm_mcp --set mcp.websearch.url=$search_url --set mcp.websearch.allowInsecure=true --set mcp.context7.enabled=true --set topology=split > "$out"
-check "split: one ConfigMap, for the worker" count '^kind: ConfigMap$' 1
+check "split: the two settings files and one servers file, for the worker" count '^kind: ConfigMap$' 3
 check "split: the worker mounts the file and is told where it is" \
   dhas StatefulSet 'mountPath: /etc/adam/extra-mcp$'
 check "split: ... ADAM_EXTRA_MCP_FILE" dhas StatefulSet 'name: ADAM_EXTRA_MCP_FILE$'
 check "split: ... and both keys" dhas StatefulSet 'name: SEARCH_MCP_TOKEN$'
 check "split: ... and CONTEXT7_API_KEY" dhas StatefulSet 'name: CONTEXT7_API_KEY$'
 check "split: the front has no file, no key, no MCP_ALLOW_INSECURE" \
-  dlacks Deployment 'extra-mcp|EXTRA_MCP|SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|MCP_ALLOW_INSECURE|checksum/'
+  dlacks Deployment 'extra-mcp|EXTRA_MCP|SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|MCP_ALLOW_INSECURE|checksum/extra'
 helm_mcp --set mcp.websearch.url=$search_url --set mcp.websearch.allowInsecure=true --set mcp.context7.enabled=true --set config.role=control-plane > "$out"
 check "control plane: no ConfigMap, no file, no key, no MCP_ALLOW_INSECURE" \
-  lacks 'kind: ConfigMap|extra-mcp|EXTRA_MCP|SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|MCP_ALLOW_INSECURE'
+  lacks 'extra-mcp|EXTRA_MCP|SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|MCP_ALLOW_INSECURE'
 check "control plane: the ExternalSecret copies no MCP key" dlacks ExternalSecret 'SEARCH_MCP_TOKEN|CONTEXT7_API_KEY|search_mcp_token|context7_api_key'
 helm_mcp --set mcp.websearch.url=$search_url --set mcp.websearch.allowInsecure=true --set github.auth=app --set github.app.id=1 --set github.app.installationId=2 \
   --set github.app.privateKeySecret=k --set runPods.allowCommandsNextToSecrets=true \
@@ -1014,7 +1107,7 @@ profiles_json() { doc ConfigMap "${1:-$out}" | awk '/^  model-profiles.json: \|$
 pjqt() { filter=$1; shift; profiles_json "$out" | jq -e "$@" "$filter" >/dev/null; }
 profiles_map='{"presets":{"quick":{"reasoningEffort":"low"}},"profiles":{"coder":{"preset":"quick","reasoningEfforts":["low","medium","high","max"],"reasoningWire":"reasoning_effort","maxOutputTokensLimit":131072},"small-chat":{"reasoningEfforts":[],"maxOutputTokensLimit":65536,"extraBody":{"enable_thinking":false}}}}'
 helm_profiles --set-json "config.modelProfiles=$profiles_map" > "$out"
-check "profiles: one ConfigMap, the profiles file" count '^kind: ConfigMap$' 1
+check "profiles: the settings and the profiles file, two ConfigMaps" count '^kind: ConfigMap$' 2
 check "profiles: it parses as JSON" pjqt '.'
 check "profiles: the presets and the models are the values" \
   pjqt '(.presets | keys == ["quick"]) and (.profiles | keys == ["coder","small-chat"])'
@@ -1257,7 +1350,8 @@ policy_has() { rdoc ValidatingAdmissionPolicy "$1" | grep -Fq -- "$2"; }
 
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
 check "run pods off: no run pod template, ServiceAccount, Role, PriorityClass, quota or admission policy" \
-  lacks '^kind: (ConfigMap|ServiceAccount|Role|RoleBinding|PriorityClass|ResourceQuota|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding)$'
+  lacks '^kind: (ServiceAccount|Role|RoleBinding|PriorityClass|ResourceQuota|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding)$'
+check "run pods off: the only ConfigMap is the settings" count '^kind: ConfigMap$' 1
 check "run pods off: none of RUN_ENVIRONMENT, RUN_POD_*, a service account or a mounted token" \
   lacks 'RUN_ENVIRONMENT|RUN_POD_|serviceAccountName|automountServiceAccountToken: true'
 check "run pods off: no git sandbox: no container, volume, mount, socket variable or projected token" \
@@ -1280,7 +1374,7 @@ check "run pods: one PriorityClass" count '^kind: PriorityClass$' 1
 check "run pods: one ResourceQuota" count '^kind: ResourceQuota$' 1
 check "run pods: one Role and one RoleBinding" count '^kind: (Role|RoleBinding)$' 2
 check "run pods: two ServiceAccounts, the coder's and the egress proxy's" count '^kind: ServiceAccount$' 2
-check "run pods: two ConfigMaps, the pod template and the egress proxy's allow-list" count '^kind: ConfigMap$' 2
+check "run pods: three ConfigMaps, the settings, the pod template and the egress proxy's allow-list" count '^kind: ConfigMap$' 3
 check "run pods: one ValidatingAdmissionPolicy and its binding" count '^kind: ValidatingAdmissionPolicy(Binding)?$' 2
 check "run pods: three NetworkPolicies, the coder's, the run pods' and the egress proxy's" count '^kind: NetworkPolicy$' 3
 check "run pods: one Deployment, the egress proxy (the combined topology has none else)" count '^kind: Deployment$' 1
@@ -1340,7 +1434,7 @@ check "coder: its own ServiceAccount" sts_of '^      serviceAccountName: coder$'
 check "coder: ... and the pod automounts no token (it is a volume of the coder container alone: the git sandbox section below)" \
   sts_of '^      automountServiceAccountToken: false$'
 check "coder: ... automountServiceAccountToken is never true in the pod" nosts 'automountServiceAccountToken: true'
-check "coder: RUN_ENVIRONMENT=kubernetes" sts_of 'value: kubernetes'
+check "coder: RUN_ENVIRONMENT=kubernetes" sts_of 'value: "kubernetes"'
 check "coder: the template file is the mounted one" sts_of 'value: "/etc/adam/run-pod/pod.yaml"'
 check "coder: the namespace is the pod's own (downward API)" sts_of 'fieldPath: metadata.namespace'
 check "coder: RUN_POD_INSTANCE is the release" sts_of 'name: RUN_POD_INSTANCE'
@@ -1548,7 +1642,7 @@ helm_rp --set mcp.context7.enabled=true --set a2a.cardSigning.secretName=sign \
   --set github.auth=app --set github.app.id=1 --set github.app.owners='{acme}' --set github.app.privateKeySecret=k > "$out"
 check "with an extra MCP server, a card-signing key and an App key mounted in the coder: the sandbox holds none of them" \
   gs_names volumeMounts 'work git-sandbox git-sandbox-tmp '
-check "... they are the coder's" coder_names volumeMounts 'work github-app extra-mcp run-pod kube-api-access git-sandbox card-signing '
+check "... they are the coder's" coder_names volumeMounts 'work config github-app extra-mcp run-pod kube-api-access git-sandbox card-signing '
 check "... and the sandbox has no variable from a Secret" gslacks 'secretKeyRef|secretName|envFrom'
 # The roles and topologies.
 helm_rp --set config.role=control-plane > "$out"
@@ -1839,7 +1933,7 @@ check "an existing claim is the one the run pod mounts" tpl 'claimName: mine'
 
 # A control plane starts no commands: nothing of it.
 helm_rp --set config.role=control-plane > "$out"
-check "control plane: no run pod objects" lacks '^kind: (ConfigMap|ServiceAccount|Role|RoleBinding|PriorityClass|ResourceQuota|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding)$'
+check "control plane: no run pod objects" lacks '^kind: (ServiceAccount|Role|RoleBinding|PriorityClass|ResourceQuota|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding)$'
 check "control plane: no RUN_ENVIRONMENT and no service account" lacks 'RUN_ENVIRONMENT|serviceAccountName'
 check "control plane: nothing of the egress proxy (it starts no commands)" lacks 'coder-egress|adam-egress|EGRESS_|_PROXY|_proxy|^kind: (Deployment|PodDisruptionBudget)$'
 helm_rp --set topology=split > "$out"
@@ -2121,7 +2215,7 @@ check "... the error says which value to set" says "$message" 'set runPods.allow
 # The deployments that need no acceptance: where a command cannot read the key.
 helm_key --set runPods.enabled=true > "$out"
 check "an App with run pods on renders without the acceptance" lacks "$accept"
-check "... the commands run in run pods: RUN_ENVIRONMENT=kubernetes" sts_of 'value: kubernetes'
+check "... the commands run in run pods: RUN_ENVIRONMENT=kubernetes" sts_of 'value: "kubernetes"'
 check "... the run pod template holds no key, App setting or mount of the key" notpl 'github-app|private-key|PRIVATE KEY|GITHUB_APP'
 check "... the key is mounted in the coder's container alone" chas 'mountPath: /var/run/secrets/github-app'
 helm_key --set topology=split --set runPods.enabled=true > "$out"
@@ -2143,14 +2237,14 @@ prod="$chart/examples/production.values.yaml"
 check "the production values render" helm template coder "$chart" --namespace coder-ns -f "$prod"
 helm template coder "$chart" --namespace coder-ns -f "$prod" > "$out"
 check "production: an App, the key a file (GITHUB_APP_PRIVATE_KEY_PATH)" \
-  dhas StatefulSet '^              value: /var/run/secrets/github-app/private-key.pem$'
+  dhas StatefulSet '^              value: "/var/run/secrets/github-app/private-key.pem"$'
 check "production: the App acts for its owners, no pin" dhas StatefulSet 'name: GITHUB_APP_OWNERS$'
 check "production: no $accept" lacks "$accept"
 check "production: the example does not accept the risk (the value is never true in the file)" \
   fails grep -Eq '^[[:space:]]*allowCommandsNextToSecrets:[[:space:]]*true' "$prod"
-check "production: RUN_ENVIRONMENT=kubernetes, the commands run in a pod of their own" sts_of 'value: kubernetes'
+check "production: RUN_ENVIRONMENT=kubernetes, the commands run in a pod of their own" sts_of 'value: "kubernetes"'
 check "production: the run pod template and its admission policy exist" \
-  count '^kind: (ConfigMap|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding)$' 4
+  count '^kind: (ConfigMap|ValidatingAdmissionPolicy|ValidatingAdmissionPolicyBinding)$' 5
 check "production: ... and the egress proxy, the only way out of a run pod: its Deployment ..." rhas Deployment coder-egress 'adam-egress'
 check "production: ... and the policy of the run pods that makes it so (no rule for the internet)" rlacks NetworkPolicy coder-run-pods 'ipBlock'
 check "production: the run pod template holds no key, App setting or mount of the key" notpl 'github-app|private-key|PRIVATE KEY|GITHUB_APP'
@@ -2161,7 +2255,7 @@ check "production: ... read-only" key_mount_readonly
 check "production: the GitHub MCP sidecar holds no key" slacks 'github-app|secretName|GITHUB_APP|PRIVATE KEY'
 check "production: the git sandbox is there and holds no key, no Secret and no token" gs '^          restartPolicy: Always$'
 check "production: ... the key is not in it" gslacks 'github-app|secretName|secretKeyRef|GITHUB_APP|PRIVATE KEY|private-key|kube-api-access'
-check "production: ... and the App's key is mounted in the coder alone" coder_names volumeMounts 'work github-app run-pod kube-api-access git-sandbox '
+check "production: ... and the App's key is mounted in the coder alone" coder_names volumeMounts 'work config github-app run-pod kube-api-access git-sandbox '
 check "production: no Secret object and no key in the render" lacks '^kind: Secret$|PRIVATE KEY'
 check "production: still never exposed" lacks '^kind: (Ingress|IngressRoute|HTTPRoute|Gateway)$|type: (LoadBalancer|NodePort)'
 check "production: no GITHUB_TOKEN anywhere (an App has none)" lacks 'GITHUB_TOKEN'
@@ -2497,5 +2591,157 @@ for bad in pool.maxConnections=1 pool.maxConnections=65536 pool.maxConnections=2
 done
 check "database.directUrlSecret as the DATABASE_URL Secret is refused" \
   fails db_refused --set database.enabled=false --set database.existingSecret.name=s --set database.directUrlSecret.name=s
+
+# --- The settings are a file (ADR 0099, slice C4) ---------------------------------------------------------------------
+# The chart renders the settings of the coder into an adam.yaml ConfigMap, mounted at /etc/adam/adam.yaml, rolls the
+# pods when it changes, and leaves in `env` the secrets, the per-pod values and config.extraEnv. These checks read the
+# render itself (rawdoc, rdhas, cfgflat), not the view of the checks above. A `check` takes one command, so each
+# check of several parts is a function.
+c4() { helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 "$@"; }
+# plain_env <Kind>: the variables of the coder container of that workload that carry a literal value, one a line.
+plain_env() {
+  rawdoc "$1" | awk '
+    /^      containers:$/ { c = 1 }
+    !c { next }
+    /^            - name: / { name = $3; next }
+    /^              value: / && name != "" { print name; name = "" }
+    /^              valueFrom:$/ { name = "" }'
+}
+# no_plain_env <Kind> <names allowed, blank-separated>: no variable of that workload carries a literal value but those.
+no_plain_env() {
+  _extra=$(plain_env "$1" | while read -r n; do case " $2 " in *" $n "*) ;; *) echo "$n" ;; esac; done)
+  [ -z "$_extra" ]
+}
+plain_env_is() { [ "$(plain_env "$1" | sort | tr '\n' ' ')" = "$2" ]; } # plain_env_is <Kind> <names, each followed by a space>
+cfg_has() { cfgflat "$1" | grep -Eq -- "$2"; }
+cfg_lacks() { ! cfgflat "$1" | grep -Eq -- "$2"; }
+cfg_n() { [ "$(cfgflat "$1" | grep -Ec -- "$2")" = "$3" ]; } # cfg_n <worker|front> <regex> <count>
+# keys_in_schema <worker|front>: the file has keys, and each is a key of the schema (the JSON object is one key).
+keys_in_schema() {
+  cfgflat "$1" | grep -q . && ! cfgflat "$1" | sed -E 's/=.*//; s/^(model\.extra_body)\..*/\1/' | grep -qvxFf "$schema_keys"
+}
+config_mount() { rawdoc "$1" | grep -A3 -E '^            - name: config$' | tr -d ' \n'; }
+checksum_of() { rawdoc "$1" "${2:-$out}" | grep checksum/config; }
+one_adam_yaml() { [ "$(rawdoc ConfigMap | grep -c '^  adam.yaml: |$')" = "$1" ]; }
+mount_line="-name:configmountPath:/etc/adam/adam.yamlsubPath:adam.yamlreadOnly:true"
+
+# The table of the chart is the schema's: the same variables, the same keys, the same kinds.
+schema="$chart/../../docs/reference/adam-coder.config.schema.json"
+schema_keys=$(mktemp)
+chart_table=$(mktemp)
+schema_table=$(mktemp)
+trap 'rm -f "$out" "$vals" "$docbuf" "$viewbuf" "$schema_keys" "$chart_table" "$schema_table"' EXIT
+sed -n '/^{{- define "coder.configKeys" }}$/,/^{{- end }}$/p' "$keytable" | grep -E '^[A-Z]' | sort > "$chart_table"
+jq -r '[ paths(type == "object" and has("x-adam-env")) as $p | getpath($p) as $v
+  | ($p | map(select(. != "properties")) | join(".")) as $k | ($v.type // null) as $t
+  | "\($v["x-adam-env"]) \($k) \(
+      if $t == "array" then "l" elif $t == "string" then "s"
+      elif $t == null and ($v.oneOf == null and $v.anyOf == null) then "j"
+      elif ($v.oneOf // $v.anyOf)[0].type == "integer" then "i"
+      elif ($v.oneOf // $v.anyOf)[0].type == "boolean" then "b" else "?" end)" ] | sort | .[]' "$schema" > "$schema_table"
+check "the chart's key table is the schema's (every variable, key and kind of adam-coder)" cmp -s "$chart_table" "$schema_table"
+jq -r '[ paths(type == "object" and has("x-adam-env")) as $p | $p | map(select(. != "properties")) | join(".") ] | sort | .[]' "$schema" > "$schema_keys"
+
+c4 > "$out"
+check "default: one ConfigMap holds adam.yaml, named <release>-config, and the StatefulSet mounts it" \
+  one_adam_yaml 1
+check "default: ... the volume is that ConfigMap" rdhas StatefulSet '^            name: coder-config$'
+check "default: it is mounted read-only at /etc/adam/adam.yaml, the path the binaries read without being told" \
+  [ "$(config_mount StatefulSet)" = "$mount_line" ]
+check "default: the file starts with the schema line an editor uses" \
+  [ "$(cfgtext worker | head -1)" = "# yaml-language-server: \$schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json" ]
+check "default: the pod carries checksum/config" rdhas StatefulSet '^        checksum/config: [0-9a-f]{64}$'
+default_sum=$(checksum_of StatefulSet)
+check "the checksum is the same for the same values" [ "$(c4 | checksum_of StatefulSet /dev/stdin)" = "$default_sum" ]
+check "a value that is a setting (config.workers) changes checksum/config" \
+  [ "$(c4 --set config.workers=7 | checksum_of StatefulSet /dev/stdin)" != "$default_sum" ]
+check "a value that is no setting (resources) does not" \
+  [ "$(c4 --set resources.limits.memory=9Gi | checksum_of StatefulSet /dev/stdin)" = "$default_sum" ]
+check "default: no non-secret setting is left in env, not even one (ROLE and RUN_POD_INSTANCE are the per-pod ones)" \
+  no_plain_env StatefulSet "ROLE RUN_POD_INSTANCE"
+check "default: ... and none is, in fact: nothing per pod is rendered" plain_env_is StatefulSet ""
+check "default: the settings are in the file, typed: a number, a boolean, a list" \
+  [ "$(cfgtext worker | grep -cE '^workers: 4$|^  pr_draft: false$|^  allowed_repo_hosts:$')" = 3 ]
+check "default: the secrets are still secretKeyRefs: the model key, the GitHub token, the A2A tokens, the database" \
+  [ "$(rawdoc StatefulSet | grep -cE '^                  key: (MODEL_API_KEY|GITHUB_TOKEN|A2A_BEARER_TOKENS|uri)$')" = 4 ]
+check "default: ... and the file names each as a \${VAR} reference, never a value" \
+  cfg_n worker '^(model\.api_key=\$\{MODEL_API_KEY\}|github\.token=\$\{GITHUB_TOKEN\}|a2a\.bearer_tokens=\$\{A2A_BEARER_TOKENS\}|database\.url=\$\{DATABASE_URL\})$' 4
+check "default: every key of the file is a key of the schema" keys_in_schema worker
+
+# Every topology and role has its file; a pod that reads settings mounts its own.
+c4 --set topology=split > "$out"
+check "split: two ConfigMaps hold adam.yaml, the worker's and the front's" one_adam_yaml 2
+split_mounts() {
+  rdhas StatefulSet '^            name: coder-config$' && rdhas Deployment '^            name: coder-front-config$' \
+    && [ "$(config_mount Deployment)" = "$mount_line" ] && [ "$(config_mount StatefulSet)" = "$mount_line" ]
+}
+check "split: the worker mounts coder-config and the front coder-front-config, each read-only at /etc/adam/adam.yaml" split_mounts
+split_checksums() {
+  [ "$(checksum_of StatefulSet | wc -l)" = 1 ] && [ "$(checksum_of Deployment | wc -l)" = 1 ] \
+    && [ "$(checksum_of StatefulSet)" != "$(checksum_of Deployment)" ]
+}
+check "split: each pod has one checksum/config, and they differ (the front reads less)" split_checksums
+check "split: only ROLE stays in the env of the front" plain_env_is Deployment "ROLE "
+check "split: ... and of the worker" plain_env_is StatefulSet "ROLE "
+check "split: the front's file has no model, GitHub or workspace key" cfg_lacks front '^(model|github|coder)\.'
+check "split: ... the worker's has no public URL, push or card signing (it serves no A2A)" cfg_lacks worker '^a2a\.(public_url|push|card_signing)'
+check "split: ... and both files are keys of the schema" keys_in_schema front
+check "split: ... also the worker's" keys_in_schema worker
+c4 --set topology=split --set config.maxParallelToolCalls=6 > "$out"
+check "split: a setting both read is in both files (the front)" cfg_n front '^limits\.max_parallel_tool_calls=6$' 1
+check "split: ... and the worker's" cfg_n worker '^limits\.max_parallel_tool_calls=6$' 1
+c4 --set config.role=control-plane > "$out"
+check "a control plane has one file" one_adam_yaml 1
+check "a control plane's file has no model, GitHub or workspace key" cfg_lacks worker '^(model|github|coder)\.'
+check "a control plane keeps ROLE in the env, and only it" plain_env_is StatefulSet "ROLE "
+c4 --set config.role=worker > "$out"
+check "the worker role has its file, with the model" cfg_n worker '^model\.alias=' 1
+check "the worker role keeps ROLE in the env, and only it" plain_env_is StatefulSet "ROLE "
+
+# Per-pod values stay variables: the pod's own name, the release, the namespace.
+c4 --set workspace.placement=isolated --set replicaCount=2 > "$out"
+worker_id_stays() {
+  rdhas StatefulSet '^            - name: WORKER_ID$' && rdhas StatefulSet '^                  fieldPath: metadata.name$' \
+    && cfg_lacks worker 'worker_id'
+}
+check "WORKER_ID stays a variable of the pod (a file shared by the pods cannot hold its own name)" worker_id_stays
+c4 --set runPods.enabled=true > "$out"
+run_pod_per_pod() {
+  plain_env_is StatefulSet "RUN_POD_INSTANCE " && rdhas StatefulSet '^                  fieldPath: metadata.namespace$' \
+    && cfg_lacks worker '^run_pod\.(instance|namespace)=' && cfg_has worker '^run_pod\.container='
+}
+check "run pods: RUN_POD_INSTANCE and the pod's namespace stay variables, the other RUN_POD_* are in the file" run_pod_per_pod
+check "run pods: one mount of adam.yaml, in the coder container (the git sandbox and the run pods read none)" \
+  [ "$(rawdoc StatefulSet | grep -c 'mountPath: /etc/adam/adam.yaml')" = 1 ]
+
+# The environment is the layer above the file: config.extraEnv is still rendered as a variable of the pod, and the file
+# keeps its key (the binary reads the environment last, so the variable wins).
+c4 --set-string config.extraEnv.WORKERS=9 --set-string config.extraEnv.MODEL_AUTH=device > "$out"
+check "extraEnv: WORKERS and MODEL_AUTH are variables of the pod" plain_env_is StatefulSet "MODEL_AUTH WORKERS "
+check "extraEnv: ... with the values given" [ "$(rawdoc StatefulSet | env_value WORKERS)" = 9 ]
+check "extraEnv: ... and the file still has its own workers, which the variable beats" cfg_n worker '^workers=4$' 1
+c4 --set topology=split --set-string config.extraEnv.MAX_PARALLEL_TOOL_CALLS=3 > "$out"
+check "extraEnv: on the split front, ROLE and the variable are what is in env" plain_env_is Deployment "MAX_PARALLEL_TOOL_CALLS ROLE "
+
+# A rich render: every key it writes is a key of the schema, and no secret is a value in the file.
+c4 -f "$prod" > "$out"
+check "production values: every key of the file is a key of the schema" keys_in_schema worker
+secrets_are_references() {
+  cfg_has worker '^model\.api_key=' && ! cfgflat worker \
+    | grep -E '^(model\.api_key|github\.token|a2a\.bearer_tokens|database\.url|database\.direct_url|memory\.url|memory\.promotion\.token|activity\.bearer_tokens)=' \
+    | grep -qv '=\${[A-Z0-9_]*}$'
+}
+check "production values: no secret has a literal in the file, each is a \${VAR} reference" secrets_are_references
+prod_extra=$(awk '/^  extraEnv:/ { on = 1; next } on && /^    [A-Z_]+:/ { sub(":", "", $1); printf "%s ", $1; next } on && !/^    / { on = 0 }' "$prod")
+check "production values: only ROLE, RUN_POD_INSTANCE and the extraEnv of the values are plain variables" \
+  no_plain_env StatefulSet "ROLE RUN_POD_INSTANCE $prod_extra"
+for g in combined run-pods a2a-split cache database-pool; do
+  cp "$chart/tests/golden/$g.yaml" "$out"
+  check "golden $g: no non-secret setting is left in the StatefulSet's env" no_plain_env StatefulSet "ROLE RUN_POD_INSTANCE"
+  check "golden $g: every key of its file is a key of the schema" keys_in_schema worker
+done
+cp "$chart/tests/golden/a2a-split.yaml" "$out"
+check "golden a2a-split: the front's file too, and only ROLE in the front's env" keys_in_schema front
+check "golden a2a-split: ... only ROLE" plain_env_is Deployment "ROLE "
 
 if [ "$fail" -eq 0 ]; then echo "render checks passed"; else echo "render checks FAILED"; exit 1; fi

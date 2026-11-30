@@ -20,10 +20,11 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
+        checksum/config: {{ include (print $.Template.BasePath "/front-config-configmap.yaml") . | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
@@ -47,59 +48,14 @@ spec:
             {{- with (include "coder.activityPort" . | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
+          {{- $env := (include "coder.frontEnvSplit" . | fromJson).env }}
           env:
-            - name: LISTEN_ADDR
-              value: "0.0.0.0:8080"
-            - name: ROLE
-              value: "control-plane"
-            - name: PUBLIC_URL
-              value: {{ include "coder.publicUrl" . | quote }}
-            {{- with include "coder.maxAccessTier" . }}
-            {{- /* accessTiers.max: the front declares the tiers up to it on the card and refuses a higher one. */}}
-            - name: MAX_ACCESS_TIER
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.uploadsInlineMaxBytes" . }}
-            {{- /* uploads.inlineMaxBytes: the largest upload the card lists (uploads/v1). Nothing is rendered for the default. */}}
-            - name: UPLOADS_INLINE_MAX_BYTES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.maxParallelToolCalls" . }}
-            {{- /* config.maxParallelToolCalls: read by every role, so the control plane holds a person's start.config to the same bound the workers apply (ADR 0054). Unset: the binary's 10. */}}
-            - name: MAX_PARALLEL_TOOL_CALLS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with (include "coder.sessionEnv" . | trim) }}
-            {{- . | nindent 12 }}
+            {{- with $env }}
+            {{- include "coder.envItems" . | trim | nindent 12 }}
             {{- end }}
             {{- range $name, $value := .Values.config.extraEnv }}
             - name: {{ $name }}
               value: {{ $value | quote }}
-            {{- end }}
-            {{- with (include "coder.otelEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- include "coder.databaseUrlEnv" . | nindent 12 }}
-            {{- with (include "coder.databasePoolEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- with (include "coder.turnSigningEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- if .Values.externalSecrets.enabled }}
-            - name: A2A_BEARER_TOKENS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: A2A_BEARER_TOKENS
-            {{- end }}
-            {{- /* a2a.*: the optional A2A features, off by default. */}}
-            {{- with (include "coder.a2aEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- /* activity.*: its listener and its own tokens, from the Secret that was named. */}}
-            {{- with (include "coder.activityEnv" . | trim) }}
-            {{- . | nindent 12 }}
             {{- end }}
           startupProbe:
             httpGet:
@@ -122,8 +78,11 @@ spec:
             timeoutSeconds: 3
           resources:
             {{- toYaml .Values.front.resources | nindent 12 }}
-          {{- if or (include "coder.a2aCardSigning" .) (include "coder.turnSigning" .) }}
           volumeMounts:
+            - name: config
+              mountPath: {{ include "coder.configFile" . }}
+              subPath: adam.yaml
+              readOnly: true
             {{- if include "coder.a2aCardSigning" . }}
             - name: card-signing
               mountPath: {{ include "coder.a2aCardSigningDir" . }}
@@ -134,9 +93,12 @@ spec:
               mountPath: {{ include "coder.turnSigningDir" . }}
               readOnly: true
             {{- end }}
-          {{- end }}
-      {{- if or (include "coder.a2aCardSigning" .) (include "coder.turnSigning" .) }}
       volumes:
+        - name: config
+          configMap:
+            name: {{ include "coder.frontConfigMapName" . }}
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
         {{- if include "coder.a2aCardSigning" . }}
         - name: card-signing
           secret:
@@ -162,7 +124,6 @@ spec:
                 path: verify-keys.json
               {{- end }}
         {{- end }}
-      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

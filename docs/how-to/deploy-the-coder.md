@@ -249,6 +249,25 @@ processes are gone. The chart's bump is a convenience for a deployment that does
 Graceful shutdown gets 120 seconds. On SIGTERM the workers finish the steps they are in. A step cut short by
 SIGKILL is taken over once its lease expires.
 
+## Read and change the settings
+
+The chart renders the settings into an `adam.yaml` ConfigMap, `<release>-config`, and mounts it at `/etc/adam/adam.yaml`.
+The pod's environment keeps only the secrets, `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE`, and
+`config.extraEnv` ([ADR 0099](../decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
+Your values do not change: `config.workers` is still `config.workers`, and it lands in the file as `workers`.
+
+| You want to | Do |
+|---|---|
+| See what the pod runs with | `kubectl exec <pod> -- adam-coder config print --sources` (each secret is `<redacted>`, each value says if it came from the file or the environment) |
+| Read the file | `kubectl get configmap <release>-config -o jsonpath='{.data.adam\.yaml}'` |
+| Change a setting | change the value and `helm upgrade`: the pod template carries `checksum/config`, so the pods roll. The file is read at start only |
+| Fix one setting at once, without a rollout of the chart | `kubectl set env statefulset/<release>-coder WORKERS=2`: the environment wins over the file. Put it in `config.extraEnv` afterwards, or the next `helm upgrade` removes it |
+| Check a values file before you apply it | `helm template ... | ` the `adam.yaml` of the ConfigMap, then `adam-coder config check --config <file>` with the secrets' variables set |
+
+A pod that exits **78** after an upgrade names the key or the variable at fault on standard error, before logging starts. A file
+that the chart rendered and the binary refuses is a bug of the chart: `render-check.sh` and the image job of `coder.yml` check
+each rendered file with `adam-coder config check`.
+
 ## The database behind a pooler
 
 Run PgBouncer (or a CloudNativePG `Pooler`) in **transaction mode** in front of the database and the coder works
@@ -442,7 +461,7 @@ to check it: [Releases](releases.md).
   fetches over plain HTTP or from a host that is not listed, fails. An allowed host still accepts what a run sends it
   with its own credential, and domain fronting is not seen
   ([ADR 0042](../decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)).
-* The model gateway's URL is not a credential: kept out of git, it is still in the pod's environment and the
-  startup log.
+* The model gateway's URL is not a credential: kept out of git, it is still in the pod (in `adam.yaml`, or in the
+  environment when it comes from a Secret) and the startup log.
 
 Full list and the verified/unverified facts: [chart README](../../deploy/coder/README.md#known-risks).

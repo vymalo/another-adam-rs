@@ -1,0 +1,13 @@
+{{- if eq .Values.topology "split" }}
+# topology=split: the settings of the control plane, which reads fewer than the worker (no model, GitHub or
+# workspace), so it has a file of its own (ADR 0099, slice C4).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "coder.frontConfigMapName" . }}
+  labels:
+    {{- include "coder.frontLabels" . | nindent 4 }}
+data:
+  adam.yaml: |
+    {{- include "coder.configYaml" (include "coder.frontEnvSplit" .) | nindent 4 }}
+{{- end }}
