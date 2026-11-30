@@ -161,3 +161,9 @@ T1 starts only after the pull request of 0094 has merged: the model must agree w
 - **`loom` for the stores.** It cannot model a server or an async runtime.
 - **Absolute latency limits.** A shared runner moves a latency by 2x between two runs of the same code; a ratio to a reference read does not.
 - **Retrying a red run until green.** It hides the race the suite exists to find.
+
+## Amended 2026-11-30: T5 built
+
+`stronger.yml`, `tools/stronger-tests.sh`, the nextest profile `stronger` and the issue job exist. The workflow runs on `main`, on `fix/tests/**` and by hand, and runs
+what exists today (the property and race suites of the four adapters; faults, budgets and Redis follow with T3, T4 and T6). A push to `fix/tests/**` cancels the
+run it supersedes; `main` is not cancelled while running. The issue is opened and closed by `main`'s runs (and by a manual run that asks for it, to try the loop on a branch), not by a `fix/tests/**` push.
