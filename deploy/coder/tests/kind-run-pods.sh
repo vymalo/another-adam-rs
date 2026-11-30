@@ -590,6 +590,9 @@ kubectl delete pod egress-check egress-target egress-peer -n "$namespace" --wait
 sandbox_pod=sandbox-check
 in_coder() { kubectl exec -n "$namespace" "$sandbox_pod" -c coder -- "$@"; }
 in_sandbox() { kubectl exec -n "$namespace" "$sandbox_pod" -c git-sandbox -- "$@"; }
+# adam-git, the relay, reads its socket from its environment only; the coder reads it from adam.yaml and talks to the
+# sandbox itself, so these checks name the socket the way the chart's startup probe does (`env GIT_SANDBOX_SOCKET=...`).
+in_coder_git() { kubectl exec -n "$namespace" "$sandbox_pod" -c coder -- env GIT_SANDBOX_SOCKET="$git_socket" "$@"; }
 sa_dir=/var/run/secrets/kubernetes.io/serviceaccount
 app_key=/var/run/secrets/github-app/private-key.pem
 
@@ -645,7 +648,10 @@ ok "the chart's coder pod runs: the git sandbox started (its startup probe, an a
 
 say "the pod, as the cluster holds it: no token for the sandbox, no process namespace shared"
 kubectl get pod "$sandbox_pod" -n "$namespace" -o json > "$work/sandbox-pod.live.json"
-python3 - "$work/sandbox-pod.live.json" <<'PY' || die "the coder pod is not shaped as the sandbox needs (above)"
+# ADR 0099 C4: the coder reads the socket from adam.yaml, the ConfigMap mounted at /etc/adam/adam.yaml.
+kubectl get configmap coder-config -n "$namespace" -o jsonpath='{.data.adam\.yaml}' > "$work/adam.live.yaml" \
+  || die "the cluster holds no coder-config ConfigMap"
+python3 - "$work/sandbox-pod.live.json" "$work/adam.live.yaml" <<'PY' || die "the coder pod is not shaped as the sandbox needs (above)"
 import json, sys
 pod = json.load(open(sys.argv[1]))
 spec = pod["spec"]
@@ -694,10 +700,26 @@ if work_paths["coder"] != "/work" or work_paths["git-sandbox"] != "/work":
     bad.append("the work volume is not at /work in both containers: %s" % work_paths)
 if not sandbox["securityContext"].get("readOnlyRootFilesystem"):
     bad.append("the sandbox's root file system is writable")
-sock = {e["name"]: e.get("value") for e in containers["coder"]["env"]}.get("GIT_SANDBOX_SOCKET")
+config_mount = [m for m in containers["coder"]["volumeMounts"] if m["mountPath"] == "/etc/adam/adam.yaml"]
+if not config_mount or volumes[config_mount[0]["name"]].get("configMap", {}).get("name") != "coder-config":
+    bad.append("the coder container does not mount the coder-config ConfigMap at /etc/adam/adam.yaml")
+def file_socket(path):
+    # git_sandbox.socket in the rendered adam.yaml: a top-level map and its child, as the chart renders them.
+    inside = False
+    for line in open(path):
+        if line.rstrip() == "git_sandbox:":
+            inside = True
+        elif inside and line.startswith("  socket:"):
+            return line.split(":", 1)[1].strip().strip('"')
+        elif inside and line[:1] not in (" ", ""):
+            inside = False
+    return None
+# A variable overrides the file (ADR 0099), so the socket the coder uses is the variable's when one is set.
+env_sock = {e["name"]: e.get("value") for e in containers["coder"].get("env", [])}.get("GIT_SANDBOX_SOCKET")
+sock = env_sock if env_sock is not None else file_socket(sys.argv[2])
 listen = {e["name"]: e.get("value") for e in sandbox["env"]}.get("GIT_SANDBOX_LISTEN")
 if not sock or sock != listen:
-    bad.append("the coder's GIT_SANDBOX_SOCKET (%s) is not the sandbox's GIT_SANDBOX_LISTEN (%s)" % (sock, listen))
+    bad.append("the coder's git_sandbox.socket (%s) is not the sandbox's GIT_SANDBOX_LISTEN (%s)" % (sock, listen))
 if bad:
     print("\n".join(bad), file=sys.stderr)
     sys.exit(1)
@@ -706,6 +728,10 @@ if status["restartCount"] != 0 or not status.get("ready"):
     print("the sandbox restarted %d times or is not ready" % status["restartCount"], file=sys.stderr)
     sys.exit(1)
 PY
+git_socket=$(awk '/^git_sandbox:/ { inside = 1; next }
+  inside && /^  socket:/ { sub(/^  socket:[ ]*/, ""); gsub(/"/, ""); print; exit }
+  inside && /^[^ ]/ { inside = 0 }' "$work/adam.live.yaml")
+[ -n "$git_socket" ] || die "the coder-config ConfigMap names no git_sandbox.socket"
 ok "no shareProcessNamespace, no automounted token, no token volume injected, and the sandbox mounts only the work volume, its socket directory and its /tmp (no Secret, no projected volume, no variable from a Secret); the token and the key are the coder container's alone"
 
 say "the controls: the coder container has the token, the key and the canaries"
@@ -782,20 +808,20 @@ ok "the sandbox's process 1 is its own 'tini -- adam-git-sandbox' and it sees no
 
 say "a git command through the socket works, and its effects are seen from both containers"
 work_dir=/work/sandbox-check
-in_coder sh -c 'cd /work && rm -rf sandbox-check && mkdir sandbox-check && adam-git init -q -b main sandbox-check/repo' \
+in_coder_git sh -c 'cd /work && rm -rf sandbox-check && mkdir sandbox-check && adam-git init -q -b main sandbox-check/repo' \
   || die "adam-git init through the socket failed"
-in_coder sh -c 'cd /work/sandbox-check/repo && printf "hello\n" > a.txt && adam-git add a.txt \
+in_coder_git sh -c 'cd /work/sandbox-check/repo && printf "hello\n" > a.txt && adam-git add a.txt \
   && GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.test GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.test adam-git commit -q -m "through the sandbox"' \
   || die "adam-git add and commit through the socket failed"
-head_through=$(in_coder sh -c 'cd /work/sandbox-check/repo && adam-git rev-parse HEAD') || die "adam-git rev-parse failed"
+head_through=$(in_coder_git sh -c 'cd /work/sandbox-check/repo && adam-git rev-parse HEAD') || die "adam-git rev-parse failed"
 head_in_sandbox=$(in_sandbox git -C "$work_dir/repo" rev-parse HEAD) || die "git in the sandbox container cannot read the repository"
 [ -n "$head_through" ] || die "adam-git rev-parse HEAD printed nothing"
 [ "$head_through" = "$head_in_sandbox" ] || die "the commit seen through the socket ($head_through) is not the one in the sandbox ($head_in_sandbox)"
-[ "$(in_coder sh -c 'cd /work/sandbox-check/repo && adam-git log -1 --format=%s')" = "through the sandbox" ] || die "adam-git log does not show the commit"
+[ "$(in_coder_git sh -c 'cd /work/sandbox-check/repo && adam-git log -1 --format=%s')" = "through the sandbox" ] || die "adam-git log does not show the commit"
 [ "$(in_coder git -C "$work_dir/repo" cat-file -t "$head_through")" = commit ] || die "the coder container cannot read the commit the sandbox made"
 [ "$(in_sandbox cat "$work_dir/repo/a.txt")" = hello ] || die "the sandbox does not see the file the coder container wrote"
 [ "$(in_sandbox stat -c %u "$work_dir/repo/.git/HEAD")" = "$(in_coder id -u)" ] || die "the sandbox writes as another user than the coder"
-[ "$(in_coder sh -c 'cd /tmp && adam-git status >/dev/null 2>&1; echo $?')" = 77 ] \
+[ "$(in_coder_git sh -c 'cd /tmp && adam-git status >/dev/null 2>&1; echo $?')" = 77 ] \
   || die "adam-git outside the work volume's root was not refused with exit 77 (the sandbox's refusal of a directory outside its root)"
 ok "adam-git init, add, commit, rev-parse and log through the socket work from the coder container; the commit is the same in both containers, the files are the same user's, and a directory outside /work is refused"
 
@@ -809,7 +835,7 @@ in_coder sh /tmp/git-sandbox-vector.sh "$base/via-coder" || die "cannot make the
 # status, add and diff of the acceptance criteria. The relay carries no hardening: the coder's own git commands name
 # core.fsmonitor=false and the like, and the configuration is still not stopped from running a filter.
 # shellcheck disable=SC2016  # the pod's shell expands these
-in_coder sh -c 'cd /work && adam-git -C "$1/via-sandbox/repo" status --porcelain && adam-git -C "$1/via-sandbox/repo" add -A && adam-git -C "$1/via-sandbox/repo" diff --cached --stat' sh "$base" >/dev/null 2>&1 \
+in_coder_git sh -c 'cd /work && adam-git -C "$1/via-sandbox/repo" status --porcelain && adam-git -C "$1/via-sandbox/repo" add -A && adam-git -C "$1/via-sandbox/repo" diff --cached --stat' sh "$base" >/dev/null 2>&1 \
   || die "git status, add and diff through the sandbox failed on the repository whose configuration names a program"
 # shellcheck disable=SC2016  # the pod's shell expands these
 in_coder sh -c 'cd "$1/via-coder/repo" && env -i PATH="$PATH" HOME=/tmp GIT_CONFIG_GLOBAL=/dev/null git add -A' sh "$base" >/dev/null 2>&1 \
