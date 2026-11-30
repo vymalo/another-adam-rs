@@ -11,8 +11,9 @@
 use adam_memory::{Candidate, PromotionPolicy};
 use serde::{Deserialize, Serialize};
 
-/// The URI of the extension: a card declares it, a request activates it.
-pub const PROMOTION_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/promotion/v1";
+/// The URI of the extension: a card declares it, a request activates it. It lives with the other
+/// extension URIs in `adam-a2a` (slice P4) and is re-exported here, where it always was.
+pub use adam_a2a::PROMOTION_EXTENSION;
 
 /// The `schema` of a request.
 pub const REQUEST_SCHEMA: &str = "adam.promotion.request/v1";

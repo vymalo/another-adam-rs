@@ -259,7 +259,7 @@ id must not answer a second pass of the same period over other candidates with t
 * **Not wired.** The binaries still refuse `MEMORY_PROMOTION=a2a` at startup (P2): no durable `Evidence` store exists, so a pass
   would forget its evidence at each restart. The first adapter that has one adds `A2aPass`, built from
   `MEMORY_PROMOTION_URL` and `_TOKEN`, to `serve`. No variable, chart value or key-table row changed in P3.
-* **Not done (P4):** the extension in `adam-a2a`'s card and skill, a sample delegate in `dev/`, the e2e script.
+* **Done in P4:** the extension in `adam-a2a`, its place in the skill, a sample delegate and the e2e script (below).
 
 **Change record (aa-ssdlc).** *Intent:* a pass can be judged by another A2A agent; users: deployments that want the
 judgement elsewhere; out of scope: wiring, the sample delegate, the card. *Risk tier:* **high** (a new public wire, an outbound
@@ -294,6 +294,42 @@ timeout `no_answer_in_time_is_transient_and_cancels_the_task`; invalid answers `
 `.ok()`) fails `a_suggestion_that_fails_a_check_is_refused_alone`; accepting a changed root cause fails it and
 `a_refused_suggestion_leaves_the_candidate_judged_again`; making a refused suggestion fail the whole answer fails both too.
 All reverted.
+
+## Slice P4 built (2026-11-30)
+
+**What.** `PROMOTION_EXTENSION` and `ExtensionConfig::promotion()` live in `crates/adam-a2a/src/extensions.rs` with the other
+URIs (the constant moved there from `adam-memory-a2a`'s `wire`, which re-exports it, so no path changed). The skill
+`adam-a2a-extensions` and both `reference/extensions.md` pages have the row (nineteen extensions now). The sample delegate is
+`dev/promotion-delegate/main.rs`, the runner `dev/promotion-delegate/run_pass.rs` and the script `dev/promotion-e2e.sh`.
+
+**The sample is a Rust example, not an agent folder and not a WireMock mapping.** A folder is served by `adam-agent`, whose
+answer is a model's: it cannot return a fixed `DataPart` of `adam.promotion.verdicts/v1` that names the pass id and each promotion
+id of the request, so the e2e could not know the answer. A WireMock mapping could echo ids by templating, but it would have to
+play the card, `SendMessage` and `GetTask` of A2A by hand and would drift from the real wire. The example is the same
+`adam-a2a` server the fake delegate of the tests uses, so its card, auth and extension activation are the real ones. It is two
+`[[example]]` entries of `adam-memory-a2a` whose `path` points into `dev/`; it adds no crate and no dependency (`adam-a2a` is a
+normal dependency of `adam-memory-a2a` now, without its server feature).
+
+**The e2e runs one pass of `A2aPass`, not of `adam-agent` or `adam-coder`.** The binaries still refuse `MEMORY_PROMOTION=a2a`
+(P2: no durable `Evidence` store), so a pass cannot run in them. The runner builds the pass from the parts they will use. The
+first change that wires `A2aPass` into `serve` should point the script at the real binary.
+
+**Interop finding.** A task's data crosses A2A as a protobuf `Struct`, which has only doubles: a count arrives as `6.0`, and
+`serde` refuses it for a `u64`. The wire structs of `adam-memory-a2a` now read a whole double as that number (see the crate's
+*Numbers on the wire*), so `PromotionRequest` can be read back on the server side. The sample still reads the request as JSON and
+the counts as numbers, which a delegate in another language must do too. The skill says so.
+
+**CI.** No e2e script is in `ci.yml`; those of `coder.yml` need the image and compose. `dev/promotion-e2e.sh` needs only cargo,
+curl and jq and could be a step of the Rust job; it is not wired (the slice's gate is that the script runs one pass).
+
+**Gates.** *The card of the sample declares it:* the script reads `.capabilities.extensions` of the card over HTTP and fails if
+the URI is missing. *The e2e script runs one pass:* `ok` lines for the promoted lesson (the delegate's text, `review=delegate:`),
+the rejection with the delegate's reason, no deferral, the watermark, one lesson in L2 and a wrong token that writes nothing.
+The unit test `the_promotion_entry_is_the_adrs_word_for_word` holds the URI word for word.
+
+**Change record (aa-ssdlc).** *Risk tier:* **medium** (a public constant and constructor in `adam-a2a`, additive; a dev-only
+sample; no change to the pass, the wire or any deployment). Proposed, not lowered from anything. The sample takes a bearer
+token (a dummy by default) and binds loopback by default.
 
 ## Slice P5 built (2026-11-30)
 
