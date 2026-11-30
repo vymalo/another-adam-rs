@@ -17,7 +17,7 @@ use adam_a2a::{
 use adam_cell::Cell;
 use adam_memory::{Deferral, DynPromotionPass, PassError, PassInput, PassReport, PromotionPass};
 use adam_memory_a2a::wire::{
-    Decision, MEDIA_TYPE, PROMOTION_EXTENSION, PromotionVerdicts, VERDICTS_SCHEMA, WireVerdict,
+    Decision, MEDIA_TYPE, PROMOTION_EXTENSION, PromotionVerdicts, WireVerdict,
 };
 use adam_memory_testkit::{Say, Script};
 use async_trait::async_trait;
