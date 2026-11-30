@@ -590,6 +590,9 @@ kubectl delete pod egress-check egress-target egress-peer -n "$namespace" --wait
 sandbox_pod=sandbox-check
 in_coder() { kubectl exec -n "$namespace" "$sandbox_pod" -c coder -- "$@"; }
 in_sandbox() { kubectl exec -n "$namespace" "$sandbox_pod" -c git-sandbox -- "$@"; }
+# adam-git, the relay, reads its socket from its environment only; the coder reads it from adam.yaml and talks to the
+# sandbox itself, so these checks name the socket the way the chart's startup probe does (`env GIT_SANDBOX_SOCKET=...`).
+in_coder_git() { kubectl exec -n "$namespace" "$sandbox_pod" -c coder -- env GIT_SANDBOX_SOCKET="$git_socket" "$@"; }
 sa_dir=/var/run/secrets/kubernetes.io/serviceaccount
 app_key=/var/run/secrets/github-app/private-key.pem
 
@@ -725,6 +728,10 @@ if status["restartCount"] != 0 or not status.get("ready"):
     print("the sandbox restarted %d times or is not ready" % status["restartCount"], file=sys.stderr)
     sys.exit(1)
 PY
+git_socket=$(awk '/^git_sandbox:/ { inside = 1; next }
+  inside && /^  socket:/ { sub(/^  socket:[ ]*/, ""); gsub(/"/, ""); print; exit }
+  inside && /^[^ ]/ { inside = 0 }' "$work/adam.live.yaml")
+[ -n "$git_socket" ] || die "the coder-config ConfigMap names no git_sandbox.socket"
 ok "no shareProcessNamespace, no automounted token, no token volume injected, and the sandbox mounts only the work volume, its socket directory and its /tmp (no Secret, no projected volume, no variable from a Secret); the token and the key are the coder container's alone"
 
 say "the controls: the coder container has the token, the key and the canaries"
@@ -801,20 +808,20 @@ ok "the sandbox's process 1 is its own 'tini -- adam-git-sandbox' and it sees no
 
 say "a git command through the socket works, and its effects are seen from both containers"
 work_dir=/work/sandbox-check
-in_coder sh -c 'cd /work && rm -rf sandbox-check && mkdir sandbox-check && adam-git init -q -b main sandbox-check/repo' \
+in_coder_git sh -c 'cd /work && rm -rf sandbox-check && mkdir sandbox-check && adam-git init -q -b main sandbox-check/repo' \
   || die "adam-git init through the socket failed"
-in_coder sh -c 'cd /work/sandbox-check/repo && printf "hello\n" > a.txt && adam-git add a.txt \
+in_coder_git sh -c 'cd /work/sandbox-check/repo && printf "hello\n" > a.txt && adam-git add a.txt \
   && GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.test GIT_COMMITTER_NAME=ci GIT_COMMITTER_EMAIL=ci@example.test adam-git commit -q -m "through the sandbox"' \
   || die "adam-git add and commit through the socket failed"
-head_through=$(in_coder sh -c 'cd /work/sandbox-check/repo && adam-git rev-parse HEAD') || die "adam-git rev-parse failed"
+head_through=$(in_coder_git sh -c 'cd /work/sandbox-check/repo && adam-git rev-parse HEAD') || die "adam-git rev-parse failed"
 head_in_sandbox=$(in_sandbox git -C "$work_dir/repo" rev-parse HEAD) || die "git in the sandbox container cannot read the repository"
 [ -n "$head_through" ] || die "adam-git rev-parse HEAD printed nothing"
 [ "$head_through" = "$head_in_sandbox" ] || die "the commit seen through the socket ($head_through) is not the one in the sandbox ($head_in_sandbox)"
-[ "$(in_coder sh -c 'cd /work/sandbox-check/repo && adam-git log -1 --format=%s')" = "through the sandbox" ] || die "adam-git log does not show the commit"
+[ "$(in_coder_git sh -c 'cd /work/sandbox-check/repo && adam-git log -1 --format=%s')" = "through the sandbox" ] || die "adam-git log does not show the commit"
 [ "$(in_coder git -C "$work_dir/repo" cat-file -t "$head_through")" = commit ] || die "the coder container cannot read the commit the sandbox made"
 [ "$(in_sandbox cat "$work_dir/repo/a.txt")" = hello ] || die "the sandbox does not see the file the coder container wrote"
 [ "$(in_sandbox stat -c %u "$work_dir/repo/.git/HEAD")" = "$(in_coder id -u)" ] || die "the sandbox writes as another user than the coder"
-[ "$(in_coder sh -c 'cd /tmp && adam-git status >/dev/null 2>&1; echo $?')" = 77 ] \
+[ "$(in_coder_git sh -c 'cd /tmp && adam-git status >/dev/null 2>&1; echo $?')" = 77 ] \
   || die "adam-git outside the work volume's root was not refused with exit 77 (the sandbox's refusal of a directory outside its root)"
 ok "adam-git init, add, commit, rev-parse and log through the socket work from the coder container; the commit is the same in both containers, the files are the same user's, and a directory outside /work is refused"
 
@@ -828,7 +835,7 @@ in_coder sh /tmp/git-sandbox-vector.sh "$base/via-coder" || die "cannot make the
 # status, add and diff of the acceptance criteria. The relay carries no hardening: the coder's own git commands name
 # core.fsmonitor=false and the like, and the configuration is still not stopped from running a filter.
 # shellcheck disable=SC2016  # the pod's shell expands these
-in_coder sh -c 'cd /work && adam-git -C "$1/via-sandbox/repo" status --porcelain && adam-git -C "$1/via-sandbox/repo" add -A && adam-git -C "$1/via-sandbox/repo" diff --cached --stat' sh "$base" >/dev/null 2>&1 \
+in_coder_git sh -c 'cd /work && adam-git -C "$1/via-sandbox/repo" status --porcelain && adam-git -C "$1/via-sandbox/repo" add -A && adam-git -C "$1/via-sandbox/repo" diff --cached --stat' sh "$base" >/dev/null 2>&1 \
   || die "git status, add and diff through the sandbox failed on the repository whose configuration names a program"
 # shellcheck disable=SC2016  # the pod's shell expands these
 in_coder sh -c 'cd "$1/via-coder/repo" && env -i PATH="$PATH" HOME=/tmp GIT_CONFIG_GLOBAL=/dev/null git add -A' sh "$base" >/dev/null 2>&1 \
