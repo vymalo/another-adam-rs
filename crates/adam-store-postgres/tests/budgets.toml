@@ -7,8 +7,9 @@
 #               better ratio counts and the operation is red only when BOTH passes exceed it. The p99 is printed, not gated.
 #   requires    the cargo feature the operation's measurement needs (`memory`).
 #
-# PROVISIONAL ratios: twice the highest of three local runs (a shared 4 vCPU VM, PostgreSQL 18.7), rounded up to 0.5. ADR 0095 asks for three clean runs
-# of the job on the CI runner; they replace these numbers in the pull request that records them.
+# Ratios: twice the highest best-of-two ratio of three clean runs of the `budgets` job on the CI runner (stronger.yml runs
+# 46360460648, 46364659173 and 46372096744, 2026-11-30, PostgreSQL 18.7 with pg_stat_statements), rounded up to 0.5, and
+# never above the provisional value of three local runs that came before. The statement counts were the same in all three.
 #
 # A budget is changed only by a pull request that says why, and never rises to get a run through. A lowered statement
 # count is a change too: it means the operation got cheaper, so the budget follows it down in the same pull request.
@@ -17,7 +18,7 @@ reference = "load_run"
 
 [operations."create_run"]
 statements = 1
-max_ratio = 7.5
+max_ratio = 4.0
 
 [operations."load_run"]
 statements = 1
@@ -40,47 +41,47 @@ max_ratio = 2.0
 
 [operations."commit_run: headless"]
 statements = 1
-max_ratio = 10.0
+max_ratio = 4.0
 
 [operations."commit_run: parked with a wake time"]
 statements = 1
-max_ratio = 10.5
+max_ratio = 4.0
 
 [operations."commit_run: conflict (stale version)"]
 statements = 1
-max_ratio = 9.0
+max_ratio = 3.5
 
 [operations."commit_run: missing run"]
 statements = 1
-max_ratio = 3.0
+max_ratio = 2.5
 
 [operations."commit_run: with a head"]
 statements = 1
-max_ratio = 9.0
+max_ratio = 4.0
 
 [operations."commit_run: head and first body (8 rows)"]
 statements = 1
-max_ratio = 13.5
+max_ratio = 6.0
 
 [operations."commit_run: head and body append (1 row)"]
 statements = 1
-max_ratio = 13.5
+max_ratio = 5.5
 
 [operations."commit_run: two blob references"]
 statements = 1
-max_ratio = 9.5
+max_ratio = 4.5
 
 [operations."journal_put: a new entry"]
 statements = 1
-max_ratio = 7.5
+max_ratio = 3.5
 
 [operations."journal_put: a replay (same name)"]
 statements = 1
-max_ratio = 8.0
+max_ratio = 3.5
 
 [operations."journal_put: another name (non-determinism)"]
 statements = 0
-max_ratio = 4.0
+max_ratio = 3.0
 
 [operations."journal_get"]
 statements = 1
@@ -88,19 +89,19 @@ max_ratio = 2.0
 
 [operations."journal_list (all entries of the run)"]
 statements = 1
-max_ratio = 29.0
+max_ratio = 23.0
 
 [operations."claim_due (limit 1)"]
 statements = 1
-max_ratio = 14.0
+max_ratio = 7.0
 
 [operations."claim_due (pinned, limit 1)"]
 statements = 1
-max_ratio = 16.5
+max_ratio = 7.0
 
 [operations."renew_lease"]
 statements = 1
-max_ratio = 7.0
+max_ratio = 3.5
 
 [operations."release_lease"]
 statements = 1
@@ -108,11 +109,11 @@ max_ratio = 2.0
 
 [operations."activity"]
 statements = 1
-max_ratio = 12.5
+max_ratio = 7.5
 
 [operations."list_runs (prefix, page of 20)"]
 statements = 1
-max_ratio = 5.5
+max_ratio = 4.0
 
 [operations."count_runs (prefix)"]
 statements = 1
@@ -120,7 +121,7 @@ max_ratio = 2.5
 
 [operations."push_put (replace)"]
 statements = 1
-max_ratio = 8.5
+max_ratio = 3.5
 
 [operations."push_list"]
 statements = 1
@@ -128,19 +129,19 @@ max_ratio = 2.5
 
 [operations."push_claim_due (limit 1)"]
 statements = 1
-max_ratio = 9.5
+max_ratio = 4.0
 
 [operations."push_commit"]
 statements = 1
-max_ratio = 7.5
+max_ratio = 4.0
 
 [operations."push_delete"]
 statements = 1
-max_ratio = 5.0
+max_ratio = 3.0
 
 [operations."put_blob (4 KiB, new)"]
 statements = 1
-max_ratio = 6.0
+max_ratio = 3.5
 
 [operations."blob_stored"]
 statements = 1
@@ -160,7 +161,7 @@ max_ratio = 2.0
 
 [operations."purge_finished (5 finished runs per call)"]
 statements = 1
-max_ratio = 9.5
+max_ratio = 4.5
 
 [operations."purge_blobs (nothing old enough)"]
 statements = 1
@@ -168,16 +169,16 @@ max_ratio = 2.5
 
 [operations."memory record (a new lesson)"]
 statements = 1
-max_ratio = 9.5
+max_ratio = 4.5
 requires = "memory"
 
 [operations."memory recall (one lesson)"]
 statements = 1
-max_ratio = 3.0
+max_ratio = 2.5
 requires = "memory"
 
 [operations."memory retire (already retired)"]
 statements = 1
-max_ratio = 11.0
+max_ratio = 4.0
 requires = "memory"
 

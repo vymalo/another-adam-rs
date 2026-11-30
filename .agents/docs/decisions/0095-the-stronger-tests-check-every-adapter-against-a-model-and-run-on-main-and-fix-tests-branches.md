@@ -625,7 +625,12 @@ Reverted (`git checkout` of `lib.rs`); the unmutated tree is green (`6 passed`, 
 
 ### Deviations and limits
 
-* **Not proved yet: five runs on the CI runner without a false red** (the plan is in the report of this slice): the ratios are provisional until then.
+* **Calibrated on the CI runner (2026-11-30).** Three clean runs of the `budgets` job (stronger.yml 46360460648,
+  46364659173, 46372096744) agree within about 10 % on every operation and with each other on every statement count.
+  Each `max_ratio` is now twice the highest best-of-two of the three, rounded up to 0.5, never above the provisional
+  local value: most fell (`create_run` 7.5 to 4.0, `claim_due` 14.0 to 7.0, `journal_list` 29.0 to 23.0), none rose.
+* **Then five runs without a false red**, recorded in the pull request; the gate is met only when all five are green with
+  no re-run.
 * A latency ratio needs a quiet server: the job gives it one; locally, `threads-required` only keeps the other stronger suites off it, not another client of the same server.
 * `pg_stat_statements` is global to the database: the gate's counts are valid only while nothing else runs there. The default local selection runs the budgets in nextest's exclusive slot after the others finish; `--only budgets` is the clean way.
 * The compose server has no module; `dev/compose.stronger.yaml` of the ADR is not built (the one-line `docker run` is in `docs/how-to/testing.md`).

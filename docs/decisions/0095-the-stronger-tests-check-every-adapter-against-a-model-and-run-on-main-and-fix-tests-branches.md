@@ -182,5 +182,5 @@ run it supersedes; `main` is not cancelled while running. The issue is opened an
 them in what is gated. The budget names the exact count `statements`, not `max_statements`: a count above or below it is red (an operation that got cheaper changes its
 budget in the same pull request), and a call that fails by design reads `0`, because the server does not record a failed statement. The job `budgets` is a job of its own
 beside the legs, not a step of the all-adapters leg: the gate counts every statement the server runs, so nothing else may use that PostgreSQL, and the leg already takes half
-an hour. Its `max_ratio` values start **provisional**, twice the highest of three local runs; the three clean runs of the CI runner that the text asks for replace them in
-the pull request that records them. The gate is for the PostgreSQL store; SQLite, MongoDB and the Redis memory follow with their own `budgets.toml`.
+an hour. Its `max_ratio` values are twice the highest best-of-two of three clean runs of the CI runner, rounded up to 0.5 and never above the first,
+local values; the same pull request records the three runs and five more without a false red. The gate is for the PostgreSQL store; SQLite, MongoDB and the Redis memory follow with their own `budgets.toml`.
