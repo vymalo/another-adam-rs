@@ -202,6 +202,19 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `kubeVersion` floor is **Kubernetes 1.37**: `helm template --kube-version 1.36.0` fails. Helm 4 installs with
    server-side apply, `--wait` is the kstatus watcher (`--wait=legacy` for the old behaviour) and `--atomic` is
    deprecated for `--rollback-on-failure`.
+   **The settings are a file (ADR 0099, slice C4).** The chart renders every setting that is not a secret and not per pod
+   into the ConfigMap `<release>-config` (`adam.yaml`, split adds `<release>-coder-front-config`), mounted read-only at
+   `/etc/adam/adam.yaml`, with a `checksum/config` annotation on the pod. The pod's `env` keeps the secrets (`secretKeyRef`,
+   which the file names as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which
+   still wins (the binary reads the environment above the file). There is **no `config.mode: env` escape**; no value is renamed.
+   The mechanism is `templates/_config.tpl`: `coder.workerEnvRaw` and `coder.frontEnvRaw` hold the env the templates always
+   wrote, `coder.configSplit` moves each variable with a row of its key table to the file, typed by the row. **A new setting is
+   a row in the Rust key table first (`adam_coder::config::keys()`, which regenerates `docs/reference/adam-coder.config.schema.json`),
+   then the same `VARIABLE key kind` line in `_config.tpl`**: `render-check.sh` compares the two tables. A variable with no row
+   stays in `env`. Read the effective settings of a pod with `kubectl exec <pod> -- adam-coder config print --sources`.
+   `coder.yml` runs `adam-coder config check` on each rendered file in the built image
+   (`deploy/coder/tests/config-check-in-image.sh`). Rendering the goldens again changes the platform's parity goldens
+   (another-agentic-platform, its parity `regen.sh`): say so in the pull request.
 7. **Deploy a folder agent from the same image**: run the image with the entrypoint
    `tini -- adam-agent`, the folder mounted at `ADAM_AGENT_DIR`, readable by uid 10001
    (`adam-agent-folder`). The chart deploys the coder only. For a folder agent use an `AgentService`
@@ -215,6 +228,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
 helm lint deploy/coder
 helm template coder deploy/coder --namespace <ns> > /dev/null
 sh deploy/coder/tests/render-check.sh        # from the repository root
+sh deploy/coder/tests/config-check-in-image.sh coder:smoke   # the rendered adam.yaml passes `adam-coder config check` in the image (needs helm, docker, jq)
 sh deploy/coder/tests/bump-tag-test.sh
 sh tools/release/check-versions.sh           # every version a release moves is marked, and the Cargo lines agree
 sh deploy/coder/tests/render-goldens.sh && git diff --exit-code deploy/coder/tests/golden   # goldens are the chart's render

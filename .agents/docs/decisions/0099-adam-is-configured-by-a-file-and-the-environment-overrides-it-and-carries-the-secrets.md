@@ -264,7 +264,7 @@ a boolean, written as the text the variable takes. The key names are the proposa
 | C1 | `the_environment_beats_the_file_and_the_file_beats_the_default`; `a_flag_beats_the_environment` (`--config` only); `a_blank_variable_does_not_hide_the_file`; `a_yaml_and_a_json_file_give_the_same_configuration`; `an_unknown_key_is_78_and_names_the_closest`; `a_wrong_kind_is_78`; `no_extension_match_is_78`; `a_missing_explicit_path_is_78_and_a_missing_default_is_not`; `a_file_over_1_mib_is_78`; `an_alias_bomb_is_refused` (a YAML anchor chain within 1 MiB); `a_var_reference_reads_the_environment`; `an_unset_or_blank_var_is_78`; `a_file_reference_is_trimmed_bounded_and_utf8`; `a_missing_or_empty_file_reference_is_78`; `a_default_is_refused_in_a_secret_key`; `a_literal_in_a_secret_key_is_78_and_never_printed`; `a_url_without_credentials_may_be_literal`; `dollar_dollar_brace_is_a_literal_brace`; `a_malformed_brace_is_78`; `a_substituted_value_is_not_scanned_again`; `no_resolved_secret_is_in_debug_or_the_error` | `cargo nextest run -p adam-config`; clippy; the crate README |
 | C2 | `every_variable_a_parser_asks_for_is_in_the_table_once` and the reverse, per binary; `the_reference_lists_the_tables_names` (reads `docs/reference/environment.md`); `each_key_alone_in_a_file_equals_its_variable_alone` (generated over the table, with a sample per kind); `a_deprecated_alias_has_no_key`; the three small binaries read through their `from_lookup`; `otel`, `notify`, `git-sandbox` take a lookup | `cargo nextest run --workspace --locked` with the features CI uses; `node tools/docs-check/check-docs.mjs` |
 | C3 | `the_committed_schema_equals_the_generated_one` (regenerated with `ADAM_UPDATE_GOLDEN=1`); `every_example_file_validates_against_the_schema` (repository examples, the chart's values examples); `config_print_redacts_every_secret_key`; `config_print_sources_names_the_layer`; `emit_file_writes_references_not_values`; `config_check_exits_78_with_every_problem`; `--config` after a subcommand and before it | the same, plus a test that greps the output of `print` for a planted secret |
-| C4 | `render-check.sh`: the ConfigMap `adam.yaml` exists in every topology, is mounted at `/etc/adam/adam.yaml`, `checksum/config` changes with a value, no non-secret setting is left in `env`, every secret is still a `secretKeyRef`, `config.mode=env` renders as at `444245f1` (a golden of it, one) and `extraEnv` wins; the rendered file passes `adam-coder config check` in the image (`coder.yml`) | `sh deploy/coder/tests/render-check.sh`; `sh deploy/coder/tests/render-goldens.sh` and read the diff; the PR announcement below |
+| C4 | `render-check.sh`: the ConfigMap `adam.yaml` exists in every topology, is mounted at `/etc/adam/adam.yaml`, `checksum/config` changes with a value, no non-secret setting is left in `env`, every secret is still a `secretKeyRef`, and `extraEnv` wins (no `config.mode: env`: the owner's answer 2); the rendered file passes `adam-coder config check` in the image (`coder.yml`) | `sh deploy/coder/tests/render-check.sh`; `sh deploy/coder/tests/render-goldens.sh` and read the diff; the PR announcement below |
 | C5 | `docs/reference/environment.md` section generated from the table; `docs/how-to/deploy-the-coder.md`, `deploy/coder/README.md`, `docs/reference/parity.md` (every column), `docs/reference/agent-files.md` (the boundary), the crate README; the skill rows below | `node tools/docs-check/check-docs.mjs` prints `docs OK` |
 
 ### What the C4 pull request announces, and what the platform does
@@ -277,12 +277,11 @@ chart at a pinned revision with `tools/adam-parity/regen.sh` (ADR 0084). The C4 
    heading `Contract change: deploy/coder render`, lists: the five goldens that change (`combined`, `run-pods`,
    `a2a-split`, `cache`, `database-pool`); the new objects (ConfigMap `<release>-config` with `adam.yaml`, a
    `config` volume mounted at `/etc/adam/adam.yaml`, annotation `checksum/config`); the env names that leave the pod
-   spec (all non-secret, non-per-pod names; generate the list by diffing `combined.yaml`); that no chart **value** is
-   renamed or removed, so a platform values file renders without edits; and `config.mode: env`, the one-release escape
-   that renders the previous shape;
+   spec (all non-secret, non-per-pod names; generate the list by diffing `combined.yaml`); and that no chart **value** is
+   renamed or removed, so a platform values file renders without edits. There is no `config.mode: env` escape;
 2. does not touch `deploy/coder/values.yaml` `image.tag` (the coder workflow bumps it);
 3. is followed, after merge and the tag bump, by a note to the platform: pin the new revision, run `regen.sh`, review the
-   diff against the list above, or set `config.mode: env` to stay byte-identical until it is ready.
+   diff against the list above. There is no way to stay byte-identical.
 
 ## The adam-upgrade rows (C5)
 
@@ -293,7 +292,7 @@ use the absolute GitHub URLs it uses), one row per change, dated at the slice:
 |---|---|
 | ADR 0099 C1/C2 | an optional `adam.yaml` and `--config`/`ADAM_CONFIG`; every variable has a key; the environment wins; **nothing to migrate**; the default path `/etc/adam/adam.yaml` is read when it exists, so remove a stray file there |
 | ADR 0099 C3 | `config print`, `config check`, `config print --emit-file` to adopt a file; the schema URL |
-| ADR 0099 C4 | the chart renders the settings as a ConfigMap by default; a consumer that renders the chart (the platform) re-renders its goldens or sets `config.mode: env` for one release; per-pod `WORKER_ID` and `ROLE` stay variables |
+| ADR 0099 C4 | the chart renders the settings as a ConfigMap by default; a consumer that renders the chart (the platform) re-renders its goldens (no `config.mode: env` escape); per-pod `WORKER_ID` and `ROLE` stay variables |
 | ADR 0099 (removal) | the release in which `config.mode` goes (an Amended note) |
 
 `adam-coder-deploy` gains the chart facts (ConfigMap, checksum, `config.mode`); `adam-agent-folder` gains the boundary
@@ -442,3 +441,37 @@ secrets in the environment and in a `${file:...}` reference).
 **For C4:** `config check` is the check the chart's render test and `coder.yml` run on the rendered file
 (`adam-coder config check --config <file>` in the image); `docs/reference/config-examples/*.minimal.yaml` is the shape to render.
 
+## Slice C4 built (2026-11-30)
+
+The chart `deploy/coder` renders the settings as `adam.yaml`. **Risk tier: high** (`aa-ssdlc`: the change touches infrastructure and
+how secrets reach a pod, and it changes a contract another repository reads).
+
+| Piece | Where |
+|---|---|
+| Key table (`VARIABLE key kind`, 143 rows, the schema's), the split of env into file and env, the env writer | `deploy/coder/templates/_config.tpl` (`coder.configKeys`, `coder.configSplit`, `coder.envItems`) |
+| The env the templates always wrote, moved unchanged into two defines (no `extraEnv`) | `_config.tpl`: `coder.workerEnvRaw`, `coder.frontEnvRaw` |
+| ConfigMaps `<release>-config` and, in split, `<release>-coder-front-config` | `templates/config-configmap.yaml`, `templates/front-config-configmap.yaml` |
+| Mount (`config`, `subPath: adam.yaml`, read-only, `/etc/adam/adam.yaml`), volume, `checksum/config` | `templates/statefulset.yaml`, `templates/front-deployment.yaml` |
+| The checks | `deploy/coder/tests/render-check.sh` (the section "The settings are a file"), `deploy/coder/tests/config-check-in-image.sh`, step "The rendered adam.yaml passes config check, in the image" of `coder.yml` |
+
+**What moves.** Every `value:` variable that has a row in the table and is not per pod leaves `env` for the file, typed by its row
+(an integer, a boolean, a list from the comma text, `MODEL_EXTRA_BODY` as a mapping); a blank value is left out (blank is unset). A
+`secretKeyRef` of a variable with a row stays in `env` and the file names it `${VAR}` (a list as one element). **Stays in env:** the
+secrets, `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE` (Downward API), `config.extraEnv` (the environment is above the
+file), and the variables without a row (`SEARCH_MCP_TOKEN`, `CONTEXT7_API_KEY` are secrets the extra MCP file reads; the git sandbox's
+own `GIT_SANDBOX_*`, `GITHUB_HOST` of the sidecar). Counts of variables that left the coder container's env, from the goldens:
+combined 16, run-pods 23, cache 23, database-pool 22, a2a-split 21 (front 6, worker 15).
+
+**Deviations from the decisions above.**
+
+* **Two ConfigMaps in `topology: split`, not one.** The front reads less than the worker; one shared file would give the front
+  `${MODEL_API_KEY}` references to a variable it does not have (exit 78) and the worker A2A settings it never had. Each pod's file is
+  what its env was.
+* **No `config.mode`** (the owner's answer 2).
+* The file also names each secret as `${VAR}`; the variable stays the source.
+* The render check reads the render through a *view* that writes each file setting back as the variable it was, so the ~250 existing
+  assertions (`name: MODEL_AUTH`, `value: "key"`) still hold of what the pod reads; only the ones about the pod's shape changed
+  (volumes and ConfigMap counts, quoting of two paths, the JSON object of `MODEL_EXTRA_BODY`). The helm that wrote the goldens is v4.3.2, CI's.
+* The `# Created by CloudNativePG` comment in the DATABASE_URL env entry is gone from the render (the env is rebuilt from data).
+
+**For C5:** the environment reference, `adam-upgrade` and `adam-agent-folder`; `docs/reference/environment.md` is not changed here.

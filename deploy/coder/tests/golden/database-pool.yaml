@@ -29,6 +29,66 @@ spec:
           port: 8080
 
 ---
+# Source: coder/templates/config-configmap.yaml
+# The settings of the coder as a file (ADR 0099, slice C4): adam.yaml, mounted at /etc/adam/adam.yaml. The combined
+# StatefulSet and the split worker read this one. No secret is in it: a secret is a ${VAR} reference to a variable
+# the pod gets from a Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coder-config
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.9.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.9.0
+data:
+  adam.yaml: |
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
+    # Rendered by the chart (ADR 0099): the settings of this deployment. The environment of the pod wins over it, and
+    # a secret is a reference, ${VAR}, to a variable the pod gets from a Secret. A change is a restart.
+    a2a:
+      bearer_tokens:
+      - ${A2A_BEARER_TOKENS}
+      listen_addr: 0.0.0.0:8080
+      public_url: http://coder.coder-ns.svc.cluster.local:8080/
+    coder:
+      allowed_repo_hosts:
+      - github.com
+      checks:
+        max_cycles: 3
+        timeout_secs: 900
+      git_author:
+        email: adam-coder@users.noreply.github.com
+        name: adam-coder
+      pr_draft: false
+      workspace:
+        root: /work
+        sweep_secs: 300
+    database:
+      direct_url: ${ADAM_DATABASE_DIRECT_URL}
+      pool:
+        acquire_timeout_ms: 5000
+        idle_timeout_ms: 60000
+        max_connections: 40
+        max_lifetime_ms: 1800000
+        min_connections: 0
+      statement_timeout_ms: 0
+      url: ${DATABASE_URL}
+    github:
+      api_url: https://api.github.com
+      mcp_url: http://127.0.0.1:8082
+      token: ${GITHUB_TOKEN}
+    mcp:
+      allow_stdio: true
+    model:
+      alias: coder
+      api_key: ${MODEL_API_KEY}
+      base_url: https://gateway.example.invalid/v1
+    workers: 4
+
+---
 # Source: coder/templates/service.yaml
 # ClusterIP only, never exposed: the orchestrator reaches it in-cluster over A2A
 # with a bearer token. This is also the StatefulSet's governing service.
@@ -80,6 +140,8 @@ spec:
       labels:
         app.kubernetes.io/name: coder
         app.kubernetes.io/instance: coder
+      annotations:
+        checksum/config: eb440618f5a3d57e7fdb7e1eabfd23fbf3d0373700730e9f839c8c82e1dda019
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 120
@@ -136,42 +198,9 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            - name: LISTEN_ADDR
-              value: "0.0.0.0:8080"
-            - name: WORKSPACE_ROOT
-              value: /work
-            - name: PUBLIC_URL
-              value: "http://coder.coder-ns.svc.cluster.local:8080/"
-            - name: MODEL_BASE_URL
-              value: "https://gateway.example.invalid/v1"
-            - name: MODEL
-              value: "coder"
-            - name: WORKERS
-              value: "4"
-            - name: MAX_CHECK_CYCLES
-              value: "3"
-            - name: CHECK_TIMEOUT_SECS
-              value: "900"
-            - name: WORKSPACE_SWEEP_SECS
-              value: "300"
-            - name: MCP_ALLOW_STDIO
-              value: "true"
-            - name: GITHUB_MCP_URL
-              value: "http://127.0.0.1:8082"
-            - name: ALLOWED_REPO_HOSTS
-              value: "github.com"
-            - name: GITHUB_API_URL
-              value: "https://api.github.com"
-            - name: PR_DRAFT
-              value: "false"
-            - name: GIT_AUTHOR_NAME
-              value: "adam-coder"
-            - name: GIT_AUTHOR_EMAIL
-              value: "adam-coder@users.noreply.github.com"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  # Created by CloudNativePG for the app database and owner.
                   name: coder-db-app
                   key: uri
             - name: ADAM_DATABASE_DIRECT_URL
@@ -179,18 +208,6 @@ spec:
                 secretKeyRef:
                   name: coder-db-direct
                   key: uri
-            - name: ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS
-              value: "5000"
-            - name: ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS
-              value: "60000"
-            - name: ADAM_DATABASE_POOL_MAX_CONNECTIONS
-              value: "40"
-            - name: ADAM_DATABASE_POOL_MAX_LIFETIME_MS
-              value: "1800000"
-            - name: ADAM_DATABASE_POOL_MIN_CONNECTIONS
-              value: "0"
-            - name: ADAM_DATABASE_STATEMENT_TIMEOUT_MS
-              value: "0"
             - name: MODEL_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -234,6 +251,16 @@ spec:
           volumeMounts:
             - name: work
               mountPath: /work
+            - name: config
+              mountPath: /etc/adam/adam.yaml
+              subPath: adam.yaml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: coder-config
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
   volumeClaimTemplates:
     - metadata:
         name: work

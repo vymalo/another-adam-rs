@@ -1,0 +1,74 @@
+# adam-memory-a2a
+
+The delegating promotion pass of adam-rs: `A2aPass` is a [`PromotionPass`](../adam-memory/README.md) whose judge is
+another agent that speaks A2A ([ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
+slice P3). It lives here, not in `adam-memory`, so the memory port names no A2A type and no HTTP client.
+
+## What a pass does
+
+1. **Locally**, as the built-in pass does: submit L1's changed problems as evidence and find the candidates with the pure
+   rule (`adam_memory::PassLocal`). No candidate, no call: the delegate is not even asked.
+2. Read the delegate's agent card (`<url>/.well-known/agent-card.json`). If it does not declare
+   `https://agents.vymalo.com/a2a/extensions/promotion/v1`, fail `Unsupported` and send nothing.
+3. Send **one task**: a user message with one `DataPart` (`application/vnd.adam.promotion+json`,
+   `adam.promotion.request/v1`), the extension in `A2A-Extensions` and in the message, and the message id
+   `promo:<pass id>`. Poll `GetTask` (500 ms, growing to 10 s) until the task ends or the deadline passes.
+4. Validate the **whole** answer (one artifact, one `DataPart`, `adam.promotion.verdicts/v1`, parsed with
+   `deny_unknown_fields`), then record each approval through `Memory::record`.
+
+The request holds: the pass id, the thresholds, and per candidate its promotion id, audience, scrubbed root cause and
+remedy, counts, score and the opaque `l1:` labels. It holds **no L1 key, no run, conversation or caller id, no message,
+no tool output, no repository, path or host, and no token**; the tests read it off the wire.
+
+## Fail closed
+
+| What happened | Class | Written | Watermark |
+|---|---|---|---|
+| no URL or token, a URL that is not https (or loopback http), credentials in the URL | `Delegate::new` refuses (`ConfigError`, `Invalid`) | none | none |
+| the card cannot be read, the connection fails, the delegate is down | `Transient` | none | unchanged |
+| the card lacks `promotion/v1` | `Unsupported` | none | unchanged |
+| the token is refused (HTTP 401 or 403 on the card, JSON-RPC `-32000`) | `Unauthenticated` | none | unchanged |
+| the task fails or is cancelled | `Transient` | none | unchanged |
+| the task is rejected, or asks for input or authorization | `Rejected` (the task is cancelled) | none | unchanged |
+| no answer within `Delegate::timeout` (default 10 minutes) | `Transient` (the task is cancelled, best effort) | none | unchanged |
+| the answer is not valid: wrong schema or pass id, an id that was not sent, a repeat, an unknown decision or field, a blank or over-long reason, a suggestion on a rejection, not one artifact of one `DataPart` | `Invalid` | none | unchanged |
+| L2 is unreachable | the memory error's | none | unchanged |
+
+All of these are `PassError::Adapter { class, .. }` (or `Memory`), and a failed pass answers `Err`, so the caller keeps
+its watermark. A candidate the answer omits is `Deferral::NoVerdict`; a delegate's `defer` is `Deferral::Delegate`;
+candidates past 64 or 256 KiB of request are left to the next pass (`NoVerdict`).
+
+## The delegate may suggest the lesson's text
+
+An `approve` may carry `remedy` and `rationale`, and echo `root_cause` and `audience`. The suggestion is checked before
+any write with the `LessonSettings` the deployment's `Memory` was built with (`adam_memory::prepare`: the scrubber, the
+redaction marker, the address check and the size bounds), and it must keep the candidate's root cause and audience. A
+suggestion that fails is **that verdict's** rejection with the reason `suggestion_refused`; the other verdicts stand and
+the candidate is judged again next pass. The lesson's `provenance.review` is `delegate`, or `delegate:<pass id>` when
+the text is the delegate's.
+
+## The token
+
+`Delegate::new(url, SecretString)` is the only way in, so there is no pass without a URL and a token. The token is exposed
+once, to the `Authorization: Bearer` interceptor; it is in no `Debug`, error or log line (a test reads the logs of passes
+that succeed and fail), and no redirect is followed. Only interfaces of the card on the configured origin are called, so
+the token goes only where it was configured.
+
+## Use
+
+```rust,ignore
+let delegate = Delegate::new("https://judge.example.com", SecretString::from(token))?
+    .timeout(Duration::from_secs(600));
+let pass = A2aPass::new(local, memory.clone(), lesson_settings, delegate).scope_label("my-scope");
+```
+
+`local` is a `PassLocal`; `lesson_settings` is what `memory` was built with. **Not wired into the binaries yet**:
+`MEMORY_PROMOTION=a2a` is still refused at startup, because no durable `Evidence` store exists (ADR 0096 slice P2 note).
+
+## Tests
+
+`tests/conformance.rs` runs `promotion_pass_conformance!` against a fake delegate. `tests/delegate.rs` holds the gates
+(`a_verdict_for_an_unsent_id_applies_nothing`, `a_down_delegate_advances_nothing`, `a_request_holds_no_key_or_id`,
+`no_log_line_holds_the_token`), each failure row and the suggestion cases. The fake delegate (`tests/support/mod.rs`) is a
+real `adam-a2a` server whose backend plays the judge from a `Script`, with modes for bad answers, a slow or endless
+task, a failing task and an undeclared extension. It needs no database.

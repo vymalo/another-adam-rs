@@ -11,11 +11,11 @@ parity](#how-to-keep-parity).
 
 | Column | What it is | Where its settings live |
 |---|---|---|
-| **coder** | `adam-coder` | environment variables ([Environment](environment.md)), the chart `deploy/coder` ([its README](../../deploy/coder/README.md)), the card's A2A extensions, its embedded files `bin/adam-coder/agent/` |
-| **agent** | `adam-agent`, a folder agent | the folder ([Agent files](agent-files.md)), the same shared variables, the card |
-| **engine** | `adam-engine`, adam embedded in an application ([ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-application.md)) | the crate: `Engine::builder`, `Limits`, the model client and the store the host gives ([its README](../../crates/adam-engine/README.md)) |
+| **coder** | `adam-coder` | an optional `adam.yaml` and the environment variables ([Environment](environment.md)), the chart `deploy/coder` ([its README](../../deploy/coder/README.md)), which renders the file, the card's A2A extensions, its embedded files `bin/adam-coder/agent/` |
+| **agent** | `adam-agent`, a folder agent | the folder ([Agent files](agent-files.md)), the same shared variables and the same optional `adam.yaml` (its own key table), the card |
+| **engine** | `adam-engine`, adam embedded in an application ([ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-application.md)) | no file and no variable: the crate: `Engine::builder`, `Limits`, the model client and the store the host gives ([its README](../../crates/adam-engine/README.md)) |
 | **system** | the orchestrator and the web of vymalo/another-agentic-system | what it reads from the live card, its per-message API (AG-UI `forwardedProps`) and REST API, the web |
-| **platform** | vymalo/another-agentic-platform | the `AgentConfig`, `AgentService`, `ModelEndpoint` and `ToolProvider` CRDs, the dashboard's forms, the Platform API, `aapctl` |
+| **platform** | vymalo/another-agentic-platform | the `AgentConfig`, `AgentService`, `ModelEndpoint` and `ToolProvider` CRDs, the dashboard's forms, the Platform API, `aapctl`; it passes chart **values** and renders the chart (no file of its own), so since ADR 0099 slice C4 its pods read the rendered `adam.yaml` and its parity goldens are regenerated at the chart's revision (`tools/adam-parity/regen.sh`) |
 
 Citations are `repo:path:line`: `adam:` is this repository at `99f64b2` (except the engine cells added in
 [#317](https://github.com/vymalo/another-adam-rs/pull/317); the model-park row added by ADR 0067's slices in
@@ -42,8 +42,8 @@ and the profile's `contextWindow` cell added in
 
 | Tag | Mechanism |
 |---|---|
-| `env` | a variable read once at startup; a bad value is exit 78 |
-| `chart` | a value of `deploy/coder`; `extraEnv` there is `config.extraEnv` (`adam:deploy/coder/values.yaml:119`), a variable the chart has no key for |
+| `env` | a variable read once at startup; a bad value is exit 78. Since [ADR 0099](../decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md) every one is also a key of `adam.yaml` (the [key table](environment.md)), and the variable still wins over the file. A cell that says `env` says the setting; where it lives in a deployment is the `chart` tag |
+| `chart` | a value of `deploy/coder`, which the chart renders as a **key of the `adam.yaml` ConfigMap** (`/etc/adam/adam.yaml`; slice C4: the pod's environment keeps only the secrets, the per-pod values `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE`, and `config.extraEnv`); `extraEnv` there is `config.extraEnv` (`adam:deploy/coder/values.yaml:119`), a variable the chart has no key for |
 | `files` | the agent folder: frontmatter of `instructions.md`, `mcp.json`, `commands/`, `schedules/`, `subagents/` |
 | `card` | an A2A extension the card lists, activated by the client for each message |
 | `crate` | the Rust API: the engine's builder and calls, or the `adam-model-openai` client the host builds |
@@ -196,6 +196,7 @@ Proposed in the system and built nowhere: `model-relay/v1` and `identity/v1` (`n
 * **A column it cannot fill opens an issue** in the repository that should fill it, and the pull request links the issue
   from the cell's line under [Gaps](#gaps). A cell is never empty: a mechanism with its `repo:path:line`, **❌ gap**, or
   **n/a** with the reason.
+* **A setting the chart renders is a row in two tables**: the Rust key table (`keys()` of `adam-coder`, which regenerates the schema) and `templates/_config.tpl` of the chart, which `render-check.sh` compares with the schema. A setting the chart has no key for goes through `config.extraEnv`, which stays a variable.
 * **A changed citation moves with the code**: when a cited line moves, update it; when a pin is moved, read the other
   repositories again at their new commits and update [the pins](#surfaces-and-pins).
 

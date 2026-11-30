@@ -173,3 +173,10 @@ Asked the four open questions the same day, the owner answered, and these overri
 * **`config print`** shows the layer of each value with `--sources`, as decision 11 says; `config print --emit-file` writes to
   standard output, or to a path that must not exist.
 
+## Amended (2026-11-30, slice C4)
+
+* **No `config.mode: env`** (the owner's answer 2, applied): decision 9 and the slice table's "`config.mode`" are dropped. The chart
+  renders the file in one step; no chart value is renamed.
+* **Two ConfigMaps in `topology: split`**, one for the front and one for the worker, in place of one shared file: each pod's file holds
+  what its environment held, so no pod names a secret it does not have. `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE`
+  stay variables; the file names each secret as `${VAR}` and the Secret still reaches the pod as that variable.
