@@ -1005,6 +1005,8 @@ fn rewrites_an_image(message: &adam_model::Message, limits: Option<&ImageLimits>
         Message::Tool { images, .. } => {
             images.iter().any(|image| not_sent(image, limits).is_some())
         }
+        // A record of tools added after the first call: no content, no image.
+        Message::ToolsAdded { .. } => false,
     }
 }
 

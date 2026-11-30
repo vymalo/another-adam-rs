@@ -11,6 +11,7 @@
 
 use adam_model::{ContentPart, Message};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::conversation::{Conversation, Loaded, Loader, OMITTED_MARKER_PREFIX};
 use crate::history::message_chars;
@@ -868,7 +869,7 @@ pub(crate) fn apply(
     state.drop_added_records();
     // The tail moved to other positions behind other bytes: its turn signatures no longer hold,
     // and the next commit signs those rows again (ADR 0068).
-    crate::signing::unsign_from(Arc::make_mut(&mut state.messages), 1);
+    crate::signing::unsign_from(Arc::make_mut(&mut state.messages).as_mut_slice(), 1);
     state.summary = Some(body);
     state.last_prompt = None;
 }

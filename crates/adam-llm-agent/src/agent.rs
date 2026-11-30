@@ -3943,7 +3943,7 @@ impl LlmAgent {
                 request.tools = settled.array;
                 request.tool_choice = settled.choice;
                 if !settled.added.is_empty() {
-                    request.messages.push(Message::ToolsAdded {
+                    Arc::make_mut(&mut request.messages).push(Message::ToolsAdded {
                         tools: settled.added.clone(),
                     });
                 }
@@ -4284,7 +4284,7 @@ impl LlmAgent {
                 // they followed it there). An answer that did not read a message that arrived is
                 // not the last word: the next call finds the addition again.
                 if !answered_stale && !added.is_empty() {
-                    state.messages.push(Message::ToolsAdded { tools: added });
+                    Arc::make_mut(&mut state.messages).push(Message::ToolsAdded { tools: added });
                     seen_at += 1;
                 }
                 // What the model was told goes into the history in front of its answer. An answer
@@ -8338,7 +8338,7 @@ fn continue_conversation(
             ..Conversation::default()
         };
         // The carried answer was signed under the run it came from; this run signs it again.
-        crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages), 0);
+        crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages).as_mut_slice(), 0);
         return Ok(conversation);
     }
     // A round that only edits its session has no message either: it carries the header, which
@@ -8362,7 +8362,7 @@ fn continue_conversation(
     // A carried row was signed under the run it came from, at its place in that run's chain. The
     // runtime verified it there before handing it over (`prior_state`); this run signs every row
     // again at its first commit, under its own id (ADR 0068 decision 5).
-    crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages), 0);
+    crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages).as_mut_slice(), 0);
     conversation.pending_images = parse_inbound_images(&input.payload);
     // A round of a session works for the run that started it, as the first one did, and says what
     // the session is.
@@ -9248,7 +9248,7 @@ impl LlmAgent {
             keys,
             ctx.run_id(),
             ctx.conversation_id(),
-            Arc::make_mut(&mut state.messages),
+            Arc::make_mut(&mut state.messages).as_mut_slice(),
         )
         .await
         .map_err(|e| AgentError::from_classified("signing the turns of a step failed", e))?;
@@ -9445,14 +9445,17 @@ impl LlmAgent {
             })
         };
         if let Some(shortened) = record_shortenings_from(
-            Arc::make_mut(&mut state.messages),
+            Arc::make_mut(&mut state.messages).as_mut_slice(),
             self.limits.max_history_tokens,
             &output_id_of,
             &mut counted,
         ) {
             // A shortened row's bytes changed, and every later row's `prv` with it: their turn
             // signatures no longer hold, and the commit signs them again (ADR 0068).
-            crate::signing::unsign_from(Arc::make_mut(&mut state.messages), shortened.first);
+            crate::signing::unsign_from(
+                Arc::make_mut(&mut state.messages).as_mut_slice(),
+                shortened.first,
+            );
             state.shortenings.push(state.turns);
             // Counted in the run's usage, which the task carries (ADR 0090): a deployment sees
             // what moved the cached prompt prefix.

@@ -258,7 +258,7 @@ fn status_text(task: &a2a::Task) -> String {
 fn tool_results(mock: &MockModel, id: &str) -> Vec<String> {
     let mut found = Vec::new();
     for request in mock.requests() {
-        for message in &request.messages {
+        for message in request.messages.iter() {
             if let adam_model::Message::Tool {
                 call_id, content, ..
             } = message

@@ -96,7 +96,7 @@ fn refusal_as_model_error(refused: &Refused) -> ModelError {
 /// and the bucket is a rate, not a bill.
 fn tokens_of(req: &ModelRequest) -> u32 {
     let mut chars = req.system.as_deref().map_or(0, |s| s.chars().count());
-    for message in &req.messages {
+    for message in req.messages.iter() {
         chars = chars.saturating_add(message.text().chars().count());
     }
     let asked = chars / 4 + usize::try_from(req.max_output_tokens.unwrap_or(0)).unwrap_or(0);

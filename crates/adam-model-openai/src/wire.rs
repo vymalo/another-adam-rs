@@ -135,7 +135,7 @@ pub(crate) fn build_request(
     // the run, so each body's `messages` starts with the one before it: what the placement depends
     // on is only what came before.
     let mut tool_images: Vec<(&str, &ImageRef)> = Vec::new();
-    for message in &req.messages {
+    for message in req.messages.iter() {
         // Chat completions has no place for a tool added mid-run in the history: the loop gives
         // this wire the tools as a suffix of `tools` (ADR 0097, decision 4), so the record says
         // nothing here and takes no part in where the images of a run of results go.
@@ -1870,13 +1870,13 @@ mod tests {
     fn a_tools_added_record_and_an_allowed_set_send_nothing_on_chat() {
         let plain = request();
         let mut with = request();
-        with.messages.insert(
+        std::sync::Arc::make_mut(&mut with.messages).insert(
             2,
             Message::ToolsAdded {
                 tools: plain.tools.clone(),
             },
         );
-        with.messages.push(Message::ToolsAdded {
+        std::sync::Arc::make_mut(&mut with.messages).push(Message::ToolsAdded {
             tools: plain.tools.clone(),
         });
         with.tool_choice = ToolChoice::Allowed(vec!["weather".into()]);

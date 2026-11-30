@@ -1499,7 +1499,7 @@ impl Conversation {
         // is the half that is pure waste. The literal is deliberate: a field added to the struct
         // fails to compile here until it is listed.
         let head = Self {
-            messages: Vec::new(),
+            messages: Arc::default(),
             shortenings: self.shortenings.clone(),
             loaded_servers: self.loaded_servers.clone(),
             loaded: self.loaded.clone(),
@@ -1882,7 +1882,7 @@ impl Conversation {
     /// wires append to the array.
     pub fn added_tools(&self) -> Vec<ToolSpec> {
         let mut out: Vec<ToolSpec> = Vec::new();
-        for message in &self.messages {
+        for message in self.messages.iter() {
             if let Message::ToolsAdded { tools } = message {
                 for tool in tools {
                     if !out.iter().any(|one| one.name == tool.name) {
@@ -1910,7 +1910,7 @@ impl Conversation {
     /// Drop the [`Message::ToolsAdded`] records the history still holds, after
     /// [`fold_added_tools`](Self::fold_added_tools) took what they said.
     pub(crate) fn drop_added_records(&mut self) {
-        self.messages
+        Arc::make_mut(&mut self.messages)
             .retain(|message| !matches!(message, Message::ToolsAdded { .. }));
     }
 
@@ -2029,7 +2029,7 @@ impl Conversation {
             return false;
         }
         let swap = |image: &adam_model::ImageRef| fresh.contains(&image.sha256).then(|| say(image));
-        crate::images::rewrite_images(Arc::make_mut(&mut self.messages), &swap);
+        crate::images::rewrite_images(Arc::make_mut(&mut self.messages).as_mut_slice(), &swap);
         crate::images::rewrite_images(&mut self.deferred, &swap);
         self.drop_unnamed_images();
         true
@@ -2777,13 +2777,20 @@ mod tests {
     const STORED_BEFORE_A_SHARED_HISTORY: &str = r#"{"messages":[{"role":"user","content":[{"type":"text","text":"deploy"}]},{"role":"assistant","content":[{"type":"text","text":"on it"}]}],"turns":2}"#;
 
     #[test]
-    fn a_conversation_stored_before_a_shared_history_round_trips_byte_for_byte() {
-        let c: Conversation = serde_json::from_str(STORED_BEFORE_A_SHARED_HISTORY).unwrap();
+    fn a_conversation_stored_before_a_shared_history_loads_and_keeps_its_array() {
+        // The history is a plain JSON array on the wire, before and after it moved behind an
+        // `Arc`: an older conversation loads, and writing it again keeps the same array and
+        // turn count. Fields added to the struct since are written with their defaults, so the
+        // whole document is not compared (that would pin every later field too).
+        let old: serde_json::Value = serde_json::from_str(STORED_BEFORE_A_SHARED_HISTORY).unwrap();
+        let c: Conversation = serde_json::from_value(old.clone()).unwrap();
         assert_eq!(c.messages.len(), 2);
+        let new = serde_json::to_value(&c).unwrap();
         assert_eq!(
-            serde_json::to_string(&c).unwrap(),
-            STORED_BEFORE_A_SHARED_HISTORY
+            new["messages"], old["messages"],
+            "the history stays a plain array"
         );
+        assert_eq!(new["turns"], old["turns"]);
     }
 
     #[test]
@@ -3093,7 +3100,7 @@ mod tests {
         Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
         Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "partial"));
         assert_eq!(
-            c.continued("more", run).messages,
+            c.continued("more", run).messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1", "c2"]),
@@ -3108,7 +3115,7 @@ mod tests {
         Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
         Arc::make_mut(&mut c.messages).push(Message::tool_result("c2", "late"));
         assert_eq!(
-            c.continued("more", run).messages,
+            c.continued("more", run).messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1", "c2"]),
@@ -3406,9 +3413,9 @@ mod tests {
             // The rework runs: a tool exchange with a big output and an answer.
             c = next;
             Arc::make_mut(&mut c.messages).push(calls(&[&format!("r{round}")]));
-            c.messages
+            std::sync::Arc::make_mut(&mut c.messages)
                 .push(Message::tool_result(format!("r{round}"), "y".repeat(2_000)));
-            c.messages
+            std::sync::Arc::make_mut(&mut c.messages)
                 .push(Message::assistant_text(format!("done {round}")));
         }
         assert!(last_omitted > 0, "the chain was long enough to drop turns");
@@ -3454,8 +3461,7 @@ mod tests {
         let mut long = prior.clone();
         for round in 0..4 {
             Arc::make_mut(&mut long.messages).push(Message::user_text(format!("q{round}")));
-            long.messages
-                .push(Message::assistant_text("a".repeat(2_000)));
+            Arc::make_mut(&mut long.messages).push(Message::assistant_text("a".repeat(2_000)));
         }
         let tight = long.continued_within("last", RunId::new(), 2_500);
         assert!(tight.omitted_turns > 3);

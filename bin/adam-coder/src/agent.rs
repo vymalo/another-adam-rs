@@ -1202,7 +1202,7 @@ fn consents_in(
     };
     let mut found = Vec::new();
     let mut answers = Answers::new();
-    for message in &state.messages {
+    for message in state.messages.iter() {
         match message {
             Message::Assistant { tool_calls, .. } => answers.calls(tool_calls),
             Message::Tool { is_error, .. } => {
@@ -1258,7 +1258,7 @@ fn inbound_text(inbound: &Inbound) -> Option<String> {
 fn pushed_branches(state: &Conversation) -> Vec<PushedBranch> {
     let mut pushed = Vec::new();
     let mut answers = Answers::new();
-    for message in &state.messages {
+    for message in state.messages.iter() {
         match message {
             Message::Assistant { tool_calls, .. } => answers.calls(tool_calls),
             Message::Tool {

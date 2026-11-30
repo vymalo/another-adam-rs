@@ -912,7 +912,10 @@ async fn run_one_call(h: &Harness, agent: &LlmAgent, args: Value) -> (RunId, Vec
     let worker = spawn_worker(&rt);
     let view = wait_done(&rt, run).await;
     worker.stop().await;
-    (run, conversation(&rt, &view).await.messages)
+    (
+        run,
+        conversation(&rt, &view).await.messages.as_ref().clone(),
+    )
 }
 
 #[tokio::test]

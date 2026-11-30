@@ -21,7 +21,6 @@ use adam_llm_agent::{
     CLOSING_TURN, Conversation, SUBAGENT_READ, THINKING_CUT_TURN, interface_language,
 };
 use adam_model::{ContentPart, Message};
-use std::sync::Arc;
 
 use crate::convert::{chat_message, head_of, shape_for, tools_of};
 use crate::{
@@ -327,6 +326,7 @@ mod tests {
     use adam_llm_agent::{Compaction, CompactionReason, LimitHit, LimitKind};
     use adam_model::{ProviderTurn, ToolCall, ToolSpec};
     use serde_json::json;
+    use std::sync::Arc;
 
     use super::*;
     use crate::Pseudonyms;
