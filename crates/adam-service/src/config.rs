@@ -41,6 +41,7 @@
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
 //! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
+//! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slice D1; nothing sends a call at another urgency than `interactive` yet): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `nearest`, `allow` |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL`, `RUN_CERT_TOKEN_FILE`, `RUN_CERT_CA_FILE`, `RUN_CERT_RENEW_FRACTION` | a run's certificate from the broker ([`RunCertSettings`], ADR 0086): off when all are unset; a half-set configuration is a startup error naming the variable; `broker` is built, `openbao` is refused until A6; the token file is re-read on every call and never logged | off |
@@ -1537,6 +1538,11 @@ pub struct ModelConfig {
     /// parks the run on a question, `off` tells and goes on. Given to every agent
     /// (`LlmAgentBuilder::model_switch_confirm`).
     pub switch_confirm: adam_model::SwitchConfirm,
+    /// `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION`: what a model
+    /// call may wait for and what to do when its client cannot serve it (ADR 0098, slice D1). The
+    /// default asks nothing of a call: [`adam_model::UrgencyPolicy::default`]. Read at startup and
+    /// handed to [`adam_model::resolve`] by the slices that send a call at another urgency.
+    pub urgency: adam_model::UrgencyPolicy,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1729,6 +1735,7 @@ impl ModelConfig {
             run_cert: RunCertSettings::parse(lookup, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
             switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
+            urgency: parse_urgency_policy(&get, problems),
             alias,
             model_aliases_file,
             profiles,
@@ -2456,6 +2463,37 @@ fn parse_switch_confirm(
         problems.push("MODEL_SWITCH_CONFIRM must be `on` or `off`".into());
         adam_model::SwitchConfirm::default()
     })
+}
+
+/// `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK` and `MODEL_URGENCY_RETENTION` (ADR 0098):
+/// each a word, unset meaning the default of [`adam_model::UrgencyPolicy`]; any other word is a
+/// startup problem, never a silent fallback to a call that waits (or does not).
+fn parse_urgency_policy(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> adam_model::UrgencyPolicy {
+    use adam_model::{Fallback, RetentionPolicy, Urgency};
+    let mut policy = adam_model::UrgencyPolicy::default();
+    if let Some(raw) = get("MODEL_URGENCY_CEILING") {
+        match Urgency::parse(&raw) {
+            Some(level) => policy.ceiling = level,
+            None => problems
+                .push("MODEL_URGENCY_CEILING must be `interactive`, `deferred` or `bulk`".into()),
+        }
+    }
+    if let Some(raw) = get("MODEL_URGENCY_FALLBACK") {
+        match Fallback::parse(&raw) {
+            Some(fallback) => policy.fallback = fallback,
+            None => problems.push("MODEL_URGENCY_FALLBACK must be `nearest` or `fail`".into()),
+        }
+    }
+    if let Some(raw) = get("MODEL_URGENCY_RETENTION") {
+        match RetentionPolicy::parse(&raw) {
+            Some(retention) => policy.retention = retention,
+            None => problems.push("MODEL_URGENCY_RETENTION must be `allow` or `forbid`".into()),
+        }
+    }
+    policy
 }
 
 /// `MODEL_PARK_LIMIT`: whole seconds, or a whole number with `s`, `m`, `h` or `d`, within
@@ -4565,6 +4603,46 @@ mod tests {
                 mentions(&problems, "MODEL_SWITCH_CONFIRM must be"),
                 "{bad:?}: {problems:?}"
             );
+        }
+    }
+
+    /// ADR 0098 slice D1: the three urgency settings default to no ceiling, the nearest level and
+    /// any retention; they take their words in any case; any other word is a startup problem.
+    #[test]
+    fn the_urgency_settings_default_take_their_words_and_refuse_the_rest() {
+        use adam_model::{Fallback, RetentionPolicy, Urgency, UrgencyPolicy};
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.urgency, UrgencyPolicy::default());
+        assert_eq!(UrgencyPolicy::default().ceiling, Urgency::Bulk);
+        vars.insert("MODEL_URGENCY_CEILING", " Interactive ");
+        vars.insert("MODEL_URGENCY_FALLBACK", "FAIL");
+        vars.insert("MODEL_URGENCY_RETENTION", "forbid");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            model.urgency,
+            UrgencyPolicy {
+                ceiling: Urgency::Interactive,
+                fallback: Fallback::Fail,
+                retention: RetentionPolicy::Forbid,
+            }
+        );
+        for (name, expect) in [
+            ("MODEL_URGENCY_CEILING", "MODEL_URGENCY_CEILING must be"),
+            ("MODEL_URGENCY_FALLBACK", "MODEL_URGENCY_FALLBACK must be"),
+            ("MODEL_URGENCY_RETENTION", "MODEL_URGENCY_RETENTION must be"),
+        ] {
+            for bad in ["", "warn", "batch", "1"] {
+                let mut vars = model_vars();
+                vars.insert(name, bad);
+                let (_, problems) = model_problems(&vars);
+                // An empty value is the same as unset (`not_blank`), so it is the default.
+                if bad.is_empty() {
+                    assert!(problems.is_empty(), "{name}={bad:?}: {problems:?}");
+                } else {
+                    assert!(mentions(&problems, expect), "{name}={bad:?}: {problems:?}");
+                }
+            }
         }
     }
 
