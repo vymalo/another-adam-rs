@@ -293,7 +293,7 @@ impl Store for MemoryStore {
                 slot.run.wake_at = wake_at.map(truncate_ms);
                 slot.run.version += 1;
                 slot.run.updated_at = now();
-                slot.last_write_key = write_key;
+                slot.last_write_key = None; let _ = write_key; // DRY RUN (ADR 0095 T5 gate): a deliberate red, never merged
                 if let Some(head) = head {
                     slot.head = Some(storable_owned(head));
                     slot.head_version = Some(slot.run.version);
