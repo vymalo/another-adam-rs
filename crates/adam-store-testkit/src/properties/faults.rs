@@ -2,7 +2,7 @@
 //! run, and after each one the store must hold a state the reference model allows, and the next call must work.
 //!
 //! A script is a list of [`Op`]s: a hand-written one that touches every method, then `ADAM_TEST_CASES`
-//! generated ones. It is run once without a fault, through a [`FaultyStore`](crate::fault::FaultyStore),
+//! generated ones. It is run once without a fault, through a [`FaultyStore`],
 //! to count its store calls, `K`. Then for each call `n` in `1..=K` and each [`FaultMode`] it is
 //! run again with [`fail_nth(n, mode)`](crate::fault::FaultyStore::fail_nth), on fresh agent names:
 //!
