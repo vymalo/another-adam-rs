@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 use adam_model::{
     ContentPart, FinishReason, ImageData, ImageRef, Message, ModelDelta, ModelError, ModelProfiles,
     ModelRequest, ModelResponse, ProviderTurn, ReasoningEffort, ReasoningWire, ToolCall,
-    ToolChoice, Usage, strip_adam_member,
+    ToolChoice, Usage, Wire, strip_adam_member,
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::errors::from_error_object;
 use crate::{MaxTokensField, ReasoningField};
+use adam_model_http::from_error_object;
 
 /// The members of a body that the runtime owns: `MODEL_EXTRA_BODY` may not set them.
 pub(crate) const RESERVED_BODY_KEYS: [&str; 5] =
@@ -136,6 +136,12 @@ pub(crate) fn build_request(
     // on is only what came before.
     let mut tool_images: Vec<(&str, &ImageRef)> = Vec::new();
     for message in &req.messages {
+        // Chat completions has no place for a tool added mid-run in the history: the loop gives
+        // this wire the tools as a suffix of `tools` (ADR 0097, decision 4), so the record says
+        // nothing here and takes no part in where the images of a run of results go.
+        if matches!(message, Message::ToolsAdded { .. }) {
+            continue;
+        }
         if !matches!(message, Message::Tool { .. }) && !tool_images.is_empty() {
             messages.push(tool_images_message(
                 std::mem::take(&mut tool_images),
@@ -183,7 +189,10 @@ pub(crate) fn build_request(
 
     // `tool_choice` is only valid alongside `tools`.
     let tool_choice = (!tools.is_empty()).then(|| match &req.tool_choice {
-        ToolChoice::Auto => json!("auto"),
+        // An allowed set is not sent: Chat Completions has no member for it that every gateway
+        // takes, so the array stays whole and the choice is `auto`; what the set holds back is
+        // refused when the call is made, as the loop does on every wire (ADR 0097, decision 4).
+        ToolChoice::Auto | ToolChoice::Allowed(_) => json!("auto"),
         ToolChoice::None => json!("none"),
         ToolChoice::Required => json!("required"),
         ToolChoice::Tool(name) => json!({"type": "function", "function": {"name": name}}),
@@ -466,6 +475,12 @@ fn wire_message<'a>(
     data: &ImageData,
 ) -> Result<WireMessage<'a>, ModelError> {
     Ok(match message {
+        // Skipped by the caller; the loop never hands this wire one that matters.
+        Message::ToolsAdded { .. } => {
+            return Err(ModelError::invalid_request(
+                "a tools-added record has no chat message",
+            ));
+        }
         Message::User { content } => WireMessage {
             role: "user",
             // An empty user message is still a message; send an empty string.
@@ -488,7 +503,7 @@ fn wire_message<'a>(
             // produced them: a run that switched model drops them.
             let bound = provider
                 .as_ref()
-                .filter(|turn| turn.is_bound_to(model, endpoint));
+                .filter(|turn| turn.is_bound_to(model, Wire::Chat, endpoint));
             let mut wire_calls = Vec::with_capacity(tool_calls.len());
             for call in tool_calls {
                 // A call whose text was not JSON goes back as `{}`: the text is not echoed.
@@ -676,8 +691,10 @@ pub(crate) fn parse_completion(body: &[u8]) -> Result<ModelResponse, ModelError>
         *provider = Some(ProviderTurn {
             model: String::new(),
             endpoint: String::new(),
+            wire: Wire::Chat,
             members: opaque,
             reasoning: raw,
+            items: Vec::new(),
         });
     }
     Ok(response)
@@ -1200,8 +1217,10 @@ impl Assembler {
             *provider = Some(ProviderTurn {
                 model: String::new(),
                 endpoint: String::new(),
+                wire: Wire::Chat,
                 members: self.message_members,
                 reasoning: self.reasoning_raw,
+                items: Vec::new(),
             });
         }
         Ok(response)
@@ -1842,6 +1861,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(sent["prompt_cache_key"], "from-the-deployment");
+    }
+
+    /// ADR 0097, decision 4: the chat wire has no record for a tool added mid-run (the loop appends
+    /// it to `tools`), so the record is not a message, and an allowed set is not sent (the call is
+    /// refused when it is made).
+    #[test]
+    fn a_tools_added_record_and_an_allowed_set_send_nothing_on_chat() {
+        let plain = request();
+        let mut with = request();
+        with.messages.insert(
+            2,
+            Message::ToolsAdded {
+                tools: plain.tools.clone(),
+            },
+        );
+        with.messages.push(Message::ToolsAdded {
+            tools: plain.tools.clone(),
+        });
+        with.tool_choice = ToolChoice::Allowed(vec!["weather".into()]);
+        assert_eq!(
+            body(&plain, false, MaxTokensField::MaxTokens),
+            body(&with, false, MaxTokensField::MaxTokens),
+            "no message and `auto`: the array is the loop's, the refusal is at call time"
+        );
     }
 
     /// The body of a request that appends messages to another's starts with the other's bytes

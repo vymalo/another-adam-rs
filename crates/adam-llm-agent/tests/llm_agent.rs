@@ -3,8 +3,9 @@
 //! like adam-runtime's `crash_safety` test.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, JournalEntry, MemoryStore, RunId, RunStatus};
@@ -550,7 +551,7 @@ async fn unknown_tool_and_tool_errors_go_back_to_the_model() {
 async fn artifacts_progress_and_context_reach_observers() {
     let h = Harness::new();
     type Seen = (String, Option<String>, u32, String);
-    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let seen: Arc<Cell<Vec<Seen>>> = Arc::default();
     let agent = h
         .agent()
         .tool({
@@ -558,12 +559,14 @@ async fn artifacts_progress_and_context_reach_observers() {
             AsyncTool(move |ctx: ToolCtx| {
                 let seen = seen.clone();
                 async move {
-                    seen.lock().expect("lock").push((
-                        ctx.call_id().to_owned(),
-                        ctx.conversation_id().map(str::to_owned),
-                        ctx.attempt(),
-                        ctx.tool_name().to_owned(),
-                    ));
+                    seen.with(|state| {
+                        state.push((
+                            ctx.call_id().to_owned(),
+                            ctx.conversation_id().map(str::to_owned),
+                            ctx.attempt(),
+                            ctx.tool_name().to_owned(),
+                        ))
+                    });
                     ctx.emit_progress("halfway").await;
                     Ok(ToolOutput::text("wrote it").with_artifact(Artifact::new(
                         "report.md",
@@ -587,7 +590,7 @@ async fn artifacts_progress_and_context_reach_observers() {
     worker.stop().await;
 
     assert_eq!(
-        seen.lock().expect("lock").clone(),
+        seen.get(),
         vec![("c1".into(), Some("conv-9".into()), 0, "async_tool".into())]
     );
     assert_eq!(
@@ -789,25 +792,26 @@ async fn a_call_is_told_what_the_run_may_still_share() {
     use adam_runtime::MAX_RUN_FILE_BYTES;
 
     let h = Harness::new();
-    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let record = Arc::clone(&seen);
     let agent = h
         .agent()
         .tool(AsyncTool(move |ctx: ToolCtx| {
             let record = Arc::clone(&record);
             async move {
-                let mut seen = record.lock().unwrap();
-                seen.push(ctx.files_left());
-                let nth = seen.len();
-                Ok(ToolOutput::text("a file").with_artifact(
-                    Artifact::file(
-                        format!("f{nth}"),
-                        "application/octet-stream",
-                        format!("f{nth}.bin"),
-                        vec![0; 1024 * 1024],
-                    )
-                    .unwrap(),
-                ))
+                record.with(|seen| {
+                    seen.push(ctx.files_left());
+                    let nth = seen.len();
+                    Ok(ToolOutput::text("a file").with_artifact(
+                        Artifact::file(
+                            format!("f{nth}"),
+                            "application/octet-stream",
+                            format!("f{nth}.bin"),
+                            vec![0; 1024 * 1024],
+                        )
+                        .unwrap(),
+                    ))
+                })
             }
         }))
         .build();
@@ -824,7 +828,7 @@ async fn a_call_is_told_what_the_run_may_still_share() {
     wait_done(&rt, run).await;
     worker.stop().await;
     let all = MAX_RUN_FILE_BYTES as u64;
-    assert_eq!(*seen.lock().unwrap(), [all, all - 1024 * 1024]);
+    assert_eq!(seen.get(), [all, all - 1024 * 1024]);
 }
 
 /// A tool named `async_tool` backed by an async closure.
@@ -848,13 +852,13 @@ where
 async fn transient_tool_error_retries_the_step() {
     let h = Harness::new();
     let calls = Arc::new(AtomicUsize::new(0));
-    let attempts = Arc::new(Mutex::new(Vec::new()));
+    let attempts = Arc::new(Cell::new(Vec::new()));
     let agent = h
         .agent()
         .tool({
             let (calls, attempts) = (calls.clone(), attempts.clone());
             fn_tool("flaky", move |ctx, _| {
-                attempts.lock().expect("lock").push(ctx.attempt());
+                attempts.with(|state| state.push(ctx.attempt()));
                 if calls.fetch_add(1, SeqCst) == 0 {
                     Err(ToolError::Transient("timeout".into()))
                 } else {
@@ -885,7 +889,7 @@ async fn transient_tool_error_retries_the_step() {
     worker.stop().await;
 
     assert_eq!(calls.load(SeqCst), 2);
-    assert_eq!(*attempts.lock().expect("lock"), vec![0, 1]);
+    assert_eq!(attempts.get(), vec![0, 1]);
     assert_eq!(view.output.clone().expect("output")["text"], "ok");
     assert_eq!(
         conversation(&rt, &view).await.messages[2],

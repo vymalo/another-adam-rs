@@ -19,6 +19,7 @@ test-util = []
 
 [dependencies]
 adam-budget.workspace = true
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-git-sandbox.workspace = true
 async-trait.workspace = true

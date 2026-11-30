@@ -14,8 +14,8 @@
 
 #![allow(dead_code)] // one test binary includes this module
 
+use adam_cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -32,7 +32,7 @@ pub struct MovingHead {
     inner: DynStore,
     run: RunId,
     /// The record the first `load_head` answers, and the generation its head names.
-    first: Mutex<Option<(RunRecord, Uuid)>>,
+    first: Cell<Option<(RunRecord, Uuid)>>,
     /// Whether the first `load_head` commits a compaction (a new generation) before collecting the
     /// old one. `false`: it collects the old one and leaves the head where it was.
     compact: bool,
@@ -53,7 +53,7 @@ impl MovingHead {
         Self {
             inner,
             run,
-            first: Mutex::new(Some((first, generation))),
+            first: Cell::new(Some((first, generation))),
             compact,
             grow: None,
             loads: AtomicUsize::new(0),
@@ -68,7 +68,7 @@ impl MovingHead {
         Self {
             inner,
             run,
-            first: Mutex::new(None),
+            first: Cell::new(None),
             compact: false,
             grow: Some(extra),
             loads: AtomicUsize::new(0),
@@ -81,10 +81,7 @@ impl MovingHead {
     }
 
     fn first(&self) -> Option<(RunRecord, Uuid)> {
-        self.first
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
+        self.first.with(|state| state.take())
     }
 
     /// Append `extra` rows to the current generation, then answer the record from before it.

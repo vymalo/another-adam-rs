@@ -15,6 +15,7 @@ test-util = []
 
 [dependencies]
 adam-budget.workspace = true
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-llm-agent.workspace = true
 adam-model.workspace = true

@@ -10,6 +10,8 @@
 //! | `ADAM_DATABASE_POOL_MAX_LIFETIME_MS` | `database.pool.maxLifetimeMs` | a connection is replaced after this; `0` never | `0` |
 //! | `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | `database.statementTimeoutMs` | `SET LOCAL statement_timeout` in each transaction, 0 to 86400000; `0` none | `0` |
 //!
+//! | `ADAM_STORE_WRITE_PATH` | `database.writePath` | how the commit and the journal append are applied, Postgres only: `direct` (the function is called from the caller's task) or `queue` (a pgmq message that a consumer applies by calling the same function; needs a build with the `pgmq` feature and pgmq in the database, and **refuses to start** without either, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) decision 3) | `direct` |
+//!
 //! `ADAM_PG_POOL_SIZE` and `ADAM_PG_STATEMENT_TIMEOUT_MS` are **deprecated aliases** of the first
 //! and last: read only when the new name is unset, with a warning at startup; both set to different
 //! values is a startup error. Only Postgres reads these; other stores ignore them.
@@ -54,9 +56,21 @@ impl Default for PoolValues {
     }
 }
 
+/// `ADAM_STORE_WRITE_PATH`: how a Postgres store applies the writes the queue path carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WritePath {
+    /// The caller's task calls the database function.
+    #[default]
+    Direct,
+    /// A pgmq message, applied by a consumer that calls the same function.
+    Queue,
+}
+
 /// The database settings beyond `DATABASE_URL`.
 #[derive(Clone, Default)]
 pub struct DatabaseSettings {
+    /// `ADAM_STORE_WRITE_PATH`.
+    pub write_path: WritePath,
     /// `ADAM_DATABASE_DIRECT_URL`.
     pub direct_url: Option<SecretString>,
     /// The pool.
@@ -73,6 +87,7 @@ impl std::fmt::Debug for DatabaseSettings {
                 &self.direct_url.as_ref().map(|_| "[REDACTED]"),
             )
             .field("pool", &self.pool)
+            .field("write_path", &self.write_path)
             .finish()
     }
 }
@@ -197,6 +212,15 @@ impl DatabaseSettings {
             &mut deprecated,
             problems,
         );
+        let write_path = match get("ADAM_STORE_WRITE_PATH").as_deref().map(str::trim) {
+            None => WritePath::Direct,
+            Some(raw) if raw.eq_ignore_ascii_case("direct") => WritePath::Direct,
+            Some(raw) if raw.eq_ignore_ascii_case("queue") => WritePath::Queue,
+            Some(_) => {
+                problems.push("ADAM_STORE_WRITE_PATH must be direct or queue".into());
+                WritePath::Direct
+            }
+        };
         let direct_url = get("ADAM_DATABASE_DIRECT_URL").map(|raw| {
             if raw.trim() == database_url.trim() {
                 problems.push(
@@ -208,6 +232,7 @@ impl DatabaseSettings {
             SecretString::from(raw)
         });
         Self {
+            write_path,
             direct_url,
             pool: PoolValues {
                 max_connections,
@@ -252,6 +277,17 @@ mod tests {
         assert!(problems.is_empty());
         assert_eq!(s.pool, PoolValues::default());
         assert!(s.direct_url.is_none() && s.deprecated.is_empty());
+    }
+
+    #[test]
+    fn the_write_path_is_direct_or_queue() {
+        assert_eq!(parse(&[]).0.write_path, WritePath::Direct);
+        let (s, problems) = parse(&[("ADAM_STORE_WRITE_PATH", " Queue ")]);
+        assert!(problems.is_empty());
+        assert_eq!(s.write_path, WritePath::Queue);
+        let (s, problems) = parse(&[("ADAM_STORE_WRITE_PATH", "pgmq")]);
+        assert_eq!(s.write_path, WritePath::Direct);
+        assert_eq!(problems, ["ADAM_STORE_WRITE_PATH must be direct or queue"]);
     }
 
     #[test]

@@ -22,7 +22,7 @@
 //! ```no_run
 //! use std::sync::Arc;
 //! use adam_model_oauth::{DeviceGrant, DeviceGrantSettings, LogPrompt};
-//! use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+//! use adam_model_responses::{ResponsesClient, ResponsesConfig};
 //! use secrecy::SecretString;
 //!
 //! # async fn demo() -> Result<(), Box<dyn std::error::Error>> {
@@ -31,7 +31,7 @@
 //!     Arc::new(LogPrompt),
 //! )?;
 //! grant.start(); // ask for the code now, not at the first model call
-//! let model = OpenAiCompatible::new(OpenAiConfig::new(
+//! let model = ResponsesClient::new(ResponsesConfig::new(
 //!     "https://models.example.test/v1",
 //!     SecretString::from(""),
 //! ))?

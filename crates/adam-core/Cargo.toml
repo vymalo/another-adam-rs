@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+adam-cell.workspace = true
 adam-error.workspace = true
 async-trait.workspace = true
 # The turn signature (ADR 0068, `turn`): base64url, Ed25519, SHA-256 and RFC 8785's numbers.

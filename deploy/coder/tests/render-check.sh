@@ -96,6 +96,40 @@ check "modelEchoReasoning other than reasoning_content or reasoning is refused" 
   fails helm_reasoning --set config.modelEchoReasoning=yes
 check "modelEchoReasoning and extraEnv MODEL_ECHO_REASONING together are refused" \
   fails helm_reasoning --set config.modelEchoReasoning=reasoning_content --set-string config.extraEnv.MODEL_ECHO_REASONING=reasoning
+# The model wire (ADR 0097): MODEL_WIRE is rendered only when config.modelWire is set, so every existing
+# value renders what it did (the default render equals the golden above).
+check "by default no MODEL_WIRE is rendered" lacks 'MODEL_WIRE'
+for wire in responses chat anthropic; do
+  helm_reasoning --set config.modelWire=$wire > "$out"
+  check "config.modelWire=$wire becomes MODEL_WIRE in the StatefulSet's env" \
+    dhas StatefulSet "name: MODEL_WIRE"
+  check "... with its value" dhas StatefulSet "value: \"$wire\""
+done
+helm_reasoning --set config.modelWire=chat --set config.role=control-plane > "$out"
+check "a control plane runs no model: it renders no MODEL_WIRE" lacks 'MODEL_WIRE'
+check "modelWire other than responses, chat or anthropic is refused" \
+  fails helm_reasoning --set config.modelWire=grpc
+check "modelWire and extraEnv MODEL_WIRE together are refused" \
+  fails helm_reasoning --set config.modelWire=chat --set-string config.extraEnv.MODEL_WIRE=chat
+# The settings of the anthropic wire: rendered only when set, and only beside modelWire=anthropic.
+helm_reasoning --set config.modelWire=anthropic > "$out"
+check "modelWire=anthropic alone renders no MODEL_ANTHROPIC_* (the binary's defaults)" lacks 'MODEL_ANTHROPIC'
+helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=bearer \
+  --set-string config.modelAnthropicVersion=2023-06-01 > "$out"
+check "config.modelAnthropicAuth becomes MODEL_ANTHROPIC_AUTH" dhas StatefulSet "name: MODEL_ANTHROPIC_AUTH"
+check "... with its value" dhas StatefulSet 'value: "bearer"'
+check "config.modelAnthropicVersion becomes MODEL_ANTHROPIC_VERSION" dhas StatefulSet "name: MODEL_ANTHROPIC_VERSION"
+check "... with its value" dhas StatefulSet 'value: "2023-06-01"'
+helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=bearer --set config.role=control-plane > "$out"
+check "a control plane runs no model: it renders no MODEL_ANTHROPIC_*" lacks 'MODEL_ANTHROPIC'
+check "modelAnthropicAuth other than x-api-key or bearer is refused" \
+  fails helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=basic
+check "modelAnthropicAuth without modelWire anthropic is refused" \
+  fails helm_reasoning --set config.modelAnthropicAuth=bearer
+check "modelAnthropicVersion on the chat wire is refused" \
+  fails helm_reasoning --set config.modelWire=chat --set-string config.modelAnthropicVersion=2023-06-01
+check "modelAnthropicAuth and extraEnv MODEL_ANTHROPIC_AUTH together are refused" \
+  fails helm_reasoning --set config.modelWire=anthropic --set config.modelAnthropicAuth=bearer --set-string config.extraEnv.MODEL_ANTHROPIC_AUTH=bearer
 # The model's context window (ADR 0032 and ADR 0088 of adam-rs): DEFAULT_MODEL_CONTEXT_WINDOW, a count of
 # tokens, nothing by default. It rendered MODEL_CONTEXT_WINDOW, now the binary's deprecated alias, before.
 # envval <name> <value>: the StatefulSet sets the variable to that literal.
@@ -2249,6 +2283,50 @@ check "a config.siMemory that is not on or off is refused" fails helm template c
 check "a relative config.siMemoryDir is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.siMemoryDir=memory
 check "a config.siMemoryClaim with no folder is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.siMemoryClaim=c
 check "a MEMORY_URL Secret without its key is refused" fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.memory.urlSecret.name=m
+
+# The promotion pass (adam ADR 0096 decision 7): an empty mode renders nothing (the default render is the golden),
+# the delegate's token comes from a Secret and is never a literal, and a bad value is refused as the binary would.
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "by default no promotion variable is rendered" lacks 'MEMORY_PROMOTION'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.schedule='0 3 * * *' > "$out"
+check "a url and a schedule beside an empty mode render nothing" lacks 'MEMORY_PROMOTION'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/var/lib/adam/memory \
+  --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.schedule='0 3 * * *' \
+  --set config.memoryPromotion.timeout=30m > "$out"
+check "mode builtin renders MEMORY_PROMOTION" dhas StatefulSet 'name: MEMORY_PROMOTION$'
+check "... with its value" dhas StatefulSet 'name: MEMORY_PROMOTION$|value: "builtin"'
+check "... and its schedule" dhas StatefulSet 'name: MEMORY_PROMOTION_SCHEDULE$|value: "0 3 \* \* \*"'
+check "... and its timeout" dhas StatefulSet 'name: MEMORY_PROMOTION_TIMEOUT$|value: "30m"'
+check "... and no delegate url or token" dlacks StatefulSet 'MEMORY_PROMOTION_(URL|TOKEN)'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/var/lib/adam/memory \
+  --set config.memoryPromotion.mode=a2a --set config.memoryPromotion.url=https://judge.example/a2a \
+  --set config.memoryPromotion.tokenSecret.name=judge --set config.memoryPromotion.tokenSecret.key=token > "$out"
+check "mode a2a renders the delegate's url" dhas StatefulSet 'name: MEMORY_PROMOTION_URL$|value: "https://judge.example/a2a"'
+check "... and its token from a Secret's key" dhas StatefulSet 'name: MEMORY_PROMOTION_TOKEN$|name: judge|key: token'
+check "... never as a literal value" dlacks StatefulSet 'name: MEMORY_PROMOTION_TOKEN\n *value:'
+check "... and no schedule while it is empty (the binary's default applies)" dlacks StatefulSet 'MEMORY_PROMOTION_(SCHEDULE|TIMEOUT)'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split \
+  --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/var/lib/adam/memory \
+  --set config.memoryPromotion.mode=builtin > "$out"
+check "a split render gives the workers the promotion" dhas StatefulSet 'name: MEMORY_PROMOTION$'
+check "... and the control plane none of it" dlacks Deployment 'MEMORY_PROMOTION'
+promo() { helm template coder "$chart" --set image.tag=sha-abc1234 "$@"; }
+check "a mode that is not off, builtin or a2a is refused" fails promo --set config.memoryPromotion.mode=sometimes
+check "a pass with no L2 is refused" fails promo --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin
+check "a pass with no L1 folder is refused" fails promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.memoryPromotion.mode=builtin
+promo_a2a() {
+  promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m \
+    --set config.memoryPromotion.mode=a2a "$@"
+}
+check "a2a without a url is refused" fails promo_a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a2a without a token Secret is refused" fails promo_a2a --set config.memoryPromotion.url=https://judge.example
+check "a2a with a plain http url off loopback is refused" fails promo_a2a --set config.memoryPromotion.url=http://judge.example --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a2a with a loopback http url is accepted" promo_a2a --set config.memoryPromotion.url=http://127.0.0.1:9000/a2a --set config.memoryPromotion.tokenSecret.name=j --set config.memoryPromotion.tokenSecret.key=t
+check "a token Secret without its key is refused" fails promo_a2a --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.tokenSecret.name=j
+check "a delegate url beside mode builtin is refused" fails promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.url=https://judge.example
 
 # The turn key (adam ADR 0068): from the ExternalSecret only, mounted as a file, in every role.
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"

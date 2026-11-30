@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adam_core::RunId;
 use adam_core::time::Timestamp;
-use adam_model::{Message, ToolCall, Usage};
+use adam_model::{Message, ToolCall, ToolSpec, Usage};
 use adam_runtime::{
     AgentError, Inbound, SESSION_STATE_KEY, SandboxUsage, SessionHeader, ShorteningUsage,
     UsageTotals,
@@ -675,6 +675,22 @@ pub struct Conversation {
     /// state written before it existed, and not written while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools_appended: Vec<u32>,
+    /// The tools array of the run, **decided at its first model call and never edited after**
+    /// (ADR 0097, decision 4): every request of the run sends these tools, in this order, byte
+    /// for byte. What the run was given later is not here but in the history, as
+    /// [`Message::ToolsAdded`] where it happened ([`added_tools`](Self::added_tools)); a
+    /// compaction folds those back into this list (`fold_added_tools`).
+    /// A tool the access tier or a mode restricts is **in** it: the restriction is the call's
+    /// refusal and the request's allowed set, not an edit. Empty before the first call, and in
+    /// state written before it existed (the run's next call then fixes it, once). A run that
+    /// continues this one carries it. Stored with each `parameters` as JSON text
+    /// ([`adam_model::stored_tools`]): PostgreSQL keeps state as `jsonb`, which re-orders keys.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
+    pub fixed_tools: Vec<ToolSpec>,
     /// Model calls made so far.
     #[serde(default)]
     pub turns: u32,
@@ -1010,6 +1026,24 @@ pub struct Conversation {
     /// written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_switch: Option<ModelSwitch>,
+    /// What the last model call was made to and how big its prompt was (ADR 0097, decision 5): the
+    /// base a switch of model, gateway or wire is found against. A run that continues this one
+    /// carries it. Absent from state written before it existed (no switch is found against nothing),
+    /// and not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_call: Option<crate::switch::LastCall>,
+    /// The switches of this run, oldest first, each with its decision: the record a replay and a
+    /// reader find. Not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<crate::switch::SwitchRecord>,
+    /// The switch the run asked about and waits on: its question is [`pending_wait`](Self::pending_wait).
+    /// Not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_switch: Option<crate::switch::PendingSwitch>,
+    /// The model a refused switch keeps the run on while its context still names the refused one.
+    /// Carried by a continuation. Not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_hold: Option<crate::switch::ModelHold>,
     /// The turn whose prompt the provider rejected as too long, once: a second rejection of the same
     /// turn fails the run. Absent from state written before it existed, and not written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1458,8 +1492,84 @@ impl Conversation {
     /// the transcript. [`join`](Self::join) puts the messages back, and the round trip re-encodes
     /// to the same bytes.
     pub fn split(&self) -> (Self, Vec<Value>) {
-        let mut head = self.clone();
-        let messages = std::mem::take(&mut head.messages);
+        // The head is every field but the history, cloned field by field: `self.clone()` would
+        // deep-copy the messages first and `std::mem::take` would then throw that copy away.
+        // Measured on 100 messages of ~1 KB (ANR-1698): the whole clone is 23 us of the 290 us a
+        // split costs, the JSON that follows it 267 us — so this removes the smaller half, and it
+        // is the half that is pure waste. The literal is deliberate: a field added to the struct
+        // fails to compile here until it is listed.
+        let head = Self {
+            messages: Vec::new(),
+            shortenings: self.shortenings.clone(),
+            loaded_servers: self.loaded_servers.clone(),
+            loaded: self.loaded.clone(),
+            loaders: self.loaders.clone(),
+            removed_tools: self.removed_tools.clone(),
+            fixed_tools: self.fixed_tools.clone(),
+            event_budget: self.event_budget.clone(),
+            carried_tools: self.carried_tools.clone(),
+            tools_appended: self.tools_appended.clone(),
+            turns: self.turns,
+            tool_calls: self.tool_calls,
+            usage: self.usage,
+            spent: self.spent,
+            usage_totals: self.usage_totals.clone(),
+            sandbox_usage: self.sandbox_usage.clone(),
+            shortening_usage: self.shortening_usage,
+            kept_outputs: self.kept_outputs.clone(),
+            images: self.images.clone(),
+            pending_images: self.pending_images.clone(),
+            sent_images: self.sent_images.clone(),
+            journaled_image_bytes: self.journaled_image_bytes,
+            pending_calls: self.pending_calls.clone(),
+            ordered_calls: self.ordered_calls.clone(),
+            pending_wait: self.pending_wait.clone(),
+            model_wait: self.model_wait.clone(),
+            deferred: self.deferred.clone(),
+            artifacts: self.artifacts.clone(),
+            announced: self.announced.clone(),
+            announced_final: self.announced_final,
+            end_continuations: self.end_continuations,
+            approval: self.approval.clone(),
+            plan: self.plan.clone(),
+            thinking_cuts: self.thinking_cuts,
+            report_corrections: self.report_corrections,
+            output_cut: self.output_cut,
+            limit: self.limit.clone(),
+            repeats: self.repeats.clone(),
+            source_notes: self.source_notes.clone(),
+            continued_from: self.continued_from,
+            omitted_turns: self.omitted_turns,
+            context: self.context.clone(),
+            root_run: self.root_run,
+            model_run: self.model_run,
+            prompt_statement: self.prompt_statement.clone(),
+            root_step: self.root_step.clone(),
+            session: self.session.clone(),
+            round_config: self.round_config.clone(),
+            rounds_started: self.rounds_started.clone(),
+            read_ids: self.read_ids.clone(),
+            start_decided: self.start_decided,
+            last_prompt: self.last_prompt,
+            summary: self.summary.clone(),
+            compactions: self.compactions.clone(),
+            model_switch: self.model_switch.clone(),
+            last_call: self.last_call.clone(),
+            switches: self.switches.clone(),
+            pending_switch: self.pending_switch.clone(),
+            model_hold: self.model_hold.clone(),
+            overflow_turn: self.overflow_turn,
+            overflow_message: self.overflow_message.clone(),
+            compact_next: self.compact_next,
+            compact_failed: self.compact_failed,
+            pinned_calls: self.pinned_calls.clone(),
+            reported_rounds: self.reported_rounds.clone(),
+            sessions_open: self.sessions_open,
+            chain_started: self.chain_started,
+            request: self.request.clone(),
+            requests: self.requests.clone(),
+        };
+        let messages = &self.messages;
         let rows = messages
             .iter()
             // A `Message` is plain JSON: this cannot fail. If it ever did, the runtime's
@@ -1767,22 +1877,41 @@ impl Conversation {
         true
     }
 
-    /// A **task-loaded** group's member the access tier hid on this request is removed for the run:
-    /// it would otherwise appear later at its registration position, an insertion rather than the
-    /// suffix ADR 0044, decision 1 requires. An explicitly loaded group's member keeps the transient
-    /// behaviour: its loader appends, so a later request grows by a suffix. `explicit` names the
-    /// loaders the agent still offers (`loaders`), which exclude the task-matched groups.
-    pub(crate) fn note_tier_withheld(&mut self, explicit: &[String], carried: &[String]) {
-        for one in &self.loaded {
-            if explicit.iter().any(|name| name == &one.loader) {
-                continue;
-            }
-            for tool in &one.tools {
-                if !carried.contains(tool) && !self.removed_tools.contains(tool) {
-                    self.removed_tools.push(tool.clone());
+    /// The tools the history records as added after the run's first call, in order, each once
+    /// ([`Message::ToolsAdded`]): what the Responses wire declares in the input and the other
+    /// wires append to the array.
+    pub fn added_tools(&self) -> Vec<ToolSpec> {
+        let mut out: Vec<ToolSpec> = Vec::new();
+        for message in &self.messages {
+            if let Message::ToolsAdded { tools } = message {
+                for tool in tools {
+                    if !out.iter().any(|one| one.name == tool.name) {
+                        out.push(tool.clone());
+                    }
                 }
             }
         }
+        out
+    }
+
+    /// Fold what the history records as added into [`fixed_tools`](Self::fixed_tools): a
+    /// compaction rewrites the prefix anyway, so the array may change there, and what the model
+    /// was given one tool at a time is then declared once, after the tools it had. The records
+    /// themselves are dropped by [`drop_added_records`](Self::drop_added_records) once the history
+    /// is rewritten (the cut is an index into it).
+    pub(crate) fn fold_added_tools(&mut self) {
+        for tool in self.added_tools() {
+            if !self.fixed_tools.iter().any(|one| one.name == tool.name) {
+                self.fixed_tools.push(tool);
+            }
+        }
+    }
+
+    /// Drop the [`Message::ToolsAdded`] records the history still holds, after
+    /// [`fold_added_tools`](Self::fold_added_tools) took what they said.
+    pub(crate) fn drop_added_records(&mut self) {
+        self.messages
+            .retain(|message| !matches!(message, Message::ToolsAdded { .. }));
     }
 
     /// The model has been given the reports of `rounds`: remember them, each once, the oldest
@@ -1957,6 +2086,9 @@ impl Conversation {
             loaded: self.loaded.clone(),
             loaders: self.loaders.clone(),
             removed_tools: self.removed_tools.clone(),
+            // The array the run sent stays the array of the run that continues it, so the cache
+            // of the conversation holds across the two (what was added is in the history).
+            fixed_tools: self.fixed_tools.clone(),
             // A journal written before `loaded` existed names the servers in `loaded_servers`; the
             // continuation carries the field so its first turn can seed from it.
             loaded_servers: self.loaded_servers.clone(),
@@ -1971,6 +2103,10 @@ impl Conversation {
             chain_started: self.chain_started,
             images: Arc::clone(&self.images),
             sent_images: self.sent_images.clone(),
+            // What the conversation's last call was made to: a message that picks another model
+            // in the continuing run is a switch against it (ADR 0097).
+            last_call: self.last_call.clone(),
+            model_hold: self.model_hold.clone(),
             ..Self::default()
         }
         .with_unnamed_images_dropped()

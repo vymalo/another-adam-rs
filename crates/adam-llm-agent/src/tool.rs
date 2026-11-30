@@ -1,7 +1,8 @@
 //! The [`Tool`] trait and the values that flow through it.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::RunId;
@@ -1156,7 +1157,7 @@ pub struct ToolCtx {
     files_left: Arc<std::sync::atomic::AtomicU64>,
     /// What the call reported with [`report_sandbox`](Self::report_sandbox). Shared by the clones of
     /// the context, so a tool may hand one to a task it spawns.
-    sandbox: Arc<Mutex<SandboxUsage>>,
+    sandbox: Arc<Cell<SandboxUsage>>,
     /// The bytes the run may still keep in its own state ([`kept_left`](Self::kept_left)). Shared by
     /// the clones of the context and spent by whatever the call keeps there, an image included.
     kept_left: Arc<std::sync::atomic::AtomicUsize>,
@@ -1304,7 +1305,7 @@ impl ToolCtx {
     pub(crate) fn with_images(mut self, gate: ImageGate, scope: String, root_run: String) -> Self {
         let store = self.state::<ImageStore>().map(|s| (*s).clone());
         self.images = Some(Arc::new(ImagePolicy {
-            gate: std::sync::Mutex::new(gate),
+            gate: Cell::new(gate),
             store,
             scope,
             root_run,
@@ -1336,23 +1337,17 @@ impl ToolCtx {
     /// Whether the model of this run can see images at all: a tool that would read or fetch an
     /// image only to have it replaced by a line may say so instead, and not read it.
     pub fn sees_images(&self) -> bool {
-        self.images.as_ref().is_some_and(|p| {
-            p.gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .sees()
-        })
+        self.images
+            .as_ref()
+            .is_some_and(|p| p.gate.with(|state| state.sees()))
     }
 
     /// Whether the model sees images that come from `origin`: it sees them and the deployment
     /// sends that source.
     pub fn sees_images_from(&self, origin: adam_model::ImageOrigin) -> bool {
-        self.images.as_ref().is_some_and(|p| {
-            p.gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .sees_from(origin)
-        })
+        self.images
+            .as_ref()
+            .is_some_and(|p| p.gate.with(|state| state.sees_from(origin)))
     }
 
     pub(crate) fn image_policy(&self) -> Option<&ImagePolicy> {
@@ -2029,18 +2024,12 @@ impl ToolCtx {
     /// too; one that fails with [`ToolError::Transient`] is tried again and counts only the try that
     /// is kept.
     pub fn report_sandbox(&self, usage: &SandboxUsage) {
-        self.sandbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .merge(usage);
+        self.sandbox.with(|state| state.merge(usage));
     }
 
     /// What the call has reported with [`report_sandbox`](Self::report_sandbox) so far.
     pub fn reported_sandbox(&self) -> SandboxUsage {
-        self.sandbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.sandbox.get()
     }
 
     /// The id of this call's own step: `tool:<call id>`. The agent reports its start before the

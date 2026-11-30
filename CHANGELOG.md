@@ -1,5 +1,291 @@
 # Changelog
 
+## [0.9.0](https://github.com/vymalo/another-adam-rs/compare/v0.8.0...v0.9.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* only tokio::sync, no lock, once-cell or channel of std anywhere (ADR 0101) ([#702](https://github.com/vymalo/another-adam-rs/issues/702))
+
+### Features
+
+* **config:** every variable of adam-coder and adam-agent is a key, read through the loader (ADR 0099 C2) ([#704](https://github.com/vymalo/another-adam-rs/issues/704)) ([1c11641](https://github.com/vymalo/another-adam-rs/commit/1c116411f27a30d334199ecf6acfadb774d10650))
+* **model-anthropic:** the Anthropic Messages wire (ADR 0097 W5) ([#700](https://github.com/vymalo/another-adam-rs/issues/700)) ([74b9f36](https://github.com/vymalo/another-adam-rs/commit/74b9f3670f78dd6988545eb955255ea885a10cc7))
+
+
+### Bug Fixes
+
+* **ci:** main is green again: the bench pin moves, and the dev-stack scan reads the new docs folders ([#699](https://github.com/vymalo/another-adam-rs/issues/699)) ([e673c78](https://github.com/vymalo/another-adam-rs/commit/e673c78481f59a7482a65db7e9ee3908c7fd6563))
+* **ci:** the release gate waits for coder.yml's push job, and a check holds the name ([#706](https://github.com/vymalo/another-adam-rs/issues/706)) ([6cdb565](https://github.com/vymalo/another-adam-rs/commit/6cdb5658f8253345967d8a8e0a9bbcf115bbc7c1))
+* **store:** a refused commit writes nothing on SQLite and MongoDB ([#705](https://github.com/vymalo/another-adam-rs/issues/705)) ([366268c](https://github.com/vymalo/another-adam-rs/commit/366268ccfdeb52e13f96d9657073d9782e4850a7))
+
+
+### Refactoring
+
+* only tokio::sync, no lock, once-cell or channel of std anywhere (ADR 0101) ([#702](https://github.com/vymalo/another-adam-rs/issues/702)) ([60d1b7e](https://github.com/vymalo/another-adam-rs/commit/60d1b7ee43091d5445588b17ffb1d70160a39ec4))
+
+
+### Documentation
+
+* **decisions:** accept 0100 ([#697](https://github.com/vymalo/another-adam-rs/issues/697)) ([637c53e](https://github.com/vymalo/another-adam-rs/commit/637c53e4054437df785933a02bf3c7bd0b0f1ad6))
+
+
+### Tests
+
+* **store-testkit:** the reference model and store_properties! (ADR 0095 T1) ([#703](https://github.com/vymalo/another-adam-rs/issues/703)) ([a49f77a](https://github.com/vymalo/another-adam-rs/commit/a49f77aaf693d9146ff931d1afdd3d6278605696))
+* the scripted mocks speak the Responses wire ([#701](https://github.com/vymalo/another-adam-rs/issues/701)) ([cafcfb0](https://github.com/vymalo/another-adam-rs/commit/cafcfb00fdb87298dd5d786301313e6de6bf3a50))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-1c11641 ([ff05f8b](https://github.com/vymalo/another-adam-rs/commit/ff05f8b561fe7a153be51730975a85b294b24ca1))
+* **deploy:** bump coder to sha-3c02972 ([885c2e5](https://github.com/vymalo/another-adam-rs/commit/885c2e513ee04e446896a835829151cb6a307999))
+* **deploy:** bump coder to sha-74b9f36 ([7496fd2](https://github.com/vymalo/another-adam-rs/commit/7496fd259960e5db5a4db55f2e96ef21b432b2fd))
+* **deploy:** bump coder to sha-7d096b4 ([5ce08a4](https://github.com/vymalo/another-adam-rs/commit/5ce08a41f76c3ca3f1ea458ae1e0e36fc952186b))
+* **deploy:** bump coder to sha-cafcfb0 ([17035e4](https://github.com/vymalo/another-adam-rs/commit/17035e4824755c659addd8ad8f7596427de9ead5))
+* **deploy:** bump coder to sha-dc1c163 ([62d37d0](https://github.com/vymalo/another-adam-rs/commit/62d37d0c469cd0f1c67c88aa43383bb91f0a80b1))
+
+## [0.8.0](https://github.com/vymalo/another-adam-rs/compare/v0.7.0...v0.8.0) (2026-11-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **service:** the default model wire is now the Responses API (POST {MODEL_BASE_URL}/responses), no longer Chat Completions. Set MODEL_WIRE=chat to keep Chat Completions. ModelConfig has a new public field `wire`. Behind a gateway that bridges Responses to chat, set MODEL_WIRE=chat or declare the native surface in the gateway.
+* **llm-agent:** the tools array of a run is fixed at its first call (ADR 0097 W3) ([#680](https://github.com/vymalo/another-adam-rs/issues/680))
+* **model:** adam-model-http and adam-model-testkit, a provider turn binds its wire (ADR 0097 W0, W1) ([#670](https://github.com/vymalo/another-adam-rs/issues/670))
+* **store:** RunUpdate has a new public field; a Store that destructures it or a caller that builds it by literal must name write_key (RunUpdate::new sets it).
+* **memory:** every implementer of SiMemory or Memory must be async (#[async_trait]) and SiMemory::observe takes (scope, attempt, observation) with no root_cause; MemoryError::AttemptNotFound carries only the attempt id; PgMemory::connect/migrate and MongoMemory::connect are async, PgMemory::from_pool returns Self, MongoMemory takes the async Database; the conformance macros need an async factory and tokio as a dev-dependency.
+* **assembly:** adam_assembly::SubagentTool and the tools named after subagents are gone; a hand-assembled host gives its agent SessionTools (or its own tool over ToolCtx::start_one_shot_session). A model or journal that calls a subagent by name gets an unknown-tool error, and an agent folder whose tools: names a subagent no longer loads.
+* **deploy:** a values file that sets cache.create or cache.existingClaim renders no cache (the chart has no values.schema.json, so Helm ignores the keys). The chart no longer creates a PersistentVolumeClaim.
+* **plugin:** Decision replaces Verdict, and a decision may ask for an action ([#560](https://github.com/vymalo/another-adam-rs/issues/560))
+
+### Features
+
+* **a2a:** the child-sessions front deletes a session and the card says what each helper takes ([#619](https://github.com/vymalo/another-adam-rs/issues/619)) ([b88c99b](https://github.com/vymalo/another-adam-rs/commit/b88c99b9a1541f948d17dbd41855b96a0b882289))
+* **adam-runtime:** a run records the journal epoch it started on (ANR-961, ADR 0076 slices 1-2) ([#593](https://github.com/vymalo/another-adam-rs/issues/593)) ([5684908](https://github.com/vymalo/another-adam-rs/commit/56849085b966d1f00b839f4232d828b02f2a9d97))
+* **adam-runtime:** a worker keeps a run it refused for its epoch out of its claims (ANR-963, ADR 0076 slice 3) ([#595](https://github.com/vymalo/another-adam-rs/issues/595)) ([8f071e2](https://github.com/vymalo/another-adam-rs/commit/8f071e25a9de70d9f04adcc9b5caf17c7924f6ef))
+* **adam-service:** warn when a model alias cannot be an OTel label (ANR-1512) ([#607](https://github.com/vymalo/another-adam-rs/issues/607)) ([6b44f86](https://github.com/vymalo/another-adam-rs/commit/6b44f86f8590d77f3466d89e7ff4b43d27ae8330))
+* **agent,coder:** MEMORY_URL takes redis:// and rediss:// (ADR 0081) ([#662](https://github.com/vymalo/another-adam-rs/issues/662)) ([aa67bf6](https://github.com/vymalo/another-adam-rs/commit/aa67bf6c1bcc5d8389256c20f7b08d76abab8287))
+* **agent:** MEMORY_URL selects the L2 store and its adapter (ANR-1459) ([#589](https://github.com/vymalo/another-adam-rs/issues/589)) ([8cb80fe](https://github.com/vymalo/another-adam-rs/commit/8cb80fe4f7e5eb1171bda4632cf831b1576e539d))
+* **assembly:** every tool source declares its tools (ANR-1319) ([#532](https://github.com/vymalo/another-adam-rs/issues/532)) ([b7715dc](https://github.com/vymalo/another-adam-rs/commit/b7715dcb8a7b5362a39de23aa8f0773e5059889c))
+* **assembly:** no tool is named after a subagent; subagent_start starts every child (ADR 0089 C4) ([#600](https://github.com/vymalo/another-adam-rs/issues/600)) ([6ebddc2](https://github.com/vymalo/another-adam-rs/commit/6ebddc2f8964566feab193e82e7315e7287a69fb))
+* **bench:** a repeats dimension, so a cell can run more than once (ANR-1516) ([#618](https://github.com/vymalo/another-adam-rs/issues/618)) ([fbd4106](https://github.com/vymalo/another-adam-rs/commit/fbd4106aa823b7c8f595765e1fa25b17e8619a21))
+* **ci:** keep every workflow pin on its recorded major (ANR-1427) ([#548](https://github.com/vymalo/another-adam-rs/issues/548)) ([ecfa536](https://github.com/vymalo/another-adam-rs/commit/ecfa53616fcdf1e162078636691eea9a62f4a99e))
+* **coder:** a prepared repository's lessons follow its AGENTS.md (ANR-1461) ([#612](https://github.com/vymalo/another-adam-rs/issues/612)) ([305be88](https://github.com/vymalo/another-adam-rs/commit/305be8876f208017b16a9f3259b948bcb78b2010))
+* **coder:** run a call's independent checks at the same time (ANR-243) ([#526](https://github.com/vymalo/another-adam-rs/issues/526)) ([1add6ed](https://github.com/vymalo/another-adam-rs/commit/1add6ede494895a19c7f173fcaf10fe69d01b1da))
+* **coder:** the coder keeps an L1 self-improvement memory, on by default (ADR 0081) ([#661](https://github.com/vymalo/another-adam-rs/issues/661)) ([72c7b8e](https://github.com/vymalo/another-adam-rs/commit/72c7b8ec9794a61e9a89f11940a4071176af8a3e))
+* **coder:** the instructions teach a model to use the window tools well ([#635](https://github.com/vymalo/another-adam-rs/issues/635)) ([6ab7325](https://github.com/vymalo/another-adam-rs/commit/6ab7325877acba714b0efdfb50410f2472147297))
+* **config:** the adam-config loader, an optional file under the environment (ADR 0099 C1) ([#693](https://github.com/vymalo/another-adam-rs/issues/693)) ([8226bd2](https://github.com/vymalo/another-adam-rs/commit/8226bd2ff94a6a3d5c9b7ba588b7ee8f04372493))
+* **core:** the PoolStats port, its conformance testkit and the PostgreSQL adapter ([#621](https://github.com/vymalo/another-adam-rs/issues/621)) ([59c1a2d](https://github.com/vymalo/another-adam-rs/commit/59c1a2deb15a2c6db7ec1540df4f1b3038bb4194))
+* **deploy:** no shared cache; run pods admit cache.allowedClaims ([#604](https://github.com/vymalo/another-adam-rs/issues/604)) ([024ba0f](https://github.com/vymalo/another-adam-rs/commit/024ba0f580a67e1a4e207c0fb3b64bf6735a1aac))
+* **deploy:** the chart renders the OTel endpoint, and nothing when it is unset ([#617](https://github.com/vymalo/another-adam-rs/issues/617)) ([eb9bb7c](https://github.com/vymalo/another-adam-rs/commit/eb9bb7c0ce1605591b6bdaae5aa2fc0d4cbfeb50))
+* **dev:** a ready-to-run usage/v1 and reasoning check for the ANR-75 human test ([#585](https://github.com/vymalo/another-adam-rs/issues/585)) ([8947d34](https://github.com/vymalo/another-adam-rs/commit/8947d34762de6cc3c81b7b7634e8a1ccdfbeb008))
+* **engine:** a local agent over the person's directory, asking before a write (ANR-236) ([#547](https://github.com/vymalo/another-adam-rs/issues/547)) ([23cda5e](https://github.com/vymalo/another-adam-rs/commit/23cda5e23c9f3d68416751bc34a791b29ef30e9a))
+* **engine:** a Say carries the access tier its message works under (ANR-77) ([#556](https://github.com/vymalo/another-adam-rs/issues/556)) ([c524257](https://github.com/vymalo/another-adam-rs/commit/c524257f00c69b8e8076e7a12cab83b172fa542c))
+* **hooks:** the deployment's hook programs are wired into both binaries (ANR-1301) ([#605](https://github.com/vymalo/another-adam-rs/issues/605)) ([90a0de2](https://github.com/vymalo/another-adam-rs/commit/90a0de20102e4590024c6f907bb0b5c3992f8e91))
+* **llm-agent:** the outcome observer stamps an attempt from a check's result (ADR 0081 M5) ([#687](https://github.com/vymalo/another-adam-rs/issues/687)) ([f52a44d](https://github.com/vymalo/another-adam-rs/commit/f52a44d75e0768bdf538417e2ac2ee443fc49978))
+* **llm-agent:** the tools array of a run is fixed at its first call (ADR 0097 W3) ([#680](https://github.com/vymalo/another-adam-rs/issues/680)) ([3c02972](https://github.com/vymalo/another-adam-rs/commit/3c0297205b75d45fd6c36f2e495679f0d1897443))
+* **memory:** the L2 evidence port, its in-process reference and evidence_conformance! (ADR 0093 S2) ([#652](https://github.com/vymalo/another-adam-rs/issues/652)) ([4fcf32d](https://github.com/vymalo/another-adam-rs/commit/4fcf32d4eacaf56e1b7220d4d27ca521de73ee7d))
+* **memory:** the memory ports are async, and observe is keyed by the attempt (ADR 0093 S1) ([#639](https://github.com/vymalo/another-adam-rs/issues/639)) ([ede8da3](https://github.com/vymalo/another-adam-rs/commit/ede8da392ad8fda55e88c435a71d3ed57acad332))
+* **memory:** the promotion pass is scheduled, with its settings and chart values (ADR 0096 P2) ([#695](https://github.com/vymalo/another-adam-rs/issues/695)) ([2e3c5c3](https://github.com/vymalo/another-adam-rs/commit/2e3c5c32e88e72b8bf6bf70643d771e54b288551))
+* **memory:** the promotion pass port, its built-in adapter and conformance suite (ADR 0096 P1) ([#690](https://github.com/vymalo/another-adam-rs/issues/690)) ([5e895cf](https://github.com/vymalo/another-adam-rs/commit/5e895cfdd5313b377d59fd1c9290717322456834))
+* **memory:** the promotion score is a pluggable strategy, the Wilson bound its default ([#665](https://github.com/vymalo/another-adam-rs/issues/665)) ([1a40e75](https://github.com/vymalo/another-adam-rs/commit/1a40e75e67b3ba7b7a0248d751657518f81cd055))
+* **memory:** the pure promotion rule, its policy and promotion_conformance! (ADR 0093 S3) ([#659](https://github.com/vymalo/another-adam-rs/issues/659)) ([96da645](https://github.com/vymalo/another-adam-rs/commit/96da6457b8f2e8200f9d915cfae8c3343ce7211f))
+* **memory:** the Redis adapter for the L2 memory port (ANR-1294) ([#537](https://github.com/vymalo/another-adam-rs/issues/537)) ([4a35d7a](https://github.com/vymalo/another-adam-rs/commit/4a35d7a27b15b48a671167c3a8289f5c9634f73b))
+* **memory:** the Reviewer port, its closed Verdict and the test reviewers (ADR 0093 S4) ([#660](https://github.com/vymalo/another-adam-rs/issues/660)) ([f4a1e08](https://github.com/vymalo/another-adam-rs/commit/f4a1e087c436b994c5c90b2eca16ee2c7a369f59))
+* **model-openai:** the thinking_budget wire keeps a thinking object's siblings (ANR-55) ([#544](https://github.com/vymalo/another-adam-rs/issues/544)) ([5696f59](https://github.com/vymalo/another-adam-rs/commit/5696f599ba8f54ad287a69ebb0691889a072cb9c))
+* **model-responses:** the Responses API wire, stateless with encrypted reasoning (ADR 0097 W2) ([#674](https://github.com/vymalo/another-adam-rs/issues/674)) ([f6824bb](https://github.com/vymalo/another-adam-rs/commit/f6824bb976844ae6a93bd6146e5a61ee22282905))
+* **mongodb:** the L2 Memory port over MongoDB, behind a `memory` feature (ANR-1293) ([#539](https://github.com/vymalo/another-adam-rs/issues/539)) ([00a714c](https://github.com/vymalo/another-adam-rs/commit/00a714c4d4e4515638b2d7e5420a553c46654557))
+* **otel:** a gauge of the store's busy count ([#601](https://github.com/vymalo/another-adam-rs/issues/601)) ([2a6300b](https://github.com/vymalo/another-adam-rs/commit/2a6300b1b651826000df8f5c93d07d6a963d9c79))
+* **otel:** a model call's tokens and latency, by direction and alias (ANR-1462) ([#598](https://github.com/vymalo/another-adam-rs/issues/598)) ([35463fb](https://github.com/vymalo/another-adam-rs/commit/35463fb7258085064b08982aa26a65a0c756d9f2))
+* **otel:** logs over OTLP through an allowlist (ANR-1348) ([#566](https://github.com/vymalo/another-adam-rs/issues/566)) ([6545fd0](https://github.com/vymalo/another-adam-rs/commit/6545fd0a1f841ac3057bf0e8485a9f20e943bb32))
+* **otel:** runs by state, the first instrument family (ANR-1449) ([#563](https://github.com/vymalo/another-adam-rs/issues/563)) ([b059919](https://github.com/vymalo/another-adam-rs/commit/b059919fa1ee6732342b93558210a05bfb9e0075))
+* **otel:** the four binaries compose the OTel layer from one init (ANR-1412) ([#557](https://github.com/vymalo/another-adam-rs/issues/557)) ([a3a6207](https://github.com/vymalo/another-adam-rs/commit/a3a6207b4faf5cfdd62fe9cb4d6d4eb76a89821a))
+* **otel:** the metrics half on the same switch, with closed label sets (ANR-1448) ([#559](https://github.com/vymalo/another-adam-rs/issues/559)) ([8d9d1f9](https://github.com/vymalo/another-adam-rs/commit/8d9d1f98fd1a80e81d45327f2b0058a1ddde03de))
+* **otel:** the OTLP/HTTP foundation, off unless an endpoint is set (ANR-1350) ([#538](https://github.com/vymalo/another-adam-rs/issues/538)) ([2d87819](https://github.com/vymalo/another-adam-rs/commit/2d8781955d3ffd5ff1581e98ac659a7e528db62d))
+* **otel:** the run dashboards, generated by a script and held to the emitted list (ANR-1349) ([#570](https://github.com/vymalo/another-adam-rs/issues/570)) ([f952aaa](https://github.com/vymalo/another-adam-rs/commit/f952aaa4a5bcd45ea17eb7d46c0c6ffc76f95245))
+* **otel:** the store's next due time, and the takeover that has no source ([#637](https://github.com/vymalo/another-adam-rs/issues/637)) ([fa9e61e](https://github.com/vymalo/another-adam-rs/commit/fa9e61ec6b1b513c9428ab248cc7674c4f9aeb04))
+* **otel:** tool latency by name, the second instrument family (ANR-1454) ([#575](https://github.com/vymalo/another-adam-rs/issues/575)) ([438bce4](https://github.com/vymalo/another-adam-rs/commit/438bce47d710331a9e8a11bdfda2e58dc75729ab))
+* **plugin:** Decision replaces Verdict, and a decision may ask for an action ([#560](https://github.com/vymalo/another-adam-rs/issues/560)) ([d658157](https://github.com/vymalo/another-adam-rs/commit/d6581574f92f558b9e6d855b506805ead1a58de7))
+* **postgres:** database pool settings and a transaction-mode pooler (ADR 0092) ([#627](https://github.com/vymalo/another-adam-rs/issues/627)) ([f02e7cc](https://github.com/vymalo/another-adam-rs/commit/f02e7cc32227a5aec60cd330b86f23bc3cf5b7dc))
+* **run-cert:** the broker adapter of RunCertIssuer and the RUN_CERT_* configuration (ANR-1310) ([#533](https://github.com/vymalo/another-adam-rs/issues/533)) ([06d6e7c](https://github.com/vymalo/another-adam-rs/commit/06d6e7c56ec0571b315334a84f0a24d3814106a5))
+* **run-cert:** the OpenBao adapter of RunCertIssuer, with RUN_CERT_ISSUER=openbao ([#613](https://github.com/vymalo/another-adam-rs/issues/613)) ([1823391](https://github.com/vymalo/another-adam-rs/commit/1823391d630fb07caad8ce5da6d034ab16d54de9))
+* **run-signer:** a loopback sidecar that signs a run's model requests (ANR-1311) ([#564](https://github.com/vymalo/another-adam-rs/issues/564)) ([0ea492d](https://github.com/vymalo/another-adam-rs/commit/0ea492d1392ff2956bda7155d86699a51670a1b1))
+* **runtime:** a declared shape admits a relayed server's tools (ANR-1390) ([#542](https://github.com/vymalo/another-adam-rs/issues/542)) ([31f9a16](https://github.com/vymalo/another-adam-rs/commit/31f9a166078af5a26899178961b1ef5678926e1d))
+* **service:** MODEL_WIRE picks the model wire, and the default is now Responses (ADR 0097 W6) ([#685](https://github.com/vymalo/another-adam-rs/issues/685)) ([dc1c163](https://github.com/vymalo/another-adam-rs/commit/dc1c163773f32e494f066d19bea80fe620455697))
+* **service:** the activity answer carries the epoch range and the open runs (ANR-1574) ([6ba5e92](https://github.com/vymalo/another-adam-rs/commit/6ba5e9216b7381108bc3c7daa7bffea5e195d964))
+* **service:** the activity answer carries the epoch range and the open runs (ANR-1574) ([#655](https://github.com/vymalo/another-adam-rs/issues/655)) ([6ba5e92](https://github.com/vymalo/another-adam-rs/commit/6ba5e9216b7381108bc3c7daa7bffea5e195d964))
+* **session:** a session's instructions and a narrowed skills catalog (ADR 0054 slice 7) ([#608](https://github.com/vymalo/another-adam-rs/issues/608)) ([c43a247](https://github.com/vymalo/another-adam-rs/commit/c43a247e4013ef1ff3f0acc85c3078ccce8dc81d))
+* **sessions:** a session names a model alias from the set it may use (ANR-1487) ([#596](https://github.com/vymalo/another-adam-rs/issues/596)) ([8118970](https://github.com/vymalo/another-adam-rs/commit/8118970d23f721c9ada178a111816956dc1bf148))
+* **sessions:** a session's model alias reaches the round's run (ANR-1488) ([#610](https://github.com/vymalo/another-adam-rs/issues/610)) ([014c837](https://github.com/vymalo/another-adam-rs/commit/014c8376208a80ca1177291cd9f3bd24f2a8c1ae))
+* **sessions:** subagent_edit, a session's config changed within its bounds (ANR-216) ([#546](https://github.com/vymalo/another-adam-rs/issues/546)) ([7d9446f](https://github.com/vymalo/another-adam-rs/commit/7d9446f3c19a2533a6b56b1fbaa7c6396746bcd1))
+* **si-memory:** the handle names its caller per call, and bind offers the tools (WIP) ([#549](https://github.com/vymalo/another-adam-rs/issues/549)) ([4db3dc3](https://github.com/vymalo/another-adam-rs/commit/4db3dc3e28d628724b42ebbedce12a8f3e6e5eeb))
+* **store-postgres:** the PostgreSQL adapter for the L2 memory port ([#562](https://github.com/vymalo/another-adam-rs/issues/562)) ([6596b12](https://github.com/vymalo/another-adam-rs/commit/6596b124d2f23dbc7db353fd2b39e6cf25c7262d))
+* **store:** sign journal entries and keep their signature in every adapter (ANR-1295) ([#603](https://github.com/vymalo/another-adam-rs/issues/603)) ([5973a9d](https://github.com/vymalo/another-adam-rs/commit/5973a9dd5d5ececd1ae8d155576efcf15a394c7e))
+* **store:** thin adapters, every store operation a database procedure (ADR 0094) ([#667](https://github.com/vymalo/another-adam-rs/issues/667)) ([7aa92be](https://github.com/vymalo/another-adam-rs/commit/7aa92beba84773b71a0cab04542c7f2789300405))
+* training export, model context windows, child sessions, bounded tool output, six language servers (ADRs 0087-0091) ([#487](https://github.com/vymalo/another-adam-rs/issues/487)) ([ff3babf](https://github.com/vymalo/another-adam-rs/commit/ff3babf84f9b9b806b3ecc37c540ff3827d1b8f8))
+* **workspace:** a command environment is a list of hooks (ANR-160) ([#543](https://github.com/vymalo/another-adam-rs/issues/543)) ([ba92efa](https://github.com/vymalo/another-adam-rs/commit/ba92efa7f71fa660eedb332836a6bd52d6a77b22))
+
+
+### Bug Fixes
+
+* **adam-runtime:** drop the unused helper and use += in the skip-set tests (ANR-963) ([#615](https://github.com/vymalo/another-adam-rs/issues/615)) ([d0c5f32](https://github.com/vymalo/another-adam-rs/commit/d0c5f32e196fbdab28b866b2961f331d7524b1fb))
+* **bench:** the resume phase names the runs its own plan makes (ANR-1576) ([9d5dc4f](https://github.com/vymalo/another-adam-rs/commit/9d5dc4f60714762437760dba72ab0129e1f9e7a0))
+* **bench:** the resume phase names the runs its own plan makes (ANR-1576) ([#636](https://github.com/vymalo/another-adam-rs/issues/636)) ([9d5dc4f](https://github.com/vymalo/another-adam-rs/commit/9d5dc4f60714762437760dba72ab0129e1f9e7a0))
+* **build:** the two small servers declare adam-otel directly, so the workspace parses ([#565](https://github.com/vymalo/another-adam-rs/issues/565)) ([d039821](https://github.com/vymalo/another-adam-rs/commit/d039821dde0ac45e382103929a3f6dd901017234))
+* **ci:** a push to main gets its own concurrency group per commit (ANR-1360) ([#550](https://github.com/vymalo/another-adam-rs/issues/550)) ([2356e95](https://github.com/vymalo/another-adam-rs/commit/2356e953350f5a2f40e12025a9a4ca7beaa475c3))
+* **ci:** release-please sees every merge, and docs-site says why it cancels (ANR-1457) ([#574](https://github.com/vymalo/another-adam-rs/issues/574)) ([9abdaa7](https://github.com/vymalo/another-adam-rs/commit/9abdaa770ba775c720155cdafef49357285f6ba7))
+* **ci:** the cancel-stale-runs locals no longer shadow their env names (ANR-1645) ([#654](https://github.com/vymalo/another-adam-rs/issues/654)) ([f37ce33](https://github.com/vymalo/another-adam-rs/commit/f37ce332c8a4c86259b02c508cbcb35e8cc9f127))
+* **ci:** the commit lint skips a merged pull request ([#644](https://github.com/vymalo/another-adam-rs/issues/644)) ([8414d68](https://github.com/vymalo/another-adam-rs/commit/8414d68f3eb8cac3053983d8e6a562d44a574dd6))
+* **ci:** the release-tools job runs on node24 actions again (ANR-1410) ([#545](https://github.com/vymalo/another-adam-rs/issues/545)) ([2fe3b13](https://github.com/vymalo/another-adam-rs/commit/2fe3b131369a4a3eb86bc6e8dd0b7c0876fae5f6))
+* **ci:** the required lint check counts a red tls-provider (ANR-1440) ([#553](https://github.com/vymalo/another-adam-rs/issues/553)) ([8517408](https://github.com/vymalo/another-adam-rs/commit/8517408dbb8e9b948b7d7713774ea9d8a28f26a3))
+* **ci:** the sqlite probe's lockfile carries tokio's signal feature ([#651](https://github.com/vymalo/another-adam-rs/issues/651)) ([bec7892](https://github.com/vymalo/another-adam-rs/commit/bec7892763efcceff6e3267de2649cf1e8b84a0c))
+* **ci:** three release.yml pin comments name the tag their SHA really is (ANR-1428) ([#555](https://github.com/vymalo/another-adam-rs/issues/555)) ([41afcce](https://github.com/vymalo/another-adam-rs/commit/41afccee178ed1d6adfa0cf325123ebc1d684f91))
+* **clippy:** a dead test helper, an assign-op, and [#598](https://github.com/vymalo/another-adam-rs/issues/598)'s unused import (ANR-1515) ([f050c0c](https://github.com/vymalo/another-adam-rs/commit/f050c0c6213213772e3a6a56a8007aed6a52d656))
+* **clippy:** a dead test helper, an assign-op, and [#598](https://github.com/vymalo/another-adam-rs/issues/598)'s unused import (ANR-1515) ([#616](https://github.com/vymalo/another-adam-rs/issues/616)) ([f050c0c](https://github.com/vymalo/another-adam-rs/commit/f050c0c6213213772e3a6a56a8007aed6a52d656))
+* **coder:** a check's pass is reused only at its own epoch (ANR-247) ([#581](https://github.com/vymalo/another-adam-rs/issues/581)) ([46f86ab](https://github.com/vymalo/another-adam-rs/commit/46f86ab9acb4f7752867754137e54854f7b9fa10))
+* **coder:** the instructions fit the 30,000-character gate again ([#642](https://github.com/vymalo/another-adam-rs/issues/642)) ([f2b7f84](https://github.com/vymalo/another-adam-rs/commit/f2b7f84159f340ef95ac739c3a7a759446625a87))
+* **coder:** the language-server readiness tests gate on the latch, not the clock ([#592](https://github.com/vymalo/another-adam-rs/issues/592)) ([e130e97](https://github.com/vymalo/another-adam-rs/commit/e130e97a28ca9a2f3b75e41aa2c52512a3c7cb7e))
+* **coder:** the tool table has a committed merge conflict, and one row too many ([#632](https://github.com/vymalo/another-adam-rs/issues/632)) ([fdf0b4f](https://github.com/vymalo/another-adam-rs/commit/fdf0b4f946c24c3a840e8667961210da1c06180c))
+* **coder:** the turn-key names stay within 63 characters ([#541](https://github.com/vymalo/another-adam-rs/issues/541)) ([7a9d059](https://github.com/vymalo/another-adam-rs/commit/7a9d059f97436a346c1a4eeddccf8a4120763479))
+* **engine:** the access-tier test stops shadowing its own helpers ([#568](https://github.com/vymalo/another-adam-rs/issues/568)) ([3dc7d68](https://github.com/vymalo/another-adam-rs/commit/3dc7d6853bbcee95994d2ed49f4ce416f64b0ef9))
+* **engine:** the local agent's hook passes clippy -D warnings ([#584](https://github.com/vymalo/another-adam-rs/issues/584)) ([9aef807](https://github.com/vymalo/another-adam-rs/commit/9aef807db640ebc411fbc559e9b665899ae81a28))
+* **hooks:** a queued event ends its line, and the tests count requests not lines (ANR-1453) ([#576](https://github.com/vymalo/another-adam-rs/issues/576)) ([d7f2be2](https://github.com/vymalo/another-adam-rs/commit/d7f2be2d78cfbe5d408ff96b7190f9f5431e90d8))
+* **hooks:** the environment test asserts the whole set, and its import is used ([#535](https://github.com/vymalo/another-adam-rs/issues/535)) ([78e6689](https://github.com/vymalo/another-adam-rs/commit/78e668973396cb68dc3c4ecb76e6487d63d062f7))
+* **llm-agent:** build the test's SessionConfig field by field ([#558](https://github.com/vymalo/another-adam-rs/issues/558)) ([9b20717](https://github.com/vymalo/another-adam-rs/commit/9b2071772c97deb997f15c6fa3d8a91a796376af))
+* **llm-agent:** keep a group's loader with the tools of its server (ANR-1304) ([#536](https://github.com/vymalo/another-adam-rs/issues/536)) ([b4a38b2](https://github.com/vymalo/another-adam-rs/commit/b4a38b276db9fa5a95e48edf1e83e86174b9bca0))
+* **llm-agent:** key an L1 attempt by its run and call, so a reused call id is not dropped ([#628](https://github.com/vymalo/another-adam-rs/issues/628)) ([2a7418a](https://github.com/vymalo/another-adam-rs/commit/2a7418a661a22e674fae82d249e1118de065ec5a))
+* **llm-agent:** no `clone` on the `Copy` fields of the conversation snapshot (ANR-1697) ([#679](https://github.com/vymalo/another-adam-rs/issues/679)) ([c1b4f44](https://github.com/vymalo/another-adam-rs/commit/c1b4f44226602a7326bcaa9f80c9c8c45ad382d4))
+* **llm-agent:** the call-span tests build the span inside the subscriber's scope ([#586](https://github.com/vymalo/another-adam-rs/issues/586)) ([fe2567e](https://github.com/vymalo/another-adam-rs/commit/fe2567ee74657f90dc504c07ea906f9445de1df5))
+* **llm-agent:** the three remote-subagent cases serialise on the declared name they share ([#599](https://github.com/vymalo/another-adam-rs/issues/599)) ([56cff83](https://github.com/vymalo/another-adam-rs/commit/56cff8370c2e4b1213fceb7af0aa557cf5db86c3))
+* **llm-agent:** two unused symbols in the tests, which clippy -D warnings rejects ([#611](https://github.com/vymalo/another-adam-rs/issues/611)) ([045d6a5](https://github.com/vymalo/another-adam-rs/commit/045d6a5d91b73f7448b4bf54443d0701a7e94943))
+* **logs:** the eight interpolated messages log a static message and a field (ANR-1456) ([#569](https://github.com/vymalo/another-adam-rs/issues/569)) ([e5e0ce4](https://github.com/vymalo/another-adam-rs/commit/e5e0ce4341a13fd537dd586cac163f19c59d360a))
+* **logs:** the fifteen messages a line scan cannot see, and a check that reads them (ANR-1458) ([#572](https://github.com/vymalo/another-adam-rs/issues/572)) ([2ff12e8](https://github.com/vymalo/another-adam-rs/commit/2ff12e8633e8f7fe10b5571fe6d821dd2eafffb8))
+* **make:** the guard settles before after_run reads its report (ANR-1455) ([#579](https://github.com/vymalo/another-adam-rs/issues/579)) ([ccab10e](https://github.com/vymalo/another-adam-rs/commit/ccab10e2e0b90e994d96f40ff419d34daece0c57))
+* **memory:** qualify the Memory::record link in the lesson rules ([#578](https://github.com/vymalo/another-adam-rs/issues/578)) ([ce478de](https://github.com/vymalo/another-adam-rs/commit/ce478de91251d352446372f45caef55ac05e0b3c))
+* **mongodb:** recall and retire refuse an empty configured scope (ANR-1426) ([#552](https://github.com/vymalo/another-adam-rs/issues/552)) ([8ae65e6](https://github.com/vymalo/another-adam-rs/commit/8ae65e6e803afec992a4e434c892ff0853b51595))
+* **otel:** allow the manual_contains shape the labels' lifetimes need ([#591](https://github.com/vymalo/another-adam-rs/issues/591)) ([d3d35bf](https://github.com/vymalo/another-adam-rs/commit/d3d35bf23a00bda8acf2d70a9f7eca4f89d953e2))
+* **otel:** drop the unused logs import that makes clippy red on main ([#573](https://github.com/vymalo/another-adam-rs/issues/573)) ([e6ecb54](https://github.com/vymalo/another-adam-rs/commit/e6ecb54e60e4ca1ec71a0bab1514cdf88a75a110))
+* **otel:** only the binaries that export link a TLS provider (ANR-1480) ([#587](https://github.com/vymalo/another-adam-rs/issues/587)) ([7594fbb](https://github.com/vymalo/another-adam-rs/commit/7594fbb6cdc1306e232fd739615afc94d87a5d0a))
+* **sessions:** a deleted working session is gone when its round stops (ANR-1229) ([#590](https://github.com/vymalo/another-adam-rs/issues/590)) ([ee7d81d](https://github.com/vymalo/another-adam-rs/commit/ee7d81d7008873e70e9be9e301416ab25e758330))
+* **store-postgres:** link the blocking bridge to the module page ([#577](https://github.com/vymalo/another-adam-rs/issues/577)) ([81177f2](https://github.com/vymalo/another-adam-rs/commit/81177f29b5f9e34f8dba935abab1d8336afdde0a))
+* the hook programs answer with the protocol's type tag ([#626](https://github.com/vymalo/another-adam-rs/issues/626)) ([9e45a24](https://github.com/vymalo/another-adam-rs/commit/9e45a24a5e5d11c23de4545bb773bf4c970320dd))
+* **tools:** the sqlite-probe lock is regenerated, so --locked resolves it ([#583](https://github.com/vymalo/another-adam-rs/issues/583)) ([72ab4d6](https://github.com/vymalo/another-adam-rs/commit/72ab4d6e6cb8d73d6dd5b6f1391eed45ebef0dfa))
+
+
+### Performance
+
+* **llm-agent:** split builds the head without cloning the history ([#676](https://github.com/vymalo/another-adam-rs/issues/676)) ([3c9291f](https://github.com/vymalo/another-adam-rs/commit/3c9291f87a6a36118beca5a82705da665f9deac4))
+* seven cheap wins from the 2026-11-29 scan (ANR-1669) ([#669](https://github.com/vymalo/another-adam-rs/issues/669)) ([dab9224](https://github.com/vymalo/another-adam-rs/commit/dab922411225280e52be87ec2d40d7a4ed70ab49))
+
+
+### Refactoring
+
+* **core:** the in-memory store and the run signer take std locks (ANR-1613) ([#647](https://github.com/vymalo/another-adam-rs/issues/647)) ([392cb9a](https://github.com/vymalo/another-adam-rs/commit/392cb9a9b0faf16863110305244ef82ae15a38b0))
+* **deps:** one tokio feature set in the root workspace (ANR-1614, ANR-1599 check 5) ([#646](https://github.com/vymalo/another-adam-rs/issues/646)) ([8cce0ba](https://github.com/vymalo/another-adam-rs/commit/8cce0ba44ce1fdef630d5cd25e84e0d95d447898))
+* **deps:** pin the shared third-party crates in the root workspace (ANR-1600) ([#643](https://github.com/vymalo/another-adam-rs/issues/643)) ([d09528d](https://github.com/vymalo/another-adam-rs/commit/d09528d6a3b4e537a2589009d123fbaac2b82df4))
+* **model:** adam-model-http and adam-model-testkit, a provider turn binds its wire (ADR 0097 W0, W1) ([#670](https://github.com/vymalo/another-adam-rs/issues/670)) ([2d7a928](https://github.com/vymalo/another-adam-rs/commit/2d7a928b8a6e9f328aaa18c6d28285586f0c2ff5))
+
+
+### Documentation
+
+* adopt the AA-SSDLC skills ([#692](https://github.com/vymalo/another-adam-rs/issues/692)) ([d488ae7](https://github.com/vymalo/another-adam-rs/commit/d488ae70abde541a037d3bcf9f4a9c5a1b30843c))
+* **adr:** 0075's metric table is the code's list, not a second one (ANR-1581) ([a19bfe9](https://github.com/vymalo/another-adam-rs/commit/a19bfe97bc2e5165b02b8b814cbd530b52cfaf1a))
+* **adr:** 0075's metric table is the code's list, not a second one (ANR-1581) ([#638](https://github.com/vymalo/another-adam-rs/issues/638)) ([a19bfe9](https://github.com/vymalo/another-adam-rs/commit/a19bfe97bc2e5165b02b8b814cbd530b52cfaf1a))
+* **adr:** 0093, the seam between L1 and L2 memory is four ports ([#634](https://github.com/vymalo/another-adam-rs/issues/634)) ([ac65e87](https://github.com/vymalo/another-adam-rs/commit/ac65e8757fbf3f2317fd012247d3988a4c016b7b))
+* **adr:** 0094, the adapters are thin and every store operation is a database procedure ([#664](https://github.com/vymalo/another-adam-rs/issues/664)) ([0558d5b](https://github.com/vymalo/another-adam-rs/commit/0558d5b1c68866f01ad8cb44194d55f45e0effb6))
+* **adr:** 0095, the stronger tests check every adapter against one model and run on main ([#688](https://github.com/vymalo/another-adam-rs/issues/688)) ([5d8a49b](https://github.com/vymalo/another-adam-rs/commit/5d8a49b7a56ab1bd8ec362fd8bf237b8c76aa1b8))
+* **adr:** 0096, the promotion pass is a port with a built-in and an A2A delegating adapter ([#666](https://github.com/vymalo/another-adam-rs/issues/666)) ([9d47a62](https://github.com/vymalo/another-adam-rs/commit/9d47a62ac035d297be76dc3920a72f403ee366a8))
+* **adr:** 0097, three model wires, Responses by default, and a switch warns ([#668](https://github.com/vymalo/another-adam-rs/issues/668)) ([e83fc43](https://github.com/vymalo/another-adam-rs/commit/e83fc43c3cd3e8135013acd634ca637072274b95))
+* **adr:** 0098, a model call has an urgency and each provider declares what it can serve ([#681](https://github.com/vymalo/another-adam-rs/issues/681)) ([444245f](https://github.com/vymalo/another-adam-rs/commit/444245f17d2d7f4aca4dd7093ee69688483ab2f1))
+* **adr:** 0099, adam is configured by a file, and the environment overrides it and carries the secrets ([#686](https://github.com/vymalo/another-adam-rs/issues/686)) ([a385788](https://github.com/vymalo/another-adam-rs/commit/a385788d76f6747a7ea5dc6a39f80b47eb97d7c0))
+* **adr:** the owner's answers of 2026-11-29 amend 0096 and 0097 ([#683](https://github.com/vymalo/another-adam-rs/issues/683)) ([1cac2ed](https://github.com/vymalo/another-adam-rs/commit/1cac2ed04de0839090266d7f0ac9725535193e70))
+* **coder:** the prompt headroom is 250, not 400 ([#653](https://github.com/vymalo/another-adam-rs/issues/653)) ([0dd6738](https://github.com/vymalo/another-adam-rs/commit/0dd67387eccb5065767dff3bcb2b7a703e70c213))
+* **env:** SI_MEMORY is read by adam-agent only, for now ([#540](https://github.com/vymalo/another-adam-rs/issues/540)) ([8932c84](https://github.com/vymalo/another-adam-rs/commit/8932c84b97d976dddcab9c4361de9aedeb2eb5c9))
+* **mcp:** a tool call is not retried, and the test that pins it (ANR-1697) ([#677](https://github.com/vymalo/another-adam-rs/issues/677)) ([1c8524d](https://github.com/vymalo/another-adam-rs/commit/1c8524d8db9107f9910939f24180373a3d80cd97))
+* **otel:** main's rustdoc builds again — two links that cannot resolve and a table row rustdoc refuses ([#571](https://github.com/vymalo/another-adam-rs/issues/571)) ([c0be716](https://github.com/vymalo/another-adam-rs/commit/c0be71616e371b04ace57064dff59408c85a41ba))
+* **parity:** uploads/v1's coder half is served, with its tests (ANR-1209) ([#609](https://github.com/vymalo/another-adam-rs/issues/609)) ([8eb0fe5](https://github.com/vymalo/another-adam-rs/commit/8eb0fe55e1335693390795c9462e181efb066a6d))
+* **plugin:** a redundant explicit link that fails rustdoc -D warnings ([#630](https://github.com/vymalo/another-adam-rs/issues/630)) ([1aaa5a3](https://github.com/vymalo/another-adam-rs/commit/1aaa5a3ace785311456d857a76c1ae65c4072780))
+* restructure the docs by AA-SSDLC ([#696](https://github.com/vymalo/another-adam-rs/issues/696)) ([d6581ae](https://github.com/vymalo/another-adam-rs/commit/d6581ae432eb2bcb82548834df7adb386583a11d))
+* **roadmap:** a roadmap of what is missing, incomplete and long ([#534](https://github.com/vymalo/another-adam-rs/issues/534)) ([0513e94](https://github.com/vymalo/another-adam-rs/commit/0513e9410c511941ce12f4972abd47f594c181b5))
+* **store-adapter:** a store keeps the journal entry's signature ([#631](https://github.com/vymalo/another-adam-rs/issues/631)) ([bd6b7cb](https://github.com/vymalo/another-adam-rs/commit/bd6b7cb486ed2d772f05de3e149df5dd3ce78da7))
+* the runtime README's worker section, and a dated note under slice 3 in ADR 0076. ([8f071e2](https://github.com/vymalo/another-adam-rs/commit/8f071e25a9de70d9f04adcc9b5caf17c7924f6ef))
+
+
+### Tests
+
+* **a2a:** the usage counts serialise as whole numbers (ANR-1470) ([#602](https://github.com/vymalo/another-adam-rs/issues/602)) ([dfa045e](https://github.com/vymalo/another-adam-rs/commit/dfa045ef29d4c61c6b6e1da46806861ba02ec6cc))
+* **adam-coder:** regenerate the tool table for subagent_close's delete parameter ([#624](https://github.com/vymalo/another-adam-rs/issues/624)) ([523cd1a](https://github.com/vymalo/another-adam-rs/commit/523cd1a0d15b9db5d4f029d35b0ed234c1b771ab))
+* **agent:** a stream error waits for a started call, and a replay keeps the order at a lower limit ([#594](https://github.com/vymalo/another-adam-rs/issues/594)) ([ec9a815](https://github.com/vymalo/another-adam-rs/commit/ec9a8157298be79d256d546c377be3fe6fe3b866))
+* **coder:** a measured resume budget from process start to the first claim (ANR-759) ([#551](https://github.com/vymalo/another-adam-rs/issues/551)) ([9673ee7](https://github.com/vymalo/another-adam-rs/commit/9673ee74abeca0511501744b2af877aeb43c29fb))
+* **coder:** a run opens a window and looks before it says a page works ([#641](https://github.com/vymalo/another-adam-rs/issues/641)) ([1151358](https://github.com/vymalo/another-adam-rs/commit/11513580813c7acb1b685f54f2036e4e14eda1ee))
+* **coder:** recalibrate the compaction budget to the prompt it now is ([#580](https://github.com/vymalo/another-adam-rs/issues/580)) ([21b7e6e](https://github.com/vymalo/another-adam-rs/commit/21b7e6ecbcf868f1395e9e193803bd0e50be253b))
+* **coder:** start run-signer on loopback in the image smoke (ANR-1313) ([#567](https://github.com/vymalo/another-adam-rs/issues/567)) ([b84e268](https://github.com/vymalo/another-adam-rs/commit/b84e268bb91099e090591b607cf46dd17c772bae))
+* **coder:** the prompt fixture carries the current close line (ANR-1518) ([#620](https://github.com/vymalo/another-adam-rs/issues/620)) ([053b402](https://github.com/vymalo/another-adam-rs/commit/053b4024b3a3ff4dad88403744729d3097a4996d))
+* **coder:** the tool table carries the skills argument (ANR-214) ([#629](https://github.com/vymalo/another-adam-rs/issues/629)) ([31f4e74](https://github.com/vymalo/another-adam-rs/commit/31f4e740906118cf8d3cbed6d225ea5928579566))
+* **dev:** an uploads/v1 e2e — the file goes to the bucket and the artifact names it (ANR-1208) ([8d80b25](https://github.com/vymalo/another-adam-rs/commit/8d80b2552bc677c9d6d2599c30c89ca379224210))
+* **dev:** an uploads/v1 e2e — the file goes to the bucket and the artifact names it (ANR-1208) ([#606](https://github.com/vymalo/another-adam-rs/issues/606)) ([8d80b25](https://github.com/vymalo/another-adam-rs/commit/8d80b2552bc677c9d6d2599c30c89ca379224210))
+* **env-kubernetes:** an adopted slot keeps its pod when the generation matches (ANR-367) ([#622](https://github.com/vymalo/another-adam-rs/issues/622)) ([3c2037c](https://github.com/vymalo/another-adam-rs/commit/3c2037c8697b0d0f0304c74af93d3ac57c8c2159))
+* **hooks:** script the same tool call for every retry, so the run fails as the contract says (ANR-1466) ([#582](https://github.com/vymalo/another-adam-rs/issues/582)) ([e12a31e](https://github.com/vymalo/another-adam-rs/commit/e12a31e6ae9b93767388a4604fbcdc3436dadac5))
+* **llm-agent:** read the report before the edit in the refused-edit session test ([#694](https://github.com/vymalo/another-adam-rs/issues/694)) ([4e97527](https://github.com/vymalo/another-adam-rs/commit/4e975272e6896b33298e36fd64ec88dc3bdcd7d8))
+* **llm-agent:** the remote-subagent wait's assertion says what the read returned ([#614](https://github.com/vymalo/another-adam-rs/issues/614)) ([69ea1ff](https://github.com/vymalo/another-adam-rs/commit/69ea1ff2a170f7911c9bd3dd7f6f61e6469d5e0d))
+* **memory:** the kit proves an empty configured scope is refused by every call (ANR-1415) ([#554](https://github.com/vymalo/another-adam-rs/issues/554)) ([07fba5c](https://github.com/vymalo/another-adam-rs/commit/07fba5caed2922b28b34cdbc6b3ba7624e84e908))
+* **model:** the run-key test asks the fake issuer with a real CSR ([#561](https://github.com/vymalo/another-adam-rs/issues/561)) ([f68e640](https://github.com/vymalo/another-adam-rs/commit/f68e640d5d10f01fcc9b0c4fed57e144d4226d63))
+* **otel:** the README's instrument table is held to catalogue::EMITTED (ANR-1584) ([4ce9a1d](https://github.com/vymalo/another-adam-rs/commit/4ce9a1d7e0117766b525283f76cfa6b58101f611))
+* **otel:** the README's instrument table is held to catalogue::EMITTED (ANR-1584) ([#640](https://github.com/vymalo/another-adam-rs/issues/640)) ([4ce9a1d](https://github.com/vymalo/another-adam-rs/commit/4ce9a1d7e0117766b525283f76cfa6b58101f611))
+* **resume:** the A2 run is in flight when SIGTERM lands (ANR-1563) ([#633](https://github.com/vymalo/another-adam-rs/issues/633)) ([3154a17](https://github.com/vymalo/another-adam-rs/commit/3154a17bb2c6da0021d9d494ec1fb74a121901a5))
+* **sessions:** the retried edit's script repeats its call, as the retry re-asks the model ([#597](https://github.com/vymalo/another-adam-rs/issues/597)) ([1c7188b](https://github.com/vymalo/another-adam-rs/commit/1c7188b0d0dfb1ab7617c9d8f2ba3880507b543a))
+* **store-postgres:** the pool numbers test skips without a database, as Rule 7 says ([#682](https://github.com/vymalo/another-adam-rs/issues/682)) ([320ed42](https://github.com/vymalo/another-adam-rs/commit/320ed42657e4a5ff4d487e69a617df6d121d3362))
+
+
+### Build System
+
+* **deps:** bump curve25519-dalek to 5.1.0 (RUSTSEC-2026-0620) ([#691](https://github.com/vymalo/another-adam-rs/issues/691)) ([9fef91e](https://github.com/vymalo/another-adam-rs/commit/9fef91e46c9b887d9acc2146c07904e7e8671812))
+* **hooks:** the pre-commit hook refuses unformatted Rust ([#663](https://github.com/vymalo/another-adam-rs/issues/663)) ([2350504](https://github.com/vymalo/another-adam-rs/commit/2350504324d06860c1c9ed2ec37c040294b61f64))
+* internal crates come from the root workspace ([#650](https://github.com/vymalo/another-adam-rs/issues/650)) ([876ea88](https://github.com/vymalo/another-adam-rs/commit/876ea88c99080d2bd4f03dbe273d9bec8968bb7b))
+
+
+### Continuous Integration
+
+* a changes job decides whether coder.yml builds the image (ANR-1692) ([#673](https://github.com/vymalo/another-adam-rs/issues/673)) ([222b1a5](https://github.com/vymalo/another-adam-rs/commit/222b1a599b1a220da0c5038fe97818c8e8d4b0a7))
+* build the conformance test archive once, run it from both arms (ANR-1670, item 12) ([#671](https://github.com/vymalo/another-adam-rs/issues/671)) ([e6f83ba](https://github.com/vymalo/another-adam-rs/commit/e6f83bac37965e6588107319a7959af377f7d1c5))
+* cancel only a closed pull request's own pull_request and push runs ([#649](https://github.com/vymalo/another-adam-rs/issues/649)) ([0d82d4e](https://github.com/vymalo/another-adam-rs/commit/0d82d4e76aad6df3201022d056bf14225f629ddd))
+* **coder:** the image build starts beside the checks, and a second job pushes it ([#675](https://github.com/vymalo/another-adam-rs/issues/675)) ([5e885b8](https://github.com/vymalo/another-adam-rs/commit/5e885b8bc9158c2f7c30e3d40efb6e54f8bd0c6c))
+* one changes job decides which of ci.yml's jobs run (ANR-1683) ([#672](https://github.com/vymalo/another-adam-rs/issues/672)) ([89dc883](https://github.com/vymalo/another-adam-rs/commit/89dc8839741d148ba5b318ef9e61cc2d67bfc4f8))
+* the conformance arms extract the test archive into the checkout, and leave ui to its job ([#684](https://github.com/vymalo/another-adam-rs/issues/684)) ([ae53c43](https://github.com/vymalo/another-adam-rs/commit/ae53c439c1479b97b16c7ba0275cf79f58409df4))
+
+
+### Chores
+
+* **deny:** allow BSL-1.0, the redis crate's unconditional dependency (ANR-1483) ([#588](https://github.com/vymalo/another-adam-rs/issues/588)) ([983c7f2](https://github.com/vymalo/another-adam-rs/commit/983c7f2272df8ca4c5e808642aac97f1f26a86ad))
+* **deploy:** bump coder to sha-024ba0f ([21cf1a4](https://github.com/vymalo/another-adam-rs/commit/21cf1a4bd4df147d51b4ff4321439522a7be88dd))
+* **deploy:** bump coder to sha-0558d5b ([965acb0](https://github.com/vymalo/another-adam-rs/commit/965acb0e3043b4aa2b957331f16e66dbce7587f7))
+* **deploy:** bump coder to sha-1a40e75 ([6998924](https://github.com/vymalo/another-adam-rs/commit/6998924df510b1b4cd4b4bf1bde6354b13755186))
+* **deploy:** bump coder to sha-222b1a5 ([67e5fba](https://github.com/vymalo/another-adam-rs/commit/67e5fbad0a715d46c43c64620ec900c416c20b99))
+* **deploy:** bump coder to sha-2350504 ([4744f56](https://github.com/vymalo/another-adam-rs/commit/4744f56b06422fed3b24b15ce74e19c92611e81c))
+* **deploy:** bump coder to sha-2a7418a ([2f8ac56](https://github.com/vymalo/another-adam-rs/commit/2f8ac562cc0a610550ad83a59cf4019d8d34754b))
+* **deploy:** bump coder to sha-3154a17 ([d5de1e5](https://github.com/vymalo/another-adam-rs/commit/d5de1e568777ebf35a8a7ac40fc1a12af53f0dbd))
+* **deploy:** bump coder to sha-3dc7d68 ([51a8c03](https://github.com/vymalo/another-adam-rs/commit/51a8c03e782496ab8f49482a06c9505fafc42036))
+* **deploy:** bump coder to sha-430718b ([cd4bc00](https://github.com/vymalo/another-adam-rs/commit/cd4bc00de1060a8b7a46360731073824438cdd85))
+* **deploy:** bump coder to sha-4ce9a1d ([684c591](https://github.com/vymalo/another-adam-rs/commit/684c591499fe6af712cd0effdc88de664df07097))
+* **deploy:** bump coder to sha-4fcf32d ([88aac11](https://github.com/vymalo/another-adam-rs/commit/88aac11c1f4aa59b1af979e22eba5ebc5223a72e))
+* **deploy:** bump coder to sha-5e885b8 ([7fdc4dc](https://github.com/vymalo/another-adam-rs/commit/7fdc4dca7053a231dcea3395226b24d1f7c78a55))
+* **deploy:** bump coder to sha-6ba5e92 ([cb82c7a](https://github.com/vymalo/another-adam-rs/commit/cb82c7a9ec98f96ae0600bec88b8f70178cb6eed))
+* **deploy:** bump coder to sha-72c7b8e ([6d89315](https://github.com/vymalo/another-adam-rs/commit/6d893156efe7e69670de7f1f42e70f54569318e8))
+* **deploy:** bump coder to sha-8cce0ba ([88ddaa9](https://github.com/vymalo/another-adam-rs/commit/88ddaa91fa507c58699242878035454ebb292e40))
+* **deploy:** bump coder to sha-96da645 ([28d338b](https://github.com/vymalo/another-adam-rs/commit/28d338b20d7893c0af9972408059bc27da1dc997))
+* **deploy:** bump coder to sha-a19bfe9 ([66aa4d9](https://github.com/vymalo/another-adam-rs/commit/66aa4d9842b607a5088ae3561545a46d527bcd90))
+* **deploy:** bump coder to sha-aa67bf6 ([9ad5b05](https://github.com/vymalo/another-adam-rs/commit/9ad5b0531ecfc3ada66e3ca67788fddea2adc836))
+* **deploy:** bump coder to sha-ae53c43 ([ab6ffd7](https://github.com/vymalo/another-adam-rs/commit/ab6ffd731299edcbde280a786076affcadb4e605))
+* **deploy:** bump coder to sha-c524257 ([43a3227](https://github.com/vymalo/another-adam-rs/commit/43a3227757448468988e965c8b13f79f41c92b4f))
+* **deploy:** bump coder to sha-e6ce601 ([f6e6587](https://github.com/vymalo/another-adam-rs/commit/f6e658726e53e673a900f7390691ac0d39e2f042))
+* **deploy:** bump coder to sha-ede8da3 ([593c225](https://github.com/vymalo/another-adam-rs/commit/593c225e76d2756497f7c34aa4662e09f39d078c))
+* **deploy:** bump coder to sha-f2b7f84 ([5f38b9e](https://github.com/vymalo/another-adam-rs/commit/5f38b9ec0a968da291f9a6a0fe1bfa10cc9d797e))
+* **deploy:** bump coder to sha-f37ce33 ([c9a72cb](https://github.com/vymalo/another-adam-rs/commit/c9a72cb8495eb5a49de29397204e2cf1f6de0afc))
+* **deploy:** bump coder to sha-f4a1e08 ([7bb63e8](https://github.com/vymalo/another-adam-rs/commit/7bb63e81fbfce4975d03fff24f78de3b0dc97fad))
+* **deploy:** bump coder to sha-f6824bb ([4914bbc](https://github.com/vymalo/another-adam-rs/commit/4914bbc4f64a3fcacca6f4312de9b31b8da83e76))
+* **deploy:** bump coder to sha-ff3babf ([50666b0](https://github.com/vymalo/another-adam-rs/commit/50666b074710eb2fbc02f3e81bbfc21805dd253a))
+
 ## [0.7.0](https://github.com/vymalo/another-adam-rs/compare/v0.6.0...v0.7.0) (2026-11-27)
 
 

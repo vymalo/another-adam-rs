@@ -9,6 +9,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -2048,8 +2049,8 @@ struct Recording {
     inner: Arc<dyn EnvSession>,
     kill_delay: Duration,
     summary: Option<&'static str>,
-    events: std::sync::Mutex<Vec<&'static str>>,
-    kills: std::sync::Mutex<Vec<ExecId>>,
+    events: Cell<Vec<&'static str>>,
+    kills: Cell<Vec<ExecId>>,
 }
 
 impl Recording {
@@ -2058,8 +2059,8 @@ impl Recording {
             inner: adam_workspace::LocalSession::shared(),
             kill_delay,
             summary: None,
-            events: std::sync::Mutex::default(),
-            kills: std::sync::Mutex::default(),
+            events: Cell::default(),
+            kills: Cell::default(),
         })
     }
 
@@ -2069,17 +2070,17 @@ impl Recording {
             inner: adam_workspace::LocalSession::shared(),
             kill_delay: Duration::ZERO,
             summary: Some(summary),
-            events: std::sync::Mutex::default(),
-            kills: std::sync::Mutex::default(),
+            events: Cell::default(),
+            kills: Cell::default(),
         })
     }
 
     fn events(&self) -> Vec<&'static str> {
-        self.events.lock().unwrap().clone()
+        self.events.get()
     }
 
     fn kills(&self) -> Vec<ExecId> {
-        self.kills.lock().unwrap().clone()
+        self.kills.get()
     }
 }
 
@@ -2094,14 +2095,14 @@ impl EnvSession for Recording {
     }
 
     fn prepare(&self, spec: &ExecSpec) -> Result<PreparedCommand, EnvError> {
-        self.events.lock().unwrap().push("prepare");
+        self.events.with(|state| state.push("prepare"));
         self.inner.prepare(spec)
     }
 
     async fn kill(&self, exec: &ExecId) {
         tokio::time::sleep(self.kill_delay).await;
-        self.kills.lock().unwrap().push(exec.clone());
-        self.events.lock().unwrap().push("kill-done");
+        self.kills.with(|state| state.push(exec.clone()));
+        self.events.with(|state| state.push("kill-done"));
         self.inner.kill(exec).await;
     }
 }

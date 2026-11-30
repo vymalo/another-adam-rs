@@ -93,6 +93,7 @@ mod mock;
 mod profiles;
 mod prompt;
 mod signed;
+mod switch;
 mod types;
 
 pub use adam_error::{Classify, ErrorClass};
@@ -100,7 +101,7 @@ pub use client::{DynModel, ModelClient};
 pub use credentials::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, FIRST_PARK, InjectedRun,
     MAX_PARK, MODEL_LOCKED_SLUG, ModelCredentials, OVER_LIMIT_SLUG, Park, ProblemType, RUN_HEADER,
-    Refusal, Rejection, RenewingCredentials, StaticBearer,
+    Refusal, Rejection, RenewingCredentials, StaticBearer, StaticKeyHeader,
 };
 pub use error::ModelError;
 pub use mock::{MockModel, RecordedCall};
@@ -114,9 +115,10 @@ pub use prompt::{
     PROMPT_USER_SIGNATURE_HEADER, PromptStatement,
 };
 pub use signed::{KeySource, SignedRequests, TURN_SIGNATURE_HEADER, request_target};
+pub use switch::SwitchConfirm;
 pub use types::{
     ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,
     ImageOrigin, ImageRef, InputModalities, Message, ModelDelta, ModelRequest, ModelResponse,
-    ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, human_bytes,
-    is_credential_header, strip_adam_member, type_word,
+    ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, Wire, human_bytes,
+    is_credential_header, stored_tools, strip_adam_member, type_word,
 };

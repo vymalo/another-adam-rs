@@ -14,8 +14,8 @@ dependency.
 
 ## API at a glance
 
-* `store_conformance!(make)` generates one `#[tokio::test]` per case (51
-  cases: create/load, the millisecond precision of every timestamp (`.120` survives, finer truncates),
+* `store_conformance!(make)` generates one `#[tokio::test]` per case (53
+  cases (two are the commit's write key, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1: a retry after a lost acknowledgement lands once, and a different write at the same version is a `Conflict`; **a store that does not store `RunUpdate::write_key` fails the first**): create/load, the millisecond precision of every timestamp (`.120` survives, finer truncates),
   `run_header` against `load_run` + `lease_until`, state round trip, a message whose state, commit and
   journal payload canonicalize (RFC 8785) to the bytes written, with numbers either side of 2^53, `i64`'s extremes, floats in
   exponent form, `-0` and names that sort differently by UTF-16 (what a turn signature of
@@ -27,18 +27,17 @@ dependency.
   exclusivity, busy runs that a claim leaves alone, lease expiry/renew/release, what `lease_until` reports, pinned claims and the
   run owner, one open run per conversation, purge, the listing of a caller's runs (scoped, ordered, keyset pages, status and time filters, literal prefixes including ones that hold or end in `/`, `count_runs`; two creates with different ids in one conversation leave one open run), and the push-notification configs: put/replace, list, delete, claim rules, exclusive claims under concurrency, commit, stale versions, removal with the run).
   `make` is a path to `async fn() -> Option<DynStore>`; `None` skips the suite.
-* `blob_conformance!(make)` generates one `#[tokio::test]` per blob case (10 cases: put/get round
+* `blob_conformance!(make)` generates one `#[tokio::test]` per blob case (13 cases: put/get round
   trip, a 4 MiB round trip (a file artifact's cap), an idempotent put whose first bytes win, an
   unknown id answers `None`, `blob_stored` is false before a put and true after (and false for an
   unwritten id), empty bytes are a blob, a run's reference keeps a blob alive (including
 after a commit that names a different one), a shared
-  digest survives until the last referencing run is purged, `purge_blobs` respects its cutoff, and
-  `purge_finished` removes the run's references and the unreferenced blob). The cases that assert a purge deletes a digest write bytes unique to the run (a UUID in the content), so the suite passes twice in a row against the same database. Every case asserts `keeps_blobs()`: a store that keeps none is not
+  digest survives until the last referencing run is purged, `purge_blobs` respects its cutoff, `purge_finished` removes the run's references and the unreferenced blob, and a **refused commit changes nothing**: a commit to a run that is not there is `NotFound` and records no reference, and a commit refused as stale or as `ConversationBusy` records no reference of its own and drops none an earlier commit made). The cases that assert a purge deletes a digest write bytes unique to the run (a UUID in the content), so the suite passes twice in a row against the same database. Every case asserts `keeps_blobs()`: a store that keeps none is not
   given this suite. Blobs are global, so the cases take turns inside one test binary (the
   `BLOB_SUITE` lock, which the cases that purge take too); under nextest, where each test is its own
   process, `.config/nextest.toml` puts the same cases in one single-thread group. Runs are still
   isolated by agent name. `make` is the same `async fn() -> Option<DynStore>` as above.
-* `body_conformance!(make)` generates one `#[tokio::test]` per body case (15 cases: a row that
+* `body_conformance!(make)` generates one `#[tokio::test]` per body case (16 cases: a commit refused with `ConversationBusy` writes no row; a row that
   canonicalizes as it was written (the same message as above); an append writes
   only the rows after the head's `len`, so a generation holds the transcript once; the generation
   is stable across appends; a compaction starts a new generation and `gc_body` collects the old one
@@ -119,6 +118,37 @@ after a commit that names a different one), a shared
   `fault::is_injected`
   tells an injected error from a real one.
 * `skipped`: re-export of `adam_core::testing::skipped`.
+* **Feature `stronger`** ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1; not built without it, so a pull request is no slower):
+  * `model` is the **reference model** of the `Store` contract: pure, in memory, built from the trait's documentation
+    and **not** from `MemoryStore`. It answers each operation with the value or the refusal the documentation names
+    (`Conflict { expected, actual }`, `ConversationBusy`, `NonDeterminism`, ...), and keeps its own clock (the contract
+    takes the caller's `now`).
+  * `properties` generates **sequences** of operations (creates, commits with versions, write keys, heads and bodies,
+    blobs, the journal, claims with scopes and `busy`, leases, push configurations, listings, purge), applies each to the
+    model and to the adapter, and compares **every answer** and, at the end, the whole observable state of every run.
+  * `store_properties!(make)` (or `store_properties!(make, release_worker_leases = true)` for a store that implements the
+    sweep) generates two tests: `store_agrees_with_the_model` (what is private to the case's agents) and
+    `store_agrees_with_the_model_across_purge_and_blobs` (adds blobs, `purge_blobs`, `purge_finished`; the name carries
+    `purge`, so nextest runs it in the single-thread sweep group). Each adapter crate has a `stronger` feature and a
+    `[[test]] stronger_properties` with `required-features = ["stronger"]`.
+  * **Seeds and counts.** A failure panics with the seed, the shrunk sequence, the diverging step and the replay line.
+    `ADAM_TEST_SEED=<seed> ADAM_TEST_CASES=1` replays that case (case 0 uses the seed itself). `ADAM_TEST_CASES` (default
+    32) and `ADAM_TEST_MAX_OPS` (default 20) set the counts; the **main counts** of the ADR are `ADAM_TEST_CASES=4096
+    ADAM_TEST_MAX_OPS=80`. The seed defaults to 1 (a default run is the same everywhere); `ADAM_TEST_SEED=random` takes the clock, and the seed is printed on the first line.
+  * `races` and `store_races!(make)` (slice T2) are the store's invariants **under concurrency**. `make` is an
+    `async fn() -> Option<Stores>`: two handles over one database (two pools or clients, as two processes; the in-process
+    stores name one handle twice, `Stores::one`) built with a **small pool** (four connections), because every case runs
+    32 workers (`ADAM_TEST_RACE_WORKERS`) for 20 rounds (`ADAM_TEST_RACE_ROUNDS`). A barrier starts the workers
+    together and a round that takes over 60 s fails, so a deadlock is a failure. The fifteen cases check the answers
+    (one winner, the losers `Conflict`) and then the stored state read through the other handle: one winner per version,
+    no lost write, a write-key retry lands once, a loser leaves no body row and no blob reference, a shared digest
+    survives refusals, a claim never hands a run to two workers, a pinned run has one owner, a lease has one holder, a
+    busy conversation admits one open run, the journal keeps one entry per key, a journal append beside a purge leaves no
+    orphan, a push claim is exclusive, a push commit has one winner. Cases whose name carries `purge` sweep blobs and run
+    in the single-thread sweep group. Each adapter crate has a `[[test]] stronger_races` with
+    `required-features = ["stronger"]`.
+  * What the generator leaves out, and why, is in the
+    [agent page of ADR 0095](../../.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md).
 
 ```rust
 async fn make_store() -> Option<adam_core::DynStore> {
@@ -133,7 +163,7 @@ against one shared database with no cleanup.
 
 ## Features and environment
 
-No Cargo features. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
+One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
 failure (see `adam_core::testing`).
 
 ## Tests
@@ -166,4 +196,4 @@ The Postgres and MongoDB adapters run the suite from their own
 [`adam-core`](../adam-core/README.md),
 [`adam-store-postgres`](../adam-store-postgres/README.md),
 [`adam-store-mongodb`](../adam-store-mongodb/README.md), and
-"To add a backend" in the [testing guide](../../docs/guides/testing.md#adding-a-backend).
+"To add a backend" in the [testing guide](../../docs/how-to/testing.md#adding-a-backend).

@@ -62,6 +62,13 @@ explicitly loaded group's member keeps the transient behaviour, because its load
 recap therefore omits the task-loaded member (and says nothing it cannot keep), while an explicit
 load's tier-hidden member stays listed.
 
+**Amended 2026-11-29 ([ADR 0097](0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md), W3).**
+The tier no longer takes a tool out of the request, so the second-pass rule is gone: a task-loaded member the tier hides
+is not removed for the run, because it is in the run's tools array from the first call and nothing can be inserted
+later. The tier leaves it out of that message's allowed set and refuses a call to it; the recap lists it. Tools a
+source offers after the first call (a load, a server attached) are additions: on the Responses wire an
+`additional_tools` item in the history, on chat a suffix of the array, as this ADR already said.
+
 ### 3. The coder's groups
 
 | Group | Loader | Searchable | Contents |

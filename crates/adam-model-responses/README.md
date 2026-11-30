@@ -1,0 +1,121 @@
+# adam-model-responses
+
+An `adam_model::ModelClient` for the OpenAI **Responses API**: `POST {base_url}/responses`, with
+streaming and function tools, **stateless** (`store: false`), with the encrypted reasoning of a turn
+kept and sent back to the model that made it.
+
+## Where it sits
+
+An **adapter** of the model port in [`adam-model`](../adam-model/README.md), and the **responses
+wire** of [ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)
+(slice W2). It owns the request body, the reading of a response object and of its stream events
+(`src/wire.rs`); the HTTP, the credentials asked for each call, the `401` retry, the status mapping,
+the SSE framing and its caps, and the CA roots are [`adam-model-http`](../adam-model-http/README.md).
+The suite every wire passes, `model_client_conformance!` ([`adam-model-testkit`](../adam-model-testkit/README.md)),
+runs over this client in `tests/conformance.rs`. Its sibling for the older protocol is
+[`adam-model-openai`](../adam-model-openai/README.md).
+
+**The default wire of the binaries.** `adam-service`'s `ModelConfig::client` builds this client unless
+`MODEL_WIRE=chat` (ADR 0097, slice W6); it is breaking for a gateway that speaks Chat Completions only. A host
+that embeds adam can use it directly.
+
+## API at a glance
+
+| Item | What |
+|---|---|
+| `ResponsesConfig` | `base_url` (with `/v1`; `/responses` is appended), `api_key: SecretString`, `timeout`, `extra_headers`; `ResponsesConfig::new(base_url, api_key)` |
+| `ResponsesClient::new(config)` | the client; `Debug` shows the gateway by scheme and host only and never a key or a header value |
+| `.with_credentials(DynCredentials)` | the headers of every call come from this provider instead of the key (ADR 0058); request signing (ADR 0086) is one |
+| `.with_extra_body(map)` | members merged into every request; `model`, `input`, `instructions`, `tools`, `tool_choice`, `stream`, `store`, `include` and `previous_response_id` are refused (`ReservedBodyKey`). `prompt_cache_retention` goes here |
+| `.with_prompt_cache_key(bool)` | send `ModelRequest::prompt_cache_key` as `prompt_cache_key`; off by default (slice W7 decides from a measurement) |
+| `.with_reasoning_summary(Option<ReasoningSummary>)` | ask for `reasoning.summary` (`auto`, `concise`, `detailed`): what a person reads of the reasoning; off by default |
+| `.with_profiles(ModelProfiles)`, `.with_context_window(alias, n)`, `.with_input_modalities(alias, m)` | what `ModelClient::profile`, `context_window` and `input_modalities` answer (ADR 0063, 0088) |
+| `.with_extra_roots(&ExtraRoots)` | `MODEL_CA_FILE` roots, beside the defaults |
+| `PROVIDER` | `"openai"`: the vendor, as the chat client says it |
+| `ResponsesConfigError` | `= adam_model_http::HttpConfigError` |
+
+```rust
+use std::sync::Arc;
+use adam_model::DynModel;
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
+use secrecy::SecretString;
+
+let model: DynModel = Arc::new(ResponsesClient::new(ResponsesConfig::new(
+    "https://gateway.example.com/v1",
+    SecretString::from("sk-..."),
+))?);
+```
+
+## What goes on the wire
+
+| adam | Responses |
+|---|---|
+| `system` | `instructions` |
+| `Message::User` | `{"role":"user","content": "<text>"}`, or `content: [input_text, input_image]` with an image (a `data:` URL; no `detail`) |
+| `Message::Assistant` of this binding | the turn's **raw items**, in order (`reasoning` with `encrypted_content`, `message`, `function_call`) |
+| `Message::Assistant`, any other binding | `{"role":"assistant","content":text}` and one `function_call` (`call_id`, `name`, `arguments` text) per call; the reasoning is not sent |
+| `Message::Tool` | `function_call_output` (`call_id`, `output`: the text, or `[input_text, input_image...]` when the tool returned images); `is_error` has no counterpart and is not sent |
+| `tools` | `{"type":"function","name","description","parameters","strict":false}`; `strict` is written because omitting it makes Responses try to turn the schema strict |
+| `tool_choice` | `auto`, `none`, `required`, `{"type":"function","name"}`, and `ToolChoice::Allowed(names)` as `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name"}]}` (*verified 2026-11-29*, function-calling guide): the tier narrows the choice and `tools` stays whole. A `Message::ToolsAdded` is an `{"type":"additional_tools","role":"developer","tools":[...]}` input item at its place (*verified 2026-11-29*, tool-search guide) |
+| `max_output_tokens`, `temperature`, `top_p`, `metadata` | the members of the same name |
+| `reasoning_effort` | `reasoning.effort` whenever the request has a level; a profile's chat-only `reasoningWire` is **ignored** here |
+| always | `store: false`, `include: ["reasoning.encrypted_content"]`, `stream: true` when streaming; never `previous_response_id` |
+
+The binding of a turn is **model alias, wire and endpoint**. The endpoint id is `responses:` and a
+fingerprint of the base URL (the chat wire's is `openai:`), so one URL on two wires is two bindings.
+The items of a turn are kept in `ProviderTurn::items` (stamped by the client), the call's own item
+id in `ToolCall::opaque` as `item_id`, and they go back only to the same binding; on any other the
+request is rendered from the neutral fields, so a switch loses the reasoning and nothing else.
+
+What comes back: the text of the `output_text` parts, a `refusal` part as text with
+`FinishReason::ContentFilter`, `function_call` items as calls (arguments that are not JSON become
+`ToolCall::invalid_arguments`, as on the chat wire), `reasoning` summaries as
+`ModelResponse::reasoning` (not in the history). `status: incomplete` is `Length`
+(`max_output_tokens`), `ContentFilter` (`content_filter`) or `Other(reason)`. Usage is
+`input_tokens`, `output_tokens`, `input_tokens_details.cached_tokens` and `cache_write_tokens`,
+`output_tokens_details.reasoning_tokens`.
+
+A stream is read by its events (`response.output_item.added`/`done`, `response.output_text.delta`,
+`response.refusal.delta`, `response.function_call_arguments.delta`/`done`,
+`response.reasoning_summary_text.delta`); the terminal object of `response.completed` or
+`response.incomplete` is the truth and what `Finished` holds, so a stream and a complete answer are
+the same response. A tool call is announced (`ToolCallComplete`) once its arguments parse as an
+object. `response.failed` and `error` end the stream with an error classed from the `code`
+(`context_length_exceeded`, `rate_limit*`, `invalid_*` are the request's; the rest transient).
+A stream that ends with no terminal event is transient.
+
+## Facts about the API
+
+Verified 2026-11-29 against OpenAI's reference and guides, with the sources, on the
+[evidence page of ADR 0097](../../.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md#slice-w2-the-facts-the-parser-was-written-from).
+Not confirmed (*unverified*): that a gateway forwards `store`, `include` and a `function_call_output`
+that carries images unchanged; that `include` is accepted for a model that does not reason.
+
+## Journal size
+
+A turn is journaled with the provider's items (opaque, never logged or shown). Bound, from
+`tests/wire.rs`: the stored message is at most the raw items, plus the neutral text and arguments it
+keeps beside them, plus 512 bytes of binding. The encrypted blob dominates and its size is the
+provider's (not documented); measured with a blob of 2, 8 and 32 KiB, a turn costs the blob plus
+about 0.8 KiB.
+
+## Tests
+
+`cargo test -p adam-model-responses`: `tests/conformance.rs` (the shared suite), `tests/wire.rs`
+(stateless request, an encrypted item replayed byte for byte, items never reaching another model,
+wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
+journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`
+(moved here from `adam-model-openai` when the dev mocks went to this wire) is the client against the
+`mock-openai` WireMock of `compose.yaml` (text and tool-call answers, streamed or not, the error
+scenarios), and **every scripted model** (`mock-coder`, `mock-assistant`, `mock-researcher`,
+`mock-painter`) played from its first request to its final answer both as a completion and as a stream,
+which must say the same: the guard that the SSE twins of `dev/wiremock/mock-openai` do not drift from the
+scripts they copy. It passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the root of
+the mock, no `/v1`; CI's `compose` job sets it). `tests/live.rs` makes
+one real tool round trip (the second request replays the first turn's items) when
+`ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set, else passes doing nothing; it
+has **not been run** (no key in the session that wrote it) and the nightly workflow does not run it
+yet, because its model and gateway are chosen for the chat wire.
+
+The `aws-lc` feature (default) selects the TLS provider; a host with its own builds with
+`default-features = false` (`tools/tls-provider/check.sh`).

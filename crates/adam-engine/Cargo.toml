@@ -19,6 +19,7 @@ adam-a2a-runtime = { workspace = true }
 adam-agent-fs.workspace = true
 # The file and command tools over a person's directory (ADR 0047 slice 7). Used by the local
 # agent (`EngineBuilder::local_agent`). Brings no forbidden crate (a tree check confirms).
+adam-cell.workspace = true
 adam-code-tools = { workspace = true }
 # `sessions`: `child-sessions/v1` for local subagents, without the A2A client (`remote`).
 adam-assembly = { workspace = true, features = ["sessions"] }
@@ -47,7 +48,7 @@ uuid.workspace = true
 # embedded check (normal dependencies) never sees them.
 [dev-dependencies]
 adam-admission-local.workspace = true
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-store-testkit.workspace = true
 secrecy.workspace = true
 tempfile.workspace = true

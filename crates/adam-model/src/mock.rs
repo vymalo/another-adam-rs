@@ -1,5 +1,6 @@
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -60,20 +61,23 @@ struct Inner {
 /// ```
 #[derive(Default)]
 pub struct MockModel {
-    inner: Mutex<Inner>,
+    inner: Cell<Inner>,
     provider: Option<String>,
     context_windows: Vec<(String, u64)>,
     profiles: ModelProfiles,
     images: Option<ImageLimits>,
+    wire: crate::Wire,
+    endpoint: Option<String>,
 }
 
 impl std::fmt::Debug for MockModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let inner = self.lock();
-        f.debug_struct("MockModel")
-            .field("remaining", &inner.script.len())
-            .field("calls", &inner.calls.len())
-            .finish()
+        self.inner.with(|inner| {
+            f.debug_struct("MockModel")
+                .field("remaining", &inner.script.len())
+                .field("calls", &inner.calls.len())
+                .finish()
+        })
     }
 }
 
@@ -86,7 +90,7 @@ impl MockModel {
     /// A mock preloaded with `script`.
     pub fn scripted(script: impl IntoIterator<Item = Result<ModelResponse, ModelError>>) -> Self {
         let mock = Self::new();
-        mock.lock().script.extend(script);
+        mock.inner.with(|state| state.script.extend(script));
         mock
     }
 
@@ -94,6 +98,22 @@ impl MockModel {
     #[must_use]
     pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
         self.provider = Some(provider.into());
+        self
+    }
+
+    /// Say `wire` as the [`ModelClient::wire`] (a mock speaks [`Wire::Chat`](crate::Wire::Chat)
+    /// by default): what decides how a tool added mid-run reaches the model.
+    #[must_use]
+    pub fn with_wire(mut self, wire: crate::Wire) -> Self {
+        self.wire = wire;
+        self
+    }
+
+    /// Say `endpoint` as the [`ModelClient::endpoint`] (a mock says none by default): what a test
+    /// of a run that goes on at another gateway names.
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = Some(endpoint.into());
         self
     }
 
@@ -130,7 +150,8 @@ impl MockModel {
 
     /// Queue a response.
     pub fn push_response(&self, response: ModelResponse) -> &Self {
-        self.lock().script.push_back(Ok(response));
+        self.inner
+            .with(|state| state.script.push_back(Ok(response)));
         self
     }
 
@@ -146,46 +167,40 @@ impl MockModel {
 
     /// Queue a failure.
     pub fn push_error(&self, error: ModelError) -> &Self {
-        self.lock().script.push_back(Err(error));
+        self.inner.with(|state| state.script.push_back(Err(error)));
         self
     }
 
     /// Every request received so far, in order (both `complete` and `stream`).
     pub fn requests(&self) -> Vec<ModelRequest> {
-        self.lock()
-            .calls
-            .iter()
-            .map(|c| c.request.clone())
-            .collect()
+        self.inner
+            .with(|state| state.calls.iter().map(|c| c.request.clone()).collect())
     }
 
     /// Every call received so far, with whether it was streaming.
     pub fn calls(&self) -> Vec<RecordedCall> {
-        self.lock().calls.clone()
+        self.inner.with(|state| state.calls.clone())
     }
 
     /// The most recent request, if any.
     pub fn last_request(&self) -> Option<ModelRequest> {
-        self.lock().calls.last().map(|c| c.request.clone())
+        self.inner
+            .with(|state| state.calls.last().map(|c| c.request.clone()))
     }
 
     /// How many scripted outcomes have not been consumed yet.
     pub fn remaining(&self) -> usize {
-        self.lock().script.len()
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        // A panicking test thread must not hide the recorded calls.
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner.with(|state| state.script.len())
     }
 
     fn next(&self, request: ModelRequest, streaming: bool) -> Result<ModelResponse, ModelError> {
-        let mut inner = self.lock();
-        inner.calls.push(RecordedCall { request, streaming });
-        inner.script.pop_front().unwrap_or_else(|| {
-            Err(ModelError::invalid_request(
-                "MockModel script exhausted: no queued response",
-            ))
+        self.inner.with(|inner| {
+            inner.calls.push(RecordedCall { request, streaming });
+            inner.script.pop_front().unwrap_or_else(|| {
+                Err(ModelError::invalid_request(
+                    "MockModel script exhausted: no queued response",
+                ))
+            })
         })
     }
 }
@@ -194,6 +209,14 @@ impl MockModel {
 impl ModelClient for MockModel {
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
         self.next(req, false)
+    }
+
+    fn wire(&self) -> crate::Wire {
+        self.wire
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
     }
 
     fn provider(&self) -> Option<&str> {

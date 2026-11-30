@@ -4,8 +4,9 @@
 //! `Runtime` on the in-memory store, a scripted model.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, JournalEntry, MemoryStore, RunId, RunStatus};
@@ -33,21 +34,22 @@ use tokio::sync::oneshot;
 /// A model whose every call is the next scripted stream (`stream` pops one; `complete` answers with
 /// the assembled response of it, which is what a model that does not stream would give).
 struct ScriptedStreams {
-    script: Mutex<VecDeque<Vec<Result<ModelDelta, ModelError>>>>,
-    calls: Mutex<Vec<bool>>,
+    script: Cell<VecDeque<Vec<Result<ModelDelta, ModelError>>>>,
+    calls: Cell<Vec<bool>>,
 }
 
 impl ScriptedStreams {
     fn new(script: Vec<Vec<Result<ModelDelta, ModelError>>>) -> Arc<Self> {
         Arc::new(Self {
-            script: Mutex::new(script.into()),
-            calls: Mutex::new(Vec::new()),
+            script: Cell::new(script.into()),
+            calls: Cell::new(Vec::new()),
         })
     }
 
     fn pop(&self, streaming: bool) -> Vec<Result<ModelDelta, ModelError>> {
-        self.calls.lock().unwrap().push(streaming);
-        self.script.lock().unwrap().pop_front().expect("a script")
+        self.calls.with(|state| state.push(streaming));
+        self.script
+            .with(|state| state.pop_front().expect("a script"))
     }
 }
 
@@ -269,7 +271,7 @@ async fn an_answer_is_sent_in_pieces_that_add_up_to_it_and_its_stream_is_in_the_
         .run(Harness::agent(model.clone()).build(), false, "fibonacci?")
         .await;
     assert_eq!(view.status, RunStatus::Done);
-    assert_eq!(*model.calls.lock().unwrap(), [true], "one call, a stream");
+    assert_eq!(model.calls.get(), [true], "one call, a stream");
 
     let events = h.events(run);
     let sent = pieces(&events);
@@ -867,7 +869,7 @@ async fn a_streamed_turn_records_its_tokens_and_latency_under_its_alias() {
         )
         .await;
     assert_eq!(view.status, RunStatus::Done);
-    assert_eq!(*model.calls.lock().unwrap(), [true], "one call, a stream");
+    assert_eq!(model.calls.get(), [true], "one call, a stream");
     provider.force_flush().expect("flush");
 
     let mut tokens: Vec<(Vec<(String, String)>, u64)> = Vec::new();

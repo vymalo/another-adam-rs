@@ -126,6 +126,14 @@ impl ModelClient for Admitted {
             .boxed())
     }
 
+    fn wire(&self) -> adam_model::Wire {
+        self.inner.wire()
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.inner.endpoint()
+    }
+
     fn provider(&self) -> Option<&str> {
         self.inner.provider()
     }

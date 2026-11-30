@@ -85,6 +85,17 @@ impl Settings {
         Self::from_pairs(pairs)
     }
 
+    /// Reads [`ENDPOINT_VAR`] and [`SERVICE_NAME_VAR`] through `lookup` (`None` is unset): the
+    /// configuration in force, where the file's `otel.*` keys sit under the environment
+    /// (ADR 0099). A blank value leaves its default, as in [`from_env`](Self::from_env).
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
+        Self::from_pairs(
+            [ENDPOINT_VAR, SERVICE_NAME_VAR]
+                .into_iter()
+                .filter_map(|name| lookup(name).map(|value| (name, value))),
+        )
+    }
+
     /// Builds settings from name/value pairs, ignoring every name this crate does not read.
     pub fn from_pairs<I, K, V>(pairs: I) -> Result<Self, SettingsError>
     where
@@ -473,6 +484,18 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
+
+    #[test]
+    fn settings_read_through_a_lookup_ask_for_exactly_the_two_names() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let settings = Settings::from_lookup(|name| {
+            asked.borrow_mut().push(name.to_owned());
+            (name == SERVICE_NAME_VAR).then(|| "from-file".to_owned())
+        })
+        .expect("valid");
+        assert_eq!(*asked.borrow(), [ENDPOINT_VAR, SERVICE_NAME_VAR]);
+        assert_eq!(settings.service_name(), "from-file");
+    }
 
     #[test]
     fn the_two_variables_are_read_and_the_rest_ignored() {

@@ -9,7 +9,7 @@
 //! The gate is one per process, because the workspaces and the tools that run git are many and a
 //! pool is a property of the process.
 
-use std::sync::OnceLock;
+use adam_cell::OnceCell;
 use std::time::Duration;
 
 use adam_budget::{Admission as _, Ask, ConversationId, DynAdmission, Permit, Pool, Refused};
@@ -19,7 +19,7 @@ struct Gate {
     wait: Duration,
 }
 
-static GATE: OnceLock<Gate> = OnceLock::new();
+static GATE: OnceCell<Gate> = OnceCell::const_new();
 
 /// Make every git process of this process take a seat of [`Pool::Git`] from `admission`, waiting
 /// up to `wait` for it. A git that finds no seat in time is refused as busy: `RateLimited`, which

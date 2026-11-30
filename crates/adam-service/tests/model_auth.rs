@@ -12,7 +12,8 @@ use adam_service::ModelConfig;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
-/// A server that answers one chat completion and gives the request's head, lower case.
+/// A server that answers one completion (its body is a chat completion, a response and a message, so one
+/// fake serves any wire) and gives the request's head, lower case.
 async fn serve_once() -> (String, tokio::task::JoinHandle<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
@@ -39,7 +40,7 @@ async fn serve_once() -> (String, tokio::task::JoinHandle<String>) {
             assert!(n > 0, "the client closed before it finished the body");
             received.extend_from_slice(&chunk[..n]);
         }
-        let body = r#"{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}]}"#;
+        let body = r#"{"choices":[{"message":{"role":"assistant","content":"hi"},"finish_reason":"stop"}],"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hi"}]}],"type":"message","role":"assistant","content":[{"type":"text","text":"hi"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}"#;
         let reply = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
             body.len()
@@ -51,10 +52,13 @@ async fn serve_once() -> (String, tokio::task::JoinHandle<String>) {
     (url, handle)
 }
 
-async fn head_sent(vars: &[(&str, &str)]) -> String {
+async fn head_sent_on(wire: &str, vars: &[(&str, &str)]) -> String {
     let (url, head) = serve_once().await;
-    let mut all: HashMap<&str, String> =
-        HashMap::from([("MODEL_BASE_URL", url), ("MODEL", "m".to_owned())]);
+    let mut all: HashMap<&str, String> = HashMap::from([
+        ("MODEL_BASE_URL", url),
+        ("MODEL", "m".to_owned()),
+        ("MODEL_WIRE", wire.to_owned()),
+    ]);
     for (k, v) in vars {
         all.insert(k, (*v).to_owned());
     }
@@ -70,14 +74,92 @@ async fn head_sent(vars: &[(&str, &str)]) -> String {
 
 #[tokio::test]
 async fn the_injector_sends_the_run_and_no_key() {
-    let head = head_sent(&[("MODEL_AUTH", "injector")]).await;
-    assert!(head.contains("\r\nx-run-id: run-root-1"), "{head}");
-    assert!(!head.contains("authorization"), "{head}");
+    // Whichever wire: the credentials are the layer under both (ADR 0097).
+    for (wire, path) in [
+        ("responses", "/v1/responses"),
+        ("chat", "/v1/chat/completions"),
+    ] {
+        let head = head_sent_on(wire, &[("MODEL_AUTH", "injector")]).await;
+        assert!(head.starts_with(&format!("post {path} ")), "{wire}: {head}");
+        assert!(head.contains("\r\nx-run-id: run-root-1"), "{wire}: {head}");
+        assert!(!head.contains("authorization"), "{wire}: {head}");
 
-    // The key, the default, sends its key and names no run.
-    let head = head_sent(&[("MODEL_API_KEY", "sk-test")]).await;
-    assert!(head.contains("authorization: bearer sk-test"), "{head}");
-    assert!(!head.contains("x-run-id"), "{head}");
+        // The key, the default, sends its key and names no run.
+        let head = head_sent_on(wire, &[("MODEL_API_KEY", "sk-test")]).await;
+        assert!(
+            head.contains("authorization: bearer sk-test"),
+            "{wire}: {head}"
+        );
+        assert!(!head.contains("x-run-id"), "{wire}: {head}");
+    }
+}
+
+/// `MODEL_WIRE=anthropic`: the client is the Messages one, posts to `<base>/messages` and sends the
+/// key as `x-api-key` (the default) or as a bearer, with `anthropic-version` either way.
+#[tokio::test]
+async fn the_anthropic_wire_posts_messages_with_the_chosen_key_header() {
+    let client = |vars: &[(&str, &str)]| {
+        let mut all: HashMap<&str, String> = HashMap::from([
+            (
+                "MODEL_BASE_URL",
+                "http://127.0.0.1:9/gw/anthropic/v1".to_owned(),
+            ),
+            ("MODEL", "m".to_owned()),
+            ("MODEL_WIRE", "anthropic".to_owned()),
+            ("MODEL_API_KEY", "sk-test".to_owned()),
+        ]);
+        for (k, v) in vars {
+            all.insert(k, (*v).to_owned());
+        }
+        let mut problems = Vec::new();
+        let config = ModelConfig::parse(&|name| all.get(name).cloned(), &mut problems);
+        assert!(problems.is_empty(), "{problems:?}");
+        config.client().unwrap()
+    };
+    assert_eq!(
+        client(&[]).wire(),
+        adam_model::Wire::Anthropic,
+        "the client says which wire it speaks"
+    );
+
+    for (vars, want, absent) in [
+        (
+            &[("MODEL_API_KEY", "sk-test")][..],
+            "x-api-key: sk-test",
+            "authorization",
+        ),
+        (
+            &[
+                ("MODEL_ANTHROPIC_AUTH", "bearer"),
+                ("MODEL_API_KEY", "sk-test"),
+            ][..],
+            "authorization: bearer sk-test",
+            "x-api-key",
+        ),
+    ] {
+        let head = head_sent_on("anthropic", vars).await;
+        assert!(head.starts_with("post /v1/messages "), "{head}");
+        assert!(head.contains(&format!("\r\n{want}")), "{vars:?}: {head}");
+        assert!(!head.contains(absent), "{vars:?}: {head}");
+        assert!(head.contains("\r\nanthropic-version: 2023-06-01"), "{head}");
+    }
+    let head = head_sent_on(
+        "anthropic",
+        &[
+            ("MODEL_ANTHROPIC_VERSION", "2099-01-01"),
+            ("MODEL_API_KEY", "sk-test"),
+        ],
+    )
+    .await;
+    assert!(head.contains("\r\nanthropic-version: 2099-01-01"), "{head}");
+
+    // The injector sends no key, the run's id and the version.
+    let head = head_sent_on("anthropic", &[("MODEL_AUTH", "injector")]).await;
+    assert!(head.contains("\r\nx-run-id: run-root-1"), "{head}");
+    assert!(
+        !head.contains("x-api-key") && !head.contains("authorization"),
+        "{head}"
+    );
 }
 
 /// A TLS server on the loopback with the test certificate of `adam-model-openai`'s fixtures, which
@@ -130,8 +212,7 @@ fn tls_server() -> (u16, Arc<AtomicUsize>) {
                 let mut body = vec![0; length];
                 tls.read_exact(&mut body)?;
                 count.fetch_add(1, Ordering::SeqCst);
-                let reply =
-                    r#"{"choices":[{"message":{"content":"over tls"},"finish_reason":"stop"}]}"#;
+                let reply = r#"{"choices":[{"message":{"content":"over tls"},"finish_reason":"stop"}],"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"over tls"}]}]}"#;
                 let tls = tls.get_mut();
                 write!(
                     tls,

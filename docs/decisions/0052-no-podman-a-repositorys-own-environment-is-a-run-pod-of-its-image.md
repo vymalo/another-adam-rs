@@ -321,7 +321,7 @@ Each is a pull request with its own proof. B1 is first and depends on nothing bu
 
 | # | Slice | Repository | Proof | Depends on |
 |---|---|---|---|---|
-| 0 | This record, the notes on ADRs 0010, 0019, 0036, 0040, 0041, 0043 and 0048, `docs/README.md`, `docs/roadmap.md` | adam | docs-check | none |
+| 0 | This record, the notes on ADRs 0010, 0019, 0036, 0040, 0041, 0043 and 0048, `docs/README.md`, `docs/reference/roadmap.md` | adam | docs-check | none |
 | B1 | The bench on the host's runtime: `HostContainers`, no Podman services, own images used where built, adam's arm as decision 10 says, `bench/README.md` | adam | `bench doctor` and the dry run pass on a host with about 20 GB free; `node --test "bench/test/*.test.mjs"`; `git grep -i podman bench` empty | 0 |
 | 1 | The reader of `devcontainer.json` in `adam-workspace`; the port's image method; `KubeEnvironment` with a run's image; `use_repository_environment` and its source; the chart's `runPods.repositoryImages` and the policy; docs | adam | unit tests of the reader and of every refusal; the fake API server's tests; render-check; the `run-pods` kind job with a repository whose `customizations.adam.image` is an image loaded into kind, and one with only a Dockerfile refused | 0 |
 | 2 | The dev stack and CI: `dev/podman/`, `dev/compose.devcontainer.yaml`, the four scenarios, their mocks and fixtures, the `devcontainer` job and the compose check; `docs/reference/dev-stack.md`, the guides | adam | CI green; `git grep -i podman dev .github` empty | B1 (the bench no longer builds `dev/podman`) |

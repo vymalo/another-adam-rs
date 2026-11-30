@@ -37,12 +37,13 @@
 //! The traits are the port; an implementation that runs processes in a container is another crate's
 //! (ADR 0009 of this repository: swappable at build time).
 
+use adam_cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use adam_error::{Classify, ErrorClass};
 use async_trait::async_trait;
@@ -625,8 +626,8 @@ fn added_env_problem(name: &str) -> Option<&'static str> {
 /// as login shells (`-l`), which is what keeps the toolchain's `PATH` from `/etc/profile.d`, since
 /// Debian's `/etc/profile` resets it. Found once, on `PATH`.
 pub fn login_shell() -> &'static str {
-    static SHELL: OnceLock<&'static str> = OnceLock::new();
-    SHELL.get_or_init(|| if on_path("bash") { "bash" } else { "sh" })
+    static SHELL: OnceCell<&'static str> = OnceCell::const_new();
+    adam_cell::get_or_init(&SHELL, || if on_path("bash") { "bash" } else { "sh" })
 }
 
 /// Whether an executable file called `name` is in a directory of `PATH`.
@@ -1025,6 +1026,7 @@ impl Environment for HidingEnvironment {
 
 #[cfg(test)]
 mod tests {
+    use adam_cell::Cell;
     #[test]
     fn the_local_description_names_what_is_not_protected() {
         let described = LocalSession.describe();
@@ -1181,9 +1183,9 @@ mod tests {
     /// An environment that holds nothing and records the runs it was asked to seal.
     #[derive(Default)]
     struct Sealing {
-        sealed: std::sync::Mutex<Vec<String>>,
+        sealed: Cell<Vec<String>>,
         refuses: std::sync::atomic::AtomicBool,
-        images: std::sync::Mutex<Vec<(String, Option<String>)>>,
+        images: Cell<Vec<(String, Option<String>)>>,
         prefixes: Vec<String>,
     }
 
@@ -1206,7 +1208,8 @@ mod tests {
         }
 
         async fn seal(&self, workspace: &RunWorkspace) -> Result<(), EnvError> {
-            self.sealed.lock().unwrap().push(workspace.run().to_owned());
+            self.sealed
+                .with(|state| state.push(workspace.run().to_owned()));
             if self.refuses.load(std::sync::atomic::Ordering::SeqCst) {
                 return Err(EnvError::Unavailable("a command runs".to_owned()));
             }
@@ -1215,9 +1218,7 @@ mod tests {
 
         async fn set_image(&self, run: &str, image: Option<&str>) -> Result<(), EnvError> {
             self.images
-                .lock()
-                .unwrap()
-                .push((run.to_owned(), image.map(str::to_owned)));
+                .with(|state| state.push((run.to_owned(), image.map(str::to_owned))));
             Ok(())
         }
 
@@ -1263,7 +1264,7 @@ mod tests {
             .unwrap();
         env.set_image("run-1", None).await.unwrap();
         assert_eq!(
-            *inner.images.lock().unwrap(),
+            inner.images.get(),
             [
                 ("run-1".to_owned(), Some("ghcr.io/acme/dev:1".to_owned())),
                 ("run-1".to_owned(), None),
@@ -1277,7 +1278,7 @@ mod tests {
         let inner = Arc::new(Sealing::default());
         let env = HidingEnvironment::new(inner.clone(), ["MCP_SECRET"]);
         env.seal(&a_run(dir.path())).await.unwrap();
-        assert_eq!(*inner.sealed.lock().unwrap(), ["run-1"]);
+        assert_eq!(inner.sealed.get(), ["run-1"]);
         // What the wrapped environment says is what the caller hears.
         inner
             .refuses
@@ -1577,13 +1578,13 @@ mod tests {
             vec![Arc::new(HidingHook::new(["MCP_SECRET"]))],
         );
         env.seal(&a_run(dir.path())).await.unwrap();
-        assert_eq!(*inner.sealed.lock().unwrap(), ["run-1"]);
+        assert_eq!(inner.sealed.get(), ["run-1"]);
         assert_eq!(
             env.repository_image_prefixes(),
             Some(["ghcr.io/acme/".to_owned()].as_slice())
         );
         env.set_image("run-1", None).await.unwrap();
-        assert_eq!(*inner.images.lock().unwrap(), [("run-1".to_owned(), None)]);
+        assert_eq!(inner.images.get(), [("run-1".to_owned(), None)]);
         assert!(env.held_runs().await.unwrap().is_empty());
         env.release("run-1").await.unwrap();
     }

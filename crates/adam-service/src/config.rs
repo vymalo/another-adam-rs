@@ -37,8 +37,10 @@
 //! | `SESSION_IDLE_DAYS` | days a kept-open session may sit idle before it reads closed, 1 to 365; the same on every process that serves one store ([`SessionSettings::idle_ttl`]) | `7` |
 //! | `WORKER_ID` | stable identity of this worker (the lease identity; the run owner for a binary that pins runs); letters, digits, `.`, `_`, `-` | random per process |
 //! | `MODEL_BASE_URL` | OpenAI-compatible gateway, with its `/v1` prefix ([`ModelConfig`]) | required for `all` and `worker` |
+//! | `MODEL_WIRE` | the protocol the gateway is spoken to in (ADR 0097): `responses` (`POST /responses`) or `chat` (`POST /chat/completions`); `anthropic` is not built yet and, like any other word, is a startup error. A setting that only fits `chat` (`MODEL_ECHO_REASONING`, a chat-only member of `MODEL_EXTRA_BODY`, a profile's `thinking_budget`) is a startup error on `responses`, never ignored ([`ModelConfig::wire`]). **Breaking:** the default flipped from Chat Completions to `responses`; a gateway that speaks only Chat Completions needs `MODEL_WIRE=chat` | `responses` |
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
+//! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL`, `RUN_CERT_TOKEN_FILE`, `RUN_CERT_CA_FILE`, `RUN_CERT_RENEW_FRACTION` | a run's certificate from the broker ([`RunCertSettings`], ADR 0086): off when all are unset; a half-set configuration is a startup error naming the variable; `broker` is built, `openbao` is refused until A6; the token file is re-read on every call and never logged | off |
@@ -50,7 +52,7 @@
 //! | `MODEL_OAUTH_SCOPE` | with `MODEL_AUTH=device`: the scope asked for | `offline_access` |
 //! | `MODEL` | model alias of the agent | required for `all` and `worker` |
 //! | `MODEL_ALIASES_FILE` | the per-model profiles (ADR 0063, ADR 0064): **JSON only for now**, one object with `profiles` and `presets`; a file that cannot be read or does not parse is a startup error naming the file and the key ([`ModelConfig::profiles`]) | unset (no profile) |
-//! | `MODEL_EXTRA_BODY` | a JSON object merged into every chat-completions request, to make a gateway or a model emit its reasoning (`{"reasoning_effort":"medium"}`); **not secret**; an invalid value is a startup error ([`ModelConfig::extra_body`]) | unset (nothing added) |
+//! | `MODEL_EXTRA_BODY` | a JSON object merged into every request (on `responses` it may not set `store`, `include`, `input`, `instructions` or `previous_response_id`, nor a member of the chat shape), to make a gateway or a model emit its reasoning (`{"reasoning_effort":"medium"}`); **not secret**; an invalid value is a startup error ([`ModelConfig::extra_body`]) | unset (nothing added) |
 //! | `MODEL_ECHO_REASONING` | send the reasoning of earlier turns back, under this member name (`reasoning_content` or `reasoning`), for a provider that requires it (DeepSeek's thinking mode with tools); `false` or unset sends none ([`ModelConfig::echo_reasoning`]) | unset (never sent) |
 //! | `DEFAULT_MODEL_CONTEXT_WINDOW` | the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), used only when that model's profile names no `contextWindow` (ADR 0088): the window its history budget, its output cap and each `usage/v1` call report on that alias take; an invalid value is a startup error ([`ModelConfig::context_window`]) | unset (the profile's, else none) |
 //! | `MODEL_CONTEXT_WINDOW` | **deprecated** alias of `DEFAULT_MODEL_CONTEXT_WINDOW`, read only when that is unset, with one warning at startup naming it; both set to different values is a startup error (two answers to one question), to equal values the value and the warning (ADR 0088 decision 2) | unset |
@@ -100,11 +102,14 @@ use adam_error::{Classify, ErrorClass};
 use adam_host::Role;
 use adam_model::{
     DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ImageLimits, ImageOrigin, InputModalities, ModelProfiles,
+    ReasoningWire, Wire,
 };
+use adam_model_anthropic::{AnthropicClient, AnthropicConfig, AuthStyle};
 use adam_model_openai::{
     ExtraRoots, OpenAiCompatible, OpenAiConfig, OpenAiConfigError, ReasoningField,
     endpoint_for_logs,
 };
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_run_cert_broker::{BrokerError, BrokerIssuer};
 use secrecy::SecretString;
 use std::collections::BTreeSet;
@@ -1493,6 +1498,15 @@ fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
 pub struct ModelConfig {
     /// `MODEL_BASE_URL`: the gateway, with its `/v1` prefix.
     pub base_url: String,
+    /// `MODEL_WIRE`: the protocol the gateway is spoken to in (ADR 0097): `responses` (the
+    /// default), `chat` or `anthropic`; any other word is a startup error.
+    pub wire: Wire,
+    /// `MODEL_ANTHROPIC_AUTH`: how the key is sent on `anthropic`: `x-api-key` (the default) or
+    /// `bearer`. Only set on that wire.
+    pub anthropic_auth: AuthStyle,
+    /// `MODEL_ANTHROPIC_VERSION`: the `anthropic-version` header on `anthropic`
+    /// ([`adam_model_anthropic::DEFAULT_VERSION`] unless set). Only set on that wire.
+    pub anthropic_version: String,
     /// `MODEL_API_KEY`: may be empty, for a gateway without auth.
     pub api_key: SecretString,
     /// `MODEL_AUTH=device` and `MODEL_OAUTH_*`: the provider that signs the process in with the
@@ -1518,6 +1532,11 @@ pub struct ModelConfig {
     /// by default. A binary gives it to its agents with whether an unreachable endpoint parks,
     /// which is [`injected_run`](Self::injected_run).
     pub park_limit: Duration,
+    /// `MODEL_SWITCH_CONFIRM`: whether a run asks its person before its first call on another model,
+    /// gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` (the default)
+    /// parks the run on a question, `off` tells and goes on. Given to every agent
+    /// (`LlmAgentBuilder::model_switch_confirm`).
+    pub switch_confirm: adam_model::SwitchConfirm,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1586,12 +1605,14 @@ impl std::fmt::Debug for ModelConfig {
             // The gateway's address is a secret of the deployment: scheme and host only.
             .field("base_url", &endpoint_for_logs(&self.base_url))
             .field("alias", &self.alias)
+            .field("wire", &self.wire)
             .field("device_grant", &self.device_grant)
             .field("injected_run", &self.injected_run)
             .field("ca_roots", &self.ca_roots)
             .field("turn_keys", &self.turn_keys)
             .field("run_cert", &self.run_cert)
             .field("park_limit", &self.park_limit)
+            .field("switch_confirm", &self.switch_confirm)
             // The members, not their values.
             .field(
                 "extra_body",
@@ -1628,6 +1649,8 @@ impl ModelConfig {
         };
         let base_url = required("MODEL_BASE_URL");
         let alias = required("MODEL");
+        let wire = parse_wire(&get("MODEL_WIRE"), problems);
+        let (anthropic_auth, anthropic_version) = parse_anthropic(&get, wire, problems);
         let (device, device_grant) = parse_device_grant(lookup, problems);
         let injected_run = is_injector(lookup);
         if injected_run {
@@ -1664,6 +1687,7 @@ impl ModelConfig {
         };
         let model_aliases_file = parse_file(&get, "MODEL_ALIASES_FILE", problems);
         let profiles = parse_profiles(model_aliases_file.as_deref(), problems);
+        wire_refuses_profile_shapes(wire, &profiles, problems);
         warn_about_aliases(model_aliases_file.as_deref(), &profiles, &alias);
         let context_window = parse_default_context_window(&get, problems);
         // The window the client will answer for `MODEL` (ADR 0088): the profile's, else the variable's.
@@ -1686,8 +1710,17 @@ impl ModelConfig {
                  clamped to the context window when one is known (ADR 0064)"
             );
         }
+        let echo_reasoning = parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems);
+        if wire != Wire::Chat && echo_reasoning.is_some() {
+            problems.push(format!(
+                "MODEL_ECHO_REASONING only fits MODEL_WIRE=chat: on `{wire}` the provider's own reasoning items go back, so there is no member to name; unset it or set MODEL_WIRE=chat"
+            ));
+        }
         Self {
             base_url,
+            wire,
+            anthropic_auth,
+            anthropic_version,
             api_key: SecretString::from(api_key),
             device_grant,
             injected_run,
@@ -1695,11 +1728,12 @@ impl ModelConfig {
             turn_keys: parse_turn_keys(&get, problems),
             run_cert: RunCertSettings::parse(lookup, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
+            switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
             alias,
             model_aliases_file,
             profiles,
-            extra_body: parse_extra_body(&get("MODEL_EXTRA_BODY"), problems),
-            echo_reasoning: parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems),
+            extra_body: parse_extra_body(&get("MODEL_EXTRA_BODY"), wire, problems),
+            echo_reasoning,
             context_window,
             prompt_cache_key: parse_prompt_cache_key(&get("MODEL_PROMPT_CACHE_KEY"), problems),
             images: parse_images(&get, problems),
@@ -1713,10 +1747,97 @@ impl ModelConfig {
     /// [`OpenAiConfigError`] for a `MODEL_BASE_URL` that is not an absolute http(s) URL or a key
     /// that cannot be a header value.
     pub fn client(&self) -> Result<DynModel, OpenAiConfigError> {
-        let mut client = OpenAiCompatible::new(OpenAiConfig::new(
-            self.base_url.clone(),
-            self.api_key.clone(),
-        ))?;
+        let credentials = self.credentials();
+        let cache_key = self.prompt_cache_key == PromptCacheKey::Conversation;
+        match self.wire {
+            Wire::Chat => {
+                let mut client = OpenAiCompatible::new(OpenAiConfig::new(
+                    self.base_url.clone(),
+                    self.api_key.clone(),
+                ))?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                let mut client = client
+                    .with_echo_reasoning(self.echo_reasoning)
+                    .with_prompt_cache_key(cache_key);
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+            Wire::Responses => {
+                let mut client = ResponsesClient::new(ResponsesConfig::new(
+                    self.base_url.clone(),
+                    self.api_key.clone(),
+                ))?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                let mut client = client.with_prompt_cache_key(cache_key);
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+            Wire::Anthropic => {
+                let mut config = AnthropicConfig::new(self.base_url.clone(), self.api_key.clone());
+                config.auth = self.anthropic_auth;
+                config.version.clone_from(&self.anthropic_version);
+                let mut client = AnthropicClient::new(config)?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+        }
+    }
+
+    /// What signs the model calls in: the device grant, the injector, the run's turn keys over
+    /// either (or over the key), or `None` for the plain key.
+    fn credentials(&self) -> Option<adam_model::DynCredentials> {
         let mut credentials: Option<adam_model::DynCredentials> = None;
         if let Some(grant) = &self.device_grant {
             // The code is asked for now, so the person can sign in before the first run.
@@ -1728,36 +1849,105 @@ impl ModelConfig {
         }
         if let Some(keys) = &self.turn_keys {
             let inner = credentials.unwrap_or_else(|| {
-                std::sync::Arc::new(adam_model::StaticBearer::new(self.api_key.clone()))
+                if self.wire == Wire::Anthropic && self.anthropic_auth == AuthStyle::ApiKey {
+                    std::sync::Arc::new(adam_model::StaticKeyHeader::new(
+                        "x-api-key",
+                        self.api_key.clone(),
+                    ))
+                } else {
+                    std::sync::Arc::new(adam_model::StaticBearer::new(self.api_key.clone()))
+                }
             });
             credentials = Some(std::sync::Arc::new(adam_model::SignedRequests::new(
                 inner,
                 keys.clone(),
             )));
         }
-        if let Some(credentials) = credentials {
-            client = client.with_credentials(credentials);
+        credentials
+    }
+}
+
+/// `MODEL_WIRE` (ADR 0097): `responses` (also unset), `chat` or `anthropic`; anything else is not a
+/// wire and is a startup problem, never a silent fallback.
+fn parse_wire(raw: &Option<String>, problems: &mut Vec<String>) -> Wire {
+    match raw.as_deref().map(str::trim) {
+        None | Some("responses") => Wire::Responses,
+        Some("chat") => Wire::Chat,
+        Some("anthropic") => Wire::Anthropic,
+        Some(_) => {
+            problems.push("MODEL_WIRE must be `responses`, `chat` or `anthropic`".into());
+            Wire::Responses
         }
-        if let Some(roots) = &self.ca_roots {
-            client = client.with_extra_roots(roots)?;
+    }
+}
+
+/// `MODEL_ANTHROPIC_AUTH` (`x-api-key`, the default, or `bearer`) and `MODEL_ANTHROPIC_VERSION`
+/// (the `anthropic-version` header, [`adam_model_anthropic::DEFAULT_VERSION`] by default): they
+/// belong to the Messages wire, so on another one a value is a startup problem, never ignored.
+fn parse_anthropic(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> (AuthStyle, String) {
+    let auth = get("MODEL_ANTHROPIC_AUTH");
+    let version = get("MODEL_ANTHROPIC_VERSION");
+    if wire != Wire::Anthropic {
+        for (name, value) in [
+            ("MODEL_ANTHROPIC_AUTH", &auth),
+            ("MODEL_ANTHROPIC_VERSION", &version),
+        ] {
+            if value.is_some() {
+                problems.push(format!(
+                    "{name} only fits MODEL_WIRE=anthropic: unset it or set MODEL_WIRE=anthropic"
+                ));
+            }
         }
-        let mut client = client
-            .with_echo_reasoning(self.echo_reasoning)
-            .with_prompt_cache_key(self.prompt_cache_key == PromptCacheKey::Conversation);
-        if let Some(window) = self.context_window {
-            client = client.with_context_window(self.alias.clone(), window);
+        return (
+            AuthStyle::ApiKey,
+            adam_model_anthropic::DEFAULT_VERSION.into(),
+        );
+    }
+    let auth = match auth.as_deref() {
+        None | Some("x-api-key") => AuthStyle::ApiKey,
+        Some("bearer") => AuthStyle::Bearer,
+        Some(_) => {
+            problems.push("MODEL_ANTHROPIC_AUTH must be `x-api-key` or `bearer`".into());
+            AuthStyle::ApiKey
         }
-        if let Some(limits) = &self.images {
-            client = client.with_input_modalities(
-                self.alias.clone(),
-                InputModalities::with_images(limits.clone()),
-            );
+    };
+    let version = match version {
+        None => adam_model_anthropic::DEFAULT_VERSION.to_owned(),
+        Some(v)
+            if v.len() <= 32
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') =>
+        {
+            v
         }
-        if let Some(extra) = &self.extra_body {
-            client = client.with_extra_body(extra.clone())?;
+        Some(_) => {
+            problems
+                .push("MODEL_ANTHROPIC_VERSION must be a version word such as `2023-06-01`".into());
+            adam_model_anthropic::DEFAULT_VERSION.to_owned()
         }
-        client = client.with_profiles(self.profiles.clone());
-        Ok(std::sync::Arc::new(client))
+    };
+    (auth, version)
+}
+
+/// What a profile says that only fits the chat wire: `thinking_budget` is a chat gateway's
+/// `thinking` member, which Responses has no place for. The two effort-shaped words stay, because
+/// a profile cannot declare its levels without one; on Responses the level is `reasoning.effort`
+/// whichever it names.
+fn wire_refuses_profile_shapes(wire: Wire, profiles: &ModelProfiles, problems: &mut Vec<String>) {
+    // The Messages wire has `thinking` with a budget of its own: the shape is that wire's.
+    if wire != Wire::Responses {
+        return;
+    }
+    for (model, profile) in &profiles.profiles {
+        if profile.reasoning_wire == Some(ReasoningWire::ThinkingBudget) {
+            problems.push(format!(
+                "MODEL_ALIASES_FILE: the profile of {model:?} names the `thinking_budget` reasoning wire, which only fits MODEL_WIRE=chat: use `reasoning_effort` or set MODEL_WIRE=chat"
+            ));
+        }
     }
 }
 
@@ -2095,6 +2285,7 @@ fn warns_no_output_limit(
 /// repeats the value (a parse error of `serde_json` says where, not what).
 fn parse_extra_body(
     raw: &Option<String>,
+    wire: Wire,
     problems: &mut Vec<String>,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let raw = raw.as_deref()?;
@@ -2119,12 +2310,66 @@ fn parse_extra_body(
         );
         return None;
     };
-    for key in ["model", "messages", "tools", "tool_choice", "stream"] {
-        if map.contains_key(key) {
+    // The members the runtime owns on each wire (the clients refuse the same lists).
+    let owned: &[&str] = match wire {
+        Wire::Chat => &["model", "messages", "tools", "tool_choice", "stream"],
+        Wire::Anthropic => &[
+            "model",
+            "max_tokens",
+            "system",
+            "messages",
+            "tools",
+            "tool_choice",
+            "stream",
+        ],
+        Wire::Responses => &[
+            "model",
+            "input",
+            "instructions",
+            "tools",
+            "tool_choice",
+            "stream",
+            "store",
+            "include",
+            "previous_response_id",
+        ],
+    };
+    for key in owned {
+        if map.contains_key(*key) {
             problems.push(format!(
                 "MODEL_EXTRA_BODY may not set `{key}`: the runtime owns it"
             ));
             return None;
+        }
+    }
+    // A member of the chat shape on another wire is a request the provider answers with a 400
+    // (or ignores): refused at startup, never dropped.
+    if wire != Wire::Chat {
+        let chat_shaped: &[&str] = if wire == Wire::Anthropic {
+            // `thinking` and `max_tokens` are Messages members (the first is welcome, the second
+            // is the runtime's, refused above).
+            &[
+                "reasoning_effort",
+                "max_completion_tokens",
+                "stream_options",
+            ]
+        } else {
+            &[
+                "messages",
+                "reasoning_effort",
+                "max_tokens",
+                "max_completion_tokens",
+                "stream_options",
+                "thinking",
+            ]
+        };
+        for key in chat_shaped.iter().copied() {
+            if map.contains_key(key) {
+                problems.push(format!(
+                    "MODEL_EXTRA_BODY sets `{key}`, which only fits MODEL_WIRE=chat: on `{wire}` use the wire's own member (for the level, a profile's reasoning effort) or set MODEL_WIRE=chat"
+                ));
+                return None;
+            }
         }
     }
     Some(map).filter(|map| !map.is_empty())
@@ -2197,6 +2442,21 @@ const MODEL_PARK_LIMIT_DEFAULT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The range of `MODEL_PARK_LIMIT`: a minute to thirty days.
 const MODEL_PARK_LIMIT_RANGE: std::ops::RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(30 * 24 * 60 * 60);
+
+/// `MODEL_SWITCH_CONFIRM` (ADR 0097): `on` (also unset) or `off`; any other word is a startup
+/// problem, never a silent fallback to a run that does not ask.
+fn parse_switch_confirm(
+    raw: &Option<String>,
+    problems: &mut Vec<String>,
+) -> adam_model::SwitchConfirm {
+    let Some(raw) = raw.as_deref() else {
+        return adam_model::SwitchConfirm::default();
+    };
+    adam_model::SwitchConfirm::parse(raw).unwrap_or_else(|| {
+        problems.push("MODEL_SWITCH_CONFIRM must be `on` or `off`".into());
+        adam_model::SwitchConfirm::default()
+    })
+}
 
 /// `MODEL_PARK_LIMIT`: whole seconds, or a whole number with `s`, `m`, `h` or `d`, within
 /// [`MODEL_PARK_LIMIT_RANGE`].
@@ -2380,6 +2640,7 @@ fn parse_max_call_secs(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec
 
 #[cfg(test)]
 mod tests {
+    use adam_cell::Cell;
     use std::collections::HashMap;
 
     use secrecy::ExposeSecret;
@@ -3418,6 +3679,8 @@ mod tests {
     #[test]
     fn the_extra_body_is_a_json_object_or_a_startup_problem() {
         let mut vars = model_vars();
+        // The chat wire's own list of members the runtime owns (the Responses one is below).
+        vars.insert("MODEL_WIRE", "chat");
         // Unset, blank and `{}` add nothing.
         for none in [None, Some(""), Some("  "), Some("{}")] {
             if let Some(v) = none {
@@ -3461,6 +3724,197 @@ mod tests {
         }
     }
 
+    /// ADR 0097 decision 1 and 6: `MODEL_WIRE` is `responses` unset, `chat`, or a startup problem.
+    #[test]
+    fn model_wire_defaults_to_responses_and_names_only_built_wires() {
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.wire, Wire::Responses);
+        for (word, wire) in [
+            ("responses", Wire::Responses),
+            ("chat", Wire::Chat),
+            (" chat ", Wire::Chat),
+        ] {
+            vars.insert("MODEL_WIRE", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word:?}: {problems:?}");
+            assert_eq!(model.wire, wire, "{word:?}");
+        }
+        vars.insert("MODEL_WIRE", "  ");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty() && model.wire == Wire::Responses);
+        vars.insert("MODEL_WIRE", "anthropic");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.wire, Wire::Anthropic);
+        for bad in ["grpc", "Responses", "chat-completions"] {
+            vars.insert("MODEL_WIRE", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_WIRE must be"),
+                "{bad}: {problems:?}"
+            );
+        }
+    }
+
+    /// A setting that only fits the chat wire is exit 78 on another one, never ignored.
+    #[test]
+    fn a_setting_for_the_chat_wire_alone_is_a_problem_on_responses() {
+        for (name, value) in [
+            ("MODEL_ECHO_REASONING", "reasoning_content"),
+            ("MODEL_EXTRA_BODY", r#"{"reasoning_effort":"medium"}"#),
+            ("MODEL_EXTRA_BODY", r#"{"max_tokens":5}"#),
+            ("MODEL_EXTRA_BODY", r#"{"thinking":{"type":"enabled"}}"#),
+            ("MODEL_EXTRA_BODY", r#"{"store":true}"#),
+            ("MODEL_EXTRA_BODY", r#"{"input":[]}"#),
+        ] {
+            let mut vars = model_vars();
+            vars.insert(name, value);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+            // The same value is the chat wire's own (`store` and `input` mean nothing to it).
+            vars.insert("MODEL_WIRE", "chat");
+            let (_, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{name}={value} on chat: {problems:?}");
+        }
+        // A member of its own is welcome, and the level a profile declares still works.
+        let mut vars = model_vars();
+        vars.insert("MODEL_EXTRA_BODY", r#"{"prompt_cache_retention":"24h"}"#);
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.extra_body.is_some());
+    }
+
+    /// A profile's `thinking_budget` wire is a chat gateway's member; the effort-shaped words stay,
+    /// because a profile cannot declare levels without one.
+    #[test]
+    fn a_thinking_budget_profile_is_a_problem_on_responses_only() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let file = dir.path().join("aliases.json");
+        let profile = |wire: &str, extra: &str| {
+            format!(
+                r#"{{"profiles":{{"large":{{"reasoningWire":"{wire}","reasoningEfforts":["low","high"]{extra}}}}}}}"#
+            )
+        };
+        let shown: &'static str = Box::leak(file.to_string_lossy().into_owned().into_boxed_str());
+        for (wire, extra, on_responses_ok) in [
+            ("reasoning_effort", "", true),
+            ("reasoning_object", "", true),
+            (
+                "thinking_budget",
+                r#","reasoningBudgets":{"low":1024,"high":8192}"#,
+                false,
+            ),
+        ] {
+            std::fs::write(&file, profile(wire, extra)).expect("the file");
+            let mut vars = model_vars();
+            vars.insert("MODEL_ALIASES_FILE", shown);
+            let (_, problems) = model_problems(&vars);
+            assert_eq!(problems.is_empty(), on_responses_ok, "{wire}: {problems:?}");
+            vars.insert("MODEL_WIRE", "chat");
+            let (_, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{wire} on chat: {problems:?}");
+        }
+    }
+
+    /// `client()` builds the wire `MODEL_WIRE` names, and says which it is.
+    #[test]
+    fn the_client_speaks_the_wire_that_was_asked_for() {
+        let mut vars = model_vars();
+        for (word, wire) in [
+            ("responses", Wire::Responses),
+            ("chat", Wire::Chat),
+            ("anthropic", Wire::Anthropic),
+        ] {
+            vars.insert("MODEL_WIRE", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(model.client().expect("a usable client").wire(), wire);
+        }
+    }
+
+    /// `MODEL_ANTHROPIC_AUTH` and `MODEL_ANTHROPIC_VERSION`: defaults, each value, a bad one, and a
+    /// problem on every other wire.
+    #[test]
+    fn the_anthropic_settings_parse_and_fit_their_wire_only() {
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "anthropic");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.anthropic_auth, AuthStyle::ApiKey);
+        assert_eq!(
+            model.anthropic_version,
+            adam_model_anthropic::DEFAULT_VERSION
+        );
+        for (word, style) in [
+            ("x-api-key", AuthStyle::ApiKey),
+            ("bearer", AuthStyle::Bearer),
+        ] {
+            vars.insert("MODEL_ANTHROPIC_AUTH", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.anthropic_auth, style);
+        }
+        vars.insert("MODEL_ANTHROPIC_VERSION", "2099-01-01");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.anthropic_version, "2099-01-01");
+        for (name, bad) in [
+            ("MODEL_ANTHROPIC_AUTH", "basic"),
+            ("MODEL_ANTHROPIC_AUTH", "Bearer"),
+            ("MODEL_ANTHROPIC_VERSION", "2023 06"),
+            ("MODEL_ANTHROPIC_VERSION", "a\r\nb"),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", "anthropic");
+            vars.insert(name, bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={bad:?}: {problems:?}");
+        }
+        for wire in ["responses", "chat"] {
+            for (name, value) in [
+                ("MODEL_ANTHROPIC_AUTH", "bearer"),
+                ("MODEL_ANTHROPIC_VERSION", "2023-06-01"),
+            ] {
+                let mut vars = model_vars();
+                vars.insert("MODEL_WIRE", wire);
+                vars.insert(name, value);
+                let (_, problems) = model_problems(&vars);
+                assert!(
+                    mentions(&problems, name)
+                        && problems[0].contains("only fits MODEL_WIRE=anthropic"),
+                    "{wire} {name}: {problems:?}"
+                );
+            }
+        }
+    }
+
+    /// The chat-only settings are startup problems on the Messages wire too, and its own members
+    /// are not: `thinking` in the extra body and a `thinking_budget` profile are its shape.
+    #[test]
+    fn a_setting_for_another_wire_is_a_problem_on_anthropic() {
+        for (name, value) in [
+            ("MODEL_ECHO_REASONING", "reasoning_content"),
+            ("MODEL_EXTRA_BODY", r#"{"reasoning_effort":"medium"}"#),
+            ("MODEL_EXTRA_BODY", r#"{"max_tokens":5}"#),
+            ("MODEL_EXTRA_BODY", r#"{"messages":[]}"#),
+            ("MODEL_EXTRA_BODY", r#"{"stream_options":{}}"#),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", "anthropic");
+            vars.insert(name, value);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+        }
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "anthropic");
+        vars.insert("MODEL_EXTRA_BODY", r#"{"thinking":{"type":"adaptive"}}"#);
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.extra_body.is_some());
+    }
+
     #[test]
     fn model_prompt_cache_key_parses_off_and_conversation_only() {
         let mut vars = model_vars();
@@ -3497,6 +3951,7 @@ mod tests {
     #[test]
     fn reasoning_is_echoed_only_when_asked_and_under_a_name_that_is_checked() {
         let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
         assert_eq!(model_problems(&vars).0.echo_reasoning, None);
         for (value, want) in [
             ("reasoning_content", Some(ReasoningField::ReasoningContent)),
@@ -3716,10 +4171,10 @@ mod tests {
     /// The `warn`-and-above logs of the current thread while `f` runs.
     fn warnings_of<T>(f: impl FnOnce() -> T) -> (T, String) {
         #[derive(Clone, Default)]
-        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        struct Sink(std::sync::Arc<Cell<Vec<u8>>>);
         impl std::io::Write for Sink {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
+                self.0.with(|state| state.extend_from_slice(buf));
                 Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -3739,7 +4194,7 @@ mod tests {
             .with_ansi(false)
             .finish();
         let out = tracing::subscriber::with_default(subscriber, f);
-        let logs = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        let logs = String::from_utf8_lossy(&sink.0.get()).into_owned();
         (out, logs)
     }
 
@@ -4086,6 +4541,31 @@ mod tests {
             model_problems(&vars).1.is_empty(),
             "loopback http is allowed"
         );
+    }
+
+    #[test]
+    fn model_switch_confirm_is_on_by_default_and_takes_on_or_off() {
+        use adam_model::SwitchConfirm;
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.switch_confirm, SwitchConfirm::On);
+        for (word, want) in [
+            ("on", SwitchConfirm::On),
+            ("off", SwitchConfirm::Off),
+            (" OFF ", SwitchConfirm::Off),
+        ] {
+            vars.insert("MODEL_SWITCH_CONFIRM", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.switch_confirm, want, "{word}");
+        }
+        for bad in ["warn", "yes", "true"] {
+            vars.insert("MODEL_SWITCH_CONFIRM", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_SWITCH_CONFIRM must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
     }
 
     #[test]

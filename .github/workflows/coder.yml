@@ -32,7 +32,9 @@ name: coder
 # (dev/hooks-e2e.sh), and two of the App-mode ones; one that carries the
 # e2e-full label, or changes dev/, docker/coder/ or compose.yaml, runs all 20. main and a manual dispatch run all of
 # them (the other agent folders and the other five App scenarios).
-# On main the very image that passed is the one pushed.
+# On main the image that passed is pushed by a second job that rebuilds it from the GitHub Actions
+# cache (every layer a hit, a minute), so the build starts beside the checks instead of after them
+# (ANR-1696).
 #
 # The bump follows the pattern of vymalo/another-agentic-system#11 (deploy-bump):
 # set the image tag in the chart's values.yaml to `sha-<first 7 of the commit>`
@@ -90,7 +92,7 @@ jobs:
   #
   # **Fails open**: an unresolvable base, or a change to this workflow, the Dockerfile, the build
   # inputs or `Cargo.lock`, builds the image anyway. A skipped image skips `bump` too, through
-  # `needs.image.outputs.pushed`, which is what should happen when there is no new image.
+  # `needs.image-push.outputs.pushed`, which is what should happen when there is no new image.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -324,19 +326,19 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   image:
-    name: build, smoke-test and push the image
-    needs: [changes, helm, dockerfile, scripts]
+    name: build and smoke-test the image
+    # The checks do not gate the build (ANR-1696): they gate the push, in `image-push`.
+    needs: [changes]
     # The binaries or the image's own files: nothing else can change what the image contains.
     if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
-      packages: write
       # The full e2e is chosen from the pull request's labels and changed files.
       pull-requests: read
     outputs:
-      pushed: ${{ steps.guard.outputs.push }}
+      ready: ${{ steps.guard.outputs.ready }}
     services:
       # The coder's database for the container smoke test: PostgreSQL 18.7, the store's floor (ADR 0082,
       # decision 11), by tag and digest (the OCI index of docker.io/library/postgres:18.7, *verified
@@ -352,21 +354,15 @@ jobs:
       - uses: actions/checkout@v7
       # docker/coder/Dockerfile pins the workspace base image by tag. If it is
       # ever set back to a placeholder (…-PENDING) that does not exist, say so
-      # instead of failing every build. `push` is true only on main.
+      # instead of failing every build. Whether to push is `image-push`'s question.
       - name: Is the base image tag real?
         id: guard
         run: |
           if grep -Eq '^ARG WORKSPACE_TAG=.*PENDING' docker/coder/Dockerfile; then
             echo "::warning file=docker/coder/Dockerfile::WORKSPACE_TAG is a placeholder (…-PENDING); not building the image. Set it to a published <toolchain>-<sha7> tag of the workspace image."
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "push=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
-            if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
-              echo "push=true" >> "$GITHUB_OUTPUT"
-            else
-              echo "push=false" >> "$GITHUB_OUTPUT"
-            fi
           fi
       - uses: docker/setup-buildx-action@v4
         if: steps.guard.outputs.ready == 'true'
@@ -570,24 +566,65 @@ jobs:
       - name: Compose e2e teardown
         if: always() && steps.guard.outputs.ready == 'true'
         run: docker compose -f compose.yaml -f dev/compose.github-app.yaml --profile app down -v
+
+  # A job cannot start before its `needs`, so gating the push without gating the build means the
+  # image reaches a second job. This one **rebuilds from the GitHub Actions cache** — the same
+  # context, Dockerfile and build args, so every layer is a hit and it costs about a minute — and
+  # pushes that, only on main (ANR-1696). The image that ran the smoke tests and the e2e is the one
+  # whose layers this rebuild reuses.
+  image-push:
+    # This name is a contract: release.yml's gate waits for a job so named on the tag's commit, and
+    # tools/release/check-gate-job.sh (ci.yml) fails when the two differ. Rename both together.
+    name: push the image once the checks pass
+    needs: [image, helm, dockerfile, scripts]
+    if: needs.image.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      pushed: ${{ steps.guard.outputs.push }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Is this main?
+        id: guard
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: The tag
+        id: tag
+        if: steps.guard.outputs.push == 'true'
+        run: echo "tag=sha-$(printf '%s' "$GITHUB_SHA" | cut -c1-7)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v4
+        if: steps.guard.outputs.push == 'true'
       - uses: docker/login-action@v4
         if: steps.guard.outputs.push == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # Push the image that just passed, not a rebuild of it.
-      - name: Push
+      - uses: docker/build-push-action@v7
         if: steps.guard.outputs.push == 'true'
-        run: |
-          tag="sha-$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
-          docker tag coder:smoke "$IMAGE:$tag"
-          docker push "$IMAGE:$tag"
+        with:
+          context: .
+          file: docker/coder/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.tag.outputs.tag }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            ADAM_BUILD_REVISION=${{ github.sha }}
+          cache-from: type=gha
 
   bump:
     name: bump the tag in the chart
-    needs: image
-    if: needs.image.outputs.pushed == 'true'
+    needs: image-push
+    if: needs.image-push.outputs.pushed == 'true'
     runs-on: ubuntu-latest
     # No concurrency group: a queue ordered by finish time lets an older commit's pending bump cancel the newest
     # one's and then skip. The check below (only the newest non-bump commit writes) and the retry keep it safe.

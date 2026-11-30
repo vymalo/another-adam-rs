@@ -1,0 +1,2 @@
+{{#assign 'model'~}}{{{toJson (jsonPath request.body '$.model' default='mock-model')}}}{{~/assign~}}
+{"id":"msg_mock{{randomValue length=12 type='ALPHANUMERIC'}}","type":"message","role":"assistant","model":{{{model}}},"content":[{"type":"text","text":"Hello from the mock model. This is a canned answer from mock-openai."}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":12,"output_tokens":14}}

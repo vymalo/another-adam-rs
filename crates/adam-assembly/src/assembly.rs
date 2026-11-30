@@ -42,6 +42,7 @@ pub struct BoundDef {
     wait_poll: Option<Duration>,
     max_parallel: Option<usize>,
     model_parking: Option<ModelParking>,
+    switch_confirm: Option<adam_model::SwitchConfirm>,
     admission: Option<DynAdmission>,
     session_limits: SessionLimits,
     #[cfg(feature = "sessions")]
@@ -117,6 +118,7 @@ impl BoundDef {
             wait_poll: None,
             max_parallel: None,
             model_parking: None,
+            switch_confirm: None,
             admission: None,
             session_limits,
             #[cfg(feature = "sessions")]
@@ -237,6 +239,17 @@ impl BoundDef {
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = Some(parking);
+        self
+    }
+
+    /// Whether every agent asks its person before it calls another model, gateway or wire than its
+    /// last call's ([`LlmAgentBuilder::model_switch_confirm`], [ADR 0097]): the deployment's
+    /// `MODEL_SWITCH_CONFIRM`. Without it the loop's default: `on`.
+    ///
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    #[must_use]
+    pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
+        self.switch_confirm = Some(confirm);
         self
     }
 
@@ -968,6 +981,9 @@ impl BoundDef {
         if let Some(parking) = self.model_parking {
             builder = builder.model_parking(parking);
         }
+        if let Some(confirm) = self.switch_confirm {
+            builder = builder.model_switch_confirm(confirm);
+        }
         if let Some(admission) = &self.admission {
             builder = builder.admission(Arc::clone(admission));
         }
@@ -976,14 +992,23 @@ impl BoundDef {
         }
         // The host's hooks first (`hooks`), then the plugins the file names.
         let host = self.hooks.as_ref().filter(|hooks| !hooks.is_empty());
-        if host.is_some() || !node.plugins.is_empty() {
+        if host.is_some() || !node.plugins.is_empty() || node.outcome_observer.is_some() {
             let hooks = node
                 .plugins
                 .iter()
                 .fold(host.cloned().unwrap_or_default(), |hooks, (_, plugin)| {
                     hooks.with(Arc::clone(plugin))
                 });
+            // The deployment's outcome observer (ADR 0081 decision 7) runs after the file's
+            // plugins, and its event is the agent's, so the check tool may emit it.
+            let hooks = match &node.outcome_observer {
+                Some(observer) => hooks.with(Arc::clone(observer)),
+                None => hooks,
+            };
             builder = builder.hooks(hooks);
+        }
+        if node.outcome_observer.is_some() {
+            builder = builder.event(adam_llm_agent::si_check_event());
         }
         if let Some(step_io) = &self.step_io {
             builder = builder.step_io(step_io.clone());

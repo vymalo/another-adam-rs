@@ -22,19 +22,25 @@
 
 pub mod counting;
 pub mod fault;
+#[cfg(feature = "stronger")]
+pub mod model;
+#[cfg(feature = "stronger")]
+pub mod properties;
+#[cfg(feature = "stronger")]
+pub mod races;
 
 pub use adam_core::testing::skipped;
 
 use std::collections::HashSet;
 use std::time::Duration;
 
-use adam_core::store::{now, truncate_ms};
+use adam_core::store::{add_ttl, now, truncate_ms};
 use adam_core::time::Timestamp;
 use adam_core::turn::{TurnKeys, sign_step, verify_step};
 use adam_core::{
     BlobId, BodyRow, BodyWrite, ClaimScope, ConversationScope, DynStore, JournalEntry,
     NewPushConfig, NewRun, PushProgress, PushState, RunId, RunQuery, RunRecord, RunStatus,
-    RunUpdate, StoreError, canonicalize,
+    RunUpdate, StoreError, WriteKey, canonicalize,
 };
 use futures::future::join_all;
 use jiff::SignedDuration;
@@ -57,6 +63,8 @@ macro_rules! store_conformance {
             create_duplicate_id, load_missing,
             run_header_matches_the_record,
             commit_advances_version, commit_stale_version_conflicts, commit_missing_run,
+            commit_retry_after_a_lost_acknowledgement_lands_once,
+            commit_different_write_same_version_conflicts,
             concurrent_commits_single_winner, journal_roundtrip_and_order,
             journal_signature_roundtrip,
             journal_first_writer_wins, journal_concurrent_writers_agree,
@@ -167,6 +175,9 @@ macro_rules! blob_conformance {
             blob_a_run_reference_keeps_the_blob_alive,
             blob_a_shared_digest_survives_until_the_last_run_is_purged,
             blob_purge_respects_before, blob_purge_finished_removes_the_refs_and_the_blob,
+            blob_a_commit_to_a_missing_run_records_no_reference,
+            blob_a_stale_commit_records_no_reference_and_drops_none,
+            blob_a_commit_refused_as_busy_records_no_reference_and_drops_none,
         );
     };
     (@cases $make:path; $($case:ident),* $(,)?) => {
@@ -210,6 +221,7 @@ macro_rules! body_conformance {
             body_an_unknown_generation_is_empty,
             body_a_nul_is_stored_as_the_replacement_character,
             body_a_row_canonicalizes_as_it_was_written,
+            body_a_commit_refused_as_busy_writes_no_row,
         );
     };
     (@cases $make:path; $($case:ident),* $(,)?) => {
@@ -836,6 +848,149 @@ pub mod cases {
         assert_eq!(store.get_blob(&other).await.unwrap(), None);
     }
 
+    /// A blob put and old enough for a sweep: the sweep that follows collects it unless a run
+    /// references it.
+    async fn put_unreferenced(store: &DynStore, what: &str) -> (BlobId, Vec<u8>) {
+        let bytes = unique_bytes(what);
+        let id = blob_digest(&bytes);
+        store.put_blob(&id, &bytes).await.unwrap();
+        (id, bytes)
+    }
+
+    /// A refused commit changes nothing (ADR 0094, decision 2): a commit to a run that does not
+    /// exist answers `NotFound` (not a backend error from a reference to a missing run) and
+    /// records no reference, so the sweep collects the blob.
+    pub async fn blob_a_commit_to_a_missing_run_records_no_reference(store: DynStore) {
+        let _turn = BLOB_SUITE.lock().await;
+        keeps_blobs(&store);
+        let (id, _) =
+            put_unreferenced(&store, "named by a commit to a run that is not there").await;
+        let missing = RunId::new();
+        let err = store
+            .commit_run(
+                missing,
+                1,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![id.clone()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::NotFound(x) if x == missing),
+            "a missing run is NotFound: {err:?}"
+        );
+        store
+            .purge_blobs(now() + jiff::SignedDuration::from_hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_blob(&id).await.unwrap(),
+            None,
+            "the refused commit left no reference to keep the blob alive"
+        );
+    }
+
+    /// A commit that loses the version check records no reference of its own, and does not drop
+    /// the reference an earlier commit made to the same digest.
+    pub async fn blob_a_stale_commit_records_no_reference_and_drops_none(store: DynStore) {
+        let _turn = BLOB_SUITE.lock().await;
+        keeps_blobs(&store);
+        let agent = agent();
+        let (held, held_bytes) = put_unreferenced(&store, "held by the winning commit").await;
+        let (other, _) = put_unreferenced(&store, "named only by the stale commit").await;
+        let run = store
+            .create_run(NewRun::new(&agent, json!({"turn": 0})))
+            .await
+            .unwrap();
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 1})).blobs(vec![held.clone()]),
+            )
+            .await
+            .unwrap();
+        // The same expected version again: it lost, and names the held digest and a new one.
+        let err = store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 1, "loser": true}))
+                    .blobs(vec![held.clone(), other.clone()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict { .. }), "{err:?}");
+        store
+            .purge_blobs(now() + jiff::SignedDuration::from_hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_blob(&held).await.unwrap(),
+            Some(held_bytes),
+            "the loser did not take the winner's reference with it"
+        );
+        assert_eq!(
+            store.get_blob(&other).await.unwrap(),
+            None,
+            "the loser's own reference is not recorded"
+        );
+    }
+
+    /// A commit refused with `ConversationBusy` (re-opening a finished run whose conversation has
+    /// another open run) records no reference of its own, and keeps the ones the run had.
+    pub async fn blob_a_commit_refused_as_busy_records_no_reference_and_drops_none(
+        store: DynStore,
+    ) {
+        let _turn = BLOB_SUITE.lock().await;
+        keeps_blobs(&store);
+        let agent = agent();
+        let (held, held_bytes) = put_unreferenced(&store, "held before the refused commit").await;
+        let (other, _) = put_unreferenced(&store, "named only by the refused commit").await;
+        let first = store
+            .create_run(NewRun::new(&agent, json!({"turn": 0})).conversation("c"))
+            .await
+            .unwrap();
+        store
+            .commit_run(
+                first.id,
+                first.version,
+                RunUpdate::new(RunStatus::Done, json!({"turn": 1})).blobs(vec![held.clone()]),
+            )
+            .await
+            .unwrap();
+        store
+            .create_run(NewRun::new(&agent, json!({"turn": 0})).conversation("c"))
+            .await
+            .unwrap();
+        let err = store
+            .commit_run(
+                first.id,
+                first.version + 1,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}))
+                    .blobs(vec![held.clone(), other.clone()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::ConversationBusy { .. }),
+            "{err:?}"
+        );
+        store
+            .purge_blobs(now() + jiff::SignedDuration::from_hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_blob(&held).await.unwrap(),
+            Some(held_bytes),
+            "the refused commit did not drop the earlier reference"
+        );
+        assert_eq!(
+            store.get_blob(&other).await.unwrap(),
+            None,
+            "the refused commit recorded no reference"
+        );
+    }
+
     pub async fn blob_a_shared_digest_survives_until_the_last_run_is_purged(store: DynStore) {
         let _turn = BLOB_SUITE.lock().await;
         keeps_blobs(&store);
@@ -1142,6 +1297,83 @@ pub mod cases {
         let head = store.load_head(run.id).await.unwrap().unwrap().state;
         assert_eq!(generation_of(&head), generation);
         assert_eq!(head["body"]["len"], 2, "the winner's head did not move");
+    }
+
+    /// A commit refused with `ConversationBusy` writes no row: `body_list` of the generation holds
+    /// what the head names and nothing the refused append carried.
+    pub async fn body_a_commit_refused_as_busy_writes_no_row(store: DynStore) {
+        keeps_bodies(&store);
+        let agent = agent();
+        let first = store
+            .create_run(NewRun::new(&agent, json!({})).conversation("c"))
+            .await
+            .unwrap();
+        let generation = Uuid::new_v4();
+        store
+            .commit_run(
+                first.id,
+                first.version,
+                RunUpdate::new(RunStatus::Done, json!({"turn": 1}))
+                    .head(head_doc(2))
+                    .body(rows(Some(generation), Uuid::new_v4(), &["a", "b"])),
+            )
+            .await
+            .unwrap();
+        store
+            .create_run(NewRun::new(&agent, json!({})).conversation("c"))
+            .await
+            .unwrap();
+        let err = store
+            .commit_run(
+                first.id,
+                first.version + 1,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}))
+                    .head(head_doc(3))
+                    .body(rows(None, Uuid::new_v4(), &["a", "b", "c"])),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::ConversationBusy { .. }),
+            "{err:?}"
+        );
+        assert_eq!(
+            messages(&store.body_list(first.id, generation).await.unwrap()),
+            vec![json!("a"), json!("b")],
+            "the refused append left no row behind"
+        );
+        let head = store.load_head(first.id).await.unwrap().unwrap().state;
+        assert_eq!(head["body"]["len"], 2, "the head did not move");
+
+        // The refusal is not sticky: once the other run finishes, the same append lands.
+        let other = store
+            .open_run_for_conversation(&agent, "c")
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .commit_run(
+                other.id,
+                other.version,
+                RunUpdate::new(RunStatus::Done, json!({})),
+            )
+            .await
+            .unwrap();
+        store
+            .commit_run(
+                first.id,
+                first.version + 1,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}))
+                    .head(head_doc(3))
+                    .body(rows(None, Uuid::new_v4(), &["a", "b", "c"])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            messages(&store.body_list(first.id, generation).await.unwrap()),
+            vec![json!("a"), json!("b"), json!("c")],
+            "after the other run is done the append lands"
+        );
     }
 
     /// A v4 run has no current head: its first split writes the whole transcript, whether the
@@ -1918,6 +2150,99 @@ pub mod cases {
             store.load_run(run.id).await.unwrap().unwrap().state,
             json!(1)
         );
+    }
+
+    /// K1 (ADR 0094): a commit that landed and whose acknowledgement was lost is retried with the
+    /// same key at the old version, and the store returns what it recorded and writes nothing.
+    pub async fn commit_retry_after_a_lost_acknowledgement_lands_once(store: DynStore) {
+        let run = store
+            .create_run(NewRun::new(agent(), json!({})))
+            .await
+            .unwrap();
+        let key = WriteKey::new(format!("attempt-{}", RunId::new()));
+        let update = || {
+            RunUpdate::new(RunStatus::Parked, json!({"turn": 1}))
+                .write_key(key.clone())
+                .wake_at(add_ttl(now(), Duration::from_secs(600)))
+        };
+        let first = store.commit_run(run.id, 1, update()).await.unwrap();
+        assert_eq!(first.version, 2);
+        // The acknowledgement is lost; the caller retries the same commit at the old version.
+        let again = store.commit_run(run.id, 1, update()).await.unwrap();
+        assert_eq!(again, first, "the retry returns the recorded result");
+        let loaded = store.load_run(run.id).await.unwrap().unwrap();
+        assert_eq!(loaded.version, 2, "the retry wrote nothing");
+        assert_eq!(loaded.state, json!({"turn": 1}));
+        assert_eq!(loaded.updated_at, first.updated_at);
+        // A later commit moves the run on: the key no longer names its last commit, so the same
+        // retry is a plain conflict, not a second application.
+        store
+            .commit_run(
+                run.id,
+                2,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2})),
+            )
+            .await
+            .unwrap();
+        let err = store.commit_run(run.id, 1, update()).await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                StoreError::Conflict {
+                    expected: 1,
+                    actual: 3,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// K1: a different commit at an already-used version is still a `Conflict`, whatever its key.
+    pub async fn commit_different_write_same_version_conflicts(store: DynStore) {
+        let run = store
+            .create_run(NewRun::new(agent(), json!({})))
+            .await
+            .unwrap();
+        let key = WriteKey::new(format!("attempt-{}", RunId::new()));
+        store
+            .commit_run(
+                run.id,
+                1,
+                RunUpdate::new(RunStatus::Runnable, json!("first")).write_key(key.clone()),
+            )
+            .await
+            .unwrap();
+        let other = WriteKey::new(format!("attempt-{}", RunId::new()));
+        for update in [
+            RunUpdate::new(RunStatus::Runnable, json!("second")).write_key(other),
+            RunUpdate::new(RunStatus::Runnable, json!("third")),
+        ] {
+            let err = store.commit_run(run.id, 1, update).await.unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    StoreError::Conflict {
+                        expected: 1,
+                        actual: 2,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+        }
+        // The first commit's key at a version that is not the next one is no replay either.
+        let err = store
+            .commit_run(
+                run.id,
+                7,
+                RunUpdate::new(RunStatus::Runnable, json!("far")).write_key(key),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict { .. }), "{err:?}");
+        let loaded = store.load_run(run.id).await.unwrap().unwrap();
+        assert_eq!((loaded.version, loaded.state), (2, json!("first")));
     }
 
     pub async fn commit_missing_run(store: DynStore) {

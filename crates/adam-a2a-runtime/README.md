@@ -557,7 +557,7 @@ right after the inbound function and beside the tier:
 | the mode of an accepted message | the run's inbound context key `vymalo.mode` = `{"mode": ..}` (`CONTEXT_MODE`, `adam_llm_agent::MODE_CONTEXT_KEY` and one of its `PROTECTED_CONTEXT_KEYS`), merged like any key: the **newest message that names one wins** from the agent's next step, and a message that names none leaves it. The assembly's mode source reads it on every model turn and every call, and a child run starts in its parent's mode |
 | a message that did **not** activate it | no mode is read, whatever its metadata says; the context is untouched, and the run works in the agent's default mode |
 | a backend with no `with_agent_modes` | never reads one. A card that lists the extension while the service was given no modes stops the process at start (`adam-service`'s `ServeError::AgentModes`, exit 78), so the card never promises a choice nothing keeps |
-| only narrowing | a mode withholds the tools it does not list and adds its words; the tier still caps every tool it allows, and a mode can neither raise the tier nor grant a tool the agent does not have |
+| only narrowing | a mode restricts the tools it does not list (they stay in the tools array, the choice leaves them out and a call is refused) and adds its words; the tier still caps every tool it allows, and a mode can neither raise the tier nor grant a tool the agent does not have |
 
 Unit tests in `src/mode.rs` (the key's identity and protection, any payload shape, an activated message with a mode the agent does not
 declare) and `tests/mode.rs` (a real `Runtime` and `LlmAgent`: a declared mode reaches the run's context, it holds until another

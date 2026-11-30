@@ -162,10 +162,12 @@ mod schema;
 mod session_tools;
 mod sessions;
 mod si_memory;
+mod si_observer;
 mod signing;
 mod source;
 mod state;
 mod step_io;
+pub mod switch;
 mod text_stream;
 mod tool;
 mod toolset;
@@ -254,6 +256,7 @@ pub use sessions::{
     SessionTools,
 };
 pub use si_memory::{SI_MEMORY_GROUP, SI_RECALL, SI_RECORD, SiMemoryHandle, SiRecall, SiRecord};
+pub use si_observer::{SI_CHECK_EVENT, SiOutcomeObserver, emit_check_outcome, si_check_event};
 pub use source::{
     Declared, DynToolSource, Listing, MAX_SOURCE_TOOLS, SourceCtx, ToolNote, ToolSource, Withheld,
 };

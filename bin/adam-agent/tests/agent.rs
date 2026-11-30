@@ -72,6 +72,7 @@ fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
         step_io: adam_llm_agent::StepIo::default(),
         max_parallel: 10,
         parking: adam_llm_agent::ModelParking::default(),
+        switch_confirm: adam_model::SwitchConfirm::default(),
     }
 }
 
@@ -1654,6 +1655,9 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
     // A model gateway that is not a URL.
     let model = adam_service::ModelConfig {
         base_url: "not a url".into(),
+        wire: adam_model::Wire::Responses,
+        anthropic_auth: adam_service::AnthropicAuth::ApiKey,
+        anthropic_version: adam_service::ANTHROPIC_VERSION.into(),
         api_key: String::new().into(),
         device_grant: None,
         injected_run: false,
@@ -1661,6 +1665,7 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         turn_keys: None,
         run_cert: None,
         park_limit: std::time::Duration::from_secs(24 * 60 * 60),
+        switch_confirm: adam_model::SwitchConfirm::default(),
         alias: "m".into(),
         model_aliases_file: None,
         profiles: Default::default(),

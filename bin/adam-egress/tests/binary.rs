@@ -6,8 +6,8 @@
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use serde_json::Value;
 
@@ -132,7 +132,9 @@ fn a_port_that_cannot_be_bound_exits_71() {
 /// A running proxy and the log lines it has written.
 struct Running {
     child: Child,
-    lines: Receiver<String>,
+    lines: UnboundedReceiver<String>,
+    /// A thread of this test waits on a tokio channel inside a runtime of its own (ADR 0101).
+    waiter: tokio::runtime::Runtime,
     seen: Vec<String>,
     addr: SocketAddr,
 }
@@ -141,7 +143,7 @@ impl Running {
     fn start(env: &[(&str, &str)]) -> Self {
         let mut child = command(env).spawn().expect("adam-egress starts");
         let stdout = child.stdout.take().unwrap();
-        let (send, lines) = channel();
+        let (send, lines) = unbounded_channel();
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if send.send(line).is_err() {
@@ -152,12 +154,25 @@ impl Running {
         let mut running = Self {
             child,
             lines,
+            waiter: tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("a runtime to wait in"),
             seen: Vec::new(),
             addr: "127.0.0.1:0".parse().unwrap(),
         };
         let listening = running.wait_for(|fields| fields["message"] == "listening");
         running.addr = listening["addr"].as_str().unwrap().parse().unwrap();
         running
+    }
+
+    /// The next line the process wrote, or `None` when none comes within `within` or the process closed its output.
+    fn next_line(&mut self, within: Duration) -> Option<String> {
+        let lines = &mut self.lines;
+        self.waiter
+            .block_on(async { tokio::time::timeout(within, lines.recv()).await })
+            .ok()
+            .flatten()
     }
 
     /// The `fields` of the first line (from the start) that `wanted` accepts, waiting for it.
@@ -174,14 +189,9 @@ impl Running {
                     return json["fields"].clone();
                 }
             }
-            match self
-                .lines
-                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            {
-                Ok(line) => self.seen.push(line),
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                    panic!("the line never came; logs:\n{}", self.seen.join("\n"))
-                }
+            match self.next_line(deadline.saturating_duration_since(Instant::now())) {
+                Some(line) => self.seen.push(line),
+                None => panic!("the line never came; logs:\n{}", self.seen.join("\n")),
             }
         }
     }

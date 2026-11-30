@@ -221,6 +221,14 @@ pub(crate) fn message_chars(m: &Message) -> usize {
         Message::Tool {
             content, images, ..
         } => content.chars().count() + images.len() * IMAGE_CHARS,
+        // What an addition costs the prompt: its declarations (on the Responses wire they are
+        // input, on the others they are the array's suffix: either way they are read each turn).
+        Message::ToolsAdded { tools } => tools
+            .iter()
+            .map(|t| {
+                t.name.chars().count() + t.description.chars().count() + value_chars(&t.parameters)
+            })
+            .sum(),
     }
 }
 

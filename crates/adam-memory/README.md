@@ -58,6 +58,7 @@ port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port 
 | `Verdict` | **Closed** (CLAUDE.md rule 3): `Approve { reason }` or `Reject { reason }`, with `is_approved()` and `reason()`. Build it with `Verdict::approve(reason)` or `Verdict::reject(reason)`, which check the reason (non-blank, at most `MAX_REASON_BYTES` = 1024 = a lesson field's bound) and return `ReviewError` otherwise; a value built by hand is checked with `validate()`. |
 | `ReviewError` | `Unavailable` (the reviewer could not answer: `Transient`), `EmptyReason`, `ReasonTooLong` and `Malformed` (it answered badly: `Invalid`); `#[non_exhaustive]`, `Classify`. **A reviewer that cannot answer is an error, never a `Reject`**: a rejection is recorded as a decision, an error is retried. `ReviewError::unavailable(err)` wraps a reviewer's own error. |
 | `lesson_draft(&candidate, &verdict, reviewer)` | Pure: `Some(LessonDraft)` for an `Approve` whose reason passes `validate()`, `None` for a `Reject`. The draft carries the candidate's audience, root cause and remedy (rationale empty), the candidate's L1 scope labels as sources and `reviewer` alone as the review label. The pass records it with `Memory::record`; the lesson is then `Active`. |
+| `l1_label(key, &scope)` | Pure: the opaque label an L1 scope is filed under in evidence (`BuiltinPass::new`'s `l1_label`): `l1:` and 16 hex digits of HMAC-SHA-256 of the scope's serialised key under `key` (ADR 0096 decision 5). Stable for one key and scope, so a resubmission is an upsert; it holds no text of the scope, so a delegate sees how many scopes agreed and never which. `adam-schedule`'s `PromotionSettings::label_key` gives the deployment's key. |
 | `wilson_lower_bound(successes, total, z)` | The lower end of the Wilson score interval, what `WilsonLowerBound` calls; 0 for no trial, no success or a bad `z`. |
 | `MemoryError::backend` | What an adapter wraps its storage failures in: class `Transient` (ADR 0081 decision 12). |
 
@@ -315,6 +316,19 @@ let draft = lesson_draft(candidate, &approve, "reviewer-1").expect("an approval"
 # }
 ```
 
+### The promotion pass
+
+`PromotionPass` is the port above those four (slice P1 of [ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)):
+`run(&PassInput) -> Result<PassReport, PassError>` is one turn of L1 to L2. `BuiltinPass` is its default adapter
+and composes `evidence()`, `Evidence::submit` and `gather`, `candidates()`, a `Reviewer`, `lesson_draft` and
+`Memory::record`. It is **idempotent** (evidence is an upsert, a held lesson is never a candidate, a lesson is keyed
+once). The **watermark** (`PassInput::watermark`) selects which L1 problems are resubmitted; the judge always reads
+the whole `window`, so a *deferred* candidate is asked about again. The caller moves its watermark to
+`PassReport::next_watermark` only on `Ok`; a judge that answers none of the candidates is `PassError::Judge`
+(`Transient` for an unreachable reviewer), so a failed pass advances nothing. A rejection writes nothing; a reviewer
+error on one candidate defers it (`Deferral`, a closed enum); a backend failure of `record` fails the pass.
+`PassInput`, `PassReport` and `PassError` are `#[non_exhaustive]`. No schedule, environment variable or A2A here (slices P2, P3).
+
 ## Bounds
 
 `Limits::default()` is the ADR's: 64 problems per scope, 16 attempts per problem, 1 KiB a text
@@ -410,11 +424,15 @@ through an explicit `Rule` (how a host's wrapper is held to the cases). No datab
 `reviewer.rs` prove that a rejected candidate never yields a draft, that an approved one's draft is recorded
 as one active lesson (also after a retried pass), and the `ReviewError` class table.
 
+`cargo test -p adam-memory --test pass` runs
+[`promotion_pass_conformance!`](../adam-memory-testkit/README.md) against `BuiltinPass` (a scripted reviewer over
+in-process L1, evidence and lessons).
+
 The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound and `WilsonLowerBound` against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
 
 ## A new required method
 
-`SiMemory`, `Memory`, `Evidence` and `Reviewer` are ports: a new required method breaks every implementer. Say so in the
+`SiMemory`, `Memory`, `Evidence`, `Reviewer` and `PromotionPass` are ports: a new required method breaks every implementer. Say so in the
 pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
 implementation.
 

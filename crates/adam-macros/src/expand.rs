@@ -1191,9 +1191,9 @@ impl Analysis {
             #[#krate::__private::async_trait]
             impl #krate::Tool for #tool_ident {
                 fn spec(&self) -> #krate::__private::ToolSpec {
-                    static SPEC: ::std::sync::OnceLock<#krate::__private::ToolSpec> =
-                        ::std::sync::OnceLock::new();
-                    ::core::clone::Clone::clone(SPEC.get_or_init(|| {
+                    static SPEC: #krate::__private::OnceCell<#krate::__private::ToolSpec> =
+                        #krate::__private::OnceCell::const_new();
+                    ::core::clone::Clone::clone(#krate::__private::get_or_init(&SPEC, || {
                         #krate::__private::spec_for::<#args_ty>(#tool_name, #description)
                     }))
                 }
@@ -1374,7 +1374,7 @@ mod tests {
             &out,
             "::adam::__private::spec_for::<__AskUserArgs>(\"ask_user\",\"Askthepersonaquestion.\")",
         );
-        has(&out, "::std::sync::OnceLock");
+        has(&out, "::adam::__private::OnceCell");
         has(
             &out,
             "let__AskUserArgs{question}=match::adam::__private::parse_args::<__AskUserArgs>(\"ask_user\",__arguments)",

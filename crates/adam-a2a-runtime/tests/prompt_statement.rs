@@ -1,5 +1,5 @@
 //! `prompt-statement/v1` from the A2A message to the wire (ADR 0077): a real `LlmAgent` on a real
-//! `Runtime`, its model calls made by `adam-model-openai` with `InjectedRun` (what
+//! `Runtime`, its model calls made by `adam-model-responses` with `InjectedRun` (what
 //! `MODEL_AUTH=injector` gives) to a WireMock server, which keeps the head of every call.
 //!
 //! * A message that activated the extension: every model call of its run carries
@@ -15,8 +15,10 @@
 //!   signature is in any log line.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task, TaskState};
@@ -30,7 +32,7 @@ use adam_llm_agent::{
     Conversation, LlmAgent, SessionAgent, SessionTools, Tool, ToolCtx, ToolError, ToolOutput,
 };
 use adam_model::{DynModel, InjectedRun, SignedRequests, ToolSpec};
-use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_runtime::{BroadcastSink, Runtime, child_run_id};
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -51,10 +53,10 @@ const STATEMENT_B: &str = "eyJhbGciOiJFZERTQSJ9.eyJwcm9tcHQiOiJiIn0.c3RhdGVtZW50
 // Logs: one global subscriber for this binary, so no callsite caches "nobody listens".
 // ---------------------------------------------------------------------------
 
-fn logs() -> &'static Arc<Mutex<Vec<u8>>> {
-    static LOGS: OnceLock<Arc<Mutex<Vec<u8>>>> = OnceLock::new();
-    LOGS.get_or_init(|| {
-        let buffer = Arc::new(Mutex::new(Vec::new()));
+fn logs() -> &'static Arc<Cell<Vec<u8>>> {
+    static LOGS: OnceCell<Arc<Cell<Vec<u8>>>> = OnceCell::const_new();
+    adam_cell::get_or_init(&LOGS, || {
+        let buffer = Arc::new(Cell::new(Vec::new()));
         let writer = Logs(buffer.clone());
         tracing::subscriber::set_global_default(
             tracing_subscriber::fmt()
@@ -69,11 +71,11 @@ fn logs() -> &'static Arc<Mutex<Vec<u8>>> {
 }
 
 #[derive(Clone)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
+struct Logs(Arc<Cell<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.with(|state| state.extend_from_slice(buf));
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -89,7 +91,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 }
 
 fn assert_no_value_logged() {
-    let text = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
+    let text = String::from_utf8_lossy(&logs().get()).into_owned();
     assert!(!text.is_empty(), "the capture saw the run");
     for value in [STATEMENT_A, USER_A, STATEMENT_B] {
         // The signature segment alone is enough to recognise a value.
@@ -102,42 +104,43 @@ fn assert_no_value_logged() {
 // The model: one scripted answer queue per agent, each agent at its own path.
 // ---------------------------------------------------------------------------
 
-struct Script(Mutex<VecDeque<Value>>);
+struct Script(Cell<VecDeque<Value>>);
 
 impl Respond for Script {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
-        match self.0.lock().unwrap().pop_front() {
-            Some(message) => ResponseTemplate::new(200).set_body_json(json!({
-                "choices": [{"index": 0, "message": message, "finish_reason":
-                    if message.get("tool_calls").is_some() { "tool_calls" } else { "stop" }}],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+        match self.0.with(|q| q.pop_front()) {
+            Some(output) => ResponseTemplate::new(200).set_body_json(json!({
+                "id": "resp_1", "object": "response", "status": "completed", "model": "m",
+                "output": [output],
+                "usage": {"input_tokens": 3, "output_tokens": 1, "total_tokens": 4}
             })),
             None => ResponseTemplate::new(500).set_body_string("the script is over"),
         }
     }
 }
 
+/// An output item of a Responses answer: a message of text.
 fn text(words: &str) -> Value {
-    json!({"role": "assistant", "content": words})
+    json!({"type": "message", "id": "msg_1", "status": "completed", "role": "assistant",
+        "content": [{"type": "output_text", "text": words, "annotations": []}]})
 }
 
+/// An output item of a Responses answer: a call of a function.
 fn calls(id: &str, name: &str, args: Value) -> Value {
-    json!({"role": "assistant", "content": null, "tool_calls": [{
-        "id": id, "type": "function",
-        "function": {"name": name, "arguments": args.to_string()}
-    }]})
+    json!({"type": "function_call", "id": format!("fc_{id}"), "call_id": id, "name": name,
+        "arguments": args.to_string(), "status": "completed"})
 }
 
 async fn script(server: &MockServer, prefix: &str, answers: Vec<Value>) {
     Mock::given(method("POST"))
-        .and(path(format!("/{prefix}/v1/chat/completions")))
-        .respond_with(Script(Mutex::new(answers.into())))
+        .and(path(format!("/{prefix}/v1/responses")))
+        .respond_with(Script(Cell::new(answers.into())))
         .mount(server)
         .await;
 }
 
 fn model(server: &MockServer, prefix: &str, keys: Option<&DynTurnKeys>) -> DynModel {
-    let mut config = OpenAiConfig::new(
+    let mut config = ResponsesConfig::new(
         format!("{}/{prefix}/v1", server.uri()),
         SecretString::from(""),
     );
@@ -150,7 +153,7 @@ fn model(server: &MockServer, prefix: &str, keys: Option<&DynTurnKeys>) -> DynMo
         )),
     };
     Arc::new(
-        OpenAiCompatible::new(config)
+        ResponsesClient::new(config)
             .expect("client")
             .with_credentials(credentials),
     )
@@ -638,7 +641,7 @@ async fn signed_calls(
 }
 
 fn assert_no_signature_logged(signatures: &[String]) {
-    let text = String::from_utf8_lossy(&logs().lock().unwrap()).into_owned();
+    let text = String::from_utf8_lossy(&logs().get()).into_owned();
     for jws in signatures {
         let tail = jws.rsplit('.').next().unwrap();
         assert!(!text.contains(tail), "a turn signature is in the logs");

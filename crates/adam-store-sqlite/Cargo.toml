@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# ADR 0095, T1: the property suite against the reference model (`tests/stronger_properties.rs`). Off by default.
+stronger = ["adam-store-testkit/stronger"]
+
 [dependencies]
 adam-core.workspace = true
 adam-error.workspace = true
@@ -25,3 +29,11 @@ tokio = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "stronger_properties"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_races"
+required-features = ["stronger"]

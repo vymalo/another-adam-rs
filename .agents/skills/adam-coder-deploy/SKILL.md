@@ -142,6 +142,13 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      run parks up to `MODEL_PARK_LIMIT` (`NOTES.txt` warns when the placeholder is still there). Workers only.
      `MODEL_CA_FILE` has no chart value yet (ADR 0067 decision 9, a later slice). Chart only, no image dependency
      (chart README, "Model authentication").
+   * `config.modelWire` (empty): `MODEL_WIRE` (ADR 0097), `responses`, `chat` or `anthropic`, rendered **only when
+     set**, so the default render and every golden are unchanged (`deploy/coder` is read by another repository's parity
+     goldens: the contract is that a value not set renders nothing new). The binary's default is `responses`, **a
+     breaking flip for a Chat-Completions-only gateway: set `chat` before moving the image**; `anthropic` is Anthropic Messages, with
+     `config.modelAnthropicAuth` (`x-api-key` or `bearer`) and `config.modelAnthropicVersion`, rendered only when set and
+     refused without `modelWire: anthropic`. Refused beside `config.extraEnv.MODEL_WIRE`. Workers only. **Image dependency**: an image older than
+     the slice ignores the variable and speaks chat (`render-check.sh`, "The model wire").
    * `config.modelContextWindow` (null): `DEFAULT_MODEL_CONTEXT_WINDOW` (ADR 0088; it rendered `MODEL_CONTEXT_WINDOW`,
      now the binary's deprecated alias, before 2026-11-28), the model's window in tokens when its profile names no
      `contextWindow`, said by each usage report, and the output cap's window: the cap is clamped to the window less
@@ -200,7 +207,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    (`adam-agent-folder`). The chart deploys the coder only. For a folder agent use an `AgentService`
    (the platform's operator, https://github.com/vymalo/another-agentic-platform/blob/main/deploy/operator/README.md) or write your own manifest, using the chart's StatefulSet as a model for the variables.
 8. **Local stack**: `docker compose --profile app up -d --build --wait` (see `compose.yaml` and
-   `docs/guides/run-locally.md` and `docs/reference/dev-stack.md`).
+   `docs/how-to/run-locally.md` and `docs/reference/dev-stack.md`).
 
 ## Verify
 
@@ -275,8 +282,8 @@ Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 ## See also
 
 * `deploy/coder/README.md`, `bin/adam-coder/README.md`, `bin/adam-agent/README.md`
-  ("Image and compose"), `docs/guides/deploy-the-coder.md`.
+  ("Image and compose"), `docs/how-to/deploy-the-coder.md`.
 * `adam-agent-folder`, `adam-upgrade`.
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/coder.yml
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/release.yml and
-  https://github.com/vymalo/another-adam-rs/blob/main/docs/guides/releases.md
+  https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/releases.md

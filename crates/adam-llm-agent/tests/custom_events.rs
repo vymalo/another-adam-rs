@@ -4,8 +4,9 @@
 //! for clients goes out as a `RunEvent::Custom` while one declared for hooks stays in the process.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -236,7 +237,7 @@ struct Seen {
 struct Watches {
     id: &'static str,
     subs: Subscriptions,
-    seen: Mutex<Vec<Seen>>,
+    seen: Cell<Vec<Seen>>,
 }
 
 impl Watches {
@@ -244,12 +245,12 @@ impl Watches {
         Arc::new(Self {
             id,
             subs,
-            seen: Mutex::new(Vec::new()),
+            seen: Cell::new(Vec::new()),
         })
     }
 
     fn seen(&self) -> Vec<Seen> {
-        self.seen.lock().unwrap().clone()
+        self.seen.get()
     }
 
     /// The names it was offered, in order.
@@ -268,10 +269,12 @@ impl Plugin for Watches {
     }
 
     fn observe(&self, event: &HookEvent) -> Result<(), HookError> {
-        self.seen.lock().unwrap().push(Seen {
-            name: event.name().to_owned(),
-            key: event.header.key.clone(),
-            data: event.fields.get("data").cloned().unwrap_or(Value::Null),
+        self.seen.with(|state| {
+            state.push(Seen {
+                name: event.name().to_owned(),
+                key: event.header.key.clone(),
+                data: event.fields.get("data").cloned().unwrap_or(Value::Null),
+            })
         });
         Ok(())
     }

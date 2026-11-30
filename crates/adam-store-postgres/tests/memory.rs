@@ -19,7 +19,8 @@
 #![cfg(feature = "memory")]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 
 use adam_core::testing::test_env;
 use adam_memory::{DynMemory, Memory, MemoryScope};
@@ -31,8 +32,8 @@ use deadpool_postgres::Pool;
 /// One identity per test process (the pid, plus a random suffix so a recycled pid on a re-run is
 /// still a fresh set of scopes): the tail of every scope name.
 fn identity() -> &'static str {
-    static ID: OnceLock<String> = OnceLock::new();
-    ID.get_or_init(|| {
+    static ID: OnceCell<String> = OnceCell::const_new();
+    adam_cell::get_or_init(&ID, || {
         format!(
             "{}_{}",
             std::process::id(),
@@ -175,4 +176,61 @@ async fn two_scopes_on_one_database_never_see_each_other() {
             .expect("a readable memory")
             .is_empty()
     );
+}
+
+/// M1: the audience limit is checked **inside** the one `memory_record` call, under the audience's
+/// lock. Sixteen writers record sixteen different lessons on one audience whose limit is four: four
+/// are stored, twelve are refused `AudienceFull`, and the audience serves exactly four. A check
+/// outside the lock (or after the write) lets several writers pass the count together.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sixteen_writers_on_one_audience_stay_within_its_limit() {
+    use adam_memory::MemoryError;
+    if !available() {
+        return;
+    }
+    migrate_once().await;
+    let mut plan = LessonPlan::default();
+    plan.settings.limits.lessons_per_audience = 4;
+    let memory = Arc::new(
+        PgMemory::from_pool(
+            PgConfig::parse(&url())
+                .expect("url")
+                .pool(16)
+                .expect("pool"),
+            plan.settings.clone(),
+            scoped(&memory_scope("limit")),
+        )
+        .with_table_prefix(TABLE_PREFIX)
+        .expect("prefix"),
+    );
+    for round in 0..5 {
+        let audience = Arc::new(audience(&format!("limit-{round}")));
+        let mut writers = Vec::new();
+        for i in 0..16 {
+            let memory = Arc::clone(&memory);
+            let audience = Arc::clone(&audience);
+            writers.push(tokio::spawn(async move {
+                memory
+                    .record(lesson_draft(&audience, &format!("lesson {i}")))
+                    .await
+            }));
+        }
+        let (mut stored, mut full) = (0, 0);
+        for writer in writers {
+            match writer.await.expect("a writer task does not panic") {
+                Ok(_) => stored += 1,
+                Err(MemoryError::AudienceFull { limit }) => {
+                    assert_eq!(limit, 4);
+                    full += 1;
+                }
+                Err(other) => panic!("round {round}: {other:?}"),
+            }
+        }
+        assert_eq!((stored, full), (4, 12), "round {round}");
+        assert_eq!(
+            memory.recall(&audience).await.expect("recall").len(),
+            4,
+            "round {round}: the audience serves more than its limit"
+        );
+    }
 }

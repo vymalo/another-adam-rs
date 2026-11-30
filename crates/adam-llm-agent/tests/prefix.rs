@@ -4,8 +4,9 @@
 //! was shortened, which the state records (`Conversation::shortenings`).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus, RunUpdate, Store as _};
@@ -101,16 +102,16 @@ fn big(id: &str, n: u64) -> ToolCall {
 struct Arm {
     inner: Arc<MockModel>,
     store: Arc<FaultyStore>,
-    run: Mutex<Option<RunId>>,
-    on: Mutex<Option<(usize, bool)>>,
+    run: Cell<Option<RunId>>,
+    on: Cell<Option<(usize, bool)>>,
     calls: AtomicUsize,
     /// Answer a summary request with a refusal that no script has to know about: the history is then
     /// shortened, as it was before compaction existed (the tests of the shortening rely on it).
     refuse_summaries: bool,
     /// What the deployment says the model can read, instead of the mock's, once set.
-    modalities: Mutex<Option<InputModalities>>,
+    modalities: Cell<Option<InputModalities>>,
     /// Run after each call is answered, with the call's number (0-based).
-    hook: Mutex<Option<Hook>>,
+    hook: Cell<Option<Hook>>,
 }
 
 /// What runs after a model call: given the call's number.
@@ -129,14 +130,14 @@ fn is_summary(request: &ModelRequest) -> bool {
 impl Arm {
     fn armed(&self) {
         let n = self.calls.fetch_add(1, SeqCst);
-        let hook = self.hook.lock().unwrap().clone();
+        let hook = self.hook.get();
         if let Some(hook) = hook {
             hook(n);
         }
-        let Some((on, after_apply)) = *self.on.lock().unwrap() else {
+        let Some((on, after_apply)) = self.on.get() else {
             return;
         };
-        let Some(run) = *self.run.lock().unwrap() else {
+        let Some(run) = self.run.get() else {
             return;
         };
         if n == on {
@@ -151,8 +152,12 @@ impl Arm {
 
 #[async_trait]
 impl ModelClient for Arm {
+    fn wire(&self) -> adam_model::Wire {
+        self.inner.wire()
+    }
+
     fn input_modalities(&self, model: &str) -> InputModalities {
-        match &*self.modalities.lock().unwrap() {
+        match &self.modalities.get() {
             Some(set) => set.clone(),
             None => self.inner.input_modalities(model),
         }
@@ -237,12 +242,12 @@ impl Rig {
         let arm = Arc::new(Arm {
             inner: mock.clone(),
             store: store.clone(),
-            run: Mutex::new(None),
-            on: Mutex::new(None),
+            run: Cell::new(None),
+            on: Cell::new(None),
             calls: AtomicUsize::new(0),
             refuse_summaries: !summaries,
-            modalities: Mutex::new(None),
-            hook: Mutex::new(None),
+            modalities: Cell::new(None),
+            hook: Cell::new(None),
         });
         let model: DynModel = arm.clone();
         let agent = configure(
@@ -282,7 +287,7 @@ impl Rig {
 
     /// Run `hook` after each model call is answered, with the call's number (0-based).
     fn after_each_call(&self, hook: impl Fn(usize) + Send + Sync + 'static) {
-        *self.arm.hook.lock().unwrap() = Some(Arc::new(hook));
+        self.arm.hook.set(Some(Arc::new(hook)));
     }
 
     /// From the model call after number `call` on, the deployment says the model reads `set`.
@@ -290,7 +295,7 @@ impl Rig {
         let arm = self.arm.clone();
         self.after_each_call(move |n| {
             if n == call {
-                *arm.modalities.lock().unwrap() = Some(set.clone());
+                arm.modalities.set(Some(set.clone()));
             }
         });
     }
@@ -309,7 +314,7 @@ impl Rig {
     /// Lose the commit of the step that makes the model call number `call` (0-based), before it
     /// applies or, with `after_apply`, after it did.
     fn lose_the_commit_after_call(&self, call: usize, after_apply: bool) {
-        *self.arm.on.lock().unwrap() = Some((call, after_apply));
+        self.arm.on.set(Some((call, after_apply)));
     }
 
     async fn start_in(&self, conversation: Option<&str>) -> RunId {
@@ -318,7 +323,7 @@ impl Rig {
             .start("llm", user_message("go"), conversation)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -334,7 +339,7 @@ impl Rig {
             .start("llm", user_message(task), None)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -469,8 +474,11 @@ async fn conversation(rt: &Runtime, view: &RunView) -> Conversation {
     serde_json::from_value(state).expect("state is a Conversation")
 }
 
+/// What a provider's cache is made from before the messages: `system` and `tools`. The choice is
+/// not in it: the access tier and a mode narrow it from one message to the next (ADR 0097,
+/// decision 4), and it leaves the cache of `tools` alone.
 fn head(request: &ModelRequest) -> String {
-    serde_json::to_string(&(&request.system, &request.tools, &request.tool_choice)).unwrap()
+    serde_json::to_string(&(&request.system, &request.tools)).unwrap()
 }
 
 /// The messages as the JSON array a provider is sent, without its closing bracket.
@@ -496,10 +504,6 @@ fn breaks(requests: &[ModelRequest], appended: &[u32]) -> Vec<u32> {
         let (a, b) = (&pair[0], &pair[1]);
         let turn = u32::try_from(n + 1).unwrap();
         if appended.contains(&turn) {
-            assert_eq!(
-                a.tool_choice, b.tool_choice,
-                "the choice does not move at the turn a load appended tools: {turn}"
-            );
             assert!(
                 b.tools.len() >= a.tools.len(),
                 "the tools array at turn {turn} did not shrink"
@@ -1180,7 +1184,7 @@ async fn a_narrowed_sessions_prefix_holds_and_its_group_loader_stays() {
         )
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 3, "two calls and the answer");
     assert_eq!(
@@ -1401,7 +1405,7 @@ async fn images_keep_the_prefix() {
         .push_tool_calls(vec![snap(3)])
         .push_text("a cat");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 4);
     assert_eq!(breaks(&requests, &state.tools_appended), Vec::<u32>::new());
@@ -1435,7 +1439,7 @@ async fn a_text_only_model_gets_a_stand_in_and_completes() {
     let rig = Rig::new(0, with_store);
     rig.mock.push_tool_calls(vec![snap(1)]).push_text("ok");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert!(images_of(&state.messages).is_empty());
     assert!(requests.iter().all(|r| r.image_data.is_empty()));
@@ -1471,7 +1475,7 @@ async fn the_ninth_image_is_a_stand_in_and_nothing_before_changes() {
     }
     rig.mock.push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(breaks(&requests, &state.tools_appended), Vec::<u32>::new());
     assert_eq!(images_of(&state.messages).len(), 8);
@@ -1509,7 +1513,7 @@ async fn a_lost_commit_replays_the_same_image_refs() {
             rig.lose_the_commit_after_call(call, after);
         }
         let run = rig.rt.start("llm", looking(7), None).await.expect("start");
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         let out = rig.finish(run).await;
         let injected = rig.store.injected(Method::CommitRun);
         (out, injected)
@@ -1546,7 +1550,7 @@ async fn a_shortening_replaces_old_tool_images_once() {
     }
     rig.mock.push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert!(!state.shortenings.is_empty(), "{:?}", state.shortenings);
     assert_eq!(breaks(&requests, &state.tools_appended), state.shortenings);
@@ -1583,7 +1587,7 @@ async fn an_image_only_message_starts_a_run() {
         )
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     let Message::User { content } = &requests[0].messages[0] else {
         panic!("a user message");
@@ -1619,7 +1623,7 @@ async fn the_journal_holds_no_image_bytes() {
         .push_tool_calls(vec![snap(2)])
         .push_text("done");
     let run = rig.rt.start("llm", looking(5), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (person, first, second) = (png(64, 64, 5), png(8, 8, 1), png(8, 8, 2));
     // The start message holds the person's image until a worker has taken the first step.
     assert!(holds(&stored_state(&rig, run).await, &person));
@@ -1651,7 +1655,7 @@ async fn a_folder_agent_journals_the_images_its_tools_keep_and_no_other() {
     let rig = Rig::seeing(0, limits(8), |b| b.tool(Snap));
     rig.mock.push_tool_calls(vec![snap(1)]).push_text("done");
     let run = rig.rt.start("llm", looking(2), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     let (person, shot) = (png(64, 64, 2), png(8, 8, 1));
     let entries = rig.store.journal_list(run).await.unwrap();
@@ -1676,7 +1680,7 @@ async fn state_images_are_kept_in_the_state_within_the_bound() {
     let rig = Rig::seeing(0, limits(8), |b| b.tool(Snap));
     rig.mock.push_tool_calls(vec![snap(1)]).push_text("done");
     let run = rig.rt.start("llm", looking(2), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(state.images.len(), 2, "{:?}", state.images.keys());
     // The control of the test above: here the bytes are in the state, by design.
@@ -1713,7 +1717,7 @@ async fn a_compaction_summarises_the_images_of_dropped_turns_and_keeps_the_rest(
         .push_tool_calls(vec![snap(4)])
         .push_text("done");
     let run = rig.rt.start("llm", looking(9), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(state.compactions.len(), 1, "{:?}", state.compactions);
     let mut expected = state.shortenings.clone();
@@ -1750,7 +1754,7 @@ fn said(message: &Message) -> String {
             .map(adam_model::ContentPart::as_text)
             .collect::<Vec<_>>()
             .join("\n"),
-        Message::Tool { .. } => message.text(),
+        Message::Tool { .. } | Message::ToolsAdded { .. } => message.text(),
     }
 }
 
@@ -1798,7 +1802,7 @@ async fn a_source_removed_between_two_turns_is_said_and_not_recorded() {
         )),
     );
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 4);
     // Before the change the image is sent, with its bytes.
@@ -1852,7 +1856,7 @@ async fn a_lowered_byte_limit_is_said_and_not_recorded() {
         .push_text("done");
     rig.change_settings_after_call(1, InputModalities::with_images(limits_with(&both, 1024)));
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     // The first image was admitted under the old limit and is over the new one.
     assert_eq!(tool_answer(&requests[1], "s1").images().len(), 1);
@@ -1928,13 +1932,13 @@ async fn a_model_that_stops_seeing_is_sent_lines_and_no_bytes_are_read() {
         let arm = rig.arm.clone();
         rig.after_each_call(move |n| {
             if n == 0 {
-                *arm.modalities.lock().unwrap() = Some(InputModalities::text_only());
+                arm.modalities.set(Some(InputModalities::text_only()));
                 loads.store(keeper.loads.load(SeqCst), SeqCst);
             }
         });
     }
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, _) = rig.finish(run).await;
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[0].image_data.len(), 1);
@@ -1969,7 +1973,7 @@ async fn the_bytes_of_an_image_are_read_once_for_the_run() {
         .push_tool_calls(vec![snap(2)])
         .push_text("done");
     let run = rig.rt.start("llm", looking(4), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, _) = rig.finish(run).await;
     assert_eq!(requests.len(), 3);
     let person = adam_llm_agent::sha256_hex(&png(64, 64, 4));
@@ -2006,7 +2010,7 @@ async fn an_image_changed_between_turns_is_sent_from_the_bytes_already_checked()
         let (keeper, arm) = (keeper.clone(), rig.arm.clone());
         rig.after_each_call(move |n| {
             if n == 0 {
-                let run = arm.run.lock().unwrap().unwrap();
+                let run = arm.run.with(|state| state.unwrap());
                 let sha = adam_llm_agent::sha256_hex(&png(64, 64, 4));
                 let scope = adam_llm_agent::image_scope(None, &run.to_string());
                 keeper
@@ -2016,7 +2020,7 @@ async fn an_image_changed_between_turns_is_sent_from_the_bytes_already_checked()
         });
     }
     let run = rig.rt.start("llm", looking(4), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, _) = rig.finish(run).await;
     assert_eq!(requests[0].image_data.len(), 1);
     // The reference is still in the second request, and its bytes are the ones the first request
@@ -2049,7 +2053,7 @@ async fn a_refused_request_loses_the_images_it_alone_carried() {
         ))
         .push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     assert_eq!(requests.len(), 3);
     // Request 1 carried the person's image (which request 0 got through) and the tool's.
@@ -2086,7 +2090,7 @@ async fn a_refused_first_request_makes_the_person_picture_a_line() {
             .push_error(ModelError::invalid_request("unsupported image"))
             .push_text("ok");
         let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         let (requests, state) = rig.finish(run).await;
         assert_eq!(requests.len(), 2, "{store}");
         assert_eq!(images_of(&requests[0].messages).len(), 1);
@@ -2111,7 +2115,7 @@ async fn a_refusal_with_no_new_image_fails_the_run() {
         .push_tool_calls(vec![big("c0", 10)])
         .push_error(ModelError::invalid_request("the request is not valid"));
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, view) = rig.finish_any(run).await;
     assert_eq!(view.status, RunStatus::Failed, "{view:#?}");
     assert!(
@@ -2141,7 +2145,7 @@ async fn a_lost_commit_replays_a_refusal_the_same() {
             rig.lose_the_commit_after_call(0, after);
         }
         let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         rig.finish(run).await
     };
     let (_, base) = run_it(None).await;
@@ -2176,7 +2180,7 @@ async fn the_start_message_and_the_inbox_share_the_count() {
         let run = rig.rt.start("llm", looking(1), None).await.expect("start");
         deliver(&rig, run, "m1", "id-1", 2).await;
         deliver(&rig, run, "m2", "id-2", 3).await;
-        *rig.arm.run.lock().unwrap() = Some(run);
+        rig.arm.run.set(Some(run));
         let (_, state) = rig.finish(run).await;
         let names: Vec<String> = images_of(&state.messages)
             .iter()
@@ -2209,7 +2213,7 @@ async fn a_message_twice_in_the_inbox_is_admitted_once() {
     deliver(&rig, run, "m1", "same", 2).await;
     deliver(&rig, run, "m1", "same", 2).await;
     deliver(&rig, run, "m2", "id-2", 3).await;
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     let names: Vec<String> = images_of(&state.messages)
         .iter()
@@ -2231,7 +2235,7 @@ async fn the_images_of_a_failed_result_are_neither_shown_nor_kept() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     let tool = state
         .messages
@@ -2259,7 +2263,7 @@ async fn a_shortening_frees_the_bytes_of_the_images_it_removes() {
     }
     rig.mock.push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert!(!state.shortenings.is_empty());
     let named: std::collections::BTreeSet<&str> = images_of(&state.messages)
@@ -2291,7 +2295,7 @@ async fn the_room_of_the_state_bounds_a_folder_agent_and_no_other() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert_eq!(images_of(&state.messages).len(), 6);
     assert!(state.images.is_empty());
@@ -2306,7 +2310,7 @@ async fn the_room_of_the_state_bounds_a_folder_agent_and_no_other() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert_eq!(images_of(&state.messages).len(), 4);
     assert!(state.kept_bytes() <= adam_llm_agent::MAX_RUN_KEPT_BYTES);
@@ -2340,7 +2344,7 @@ async fn a_folder_agent_journals_at_most_a_runs_budget_of_image_bytes() {
         .start("llm", user_message("go"), None)
         .await
         .expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (_, state) = rig.finish(run).await;
     assert!(!state.shortenings.is_empty(), "the history was shortened");
     let cap = adam_llm_agent::MAX_RUN_JOURNALED_IMAGE_BYTES;
@@ -2383,7 +2387,7 @@ async fn the_summary_after_a_rejection_describes_images_and_sends_none() {
         .push_text("SUMMARY after the rejection")
         .push_text("done");
     let run = rig.rt.start("llm", looking(0), None).await.expect("start");
-    *rig.arm.run.lock().unwrap() = Some(run);
+    rig.arm.run.set(Some(run));
     let (requests, state) = rig.finish(run).await;
     let at = requests
         .iter()
@@ -2425,7 +2429,7 @@ impl ToolSource for TaskGate {
         tools
             .iter()
             .filter(|tool| **tool == "big")
-            .map(|tool| Withheld::new(*tool, "big is not loaded for this run"))
+            .map(|tool| Withheld::unlisted(*tool, "big is not loaded for this run"))
             .collect()
     }
 
@@ -2483,7 +2487,7 @@ impl ToolSource for TaskSelects {
         tools
             .iter()
             .filter(|tool| **tool == "big")
-            .map(|tool| Withheld::new(*tool, "big is not loaded for this run"))
+            .map(|tool| Withheld::unlisted(*tool, "big is not loaded for this run"))
             .collect()
     }
 
@@ -2650,7 +2654,7 @@ impl ToolSource for Deferred {
             .iter()
             .filter(|spec| tools.contains(&spec.name.as_str()))
             .map(|spec| {
-                Withheld::new(
+                Withheld::unlisted(
                     spec.name.clone(),
                     format!("`{}` is not loaded for this run", spec.name),
                 )
@@ -3184,4 +3188,398 @@ async fn a_seeded_resume_names_a_different_task_loaded_group() {
     assert!(marker.contains("load__group__docs"), "{marker}");
     assert!(marker.contains("load__group__linear"), "{marker}");
     assert!(marker.contains("linear__list"), "{marker}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// ADR 0097, slice W3: the tools array of a run is fixed at its first call.
+// ---------------------------------------------------------------------------------------------
+
+/// A server a person attaches in the middle of a run: it offers nothing until `attached` is set,
+/// then `late__ping`. Written as the thread-tools source behaves, which lists what is attached now.
+struct Attached(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Attached {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        if !self.0.load(SeqCst) {
+            return Vec::new();
+        }
+        vec![ToolSpec {
+            name: "late__ping".into(),
+            description: "pings".into(),
+            parameters: json!({"type": "object"}),
+        }]
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        (name == "late__ping").then(|| Ok(ToolOutput::text("pong")))
+    }
+}
+
+/// An access tier that is lowered in the middle of a run: once `lowered` is set it restricts
+/// `handle`, as the coder's tier does with a tool above it.
+struct Lowered(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Lowered {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        Vec::new()
+    }
+
+    async fn withhold(&self, _ctx: &SourceCtx, tools: &[&str]) -> Vec<Withheld> {
+        if !self.0.load(SeqCst) {
+            return Vec::new();
+        }
+        tools
+            .iter()
+            .filter(|tool| **tool == "handle")
+            .map(|tool| Withheld::new(*tool, "`handle` needs a higher access tier"))
+            .collect()
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        _name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        None
+    }
+}
+
+/// The run of the proof: it loads a group, has a server attached late and has its tier lowered.
+///
+/// | call | request has | the model answers |
+/// |---|---|---|
+/// | 0 | the first array | `big` (the server is attached after it) |
+/// | 1 | + `late__ping` | `load__group__docs` (the tier is lowered after it) |
+/// | 2 | + the group's tools, `handle` restricted | `handle` (refused) |
+/// | 3 | the same | `done` |
+async fn the_run_of_the_proof(wire: adam_model::Wire) -> (Vec<ModelRequest>, Conversation) {
+    let attached = Arc::new(AtomicBool::new(false));
+    let lowered = Arc::new(AtomicBool::new(false));
+    let (a, l) = (attached.clone(), lowered.clone());
+    let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+        with_deferred(b)
+            .tool_source(Attached(a))
+            .tool_source(Lowered(l))
+    });
+    rig.after_each_call(move |n| match n {
+        0 => attached.store(true, SeqCst),
+        1 => lowered.store(true, SeqCst),
+        _ => {}
+    });
+    rig.mock
+        .push_tool_calls(vec![big("c0", 5)])
+        .push_tool_calls(vec![call("c1", "load__group__docs", json!({}))])
+        .push_tool_calls(vec![call("c2", "handle", json!({}))])
+        .push_text("done");
+    let run = rig.start().await;
+    rig.finish(run).await
+}
+
+fn added_names(request: &ModelRequest) -> Vec<Vec<String>> {
+    request
+        .messages
+        .iter()
+        .filter_map(|m| match m {
+            Message::ToolsAdded { tools } => Some(tools.iter().map(|t| t.name.clone()).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Responses: the tools array never changes, what appears later is declared in the history where
+/// it happened, and the tier narrows the choice: no byte of `tools` moves.
+#[tokio::test]
+async fn on_responses_no_byte_of_tools_moves_in_a_run_that_loads_attaches_and_lowers() {
+    let (requests, state) = the_run_of_the_proof(adam_model::Wire::Responses).await;
+    assert_eq!(requests.len(), 4);
+    for (n, request) in requests.iter().enumerate() {
+        assert_eq!(
+            request.tools, requests[0].tools,
+            "the whole array is the first call's, at request {n}"
+        );
+    }
+    assert_eq!(
+        tool_names(&requests[0]),
+        ["big", "handle", "load__group__docs"]
+    );
+    assert!(
+        state.tools_appended.is_empty(),
+        "the array never grows on this wire: {:?}",
+        state.tools_appended
+    );
+    assert_eq!(
+        state.fixed_tools, requests[0].tools,
+        "recorded in the state"
+    );
+    // The additions are in the history, in the order they came, and each request carries the ones
+    // before it as a prefix.
+    assert_eq!(added_names(&requests[0]), Vec::<Vec<String>>::new());
+    assert_eq!(added_names(&requests[1]), [["late__ping"]]);
+    assert_eq!(
+        added_names(&requests[3]),
+        [vec!["late__ping"], vec!["docs__search", "docs__read"]]
+    );
+    // The group's words follow the system prompt when it loads (turn 2): a suffix of `system`, the
+    // one thing besides the history that grows on this wire (see the agent page of ADR 0097). The
+    // array is asserted whole above.
+    assert_eq!(
+        breaks(&requests, &[2]),
+        Vec::<u32>::new(),
+        "every request starts with the one before it, whole array and all"
+    );
+    // The tier: nothing is taken out of the array and the model is not told; the choice names what
+    // may be called, and the call that was made anyway is refused.
+    assert_eq!(requests[1].tool_choice, ToolChoice::Auto);
+    match &requests[2].tool_choice {
+        ToolChoice::Allowed(allowed) => {
+            assert!(!allowed.iter().any(|n| n == "handle"), "{allowed:?}");
+            assert!(allowed.iter().any(|n| n == "docs__search"), "{allowed:?}");
+        }
+        other => panic!("the tier narrows the choice: {other:?}"),
+    }
+    assert!(
+        requests[3]
+            .messages
+            .iter()
+            .any(|m| m == &Message::tool_error("c2", "`handle` needs a higher access tier")),
+        "a call to a restricted tool is refused with its reason"
+    );
+    let system = requests[0].system.clone();
+    assert!(requests.iter().all(|r| {
+        !r.system
+            .as_deref()
+            .unwrap_or_default()
+            .contains("access tier")
+    }));
+    assert!(system.is_some());
+}
+
+/// Chat Completions and the wires that append: the array differs only where the state records an
+/// addition, and then only by a suffix; the tier moves nothing, and the model is not told.
+#[tokio::test]
+async fn on_chat_only_the_recorded_append_turns_differ_in_a_run_that_loads_attaches_and_lowers() {
+    for wire in [adam_model::Wire::Chat, adam_model::Wire::Anthropic] {
+        let (requests, state) = the_run_of_the_proof(wire).await;
+        assert_eq!(requests.len(), 4, "{wire:?}");
+        assert_eq!(
+            state.tools_appended,
+            [1, 2],
+            "the late server and the load: {wire:?}"
+        );
+        assert_eq!(
+            tool_names(&requests[3]),
+            [
+                "big",
+                "handle",
+                "load__group__docs",
+                "late__ping",
+                "docs__search",
+                "docs__read"
+            ],
+            "{wire:?}"
+        );
+        assert_eq!(
+            requests[3].tools, requests[2].tools,
+            "the tier moved no byte of the array: {wire:?}"
+        );
+        assert_eq!(
+            breaks(&requests, &state.tools_appended),
+            Vec::<u32>::new(),
+            "{wire:?}"
+        );
+        // The history is the same on every wire: the record is there, the wire renders it.
+        assert_eq!(added_names(&requests[1]), [["late__ping"]], "{wire:?}");
+    }
+}
+
+/// The run of the proof as the journal holds it, replayed after a lost commit at each model call,
+/// sends the same requests byte for byte.
+#[tokio::test]
+async fn a_lost_commit_replays_the_array_and_the_additions() {
+    for wire in [adam_model::Wire::Responses, adam_model::Wire::Chat] {
+        let (clean, _) = the_run_of_the_proof(wire).await;
+        let attached = Arc::new(AtomicBool::new(false));
+        let lowered = Arc::new(AtomicBool::new(false));
+        let (a, l) = (attached.clone(), lowered.clone());
+        let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+            with_deferred(b)
+                .tool_source(Attached(a))
+                .tool_source(Lowered(l))
+        });
+        rig.after_each_call(move |n| match n {
+            0 => attached.store(true, SeqCst),
+            1 => lowered.store(true, SeqCst),
+            _ => {}
+        });
+        rig.mock
+            .push_tool_calls(vec![big("c0", 5)])
+            .push_tool_calls(vec![call("c1", "load__group__docs", json!({}))])
+            .push_tool_calls(vec![call("c2", "handle", json!({}))])
+            .push_text("done");
+        // The commit of the step that made the second call is lost: that step is replayed.
+        rig.lose_the_commit_after_call(1, false);
+        let run = rig.start().await;
+        let (requests, _) = rig.finish(run).await;
+        let shapes = |rs: &[ModelRequest]| -> Vec<String> {
+            rs.iter()
+                .map(|r| serde_json::to_string(&(&r.tools, &r.messages, &r.tool_choice)).unwrap())
+                .collect()
+        };
+        // The retried call is made again with the same bytes as the call it replaces.
+        let again = shapes(&requests);
+        let first = shapes(&clean);
+        assert_eq!(again.last(), first.last(), "{wire:?}");
+        assert_eq!(again[1], first[1], "{wire:?}");
+    }
+}
+
+/// A journal written before the record existed decodes: no `fixed_tools`, no `ToolsAdded`, and the
+/// run's next call fixes the array once.
+#[test]
+fn a_state_written_before_the_fixed_array_decodes_and_writes_nothing_for_it() {
+    let old = json!({
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "go"}]}],
+        "turns": 2
+    });
+    let state: Conversation = serde_json::from_value(old).unwrap();
+    assert!(state.fixed_tools.is_empty());
+    assert!(state.added_tools().is_empty());
+    let written = serde_json::to_value(&state).unwrap();
+    assert!(written.get("fixed_tools").is_none(), "{written}");
+}
+
+/// A compaction folds the additions back into the array: the history says nothing of them after
+/// it and the array holds them once, after the tools it had.
+#[tokio::test]
+async fn a_compaction_folds_the_added_tools_into_the_array() {
+    let attached = Arc::new(AtomicBool::new(false));
+    let a = attached.clone();
+    let rig = Rig::build_with(
+        MockModel::new().with_wire(adam_model::Wire::Responses),
+        SIX_TURNS_BUDGET,
+        true,
+        move |b| b.tool_source(Attached(a)),
+    );
+    rig.after_each_call(move |n| {
+        if n == 0 {
+            attached.store(true, SeqCst);
+        }
+    });
+    rig.mock
+        .push_tool_calls(vec![big("c0", 700)])
+        .push_tool_calls(vec![big("c1", 700)])
+        .push_tool_calls(vec![big("c2", 3000)])
+        .push_tool_calls(vec![big("c3", 600)])
+        .push_tool_calls(vec![big("c4", 700)])
+        .push_text("SUMMARY: pinged")
+        .push_tool_calls(vec![big("c5", 10)])
+        .push_text("done");
+    let run = rig.start().await;
+    let (requests, state) = rig.finish(run).await;
+    assert_eq!(state.compactions.len(), 1, "the history was compacted");
+    let before = &requests[1];
+    assert_eq!(added_names(before), [["late__ping"]]);
+    assert!(
+        !before.tools.iter().any(|t| t.name == "late__ping"),
+        "declared in the history, not in the array"
+    );
+    let after = requests.last().unwrap();
+    assert_eq!(added_names(after), Vec::<Vec<String>>::new());
+    assert!(
+        state.added_tools().is_empty(),
+        "the records went with the rewrite"
+    );
+    let names: Vec<&str> = after.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        names.iter().filter(|n| **n == "late__ping").count(),
+        1,
+        "{names:?}"
+    );
+    assert_eq!(
+        after.tools[..before.tools.len()],
+        before.tools[..],
+        "the array it had, then what was folded in"
+    );
+}
+
+/// A server a person detaches in the middle of a run: it offers `gone__ping` until `detached`.
+struct Vanishing(Arc<AtomicBool>);
+
+#[async_trait]
+impl ToolSource for Vanishing {
+    async fn specs(&self, _ctx: &SourceCtx) -> Vec<ToolSpec> {
+        if self.0.load(SeqCst) {
+            return Vec::new();
+        }
+        vec![ToolSpec {
+            name: "gone__ping".into(),
+            description: "pings".into(),
+            parameters: json!({"type": "object"}),
+        }]
+    }
+
+    async fn call(
+        &self,
+        _ctx: &ToolCtx,
+        name: &str,
+        _args: Value,
+    ) -> Option<Result<ToolOutput, ToolError>> {
+        (name == "gone__ping" && !self.0.load(SeqCst)).then(|| Ok(ToolOutput::text("pong")))
+    }
+}
+
+/// A tool the sources stop offering stays in the array (on every wire), the choice leaves it out
+/// and a call to it is refused with a reason: nothing is edited out from under the cache.
+#[tokio::test]
+async fn a_removed_tool_stays_listed_and_its_call_is_refused() {
+    for wire in [adam_model::Wire::Responses, adam_model::Wire::Chat] {
+        let detached = Arc::new(AtomicBool::new(false));
+        let d = detached.clone();
+        let rig = Rig::build_with(MockModel::new().with_wire(wire), 0, false, move |b| {
+            b.tool_source(Vanishing(d))
+        });
+        rig.after_each_call(move |n| {
+            if n == 0 {
+                detached.store(true, SeqCst);
+            }
+        });
+        rig.mock
+            .push_tool_calls(vec![big("c0", 5)])
+            .push_tool_calls(vec![call("c1", "gone__ping", json!({}))])
+            .push_text("done");
+        let run = rig.start().await;
+        let (requests, state) = rig.finish(run).await;
+        assert_eq!(requests.len(), 3, "{wire:?}");
+        for request in &requests {
+            assert!(
+                request.tools.iter().any(|t| t.name == "gone__ping"),
+                "still listed: {wire:?}"
+            );
+            assert_eq!(request.tools, requests[0].tools, "{wire:?}");
+        }
+        match &requests[1].tool_choice {
+            ToolChoice::Allowed(allowed) => {
+                assert!(!allowed.iter().any(|n| n == "gone__ping"), "{wire:?}")
+            }
+            other => panic!("the removed tool is not allowed: {other:?}"),
+        }
+        let refused = requests[2]
+            .messages
+            .iter()
+            .find(|m| matches!(m, Message::Tool { call_id, .. } if call_id == "c1"))
+            .expect("the call was answered");
+        assert!(
+            matches!(refused, Message::Tool { is_error: true, content, .. } if content.contains("gone__ping")),
+            "refused with a reason: {refused:?}"
+        );
+        assert!(state.tools_appended.is_empty(), "{wire:?}");
+    }
 }

@@ -19,6 +19,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -671,14 +672,17 @@ async fn a_run_sends_the_old_request_and_journals_the_old_step_names() {
         Some(expected_prompt(3).as_str())
     );
     assert_eq!(first.max_output_tokens, Some(128_000));
-    // No message named a tier, so the run works under the default, `auto`: the model is not shown the
-    // two tools that need `bypass`. Every other tool is, in the same order.
+    // No message named a tier, so the run works under the default, `auto`: the two tools that need
+    // `bypass` stay in the array (it is the run's, never edited, ADR 0097) and are left out of what
+    // the model may call. Every other tool is allowed, in the same order.
     let names: Vec<&str> = first.tools.iter().map(|t| t.name.as_str()).collect();
-    let expected: Vec<&str> = TOOLS
+    assert_eq!(names, TOOLS.to_vec());
+    let expected: Vec<String> = TOOLS
         .into_iter()
         .filter(|name| !matches!(*name, "rename_repository" | "delete_repository"))
+        .map(str::to_owned)
         .collect();
-    assert_eq!(names, expected);
+    assert_eq!(first.tool_choice, adam_model::ToolChoice::Allowed(expected));
 
     let journal = store.journal_list(run).await.unwrap();
     let steps: Vec<&str> = journal.iter().map(|e| e.name.as_str()).collect();
@@ -713,12 +717,13 @@ fn coder_from(files: &AgentFiles, fx: &Fixture, mock: &Arc<MockModel>) -> CoderA
 /// because what this proves is that the coder's tool set carries them and the loop runs them.
 #[tokio::test]
 async fn a_run_that_claims_a_page_works_opens_and_looks_at_it_first() {
+    use adam_cell::Cell;
     use adam_llm_agent::FnTool;
-    use std::sync::{Arc as StdArc, Mutex};
+    use std::sync::Arc as StdArc;
 
     let fx = Fixture::with(|s| s.max_check_cycles = 3).await;
     let mock = StdArc::new(MockModel::new());
-    let seen: StdArc<Mutex<Vec<String>>> = StdArc::default();
+    let seen: StdArc<Cell<Vec<String>>> = StdArc::default();
 
     let window = |name: &'static str| {
         let seen = seen.clone();
@@ -729,7 +734,7 @@ async fn a_run_that_claims_a_page_works_opens_and_looks_at_it_first() {
             move |_ctx, _args| {
                 let seen = seen.clone();
                 async move {
-                    seen.lock().unwrap().push(name.to_owned());
+                    seen.with(|state| state.push(name.to_owned()));
                     format!("{name}: ok")
                 }
             },
@@ -754,7 +759,7 @@ async fn a_run_that_claims_a_page_works_opens_and_looks_at_it_first() {
     let coder = Coder::new(StdArc::new(MemoryStore::new()), agent, &options());
     run_to_a_stop(&coder, "Build the page and tell me it works.").await;
     assert_eq!(
-        *seen.lock().unwrap(),
+        seen.get(),
         vec!["window__open".to_owned(), "window__look".to_owned()],
         "the run opens the window and looks before it answers"
     );
@@ -1160,18 +1165,18 @@ async fn a_subagent_of_the_folder_is_registered_and_runs_as_a_child() {
 /// sentence: Y.`) and greets back with them. It is a scripted model whose script is the prompt, so
 /// what a test edits in the folder is what the answer says.
 struct PersonaModel {
-    answers: std::sync::Mutex<Vec<String>>,
+    answers: Cell<Vec<String>>,
 }
 
 impl PersonaModel {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            answers: std::sync::Mutex::new(Vec::new()),
+            answers: Cell::new(Vec::new()),
         })
     }
 
     fn answers(&self) -> Vec<String> {
-        self.answers.lock().unwrap().clone()
+        self.answers.get()
     }
 }
 
@@ -1191,7 +1196,7 @@ impl ModelClient for PersonaModel {
             line("Your name is ")?,
             line("In one sentence: ")?
         );
-        self.answers.lock().unwrap().push(answer.clone());
+        self.answers.with(|state| state.push(answer.clone()));
         Ok(ModelResponse::text(answer))
     }
 

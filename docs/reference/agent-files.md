@@ -2,7 +2,7 @@
 
 The reference for agents authored as Markdown folders plus `#[tool]` functions: layout, formats, what is
 validated, and how each piece behaves at run time. The task-oriented version is
-[Write an agent](../guides/write-an-agent.md). The owner's decisions D1 to D6 behind the format (accepted 2026-09-29) are on
+[Write an agent](../how-to/write-an-agent.md). The owner's decisions D1 to D6 behind the format (accepted 2026-09-29) are on
 [the agent page](../../.agents/docs/reference/agent-files.md).
 Facts about third parties are marked *verified* (date and source) or *unverified*.
 
@@ -617,7 +617,7 @@ of `adam-llm-agent`.
   hard wrapping of a doc comment does not reach the model; list items, headings, quotes, table rows
   and fenced code keep their lines. The arguments become one struct that derives `Deserialize` and
   `JsonSchema` (schemars 1.x, draft 2020-12, subschemas inlined, no `$schema`, no `title`); the spec
-  is computed once per tool (`OnceLock`).
+  is computed once per tool (a `tokio::sync::OnceCell`, ADR 0101).
 * **Parameter kinds:** `&ToolCtx` (at most one, any position); `State<T>` (shared state, resolved
   with `ToolCtx::require_state`); every other parameter is a field of the arguments struct, and its
   `#[serde(..)]` and `#[schemars(..)]` attributes are copied to the field. `#[args] a: MyArgs` uses an
@@ -1096,7 +1096,9 @@ tools, named after the server, loaded by one generated tool, `load__group__<serv
   (`Conversation::loaded`), and from the **next** model call on its tools are **appended after every other
   tool** of the request, in the order the run loaded them, never inserted or reordered. The request before is
   therefore a byte prefix of the one after it, and the loop records the turn where the head grew
-  (`Conversation::tools_appended`). The append costs **one full history re-prefill**, which the result says in
+  (`Conversation::tools_appended`). On the Responses wire the array does not grow: the loaded tools are declared
+  in the history at that point (an `additional_tools` item), and no byte of `tools` moves. Where the array grows
+  the append costs **one full history re-prefill**, which the result says in
   words; the tool reports no number — what it cost is the next call's cached input tokens, as the provider
   reports them. A refused load changes nothing: a loader called twice, and one whose group the task already
   loaded. A group with no tool this agent was given (its `tools:` narrowed the server's list, or the server
@@ -1105,9 +1107,9 @@ tools, named after the server, loaded by one generated tool, `load__group__<serv
   shown) is refused with a result that names the tool, the group, its keywords and its loader. A server the task
   does not load contributes no instructions to the prompt; the group's note is said in the load's result when the
   run loads it, so the prompt does not grow during a run. A group the **task** loads keeps the `when` behaviour:
-  its note is in the first request's prompt. A member a **task-loaded** group loses to the access tier is
-  **removed for the run** (it would otherwise appear later at its registration position, an insertion rather
-  than a suffix); an explicitly loaded group's member is only hidden for that message. The eager servers'
+  its note is in the first request's prompt. A member the access tier hides is **not removed** and not taken out
+  of the array: the array of a run is fixed at its first call, the tier only leaves the member out of that
+  message's allowed set and refuses a call to it, and the next message may allow it again. The eager servers'
   instructions stay in the prompt, after the agent's own text and before its skills.
 * **No `paths` in this version.** The coder has no checkout before its first model call
   (`prepare_workspace` is a tool), so a path glob would have nothing to match. `when.paths` is ignored with a

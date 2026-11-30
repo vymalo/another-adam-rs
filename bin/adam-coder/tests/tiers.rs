@@ -18,6 +18,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,7 @@ use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{
     LlmAgent, SourceCtx, Tool, ToolCtx, ToolError, ToolOutput, ToolSource, user_message,
 };
-use adam_model::{DynModel, Message, MockModel, ModelRequest, ToolCall, ToolSpec};
+use adam_model::{DynModel, Message, MockModel, ModelRequest, ToolCall, ToolChoice, ToolSpec};
 use adam_runtime::{CollectingSink, Inbound, Runtime};
 use adam_workspace::{CodeHost, DynCodeHost, MemoryCodeHost, NewPullRequest, RepoRef};
 use common::Fixture;
@@ -140,7 +141,18 @@ async fn drive(
     (mock.requests(), run)
 }
 
+/// The tools a request lets the model call. The access tier restricts and never edits the array
+/// (ADR 0097): every request carries every tool, and what may be called is its choice.
 fn names(request: &ModelRequest) -> Vec<&str> {
+    match &request.tool_choice {
+        ToolChoice::Allowed(allowed) => allowed.iter().map(String::as_str).collect(),
+        ToolChoice::None => Vec::new(),
+        _ => array(request),
+    }
+}
+
+/// The tools array of a request, whole.
+fn array(request: &ModelRequest) -> Vec<&str> {
     request.tools.iter().map(|t| t.name.as_str()).collect()
 }
 
@@ -170,7 +182,7 @@ fn result_of(request: &ModelRequest, id: &str) -> String {
 // ----------------------------------------------------------------------- what the model is shown
 
 #[tokio::test]
-async fn the_model_is_shown_only_the_tools_the_tier_of_the_message_allows() {
+async fn the_model_may_call_only_the_tools_the_tier_of_the_message_allows() {
     let fx = Fixture::new().await.offering_creation();
     let without = |drop: &[&str]| -> Vec<&'static str> {
         ALL.into_iter().filter(|n| !drop.contains(n)).collect()
@@ -228,6 +240,8 @@ async fn the_model_is_shown_only_the_tools_the_tier_of_the_message_allows() {
         })
         .await;
         assert_eq!(names(&requests[0]), expected, "{tier:?}");
+        // The array is the same whatever the tier: the tier narrows the choice, not the tools.
+        assert_eq!(array(&requests[0]), ALL.to_vec(), "{tier:?}");
         // The agent noted the tier from the message, for the tools to check again.
         let notes = fx.env.notes.load(&run.to_string()).await.unwrap();
         assert_eq!(notes.tier(), tier.unwrap_or(AccessTier::Auto), "{tier:?}");
@@ -541,7 +555,7 @@ struct Rig {
     fx: Fixture,
     ctx: ToolCtx,
     /// What the person has said so far, oldest first.
-    said: std::sync::Mutex<Vec<adam_coder::tools::notes::Heard>>,
+    said: Cell<Vec<adam_coder::tools::notes::Heard>>,
 }
 
 impl Rig {
@@ -551,7 +565,7 @@ impl Rig {
         Self {
             fx,
             ctx,
-            said: std::sync::Mutex::new(Vec::new()),
+            said: Cell::new(Vec::new()),
         }
     }
 
@@ -580,10 +594,8 @@ impl Rig {
         let mut notes = self.fx.env.notes.load(&run).await.unwrap();
         // The earlier words stand as they were said: the conversation so far, then this.
         self.said
-            .lock()
-            .unwrap()
-            .push(adam_coder::tools::notes::Heard::said(text));
-        let said = self.said.lock().unwrap().clone();
+            .with(|state| state.push(adam_coder::tools::notes::Heard::said(text)));
+        let said = self.said.get();
         notes.hear(&said, &host);
         self.fx.env.notes.save(&run, &notes).await.unwrap();
     }

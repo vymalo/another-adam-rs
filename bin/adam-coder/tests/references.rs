@@ -1679,8 +1679,9 @@ async fn two_first_reads_at_once_tell_the_commit_once() {
 async fn the_first_read_says_when_the_pod_does_not_mount_the_reference_yet() {
     let fx = Fixture::new().await;
     let fake = common::FakeEnvironment::new(Some(&fx.root));
-    *fake.seal_fails.lock().unwrap() =
-        Some(|| adam_workspace::EnvError::Unavailable("a command runs in the pod".to_owned()));
+    fake.seal_fails.set(Some(|| {
+        adam_workspace::EnvError::Unavailable("a command runs in the pod".to_owned())
+    }));
     let design = fx.extra_remote("design", &DESIGN_FILES);
     let fx = fx
         .using(fake)

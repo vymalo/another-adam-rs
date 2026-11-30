@@ -9,8 +9,6 @@
 //! A heuristic: a run that never names a file has no `lang`, and a `use` of a module of the
 //! project itself is a `dep` too.
 
-use std::sync::LazyLock;
-
 use adam_model::Message;
 use regex::Regex;
 use serde_json::Value;
@@ -100,30 +98,26 @@ const NOT_A_CRATE: &[&str] = &[
     "proc_macro",
 ];
 
-static USE_CRATE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"(?m)^[\s\d:|│\t]*(?:pub(?:\([^)]*\))?\s+)?(?:use|extern\s+crate)\s+(?:::)?([A-Za-z_][A-Za-z0-9_]*)(?:::|\s*;|\s+as\b)").ok()
-});
+// The patterns are compiled once per thread: this crate does no I/O and has no async runtime of its own, so
+// a pattern is a `thread_local` and never a lock of `std`'s (ADR 0101). A `Regex` clones cheaply.
+thread_local! {
+    static USE_CRATE: Option<Regex> = Regex::new(r"(?m)^[\s\d:|│\t]*(?:pub(?:\([^)]*\))?\s+)?(?:use|extern\s+crate)\s+(?:::)?([A-Za-z_][A-Za-z0-9_]*)(?:::|\s*;|\s+as\b)").ok();
 
-/// A TOML table header: `[dependencies]`, `[target.'cfg(unix)'.dev-dependencies]`,
-/// `[dependencies.serde]`.
-static TOML_HEADER: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$").ok());
+    /// A TOML table header: `[dependencies]`, `[target.'cfg(unix)'.dev-dependencies]`,
+    /// `[dependencies.serde]`.
+    static TOML_HEADER: Option<Regex> = Regex::new(r"^\s*\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$").ok();
 
-/// A key of a TOML table: `serde = "1"`, `tokio.workspace = true`, `"name" = ...`.
-static TOML_KEY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#"^\s*"?([A-Za-z0-9_-]+)"?\s*(?:\.[A-Za-z0-9_-]+\s*)?="#).ok());
+    /// A key of a TOML table: `serde = "1"`, `tokio.workspace = true`, `"name" = ...`.
+    static TOML_KEY: Option<Regex> = Regex::new(r#"^\s*"?([A-Za-z0-9_-]+)"?\s*(?:\.[A-Za-z0-9_-]+\s*)?="#).ok();
 
-/// A line-number prefix a file reader adds (`  12\t`, `12: `, `12 | `).
-static LINE_PREFIX: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^\s*\d+\s*(?:\t|:\s|\|\s?|│\s?)").ok());
+    /// A line-number prefix a file reader adds (`  12\t`, `12: `, `12 | `).
+    static LINE_PREFIX: Option<Regex> = Regex::new(r"^\s*\d+\s*(?:\t|:\s|\|\s?|│\s?)").ok();
 
-/// `"dependencies": { ... }` and its dev, peer and optional kin in a `package.json`.
-static NPM_TABLE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r#""(?:dev|peer|optional)?[dD]ependencies"\s*:\s*\{([^{}]*)\}"#).ok()
-});
+    /// `"dependencies": { ... }` and its dev, peer and optional kin in a `package.json`.
+    static NPM_TABLE: Option<Regex> = Regex::new(r#""(?:dev|peer|optional)?[dD]ependencies"\s*:\s*\{([^{}]*)\}"#).ok();
 
-static NPM_NAME: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r#""((?:@[a-z0-9._-]+/)?[a-z0-9._-]+)"\s*:"#).ok());
+    static NPM_NAME: Option<Regex> = Regex::new(r#""((?:@[a-z0-9._-]+/)?[a-z0-9._-]+)"\s*:"#).ok();
+}
 
 /// The facets of a transcript.
 pub fn facets_of(messages: &[Message]) -> Facets {
@@ -144,7 +138,7 @@ pub fn facets_of(messages: &[Message]) -> Facets {
                 }
             }
             Message::Tool { content, .. } => dependencies_of(content, &mut facets),
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
     facets
@@ -205,7 +199,7 @@ fn dependencies_of(text: &str, facets: &mut Facets) {
         npm_dependencies(text, facets);
     }
     if (text.contains("use ") || text.contains("extern crate"))
-        && let Some(re) = USE_CRATE.as_ref()
+        && let Some(re) = USE_CRATE.with(Clone::clone)
     {
         for found in re.captures_iter(text) {
             let name = &found[1];
@@ -218,12 +212,14 @@ fn dependencies_of(text: &str, facets: &mut Facets) {
 
 /// The dependency tables of a `Cargo.toml` in `text`.
 fn cargo_dependencies(text: &str, facets: &mut Facets) {
-    let (Some(header), Some(key)) = (TOML_HEADER.as_ref(), TOML_KEY.as_ref()) else {
+    let (Some(header), Some(key)) = (TOML_HEADER.with(Clone::clone), TOML_KEY.with(Clone::clone))
+    else {
         return;
     };
+    let prefix = LINE_PREFIX.with(Clone::clone);
     let mut in_table = false;
     for line in text.lines() {
-        let line = match LINE_PREFIX.as_ref() {
+        let line = match &prefix {
             Some(prefix) => prefix.replace(line, ""),
             None => line.into(),
         };
@@ -254,7 +250,8 @@ fn is_dependency_table(table: &str) -> bool {
 
 /// The dependency tables of a `package.json` in `text`.
 fn npm_dependencies(text: &str, facets: &mut Facets) {
-    let (Some(table), Some(name)) = (NPM_TABLE.as_ref(), NPM_NAME.as_ref()) else {
+    let (Some(table), Some(name)) = (NPM_TABLE.with(Clone::clone), NPM_NAME.with(Clone::clone))
+    else {
         return;
     };
     for found in table.captures_iter(text) {

@@ -389,6 +389,8 @@ impl CoderAgent {
             .max_parallel(env.settings.max_parallel_tool_calls)
             // How a run waits on a model that refused it (ADR 0067).
             .model_parking(env.settings.model_parking)
+            // Whether a run asks before it switches model, gateway or wire (ADR 0097).
+            .model_switch_confirm(env.settings.model_switch_confirm)
             // The access tier of the message: tools above it are not shown and not run.
             .tool_source(crate::tier::TierSource::new(
                 env.notes.clone(),
@@ -1067,6 +1069,7 @@ fn person_sayings(state: &Conversation, inbox: &[Inbound]) -> Vec<Heard> {
                     });
                 }
             }
+            Message::ToolsAdded { .. } => {}
         }
     }
     // A message the run has read is in its history already (and is not the newest again). The
@@ -1211,7 +1214,7 @@ fn consents_in(
                     found.extend(consent(call, &message.text(), false));
                 }
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
     // The run is parked on a question of the tool: the first message of the inbox is its answer.
@@ -1283,7 +1286,7 @@ fn pushed_branches(state: &Conversation) -> Vec<PushedBranch> {
                 // An error result is still a result: it uses up its call.
                 answers.next();
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
     pushed

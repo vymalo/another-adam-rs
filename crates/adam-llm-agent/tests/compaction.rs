@@ -3,8 +3,10 @@
 //! provider rejects as too long is compacted and tried once more.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus, Store};
@@ -278,7 +280,7 @@ impl adam_llm_agent::ToolSource for DocsSource {
         let mut held = Vec::new();
         for tool in tools {
             if ctx.removed_tools().iter().any(|removed| removed == tool) {
-                held.push(adam_llm_agent::Withheld::new(
+                held.push(adam_llm_agent::Withheld::unlisted(
                     *tool,
                     format!("`{tool}` is not available in this conversation now"),
                 ));
@@ -286,7 +288,7 @@ impl adam_llm_agent::ToolSource for DocsSource {
             }
             if !self.loaded(ctx) {
                 if *tool == "docs__search" || *tool == "docs__read" || *tool == "docs__page" {
-                    held.push(adam_llm_agent::Withheld::new(
+                    held.push(adam_llm_agent::Withheld::unlisted(
                         *tool,
                         format!("`{tool}` is not loaded for this run"),
                     ));
@@ -301,7 +303,7 @@ impl adam_llm_agent::ToolSource for DocsSource {
                 continue;
             }
             if self.shrunk && *tool == "docs__read" {
-                held.push(adam_llm_agent::Withheld::new(
+                held.push(adam_llm_agent::Withheld::unlisted(
                     *tool,
                     format!("`{tool}` is not loaded for this run"),
                 ));
@@ -420,42 +422,42 @@ fn reported(mut response: ModelResponse, input: u64) -> ModelResponse {
 struct Arm {
     inner: Arc<MockModel>,
     store: Arc<FaultyStore>,
-    run: Mutex<Option<RunId>>,
-    on: Mutex<Option<(usize, bool)>>,
+    run: Cell<Option<RunId>>,
+    on: Cell<Option<(usize, bool)>>,
     calls: AtomicUsize,
     /// The context window the model says it has once it was changed (`0`: the mock's).
     window: AtomicU64,
     /// After the call number `.0`, the window becomes `.1`.
-    flip: Mutex<Option<(usize, u64)>>,
-    rt: OnceLock<Runtime>,
+    flip: Cell<Option<(usize, u64)>>,
+    rt: OnceCell<Runtime>,
     /// For each model call, how many compactions the store held when it was made.
-    committed: Mutex<Vec<usize>>,
+    committed: Cell<Vec<usize>>,
 }
 
 impl Arm {
     /// Note what the store holds of the run now: a call made inside a transition sees the state of
     /// the transition before.
     async fn look(&self) {
-        let (Some(rt), Some(run)) = (self.rt.get(), *self.run.lock().unwrap()) else {
+        let (Some(rt), Some(run)) = (self.rt.get(), self.run.get()) else {
             return;
         };
         let view = rt.view(run).await.expect("view").expect("run exists");
         // Not while holding the lock: the join reads the store.
         let compactions = conversation(rt, &view).await.compactions.len();
-        self.committed.lock().unwrap().push(compactions);
+        self.committed.with(|state| state.push(compactions));
     }
 
     fn armed(&self) {
         let n = self.calls.fetch_add(1, SeqCst);
-        if let Some((at, window)) = *self.flip.lock().unwrap()
+        if let Some((at, window)) = self.flip.get()
             && n == at
         {
             self.window.store(window, SeqCst);
         }
-        let Some((on, after_apply)) = *self.on.lock().unwrap() else {
+        let Some((on, after_apply)) = self.on.get() else {
             return;
         };
-        let Some(run) = *self.run.lock().unwrap() else {
+        let Some(run) = self.run.get() else {
             return;
         };
         if n == on {
@@ -521,13 +523,13 @@ impl Rig {
         let arm = Arc::new(Arm {
             inner: mock.clone(),
             store: store.clone(),
-            run: Mutex::new(None),
-            on: Mutex::new(None),
+            run: Cell::new(None),
+            on: Cell::new(None),
             calls: AtomicUsize::new(0),
             window: AtomicU64::new(0),
-            flip: Mutex::new(None),
-            rt: OnceLock::new(),
-            committed: Mutex::new(Vec::new()),
+            flip: Cell::new(None),
+            rt: OnceCell::new(),
+            committed: Cell::new(Vec::new()),
         });
         let model: DynModel = arm.clone();
         let agent = configure(
@@ -567,12 +569,12 @@ impl Rig {
     }
 
     fn lose_the_commit_after_call(&self, call: usize, after_apply: bool) {
-        *self.arm.on.lock().unwrap() = Some((call, after_apply));
+        self.arm.on.set(Some((call, after_apply)));
     }
 
     /// After the model call number `call` (0-based) the model says its window is `window`.
     fn change_the_window_after_call(&self, call: usize, window: u64) {
-        *self.arm.flip.lock().unwrap() = Some((call, window));
+        self.arm.flip.set(Some((call, window)));
     }
 
     async fn start_in(&self, conversation: Option<&str>) -> RunId {
@@ -581,7 +583,7 @@ impl Rig {
             .start("llm", user_message("go"), conversation)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -596,7 +598,7 @@ impl Rig {
             .start("llm", user_message(task), None)
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(run);
+        self.arm.run.set(Some(run));
         run
     }
 
@@ -1062,10 +1064,12 @@ async fn a_transiently_withheld_tool_is_not_a_removal() {
     );
 }
 
-/// A load whose tools the tier hides on the request after it records no growth: the final request
-/// did not carry them.
+/// A load whose tools the tier hides on the request after it still appends them: the array of a run
+/// only grows and never loses a tool to the tier (ADR 0097; this test said the request did not grow,
+/// because the tier took the tools out of it). The tier leaves them out of the allowed set, and a
+/// call to one is refused.
 #[tokio::test]
-async fn a_load_whose_tools_are_all_hidden_records_no_growth() {
+async fn a_load_whose_tools_are_all_hidden_still_appends_them() {
     let rig = Rig::with(MockModel::new(), BUDGET, |b| {
         with_docs(b, Arc::new(AtomicBool::new(false)), false, false, true)
     });
@@ -1073,13 +1077,27 @@ async fn a_load_whose_tools_are_all_hidden_records_no_growth() {
     rig.mock
         .push_tool_calls(vec![call("c0", "load__group__docs", json!({}))])
         .push_text("done");
-    let (_, state) = rig.finish(run).await;
+    let (requests, state) = rig.finish(run).await;
     assert_eq!(state.loaded.len(), 1);
-    assert!(
-        state.tools_appended.is_empty(),
-        "the request did not grow: {:?}",
-        state.tools_appended
+    assert_eq!(
+        state.tools_appended,
+        [1],
+        "the request after the load grew by a suffix"
     );
+    let first: Vec<&str> = requests[0].tools.iter().map(|t| t.name.as_str()).collect();
+    let second: Vec<&str> = requests[1].tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(
+        second[..first.len()],
+        first[..],
+        "a suffix, nothing inserted"
+    );
+    assert!(second.contains(&"docs__page"));
+    match &requests[1].tool_choice {
+        ToolChoice::Allowed(allowed) => assert!(!allowed.iter().any(|n| n.starts_with("docs__"))),
+        // The closing turn: the choice is `none`, which allows nothing either.
+        ToolChoice::None => {}
+        other => panic!("the hidden members are not allowed: {other:?}"),
+    }
 }
 
 /// A tier hide and a shrink in one run: the shrunk member is removed, the tier-hidden one is not
@@ -1118,10 +1136,13 @@ async fn a_tier_hide_and_a_shrink_in_one_run() {
     assert!(text.contains("docs__page-out"), "{text}");
 }
 
-/// A task-loaded member the tier hides is permanent: it would otherwise appear later at its
-/// registration position, an insertion rather than a suffix (ADR 0044, decision 1).
+/// A task-loaded member the tier hides on one message is no removal either (ADR 0097): it is in
+/// the array from the first call, the tier only leaves it out of that message's allowed set and
+/// refuses a call to it, and the recap and the later requests still have it. This test said the
+/// hide was permanent, because a member that came back would have been an insertion in the array;
+/// the array is fixed now, so nothing can be inserted.
 #[tokio::test]
-async fn a_task_loaded_tier_hide_is_permanent() {
+async fn a_task_loaded_tier_hide_removes_nothing() {
     let transient = Arc::new(AtomicBool::new(true));
     let rig = Rig::with(MockModel::new(), BUDGET, |b| {
         with_docs(b, Arc::clone(&transient), false, true, false)
@@ -1138,23 +1159,34 @@ async fn a_task_loaded_tier_hide_is_permanent() {
         .push_text("done");
     let (requests, state) = rig.finish(run).await;
     assert!(
-        state.removed_tools.iter().any(|tool| tool == "docs__page"),
-        "the tier-hidden task member is removed: {:?}",
+        state.removed_tools.is_empty(),
+        "a tier hide removes nothing: {:?}",
         state.removed_tools
     );
+    let names = |request: &ModelRequest| -> Vec<String> {
+        request.tools.iter().map(|t| t.name.clone()).collect()
+    };
+    assert!(
+        names(&requests[0]).iter().any(|n| n == "docs__page"),
+        "the hidden member is in the array of the first request"
+    );
+    match &requests[0].tool_choice {
+        ToolChoice::Allowed(allowed) => assert!(!allowed.iter().any(|n| n == "docs__page")),
+        other => panic!("the tier narrows the choice, not the array: {other:?}"),
+    }
     let marker = state.messages[0].text();
-    assert!(!marker.contains("docs__page"), "{marker}");
+    assert!(marker.contains("docs__page"), "{marker}");
     let text = requests
         .iter()
         .flat_map(|request| request.messages.iter())
         .map(Message::text)
         .collect::<Vec<_>>()
         .join("\n");
+    assert!(text.contains("docs__page-out"), "{text}");
     assert!(
-        text.contains("not available in this conversation now"),
-        "the removed member is refused: {text}"
+        !text.contains("not available in this conversation now"),
+        "it was never refused as removed: {text}"
     );
-    assert!(!text.contains("docs__page-out"), "{text}");
 }
 
 /// A group the task's keywords loaded is journaled on the first turn, so the recap names it, and
@@ -1252,7 +1284,7 @@ fn assert_paired(messages: &[Message]) {
                 );
                 open.retain(|id| id != call_id);
             }
-            Message::User { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } => {}
         }
     }
 }
@@ -1404,7 +1436,7 @@ impl Rig {
             )
             .await
             .expect("start");
-        *self.arm.run.lock().unwrap() = Some(session);
+        self.arm.run.set(Some(session));
         session
     }
 }
@@ -1965,7 +1997,7 @@ async fn a_compaction_is_committed_before_the_model_is_asked_again() {
     script_one_compaction(&rig.mock, "S");
     let run = rig.start().await;
     let _ = rig.finish(run).await;
-    let seen = rig.arm.committed.lock().unwrap().clone();
+    let seen = rig.arm.committed.get();
     assert_eq!(seen.len(), 8, "{seen:?}");
     assert_eq!(
         seen[4], 0,

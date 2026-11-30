@@ -145,3 +145,14 @@ open and close one issue on `main`, runs one at a time under its own `ci-coverag
 waiting runs are kept rather than replaced and each commit's run still reaches a verdict. The gate (decision 4(a),
 as amended by item 2 of ANR-1195) does not read `ci.yml` and is unchanged, and `coder.yml`'s group is unchanged:
 only its release commits and manual dispatches are per-sha.
+
+## Amended 2026-11-29: the gate waits for the job that pushes, and a check holds the name
+
+`coder.yml` split its image job in two (#675): `build and smoke-test the image` (`image`) and `push the image once the
+checks pass` (`image-push`). The gate still waited for the old name, `build, smoke-test and push the image`, which no
+longer existed, so v0.8.0 failed it although the push run had passed (run 46302009000). The gate now waits for
+`push the image once the checks pass`, which runs only after the build, the smoke tests and the compose e2e passed. The
+jobs API offers the `name` and nothing stabler, so the name is a contract, noted in both files, and
+`tools/release/check-gate-job.sh` (ci.yml's `fmt` job) fails when `coder.yml` has no job named as `release.yml`'s `JOB:`.
+The release builds its own image from the tag's commit, so nothing later reads `sha-<7>`. `coder.yml`'s concurrency is
+unchanged: the release commit already has a group of its own, and the v0.8.0 push run was not cancelled.

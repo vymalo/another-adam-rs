@@ -50,6 +50,10 @@ pub struct SiMemoryHandle {
     /// runs read. `None` is L1 alone, which is a working deployment (ADR 0081 decision 11).
     l2: Option<Arc<dyn Memory>>,
     audience: Option<Audience>,
+    /// The attempts this process's runs recorded, for the outcome observer ([`Self::with_outcomes`]).
+    tracker: Arc<crate::si_observer::Tracker>,
+    /// Whether the deployment's check tool reports to an outcome observer.
+    outcomes: bool,
 }
 
 /// How a handle names the caller of one call.
@@ -78,7 +82,30 @@ impl SiMemoryHandle {
             caller: Arc::new(caller),
             l2: None,
             audience: None,
+            tracker: Arc::default(),
+            outcomes: false,
         }
+    }
+
+    /// The same handle with an **outcome observer** (ADR 0081 decision 7): the assembly adds
+    /// [`SiOutcomeObserver`](crate::SiOutcomeObserver) to the root agent's plugins, and a check tool
+    /// that calls [`emit_check_outcome`](crate::emit_check_outcome) stamps the attempts the run
+    /// recorded before it. Without this nothing stamps, and `si_record` tracks nothing.
+    #[must_use]
+    pub fn with_outcomes(mut self) -> Self {
+        self.outcomes = true;
+        self
+    }
+
+    /// The outcome observer, when [`with_outcomes`](Self::with_outcomes) asked for one.
+    #[must_use]
+    pub fn outcome_observer(&self) -> Option<Arc<dyn adam_plugin::Plugin>> {
+        self.outcomes.then(|| {
+            Arc::new(crate::si_observer::SiOutcomeObserver::new(
+                Arc::clone(&self.memory),
+                Arc::clone(&self.tracker),
+            )) as Arc<dyn adam_plugin::Plugin>
+        })
     }
 
     /// The same handle reading the deployment's L2 as well: the lessons of `audience` come back
@@ -211,9 +238,10 @@ impl Tool for SiRecord {
             Ok(text) => text,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
+        let attempt = AttemptId::for_call(ctx.run_id(), ctx.call_id());
         let draft = AttemptDraft::new(
             root_cause,
-            AttemptId::for_call(ctx.run_id(), ctx.call_id()),
+            attempt.clone(),
             Provenance::new(ctx.run_id(), ctx.conversation_id().unwrap_or("-")),
         );
         let draft = match optional_text(&args, "remedy") {
@@ -231,17 +259,23 @@ impl Tool for SiRecord {
             Ok(None) => draft,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
-        match self
-            .handle
-            .memory
-            .record(&self.handle.scope_for(ctx), draft)
-            .await
-        {
-            Ok(problem) => Ok(ToolOutput::text(format!(
-                "recorded: {} now holds {} attempt(s)",
-                problem.root_cause,
-                problem.attempts.len()
-            ))),
+        let scope = self.handle.scope_for(ctx);
+        match self.handle.memory.record(&scope, draft).await {
+            Ok(problem) => {
+                if self.handle.outcomes {
+                    self.handle.tracker.recorded(
+                        &ctx.run_id().to_string(),
+                        ctx.call_id(),
+                        attempt,
+                        scope,
+                    );
+                }
+                Ok(ToolOutput::text(format!(
+                    "recorded: {} now holds {} attempt(s)",
+                    problem.root_cause,
+                    problem.attempts.len()
+                )))
+            }
             Err(error) => Err(refuse(error)),
         }
     }

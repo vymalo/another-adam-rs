@@ -168,8 +168,9 @@ pub use memory::InMemoryPushStore;
 
 #[cfg(feature = "test-util")]
 mod memory {
+    use adam_cell::Cell;
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use adam_core::time::Timestamp;
@@ -181,7 +182,7 @@ mod memory {
     /// server and a second server "after a restart".
     #[derive(Clone, Default)]
     pub struct InMemoryPushStore {
-        inner: Arc<Mutex<BTreeMap<(String, String), Slot>>>,
+        inner: Arc<Cell<BTreeMap<(String, String), Slot>>>,
     }
 
     struct Slot {
@@ -201,58 +202,56 @@ mod memory {
             Self::default()
         }
 
-        fn lock(&self) -> MutexGuard<'_, BTreeMap<(String, String), Slot>> {
-            self.inner.lock().unwrap_or_else(PoisonError::into_inner)
-        }
-
         /// Every record, for a test to look at.
         pub fn records(&self) -> Vec<PushRecord> {
-            self.lock().values().map(|s| s.record.clone()).collect()
+            self.inner
+                .read(|state| state.values().map(|s| s.record.clone()).collect())
         }
     }
 
     #[async_trait]
     impl PushStore for InMemoryPushStore {
         async fn put(&self, new: NewPushConfig) -> Result<PushRecord, PushStoreError> {
-            let mut slots = self.lock();
-            let key = (new.task_id.clone(), new.id.clone());
-            let version = slots.get(&key).map_or(1, |s| s.record.version + 1);
-            let record = PushRecord {
-                task_id: new.task_id,
-                id: new.id,
-                owner: new.owner,
-                config: new.config,
-                cursor: new.cursor,
-                state: PushState::Active,
-                attempts: 0,
-                last_error: None,
-                next_attempt_at: adam_core::store::now(),
-                version,
-            };
-            slots.insert(
-                key,
-                Slot {
-                    record: record.clone(),
-                    lease_until: None,
-                },
-            );
-            Ok(record)
+            self.inner.with(|slots| {
+                let key = (new.task_id.clone(), new.id.clone());
+                let version = slots.get(&key).map_or(1, |s| s.record.version + 1);
+                let record = PushRecord {
+                    task_id: new.task_id,
+                    id: new.id,
+                    owner: new.owner,
+                    config: new.config,
+                    cursor: new.cursor,
+                    state: PushState::Active,
+                    attempts: 0,
+                    last_error: None,
+                    next_attempt_at: adam_core::store::now(),
+                    version,
+                };
+                slots.insert(
+                    key,
+                    Slot {
+                        record: record.clone(),
+                        lease_until: None,
+                    },
+                );
+                Ok(record)
+            })
         }
 
         async fn list(&self, task_id: &str) -> Result<Vec<PushRecord>, PushStoreError> {
-            Ok(self
-                .lock()
-                .range((task_id.to_owned(), String::new())..)
-                .take_while(|((t, _), _)| t == task_id)
-                .map(|(_, s)| s.record.clone())
-                .collect())
+            Ok(self.inner.read(|slots| {
+                slots
+                    .range((task_id.to_owned(), String::new())..)
+                    .take_while(|((t, _), _)| t == task_id)
+                    .map(|(_, s)| s.record.clone())
+                    .collect()
+            }))
         }
 
         async fn delete(&self, task_id: &str, id: &str) -> Result<bool, PushStoreError> {
             Ok(self
-                .lock()
-                .remove(&(task_id.to_owned(), id.to_owned()))
-                .is_some())
+                .inner
+                .with(|slots| slots.remove(&(task_id.to_owned(), id.to_owned())).is_some()))
         }
 
         async fn claim_due(
@@ -263,26 +262,27 @@ mod memory {
             limit: usize,
         ) -> Result<Vec<PushRecord>, PushStoreError> {
             let until = now + adam_core::time::span_of(ttl);
-            let mut slots = self.lock();
-            let mut due: Vec<_> = slots
-                .iter()
-                .filter(|(_, s)| {
-                    s.record.state == PushState::Active
-                        && s.record.next_attempt_at <= now
-                        && s.lease_until.is_none_or(|l| l <= now)
-                })
-                .map(|(k, s)| (s.record.next_attempt_at, k.clone()))
-                .collect();
-            due.sort();
-            due.truncate(limit);
-            Ok(due
-                .into_iter()
-                .filter_map(|(_, key)| {
-                    let slot = slots.get_mut(&key)?;
-                    slot.lease_until = Some(until);
-                    Some(slot.record.clone())
-                })
-                .collect())
+            self.inner.with(|slots| {
+                let mut due: Vec<_> = slots
+                    .iter()
+                    .filter(|(_, s)| {
+                        s.record.state == PushState::Active
+                            && s.record.next_attempt_at <= now
+                            && s.lease_until.is_none_or(|l| l <= now)
+                    })
+                    .map(|(k, s)| (s.record.next_attempt_at, k.clone()))
+                    .collect();
+                due.sort();
+                due.truncate(limit);
+                Ok(due
+                    .into_iter()
+                    .filter_map(|(_, key)| {
+                        let slot = slots.get_mut(&key)?;
+                        slot.lease_until = Some(until);
+                        Some(slot.record.clone())
+                    })
+                    .collect())
+            })
         }
 
         async fn commit(
@@ -292,22 +292,23 @@ mod memory {
             expected_version: u64,
             progress: PushProgress,
         ) -> Result<PushRecord, PushStoreError> {
-            let mut slots = self.lock();
-            let slot = slots
-                .get_mut(&(task_id.to_owned(), id.to_owned()))
-                .ok_or(PushStoreError::NotFound)?;
-            if slot.record.version != expected_version {
-                return Err(PushStoreError::Conflict);
-            }
-            let r = &mut slot.record;
-            r.state = progress.state;
-            r.cursor = progress.cursor;
-            r.attempts = progress.attempts;
-            r.last_error = progress.last_error;
-            r.next_attempt_at = progress.next_attempt_at;
-            r.version += 1;
-            slot.lease_until = None;
-            Ok(slot.record.clone())
+            self.inner.with(|slots| {
+                let slot = slots
+                    .get_mut(&(task_id.to_owned(), id.to_owned()))
+                    .ok_or(PushStoreError::NotFound)?;
+                if slot.record.version != expected_version {
+                    return Err(PushStoreError::Conflict);
+                }
+                let r = &mut slot.record;
+                r.state = progress.state;
+                r.cursor = progress.cursor;
+                r.attempts = progress.attempts;
+                r.last_error = progress.last_error;
+                r.next_attempt_at = progress.next_attempt_at;
+                r.version += 1;
+                slot.lease_until = None;
+                Ok(slot.record.clone())
+            })
         }
     }
 }

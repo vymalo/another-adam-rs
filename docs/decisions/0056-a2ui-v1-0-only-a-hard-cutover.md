@@ -132,7 +132,7 @@ the card.
    layer pins in its last slice (sys ADR 0075).
 10. **What changes in the docs and the skill** (slice A2, in the same pull request as the code, Rule 10): the crate
     READMEs of `adam-a2a`, `adam-a2a-runtime` and `adam-ui` (the constants, `A2UI_VERSION`, the capability lookup,
-    the catalog's shape, the vendored schemas), `docs/reference/a2a-server.md`, `docs/guides/testing.md` (the scripts'
+    the catalog's shape, the vendored schemas), `docs/reference/a2a-server.md`, `docs/how-to/testing.md` (the scripts'
     A2UI lines) and the skill `adam-a2a-extensions` (its description, the table row and the URI list say A2UI v1.0
     and `ui-catalog/v2`, and it names this ADR). The consumers pick the skill up with `npx skills update`.
 

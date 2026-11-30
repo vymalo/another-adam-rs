@@ -220,6 +220,7 @@ mod folder;
 mod lesson;
 mod lesson_memory;
 mod memory;
+mod pass;
 mod promotion;
 mod reviewer;
 mod scope;
@@ -240,6 +241,10 @@ pub use lesson::{
 };
 pub use lesson_memory::{InProcessLessonStore, InProcessMemory};
 pub use memory::InProcessSiMemory;
+pub use pass::{
+    BuiltinPass, Deferral, DynPromotionPass, PassError, PassInput, PassReport, PromotionPass,
+    l1_label,
+};
 pub use promotion::{
     Candidate, PlainRate, PromotionPolicy, SuccessScore, WilsonLowerBound, candidates, evidence,
     wilson_lower_bound,

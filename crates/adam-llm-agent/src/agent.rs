@@ -1,9 +1,10 @@
 //! [`LlmAgent`]: the durable model <-> tools loop.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_budget::{Admission, Ask, ConversationId, DynAdmission, Permit, Pool, Refused};
@@ -71,6 +72,10 @@ use crate::sessions::{
     SUBAGENT_READ, SUBAGENT_SEND, SUBAGENT_START, check_report, is_due, report_call_id,
     report_correction,
 };
+use crate::switch::{
+    CallBinding, LastCall, MODEL_SWITCH_TOOL, PendingSwitch, SwitchDecision, SwitchKind,
+    SwitchOrigin, SwitchRecord, classify,
+};
 
 /// Whether the history holds a call that started a session or sent to one.
 fn has_started_session(state: &Conversation) -> bool {
@@ -97,12 +102,12 @@ async fn apply_sources(
     request: &mut ModelRequest,
     inject: bool,
 ) -> Sourced {
-    let (notes, offered, carried) = match source_ctx {
+    let (notes, offered, carried, restricted) = match source_ctx {
         Some(source_ctx) => offered_by(sources, source_ctx, narrowing, request).await,
         None => {
             // No sources, but a session's `tools` and `deny_tools` hold all the same.
             narrowing.retain(&mut request.tools);
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
         }
     };
     let own = order::prepare(&mut request.tools, inject);
@@ -111,19 +116,129 @@ async fn apply_sources(
         own_order: own,
         offered,
         carried,
+        restricted,
     }
 }
 
 /// What [`apply_sources`] read of the request: the notes of the sources, the tools whose schema has
-/// `after_previous`, and the loaded tools the request carried **before** and **after** a source
-/// withheld any. The two sets differ when the access tier hides a loaded tool on this message:
-/// that is not a removal, so only the final set decides a growth, and only the first decides what
-/// the run no longer holds.
+/// `after_previous`, the loaded tools the request carried **before** and **after** a source
+/// withheld any, and the tools a source **restricts** on this message. A restricted tool stays in
+/// `request.tools` (the array of a run is never edited, ADR 0097); a tool a source does not offer
+/// is already out of it.
 struct Sourced {
     notes: Vec<ToolNote>,
     own_order: Vec<String>,
     offered: Vec<String>,
     carried: Vec<String>,
+    restricted: Vec<String>,
+}
+
+/// Whether the wire takes a tool added after a run's first call as a suffix of the tools array
+/// (`true`) or as a record in the input (`false`). The match is closed on purpose: a new wire
+/// fails to compile here until its cache rule is written down (ADR 0097, decision 4).
+///
+/// * Chat Completions has no place in the history for a tool: the array grows by a suffix, which
+///   the provider's prefix cache survives as a tail (`tools_appended` records the turn).
+/// * Responses keeps the array whole and declares the tool in an `additional_tools` item.
+/// * Anthropic (slice W5) takes a suffix of the array too, and its client marks the tools the
+///   history records as added (`Message::ToolsAdded`) `defer_loading: true` when it has a tool
+///   search tool, which keeps the cache (a deferred tool is not in the prefix); without one the
+///   suffix costs what it costs on chat.
+fn additions_extend_array(wire: adam_model::Wire) -> bool {
+    match wire {
+        adam_model::Wire::Chat | adam_model::Wire::Anthropic => true,
+        adam_model::Wire::Responses => false,
+    }
+}
+
+/// The tools array a request of this run sends: the run's fixed array and, on a wire whose
+/// additions extend the array, what the history records as added.
+fn sent_array(fixed: &[ToolSpec], added: &[ToolSpec], wire: adam_model::Wire) -> Vec<ToolSpec> {
+    let mut out = fixed.to_vec();
+    if additions_extend_array(wire) {
+        out.extend(added.iter().cloned());
+    }
+    out
+}
+
+/// What a model call's tools are, once the sources have said what they offer now.
+struct Settled {
+    /// The array to send.
+    array: Vec<ToolSpec>,
+    /// The array the run starts with, when this is its first call (or the first since a journal
+    /// that did not record one): to be written to [`Conversation::fixed_tools`].
+    fixed: Option<Vec<ToolSpec>>,
+    /// The tools this call adds to what the run had: recorded in the history, in front of the
+    /// answer, as [`Message::ToolsAdded`].
+    added: Vec<ToolSpec>,
+    /// The choice to send: the request's own, narrowed to the allowed set when a source restricts.
+    choice: ToolChoice,
+    /// The names of every tool the model has (the array and what was added), for the carried set.
+    in_play: Vec<String>,
+    /// Whether the array this request sends is longer than the one before it.
+    grew: bool,
+}
+
+/// Decide the tools of one model call (ADR 0097, decision 4): `current` is what the sources offer
+/// now, `restricted` what they hold back without taking it out of the array.
+///
+/// * First call: the array is `current`, and it is the run's from here on.
+/// * Later: the array is the fixed one; a tool in `current` that the run does not have is an
+///   **addition**, never an insertion; a tool the sources stopped offering stays listed and its
+///   call is refused.
+/// * Restriction: the allowed set is every tool in play that the sources still offer and do not
+///   restrict. The model is not told: it is the choice that narrows, on the wire that has the
+///   member, and the refusal at call time on every wire.
+fn settle_tools(
+    current: &[ToolSpec],
+    restricted: &[String],
+    fixed: &[ToolSpec],
+    added_before: &[ToolSpec],
+    wire: adam_model::Wire,
+    choice: &ToolChoice,
+) -> Settled {
+    let (base, added, first) = if fixed.is_empty() {
+        (current.to_vec(), Vec::new(), true)
+    } else {
+        let known = |name: &str| {
+            fixed
+                .iter()
+                .chain(added_before)
+                .any(|spec| spec.name == name)
+        };
+        let added: Vec<ToolSpec> = current
+            .iter()
+            .filter(|spec| !known(&spec.name))
+            .cloned()
+            .collect();
+        (fixed.to_vec(), added, false)
+    };
+    let mut all_added: Vec<ToolSpec> = added_before.to_vec();
+    all_added.extend(added.iter().cloned());
+    let array = sent_array(&base, &all_added, wire);
+    let in_play: Vec<String> = base
+        .iter()
+        .chain(all_added.iter())
+        .map(|spec| spec.name.clone())
+        .collect();
+    let allowed: Vec<String> = in_play
+        .iter()
+        .filter(|name| current.iter().any(|spec| &spec.name == *name) && !restricted.contains(name))
+        .cloned()
+        .collect();
+    let choice = match choice {
+        ToolChoice::Auto if !in_play.is_empty() && allowed.is_empty() => ToolChoice::None,
+        ToolChoice::Auto if allowed.len() < in_play.len() => ToolChoice::Allowed(allowed),
+        other => other.clone(),
+    };
+    Settled {
+        grew: !added.is_empty() && additions_extend_array(wire),
+        fixed: first.then(|| base.clone()),
+        added,
+        array,
+        choice,
+        in_play,
+    }
 }
 
 /// The loaded tools `request` carries, in the run's load order.
@@ -169,7 +284,7 @@ async fn offered_by(
     source_ctx: &SourceCtx,
     narrowing: &SessionNarrowing,
     request: &mut ModelRequest,
-) -> (Vec<ToolNote>, Vec<String>, Vec<String>) {
+) -> (Vec<ToolNote>, Vec<String>, Vec<String>, Vec<String>) {
     let (more, notes) = offered(sources, source_ctx, &request.tools).await;
     request.tools.extend(more);
     // What a source has already given the run during itself goes at the end, after everything:
@@ -194,10 +309,18 @@ async fn offered_by(
     // What a source holds back is not shown, the agent's own tools included.
     let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     let held = withheld(narrowing, sources, source_ctx, &names).await;
-    if !held.is_empty() {
+    // A tool a source does not offer leaves the array; one it restricts stays in it, and the run
+    // refuses its call (and a wire with an allowed set leaves it out of the set): the tier and a
+    // mode narrow what may be called, never the array the cache was made from (ADR 0097).
+    let restricted: Vec<String> = held
+        .iter()
+        .filter(|h| !h.is_unlisted())
+        .map(|h| h.tool.clone())
+        .collect();
+    if held.iter().any(Withheld::is_unlisted) {
         request
             .tools
-            .retain(|t| !held.iter().any(|h| h.tool == t.name));
+            .retain(|t| !held.iter().any(|h| h.is_unlisted() && h.tool == t.name));
     }
     let carried = carried_loaded(source_ctx, request);
     // What the sources add to the instructions (the agents a person mentioned).
@@ -207,7 +330,7 @@ async fn offered_by(
             _ => more,
         });
     }
-    (notes, offered, carried)
+    (notes, offered, carried, restricted)
 }
 
 /// The summary call of a compaction as the journal records it: the summary (none when the model said
@@ -328,8 +451,8 @@ fn does_work(session: &SessionSummary) -> bool {
     session.does_work()
 }
 use crate::source::{
-    DynToolSource, SourceCtx, ToolNote, ToolSource, appended_by, instructed, offered, refined,
-    withheld,
+    DynToolSource, SourceCtx, ToolNote, ToolSource, Withheld, appended_by, instructed, offered,
+    refined, withheld,
 };
 use crate::state::Extensions;
 use crate::step_io::StepIo;
@@ -457,7 +580,7 @@ struct Prepared {
     /// What the run's session narrows (ADR 0054 slice 3), checked **before** the sources' holds and
     /// whether or not the agent has sources.
     narrowing: Arc<SessionNarrowing>,
-    unjournaled: Arc<Mutex<SandboxUsage>>,
+    unjournaled: Arc<Cell<SandboxUsage>>,
     /// A person can approve a call of this run ([`CallFacts::approvable`]).
     approvable: bool,
 }
@@ -495,7 +618,7 @@ enum Finished {
     /// The recorded outcome of the call's step.
     Ran {
         outcome: Box<Result<HookedOutput, ToolError>>,
-        unjournaled: Arc<Mutex<SandboxUsage>>,
+        unjournaled: Arc<Cell<SandboxUsage>>,
         live: Live,
     },
 }
@@ -1321,6 +1444,25 @@ struct Recorded {
     /// Absent when it did not, and in journals written before it existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     grew: bool,
+    /// The tools array this call fixed for the run, when it was the run's first (or the first
+    /// since a journal that held none): the transition writes it to
+    /// [`Conversation::fixed_tools`](crate::Conversation::fixed_tools). Absent on every later
+    /// call, and in journals written before it existed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "adam_model::stored_tools::optional"
+    )]
+    fixed: Option<Vec<ToolSpec>>,
+    /// The tools this call added to what the run had: the transition records them in the history
+    /// in front of the answer ([`Message::ToolsAdded`]), as the request carried them. Absent when
+    /// none, and in journals written before it existed.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
+    added: Vec<ToolSpec>,
     /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
     /// step itself: a replay that finds the step recorded asks no hook again, and the loop
     /// performs the action as its own journaled step after this one. Absent when no hook asked
@@ -1545,6 +1687,7 @@ pub struct LlmAgentBuilder {
     tool_retry: BTreeMap<String, RetryPolicy>,
     reasoning_effort: Option<ReasoningEffort>,
     model_parking: ModelParking,
+    switch_confirm: adam_model::SwitchConfirm,
     fallback: Option<ModelBinding>,
     choices: Vec<ModelBinding>,
     admission: Option<DynAdmission>,
@@ -1913,6 +2056,19 @@ impl LlmAgentBuilder {
         self
     }
 
+    /// Whether a run asks its person before its first call on another model, gateway or wire than
+    /// its last call's ([ADR 0097], decision 5): `On` (the default) parks the run on a question and
+    /// calls the new binding after a yes; `Off` says what the switch costs and goes on. A switch
+    /// nobody chose (the locked-model fallback) and a run nobody can answer never wait. See
+    /// [`crate::switch`].
+    ///
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    #[must_use]
+    pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
+        self.switch_confirm = confirm;
+        self
+    }
+
     /// How the step of a tool call reports what the tool was given and what it answered: the
     /// arguments on the report that starts the step, the result (or the error) on the one that ends
     /// it, each scrubbed by [`StepIo::redact`] and then cut to the contract's bounds (4 KiB in, 8 KiB
@@ -2069,10 +2225,11 @@ impl LlmAgentBuilder {
             tool_retry: self.tool_retry,
             reasoning_effort: self.reasoning_effort,
             model_parking: self.model_parking,
+            switch_confirm: self.switch_confirm,
             fallback: self.fallback,
             choices: self.choices.into(),
-            images_cache: Arc::new(Mutex::new(ImageCache::new())),
-            run_chars: Arc::new(Mutex::new(RunChars::default())),
+            images_cache: Arc::new(Cell::new(ImageCache::new())),
+            run_chars: Arc::new(Cell::new(RunChars::default())),
             admission: self.admission,
             hooks: Arc::new(self.hooks),
             max_run_continuations: self.max_run_continuations.min(MAX_RUN_CONTINUATIONS),
@@ -2303,16 +2460,18 @@ pub struct LlmAgent {
     reasoning_effort: Option<ReasoningEffort>,
     /// How a run waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     model_parking: ModelParking,
+    /// Whether a run asks before it calls another model, gateway or wire ([`LlmAgentBuilder::model_switch_confirm`]).
+    switch_confirm: adam_model::SwitchConfirm,
     /// The model a run continues on when its model is locked ([`LlmAgentBuilder::model_fallback`]).
     fallback: Option<ModelBinding>,
     /// The models a message may pick ([`LlmAgentBuilder::model_choices`]).
     choices: Arc<[ModelBinding]>,
     /// The bytes of the images already read and checked, by SHA-256, shared by every run of this
     /// agent: a turn reads an image file once, not once per model call.
-    images_cache: Arc<Mutex<ImageCache>>,
+    images_cache: Arc<Cell<ImageCache>>,
     /// The characters of each run's history as this worker last counted it: a turn counts only the
     /// messages appended since, not the whole transcript again.
-    run_chars: Arc<Mutex<RunChars>>,
+    run_chars: Arc<Cell<RunChars>>,
     /// The process's pools, when the deployment built some: every model call takes a seat of
     /// [`Pool::ModelCalls`] and every tool call one of [`Pool::ToolCalls`] (ADR 0065).
     admission: Option<DynAdmission>,
@@ -2378,6 +2537,8 @@ struct Absorbed {
     read: Option<String>,
     /// The approvals the person answered (ADR 0050, slice H8), in the order they were answered.
     approvals: Vec<ApprovalAnswer>,
+    /// The switches of model, gateway or wire the person answered (ADR 0097), decided.
+    switches: Vec<SwitchRecord>,
 }
 
 /// A person's answer to an approval, as [`Absorbed`] reports it.
@@ -2447,6 +2608,7 @@ impl LlmAgent {
             tool_retry: BTreeMap::new(),
             reasoning_effort: None,
             model_parking: ModelParking::default(),
+            switch_confirm: adam_model::SwitchConfirm::default(),
             fallback: None,
             choices: Vec::new(),
             admission: None,
@@ -2455,6 +2617,12 @@ impl LlmAgent {
             turn_keys: None,
             events: Vec::new(),
         }
+    }
+
+    /// Whether a run of this agent asks before it switches model, gateway or wire
+    /// ([`LlmAgentBuilder::model_switch_confirm`]).
+    pub fn model_switch_confirm(&self) -> adam_model::SwitchConfirm {
+        self.switch_confirm
     }
 
     /// How a run of this agent waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
@@ -2602,6 +2770,7 @@ impl LlmAgent {
         }
         let mut refusals = Vec::new();
         let mut approvals = Vec::new();
+        let mut switches = Vec::new();
         // The first message that the tool accepts answers the question; one it refuses leaves the
         // run parked on the question the tool asked in its place, and the next is read against that.
         while let Some(PendingWait::Question(q)) = &state.pending_wait {
@@ -2611,9 +2780,31 @@ impl LlmAgent {
                     refusals,
                     read,
                     approvals,
+                    switches,
                 };
             };
             let (call_id, tool, ui) = (q.call_id.clone(), q.tool.clone(), q.ui.clone());
+            // The question is a switch of model, gateway or wire (ADR 0097): a clear yes lets the
+            // call go to the new binding; any other answer keeps the old one when the deployment
+            // still serves it. No tool is asked, and no call is owed.
+            if let Some(pending) = state.pending_switch.take_if(|p| p.record.id == call_id) {
+                let mut record = pending.record;
+                state.pending_wait = None;
+                if approves(&answer) {
+                    record.decision = SwitchDecision::Confirmed;
+                } else {
+                    record.decision = SwitchDecision::Declined;
+                    if let Some(keep) = &record.keep {
+                        state.model_hold = Some(crate::switch::ModelHold {
+                            declined: record.to.model.clone(),
+                            keep: keep.clone(),
+                        });
+                    }
+                }
+                state.switches.push(record.clone());
+                switches.push(record);
+                continue;
+            }
             let given = |state: &mut Conversation, result: Message| {
                 state.pending_wait = None;
                 if state.pending_calls.first().is_some_and(|c| c.id == call_id) {
@@ -2703,6 +2894,7 @@ impl LlmAgent {
             refusals,
             read,
             approvals,
+            switches,
         }
     }
 
@@ -2910,8 +3102,14 @@ impl LlmAgent {
         let bound = if state.model_switch.is_some() {
             self.fallback.as_ref()
         } else {
-            context_model(&state.context)
-                .and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
+            // A refused switch keeps the run on the model it was on, while the context still names
+            // the one the person refused (ADR 0097).
+            let named = context_model(&state.context);
+            let alias = match (named, &state.model_hold) {
+                (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
+                _ => named,
+            };
+            alias.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
         };
         let mut live = match bound {
             Some(b) => LiveModel {
@@ -3063,6 +3261,149 @@ impl LlmAgent {
             Some(n) => self.max_parallel.min((n as usize).max(1)),
             None => self.max_parallel,
         }
+    }
+
+    /// What the next model call of this run would be made to.
+    fn binding_of(&self, state: &Conversation) -> CallBinding {
+        CallBinding {
+            model: self.live_model(state).alias.to_owned(),
+            wire: self.model.wire(),
+            endpoint: self.model.endpoint().map(str::to_owned),
+        }
+    }
+
+    /// Whether this agent can call the model `alias` (its own, a choice, or its fallback).
+    fn serves(&self, alias: &str) -> bool {
+        alias == self.model_alias
+            || self.choices.iter().any(|b| b.alias == alias)
+            || self.fallback.as_ref().is_some_and(|b| b.alias == alias)
+    }
+
+    /// A switch of model, gateway or wire, found against the last call of the run, before the next
+    /// one is made (ADR 0097, decision 5, amended 2026-11-29): the person is told what it costs, in
+    /// a step, and, with `MODEL_SWITCH_CONFIRM=on`, the run parks on a question and calls the new
+    /// binding only after a yes. `None` when there is no switch or it is decided, and the call goes
+    /// on. The notice is a journaled step (`switch:<turn>:<n>`): a replay neither tells nor asks
+    /// again, and no model call is made until the decision is in the state.
+    async fn switch_gate(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+    ) -> Result<Option<Flow>, AgentError> {
+        let Some(last) = state.last_call.clone() else {
+            return Ok(None);
+        };
+        let to = self.binding_of(state);
+        let Some(kind) = classify(&last.binding, &to) else {
+            return Ok(None);
+        };
+        // Decided already, for this very pair: a yes (or a notice) the call has not yet used.
+        if state.switches.last().is_some_and(|r| {
+            r.turn == state.turns
+                && r.from == last.binding
+                && r.to == to
+                && matches!(
+                    r.decision,
+                    SwitchDecision::Warned | SwitchDecision::Confirmed
+                )
+        }) {
+            return Ok(None);
+        }
+        let origin = match &state.model_switch {
+            Some(m) if m.from == last.binding.model && m.to == to.model => SwitchOrigin::Fallback,
+            _ => {
+                if context_model(&state.context).is_some_and(|c| c == to.model) {
+                    SwitchOrigin::Pick
+                } else {
+                    SwitchOrigin::Config
+                }
+            }
+        };
+        let ask = self.switch_confirm == adam_model::SwitchConfirm::On
+            // Nobody chose a fallback, nor the agent's own model that a later run goes back to
+            // (`Config` on the same gateway and wire): those are told, not asked.
+            && origin != SwitchOrigin::Fallback
+            && !(origin == SwitchOrigin::Config && kind == SwitchKind::Model)
+            && approvable(ctx, state);
+        let keep = (kind == SwitchKind::Model && self.serves(&last.binding.model))
+            .then(|| last.binding.model.clone());
+        let seen = SwitchRecord {
+            id: format!("switch:{}:{}", state.turns, state.switches.len()),
+            turn: state.turns,
+            from: last.binding.clone(),
+            to,
+            kind,
+            origin,
+            prompt_tokens: last.input_tokens,
+            cached_input_tokens: last.cached_input_tokens,
+            keep,
+            decision: if ask {
+                SwitchDecision::Asked
+            } else {
+                SwitchDecision::Warned
+            },
+        };
+        let id = seen.id.clone();
+        let emitter = ctx.emitter();
+        let told = seen.clone();
+        let recorded: Result<SwitchRecord, String> = ctx
+            .step(&id, move || async move {
+                let asked = told.decision == SwitchDecision::Asked;
+                let words = if asked {
+                    crate::switch::question(&told)
+                } else {
+                    crate::switch::warning(&told)
+                };
+                let state_of = if asked {
+                    StepState::Waiting
+                } else {
+                    StepState::Completed
+                };
+                emitter
+                    .emit(RunEvent::Step(
+                        StepEvent::new(
+                            told.id.clone(),
+                            StepKind::Tool,
+                            "Switching model",
+                            state_of,
+                        )
+                        .with_icon(StepIcon::Think)
+                        .with_detail(words.clone()),
+                    ))
+                    .await;
+                if asked {
+                    emitter
+                        .emit(RunEvent::Custom {
+                            kind: "input_required".into(),
+                            payload: json!({ "question": words, "call_id": told.id }),
+                        })
+                        .await;
+                }
+                Ok(told)
+            })
+            .await?;
+        let record = recorded.unwrap_or(seen);
+        tracing::info!(
+            run = %ctx.run_id(),
+            kind = record.kind.as_str(),
+            from = %record.from.model,
+            to = %record.to.model,
+            asked = record.decision == SwitchDecision::Asked,
+            "the run's next model call is on another binding"
+        );
+        if record.decision == SwitchDecision::Asked {
+            state.pending_wait = Some(PendingWait::Question(PendingQuestion {
+                call_id: record.id.clone(),
+                tool: MODEL_SWITCH_TOOL.into(),
+                question: crate::switch::question(&record),
+                ui: None,
+                stream: None,
+            }));
+            state.pending_switch = Some(PendingSwitch { record });
+            return Ok(Some(Flow::Park));
+        }
+        state.switches.push(record);
+        Ok(None)
     }
 
     /// A 402, the person's usage limit reached for the model the call named, takes the switch of a
@@ -3402,6 +3743,12 @@ impl LlmAgent {
                 answer: None,
             });
         }
+        // A switch of model, gateway or wire is told, and by default asked about, before the call
+        // (ADR 0097): the run parks here, and no model is called until it is decided.
+        if let Some(flow) = self.switch_gate(ctx, state).await? {
+            return Ok((flow, None, None));
+        }
+        let call_binding = self.binding_of(state);
         let closing = state.limit.is_some();
         let live = self.live_model(state);
         let live_alias = live.alias.to_owned();
@@ -3461,7 +3808,11 @@ impl LlmAgent {
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
-        let carried_before: Arc<[String]> = Arc::from(state.carried_tools.clone());
+        // The array the run fixed at its first call and what its history says was added since:
+        // read here, from the state, so the closure below decides the same on a replay.
+        let fixed_tools = state.fixed_tools.clone();
+        let added_before = state.added_tools();
+        let wire = self.model.wire();
         let need_loaders = loaders_needed(state.turns, &state.loaders);
         let seen = state.messages.len();
         let run = ctx.run_id();
@@ -3539,7 +3890,9 @@ impl LlmAgent {
             },
             repeats: state.repeats.clone(),
         };
-        let early_slot: Arc<Mutex<Option<Early<'_>>>> = Arc::new(Mutex::new(None));
+        // The batch holds boxed futures that are `Send` and not `Sync`: an awaited tokio mutex, not a cell (ADR 0101).
+        let early_slot: Arc<tokio::sync::Mutex<Option<Early<'_>>>> =
+            Arc::new(tokio::sync::Mutex::new(None));
         let slot = Arc::clone(&early_slot);
         let agent = self;
         // The request is recorded for export (ADR 0087 decision 7) through the store's blobs; the
@@ -3566,6 +3919,7 @@ impl LlmAgent {
                     own_order,
                     offered,
                     mut carried,
+                    restricted,
                 } = apply_sources(
                     &sources,
                     source_ctx.as_ref(),
@@ -3574,6 +3928,35 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The array of the run is its first call's and is never edited: what the sources
+                // offer now only adds (as a record in the history, or a suffix of the array, as
+                // the wire keeps its cache), and what the tier or a mode restricts narrows the
+                // choice and the call, not the array. The model is not told.
+                let settled = settle_tools(
+                    &request.tools,
+                    &restricted,
+                    &fixed_tools,
+                    &added_before,
+                    wire,
+                    &request.tool_choice,
+                );
+                request.tools = settled.array;
+                request.tool_choice = settled.choice;
+                if !settled.added.is_empty() {
+                    request.messages.push(Message::ToolsAdded {
+                        tools: settled.added.clone(),
+                    });
+                }
+                let (fixed_now, added_now, grew) = (settled.fixed, settled.added, settled.grew);
+                if let Some(source_ctx) = source_ctx.as_ref() {
+                    carried = source_ctx
+                        .loaded()
+                        .iter()
+                        .flat_map(|one| one.tools.iter())
+                        .filter(|tool| settled.in_play.contains(tool))
+                        .cloned()
+                        .collect();
+                }
                 let loaders = match source_ctx.as_ref() {
                     Some(ctx) if need_loaders => {
                         Some(crate::source::loaders_offered(&sources, ctx).await)
@@ -3592,21 +3975,14 @@ impl LlmAgent {
                 if turn == 0 {
                     for one in &task_loaded {
                         for tool in &one.tools {
-                            if !carried.contains(tool)
-                                && request.tools.iter().any(|spec| spec.name == *tool)
-                            {
+                            if !carried.contains(tool) && settled.in_play.contains(tool) {
                                 carried.push(tool.clone());
                             }
                         }
                     }
                 }
-                // The growth is judged on the final request, so a tier that hides every loaded
-                // tool records none; the loaders and the task-loaded groups are journaled on the
-                // first turn, with the answer, so a replay decides the same.
-                let grew = turn > 0
-                    && carried
-                        .iter()
-                        .any(|tool| !carried_before.iter().any(|before| before == tool));
+                // The growth is the array's: a wire that appends records the turn it did, one that
+                // declares additions in the input never grows the array.
                 // The reports are appended last: after the history, which is what the request
                 // before this one started with.
                 let (reports, sessions_open) = match report_plan {
@@ -3732,6 +4108,8 @@ impl LlmAgent {
                         loaders,
                         task_loaded,
                         grew,
+                        fixed: fixed_now,
+                        added: added_now,
                         action: step_action,
                         request: recorded_request,
                     });
@@ -3768,7 +4146,7 @@ impl LlmAgent {
                 );
                 // The batch goes back to the turn, whatever the stream did with it: the calls that
                 // started are the turn's to settle (their steps are written only after it).
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(early);
+                *slot.lock().await = Some(early);
                 let streamed = streamed.map_err(ModelFailure::from)?;
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
@@ -3791,15 +4169,14 @@ impl LlmAgent {
                     loaders,
                     task_loaded,
                     grew,
+                    fixed: fixed_now,
+                    added: added_now,
                     action: step_action,
                     request: recorded_request,
                 })
             })
             .await?;
-        let early = early_slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let early = early_slot.lock().await.take();
         // The call completed (the provider answered): it is reported, every time this step is
         // passed, under the id its record holds, so a replay says the same report again. A
         // cancelled turn's call is reported too: it was made, though the turn is not kept.
@@ -3864,6 +4241,8 @@ impl LlmAgent {
                 loaders,
                 task_loaded,
                 grew,
+                fixed,
+                added,
                 action,
                 request,
             }) => {
@@ -3883,12 +4262,10 @@ impl LlmAgent {
                 }
                 state.note_task_loaded(task_loaded);
                 state.note_removed(&offered);
-                let explicit: Vec<String> = state
-                    .loaders
-                    .iter()
-                    .map(|loader| loader.name.clone())
-                    .collect();
-                state.note_tier_withheld(&explicit, &carried);
+                // The array the run sends from now on was decided by its first call.
+                if let Some(fixed) = fixed {
+                    state.fixed_tools = fixed;
+                }
                 state.note_growth(grew);
                 state.note_carried(carried);
                 seen_at = seen.unwrap_or(state.messages.len());
@@ -3902,6 +4279,14 @@ impl LlmAgent {
                 state.source_notes = notes;
                 // An answer recorded before a message that this transition read did not read it.
                 answered_stale = seen.is_some_and(|seen| seen < state.messages.len());
+                // What the request was given after the run's first call goes into the history in
+                // front of the answer, where the request carried it (the reports follow it, as
+                // they followed it there). An answer that did not read a message that arrived is
+                // not the last word: the next call finds the addition again.
+                if !answered_stale && !added.is_empty() {
+                    state.messages.push(Message::ToolsAdded { tools: added });
+                    seen_at += 1;
+                }
                 // What the model was told goes into the history in front of its answer. An answer
                 // that did not read a message that arrived is not the last word, and nor is its
                 // listing: the reports are left for the next call, which finds them again.
@@ -3968,6 +4353,11 @@ impl LlmAgent {
         } = response;
         // The call's tokens count whatever its answer was: the provider took them.
         Self::count_tokens(state, usage);
+        state.last_call = Some(LastCall {
+            binding: call_binding,
+            input_tokens: usage.input_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
+        });
         state
             .usage_totals
             .add(self.model.provider(), &live_alias, usage);
@@ -4210,10 +4600,7 @@ impl LlmAgent {
 
     /// Forget the character count of a run that ends: nothing of its history is counted again.
     fn forget_chars(&self, run: RunId) {
-        self.run_chars
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .forget(run);
+        self.run_chars.with(|state| state.forget(run));
     }
 
     /// The estimate of the next request, in tokens.
@@ -4395,6 +4782,9 @@ impl LlmAgent {
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
+        let fixed_tools = state.fixed_tools.clone();
+        let added_before = state.added_tools();
+        let wire = self.model.wire();
         let run = ctx.run_id();
         let cancel = ctx.cancel_token();
         let at = cut.index;
@@ -4432,6 +4822,12 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The summary request is the request before it and one message more: the run's
+                // own array, whatever the sources offer now (ADR 0097). A run that never fixed
+                // one (a journal from before it) is asked with what the sources offer.
+                if !fixed_tools.is_empty() {
+                    request.tools = sent_array(&fixed_tools, &added_before, wire);
+                }
                 // The compaction hooks (ADR 0050, slice H9) run here, inside the journaled step:
                 // a replay of a recorded summary asks none. A hook may add context to the request
                 // or veto the summary, and the history is shortened instead; it never writes the
@@ -6300,7 +6696,7 @@ impl LlmAgent {
             narrowing,
             // What the call reported as sandbox usage rides in its result, which the step journals; a
             // call that ends in an error has no result to carry it, and leaves it here.
-            unjournaled: Arc::new(Mutex::new(SandboxUsage::new())),
+            unjournaled: Arc::new(Cell::new(SandboxUsage::new())),
             approvable,
         }
     }
@@ -6584,7 +6980,7 @@ impl LlmAgent {
         notes: &[ToolNote],
         call: &ToolCall,
         outcome: Result<HookedOutput, ToolError>,
-        unjournaled: &Mutex<SandboxUsage>,
+        unjournaled: &Cell<SandboxUsage>,
         files_used: u64,
         live: Option<Live>,
         unattended: bool,
@@ -6646,10 +7042,7 @@ impl LlmAgent {
             Ok(hooked) => hooked.output.sandbox.clone(),
             // Tried again: only the try that is kept counts.
             Err(ToolError::Transient(_) | ToolError::Retryable { .. }) => SandboxUsage::new(),
-            Err(_) => unjournaled
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            Err(_) => unjournaled.get(),
         };
         let answered = match outcome {
             // A hook asked a person to approve the call (ADR 0050, decision 12, slice H8). A call
@@ -8318,7 +8711,7 @@ fn decide_after(
 /// returned one, which the step journals, and else in `unjournaled`.
 fn with_reported_sandbox(
     tool_ctx: &ToolCtx,
-    unjournaled: &Mutex<SandboxUsage>,
+    unjournaled: &Cell<SandboxUsage>,
     result: Result<ToolOutput, ToolError>,
 ) -> Result<ToolOutput, ToolError> {
     let reported = tool_ctx.reported_sandbox();
@@ -8328,10 +8721,7 @@ fn with_reported_sandbox(
             Ok(output)
         }
         Err(error) => {
-            unjournaled
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .merge(&reported);
+            unjournaled.with(|state| state.merge(&reported));
             Err(error)
         }
     }
@@ -9045,16 +9435,14 @@ impl LlmAgent {
             Compacted::No => {}
         }
         let mut counted = {
-            let mut totals = self
-                .run_chars
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            totals.begin(
-                run,
-                state.turns,
-                state.shortenings.len(),
-                state.compactions.len(),
-            )
+            self.run_chars.with(|totals| {
+                totals.begin(
+                    run,
+                    state.turns,
+                    state.shortenings.len(),
+                    state.compactions.len(),
+                )
+            })
         };
         if let Some(shortened) = record_shortenings_from(
             Arc::make_mut(&mut state.messages),
@@ -9082,16 +9470,14 @@ impl LlmAgent {
             state.drop_unnamed_images();
         }
         {
-            let mut totals = self
-                .run_chars
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            totals.end(
-                run,
-                counted,
-                state.shortenings.len(),
-                state.compactions.len(),
-            );
+            self.run_chars.with(|totals| {
+                totals.end(
+                    run,
+                    counted,
+                    state.shortenings.len(),
+                    state.compactions.len(),
+                );
+            })
         }
         let (finished, inbox): (Vec<_>, Vec<_>) = inbox
             .into_iter()
@@ -9148,7 +9534,10 @@ impl LlmAgent {
             })
             .collect();
         let asked = match &state.pending_wait {
-            Some(PendingWait::Question(q)) => Some((q.tool.clone(), q.call_id.clone())),
+            // A switch's question has no tool step to end.
+            Some(PendingWait::Question(q)) if q.tool != MODEL_SWITCH_TOOL => {
+                Some((q.tool.clone(), q.call_id.clone()))
+            }
             _ => None,
         };
         // A message that arrived is decided before its images are admitted (ADR 0050, slice H1b):
@@ -9181,6 +9570,56 @@ impl LlmAgent {
         // A copy of a message the run has read, delivered again while this step runs, is not a
         // reason for another turn.
         ctx.read_already(&state.read_ids);
+        // The person answered a switch of model, gateway or wire (ADR 0097): the decision is a
+        // journaled step of its own, so a replay reads it and says nothing twice. A refusal the run
+        // cannot honour (the old binding is not served here any more) ends the run.
+        for decided in &absorbed.switches {
+            let emitter = ctx.emitter();
+            let told = decided.clone();
+            let _: Result<SwitchRecord, String> = ctx
+                .step(&format!("{}:decided", decided.id), move || async move {
+                    let (state_of, detail) = match told.decision {
+                        SwitchDecision::Confirmed => (
+                            StepState::Completed,
+                            format!("Switched to `{}`", told.to.model),
+                        ),
+                        _ => (
+                            StepState::Failed,
+                            match &told.keep {
+                                Some(keep) => format!("Not switched: staying on `{keep}`"),
+                                None => format!(
+                                    "Not switched: `{}` is not served here any more",
+                                    told.from.model
+                                ),
+                            },
+                        ),
+                    };
+                    emitter
+                        .emit(RunEvent::Step(
+                            StepEvent::new(
+                                told.id.clone(),
+                                StepKind::Tool,
+                                "Switching model",
+                                state_of,
+                            )
+                            .with_icon(StepIcon::Think)
+                            .with_detail(detail),
+                        ))
+                        .await;
+                    Ok(told)
+                })
+                .await?;
+            if decided.decision == SwitchDecision::Declined && decided.keep.is_none() {
+                self.forget_chars(ctx.run_id());
+                return Ok(Transition::Fail {
+                    state,
+                    error: format!(
+                        "the person declined the switch to `{}`, and the previous model `{}` is not served here any more",
+                        decided.to.model, decided.from.model
+                    ),
+                });
+            }
+        }
         // The person answered an approval (ADR 0050, slice H8): observers are told, keyed by the
         // message that answered, so a replay of this transition tells them again with the same key.
         for answer in &absorbed.approvals {
@@ -9766,6 +10205,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9795,6 +10236,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9816,6 +10259,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9844,6 +10289,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9876,6 +10323,8 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
             action: None,
             request: None,
         };
@@ -9989,15 +10438,12 @@ mod admission_tests {
     /// asked for and under which conversation.
     #[derive(Default)]
     struct Recorder {
-        asks: Mutex<Vec<(Pool, String, u32)>>,
+        asks: Cell<Vec<(Pool, String, u32)>>,
     }
 
     impl Recorder {
         fn asks(&self) -> Vec<(Pool, String, u32)> {
-            self.asks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.asks.get()
         }
     }
 
@@ -10006,9 +10452,7 @@ mod admission_tests {
         async fn admit(&self, ask: Ask) -> Result<Permit, Refused> {
             let conversation = ask.conversation.as_str().to_owned();
             self.asks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((ask.pool, conversation, ask.units));
+                .with(|state| state.push((ask.pool, conversation, ask.units)));
             Ok(Permit::new(ask.pool, ask.conversation, ask.units, || {}))
         }
 
@@ -10415,19 +10859,17 @@ mod session_instructions_tests {
 #[cfg(test)]
 mod call_span_tests {
     use super::{model_span, tool_span};
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
     use tracing_subscriber::fmt::MakeWriter;
 
     /// A writer the test reads back: what the subscriber rendered.
     #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    struct Captured(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Captured {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
 
@@ -10460,11 +10902,7 @@ mod call_span_tests {
         tracing::subscriber::with_default(subscriber, || {
             make().in_scope(|| {});
         });
-        let bytes = sink
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let bytes = sink.0.get();
         String::from_utf8(bytes).expect("utf-8")
     }
 

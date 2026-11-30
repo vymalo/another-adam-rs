@@ -34,11 +34,12 @@ tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 proptest.workspace = true
 adam-llm-agent.workspace = true
 adam-model.workspace = true
 # The client the `reasoning/v1` test drives the whole chain through (`tests/reasoning.rs`).
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-store-postgres = { workspace = true }
 adam-store-testkit.workspace = true
 a2a-client-lf.workspace = true

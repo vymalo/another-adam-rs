@@ -16,7 +16,7 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::logs::Logs;
-use crate::{Otel, OtelLayer, Settings};
+use crate::{Otel, OtelLayer, Settings, SettingsError};
 
 /// Installs the process's subscriber and starts the exporter the environment names.
 ///
@@ -27,7 +27,13 @@ use crate::{Otel, OtelLayer, Settings};
 ///
 /// Call it from an async `main`: the exporter's batch task runs on the process's Tokio runtime.
 pub fn init(filter: EnvFilter) -> Option<Otel> {
-    let (otel, problem) = start();
+    init_with(filter, Settings::from_env())
+}
+
+/// [`init`] with the settings already read: `Settings::from_lookup` over the configuration in
+/// force (ADR 0099), so the file's `otel.*` keys apply.
+pub fn init_with(filter: EnvFilter, settings: Result<Settings, SettingsError>) -> Option<Otel> {
+    let (otel, problem) = start(settings);
     compose(filter, otel.as_ref()).init();
     if let Some(problem) = problem {
         tracing::warn!(error = %problem, "tracing export is off");
@@ -35,9 +41,9 @@ pub fn init(filter: EnvFilter) -> Option<Otel> {
     otel
 }
 
-/// [`Settings::from_env`] then [`Otel::start`], with a refusal as a line rather than an exit.
-fn start() -> (Option<Otel>, Option<String>) {
-    let settings = match Settings::from_env() {
+/// The settings then [`Otel::start`], with a refusal as a line rather than an exit.
+fn start(settings: Result<Settings, SettingsError>) -> (Option<Otel>, Option<String>) {
+    let settings = match settings {
         Ok(settings) => settings,
         Err(error) => return (None, Some(error.to_string())),
     };
@@ -81,7 +87,6 @@ where
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::{TcpListener, TcpStream};
-    use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
     use super::*;
@@ -112,7 +117,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
         listener.set_nonblocking(true).expect("nonblocking");
-        let (send, received) = mpsc::channel();
+        let (send, received) = tokio::sync::oneshot::channel();
         std::thread::spawn(move || {
             let deadline = Instant::now() + Duration::from_secs(30);
             loop {
@@ -151,8 +156,10 @@ mod tests {
         });
         // The batch task exports on its own timer: a loaded machine gets 30 s, so this tests the
         // composition and not the scheduler.
-        let request = received
-            .recv_timeout(Duration::from_secs(30))
+        let request = tokio::time::timeout(Duration::from_secs(30), received)
+            .await
+            .ok()
+            .and_then(Result::ok)
             .unwrap_or_default();
         otel.shutdown();
         let text = String::from_utf8_lossy(&request);

@@ -56,7 +56,10 @@ struct Vector {
 
 impl Vector {
     fn read(name: &str) -> Self {
-        let all = vectors();
+        Self::read_from(&vectors(), name)
+    }
+
+    fn read_from(all: &Value, name: &str) -> Self {
         let v = &all["vectors"][name];
         let payload: Value = serde_json::from_str(v["payload_jcs"].as_str().unwrap()).unwrap();
         let s = |value: &Value| value.as_str().unwrap().to_owned();
@@ -87,6 +90,20 @@ impl Vector {
         }
     }
 }
+
+/// adam's own vectors for the wire it speaks by default, `POST /v1/responses` (ADR 0097), made
+/// with V7's keys: the signature covers the method, the path and the body, never which API the path
+/// names, so these differ from V7's strings only in those members.
+fn responses_vectors() -> Value {
+    serde_json::from_str(include_str!(
+        "fixtures/request-signature/v7-responses-turn-signature.json"
+    ))
+    .unwrap()
+}
+
+/// The request of the Responses vectors, as `adam-model-responses` writes it (stateless, the
+/// reasoning item's encrypted content asked for, streamed).
+const RESPONSES_BODY: &str = r#"{"model":"test-model","input":[{"role":"user","content":"Summarise the open pull requests of the example repository."}],"store":false,"include":["reasoning.encrypted_content"],"stream":true}"#;
 
 /// V7a's key: the adam leaf's seed, named by the chain the header's `x5c` carries.
 fn v7a_keys(vector: &Vector) -> Certified {
@@ -336,7 +353,7 @@ async fn a_request_without_a_prompt_signs_null_and_each_signature_is_new() {
     let call = ModelCall {
         run: "0190f0c2-6a1b-7c3d-8e4f-0123456789ab",
         method: "POST",
-        path: "/v1/chat/completions?x=1",
+        path: "/v1/responses?x=1",
         body: b"{\"secret prompt\":1}",
         prompt_jti: None,
     };
@@ -350,7 +367,7 @@ async fn a_request_without_a_prompt_signs_null_and_each_signature_is_new() {
     )
     .unwrap();
     assert_eq!(payload["prompt_jti"], Value::Null);
-    assert_eq!(payload["path"], "/v1/chat/completions?x=1");
+    assert_eq!(payload["path"], "/v1/responses?x=1");
     let now = jiff::Timestamp::now().as_second();
     let set = keys.key_set().await.unwrap();
     let a = verify_request(&set, &one, &call, now).unwrap();
@@ -358,4 +375,131 @@ async fn a_request_without_a_prompt_signs_null_and_each_signature_is_new() {
     assert_ne!(a.nonce, b.nonce);
     let shown = format!("{call:?}");
     assert!(!shown.contains("secret prompt"), "{shown}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The Responses wire (ADR 0097): the same keys, the same fixed `iat`, nonce and `prompt_jti`, the
+// path `/v1/responses` and a Responses body.
+// ---------------------------------------------------------------------------------------------
+
+/// The exact strings of V7a and V7b over a Responses request, each verifying, and not one a request
+/// to the chat path verifies against: the path is in the payload whatever API it names.
+#[tokio::test]
+async fn the_responses_vectors_give_the_exact_strings_and_bind_their_path() {
+    let all = responses_vectors();
+    for name in ["V7a", "V7b"] {
+        let vector = Vector::read_from(&all, name);
+        assert_eq!(vector.path, "/v1/responses");
+        assert_eq!(vector.body, RESPONSES_BODY);
+        let chat = Vector::read(name);
+        assert_eq!(
+            (&vector.run, &vector.prompt_jti, vector.iat, vector.nonce),
+            (&chat.run, &chat.prompt_jti, chat.iat, chat.nonce),
+            "{name}: only the request differs from V7's"
+        );
+        let (jws, set) = if name == "V7a" {
+            let keys = v7a_keys(&chat);
+            (
+                sign_request_at(&keys, &vector.call(), vector.iat, vector.nonce)
+                    .await
+                    .unwrap(),
+                keys.key_set().await.unwrap(),
+            )
+        } else {
+            let keys = v7b_keys();
+            (
+                sign_request_at(&keys, &vector.call(), vector.iat, vector.nonce)
+                    .await
+                    .unwrap(),
+                keys.key_set().await.unwrap(),
+            )
+        };
+        assert_eq!(
+            jws, vector.signature,
+            "the exact bytes of {name}, Responses"
+        );
+        assert_ne!(jws, chat.signature, "{name}: the request differs");
+        verify_request(&set, &jws, &vector.call(), vector.iat).unwrap();
+        let chat_body = ModelCall {
+            body: chat.body.as_bytes(),
+            ..vector.call()
+        };
+        assert_eq!(
+            verify_request(&set, &jws, &chat_body, vector.iat),
+            Err(TurnSignatureError::Mismatch {
+                member: "body_sha256"
+            }),
+            "{name}: a chat body is not the one signed"
+        );
+        let on_chat_path = ModelCall {
+            path: "/v1/chat/completions",
+            ..vector.call()
+        };
+        assert_eq!(
+            verify_request(&set, &jws, &on_chat_path, vector.iat),
+            Err(TurnSignatureError::Mismatch { member: "path" }),
+            "{name}"
+        );
+    }
+}
+
+/// Writes `v7-responses-turn-signature.json` from V7's keys and fixed values:
+/// `UPDATE_VECTORS=1 cargo test -p adam-core --test request_signature -- --ignored regenerate`.
+/// Ed25519 is deterministic, so a second run writes the same bytes.
+#[tokio::test]
+#[ignore = "writes the fixture: run it by hand when the Responses request of the vectors changes"]
+async fn regenerate_the_responses_vectors() {
+    assert!(
+        std::env::var_os("UPDATE_VECTORS").is_some(),
+        "set UPDATE_VECTORS=1 to write the fixture"
+    );
+    let base = vectors();
+    let mut vectors = serde_json::Map::new();
+    for name in ["V7a", "V7b"] {
+        let chat = Vector::read(name);
+        let call = ModelCall {
+            path: "/v1/responses",
+            body: RESPONSES_BODY.as_bytes(),
+            ..chat.call()
+        };
+        let jws = if name == "V7a" {
+            sign_request_at(&v7a_keys(&chat), &call, chat.iat, chat.nonce).await
+        } else {
+            sign_request_at(&v7b_keys(), &call, chat.iat, chat.nonce).await
+        }
+        .unwrap();
+        let part = |at: usize| {
+            String::from_utf8(
+                URL_SAFE_NO_PAD
+                    .decode(jws.split('.').nth(at).unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        vectors.insert(
+            name.to_owned(),
+            serde_json::json!({
+                "call": base["vectors"][name]["call"],
+                "carrier": base["vectors"][name]["carrier"],
+                "request": {"method": "POST", "path": "/v1/responses", "body": RESPONSES_BODY},
+                "protected_header_jcs": part(0),
+                "payload_jcs": part(1),
+                "turn_signature": jws,
+            }),
+        );
+    }
+    let out = serde_json::json!({
+        "test_only": true,
+        "vector": "V7 over the Responses wire (adam's own, not the contract's)",
+        "description": "V7's keys, run, prompt_jti, iat and nonce, signing a POST /v1/responses request (ADR 0097): the request signature covers the method, the path and the body, so it is the same scheme on any wire. Ed25519 is deterministic: exact bytes. Regenerate with the ignored test `regenerate_the_responses_vectors`.",
+        "turn_typ": base["turn_typ"],
+        "header": base["header"],
+        "keys": base["keys"],
+        "vectors": vectors,
+    });
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/request-signature/v7-responses-turn-signature.json"
+    );
+    std::fs::write(path, serde_json::to_string_pretty(&out).unwrap() + "\n").unwrap();
 }

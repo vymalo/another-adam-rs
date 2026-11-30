@@ -4,8 +4,10 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::Arc;
 
 use adam_core::Timestamp;
 use adam_memory::{
@@ -17,18 +19,15 @@ use tempfile::TempDir;
 
 /// The temp directories the suite's stores read from. The generated tests keep no handle, so the
 /// test binary holds them until it exits.
-fn kept() -> &'static Mutex<Vec<TempDir>> {
-    static KEPT: OnceLock<Mutex<Vec<TempDir>>> = OnceLock::new();
-    KEPT.get_or_init(Default::default)
+fn kept() -> &'static Cell<Vec<TempDir>> {
+    static KEPT: OnceCell<Cell<Vec<TempDir>>> = OnceCell::const_new();
+    adam_cell::get_or_init(&KEPT, Default::default)
 }
 
 async fn make(plan: &Plan) -> DynSiMemory {
     let dir = TempDir::new().expect("a temp dir");
     let store = FolderSiMemory::open(dir.path(), plan.settings.clone()).expect("open the folder");
-    kept()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(dir);
+    kept().with(|state| state.push(dir));
     Arc::new(store)
 }
 

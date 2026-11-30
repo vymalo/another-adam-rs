@@ -1,0 +1,18 @@
+[package]
+name = "adam-cell"
+description = "State that synchronous code changes in place with no lock of std's: a tokio watch channel used as a cell, and a once-cell helper (ADR 0101)"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

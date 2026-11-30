@@ -1,12 +1,13 @@
 //! Mirrors and per-run worktrees.
 
+use adam_cell::Cell;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -125,9 +126,9 @@ pub(crate) struct Inner {
     sandbox: Option<GitSandbox>,
     /// What the root may hold, checked before anything new is made on disk.
     disk: Option<DiskBudget>,
-    locks: Mutex<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
+    locks: Cell<HashMap<PathBuf, Arc<tokio::sync::Mutex<()>>>>,
     /// The slots of each run as this process last listed them (see [`SlotCache`]).
-    slots: Mutex<SlotCache>,
+    slots: Cell<SlotCache>,
     /// How many times the slot metadata of a run was read from disk, for the test that proves the
     /// cache is hit.
     #[cfg(test)]
@@ -480,8 +481,8 @@ impl Workspaces {
                 policy: Policy::default(),
                 sandbox: None,
                 disk: None,
-                locks: Mutex::new(HashMap::new()),
-                slots: Mutex::default(),
+                locks: Cell::new(HashMap::new()),
+                slots: Cell::default(),
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
@@ -548,8 +549,8 @@ impl Workspaces {
                 policy,
                 sandbox: self.inner.sandbox.clone(),
                 disk: self.inner.disk.clone(),
-                locks: Mutex::new(HashMap::new()),
-                slots: Mutex::default(),
+                locks: Cell::new(HashMap::new()),
+                slots: Cell::default(),
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
@@ -584,8 +585,8 @@ impl Workspaces {
                 policy: self.inner.policy.clone(),
                 sandbox: Some(sandbox),
                 disk: self.inner.disk.clone(),
-                locks: Mutex::new(HashMap::new()),
-                slots: Mutex::default(),
+                locks: Cell::new(HashMap::new()),
+                slots: Cell::default(),
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
@@ -608,8 +609,8 @@ impl Workspaces {
                 policy: self.inner.policy.clone(),
                 sandbox: self.inner.sandbox.clone(),
                 disk: Some(disk),
-                locks: Mutex::new(HashMap::new()),
-                slots: Mutex::default(),
+                locks: Cell::new(HashMap::new()),
+                slots: Cell::default(),
                 #[cfg(test)]
                 slot_reads: AtomicU64::new(0),
             }),
@@ -1396,15 +1397,13 @@ impl Inner {
     /// The slots of `run` as this process last listed them, if it did and its metadata is still
     /// what it was then.
     pub(crate) fn cached_slots(&self, run: &str, stamp: &SlotStamp) -> Option<Vec<Slot>> {
-        let cache = self
-            .slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache
-            .by_run
-            .get(run)
-            .filter(|cached| &cached.stamp == stamp)
-            .map(|cached| cached.slots.clone())
+        self.slots.with(|cache| {
+            cache
+                .by_run
+                .get(run)
+                .filter(|cached| &cached.stamp == stamp)
+                .map(|cached| cached.slots.clone())
+        })
     }
 
     /// What the metadata of `run`'s slots looks like now: [`SlotStamp`].
@@ -1423,37 +1422,30 @@ impl Inner {
 
     /// The token a listing of the slots must still be current to be kept: [`Self::cache_slots`].
     pub(crate) fn slots_epoch(&self) -> u64 {
-        self.slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .epoch
+        self.slots.with(|state| state.epoch)
     }
 
     /// Keep the listing of `run`'s slots read at `epoch`, unless the slots changed meanwhile.
     pub(crate) fn cache_slots(&self, run: &str, epoch: u64, stamp: SlotStamp, slots: &[Slot]) {
-        let mut cache = self
-            .slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if cache.epoch == epoch {
-            cache.by_run.insert(
-                run.to_owned(),
-                CachedSlots {
-                    stamp,
-                    slots: slots.to_vec(),
-                },
-            );
-        }
+        self.slots.with(|cache| {
+            if cache.epoch == epoch {
+                cache.by_run.insert(
+                    run.to_owned(),
+                    CachedSlots {
+                        stamp,
+                        slots: slots.to_vec(),
+                    },
+                );
+            }
+        })
     }
 
     /// Forget the slots listed for `run`: they changed, or its workspace is going.
     pub(crate) fn forget_slots(&self, run: &str) {
-        let mut cache = self
-            .slots
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.epoch += 1;
-        cache.by_run.remove(run);
+        self.slots.with(|cache| {
+            cache.epoch += 1;
+            cache.by_run.remove(run);
+        })
     }
 
     /// How many times the slot metadata was read from disk (a test proves the cache is hit).
@@ -1599,19 +1591,13 @@ impl Inner {
     /// run's workspace): the locks of runs would otherwise be kept as long as the process lives.
     /// Whoever holds the lock keeps it.
     pub(crate) fn forget_lock(&self, target: &Path) {
-        self.locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(target);
+        self.locks.with(|state| state.remove(target));
     }
 
     fn lock_for(&self, mirror: &Path) -> Arc<tokio::sync::Mutex<()>> {
         // The std mutex is never held across an await.
-        let mut locks = self
-            .locks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        locks.entry(mirror.to_owned()).or_default().clone()
+        self.locks
+            .with(|locks| locks.entry(mirror.to_owned()).or_default().clone())
     }
 
     /// A command that is confined to the workspace root. It runs in the git sandbox if there is one

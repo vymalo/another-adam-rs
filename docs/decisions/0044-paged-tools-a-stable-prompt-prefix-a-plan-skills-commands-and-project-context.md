@@ -9,6 +9,8 @@ the same day: see [The owner's answers](#the-owners-answers-2026-11-14). Slices 
 either (*verified 2026-11-14*: no `Plugin`, `Rule`, `doom_loop`, `Conversation::turns`, `step_all`, `compact:` step or
 `revert_to` in `crates/` or `bin/`; `delegate_to_opencode` is still registered, `bin/adam-coder/src/tools/mod.rs:765`).
 
+*Amended 2026-11-29 ([ADR 0097](0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md), W3):* decision 1's tools array is fixed at the run's first model call (`Conversation::fixed_tools`), not rebuilt each turn: what appears later is an addition (a suffix on chat, an `additional_tools` input item on Responses), the access tier and a mode narrow `tool_choice` and the call instead of the array, and a compaction folds the additions into the array.
+
 *Amended 2026-11-18 ([ADR 0050](0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)):* the `compacting` hook of slice 9 is ADR 0050's `compaction.before` (add context, or veto); a hook never writes the summary, and may ask for a compaction, which the loop makes as the next `compact:<n>:<turn>` step within this ADR's bound per run.
 
 *Amended 2026-11-19:* the language-server sync walks the project root since the last walk (the first call is the baseline), at

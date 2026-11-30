@@ -36,11 +36,12 @@
 //! a run end with the run: [`Servers::stop_run`] is called wherever
 //! [`Commands::stop_run`](super::super::background::Commands::stop_run) is.
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use adam_code_tools::governor::Governor;
@@ -154,7 +155,7 @@ fn normal_uri(uri: &str) -> String {
 /// The part of a server that its messages change: shared with the reader task.
 pub(super) struct Shared {
     fixed: Fixed,
-    live: Mutex<Live>,
+    live: Cell<Live>,
     changed: watch::Sender<u64>,
     started: Instant,
     /// The server said at `initialize` that it tells when it is quiet (`experimental/serverStatus`,
@@ -167,15 +168,11 @@ impl Shared {
     fn new(settings: Settings, folders: Value) -> Arc<Self> {
         Arc::new(Self {
             fixed: Fixed { settings, folders },
-            live: Mutex::new(Live::default()),
+            live: Cell::new(Live::default()),
             changed: watch::channel(0).0,
             started: Instant::now(),
             reports_status: AtomicBool::new(false),
         })
-    }
-
-    fn live(&self) -> std::sync::MutexGuard<'_, Live> {
-        self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn bump(&self) {
@@ -192,8 +189,7 @@ impl Shared {
 
     /// Whether the server is indexing now.
     fn indexing(&self) -> bool {
-        let live = self.live();
-        self.working(&live)
+        self.live.with(|live| self.working(live))
     }
 
     /// Wait until the server is not indexing and has been quiet for [`SETTLE`], at most until
@@ -202,8 +198,8 @@ impl Shared {
         let mut rx = self.changed.subscribe();
         loop {
             let (busy, since) = {
-                let live = self.live();
-                (self.working(&live), live.last_event.unwrap_or(self.started))
+                self.live
+                    .with(|live| (self.working(live), live.last_event.unwrap_or(self.started)))
             };
             if !busy && since.elapsed() >= SETTLE {
                 return true;
@@ -226,23 +222,24 @@ impl Shared {
 
     /// The number of the last `publishDiagnostics` of `uri` (0 for none), and what it said.
     fn published(&self, uri: &str) -> (u64, Option<Vec<Value>>) {
-        self.live()
-            .published
-            .get(&normal_uri(uri))
-            .map_or((0, None), |p| (p.seq, Some(p.items.clone())))
+        self.live.with(|state| {
+            state
+                .published
+                .get(&normal_uri(uri))
+                .map_or((0, None), |p| (p.seq, Some(p.items.clone())))
+        })
     }
 
     /// The number of the last `publishDiagnostics` of `uri`, without what it said.
     fn published_seq(&self, uri: &str) -> u64 {
-        self.live()
-            .published
-            .get(&normal_uri(uri))
-            .map_or(0, |p| p.seq)
+        self.live
+            .with(|state| state.published.get(&normal_uri(uri)).map_or(0, |p| p.seq))
     }
 
     /// The server was told the file is closed: what it said of it is not kept.
     fn forget(&self, uri: &str) {
-        self.live().published.remove(&normal_uri(uri));
+        self.live
+            .with(|state| state.published.remove(&normal_uri(uri)));
     }
 
     /// Wait for `publishDiagnostics` of `uri` after the count was `seen`: the first one within
@@ -325,20 +322,21 @@ impl Peer for Shared {
                     .pointer("/value/kind")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let mut live = self.live();
-                match kind {
-                    "begin" => {
-                        if !live.progress.contains(&token) {
-                            live.progress.push(token);
-                            if live.progress.len() > MAX_PROGRESS {
-                                live.progress.remove(0);
+                self.live.with(|live| {
+                    match kind {
+                        "begin" => {
+                            if !live.progress.contains(&token) {
+                                live.progress.push(token);
+                                if live.progress.len() > MAX_PROGRESS {
+                                    live.progress.remove(0);
+                                }
                             }
                         }
+                        "end" => live.progress.retain(|open| *open != token),
+                        _ => {}
                     }
-                    "end" => live.progress.retain(|open| *open != token),
-                    _ => {}
-                }
-                live.last_event = Some(Instant::now());
+                    live.last_event = Some(Instant::now());
+                })
             }
             "textDocument/publishDiagnostics" => {
                 let Some(uri) = params.get("uri").and_then(Value::as_str) else {
@@ -349,29 +347,29 @@ impl Peer for Shared {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                let mut live = self.live();
-                live.counter += 1;
-                let seq = live.counter;
-                live.published
-                    .insert(normal_uri(uri), Published { items, seq });
-                while live.published.len() > MAX_OPEN_FILES {
-                    let Some(oldest) = live
-                        .published
-                        .iter()
-                        .min_by_key(|(_, p)| p.seq)
-                        .map(|(key, _)| key.clone())
-                    else {
-                        break;
-                    };
-                    live.published.remove(&oldest);
-                }
+                self.live.with(|live| {
+                    live.counter += 1;
+                    let seq = live.counter;
+                    live.published
+                        .insert(normal_uri(uri), Published { items, seq });
+                    while live.published.len() > MAX_OPEN_FILES {
+                        let Some(oldest) = live
+                            .published
+                            .iter()
+                            .min_by_key(|(_, p)| p.seq)
+                            .map(|(key, _)| key.clone())
+                        else {
+                            break;
+                        };
+                        live.published.remove(&oldest);
+                    }
+                })
             }
             // rust-analyzer's own: `quiescent` is false while it works.
-            "experimental/serverStatus" => {
-                let mut live = self.live();
+            "experimental/serverStatus" => self.live.with(|live| {
                 live.quiescent = params.get("quiescent").and_then(Value::as_bool);
                 live.last_event = Some(Instant::now());
-            }
+            }),
             _ => return,
         }
         self.bump();
@@ -427,11 +425,9 @@ struct Tail {
 /// The last [`STDERR_KEPT`] bytes of what a server said on stderr, scrubbed: what is held is
 /// scrubbed as a whole, its start (where a secret may be cut) is dropped when it is not the start of
 /// the output, and then the last bytes are taken, from a character's start.
-fn tail_text(stderr: &Mutex<Tail>, redactor: &Redactor) -> String {
-    let (bytes, cut) = {
-        let tail = lock(stderr);
-        (tail.bytes.clone(), tail.total > tail.bytes.len() as u64)
-    };
+fn tail_text(stderr: &Cell<Tail>, redactor: &Redactor) -> String {
+    let (bytes, cut) =
+        { stderr.with(|tail| (tail.bytes.clone(), tail.total > tail.bytes.len() as u64)) };
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let scrubbed = if cut {
         adam_llm_agent::scrub_open_start(
@@ -544,7 +540,7 @@ pub struct Server {
     described: String,
     client: Arc<Client>,
     shared: Arc<Shared>,
-    stderr: Arc<Mutex<Tail>>,
+    stderr: Arc<Cell<Tail>>,
     work: tokio::sync::Mutex<Work>,
     busy: AtomicUsize,
     /// A tool of the coder wrote to the worktree since the last walk of the root: the next call
@@ -552,21 +548,17 @@ pub struct Server {
     written: AtomicBool,
     /// The directory the server was told to build in (a safe rust-analyzer's), removed when it ends.
     scratch: Option<String>,
-    last_used: Mutex<Instant>,
+    last_used: Cell<Instant>,
     started: Instant,
     stop: Notify,
-    stop_why: Mutex<Option<String>>,
+    stop_why: Cell<Option<String>>,
     exited: watch::Sender<bool>,
-    end: Mutex<Option<String>>,
+    end: Cell<Option<String>>,
     encoding: Encoding,
     pull: bool,
     idle: Duration,
     kill_wait: Duration,
     extensions: &'static [&'static str],
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Server {
@@ -613,7 +605,9 @@ impl Server {
 
     /// Whether the process is there and its pipes are open.
     pub fn is_alive(&self) -> bool {
-        !*self.exited.borrow() && self.client.closed().is_none() && lock(&self.stop_why).is_none()
+        !*self.exited.borrow()
+            && self.client.closed().is_none()
+            && self.stop_why.read(|state| state.is_none())
     }
 
     /// Whether the process is gone (and what it held is cleaned up).
@@ -632,22 +626,25 @@ impl Server {
     }
 
     fn touch(&self) {
-        *lock(&self.last_used) = Instant::now();
+        self.last_used.set(Instant::now());
     }
 
     fn idle_due(&self) -> bool {
-        self.busy.load(Ordering::Acquire) == 0 && lock(&self.last_used).elapsed() >= self.idle
+        self.busy.load(Ordering::Acquire) == 0
+            && self.last_used.with(|state| state.elapsed()) >= self.idle
     }
 
     /// Ask the supervisor to stop it, saying why. The first reason stays.
     pub fn request_stop(&self, why: &str) {
-        lock(&self.stop_why).get_or_insert_with(|| why.to_owned());
+        self.stop_why.with(|state| {
+            state.get_or_insert_with(|| why.to_owned());
+        });
         self.stop.notify_one();
     }
 
     /// Why it was stopped, when it was.
     pub fn stopped_because(&self) -> Option<String> {
-        lock(&self.stop_why).clone()
+        self.stop_why.get()
     }
 
     /// Stop it and wait until the process is gone (at most [`STOP_WAIT`]).
@@ -670,7 +667,7 @@ impl Server {
 
     /// How the process ended, when it has.
     pub fn end_status(&self) -> Option<String> {
-        lock(&self.end).clone()
+        self.end.get()
     }
 
     /// What the client was closed with, when it was.
@@ -1232,9 +1229,9 @@ pub enum Probe {
 type ProbeKey = (String, String, Language);
 
 struct Inner {
-    list: Mutex<Vec<Arc<Server>>>,
-    probes: Mutex<HashMap<ProbeKey, (String, Probe)>>,
-    starting: Mutex<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
+    list: Cell<Vec<Arc<Server>>>,
+    probes: Cell<HashMap<ProbeKey, (String, Probe)>>,
+    starting: Cell<HashMap<Key, Arc<tokio::sync::Mutex<()>>>>,
     /// Held while room is made for a server, so that the bound is one decision at a time.
     room: tokio::sync::Mutex<()>,
     /// The servers that are being started: they count toward the bound before they are in the list.
@@ -1243,7 +1240,7 @@ struct Inner {
     freed: Notify,
     /// Per run, the number of the last time its servers were stopped, and the same for all of them
     /// (the worker stopping): a start that began before is not registered after.
-    stopped_at: Mutex<HashMap<String, u64>>,
+    stopped_at: Cell<HashMap<String, u64>>,
     stopped_all: AtomicU64,
     clock: AtomicU64,
 }
@@ -1254,7 +1251,7 @@ const MAX_REMEMBERED_RUNS: usize = 4096;
 impl Drop for Inner {
     /// The last holder is gone (a worker that stops, a test that ends): no server is left behind.
     fn drop(&mut self) {
-        let list = self.list.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let list = self.list.get();
         for server in list.iter().filter(|s| s.is_alive()) {
             if let Some(pid) = server.pid {
                 crate::tools::background::kill_group_blocking(pid);
@@ -1316,13 +1313,13 @@ impl Servers {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
-                list: Mutex::new(Vec::new()),
-                probes: Mutex::new(HashMap::new()),
-                starting: Mutex::new(HashMap::new()),
+                list: Cell::new(Vec::new()),
+                probes: Cell::new(HashMap::new()),
+                starting: Cell::new(HashMap::new()),
                 room: tokio::sync::Mutex::new(()),
                 reserved: AtomicUsize::new(0),
                 freed: Notify::new(),
-                stopped_at: Mutex::new(HashMap::new()),
+                stopped_at: Cell::new(HashMap::new()),
                 stopped_all: AtomicU64::new(0),
                 clock: AtomicU64::new(0),
             }),
@@ -1332,11 +1329,16 @@ impl Servers {
     /// How many per-key start gates are held (a test reads it: none is kept once a start is over).
     #[doc(hidden)]
     pub fn starting_held(&self) -> usize {
-        lock(&self.inner.starting).len()
+        self.inner.starting.read(|state| state.len())
     }
 
-    fn list(&self) -> std::sync::MutexGuard<'_, Vec<Arc<Server>>> {
-        lock(&self.inner.list)
+    /// Change the list in place, under its one lock.
+    fn with_list<R>(&self, change: impl FnOnce(&mut Vec<Arc<Server>>) -> R) -> R {
+        self.inner.list.with(change)
+    }
+
+    fn list(&self) -> Vec<Arc<Server>> {
+        self.inner.list.get()
     }
 
     /// How many servers this worker holds that are alive.
@@ -1382,10 +1384,12 @@ impl Servers {
         language: Language,
         described: &str,
     ) -> Option<Probe> {
-        lock(&self.inner.probes)
-            .get(&(run.to_owned(), slot.to_owned(), language))
-            .filter(|(was, _)| was == described)
-            .map(|(_, probe)| probe.clone())
+        self.inner.probes.read(|state| {
+            state
+                .get(&(run.to_owned(), slot.to_owned(), language))
+                .filter(|(was, _)| was == described)
+                .map(|(_, probe)| probe.clone())
+        })
     }
 
     /// Remember what the probe found.
@@ -1397,10 +1401,12 @@ impl Servers {
         described: &str,
         probe: Probe,
     ) {
-        lock(&self.inner.probes).insert(
-            (run.to_owned(), slot.to_owned(), language),
-            (described.to_owned(), probe),
-        );
+        self.inner.probes.with(|state| {
+            state.insert(
+                (run.to_owned(), slot.to_owned(), language),
+                (described.to_owned(), probe),
+            )
+        });
     }
 
     /// Note that `run` wrote to its worktree (a tool of the coder, not a server): the next call of
@@ -1416,7 +1422,9 @@ impl Servers {
     pub async fn stop_run(&self, run: &str, why: &str) {
         // Before anything is stopped: a server that is starting now will not be registered.
         self.mark_stopped(run);
-        lock(&self.inner.probes).retain(|(r, _, _), _| r != run);
+        self.inner
+            .probes
+            .with(|state| state.retain(|(r, _, _), _| r != run));
         let mine: Vec<Arc<Server>> = self
             .list()
             .iter()
@@ -1432,7 +1440,7 @@ impl Servers {
         self.inner.stopped_all.store(self.tick(), Ordering::Release);
         let all: Vec<Arc<Server>> = self.list().clone();
         Self::stop_all_of(&all, "the worker stopped").await;
-        lock(&self.inner.probes).clear();
+        self.inner.probes.with(|state| state.clear());
         self.prune();
     }
 
@@ -1448,13 +1456,15 @@ impl Servers {
     /// Forget what is known of `run` that no stop forgets (it is over, and its workspace goes).
     pub fn forget_run(&self, run: &str) {
         self.mark_stopped(run);
-        lock(&self.inner.probes).retain(|(r, _, _), _| r != run);
+        self.inner
+            .probes
+            .with(|state| state.retain(|(r, _, _), _| r != run));
         self.prune();
     }
 
     /// Servers that are gone are forgotten; one that is being stopped stays until its process is.
     fn prune(&self) {
-        self.list().retain(|s| !s.has_exited());
+        self.with_list(|list| list.retain(|s| !s.has_exited()));
     }
 
     fn tick(&self) -> u64 {
@@ -1463,18 +1473,21 @@ impl Servers {
 
     fn mark_stopped(&self, run: &str) {
         let at = self.tick();
-        let mut stopped = lock(&self.inner.stopped_at);
-        if stopped.len() >= MAX_REMEMBERED_RUNS {
-            stopped.clear();
-            self.inner.stopped_all.store(at, Ordering::Release);
-        }
-        stopped.insert(run.to_owned(), at);
+        self.inner.stopped_at.with(|stopped| {
+            if stopped.len() >= MAX_REMEMBERED_RUNS {
+                stopped.clear();
+                self.inner.stopped_all.store(at, Ordering::Release);
+            }
+            stopped.insert(run.to_owned(), at);
+        })
     }
 
     /// What a start of a server of `run` that begins now must be compared with when it ends.
     fn stop_mark(&self, run: &str) -> (u64, u64) {
         (
-            lock(&self.inner.stopped_at).get(run).copied().unwrap_or(0),
+            self.inner
+                .stopped_at
+                .read(|state| state.get(run).copied().unwrap_or(0)),
             self.inner.stopped_all.load(Ordering::Acquire),
         )
     }
@@ -1497,20 +1510,23 @@ impl Servers {
         let marked = self.stop_mark(&want.key.run);
         let mut reservation = self.make_room(want.max).await?;
         let server = start(&want).await?;
-        let mut list = self.list();
-        if self.stop_mark(&want.key.run) != marked {
+        // In the list and no longer reserved at once: the count never dips.
+        let stopped = self.with_list(|list| {
+            if self.stop_mark(&want.key.run) != marked {
+                return true;
+            }
+            list.push(server.clone());
+            reservation.release();
+            false
+        });
+        if stopped {
             // The run's servers were stopped while this one started: it is stopped too, and never held.
-            drop(list);
             reservation.release();
             server
                 .stop("its run's servers were stopped while it started")
                 .await;
             return Err(StartError::Stopped);
         }
-        // In the list and no longer reserved at once: the count never dips.
-        list.push(server.clone());
-        reservation.release();
-        drop(list);
         Ok(server)
     }
 
@@ -1545,8 +1561,7 @@ impl Servers {
         }
         let _room = self.inner.room.lock().await;
         loop {
-            let next = {
-                let mut list = self.list();
+            let next = self.with_list(|list| {
                 list.retain(|s| !s.has_exited());
                 let reserved = self.inner.reserved.load(Ordering::Acquire);
                 if list.len() + reserved < max {
@@ -1555,7 +1570,7 @@ impl Servers {
                 } else if let Some(victim) = list
                     .iter()
                     .filter(|s| s.is_alive() && s.busy.load(Ordering::Acquire) == 0)
-                    .min_by_key(|s| *lock(&s.last_used))
+                    .min_by_key(|s| s.last_used.get())
                 {
                     Next::Victim(victim.clone())
                 } else if let Some(leaving) = list.iter().find(|s| !s.is_alive()) {
@@ -1565,7 +1580,7 @@ impl Servers {
                 } else {
                     Next::Full
                 }
-            };
+            });
             match next {
                 Next::Reserved => {
                     return Ok(Reservation {
@@ -1630,10 +1645,10 @@ struct StartGate<'a> {
 
 impl<'a> StartGate<'a> {
     fn new(servers: &'a Servers, key: &Key) -> Self {
-        let gate = lock(&servers.inner.starting)
-            .entry(key.clone())
-            .or_default()
-            .clone();
+        let gate = servers
+            .inner
+            .starting
+            .with(|state| state.entry(key.clone()).or_default().clone());
         Self {
             servers,
             key: key.clone(),
@@ -1644,14 +1659,15 @@ impl<'a> StartGate<'a> {
 
 impl Drop for StartGate<'_> {
     fn drop(&mut self) {
-        let mut map = lock(&self.servers.inner.starting);
-        // The map's and this one's: nobody else is waiting for it.
-        if map
-            .get(&self.key)
-            .is_some_and(|held| Arc::strong_count(held) <= 2)
-        {
-            map.remove(&self.key);
-        }
+        self.servers.inner.starting.with(|map| {
+            // The map's and this one's: nobody else is waiting for it.
+            if map
+                .get(&self.key)
+                .is_some_and(|held| Arc::strong_count(held) <= 2)
+            {
+                map.remove(&self.key);
+            }
+        })
     }
 }
 
@@ -1686,7 +1702,7 @@ async fn start(want: &Want<'_>) -> Result<Arc<Server>, StartError> {
         armed: true,
     };
 
-    let stderr = Arc::new(Mutex::new(Tail::default()));
+    let stderr = Arc::new(Cell::new(Tail::default()));
     let mut stderr_task = None;
     // Told when stderr cannot be read to its end: a server whose pipe is not drained blocks.
     let stderr_failed = Arc::new(Notify::new());
@@ -1819,12 +1835,12 @@ async fn start(want: &Want<'_>) -> Result<Arc<Server>, StartError> {
         busy: AtomicUsize::new(0),
         written: AtomicBool::new(false),
         scratch,
-        last_used: Mutex::new(Instant::now()),
+        last_used: Cell::new(Instant::now()),
         started: Instant::now(),
         stop: Notify::new(),
-        stop_why: Mutex::new(None),
+        stop_why: Cell::new(None),
         exited: watch::channel(false).0,
-        end: Mutex::new(None),
+        end: Cell::new(None),
         encoding,
         pull,
         idle: want.idle,
@@ -1859,7 +1875,7 @@ fn scratch_dir(key: &Key) -> String {
 /// drained, and the server is stopped (it would block on a full pipe).
 async fn drain_stderr<R: tokio::io::AsyncRead + Unpin>(
     mut err: R,
-    sink: &Mutex<Tail>,
+    sink: &Cell<Tail>,
     held: usize,
 ) -> bool {
     const FAILURES: u32 = 3;
@@ -1870,13 +1886,14 @@ async fn drain_stderr<R: tokio::io::AsyncRead + Unpin>(
             Ok(0) => return true,
             Ok(n) => {
                 failed = 0;
-                let mut tail = lock(sink);
-                tail.total += n as u64;
-                tail.bytes.extend_from_slice(&buf[..n]);
-                let over = tail.bytes.len().saturating_sub(held);
-                if over > 0 {
-                    tail.bytes.drain(..over);
-                }
+                sink.with(|tail| {
+                    tail.total += n as u64;
+                    tail.bytes.extend_from_slice(&buf[..n]);
+                    let over = tail.bytes.len().saturating_sub(held);
+                    if over > 0 {
+                        tail.bytes.drain(..over);
+                    }
+                })
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(_) => {
@@ -1943,7 +1960,7 @@ async fn supervise(
         // Asleep until the idle time could be over: a busy server is looked at again soon.
         let due_in = server
             .idle
-            .saturating_sub(lock(&server.last_used).elapsed());
+            .saturating_sub(server.last_used.with(|state| state.elapsed()));
         tokio::select! {
             biased;
             () = server.stop.notified() => break None,
@@ -2011,7 +2028,7 @@ async fn supervise(
     if let Some(scratch) = &server.scratch {
         remove_scratch(&server, scratch).await;
     }
-    *lock(&server.end) = Some(how.clone());
+    server.end.set(Some(how.clone()));
     server.client.close(how);
     let _ = server.exited.send(true);
 }
@@ -2038,12 +2055,12 @@ mod tests {
         for n in 0..1000 {
             publish(&shared, &format!("file:///w/f{n}.rs"), "x");
         }
-        let held = shared.live().published.len();
+        let held = shared.live.with(|state| state.published.len());
         assert!(held <= MAX_OPEN_FILES, "{held} files are held");
         // The newest is there, and publishing again replaces a file's entry (one per path).
         assert!(shared.published("file:///w/f999.rs").1.is_some());
         publish(&shared, "file:///w/f999.rs", "y");
-        assert_eq!(shared.live().published.len(), held);
+        assert_eq!(shared.live.with(|state| state.published.len()), held);
         // The count never goes back, whatever was dropped.
         let (seq, _) = shared.published("file:///w/f999.rs");
         publish(&shared, "file:///w/f0.rs", "z");
@@ -2073,7 +2090,7 @@ mod tests {
                 json!({"token": format!("t{n}"), "value": {"kind": "begin"}}),
             );
         }
-        let open = shared.live().progress.len();
+        let open = shared.live.with(|state| state.progress.len());
         assert!(open <= 64, "{open} tokens are held");
         assert!(shared.indexing(), "what is held still counts as working");
     }
@@ -2103,9 +2120,12 @@ mod tests {
 
     #[tokio::test]
     async fn stderr_is_drained_to_its_end_after_a_read_error() {
-        let sink = Mutex::new(Tail::default());
+        let sink = Cell::new(Tail::default());
         drain_stderr(Flaky { step: 0 }, &sink, 1024).await;
-        assert_eq!(lock(&sink).bytes, b"said after the failure");
+        assert_eq!(
+            sink.with(|state| state.bytes.clone()),
+            b"said after the failure"
+        );
     }
 
     #[test]
@@ -2115,15 +2135,15 @@ mod tests {
         // What is held starts inside the secret (the output went on after it was cut), so the
         // redactor cannot know the part is one.
         let held = format!("{} and then more output", &secret[20..]);
-        let kept = Mutex::new(Tail {
+        let kept = Cell::new(Tail {
             total: held.len() as u64 + 100,
             bytes: held.into_bytes(),
         });
         let shown = tail_text(&kept, &redactor);
         assert!(!shown.contains(&secret[20..]), "{shown}");
         // From the start of the output, the same text is shown whole.
-        let whole = lock(&kept).bytes.len() as u64;
-        lock(&kept).total = whole;
+        let whole = kept.with(|state| state.bytes.len()) as u64;
+        kept.with(|state| state.total = whole);
         assert!(tail_text(&kept, &redactor).contains("and then more output"));
     }
 

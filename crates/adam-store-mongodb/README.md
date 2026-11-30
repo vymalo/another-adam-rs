@@ -53,9 +53,12 @@ accept the poll latency.
 A commit reads the current document projected to the metadata it needs (`agent`, `conversation_id`,
 the version, the parent and the creation time, and only the head's `body` — not its agent or
 artifacts): it never reads the state it is about to replace.
-`journal_put` inserts the entry and, when the run still exists, returns it as it was written; a
-duplicate key means an earlier writer won, and their entry is read back. A journaled step is two
-round trips rather than the four of read, check, insert, check. The entry's `signature` is stored as
+`journal_put` is one upsert whose `$setOnInsert` writes the fields only when the entry is not stored, asked for the document as it was **before**: `null`
+means this call wrote the entry, then one check that the run is neither gone nor being purged (and the
+entry is taken back out when it is); a document means an earlier writer won, and that one command is the
+whole replay. A new entry is two round trips (`findAndModify`, `find`), a replay one. The check after the
+write is what makes it safe without a transaction: a purge tombstones the run before it deletes the
+journal. The entry's `signature` is stored as
 a string, or `null` for an entry without one (the runtime's `adam-step/v1` signature,
 [ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2); a document written
 before the member existed reads as `None`, so no migration is needed. `lease_until` reads one field.
@@ -90,7 +93,9 @@ requirement is `3.9` (verified 2026-09-29, `Cargo.toml`).
 Indexes: `(agent, state, next_attempt_at)` for claiming and `(run_id, id)` for listing. Runs get `adam_list`
 (`agent, conversation_id, updated_at -1, _id -1`) for `list_runs`, which matches a conversation prefix with an anchored,
 escaped regular expression: a listing of one conversation is read in index order, while a prefix is a range over the
-index, so its page is a blocking sort of the matching runs. Claiming is
+index, so its page is a blocking sort of the matching runs. Putting a configuration is one upsert (`$set` the fields, `$inc` the version,
+`$setOnInsert` the run and the creation time) and the check that the run lives, which takes the
+configuration back out when it does not. Claiming is
 a loop of `findOneAndUpdate` (each atomic on its document, so two workers never lease one config),
 progress is `findOneAndUpdate({_id, version: expected})`, and the purge deletes a purged run's
 configs after its journal. Still single-document writes only, so a standalone `mongod` is enough.
@@ -115,14 +120,16 @@ name: reusing the name would leave every existing database on the old keys, sile
 `<prefix>blob` holds the bytes: `_id` is the digest (64 lower-case hex, a SHA-256), `bytes` is a
 binary, `size` its length and `created_at` when it was first written; the GC index `adam_blob_gc`
 is `{created_at: 1}`. `<prefix>run_blob` is the append-only set of digests one run references,
-`_id = "<run>:<digest>"` with `run_id` and `digest`, indexed by `adam_run_blob_digest` (the GC's
+one document per commit attempt and digest, `_id = "<run>:<digest>:<attempt>"` (documents of the earlier form `<run>:<digest>` are still read: readers match on `run_id` and `digest`, never on the `_id`), with `run_id` and `digest`, indexed by `adam_run_blob_digest` (the GC's
 "does any run name this digest") and `adam_run_blob_run` (a purge batch's "which digests does this
 run name"). A `put_blob` is one `insertOne`; a duplicate key is a no-op, because the bytes behind a
 digest never change.
 
-A commit inserts its references **before** the CAS, in one unordered `insertMany` (duplicates
-ignored): there is no cross-document transaction, so a commit that loses the CAS leaves rows nothing
-names, and they are deleted with the run's purge. A commit whose run was purged between the refs and
+A commit inserts its references **before** the CAS, in one unordered `insertMany` with a fresh attempt token in each
+`_id`: there is no cross-document transaction, so a commit that loses the CAS removes exactly the documents it wrote,
+and never the one a racing commit naming the same digest relies on (with one document per `(run, digest)` the
+inserter's cleanup took the winner's reference; `a_shared_digest_survives_refusals_purge`, ADR 0095 T2). A digest a run
+names in several commits is several documents. A commit whose run was purged between the refs and
 the CAS removes them itself.
 
 `purge_finished` deletes the purged runs' references and sweeps unreferenced blobs written before its
@@ -161,16 +168,19 @@ every foreign row has the message this attempt would write, it is **adopted** an
 whose head names it; else if every foreign row is older than the orphan grace (5 minutes, far longer
 than the insert→CAS gap of a live attempt — milliseconds; the default lease is 30 s), its attempt
 died before its CAS, so the rows are deleted and the insert retried once; else a live attempt owns
-the slots and the commit is a `Conflict`. The runtime drops the result of a conflict and the next
+the slots and the commit is a `Conflict`; the version it names is the one the run reached, so the attempt re-reads it (up to 200 round trips, no timer) while the live attempt has not moved it yet, and only if it never moves (that attempt died) does it name the version the run is at (`a_loser_leaves_no_body_rows`, ADR 0095 T2). The runtime drops the result of a conflict and the next
 claim steps the run again. After a crash in the insert→CAS window the run is re-stepped and each
 attempt's result is dropped until the grace expires — minutes of wasted store round trips; the
 journaled steps replay, so no model call or tool side effect is repeated. A run wedged by an older
 binary is cancelled by an operator. Any other write error, and any **write-concern** error (the write
 may or may not have landed), aborts before the CAS — a head never names a generation that is missing
 a row. The refs go next, then the CAS, then the GC: the superseded generations of the run written
-more than an hour ago are deleted. A commit that loses the CAS deletes the rows and refs its
-`writer` added (but never a row or digest the winner's head names), so a loser cannot poison the
-next append. `load_head` is one **projected** `find_one` (the head and the record's own fields,
+more than an hour ago are deleted. A commit that loses the CAS, or is refused with `ConversationBusy`
+(a duplicate `open_key`), deletes the rows and refs its `writer` added (the references this commit
+inserted, not the ones an earlier commit made, and never a row or digest the winner's head names),
+so a loser cannot poison the next append and a refused write changes nothing. The cleanup runs on
+the refusal only: the commit that succeeds makes no extra call. Every refusal that needs no write
+(a stale version, a missing run, an unstorable state or version) is decided before the first row. `load_head` is one **projected** `find_one` (the head and the record's own fields,
 never `state`) when `head_version == version`; a stale, absent or null head falls back to a second,
 full read, which serves the state when it is a v4 envelope and the head when the state is the
 tombstone (a run a pre-S3 process failed).
@@ -197,6 +207,15 @@ The runs the caller says it is stepping (`busy`, see
 filter with `_id: { $nin: busy }`; the `updateMany` then selects by the ids of the candidates, so it
 cannot take one either.
 
+## The commit's write key
+
+`RunUpdate::write_key` ([ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+K1; see [`adam-core`](../adam-core/README.md#the-commits-write-key)) is stored as the run
+document's `last_write_key` member (`null` for a commit without a key). `commit_run` reads it with
+the rest of the commit context: a commit whose key equals it, at `version = expected + 1`, returns
+the document's record and writes nothing. No migration: a document without the member reads as no
+key. **A break for code that destructures `RunUpdate`** (it must name the field).
+
 ## Errors
 
 Failures are `adam_core::StoreError` (see [`adam-core`](../adam-core/README.md#errors)
@@ -220,12 +239,16 @@ malformed escaped key, a journal entry that vanished).
 
 | Feature | What it adds |
 |---|---|
-| `memory` | `adam_store_mongodb::memory::MongoMemory`, the L2 `Memory` port of [ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 4, 5 and 10, over one collection. One document per lesson, keyed by the adapter's **scope**, the audience and the root cause, so two scopes on one database never read each other's lessons. Every method refuses an empty configured scope before it queries, as the reference does. The rules are `adam_memory::prepare`'s — the same call the reference adapter makes — and a single document is written at a time, so a standalone `mongod` is enough. The audience limit is checked before the write rather than enforced by an index: two concurrent approvals could each see a free slot, which is why the promotion pass is one writer per audience (decision 8). Off by default: a run store does not need it. The port is async (ADR 0093 decision 1) and the adapter uses the driver's async API directly (the `sync` feature of `mongodb` is no longer enabled): `MongoMemory::new` takes the async `mongodb::Database`, `MongoMemory::connect` is `async`. |
+| `memory` | `adam_store_mongodb::memory::MongoMemory`, the L2 `Memory` port of [ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 4, 5 and 10, over one collection. One document per lesson, keyed by the adapter's **scope**, the audience and the root cause, so two scopes on one database never read each other's lessons. Every method refuses an empty configured scope before it queries, as the reference does. The rules are `adam_memory::prepare`'s — the same call the reference adapter makes — and a single document is written at a time, so a standalone `mongod` is enough. The lessons of one audience are **one document** (`_id` `aud:<scope length>:<scope><audience>`, a `lessons` array), and every operation is one atomic single-document call ([ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) phase E): `record` is one `findOneAndUpdate` with an update pipeline whose condition enforces the limit (a root cause that already serves is an update, otherwise the audience must serve fewer than the limit) and replaces the lesson of its root cause, keeping `created`; `recall` is one `find` with a projection; `retire` is one pipeline update. There is no second collection, no grace period and no window between two calls, so sixteen writers on one audience, a stalled writer or a crash cannot exceed the limit or leave a half-written state. A served lesson is never evicted; a retired lesson is kept, up to twice the limit in all, then the oldest-written retired lesson is dropped. At the default bounds the document stays at a few hundred KiB, far under MongoDB's 16 MiB. **Breaking (2026-11-29):** lessons written by the earlier layouts (a document each, then slots in `<collection>_audiences`) are not read and not migrated, because nothing was in production; drop the old collections or leave them (they cannot collide with the new documents). `SLOT_GRACE` and `AUDIENCES_SUFFIX` are removed. Pipeline updates need MongoDB 4.2. Off by default: a run store does not need it. The port is async (ADR 0093 decision 1) and the adapter uses the driver's async API directly (the `sync` feature of `mongodb` is no longer enabled): `MongoMemory::new` takes the async `mongodb::Database`, `MongoMemory::connect` is `async`. |
 
 With `memory` on, `tests/memory.rs` runs the L2 conformance suite (`adam_memory_testkit::lesson_cases`,
 all fifteen cases, awaited under `#[tokio::test(flavor = "multi_thread")]`) against a real MongoDB, each case on its own collection per process so a second
 run starts empty; it skips without `ADAM_TEST_MONGODB_URI` unless `ADAM_TEST_REQUIRE_DB=1`. CI enables
 the feature in the conformance job, which is where MongoDB is.
+
+## Properties against the reference model
+
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-mongodb --features stronger --test stronger_properties`; `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (two clients with a pool of four connections); run it with `cargo nextest run -p adam-store-mongodb --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`).
 
 ## Tests
 
@@ -242,7 +265,7 @@ tests of the key escaping; `src/lib.rs` has unit tests of the error classes
 (`a_body_insert_is_complete_only_when_every_row_landed`), of what a write returns
 (`returned_value_tests`: the cleaned value it stored, without converting the stored document
 back to JSON) and of the round trips a journal entry costs (`round_trip_tests`, counting the
-driver's command events). `body_loser_tests` covers the loser path (its rows and refs deleted, an
+driver's command events: a journal entry, a claim, the activity, a push put). `body_loser_tests` covers the loser path (its rows and refs deleted, an
 identical foreign row adopted, a live conflict, an orphan collected, a loser past the winner's
 `len`, a lost CAS with no body cleaning its refs, the commit context reading only the head's body)
 and the `load_head` cases: a current head served without the 12 MB state the run still carries (the
@@ -261,6 +284,9 @@ ADAM_TEST_MONGODB_URI=mongodb://localhost:27017 cargo test -p adam-store-mongodb
 ```
 
 CI runs it against MongoDB 5.0 and 8.0.
+
+
+`tests/baseline.rs` and `tests/memory_baseline.rs` (`#[ignore]`d, B1 of ADR 0094; the second needs the feature `memory`): the server commands the driver starts per `Store` and `Memory` operation (from its command events, handshakes ignored) and the latency (p50, p99, min); `ADAM_B1_N` is the count. `ADAM_TEST_MONGODB_URI=… cargo test -p adam-store-mongodb --features memory --test baseline -- --ignored --nocapture`.
 
 ## See also
 

@@ -14,8 +14,11 @@ adam-memory.workspace = true
 async-trait.workspace = true
 serde_json.workspace = true
 redis.workspace = true
+# The one shared connection behind an async lock (`sync` only).
+tokio.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 # `tests/redis.rs` asserts the class of a backend failure, so it needs the trait.
 adam-error.workspace = true
 adam-core.workspace = true

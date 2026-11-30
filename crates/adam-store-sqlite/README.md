@@ -43,7 +43,7 @@ WAL, and is not durable.
   lock. `:memory:` is an in-memory database.
 * `with_table_prefix(prefix)`: table names prefixed (default `adam_`, only `[a-z0-9_]`, at most 40
   characters), so two stores can share a file (they still share the one process lock).
-* `path()`: the file. `ping()`: `SELECT 1`. `SCHEMA_VERSION` (2).
+* `path()`: the file. `ping()`: `SELECT 1`. `SCHEMA_VERSION` (4). `trace_statements(counter)`: counts the statements SQLite starts (the B1 measurement, below).
 * The `Store` implementation: `create_run` and `commit_run` return the record with `state` set to
   `null`; `load_run`, `load_head`, `claim_due`, `open_run_for_conversation` and the listings return
   the same document — the head when `head_version == version` (or when the state is the tombstone),
@@ -56,15 +56,44 @@ WAL, and is not durable.
 ## Concurrency
 
 Every call runs on a blocking thread (`tokio::task::spawn_blocking`) and takes the one connection
-behind a mutex, so the async runtime never waits on the file. Each change is one `BEGIN IMMEDIATE`
-transaction. A commit that writes a head, body rows or blob references does the version check, the
-rows and the compare-and-swap in that transaction. SQLite has no `FOR UPDATE SKIP LOCKED`; one
-writer process does not need it.
+behind an awaited `tokio::sync::Mutex` (ADR 0101; locked on the runtime and moved owned into the blocking task), so the async runtime never waits on the file; one process has one writer, and
+nothing needs serializing beyond that lock. A call that is one statement (a headless commit, a
+create, a claim, a lease call, a journal append) runs on its own, atomic by itself; a commit that
+writes body rows or blob references, and a purge, is one `BEGIN IMMEDIATE` transaction around two
+or three statements, the blob references **after** the compare-and-set, so a commit refused as missing, stale or busy answers its own error and rolls back whole (the reference needs the run's row, and a commit to a run that is not there is `NotFound`, not a foreign-key error). SQLite has no `FOR UPDATE SKIP LOCKED`; one writer process does not need it.
+
+## The rules are in the database
+
+Schema version 4 ([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
+decision 8, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+S1, S2, L2): the Rust layer binds parameters, calls one statement and maps rows and errors.
+
+| Rule | Where |
+|---|---|
+| the served document (the head when current, else the state) | the view `<prefix>runs_served`, and the claim's `RETURNING` |
+| `sched_at` from status, wake time and update time | triggers `<prefix>runs_sched_insert`, `_sched_update` |
+| a version moves by exactly one | trigger `<prefix>runs_version_step` (`adam:version_step`) |
+| a journal position holds one name | trigger `<prefix>journal_determinism` (`adam:nondeterminism`); a replay is `ON CONFLICT DO UPDATE .. RETURNING`, one statement |
+| a body slot is taken from a dead attempt only (older than 5 minutes), an identical message is adopted | trigger `<prefix>body_slot` (`adam:body_conflict`) and one `INSERT .. ON CONFLICT` for all the rows |
+| a superseded body generation is collected an hour after, by the commit that moves the head | trigger `<prefix>runs_gc_body` |
+| a blob digest is lower-case hex | trigger `<prefix>blob_digest` (`adam:blob_digest`), and a `CHECK` on the length |
+| a claim: choose, lease and return in one statement; a pinned run goes to its owner | `UPDATE .. WHERE id IN (SELECT .. LIMIT ?) RETURNING` |
+| a purge | one `DELETE` of the runs (the foreign keys take their children), then the blob sweep |
+| one open run per conversation, a configuration or an entry of no run | the partial unique index, the foreign keys |
+
+A trigger refuses with `RAISE(ABORT, 'adam:<code>')`; the crate maps the code to a `StoreError`
+(`NonDeterminism`, `Conflict` for a body slot) and any other to `InvalidInput`. A list of ids
+(agents, busy runs, statuses, blob digests, body rows) is one JSON parameter read with `json_each`,
+so a statement's text never changes with its arguments and **every statement is prepared once**
+(`prepare_cached`, a cache of 512). What stays Rust, because SQLite has no procedures: the body
+write's plan (which generation, from which row, the head's patch; `adam_core::store::head_body`),
+the lease clearing at `migrate` (it rests on the file lock), the refusal of a newer schema, the NUL
+rule and the clock; and the second statement of a refused write that must say who won (the lost
+commit, the other name at a journal position, the id of a duplicate create).
 
 A body row another attempt wrote is adopted when its message is the one this attempt would write,
-collected and retried once when it is older than the five-minute orphan grace, and a live
-different row is a `Conflict`. A superseded body generation is collected an hour after the commit
-that replaced it; `gc_body` and `purge_finished` collect the rest.
+taken over when it is older than the five-minute orphan grace, and a live different row is a
+`Conflict`. `gc_body` and `purge_finished` collect the rest.
 
 ## Schema and versions
 
@@ -79,7 +108,13 @@ conversation is a partial unique index. A listing is a keyset page on `(updated_
 does not know. It never lowers the stamp. Version 2 adds the journal's `signature` column
 ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2): SQLite has no
 `ADD COLUMN IF NOT EXISTS`, so the upgrade asks `PRAGMA table_info` and runs the `ALTER TABLE` only
-when the column is missing; a fresh file gets it from its `CREATE TABLE`.
+when the column is missing; a fresh file gets it from its `CREATE TABLE`. Version 4 adds the view and the triggers above (a file of an earlier version gets them from
+`migrate`, which drops and creates them whole; no row changes). Version 3 adds
+`<prefix>runs.last_write_key TEXT`, the idempotency key of the run's last commit ([ADR
+0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+K1, `RunUpdate::write_key`): a commit that carries the key the run's last commit carried, at the
+next version, returns the recorded record and writes nothing. Both a fresh and an old file get it
+from the same `ALTER TABLE`, so the columns end in the same order.
 
 Time is truncated to milliseconds with `adam_core::truncate_ms` before it is written, as every
 store does; a value before 1970 is floored, never rounded toward zero. Every JSON value goes
@@ -112,6 +147,10 @@ that is not its position) and `Corrupt` (a file that is not a SQLite database, a
 negative version, a row that vanished). A unique violation on a create is `AlreadyExists` or
 `ConversationBusy`; a foreign-key violation is `NotFound`.
 
+## Properties against the reference model
+
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-sqlite --features stronger --test stronger_properties` (no server needed); `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (one connection: the store refuses a second process on a file); run it with `cargo nextest run -p adam-store-sqlite --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`).
+
 ## Tests
 
 * `tests/conformance.rs`: `store_conformance!`, `blob_conformance!`, `body_conformance!` and
@@ -119,6 +158,12 @@ negative version, a row that vanished). A unique violation on a create is `Alrea
   server and no environment variable; the suite never skips).
 * `tests/process.rs`: a second process is refused, and a child killed with `SIGKILL` leaves a run
   this process can claim at once after `migrate`.
+* `tests/rules.rs`: each rule above on the file with raw SQL (so another writer meets it too) and
+  through the store, a file of version 1, 2 and 3 upgrades, the statement budget per operation
+  (`trace_statements`), and that every statement goes through the cache.
+* `tests/baseline.rs` (`#[ignore]`d, B1): statements and latency per operation,
+  `cargo test -p adam-store-sqlite --test baseline -- --ignored --nocapture`; `ADAM_B1_N` is the
+  count.
 * `tests/schema.rs`: a file stamped with a newer schema is refused and left untouched, an older one
   upgrades, and a file that is not a SQLite database is `Corrupt`.
 
