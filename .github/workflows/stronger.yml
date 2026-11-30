@@ -138,9 +138,6 @@ jobs:
         with:
           tool: nextest
       - name: The budgets (statements exact, latency twice and the better counts)
-        env:
-          # The table is printed by the test: show it on a green run too (nextest hides a passing test's output).
-          NEXTEST_NO_CAPTURE: "1"
         run: |
           set -o pipefail
           sh tools/stronger-tests.sh --full --only budgets 2>&1 | tee budgets.log
@@ -150,7 +147,13 @@ jobs:
           {
             echo "### budgets: statements and latency ratio per store operation"
             echo
-            grep -E '^(\| |server )' budgets.log || echo "no table: the gate did not run to the end"
+            # From b1.json, which the test writes before it judges: nextest hides a passing test's output, so the log has no table on a green run.
+            if [ -f b1.json ]; then
+              jq -r '"server \(.server); \(.n) timed calls, \(.passes) passes\n\n| operation | statements | budget | best ratio | max ratio | p50 (µs) | p99 (µs) |\n|---|---:|---:|---:|---:|---:|---:|",
+                (.operations[] | "| \(.operation) | \(.statements) | \(.budget_statements) | \(.best_ratio * 100 | round / 100) | \(.max_ratio // "-") | \(.p50_us | round) | \(.p99_us | round) |")' b1.json
+            else
+              echo "no table: the gate did not run to the end"
+            fi
             echo
             grep -E 'budgets.toml\) are exceeded|^  .*(statements|ratio|measured)' budgets.log | sort -u | head -n 40 || true
           } >> "$GITHUB_STEP_SUMMARY"
