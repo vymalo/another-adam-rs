@@ -10,7 +10,7 @@ and answered three questions the same day:
 * how a secret gets in: *"${VAR} and file refs"*;
 * what the chart renders by default: *"A config file"*.
 
-Nothing is built. The evidence, the full variable-to-key table and what each slice must prove are on the agent page:
+The slices are built (C1 to C5, see [Amended](#amended-2026-11-30-slice-c5)). The evidence, the full variable-to-key table and what each slice must prove are on the agent page:
 [0099, the evidence](../../.agents/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md).
 
 ## Answer
@@ -180,3 +180,11 @@ Asked the four open questions the same day, the owner answered, and these overri
 * **Two ConfigMaps in `topology: split`**, one for the front and one for the worker, in place of one shared file: each pod's file holds
   what its environment held, so no pod names a secret it does not have. `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE`
   stay variables; the file names each secret as `${VAR}` and the Secret still reaches the pod as that variable.
+
+## Amended (2026-11-30, slice C5)
+
+* **The docs and skills tell the truth** (done): the [environment reference](../reference/environment.md) says every variable has a key,
+  the environment wins and a secret is `${VAR}` or `${file:/path}`, and links both schemas and the examples; the `adam-upgrade` skill has
+  a row for the file and the chart change, `adam-coder-deploy` and `adam-agent-folder` say how to see (`config print --sources`) and
+  check (`config check`) the settings; the how-to for upgrading a deployment says where the pod's settings went. This closes
+  slices C1 to C5.

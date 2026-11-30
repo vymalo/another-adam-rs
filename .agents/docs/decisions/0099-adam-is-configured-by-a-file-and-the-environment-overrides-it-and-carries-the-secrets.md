@@ -3,7 +3,7 @@
 For people: [0099. adam is configured by a file, the environment overrides it, and the environment carries the secrets](../../../docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md),
 which states the decisions. This page holds where configuration is read today (with `path:line`), the full inventory of
 variables with their proposed keys, what complicates the plan, and what each slice must prove. Surveyed at `origin/main`
-`444245f1` on 2026-11-29; line numbers are at that commit, re-read them before a slice. Nothing is built.
+`444245f1` on 2026-11-29; line numbers are at that commit, re-read them before a slice. Built (C1 to C5, 2026-11-30); the text below is the plan each slice followed.
 
 ## What exists, and what the plan reuses
 
