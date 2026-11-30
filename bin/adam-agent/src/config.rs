@@ -653,7 +653,13 @@ mod tests {
             !shown.contains("judge-token-1") && !shown.contains("judge.example"),
             "{shown}"
         );
-        assert!(worker.promotion.unwrap().unbuilt().contains("slice P3"));
+        assert!(
+            worker
+                .promotion
+                .unwrap()
+                .unbuilt()
+                .contains("no durable evidence store")
+        );
 
         vars.insert("ROLE".into(), "control-plane".into());
         assert!(parse(&vars).unwrap().worker.is_none());

@@ -521,7 +521,7 @@ pub async fn serve(
 ) -> anyhow::Result<()> {
     // The promotion pass (ADR 0096): its settings passed their checks when the configuration was
     // read, and this build has no adapter to run them (the schedule is built; the built-in pass needs
-    // a durable evidence store and a reviewer, the delegate is slice P3). A deployment that asked for
+    // a durable evidence store and a reviewer, the delegate (adam-memory-a2a) needs it too). A deployment that asked for
     // it is refused (exit 78), not served with the pass silently off (ADR 0081 decision 12).
     if let Some(promotion) = config
         .worker
