@@ -131,6 +131,8 @@ struct Plan {
     /// before the rule of the method.
     run_rules: HashMap<(Method, RunId), Rule>,
     calls: HashMap<Method, u64>,
+    /// Calls that name a run, per method and run (see `FaultyStore::calls_about`).
+    run_calls: HashMap<(Method, RunId), u64>,
     injected: HashMap<Method, u64>,
     /// Times `claim_due` handed each run to its caller.
     claimed: HashMap<RunId, u64>,
@@ -243,6 +245,14 @@ impl FaultyStore {
             .with(|state| state.calls.get(&method).copied().unwrap_or(0))
     }
 
+    /// How many calls of `method` about `run` have been made (failed ones included): the calls
+    /// that take a run id, as for [`fail_run`](Self::fail_run). A test that must tell the reads of
+    /// one run from those of another counts with this, not with [`calls`](Self::calls).
+    pub fn calls_about(&self, method: Method, run: RunId) -> u64 {
+        self.plan
+            .with(|state| state.run_calls.get(&(method, run)).copied().unwrap_or(0))
+    }
+
     /// How many calls of `method` were failed by a fault.
     pub fn injected(&self, method: Method) -> u64 {
         self.plan
@@ -262,6 +272,9 @@ impl FaultyStore {
     fn strike(&self, method: Method, run: Option<RunId>) -> Option<Mode> {
         self.plan.with(|plan| {
             *plan.calls.entry(method).or_default() += 1;
+            if let Some(run) = run {
+                *plan.run_calls.entry((method, run)).or_default() += 1;
+            }
             let mode = run
                 .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
                 .or_else(|| Self::spend(&mut plan.rules, method))?;

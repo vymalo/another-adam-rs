@@ -6578,53 +6578,57 @@ mod cases {
     }
 
     /// The cancel watch of a running child reads its parent about once a second, not on every poll.
+    ///
+    /// The reads of the parent are counted on their own (`calls_about`), so the count does not depend
+    /// on how many times the watch polls the child, which a loaded machine changes. The bound is
+    /// the one the code guarantees: two reads are at least a second apart, so `n` reads take at
+    /// least `n - 1` seconds, measured on the real clock from before the first read counted.
     pub async fn the_watch_reads_the_parent_about_once_a_second(store: DynStore) {
         let (faulty, dynamic) = faulty(store);
-        let (name, child_name, alone_name) = (uniq("parent"), uniq("child"), uniq("alone"));
+        let (name, child_name) = (uniq("parent"), uniq("child"));
         let (started, saw) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
-        let (alone_started, alone_saw) =
-            (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
         let rt = builder(&dynamic, &uniq("w"), &child_parked(&name))
             .agent(child_listening(&child_name, &started, &saw))
-            .agent(child_listening(&alone_name, &alone_started, &alone_saw))
             .poll_interval(Duration::from_millis(10))
-            // The watch's own interval, so the window has polls to count (the production default
-            // would make the window one read).
+            // The watch's own interval: a poll every 10 ms, so a watch that did not limit its reads
+            // of the parent would make one per poll (the production default is 1 s).
             .cancel_poll_interval(Duration::from_millis(10))
             .build();
         let parent = rt.start(&name, inbound(), None).await.unwrap();
         let worker = spawn_worker(&rt);
         wait_waiting(&rt, parent).await;
 
-        // The same running step, with a parent and with none: the reads that differ are the parent's.
-        let window = Duration::from_millis(2500);
-        let mut reads = Vec::new();
-        for with_parent in [false, true] {
-            let id = RunId::new();
-            if with_parent {
-                rt.start_child(parent, id, &child_name, inbound())
-                    .await
-                    .unwrap();
-                notified(&started, "the child").await;
-            } else {
-                rt.start_with_id(id, &alone_name, inbound(), None)
-                    .await
-                    .unwrap();
-                notified(&alone_started, "the run").await;
+        let id = RunId::new();
+        rt.start_child(parent, id, &child_name, inbound())
+            .await
+            .unwrap();
+        notified(&started, "the child").await;
+        // From here: starting the child read its parent once, outside the watch. A watch read that
+        // lands before this point is simply not counted, which keeps the bound below true.
+        let before = faulty.calls_about(Method::RunHeader, parent);
+        let begun = Instant::now();
+        // Wait for the third read: it never comes if the watch does not read the parent, and a
+        // watch that reads on every poll has made it within a few polls.
+        let want = 3;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let reads = loop {
+            let reads = faulty.calls_about(Method::RunHeader, parent) - before;
+            if reads >= want {
+                break reads;
             }
-            let before = faulty.calls(Method::RunHeader);
-            tokio::time::sleep(window).await;
-            reads.push(faulty.calls(Method::RunHeader) - before);
-            rt.cancel(id, "done measuring").await.unwrap();
-        }
+            assert!(
+                Instant::now() < deadline,
+                "the watch read the parent {reads} times in a minute"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let elapsed = begun.elapsed();
+        rt.cancel(id, "done measuring").await.unwrap();
         worker.stop().await;
-        let extra = reads[1].saturating_sub(reads[0]);
-        // Without the limit every poll of the window would read the parent too, which doubles the reads; with it
-        // about 3 do. The two windows are measured one after the other, and on a real database the number of
-        // polls in a window varies by a few percent, so the bound is a share of the polls and not a count.
+        // Reads a second apart: `reads` of them take at least `reads - 1` seconds.
         assert!(
-            extra <= reads[0] / 4,
-            "the parent was read {extra} times more than a run with none: {reads:?}"
+            elapsed >= Duration::from_secs(reads - 1),
+            "the parent was read {reads} times in {elapsed:?}, more than once a second"
         );
     }
 

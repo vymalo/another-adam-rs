@@ -106,7 +106,7 @@ after a commit that names a different one), a shared
   and asserts the bound. The before/after numbers are in
   [ADR 0055](../../docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md).
 * `fault::FaultyStore`: wraps a `DynStore` and fails scripted calls
-  (`fail`, `fail_always`, `fail_after_apply`, `heal`, `calls`, `injected`, and `claimed(run)`, how many times
+  (`fail`, `fail_always`, `fail_after_apply`, `heal`, `calls`, `calls_about(method, run)` (the calls that name one run), `injected`, and `claimed(run)`, how many times
   `claim_due` handed a run to its caller; and `fail_run` /
   `fail_run_after_apply`, which strike only the calls about one run, to break one link of a chain such as
   the message a finished child sends its parent), with
