@@ -137,12 +137,20 @@ flowchart LR
 | T1 | the reference model, the operation generator and `store_properties!`; seeds printed and replayable | every adapter agrees with the model at the main counts; each mutation of 0094's list is caught |
 | T5 | `stronger.yml`, `tools/stronger-tests.sh`, the feature, the issue automation | a dry run on a `fix/tests/` branch; a red branch opens the issue, a green one closes it |
 | T2 | `store_races!`: a case per invariant, the gates, two instances, more workers than connections | each deleted lock or compare is caught on every run of the job (20 of 20) |
-| T3 | the fault sweep, the proxy and kill harnesses, the skew, the lossy notifier | a mutation per fault class (the write key not stored, a head without its body) is caught |
+| T3a | the fault sweep (layer 1), the clock skew, the lossy notifier: nothing that needs new infrastructure | a mutation per fault class (the write key not stored, a head without its body) is caught |
+| T3b | the proxy (toxiproxy) and the kill harnesses (layers 2 and 3), which need the compose profile `faults` | a reset on the reply path, a killed backend and a killed server are survived, with the state the table in 2 allows |
 | T4 | `budgets.toml`, the gate, the job with `pg_stat_statements` | an added statement fails; five runs on the CI runner, no false red |
 | T6 | the same for `Memory`, `SiMemory` and `Evidence` | the audience limit under 32 writers on every adapter; the model catches a limit checked after the write |
 | T7 | the existing race cases take `Load`; duplicates go; the guides are updated | the stronger suite is green twice on `main` |
 
 T1 starts only after the pull request of 0094 has merged: the model must agree with the write key and the order rules built there.
+
+*Amended (2026-11-30):* slice T3 is split into **T3a** and **T3b**, because the fault layers do not cost the same. T3a is
+what needs no new infrastructure: the sweep of the wrapper (layer 1: every call index in both modes, with the state compared
+with the model after each), the clock skew (no seam was needed: the caller's clock is already an argument of the store) and the
+lossy notifier. T3b is the proxy (layer 2) and the kills (layer 3), which need the compose profile `faults`, toxiproxy and
+containers a test can kill. The table in 2, the three layers in 1 and the rest of this decision stand. The evidence of T3a is in
+[the agent page](../../.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md#slice-t3a-built-2026-11-30).
 
 ## Consequences
 

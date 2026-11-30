@@ -24,6 +24,10 @@ use std::sync::Arc;
 
 use adam_runtime::{BroadcastSink, DynEventSink, DynNotifier};
 
+mod lossy;
+
+pub use lossy::{Fault, LossyNotifier};
+
 pub use adam_core::testing::skipped;
 
 /// One process of a deployment, as far as notifications go.

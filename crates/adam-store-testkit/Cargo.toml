@@ -37,3 +37,7 @@ required-features = ["stronger"]
 [[test]]
 name = "stronger_races"
 required-features = ["stronger"]
+
+[[test]]
+name = "stronger_faults"
+required-features = ["stronger"]

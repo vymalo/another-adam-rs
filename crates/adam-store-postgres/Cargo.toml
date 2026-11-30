@@ -9,7 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
-# ADR 0095, T1: the property suite against the reference model (`tests/stronger_properties.rs`). Off by default.
+# ADR 0095, T1 and T3: the property, concurrency and fault suites against the reference model (`tests/stronger_*.rs`). Off by default.
 stronger = ["adam-store-testkit/stronger"]
 # The L2 memory adapter (`PgMemory`, ADR 0081): the `Memory` port over this database.
 memory = ["dep:adam-memory"]
@@ -55,6 +55,10 @@ required-features = ["stronger"]
 
 [[test]]
 name = "stronger_races"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_faults"
 required-features = ["stronger"]
 
 [[test]]
