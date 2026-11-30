@@ -40,7 +40,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 # The binary starts and fails closed: with no agent folder it names the variable it needs (exit 78).
 RUN code=0; out="$(env -i /out/adam-agent 2>&1)" || code=$?; \
     test "$code" = 78 && echo "$out" | grep -q "ADAM_AGENT_DIR is required"; \
-    /out/tini -V
+    /out/tini --version
 
 # distroless/static-debian13:nonroot, pinned by tag and digest of its index (amd64 and arm64). Verified 2026-11-30:
 # a HEAD of gcr.io/v2/distroless/static-debian13/manifests/nonroot returned this docker-content-digest.
