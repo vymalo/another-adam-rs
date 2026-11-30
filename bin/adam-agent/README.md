@@ -468,3 +468,19 @@ their values. With no file nothing changes. `adam_agent::Config::from_settings` 
 asks for is a row and each row is asked for, the reference page lists the same names, each key alone in a file equals its
 variable alone, a table default equals the parser's own, and a deprecated alias has no key. The deprecated aliases
 have no key and are read from the environment only.
+
+### The `config` command and the schema (ADR 0099, slice C3)
+
+`adam-agent config print [--sources]` prints the configuration in force as YAML (each key some layer set, every secret as
+`"<redacted>"`; `--sources` ends each line with `# default`, `# file` or `# env`). `adam-agent config print --emit-file [PATH]`
+writes a file for the current environment, secrets as `${VAR}` references and never values, to adopt an environment-only
+deployment. `adam-agent config check` loads the file and the environment, runs this binary's own parser and lists every
+problem; exit 0 when it is valid, 78 when it is not, 64 for a wrong command line. `--config <path>` works before and after
+`config`. None of them starts a logger, a listener or a connection.
+
+The JSON Schema of the file is `docs/reference/adam-agent.config.schema.json` (`adam_agent::config::SCHEMA_URL` is its `$id`), generated
+from `adam_agent::config::keys()`; `ADAM_UPDATE_GOLDEN=1 cargo test -p adam-agent --test config_schema` rewrites it. The examples are
+`docs/reference/config-examples/adam-agent.*`. `tests/config_schema.rs` proves the committed schema equals the generated one,
+that it agrees with the loader on every key, that every example validates, and the redaction and `--emit-file` rules;
+`tests/config_command.rs` runs the process: exit codes, every problem at once, `--config` on both sides, and a planted
+secret that no output holds.

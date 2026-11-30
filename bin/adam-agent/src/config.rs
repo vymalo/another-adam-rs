@@ -103,6 +103,10 @@ const AGENT_KEYS: &[Key] = &[Key::new(
 )
 .default_value("false")];
 
+/// Where the committed JSON Schema of this binary's file is published (its `$id`; the first line of a file
+/// that `config print --emit-file` writes names it).
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-agent.config.schema.json";
+
 /// The table of `adam-agent`: [`adam_service::KEYS`] and its own row, one row for each variable
 /// [`Config`] and `export` read.
 pub fn keys() -> &'static [Key] {

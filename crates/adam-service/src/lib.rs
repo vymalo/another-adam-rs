@@ -4,6 +4,7 @@
 
 mod activity;
 pub mod config;
+pub mod config_cmd;
 pub mod database;
 pub mod exit;
 #[cfg(feature = "export")]

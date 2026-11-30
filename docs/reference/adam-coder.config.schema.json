@@ -1,0 +1,1500 @@
+{
+  "$defs": {
+    "reference": {
+      "description": "A reference to the environment (${VAR}) or to a file (${file:/path}).",
+      "pattern": "\\$\\{[^}]+\\}",
+      "type": "string"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The configuration file. Every key is also a variable (`x-adam-env`), and the variable wins over the file. A key that is a string takes a string, so a number or a word that looks like one is quoted (\"30\"). A secret is never written: it is a reference, ${VAR} or ${file:/path}.",
+  "properties": {
+    "$schema": {
+      "description": "The schema an editor validates this file against; it sets nothing.",
+      "type": "string"
+    },
+    "a2a": {
+      "additionalProperties": false,
+      "properties": {
+        "bearer_tokens": {
+          "description": "comma-separated accepted tokens; **none = no server**. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "items": {
+            "$ref": "#/$defs/reference"
+          },
+          "type": "array",
+          "x-adam-env": "A2A_BEARER_TOKENS",
+          "x-adam-secret": "reference"
+        },
+        "card_signing": {
+          "additionalProperties": false,
+          "properties": {
+            "jku": {
+              "description": "the `jku` in the signature's header (where clients fetch the key set; the server serves it at `/.well-known/jwks.json`); needs the key file.",
+              "type": "string",
+              "x-adam-env": "A2A_CARD_SIGNING_JKU"
+            },
+            "key_file": {
+              "description": "a PKCS#8 PEM private key, ECDSA P-256 or Ed25519, that signs the public and the extended card; mount it from a Secret; must exist and be usable.",
+              "type": "string",
+              "x-adam-env": "A2A_CARD_SIGNING_KEY_FILE"
+            },
+            "key_id": {
+              "description": "the signature's `kid`; needs the key file.",
+              "type": "string",
+              "x-adam-env": "A2A_CARD_SIGNING_KEY_ID"
+            }
+          },
+          "type": "object"
+        },
+        "docs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": true,
+          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` (or `0`) turns them off.",
+          "x-adam-env": "A2A_DOCS"
+        },
+        "listen_addr": {
+          "default": "0.0.0.0:8080",
+          "description": "the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated**.",
+          "type": "string",
+          "x-adam-env": "LISTEN_ADDR"
+        },
+        "public_url": {
+          "description": "where clients reach the JSON-RPC endpoint (goes in the agent card)",
+          "type": "string",
+          "x-adam-env": "PUBLIC_URL"
+        },
+        "push": {
+          "additionalProperties": false,
+          "properties": {
+            "allow_private": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": false,
+              "description": "also allow webhooks on loopback, private and link-local addresses, and `http` to loopback.",
+              "x-adam-env": "A2A_PUSH_ALLOW_PRIVATE"
+            },
+            "allowed_urls": {
+              "description": "**turns push notifications on** and names the webhooks they may reach: comma-separated URL prefixes (`https://hooks.example.com/a2a/`) or hosts (`hooks.example.com`, `*.example.com`, `host:8443`)",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "type": "array",
+              "x-adam-env": "A2A_PUSH_ALLOWED_URLS"
+            },
+            "give_up_after_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 3600,
+              "description": "how long one notification may keep failing before delivery to that webhook is abandoned (1 to 604800)",
+              "x-adam-env": "A2A_PUSH_GIVE_UP_AFTER_SECS"
+            },
+            "request_timeout_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 15,
+              "description": "how long one request to a webhook may take (1 to 120)",
+              "x-adam-env": "A2A_PUSH_REQUEST_TIMEOUT_SECS"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "activity": {
+      "additionalProperties": false,
+      "properties": {
+        "bearer_tokens": {
+          "description": "comma-separated tokens the activity listener accepts, and the only ones: an A2A token is refused there and these are refused on the A2A listener. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "items": {
+            "$ref": "#/$defs/reference"
+          },
+          "type": "array",
+          "x-adam-env": "ACTIVITY_BEARER_TOKENS",
+          "x-adam-secret": "reference"
+        },
+        "listen_addr": {
+          "description": "**turns on the activity listener** (every role): `GET /internal/activity` alone, on this address, behind `ACTIVITY_BEARER_TOKENS`; every other path there is a 404, and the route is gone from `LISTEN_ADDR`",
+          "type": "string",
+          "x-adam-env": "ACTIVITY_LISTEN_ADDR"
+        }
+      },
+      "type": "object"
+    },
+    "agent": {
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "description": "the folder of `agent/` files, read once at startup by every role; must exist (else exit 78)",
+          "type": "string",
+          "x-adam-env": "ADAM_AGENT_DIR"
+        },
+        "extra_mcp_file": {
+          "description": "a file of extra MCP servers in the shape of `mcp.json`, **added** to the agent's own (a name clash is exit 78)",
+          "type": "string",
+          "x-adam-env": "ADAM_EXTRA_MCP_FILE"
+        },
+        "references_file": {
+          "description": "`adam-coder`, roles that run workers: a file `{\"references\": [{\"name\", \"url\", \"branch\"?, \"description\"}]}` of repositories the coder may **read** beside the one it works on and never write, **added** to the `references:` of the agent's f...",
+          "type": "string",
+          "x-adam-env": "ADAM_REFERENCES_FILE"
+        }
+      },
+      "type": "object"
+    },
+    "coder": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_commands_next_to_secrets": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "roles that run workers: `true` accepts, `false` refuses at startup (**exit 78**), a GitHub App whose key is a **file** (`GITHUB_APP_PRIVATE_KEY_PATH`) while the commands of a run run in the coder's own container (`RUN_ENVIRONMENT=local`)...",
+          "x-adam-env": "ALLOW_COMMANDS_NEXT_TO_SECRETS"
+        },
+        "allow_local_repos": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "accept local paths, `file://`, plain `http://`; development and tests only.",
+          "x-adam-env": "ALLOW_LOCAL_REPOS"
+        },
+        "allowed_repo_hosts": {
+          "default": [
+            "github.com"
+          ],
+          "description": "hosts repositories may live on (`name` or `name:port`); the token is scoped to them; the first is what `owner/name` means.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "ALLOWED_REPO_HOSTS"
+        },
+        "background": {
+          "additionalProperties": false,
+          "properties": {
+            "max": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 4,
+              "description": "commands of one run that keep running (`start_command`) at once, 1 to 16; `0` is refused: exit 78 naming the variable.",
+              "x-adam-env": "BACKGROUND_COMMANDS_MAX"
+            },
+            "max_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 3600,
+              "description": "how long such a command may run before it is stopped, 60 to 86400; `0` is refused (exit 78)",
+              "x-adam-env": "BACKGROUND_COMMAND_MAX_SECS"
+            },
+            "sweep_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 15,
+              "description": "how often the sweep of each worker looks at the commands it holds: it stops those of a run that is over (a cancel never calls the agent, so this is how long its commands can outlive it), carries out a stop another worker asked for (withi...",
+              "x-adam-env": "BACKGROUND_SWEEP_SECS"
+            }
+          },
+          "type": "object"
+        },
+        "checks": {
+          "additionalProperties": false,
+          "properties": {
+            "max_cycles": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 3,
+              "description": "failed `run_checks` in a repository before the agent must stop.",
+              "x-adam-env": "MAX_CHECK_CYCLES"
+            },
+            "output_tail_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 16384,
+              "description": "limits of one `run_checks`, `run_command` or `run`: the time limit is also the most a call's `timeout` may ask for (a larger one is an error); an output over the size is shown as head and tail, the whole kept for `read_output`",
+              "x-adam-env": "CHECK_OUTPUT_TAIL_BYTES"
+            },
+            "timeout_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 900,
+              "description": "limits of one `run_checks`, `run_command` or `run`: the time limit is also the most a call's `timeout` may ask for (a larger one is an error); an output over the size is shown as head and tail, the whole kept for `read_output`",
+              "x-adam-env": "CHECK_TIMEOUT_SECS"
+            }
+          },
+          "type": "object"
+        },
+        "create_repo_owners": {
+          "description": "owners `create_repository` may create for, after the person agrees (not under the `bypass` access tier)",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "CREATE_REPO_OWNERS"
+        },
+        "git_author": {
+          "additionalProperties": false,
+          "properties": {
+            "email": {
+              "default": "adam-coder@users.noreply.github.com",
+              "description": "identity of the commits.",
+              "type": "string",
+              "x-adam-env": "GIT_AUTHOR_EMAIL"
+            },
+            "name": {
+              "default": "adam-coder",
+              "description": "identity of the commits.",
+              "type": "string",
+              "x-adam-env": "GIT_AUTHOR_NAME"
+            }
+          },
+          "type": "object"
+        },
+        "language_servers": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "default": "on",
+              "description": "`on` offers `file_diagnostics`, `find_definition` and `find_references` (a language server of the run's environment, kept between calls: The coder agent); `off` removes the three tools from the set; anything else is refused: exit 78 nami...",
+              "type": "string",
+              "x-adam-env": "LANGUAGE_SERVERS"
+            },
+            "idle_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 600,
+              "description": "how long a language server that no call uses is kept before it is stopped, 30 to 86400; `0` is refused (exit 78)",
+              "x-adam-env": "LANGUAGE_SERVER_IDLE_SECS"
+            },
+            "max": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 4,
+              "description": "the most language servers this worker holds at once, for all its runs: the least recently used one that is not working is stopped for the next, and when every one is working the call says so.",
+              "x-adam-env": "LANGUAGE_SERVERS_MAX"
+            }
+          },
+          "type": "object"
+        },
+        "max_access_tier": {
+          "default": "auto",
+          "description": "the highest access tier a person may pick for a message: `plan`, `edits`, `auto` or `bypass`",
+          "type": "string",
+          "x-adam-env": "MAX_ACCESS_TIER"
+        },
+        "pr_draft": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "open pull requests as drafts.",
+          "x-adam-env": "PR_DRAFT"
+        },
+        "scratch": {
+          "additionalProperties": false,
+          "properties": {
+            "check_cycles": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 5,
+              "description": "the same for a scratch project, counted apart.",
+              "x-adam-env": "SCRATCH_CHECK_CYCLES"
+            },
+            "idle_days": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 7,
+              "description": "the idle time of a conversation: days after its last task before the janitor removes its images.",
+              "x-adam-env": "SCRATCH_IDLE_DAYS"
+            }
+          },
+          "type": "object"
+        },
+        "workspace": {
+          "additionalProperties": false,
+          "properties": {
+            "placement": {
+              "default": "shared",
+              "description": "`shared`, `affinity` or `isolated` (placement)",
+              "type": "string",
+              "x-adam-env": "WORKSPACE_PLACEMENT"
+            },
+            "root": {
+              "default": "/work",
+              "description": "mirrors, run workspaces, run notes.",
+              "type": "string",
+              "x-adam-env": "WORKSPACE_ROOT"
+            },
+            "sweep_secs": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 300,
+              "description": "how often the janitor removes finished runs' workspaces; `0` is off.",
+              "x-adam-env": "WORKSPACE_SWEEP_SECS"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "database": {
+      "additionalProperties": false,
+      "properties": {
+        "direct_url": {
+          "description": "**Postgres only**: the database itself, for what a transaction-mode pooler cannot carry: the migration's session advisory lock and the notification listener's `LISTEN` A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.",
+          "type": "string",
+          "x-adam-env": "ADAM_DATABASE_DIRECT_URL",
+          "x-adam-secret": "url-password"
+        },
+        "pool": {
+          "additionalProperties": false,
+          "properties": {
+            "acquire_timeout_ms": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 30000,
+              "description": "**Postgres only**: how long a request waits for a connection before it fails (a transient error), 1 to 2592000000.",
+              "x-adam-env": "ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS"
+            },
+            "idle_timeout_ms": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 0,
+              "description": "**Postgres only**: an idle connection above the minimum is closed after this; `0` never, up to 2592000000.",
+              "x-adam-env": "ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS"
+            },
+            "max_connections": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "description": "**Postgres only**: the most connections the pool opens, **per process** (2 to 65535; one is refused: the pool also serves the notification publisher)",
+              "x-adam-env": "ADAM_DATABASE_POOL_MAX_CONNECTIONS"
+            },
+            "max_lifetime_ms": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 0,
+              "description": "**Postgres only**: a connection is replaced after this; `0` never, up to 2592000000.",
+              "x-adam-env": "ADAM_DATABASE_POOL_MAX_LIFETIME_MS"
+            },
+            "min_connections": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": 0,
+              "description": "**Postgres only**: connections kept open while idle, 0 to the maximum.",
+              "x-adam-env": "ADAM_DATABASE_POOL_MIN_CONNECTIONS"
+            }
+          },
+          "type": "object"
+        },
+        "statement_timeout_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "description": "**Postgres only**: `SET LOCAL statement_timeout` in each transaction the store opens (0 to 86400000; `0` none), never a start-up option, so a pooler keeps it.",
+          "x-adam-env": "ADAM_DATABASE_STATEMENT_TIMEOUT_MS"
+        },
+        "url": {
+          "description": "the run store: `postgres://` or `postgresql://` (PostgreSQL **18 or later**; an older server is refused at startup with exit 78, before any DDL, ADR 0082), `mongodb://` or `mongodb+srv://` (MongoDB; its path is the database, `adam` when ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.",
+          "type": "string",
+          "x-adam-env": "DATABASE_URL",
+          "x-adam-secret": "url-password"
+        }
+      },
+      "type": "object"
+    },
+    "export": {
+      "additionalProperties": false,
+      "properties": {
+        "pseudonym_key": {
+          "description": "the key the run, parent and conversation ids are pseudonyms under (HMAC-SHA256), read as bytes: two exports under one key link, and without it no pseudonym leads back to the store. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "pattern": "\\$\\{[^}]+\\}",
+          "type": "string",
+          "x-adam-env": "EXPORT_PSEUDONYM_KEY",
+          "x-adam-secret": "reference"
+        }
+      },
+      "type": "object"
+    },
+    "git_sandbox": {
+      "additionalProperties": false,
+      "properties": {
+        "socket": {
+          "description": "the Unix socket of an `adam-git-sandbox` server (an absolute path; a relative one is exit 78)",
+          "type": "string",
+          "x-adam-env": "GIT_SANDBOX_SOCKET"
+        }
+      },
+      "type": "object"
+    },
+    "github": {
+      "additionalProperties": false,
+      "properties": {
+        "api_url": {
+          "default": "https://api.github.com",
+          "description": "GitHub REST API root (Enterprise: `https://<host>/api/v3`)",
+          "type": "string",
+          "x-adam-env": "GITHUB_API_URL"
+        },
+        "app": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "App mode: the App's id (the JWT's `iss`)",
+              "type": "string",
+              "x-adam-env": "GITHUB_APP_ID"
+            },
+            "installation_id": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "description": "**pins** the App to one installation.",
+              "x-adam-env": "GITHUB_APP_INSTALLATION_ID"
+            },
+            "owners": {
+              "description": "no pin: the accounts the App may act for (comma or space list, or `*`); the installation of each owner is found with the JWT.",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "type": "array",
+              "x-adam-env": "GITHUB_APP_OWNERS"
+            },
+            "private_key": {
+              "description": "the App's PEM key, a file or inline; exactly one; parsed at startup. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+              "pattern": "\\$\\{[^}]+\\}",
+              "type": "string",
+              "x-adam-env": "GITHUB_APP_PRIVATE_KEY",
+              "x-adam-secret": "reference"
+            },
+            "private_key_path": {
+              "description": "the App's PEM key, a file or inline; exactly one; parsed at startup.",
+              "type": "string",
+              "x-adam-env": "GITHUB_APP_PRIVATE_KEY_PATH"
+            }
+          },
+          "type": "object"
+        },
+        "mcp_url": {
+          "default": "http://127.0.0.1:8082",
+          "description": "origin of the GitHub MCP server (the sidecar); no credentials.",
+          "type": "string",
+          "x-adam-env": "GITHUB_MCP_URL"
+        },
+        "token": {
+          "description": "push and pull request token, sent only to `ALLOWED_REPO_HOSTS` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "pattern": "\\$\\{[^}]+\\}",
+          "type": "string",
+          "x-adam-env": "GITHUB_TOKEN",
+          "x-adam-secret": "reference"
+        }
+      },
+      "type": "object"
+    },
+    "hooks": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_programs": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "`true` lets the process run hook programs at all; a file that names one without it is exit 78.",
+          "x-adam-env": "HOOKS_ALLOW_PROGRAMS"
+        },
+        "file": {
+          "description": "the deployment's hook programs (ADR 0050, slices P2a and P2b): a JSON file with `programs`, each `{name, command, args?, env?, agents?, points?, deadlineMs?}`",
+          "type": "string",
+          "x-adam-env": "ADAM_HOOKS_FILE"
+        }
+      },
+      "type": "object"
+    },
+    "limits": {
+      "additionalProperties": false,
+      "properties": {
+        "command_cpu_max": {
+          "description": "the CPU one command may use: cores (`2`, `1.5`) or millicores (`500m`), at least `100m`, anything else is exit 78.",
+          "type": "string",
+          "x-adam-env": "COMMAND_CPU_MAX"
+        },
+        "command_memory_max": {
+          "description": "the memory one command may use: a number of bytes, or a size with `KB`, `MB`, `GB` (binary: `2GB` is 2 GiB); at least 64 MiB, anything else is exit 78.",
+          "type": "string",
+          "x-adam-env": "COMMAND_MEMORY_MAX"
+        },
+        "max_git_processes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 2,
+          "description": "the most git processes at once, 1 to 64; anything else is exit 78.",
+          "x-adam-env": "MAX_GIT_PROCESSES"
+        },
+        "max_model_calls": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 2,
+          "description": "the most model calls in flight in the process, 1 to 64; anything else is exit 78 (ADR 0065)",
+          "x-adam-env": "MAX_MODEL_CALLS"
+        },
+        "max_parallel_tool_calls": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 10,
+          "description": "the most tool calls of one model turn that run at the same time, 1 to 32 (`1` is one at a time); anything else is exit 78.",
+          "x-adam-env": "MAX_PARALLEL_TOOL_CALLS"
+        },
+        "max_processes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 4,
+          "description": "the most processes of the whole process at once, 1 to 256; anything else is exit 78.",
+          "x-adam-env": "MAX_PROCESSES"
+        },
+        "max_run_continuations": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 3,
+          "description": "the most times a `run.ending` hook may keep one run going, 0 to 20; anything else is exit 78.",
+          "x-adam-env": "MAX_RUN_CONTINUATIONS"
+        },
+        "max_tool_calls_in_flight": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 4,
+          "description": "the most tool calls of the whole process that run at the same time, 1 to 256; anything else is exit 78.",
+          "x-adam-env": "MAX_TOOL_CALLS_IN_FLIGHT"
+        },
+        "thread_tools_max_call_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 3600,
+          "description": "longest wait for a thread-tool call (1 to 86400)",
+          "x-adam-env": "THREAD_TOOLS_MAX_CALL_SECS"
+        }
+      },
+      "type": "object"
+    },
+    "locale": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "description": "the agent's default language, one well-formed BCP 47 tag (at most 64 bytes): the card lists `locale/v1` with it (ADR 0069)",
+          "type": "string",
+          "x-adam-env": "DEFAULT_LOCALE"
+        }
+      },
+      "type": "object"
+    },
+    "log": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "description": "log filter; JSON logs on stdout; replaces the default whole.",
+          "type": "string",
+          "x-adam-env": "RUST_LOG"
+        }
+      },
+      "type": "object"
+    },
+    "mcp": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_insecure": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "allow plain `http` MCP servers on other machines; development only.",
+          "x-adam-env": "MCP_ALLOW_INSECURE"
+        },
+        "allow_stdio": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "let `mcp.json` start local processes.",
+          "x-adam-env": "MCP_ALLOW_STDIO"
+        },
+        "allow_url_vars": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "allow `${VAR}` in a server `url` (the SDK logs URLs)",
+          "x-adam-env": "MCP_ALLOW_URL_VARS"
+        },
+        "max_call_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 900,
+          "description": "the longest one MCP server is waited for, a call and a connection each: what `timeoutSecs` and `connectTimeoutSecs` ask for and the defaults (60 s and 30 s) are lowered to it, and a value the file asks for is at least 1 s (1 to 86400); a...",
+          "x-adam-env": "MCP_MAX_CALL_SECS"
+        }
+      },
+      "type": "object"
+    },
+    "memory": {
+      "additionalProperties": false,
+      "properties": {
+        "promotion": {
+          "additionalProperties": false,
+          "properties": {
+            "label_key": {
+              "description": "optional: the secret the L1 scope labels are keyed with (an L1 scope is filed in L2 as `l1:` and 16 hex digits of an HMAC-SHA-256 of its key, so a reader of L2 or a delegate sees how many scopes agreed and never which) A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+              "pattern": "\\$\\{[^}]+\\}",
+              "type": "string",
+              "x-adam-env": "MEMORY_PROMOTION_LABEL_KEY",
+              "x-adam-secret": "reference"
+            },
+            "mode": {
+              "default": "off",
+              "description": "the promotion pass between L1 and L2 (ADR 0096 decision 7): `off`, `builtin` or `a2a`, case ignored.",
+              "type": "string",
+              "x-adam-env": "MEMORY_PROMOTION"
+            },
+            "schedule": {
+              "description": "a five-field cron expression for the pass, evaluated in UTC (the syntax of a schedule's `cron:`, ADR 0060 decision 7); a bad one is exit 78.",
+              "type": "string",
+              "x-adam-env": "MEMORY_PROMOTION_SCHEDULE"
+            },
+            "timeout": {
+              "description": "how long one pass may take before it is abandoned and counted as failed (the watermark does not move; the next due time tries again): whole numbers with a unit, largest first (`30s`, `10m`, `1h30m`); a bad value is exit 78.",
+              "type": "string",
+              "x-adam-env": "MEMORY_PROMOTION_TIMEOUT"
+            },
+            "token": {
+              "description": "`a2a` only: the delegate's bearer token, read from the environment of a Secret and never from a file; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+              "pattern": "\\$\\{[^}]+\\}",
+              "type": "string",
+              "x-adam-env": "MEMORY_PROMOTION_TOKEN",
+              "x-adam-secret": "reference"
+            },
+            "url": {
+              "description": "`a2a` only: the delegate's A2A endpoint, `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`); credentials in the URL are refused.",
+              "type": "string",
+              "x-adam-env": "MEMORY_PROMOTION_URL"
+            }
+          },
+          "type": "object"
+        },
+        "si": {
+          "default": "on",
+          "description": "the deployment's ceiling on the self-improvement memory (ADR 0081 decision 11), `on` or `off`; anything else is exit 78.",
+          "type": "string",
+          "x-adam-env": "SI_MEMORY"
+        },
+        "si_dir": {
+          "description": "the folder L1 keeps its problems in (ADR 0081 decision 2), one folder per process: `adam-agent` opens it with the folder adapter and offers `si_recall`/`si_record` to a run whose `si_memory:` key and `SI_MEMORY` both allow one.",
+          "type": "string",
+          "x-adam-env": "SI_MEMORY_DIR"
+        },
+        "url": {
+          "description": "the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `redis://`/`rediss://` (TLS) the Redis one (`adam-memory-redis`: the server needs ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.",
+          "type": "string",
+          "x-adam-env": "MEMORY_URL",
+          "x-adam-secret": "url-password"
+        }
+      },
+      "type": "object"
+    },
+    "model": {
+      "additionalProperties": false,
+      "properties": {
+        "alias": {
+          "description": "the agent's model alias.",
+          "type": "string",
+          "x-adam-env": "MODEL"
+        },
+        "aliases_file": {
+          "description": "the per-model profiles (ADR 0063, ADR 0064): **JSON only for now** (the workspace has no YAML parser), one object with `profiles` (by model id) and `presets` (by name)",
+          "type": "string",
+          "x-adam-env": "MODEL_ALIASES_FILE"
+        },
+        "anthropic": {
+          "additionalProperties": false,
+          "properties": {
+            "auth": {
+              "description": "how the key is sent on `MODEL_WIRE=anthropic`: `x-api-key` (the API's own header) or `bearer` (`Authorization: Bearer`, for a gateway that takes one)",
+              "type": "string",
+              "x-adam-env": "MODEL_ANTHROPIC_AUTH"
+            },
+            "version": {
+              "description": "the `anthropic-version` header on `MODEL_WIRE=anthropic` (a word of letters, digits, `-` and `.`)",
+              "type": "string",
+              "x-adam-env": "MODEL_ANTHROPIC_VERSION"
+            }
+          },
+          "type": "object"
+        },
+        "api_key": {
+          "description": "OpenAI-compatible gateway (with `/v1`) and key. A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+          "pattern": "\\$\\{[^}]+\\}",
+          "type": "string",
+          "x-adam-env": "MODEL_API_KEY",
+          "x-adam-secret": "reference"
+        },
+        "auth": {
+          "default": "key",
+          "description": "`key` (send `MODEL_API_KEY`) or `device`: sign in to an OAuth 2.0 issuer with the device grant and renew the token (ADR 0058, `adam-model-oauth`)",
+          "type": "string",
+          "x-adam-env": "MODEL_AUTH"
+        },
+        "base_url": {
+          "description": "OpenAI-compatible gateway (with `/v1`) and key.",
+          "type": "string",
+          "x-adam-env": "MODEL_BASE_URL"
+        },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78.",
+          "type": "string",
+          "x-adam-env": "MODEL_CA_FILE"
+        },
+        "context_window": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "description": "the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), **used only when that model's profile in `MODEL_ALIASES_FILE` names no `contextWindow`**: a profile's window wins, alias by alias (ADR 0088)",
+          "x-adam-env": "DEFAULT_MODEL_CONTEXT_WINDOW"
+        },
+        "echo_reasoning": {
+          "description": "`reasoning_content` or `reasoning`: send earlier reasoning back under that name (DeepSeek thinking mode with tools needs it); `MODEL_WIRE=chat` only.",
+          "type": "string",
+          "x-adam-env": "MODEL_ECHO_REASONING"
+        },
+        "extra_body": {
+          "description": "JSON object merged into every model request, e.g. Any JSON value; references are not expanded inside it.",
+          "x-adam-env": "MODEL_EXTRA_BODY"
+        },
+        "image": {
+          "additionalProperties": false,
+          "properties": {
+            "max_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "description": "the most bytes of one image sent (1 to 4194304)",
+              "x-adam-env": "MODEL_IMAGE_MAX_BYTES"
+            },
+            "max_count": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "description": "the most images one run's history holds (1 to 32): the ninth is a stand-in, the first eight stay.",
+              "x-adam-env": "MODEL_IMAGE_MAX_COUNT"
+            },
+            "max_side": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "description": "the longest side of an image, in pixels, read from its header (64 to 16384); nothing is decoded or resized.",
+              "x-adam-env": "MODEL_IMAGE_MAX_SIDE"
+            },
+            "sources": {
+              "description": "which images may reach the model: a comma-separated subset of `person`, `workspace` (the coder's `read_file`), `mcp` (an MCP server's result; opt-in because a server's call can carry expanded credentials, and **an image is never scrubbed**)",
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              },
+              "type": "array",
+              "x-adam-env": "MODEL_IMAGE_SOURCES"
+            }
+          },
+          "type": "object"
+        },
+        "input_modalities": {
+          "default": [
+            "text"
+          ],
+          "description": "`text` or `text,image`: what the model `MODEL` names can read.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "MODEL_INPUT_MODALITIES"
+        },
+        "oauth": {
+          "additionalProperties": false,
+          "properties": {
+            "client_id": {
+              "description": "with `device`: the public client the issuer knows the process as, and the scope asked for.",
+              "type": "string",
+              "x-adam-env": "MODEL_OAUTH_CLIENT_ID"
+            },
+            "issuer": {
+              "description": "with `device`: the issuer; its `/.well-known/openid-configuration` names the device and token endpoints, which must be on its origin.",
+              "type": "string",
+              "x-adam-env": "MODEL_OAUTH_ISSUER"
+            },
+            "scope": {
+              "description": "with `device`: the public client the issuer knows the process as, and the scope asked for.",
+              "type": "string",
+              "x-adam-env": "MODEL_OAUTH_SCOPE"
+            }
+          },
+          "type": "object"
+        },
+        "output_modalities": {
+          "default": [
+            "text"
+          ],
+          "description": "`text`",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "MODEL_OUTPUT_MODALITIES"
+        },
+        "park_limit": {
+          "default": "24h",
+          "description": "how long a run may wait on the model on a timer, from the first park in a row, before it fails with the last reason (ADR 0067): a model call the gateway refused under a provider that parks (`MODEL_AUTH=injector`) does not fail the run, w...",
+          "type": "string",
+          "x-adam-env": "MODEL_PARK_LIMIT"
+        },
+        "prompt_cache_key": {
+          "default": "off",
+          "description": "`off` or `conversation`: with `conversation` every request carries `prompt_cache_key`, the first 32 hex digits of the SHA-256 of the conversation id (never the id; an unsalted hash, so whoever can guess an id can confirm it, and it goes ...",
+          "type": "string",
+          "x-adam-env": "MODEL_PROMPT_CACHE_KEY"
+        },
+        "switch_confirm": {
+          "default": "on",
+          "description": "whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29)",
+          "type": "string",
+          "x-adam-env": "MODEL_SWITCH_CONFIRM"
+        },
+        "tokens_per_minute": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "description": "the model's tokens per minute, 1 to 100000000; anything else is exit 78.",
+          "x-adam-env": "MODEL_TOKENS_PER_MINUTE"
+        },
+        "wire": {
+          "default": "responses",
+          "description": "the protocol the model gateway is spoken to in (ADR 0097): `responses` (`POST {base}/responses`), `chat` (`POST {base}/chat/completions`) or `anthropic` (the Anthropic Messages API, `POST {base}/messages`: `MODEL_BASE_URL` carries the ga...",
+          "type": "string",
+          "x-adam-env": "MODEL_WIRE"
+        }
+      },
+      "type": "object"
+    },
+    "notify": {
+      "additionalProperties": false,
+      "properties": {
+        "local_only": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "`true`/`1` or `false`/`0` (any case): keep this process's events local.",
+          "x-adam-env": "NOTIFY_LOCAL_ONLY"
+        }
+      },
+      "type": "object"
+    },
+    "otel": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "description": "the OTLP/HTTP collector, an absolute `http` or `https` URL with no user, password, query or fragment; unset or blank means no exporter and no thread.",
+          "type": "string",
+          "x-adam-env": "OTEL_EXPORTER_OTLP_ENDPOINT"
+        },
+        "service_name": {
+          "default": "adam",
+          "description": "`service.name` of every exported span's, metric's and log record's resource.",
+          "type": "string",
+          "x-adam-env": "OTEL_SERVICE_NAME"
+        }
+      },
+      "type": "object"
+    },
+    "retention": {
+      "additionalProperties": false,
+      "properties": {
+        "days": {
+          "default": "90",
+          "description": "days a **finished** (done or failed) run is kept, with its journal, before a worker deletes it. A string: write it quoted (\"90\").",
+          "type": "string",
+          "x-adam-env": "RUN_RETENTION_DAYS"
+        },
+        "sweep_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 3600,
+          "description": "seconds between two retention sweeps (one also runs at start)",
+          "x-adam-env": "RUN_RETENTION_SWEEP_SECS"
+        }
+      },
+      "type": "object"
+    },
+    "role": {
+      "default": "all",
+      "description": "`all`, `control-plane` or `worker`",
+      "type": "string",
+      "x-adam-env": "ROLE"
+    },
+    "run_cert": {
+      "additionalProperties": false,
+      "properties": {
+        "ca_file": {
+          "description": "a PEM bundle trusted for the broker beside the system roots; a file that cannot be read or holds no certificate is exit 78.",
+          "type": "string",
+          "x-adam-env": "RUN_CERT_CA_FILE"
+        },
+        "issuer": {
+          "description": "which adapter issues the chain: `broker` (the internal contract v1), or `openbao` (the PKI mount directly, A6); anything else is exit 78.",
+          "type": "string",
+          "x-adam-env": "RUN_CERT_ISSUER"
+        },
+        "issuer_url": {
+          "description": "the broker's base URL; adam posts to `{URL}/internal/runs/{run}/certificate` (a path prefix on the URL is kept)",
+          "type": "string",
+          "x-adam-env": "RUN_CERT_ISSUER_URL"
+        },
+        "openbao": {
+          "additionalProperties": false,
+          "properties": {
+            "auth_mount": {
+              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
+              "type": "string",
+              "x-adam-env": "RUN_CERT_OPENBAO_AUTH_MOUNT"
+            },
+            "auth_role": {
+              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
+              "type": "string",
+              "x-adam-env": "RUN_CERT_OPENBAO_AUTH_ROLE"
+            },
+            "mount": {
+              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
+              "type": "string",
+              "x-adam-env": "RUN_CERT_OPENBAO_MOUNT"
+            },
+            "role": {
+              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
+              "type": "string",
+              "x-adam-env": "RUN_CERT_OPENBAO_ROLE"
+            }
+          },
+          "type": "object"
+        },
+        "renew_fraction": {
+          "description": "when the run's key is replaced: `n/d`, strictly between 0 and 1.",
+          "type": "string",
+          "x-adam-env": "RUN_CERT_RENEW_FRACTION"
+        },
+        "token_file": {
+          "description": "the projected service-account token, **re-read on every call**, never from the environment's value; never in a log, `Debug` or an error.",
+          "type": "string",
+          "x-adam-env": "RUN_CERT_TOKEN_FILE"
+        }
+      },
+      "type": "object"
+    },
+    "run_pod": {
+      "additionalProperties": false,
+      "properties": {
+        "container": {
+          "default": "run",
+          "description": "the template container commands run in.",
+          "type": "string",
+          "x-adam-env": "RUN_POD_CONTAINER"
+        },
+        "environment": {
+          "default": "local",
+          "description": "`local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod for each run)",
+          "type": "string",
+          "x-adam-env": "RUN_ENVIRONMENT"
+        },
+        "exec_binary": {
+          "default": "adam-kube-exec",
+          "description": "the program that runs a command in a pod.",
+          "type": "string",
+          "x-adam-env": "RUN_POD_EXEC_BINARY"
+        },
+        "idle_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 900,
+          "description": "idle time before a pod is deleted; `0` keeps it until the run ends.",
+          "x-adam-env": "RUN_POD_IDLE_SECS"
+        },
+        "instance": {
+          "description": "the release's `app.kubernetes.io/instance`, which finds this deployment's pods.",
+          "type": "string",
+          "x-adam-env": "RUN_POD_INSTANCE"
+        },
+        "namespace": {
+          "description": "the namespace of run pods.",
+          "type": "string",
+          "x-adam-env": "RUN_POD_NAMESPACE"
+        },
+        "ready_timeout_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 300,
+          "description": "how long a pod may take to be ready.",
+          "x-adam-env": "RUN_POD_READY_TIMEOUT_SECS"
+        },
+        "repository_images": {
+          "description": "with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name for its run pod (`use_repository_environment`, ADR 0052), separated by commas or spaces.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "RUN_POD_REPOSITORY_IMAGES"
+        },
+        "template_file": {
+          "description": "with `kubernetes`: the Pod every run pod is made from (the chart's ConfigMap)",
+          "type": "string",
+          "x-adam-env": "RUN_POD_TEMPLATE_FILE"
+        },
+        "wait_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 600,
+          "description": "how long a run retries for a pod the cluster cannot give now.",
+          "x-adam-env": "RUN_POD_WAIT_SECS"
+        }
+      },
+      "type": "object"
+    },
+    "session": {
+      "additionalProperties": false,
+      "properties": {
+        "idle_days": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 7,
+          "description": "days a kept-open session may sit idle (its latest round ended, nobody wrote to it) before it **reads closed**: it takes no message and frees its place under `SESSION_MAX_OPEN`; a round that works never expires.",
+          "x-adam-env": "SESSION_IDLE_DAYS"
+        },
+        "max_open": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 16,
+          "description": "the most sessions of one conversation open at once (ADR 0045), 1 to 100; the root agent's `limits.max_open_sessions` may lower it for that agent, never raise it; **every role reads it**: the card's `maxOpen` and the refusal of a person's...",
+          "x-adam-env": "SESSION_MAX_OPEN"
+        },
+        "max_rounds": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 20,
+          "description": "the most rounds one session may have, a close included, 2 to 200; `limits.max_session_rounds` may lower it.",
+          "x-adam-env": "SESSION_MAX_ROUNDS"
+        },
+        "max_working": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "description": "the most rounds of one conversation working at once, 1 to 32 and at most `SESSION_MAX_OPEN` (when it is not set, the default is cut down to `SESSION_MAX_OPEN`, so a small `SESSION_MAX_OPEN` alone is fine; set both and conflicting is exit...",
+          "x-adam-env": "SESSION_MAX_WORKING"
+        }
+      },
+      "type": "object"
+    },
+    "signing": {
+      "additionalProperties": false,
+      "properties": {
+        "turn": {
+          "additionalProperties": false,
+          "properties": {
+            "key_file": {
+              "description": "a PKCS#8 PEM Ed25519 private key (`-----BEGIN PRIVATE KEY-----`, `openssl genpkey -algorithm ed25519`), mounted from a Secret.",
+              "type": "string",
+              "x-adam-env": "TURN_SIGNING_KEY_FILE"
+            },
+            "key_id": {
+              "description": "the `kid` of its signatures: the vault reference `vault:<name>#v<n>`, or the id a registry knows the key by (printable ASCII, at most 256 bytes); without the key file: exit 78.",
+              "type": "string",
+              "x-adam-env": "TURN_SIGNING_KEY_ID"
+            },
+            "verify_keys_file": {
+              "description": "a JWKS of the public keys of earlier versions, each with its `kid` (`kty` `OKP`, `crv` `Ed25519`; a private member `d` is refused), and `revoked`, a list of the ids no longer accepted; not secret (a ConfigMap)",
+              "type": "string",
+              "x-adam-env": "TURN_VERIFY_KEYS_FILE"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "store": {
+      "additionalProperties": false,
+      "properties": {
+        "write_path": {
+          "default": "direct",
+          "description": "**Postgres only**: `direct` (the commit and the journal append call the database function from the caller) or `queue` (they are pgmq messages that a consumer applies by calling the same function, ADR 0094)",
+          "type": "string",
+          "x-adam-env": "ADAM_STORE_WRITE_PATH"
+        }
+      },
+      "type": "object"
+    },
+    "uploads": {
+      "additionalProperties": false,
+      "properties": {
+        "inline_max_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "description": "the largest file the agent sends inline (`uploads/v1`: a larger one asks the orchestrator for an upload slot), a whole number of bytes from 1 to 268435456 (256 MiB); set it to the orchestrator's `artifacts.maxFileBytes`",
+          "x-adam-env": "UPLOADS_INLINE_MAX_BYTES"
+        }
+      },
+      "type": "object"
+    },
+    "worker_id": {
+      "description": "lease identity: 1 to 128 of letters, digits, `.`, `_`, `-`, not starting with `.`",
+      "type": "string",
+      "x-adam-env": "WORKER_ID"
+    },
+    "workers": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "$ref": "#/$defs/reference"
+        }
+      ],
+      "default": 4,
+      "description": "runs advanced concurrently.",
+      "x-adam-env": "WORKERS"
+    }
+  },
+  "title": "adam-coder configuration",
+  "type": "object"
+}

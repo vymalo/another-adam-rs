@@ -119,6 +119,11 @@ pub(crate) fn flatten<'k>(
     };
     let mut stack: Vec<(String, Value)> = map.into_iter().rev().collect();
     while let Some((path, value)) = stack.pop() {
+        // `$schema` names the JSON Schema an editor validates the file against (the one key a JSON
+        // file may carry for it, as a YAML file carries a comment); it sets nothing.
+        if path == SCHEMA_KEY && matches!(value, Value::String(_)) {
+            continue;
+        }
         if let Some(key) = by_key.get(path.as_str()) {
             if !seen.insert(key.key) {
                 problems.push(Problem::DuplicateKey(path));
@@ -141,6 +146,9 @@ pub(crate) fn flatten<'k>(
     }
     out
 }
+
+/// The top-level key that names the file's JSON Schema; ignored.
+pub(crate) const SCHEMA_KEY: &str = "$schema";
 
 fn unknown(path: &str, table: &[Key]) -> Problem {
     let closest = table

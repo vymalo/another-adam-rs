@@ -23,6 +23,8 @@
 mod error;
 mod interp;
 mod key;
+mod print;
+pub mod schema;
 mod source;
 #[cfg(feature = "testkit")]
 pub mod testkit;
@@ -36,6 +38,7 @@ use serde_json::Value;
 
 pub use error::{ConfigErrors, Problem, RefFileReason};
 pub use key::{Key, Kind, Secret};
+pub use print::{effective, emit_file};
 
 /// The most a configuration file may hold.
 pub const MAX_FILE_BYTES: usize = 1024 * 1024;
@@ -473,6 +476,14 @@ impl Settings {
     /// The layer that gave `name`.
     pub fn layer(&self, name: &str) -> Option<Layer> {
         self.entries.get(name).map(|e| e.layer)
+    }
+
+    /// Whether the value of `name` is held as a secret: a secret key, a URL key, or anything that
+    /// came from a `${...}` reference. Such a value is never printed.
+    pub fn is_secret(&self, name: &str) -> bool {
+        self.entries
+            .get(name)
+            .is_some_and(|e| matches!(e.value, Stored::Secret(_)))
     }
 
     /// The file that was read, if any.
