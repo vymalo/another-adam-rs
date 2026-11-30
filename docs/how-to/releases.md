@@ -34,7 +34,7 @@ cosign verify ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The same command with `ghcr.io/vymalo/another-adam-rs/charts/coder:X.Y.Z` checks the chart. The image's provenance and
+The same command with `ghcr.io/vymalo/another-adam-rs/agent:X.Y.Z` checks the slim agent image, and with `ghcr.io/vymalo/another-adam-rs/charts/coder:X.Y.Z` the chart. The image's provenance and
 SBOM are in its index (`docker buildx imagetools inspect` with `--format '{{json .Provenance}}'` or `'{{json .SBOM}}'`).
 
 ## Check an `adam-agent` archive

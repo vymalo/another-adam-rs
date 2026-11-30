@@ -5,11 +5,11 @@ description: "Build, publish and deploy the adam-rs coder image (ghcr.io/vymalo/
 
 # Build, publish and deploy the coder image and chart
 
-One image, `ghcr.io/vymalo/another-adam-rs/coder`, carries seven static binaries: `adam-coder` (the
+Two images (ADR 0102). The slim `ghcr.io/vymalo/another-adam-rs/agent` (`docker/agent/Dockerfile`, workflow `agent.yml`; `release.yml` jobs `agent-image-build` and `agent-image-publish`) is `adam-agent` and `tini` on distroless static, user 10001, entrypoint `tini -- adam-agent`, no shell: use it for an agent that is only a folder, and build on it for the rest. The coder image, `ghcr.io/vymalo/another-adam-rs/coder`, carries seven static binaries: `adam-coder` (the
 entrypoint), `adam-agent` (run with `--entrypoint tini ... -- adam-agent`, see `adam-agent-folder`),
 `adam-kube-exec`, `adam-egress`, `run-signer` (the loopback sidecar that signs a run's model requests with
 the run's own certificate, ADR 0086), `adam-git-sandbox` and `adam-git` (run pods and the git sandbox, see
-`deploy/coder/README.md`). One Helm chart, `deploy/coder`, deploys the coder. There is no second image.
+`deploy/coder/README.md`). One Helm chart, `deploy/coder`, deploys the coder; it has no folder-agent mode.
 A release also publishes the chart as an OCI package, `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`.
 
 On Kubernetes the coder (or a folder agent) can also run as `AgentService` and `AgentConfig` custom
