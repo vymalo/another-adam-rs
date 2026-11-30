@@ -34,6 +34,10 @@ async fn main() -> ExitCode {
         Ok(taken) => taken,
         Err(e) => return refuse(&e),
     };
+    // `adam-agent config print|check` reads the configuration and answers; it starts nothing.
+    if let Some(parsed) = adam_service::config_cmd::parse(&args) {
+        return config_command(parsed, flag.as_deref());
+    }
     // `adam-agent export ...` writes records to standard output, so its log goes to standard error.
     let export = adam_agent::export::subcommand(args.iter().cloned());
 
@@ -96,6 +100,32 @@ async fn main() -> ExitCode {
 fn refuse(e: &adam_service::ConfigError) -> ExitCode {
     eprintln!("adam-agent: {e}");
     ExitCode::from(adam_service::EX_CONFIG)
+}
+
+/// `adam-agent config ...` (ADR 0099): the configuration in force, or whether it is valid.
+fn config_command(
+    parsed: Result<adam_service::config_cmd::Command, String>,
+    flag: Option<&str>,
+) -> ExitCode {
+    use adam_service::config_cmd::{Tool, run, usage_error};
+    let tool = Tool {
+        name: "adam-agent",
+        table: adam_agent::config::keys(),
+        schema_url: adam_agent::config::SCHEMA_URL,
+    };
+    let code = match parsed {
+        Err(problem) => usage_error(&mut std::io::stderr(), tool.name, &problem),
+        Ok(command) => run(
+            &tool,
+            &command,
+            flag,
+            &adam_config::ProcessEnv,
+            &|settings| Config::from_settings(settings).map(drop),
+            &mut std::io::stdout(),
+            &mut std::io::stderr(),
+        ),
+    };
+    ExitCode::from(code)
 }
 
 /// The process's work, once the logger and the hardening are in place.
@@ -171,6 +201,7 @@ const USAGE: &str = concat!(
     "and its key is documented at https://github.com/vymalo/another-adam-rs/blob/main/docs/reference/environment.md\n",
     "\n",
     "Commands:\n",
+    "  config         Print or check the configuration in force (`adam-agent config --help`).\n",
     "  export         Write the folder's runs as training records (`adam-agent export --help`).\n",
     "\n",
     "Options:\n",

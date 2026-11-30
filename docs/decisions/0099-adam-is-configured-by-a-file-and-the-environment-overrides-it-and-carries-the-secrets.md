@@ -163,3 +163,13 @@ Asked the four open questions the same day, the owner answered, and these overri
    value.
 4. **The three small binaries stay env-only** (*"Stay env-only"*): `adam-egress`, `run-signer` and `adam-git-sandbox` keep
    their few variables. Only `adam-coder` and `adam-agent` read the file, and C2 shrinks by their 14 keys.
+
+## Amended (2026-11-29, slice C3)
+
+* **One schema for each binary**, not one for both: the two tables differ (140 and 99 keys), so the files are
+  `docs/reference/adam-coder.config.schema.json` and `docs/reference/adam-agent.config.schema.json`, generated from each
+  binary's table and checked equal to it by a test (decision 7, the name). A JSON file may carry a top-level `$schema`
+  string, which names the schema and sets nothing.
+* **`config print`** shows the layer of each value with `--sources`, as decision 11 says; `config print --emit-file` writes to
+  standard output, or to a path that must not exist.
+

@@ -329,6 +329,10 @@ const CODER_KEYS: &[Key] = &[
     ),
 ];
 
+/// Where the committed JSON Schema of this binary's file is published (its `$id`; the first line of a file
+/// that `config print --emit-file` writes names it).
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json";
+
 /// The table of `adam-coder`: [`adam_service::KEYS`] and the coder's own rows, one row for each
 /// variable [`Config`] reads (the removed ones apart, [`ENV_ONLY`]).
 pub fn keys() -> &'static [Key] {

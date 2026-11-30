@@ -28,12 +28,21 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// the process's secrets, written by the same logger as everything else.
 #[tokio::main]
 async fn main() -> ExitCode {
+    // `--config <path>` comes off the command line first, wherever it stands.
+    let (flag, args) = match adam_service::settings::take_config_flag(std::env::args_os().skip(1)) {
+        Ok(taken) => taken,
+        Err(e) => return refuse(&e),
+    };
+    // `adam-coder config print|check` reads the configuration and answers; it starts nothing.
+    if let Some(parsed) = adam_service::config_cmd::parse(&args) {
+        return config_command(parsed, flag.as_deref());
+    }
     // The configuration file is read first, before the logger and the traces, because it can set
     // both (`log.filter`, `otel.*`). A problem with it is printed plainly: nothing is known to be
-    // secret yet, and none of its lines carries a value (ADR 0099).
-    let (settings, args) = match load_settings() {
-        Ok(loaded) => loaded,
-        Err(code) => return code,
+    // secret yet and none of its lines carries a value (ADR 0099).
+    let settings = match adam_service::settings::load(adam_coder::config::keys(), flag.as_deref()) {
+        Ok(settings) => settings,
+        Err(e) => return refuse(&e),
     };
     // `adam-coder export ...` writes records to standard output, so its log goes to standard error.
     let export = adam_coder::export::subcommand(args.into_iter());
@@ -71,18 +80,37 @@ async fn main() -> ExitCode {
     code
 }
 
-/// `--config <path>` off the command line, then the file, the environment and the defaults. A
-/// problem is printed on standard error and is exit 78.
-fn load_settings() -> Result<(Settings, Vec<std::ffi::OsString>), ExitCode> {
-    let refuse = |e: adam_service::ConfigError| {
-        eprintln!("adam-coder: {e}");
-        ExitCode::from(adam_service::EX_CONFIG)
+/// A problem with the command line or the configuration file, plainly on standard error (the
+/// logger does not exist yet): exit 78.
+fn refuse(e: &adam_service::ConfigError) -> ExitCode {
+    eprintln!("adam-coder: {e}");
+    ExitCode::from(adam_service::EX_CONFIG)
+}
+
+/// `adam-coder config ...` (ADR 0099): the configuration in force, or whether it is valid.
+fn config_command(
+    parsed: Result<adam_service::config_cmd::Command, String>,
+    flag: Option<&str>,
+) -> ExitCode {
+    use adam_service::config_cmd::{Tool, run, usage_error};
+    let tool = Tool {
+        name: "adam-coder",
+        table: adam_coder::config::keys(),
+        schema_url: adam_coder::config::SCHEMA_URL,
     };
-    let (flag, args) =
-        adam_service::settings::take_config_flag(std::env::args_os().skip(1)).map_err(refuse)?;
-    let settings = adam_service::settings::load(adam_coder::config::keys(), flag.as_deref())
-        .map_err(refuse)?;
-    Ok((settings, args))
+    let code = match parsed {
+        Err(problem) => usage_error(&mut std::io::stderr(), tool.name, &problem),
+        Ok(command) => run(
+            &tool,
+            &command,
+            flag,
+            &adam_config::ProcessEnv,
+            &|settings| Config::from_settings(settings).map(drop),
+            &mut std::io::stdout(),
+            &mut std::io::stderr(),
+        ),
+    };
+    ExitCode::from(code)
 }
 
 /// The lookup the parsers read through: the file, the environment and the defaults, and the

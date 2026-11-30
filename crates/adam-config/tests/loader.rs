@@ -580,3 +580,32 @@ fn a_document_must_be_a_mapping_and_duplicates_are_refused() {
         Problem::Syntax { .. }
     ));
 }
+
+#[test]
+fn a_schema_key_names_the_schema_and_sets_nothing() {
+    let s = load_file(
+        "adam.json",
+        r#"{"$schema": "https://example.invalid/s.json", "limits": {"max_processes": 2}}"#,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(s.file_keys(), 1);
+    assert_eq!(s.get("MAX_PROCESSES").as_deref(), Some("2"));
+    // Only a string is a schema name.
+    assert!(load_file("adam.json", r#"{"$schema": 3}"#, &[]).is_err());
+}
+
+#[test]
+fn a_value_from_a_reference_is_held_as_a_secret() {
+    let s = yaml(
+        "model:\n  base_url: \"${FROM_ENV}\"\n  api_key: \"${KEY}\"\n",
+        &[("FROM_ENV", "https://x.example"), ("KEY", "k")],
+    )
+    .unwrap();
+    assert!(
+        s.is_secret("MODEL_BASE_URL"),
+        "a resolved reference is never printed"
+    );
+    assert!(s.is_secret("MODEL_API_KEY"));
+    assert!(!s.is_secret("MAX_PROCESSES"));
+}
