@@ -16,6 +16,7 @@
 
 # Rust builder, pinned by tag and digest: the same as docker/coder/Dockerfile (verified 2026-11-24, see there).
 FROM rust:1.98-trixie@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546 AS build
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 WORKDIR /src
 # `tini` of Debian trixie ships `/usr/bin/tini-static` (verified 2026-11-30, packages.debian.org/trixie/amd64/tini).
 # hadolint ignore=DL3008
