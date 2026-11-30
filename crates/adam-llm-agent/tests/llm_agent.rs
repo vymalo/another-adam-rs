@@ -361,7 +361,7 @@ async fn model_calls_tool_a_then_b_then_answers() {
         Message::assistant_text("all done"),
     ];
     let state = conversation(&rt, &view).await;
-    assert_eq!(state.messages, expected);
+    assert_eq!(state.messages.as_slice(), expected);
     assert_eq!((state.turns, state.tool_calls), (3, 2));
     assert!(state.pending_calls.is_empty() && state.pending_wait.is_none());
 
@@ -374,9 +374,9 @@ async fn model_calls_tool_a_then_b_then_answers() {
         assert_eq!(r.tools, vec![spec("a"), spec("b")]);
         assert_eq!(r.max_output_tokens, Some(321));
     }
-    assert_eq!(requests[0].messages, expected[..1]);
-    assert_eq!(requests[1].messages, expected[..3]);
-    assert_eq!(requests[2].messages, expected[..5]);
+    assert_eq!(requests[0].messages.as_slice(), &expected[..1]);
+    assert_eq!(requests[1].messages.as_slice(), &expected[..3]);
+    assert_eq!(requests[2].messages.as_slice(), &expected[..5]);
 
     assert_eq!(
         h.events(run),
@@ -437,8 +437,12 @@ async fn init_rejects_unreadable_start_input() {
     let h = Harness::new();
     let agent = h.agent().build();
     assert_eq!(
-        agent.init(user_message("hi")).expect("ok").messages,
-        vec![Message::user_text("hi")]
+        agent
+            .init(user_message("hi"))
+            .expect("ok")
+            .messages
+            .as_slice(),
+        &[Message::user_text("hi")]
     );
     assert!(agent.init(Inbound::new("x", json!("bare"))).is_ok());
     assert!(matches!(
@@ -470,8 +474,8 @@ async fn messages_delivered_mid_run_join_the_history() {
 
     let requests = h.mock.requests();
     assert_eq!(
-        requests[0].messages,
-        vec![Message::user_text("first"), Message::user_text("second")]
+        requests[0].messages.as_slice(),
+        &[Message::user_text("first"), Message::user_text("second")]
     );
     assert_eq!(conversation(&rt, &view).await.messages.len(), 5);
 }
@@ -1378,7 +1382,10 @@ async fn requests_after_a_cut(cut: ModelResponse) -> (Vec<Message>, Vec<Message>
     worker.stop().await;
     let requests = h.mock.requests();
     assert_eq!(requests.len(), 2);
-    (requests[0].messages.clone(), requests[1].messages.clone())
+    (
+        requests[0].messages.as_ref().clone(),
+        requests[1].messages.as_ref().clone(),
+    )
 }
 
 #[tokio::test]
@@ -1428,7 +1435,7 @@ async fn a_cut_before_the_closing_turn_is_not_told_to_call_a_tool() {
     let requests = h.mock.requests();
     assert_eq!(requests.len(), 2);
     let mut want = requests[0].messages.clone();
-    want.push(Message::user_text(CLOSING_TURN));
+    std::sync::Arc::make_mut(&mut want).push(Message::user_text(CLOSING_TURN));
     assert_eq!(requests[1].messages, want, "only the closing turn is said");
     let state = conversation(&rt, &view).await;
     assert!(
@@ -1903,7 +1910,7 @@ async fn a_run_that_continues_a_cancelled_one_answers_the_calls_that_were_owed()
     let history = h.mock.requests()[1].messages.clone();
     assert_calls_are_answered(&history);
     assert_eq!(
-        history,
+        history.as_slice(),
         [
             Message::user_text("do the thing"),
             Message::Assistant {
@@ -3307,7 +3314,7 @@ fn a_starter_inits_exactly_like_the_agent() {
 /// A conversation as a finished run leaves it: one task, one tool exchange, an answer.
 fn finished_conversation() -> Conversation {
     Conversation {
-        messages: vec![
+        messages: Arc::new(vec![
             Message::user_text("first task"),
             Message::Assistant {
                 extra_content: None,
@@ -3318,7 +3325,7 @@ fn finished_conversation() -> Conversation {
             },
             Message::tool_result("c1", "a-out"),
             Message::assistant_text("answer one"),
-        ],
+        ]),
         turns: 2,
         tool_calls: 1,
         ..Conversation::default()
@@ -3395,9 +3402,9 @@ async fn a_new_run_continues_a_finished_one_and_the_model_sees_the_earlier_messa
 
     // The model's only call for the second run saw everything before, then the new message.
     let requests = h.mock.requests();
-    let mut expected = earlier.clone();
+    let mut expected = earlier.as_ref().clone();
     expected.push(Message::user_text("second task"));
-    assert_eq!(requests.last().unwrap().messages, expected);
+    assert_eq!(requests.last().unwrap().messages.as_slice(), expected);
 
     let state = conversation(&rt, &view).await;
     assert_eq!(state.continued_from, Some(first));
@@ -3414,8 +3421,9 @@ async fn a_new_run_continues_a_finished_one_and_the_model_sees_the_earlier_messa
     assert_eq!(
         conversation(&rt, &rt.view(first).await.unwrap().unwrap())
             .await
-            .messages,
-        earlier
+            .messages
+            .as_slice(),
+        earlier.as_slice()
     );
 }
 
@@ -3456,7 +3464,7 @@ async fn a_start_only_front_continues_and_a_worker_steps() {
     );
     let started = conversation(&front, &front.view(second).await.unwrap().unwrap()).await;
     assert_eq!(
-        started.messages,
+        started.messages.as_slice(),
         [
             Message::user_text("first task"),
             Message::assistant_text("answer one"),
@@ -3506,7 +3514,7 @@ async fn a_run_cancelled_on_a_question_continues_without_the_stale_wait() {
     assert!(started.pending_wait.is_none() && started.pending_calls.is_empty());
     // The model keeps its call, is told it was stopped, and the new message follows.
     assert_eq!(
-        started.messages,
+        started.messages.as_slice(),
         [
             Message::user_text("deploy"),
             Message::Assistant {
@@ -3557,7 +3565,10 @@ fn the_carried_history_is_bounded_shortening_first_and_the_task_is_kept() {
 
     // Tool output is the bulk: shortening the oldest covers it, no turn is given up.
     let prior = Conversation {
-        messages: (0..3).flat_map(|i| turn(i, 100_000, 10)).collect(),
+        messages: (0..3)
+            .flat_map(|i| turn(i, 100_000, 10))
+            .collect::<Vec<_>>()
+            .into(),
         ..Conversation::default()
     };
     assert!(size(&prior) > MAX_CARRIED_BYTES);
@@ -3580,7 +3591,10 @@ fn the_carried_history_is_bounded_shortening_first_and_the_task_is_kept() {
     // What the assistant said is the bulk: nothing to shorten, so the oldest turns go, the task
     // stays as the first part of the first message, and the marker says how many.
     let prior = Conversation {
-        messages: (0..3).flat_map(|i| turn(i, 10, 100_000)).collect(),
+        messages: (0..3)
+            .flat_map(|i| turn(i, 10, 100_000))
+            .collect::<Vec<_>>()
+            .into(),
         ..Conversation::default()
     };
     assert!(size(&prior) > MAX_CARRIED_BYTES);
@@ -3634,7 +3648,7 @@ fn state_stored_before_continuation_existed_can_be_continued() {
     assert_eq!(next.omitted_turns, 0);
     // "deploy" had no answer, so "and then?" joins it as a second part.
     assert_eq!(
-        next.messages,
+        next.messages.as_slice(),
         [Message::User {
             content: vec![ContentPart::text("deploy"), ContentPart::text("and then?")]
         }]

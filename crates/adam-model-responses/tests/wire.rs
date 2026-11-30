@@ -74,9 +74,11 @@ fn request(messages: Vec<Message>) -> ModelRequest {
     let mut req = ModelRequest::new(MODEL);
     req.system = Some("be brief".into());
     req.tools = vec![tool()];
-    req.messages = std::iter::once(Message::user_text("weather in Paris?"))
-        .chain(messages)
-        .collect();
+    req.messages = std::sync::Arc::new(
+        std::iter::once(Message::user_text("weather in Paris?"))
+            .chain(messages)
+            .collect::<Vec<_>>(),
+    );
     req
 }
 
@@ -298,7 +300,7 @@ async fn a_neutral_text_turn_is_an_assistant_message() {
         reasoning: Some("not sent".into()),
         provider: None,
     }]);
-    req.messages.push(Message::user_text("and then?"));
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("and then?"));
     client(&server).complete(req).await.unwrap();
     let body = &bodies(&server).await[0];
     assert_eq!(
@@ -546,10 +548,10 @@ async fn images_go_as_input_images_and_a_tool_result_may_carry_them() {
         origin: ImageOrigin::Person,
     };
     let mut req = request(vec![]);
-    req.messages[0] = Message::User {
+    std::sync::Arc::make_mut(&mut req.messages)[0] = Message::User {
         content: vec![ContentPart::text("look"), ContentPart::Image(image.clone())],
     };
-    req.messages.push(Message::Tool {
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::Tool {
         call_id: "call_1".into(),
         content: "a screenshot".into(),
         is_error: false,

@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use adam_model::{Message, ModelClient, ModelRequest, ReasoningEffort};
 use adam_service::ModelConfig;
@@ -90,7 +91,7 @@ async fn sent_on(
     let config = ModelConfig::parse(&|name| vars.get(name).cloned(), &mut problems);
     assert!(problems.is_empty(), "{problems:?}");
     let mut request = ModelRequest::new("m");
-    request.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut request.messages).push(Message::user_text("hi"));
     request.prompt_cache_key = Some("0123456789abcdef0123456789abcdef".into());
     request.reasoning_effort = level;
     config.client().unwrap().complete(request).await.unwrap();

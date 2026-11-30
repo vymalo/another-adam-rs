@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -42,7 +43,7 @@ fn client(base_url: &str, scenario: Option<&str>) -> ResponsesClient {
 fn request(prompt: &str) -> ModelRequest {
     let mut req = ModelRequest::new("mock-model");
     req.system = Some("be brief".into());
-    req.messages.push(Message::user_text(prompt));
+    Arc::make_mut(&mut req.messages).push(Message::user_text(prompt));
     req.max_output_tokens = Some(64);
     req
 }
@@ -160,7 +161,7 @@ async fn tool_call_by_keyword_and_by_header_then_final_answer() {
         // Once the history holds a tool result, the mock answers in text even
         // though the keyword / header is still there: the agent loop ends.
         let mut follow_up = tool_request(prompt);
-        follow_up.messages.push(Message::Assistant {
+        Arc::make_mut(&mut follow_up.messages).push(Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![ToolCall {
@@ -172,8 +173,7 @@ async fn tool_call_by_keyword_and_by_header_then_final_answer() {
             reasoning: None,
             provider: None,
         });
-        follow_up
-            .messages
+        Arc::make_mut(&mut follow_up.messages)
             .push(Message::tool_result(calls[0].id.clone(), "sunny, 21C"));
         let resp = client.complete(follow_up.clone()).await.expect("final");
         assert_eq!(resp.finish, FinishReason::Stop);
@@ -251,7 +251,7 @@ const ANSWERS: &str =
 fn scripted(model: &str, system: &str, history: &[Message]) -> ModelRequest {
     let mut req = ModelRequest::new(model);
     req.system = Some(system.to_owned());
-    req.messages = history.to_vec();
+    req.messages = history.to_vec().into();
     req.max_output_tokens = Some(4096);
     req
 }

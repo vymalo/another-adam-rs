@@ -358,7 +358,7 @@ async fn the_example_steers_refuses_an_early_answer_and_cancels() {
     assert!(
         requests
             .iter()
-            .flat_map(|r| &r.messages)
+            .flat_map(|r| r.messages.iter())
             .all(|m| !m.text().contains("too soon")),
         "the refused answer reached nothing"
     );

@@ -28,7 +28,7 @@ fn live_client() -> Option<(ResponsesClient, String)> {
 
 fn weather_request(model: &str) -> ModelRequest {
     let mut req = ModelRequest::new(model);
-    req.messages.push(Message::user_text(
+    std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text(
         "What is the weather in Paris? Use the tool.",
     ));
     req.tools = vec![ToolSpec {
@@ -62,9 +62,8 @@ async fn live_tool_round_trip_replays_the_first_turns_items() {
 
     let mut second = weather_request(&model);
     second.tool_choice = ToolChoice::Auto;
-    second.messages.push(first.message.clone());
-    second
-        .messages
+    std::sync::Arc::make_mut(&mut second.messages).push(first.message.clone());
+    std::sync::Arc::make_mut(&mut second.messages)
         .push(Message::tool_result(call.id, "sunny, 21 C"));
     let answer = client.complete(second.clone()).await.expect("second call");
     assert_eq!(answer.finish, FinishReason::Stop);

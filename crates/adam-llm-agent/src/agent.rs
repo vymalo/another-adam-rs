@@ -1597,9 +1597,7 @@ impl ReportPlan {
             // A due report that was not appended keeps the listing on.
             open = true;
         }
-        request
-            .messages
-            .extend(report_messages(&reports, self.paged));
+        Arc::make_mut(&mut request.messages).extend(report_messages(&reports, self.paged));
         (reports, Some(open))
     }
 }
@@ -2812,7 +2810,7 @@ impl LlmAgent {
                 if state.pending_calls.first().is_some_and(|c| c.id == call_id) {
                     state.pending_calls.remove(0);
                 }
-                state.messages.push(result);
+                Arc::make_mut(&mut state.messages).push(result);
             };
             // The question is a hook's approval (ADR 0050, slice H8): a clear yes leaves the call
             // owed, approved, and the loop runs it next; any other answer refuses it with the
@@ -2886,7 +2884,7 @@ impl LlmAgent {
                 }
             };
             if state.pending_calls.is_empty() && !defer {
-                state.messages.push(message);
+                Arc::make_mut(&mut state.messages).push(message);
             } else {
                 state.deferred.push(message);
             }
@@ -2995,8 +2993,7 @@ impl LlmAgent {
             let items = self
                 .admit_step(ctx, state, "image:start", &pending, &mut gate)
                 .await?;
-            if let Some(Message::User { content }) = state
-                .messages
+            if let Some(Message::User { content }) = Arc::make_mut(&mut state.messages)
                 .iter_mut()
                 .rev()
                 .find(|m| matches!(m, Message::User { .. }))
@@ -3226,7 +3223,7 @@ impl LlmAgent {
             // would otherwise be checked again, and end the round, in place of the corrected words.
             state.announced = None;
             state.announced_final = false;
-            state.messages.push(Message::user_text(report_correction(
+            Arc::make_mut(&mut state.messages).push(Message::user_text(report_correction(
                 &problems,
                 first.then_some(&schema),
             )));
@@ -3614,7 +3611,7 @@ impl LlmAgent {
                 StepState::Failed,
             ),
         };
-        state.messages.push(message);
+        Arc::make_mut(&mut state.messages).push(message);
         if state
             .pending_calls
             .first()
@@ -3765,8 +3762,7 @@ impl LlmAgent {
         // history and never in `system`: the stable prefix of ADR 0044 is the same bytes on every
         // turn of a conversation, and a language belongs to the message that named it.
         if let Some(tag) = context.and_then(|c| interface_language(c)) {
-            request
-                .messages
+            Arc::make_mut(&mut request.messages)
                 .push(Message::user_text(interface_language_turn(tag)));
         }
         request.tools = self.specs.clone();
@@ -3777,7 +3773,7 @@ impl LlmAgent {
             // The tools stay, so the prefix of the request is the one the provider has cached and
             // the calls in the history still have their tools; only the choice changes.
             request.tool_choice = ToolChoice::None;
-            request.messages.push(Message::user_text(CLOSING_TURN));
+            Arc::make_mut(&mut request.messages).push(Message::user_text(CLOSING_TURN));
         }
         request.max_output_tokens = (live.max_output_tokens > 0).then_some(live.max_output_tokens);
         // What the newest message activated wins over the agent's resolved default (ADR 0063).
@@ -3947,7 +3943,7 @@ impl LlmAgent {
                 request.tools = settled.array;
                 request.tool_choice = settled.choice;
                 if !settled.added.is_empty() {
-                    request.messages.push(Message::ToolsAdded {
+                    Arc::make_mut(&mut request.messages).push(Message::ToolsAdded {
                         tools: settled.added.clone(),
                     });
                 }
@@ -4288,7 +4284,7 @@ impl LlmAgent {
                 // they followed it there). An answer that did not read a message that arrived is
                 // not the last word: the next call finds the addition again.
                 if !answered_stale && !added.is_empty() {
-                    state.messages.push(Message::ToolsAdded { tools: added });
+                    Arc::make_mut(&mut state.messages).push(Message::ToolsAdded { tools: added });
                     seen_at += 1;
                 }
                 // What the model was told goes into the history in front of its answer. An answer
@@ -4451,7 +4447,7 @@ impl LlmAgent {
             })
             .await;
         }
-        state.messages.push(message);
+        Arc::make_mut(&mut state.messages).push(message);
 
         if unread {
             tracing::debug!(
@@ -4525,11 +4521,11 @@ impl LlmAgent {
                     .last()
                     .is_some_and(Self::cut_turn_has_nothing_to_send)
                 {
-                    state.messages.pop();
+                    Arc::make_mut(&mut state.messages).pop();
                 }
                 // The next turn is the closing turn, which has its own instruction.
                 if state.turns < self.limits_of(state).max_turns {
-                    state.messages.push(Message::user_text(THINKING_CUT_TURN));
+                    Arc::make_mut(&mut state.messages).push(Message::user_text(THINKING_CUT_TURN));
                 }
                 return Ok((Flow::Next, early, turn_action.clone()));
             }
@@ -4564,7 +4560,7 @@ impl LlmAgent {
                  (max_tool_calls = {})",
                 state.tool_calls, requested, max_tool_calls
             );
-            state.messages.extend(
+            Arc::make_mut(&mut state.messages).extend(
                 calls
                     .into_iter()
                     .map(|call| Message::tool_error(call.id, said.clone())),
@@ -4754,10 +4750,10 @@ impl LlmAgent {
                 for_sending(&state.messages, image_limits.as_ref())
             }
             CompactionReason::Overflow => {
-                described(&shortened_for_overflow(&state.messages[..cut.index]))
+                described(&shortened_for_overflow(&state.messages[..cut.index])).into()
             }
         };
-        request.messages.push(Message::user_text(COMPACTION_TURN));
+        Arc::make_mut(&mut request.messages).push(Message::user_text(COMPACTION_TURN));
         request.tools = self.specs.clone();
         request.tool_choice = ToolChoice::None;
         request.prompt_cache_key = ctx.conversation_id().map(prompt_cache_key);
@@ -4879,7 +4875,7 @@ impl LlmAgent {
                         }
                     }
                     if !context.is_empty() {
-                        request.messages.push(Message::user_text(context));
+                        Arc::make_mut(&mut request.messages).push(Message::user_text(context));
                     }
                     // The summary is a model call too: `model.request` sees it, and knows which
                     // kind it is (ADR 0050, slice H9).
@@ -5260,7 +5256,7 @@ impl LlmAgent {
             ))
             .await;
         }
-        state.messages.extend(messages);
+        Arc::make_mut(&mut state.messages).extend(messages);
         let rounds: Vec<RunId> = reports.iter().map(|r| r.round).collect();
         state.note_reported(&rounds);
         Ok(added)
@@ -5371,7 +5367,7 @@ impl LlmAgent {
         state.end_continuations += 1;
         state.announced = None;
         state.announced_final = false;
-        state.messages.push(Message::user_text(format!(
+        Arc::make_mut(&mut state.messages).push(Message::user_text(format!(
             "[A plugin ({plugin}) asked the run to go on instead of ending, not the person: {reason}]"
         )));
         Ok(true)
@@ -5574,15 +5570,13 @@ impl LlmAgent {
                     ),
                 )
                 .await;
-                state
-                    .messages
-                    .push(Message::tool_error(call.id.clone(), said));
+                Arc::make_mut(&mut state.messages).push(Message::tool_error(call.id.clone(), said));
                 state.pending_calls.remove(0);
                 if ending {
                     // The calls the turn still owed are answered too, so that no call is left without
                     // a result; the next model call is the closing turn.
                     for rest in std::mem::take(&mut state.pending_calls) {
-                        state.messages.push(Message::tool_error(
+                        Arc::make_mut(&mut state.messages).push(Message::tool_error(
                             rest.id,
                             "not run: the run is ending because a call was repeated with the same result",
                         ));
@@ -5873,7 +5867,7 @@ impl LlmAgent {
                 }
             };
             let effect = has_effect(&call.name);
-            state.messages.push(message);
+            Arc::make_mut(&mut state.messages).push(message);
             add_artifact_refs(&mut state.artifacts, artifacts);
             state.pending_calls.remove(0);
             // A hook asked for an action (ADR 0050, decision 11, slice H1d): record it as a
@@ -6289,7 +6283,7 @@ impl LlmAgent {
                 state.note_reported(&reported);
                 Self::count_rounds(ctx, state, false).await?;
             }
-            state.messages.push(message);
+            Arc::make_mut(&mut state.messages).push(message);
             add_artifact_refs(&mut state.artifacts, artifacts);
             state.pending_calls.remove(0);
         }
@@ -7717,7 +7711,7 @@ impl LlmAgent {
         context: Option<&Arc<Map<String, Value>>>,
     ) -> Result<Option<StepState>, AgentError> {
         let owed = |state: &mut Conversation, message: Message| {
-            state.messages.push(message);
+            Arc::make_mut(&mut state.messages).push(message);
             if state
                 .pending_calls
                 .first()
@@ -8292,8 +8286,7 @@ fn last_user_text(state: &Conversation) -> Option<String> {
 /// Replace the text of the last user message, keeping its images: what a rewritten start message
 /// becomes in the history.
 fn rewrite_last_user(state: &mut Conversation, text: &str) {
-    if let Some(message) = state
-        .messages
+    if let Some(message) = Arc::make_mut(&mut state.messages)
         .iter_mut()
         .rev()
         .find(|message| matches!(message, Message::User { .. }))
@@ -8335,7 +8328,7 @@ fn continue_conversation(
             .cloned();
         let session = parse_session(&input.payload).or_else(|| prior.session.clone());
         let mut conversation = Conversation {
-            messages: last.into_iter().collect(),
+            messages: last.into_iter().collect::<Vec<_>>().into(),
             continued_from: Some(prior_run),
             context: prior.context.clone(),
             plan: prior.plan.clone(),
@@ -8345,7 +8338,7 @@ fn continue_conversation(
             ..Conversation::default()
         };
         // The carried answer was signed under the run it came from; this run signs it again.
-        crate::signing::unsign_from(&mut conversation.messages, 0);
+        crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages).as_mut_slice(), 0);
         return Ok(conversation);
     }
     // A round that only edits its session has no message either: it carries the header, which
@@ -8369,7 +8362,7 @@ fn continue_conversation(
     // A carried row was signed under the run it came from, at its place in that run's chain. The
     // runtime verified it there before handing it over (`prior_state`); this run signs every row
     // again at its first commit, under its own id (ADR 0068 decision 5).
-    crate::signing::unsign_from(&mut conversation.messages, 0);
+    crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages).as_mut_slice(), 0);
     conversation.pending_images = parse_inbound_images(&input.payload);
     // A round of a session works for the run that started it, as the first one did, and says what
     // the session is.
@@ -9255,7 +9248,7 @@ impl LlmAgent {
             keys,
             ctx.run_id(),
             ctx.conversation_id(),
-            &mut state.messages,
+            Arc::make_mut(&mut state.messages).as_mut_slice(),
         )
         .await
         .map_err(|e| AgentError::from_classified("signing the turns of a step failed", e))?;
@@ -9452,14 +9445,17 @@ impl LlmAgent {
             })
         };
         if let Some(shortened) = record_shortenings_from(
-            &mut state.messages,
+            Arc::make_mut(&mut state.messages).as_mut_slice(),
             self.limits.max_history_tokens,
             &output_id_of,
             &mut counted,
         ) {
             // A shortened row's bytes changed, and every later row's `prv` with it: their turn
             // signatures no longer hold, and the commit signs them again (ADR 0068).
-            crate::signing::unsign_from(&mut state.messages, shortened.first);
+            crate::signing::unsign_from(
+                Arc::make_mut(&mut state.messages).as_mut_slice(),
+                shortened.first,
+            );
             state.shortenings.push(state.turns);
             // Counted in the run's usage, which the task carries (ADR 0090): a deployment sees
             // what moved the cached prompt prefix.
@@ -9811,7 +9807,7 @@ impl LlmAgent {
         let mut early: Option<Early<'_>> = None;
         let mut turn_action: Option<adam_plugin::HookAction> = None;
         if state.pending_calls.is_empty() {
-            state.messages.append(&mut state.deferred);
+            Arc::make_mut(&mut state.messages).append(&mut state.deferred);
             let (next, batch, action) = self.model_turn(ctx, &mut state, context.as_ref()).await?;
             flow = next;
             early = batch;
@@ -9889,7 +9885,7 @@ impl LlmAgent {
                         return Ok(Transition::Done { state, output });
                     }
                     state.announced_final = false;
-                    state.messages.append(&mut state.deferred);
+                    Arc::make_mut(&mut state.messages).append(&mut state.deferred);
                 }
                 Transition::Continue(state)
             }
@@ -10635,7 +10631,7 @@ mod compaction_gate_tests {
     fn history(turns: usize, size: usize) -> Conversation {
         let mut state = Conversation::new("task");
         for n in 0..turns {
-            state.messages.push(Message::Assistant {
+            Arc::make_mut(&mut state.messages).push(Message::Assistant {
                 extra_content: None,
                 content: vec![],
                 tool_calls: vec![adam_model::ToolCall {
@@ -10647,8 +10643,7 @@ mod compaction_gate_tests {
                 reasoning: None,
                 provider: None,
             });
-            state
-                .messages
+            Arc::make_mut(&mut state.messages)
                 .push(Message::tool_result(format!("c{n}"), "x".repeat(size)));
         }
         state.turns = u32::try_from(turns).unwrap();

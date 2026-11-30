@@ -104,10 +104,10 @@ impl SeedRun {
 /// A conversation of one model call: `text` from the person, an answer from the model.
 pub fn conversation(text: &str) -> Conversation {
     Conversation {
-        messages: vec![
+        messages: Arc::new(vec![
             Message::user_text(text),
             Message::assistant_text(format!("answered: {text}")),
-        ],
+        ]),
         turns: 1,
         usage: Usage::new(10, 5),
         ..Conversation::default()

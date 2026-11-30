@@ -5,6 +5,7 @@
 //! otherwise it passes without doing anything.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -26,7 +27,7 @@ fn live_client() -> Option<(OpenAiCompatible, String)> {
 
 fn weather_request(model: &str) -> ModelRequest {
     let mut req = ModelRequest::new(model);
-    req.messages.push(Message::user_text(
+    Arc::make_mut(&mut req.messages).push(Message::user_text(
         "What is the weather in Paris? Use the tool.",
     ));
     req.tools = vec![ToolSpec {

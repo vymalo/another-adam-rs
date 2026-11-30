@@ -352,7 +352,7 @@ async fn a_message_sent_during_the_final_model_call_is_answered() {
         let requests = rig.mock.requests();
         assert_eq!(requests.len(), 2, "{backend}: another model turn");
         assert_eq!(
-            requests[1].messages,
+            requests[1].messages.as_slice(),
             [
                 Message::user_text("which colour?"),
                 Message::assistant_text("the colour is red"),
@@ -527,7 +527,7 @@ async fn an_answer_recorded_before_a_message_was_read_is_not_the_last_word() {
             "{backend}: the recorded answer was not asked again"
         );
         assert_eq!(
-            requests[0].messages,
+            requests[0].messages.as_slice(),
             [
                 Message::user_text("which colour?"),
                 Message::user_text("I meant the sea"),

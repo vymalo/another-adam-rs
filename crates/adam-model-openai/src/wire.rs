@@ -135,7 +135,7 @@ pub(crate) fn build_request(
     // the run, so each body's `messages` starts with the one before it: what the placement depends
     // on is only what came before.
     let mut tool_images: Vec<(&str, &ImageRef)> = Vec::new();
-    for message in &req.messages {
+    for message in req.messages.iter() {
         // Chat completions has no place for a tool added mid-run in the history: the loop gives
         // this wire the tools as a suffix of `tools` (ADR 0097, decision 4), so the record says
         // nothing here and takes no part in where the images of a run of results go.
@@ -1229,6 +1229,8 @@ impl Assembler {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use adam_model::{ModelProfile, ReasoningEffort, ReasoningWire, ToolSpec};
 
     use super::*;
@@ -1236,7 +1238,7 @@ mod tests {
     fn request() -> ModelRequest {
         let mut req = ModelRequest::new("gw-model");
         req.system = Some("sys".into());
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("hi"),
             Message::Assistant {
                 extra_content: None,
@@ -1251,7 +1253,7 @@ mod tests {
                 provider: None,
             },
             Message::tool_result("c1", "sunny"),
-        ];
+        ]);
         req.tools = vec![ToolSpec {
             name: "weather".into(),
             description: "Get weather".into(),
@@ -1868,13 +1870,13 @@ mod tests {
     fn a_tools_added_record_and_an_allowed_set_send_nothing_on_chat() {
         let plain = request();
         let mut with = request();
-        with.messages.insert(
+        std::sync::Arc::make_mut(&mut with.messages).insert(
             2,
             Message::ToolsAdded {
                 tools: plain.tools.clone(),
             },
         );
-        with.messages.push(Message::ToolsAdded {
+        std::sync::Arc::make_mut(&mut with.messages).push(Message::ToolsAdded {
             tools: plain.tools.clone(),
         });
         with.tool_choice = ToolChoice::Allowed(vec!["weather".into()]);
@@ -1891,8 +1893,8 @@ mod tests {
     fn appending_messages_keeps_the_body_prefix() {
         let first = request();
         let mut second = request();
-        second.messages.push(Message::assistant_text("it is sunny"));
-        second.messages.push(Message::user_text("and tomorrow?"));
+        Arc::make_mut(&mut second.messages).push(Message::assistant_text("it is sunny"));
+        Arc::make_mut(&mut second.messages).push(Message::user_text("and tomorrow?"));
         for stream in [false, true] {
             let a = String::from_utf8(
                 build_request(&first, stream, options(MaxTokensField::MaxTokens)).unwrap(),
@@ -1918,7 +1920,8 @@ mod tests {
 
     fn thinking_history() -> ModelRequest {
         let mut req = request();
-        req.messages[1] = Message::Assistant {
+        let mut messages = req.messages.as_slice().to_vec();
+        messages[1] = Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![ToolCall {
@@ -1930,6 +1933,7 @@ mod tests {
             reasoning: Some("I should look it up".into()),
             provider: None,
         };
+        req.messages = messages.into();
         req
     }
 
@@ -2062,9 +2066,9 @@ mod tests {
     #[test]
     fn multi_part_text_content_is_one_string_and_a_null_schema_is_an_object() {
         let mut req = ModelRequest::new("m");
-        req.messages = vec![Message::User {
+        req.messages = Arc::new(vec![Message::User {
             content: vec![ContentPart::text("a"), ContentPart::text("b")],
-        }];
+        }]);
         req.tools = vec![ToolSpec {
             name: "t".into(),
             description: "d".into(),
@@ -2208,13 +2212,13 @@ mod tests {
             ..Default::default()
         };
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![Message::Assistant {
+        req.messages = Arc::new(vec![Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![call],
             reasoning: None,
             provider: Some(provider),
-        }];
+        }]);
         let options = RequestOptions {
             endpoint: "openai:test",
             ..RequestOptions::default()
@@ -2250,13 +2254,13 @@ mod tests {
             ..ToolCall::new("c", "weather", json!({}))
         };
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![Message::Assistant {
+        req.messages = Arc::new(vec![Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![call],
             reasoning: Some("text".into()),
             provider: Some(provider),
-        }];
+        }]);
         let options = RequestOptions {
             endpoint: "openai:other",
             ..RequestOptions::default()
@@ -2290,7 +2294,7 @@ mod tests {
             ("google".to_owned(), json!({"thought_signature": "G"})),
         ]);
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("hi"),
             Message::Assistant {
                 content: vec![],
@@ -2316,7 +2320,7 @@ mod tests {
                     json!({"turn_signature": "SIG2"}),
                 )])),
             },
-        ];
+        ]);
         req
     }
 
@@ -2345,7 +2349,7 @@ mod tests {
             "extra_content".to_owned(),
             json!({"google": {"thought_signature": "G2"}}),
         )]);
-        if let Message::Assistant { provider, .. } = &mut req.messages[1] {
+        if let Message::Assistant { provider, .. } = &mut Arc::make_mut(&mut req.messages)[1] {
             *provider = Some(turn);
         }
         let send = |model: &str| {
@@ -3005,10 +3009,10 @@ mod tests {
     #[test]
     fn a_user_image_is_a_data_url_part() {
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![Message::user_with_images(
+        req.messages = Arc::new(vec![Message::user_with_images(
             "what is this",
             vec![png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)],
-        )];
+        )]);
         with_data(&mut req, "s1", b"\x89PNG0123");
         let sent = messages(&req);
         assert_eq!(
@@ -3019,19 +3023,19 @@ mod tests {
             ]})
         );
         // An image-only message has no empty text part.
-        req.messages = vec![Message::User {
+        req.messages = Arc::new(vec![Message::User {
             content: vec![
                 ContentPart::text(""),
                 ContentPart::Image(png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)),
             ],
-        }];
+        }]);
         assert_eq!(messages(&req)[0]["content"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn tool_images_follow_the_tool_block_as_one_user_message() {
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("go"),
             Message::Assistant {
                 extra_content: None,
@@ -3053,7 +3057,7 @@ mod tests {
                 "an image",
                 vec![png_ref("s2", "b.png", adam_model::ImageOrigin::Workspace)],
             ),
-        ];
+        ]);
         with_data(&mut req, "s1", b"one");
         with_data(&mut req, "s2", b"two");
         let sent = messages(&req);
@@ -3070,7 +3074,7 @@ mod tests {
         assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,b25l");
         // A next turn goes after the user message, and a request that ends with it is its prefix.
         let mut next = req.clone();
-        next.messages.push(Message::assistant_text("it is a cat"));
+        Arc::make_mut(&mut next.messages).push(Message::assistant_text("it is a cat"));
         let longer = messages(&next);
         assert_eq!(longer[..5], sent[..]);
         assert_eq!(longer[5]["role"], "assistant");
@@ -3079,7 +3083,7 @@ mod tests {
     #[test]
     fn a_missing_image_is_its_stand_in() {
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_with_images(
                 "look",
                 vec![png_ref("gone", "shot.png", adam_model::ImageOrigin::Person)],
@@ -3089,7 +3093,7 @@ mod tests {
                 "an image",
                 vec![png_ref("gone", "b.png", adam_model::ImageOrigin::Workspace)],
             ),
-        ];
+        ]);
         let sent = messages(&req);
         let text = sent[0]["content"][1]["text"].as_str().unwrap();
         assert!(
@@ -3103,14 +3107,14 @@ mod tests {
     fn each_body_with_images_starts_with_the_one_before() {
         let mut req = ModelRequest::new("gw-model");
         req.system = Some("sys".into());
-        req.messages = vec![Message::user_with_images(
+        req.messages = Arc::new(vec![Message::user_with_images(
             "look",
             vec![png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)],
-        )];
+        )]);
         with_data(&mut req, "s1", b"bytes-of-the-first-image");
         let mut previous = messages(&req);
         for turn in 0..3 {
-            req.messages.push(Message::Assistant {
+            Arc::make_mut(&mut req.messages).push(Message::Assistant {
                 extra_content: None,
                 content: vec![],
                 tool_calls: vec![ToolCall::new(format!("c{turn}"), "read_file", json!({}))],
@@ -3118,7 +3122,7 @@ mod tests {
                 provider: None,
             });
             let sha = format!("t{turn}");
-            req.messages.push(Message::tool_result_with_images(
+            Arc::make_mut(&mut req.messages).push(Message::tool_result_with_images(
                 format!("c{turn}"),
                 "an image",
                 vec![png_ref(&sha, "x.png", adam_model::ImageOrigin::Workspace)],
@@ -3138,7 +3142,7 @@ mod tests {
     fn a_part_flips_where_the_bytes_vanish_and_back_when_they_return() {
         let mut req = ModelRequest::new("gw-model");
         req.system = Some("sys".into());
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_with_images(
                 "look",
                 vec![png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)],
@@ -3155,7 +3159,7 @@ mod tests {
                 "an image",
                 vec![png_ref("t0", "x.png", adam_model::ImageOrigin::Workspace)],
             ),
-        ];
+        ]);
         with_data(&mut req, "s1", b"bytes-of-the-first-image");
         with_data(&mut req, "t0", b"bytes-of-the-tool-image");
         let whole = messages(&req);

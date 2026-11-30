@@ -61,6 +61,8 @@
 //! it from their tests with a plain dependency on `adam-model`.
 //!
 //! ```
+//! use std::sync::Arc;
+//!
 //! use adam_model::{MockModel, ModelClient, ModelRequest, Message};
 //!
 //! # futures::executor::block_on(async {
@@ -68,7 +70,7 @@
 //! model.push_text("hello");
 //!
 //! let mut req = ModelRequest::new("any-alias");
-//! req.messages.push(Message::user_text("hi"));
+//! Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
 //! let resp = model.complete(req).await.unwrap();
 //!
 //! assert_eq!(resp.message.text(), "hello");

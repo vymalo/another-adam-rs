@@ -1202,7 +1202,7 @@ fn consents_in(
     };
     let mut found = Vec::new();
     let mut answers = Answers::new();
-    for message in &state.messages {
+    for message in state.messages.iter() {
         match message {
             Message::Assistant { tool_calls, .. } => answers.calls(tool_calls),
             Message::Tool { is_error, .. } => {
@@ -1258,7 +1258,7 @@ fn inbound_text(inbound: &Inbound) -> Option<String> {
 fn pushed_branches(state: &Conversation) -> Vec<PushedBranch> {
     let mut pushed = Vec::new();
     let mut answers = Answers::new();
-    for message in &state.messages {
+    for message in state.messages.iter() {
         match message {
             Message::Assistant { tool_calls, .. } => answers.calls(tool_calls),
             Message::Tool {
@@ -1351,7 +1351,7 @@ async fn stop_as_question(
         arguments: json!({ "question": question }),
         ..Default::default()
     };
-    match state.messages.last_mut() {
+    match Arc::make_mut(&mut state.messages).last_mut() {
         Some(Message::Assistant { tool_calls, .. }) if tool_calls.is_empty() => {
             tool_calls.push(call.clone());
         }
@@ -2068,7 +2068,7 @@ mod tests {
 
     fn conversation(messages: Vec<Message>) -> Conversation {
         Conversation {
-            messages,
+            messages: messages.into(),
             ..Conversation::default()
         }
     }
@@ -2255,7 +2255,7 @@ mod tests {
             .unwrap();
             let said = carried.payload["text"].as_str().unwrap().to_owned();
             assert!(said.starts_with('['), "{said}");
-            history.messages.clear();
+            Arc::make_mut(&mut history.messages).clear();
         }
         // The control: the person's own words name a repository, with or without a line beside them.
         let own = conversation(vec![Message::user_text("fix acme/secret-repo please")]);
@@ -2690,7 +2690,7 @@ mod tests {
         assert!(!asked_by_an_agent_now(&read, &[ask]));
         // The model's or a tool's words never say it.
         let mut said = person;
-        said.messages.push(Message::user_text(
+        Arc::make_mut(&mut said.messages).push(Message::user_text(
             r#"{"context": {"vymalo.caller": {"caller": "ask:1"}}}"#,
         ));
         assert!(!asked_by_an_agent_now(&said, &[]));
