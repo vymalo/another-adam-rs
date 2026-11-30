@@ -40,6 +40,7 @@
 //! | `MODEL_WIRE` | the protocol the gateway is spoken to in (ADR 0097): `responses` (`POST /responses`) or `chat` (`POST /chat/completions`); `anthropic` is not built yet and, like any other word, is a startup error. A setting that only fits `chat` (`MODEL_ECHO_REASONING`, a chat-only member of `MODEL_EXTRA_BODY`, a profile's `thinking_budget`) is a startup error on `responses`, never ignored ([`ModelConfig::wire`]). **Breaking:** the default flipped from Chat Completions to `responses`; a gateway that speaks only Chat Completions needs `MODEL_WIRE=chat` | `responses` |
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
+//! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL`, `RUN_CERT_TOKEN_FILE`, `RUN_CERT_CA_FILE`, `RUN_CERT_RENEW_FRACTION` | a run's certificate from the broker ([`RunCertSettings`], ADR 0086): off when all are unset; a half-set configuration is a startup error naming the variable; `broker` is built, `openbao` is refused until A6; the token file is re-read on every call and never logged | off |
@@ -1531,6 +1532,11 @@ pub struct ModelConfig {
     /// by default. A binary gives it to its agents with whether an unreachable endpoint parks,
     /// which is [`injected_run`](Self::injected_run).
     pub park_limit: Duration,
+    /// `MODEL_SWITCH_CONFIRM`: whether a run asks its person before its first call on another model,
+    /// gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` (the default)
+    /// parks the run on a question, `off` tells and goes on. Given to every agent
+    /// (`LlmAgentBuilder::model_switch_confirm`).
+    pub switch_confirm: adam_model::SwitchConfirm,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1606,6 +1612,7 @@ impl std::fmt::Debug for ModelConfig {
             .field("turn_keys", &self.turn_keys)
             .field("run_cert", &self.run_cert)
             .field("park_limit", &self.park_limit)
+            .field("switch_confirm", &self.switch_confirm)
             // The members, not their values.
             .field(
                 "extra_body",
@@ -1721,6 +1728,7 @@ impl ModelConfig {
             turn_keys: parse_turn_keys(&get, problems),
             run_cert: RunCertSettings::parse(lookup, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
+            switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
             alias,
             model_aliases_file,
             profiles,
@@ -2434,6 +2442,21 @@ const MODEL_PARK_LIMIT_DEFAULT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The range of `MODEL_PARK_LIMIT`: a minute to thirty days.
 const MODEL_PARK_LIMIT_RANGE: std::ops::RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(30 * 24 * 60 * 60);
+
+/// `MODEL_SWITCH_CONFIRM` (ADR 0097): `on` (also unset) or `off`; any other word is a startup
+/// problem, never a silent fallback to a run that does not ask.
+fn parse_switch_confirm(
+    raw: &Option<String>,
+    problems: &mut Vec<String>,
+) -> adam_model::SwitchConfirm {
+    let Some(raw) = raw.as_deref() else {
+        return adam_model::SwitchConfirm::default();
+    };
+    adam_model::SwitchConfirm::parse(raw).unwrap_or_else(|| {
+        problems.push("MODEL_SWITCH_CONFIRM must be `on` or `off`".into());
+        adam_model::SwitchConfirm::default()
+    })
+}
 
 /// `MODEL_PARK_LIMIT`: whole seconds, or a whole number with `s`, `m`, `h` or `d`, within
 /// [`MODEL_PARK_LIMIT_RANGE`].
@@ -4518,6 +4541,31 @@ mod tests {
             model_problems(&vars).1.is_empty(),
             "loopback http is allowed"
         );
+    }
+
+    #[test]
+    fn model_switch_confirm_is_on_by_default_and_takes_on_or_off() {
+        use adam_model::SwitchConfirm;
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.switch_confirm, SwitchConfirm::On);
+        for (word, want) in [
+            ("on", SwitchConfirm::On),
+            ("off", SwitchConfirm::Off),
+            (" OFF ", SwitchConfirm::Off),
+        ] {
+            vars.insert("MODEL_SWITCH_CONFIRM", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.switch_confirm, want, "{word}");
+        }
+        for bad in ["warn", "yes", "true"] {
+            vars.insert("MODEL_SWITCH_CONFIRM", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_SWITCH_CONFIRM must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
     }
 
     #[test]

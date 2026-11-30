@@ -361,6 +361,10 @@ impl ModelClient for ResponsesClient {
         adam_model::Wire::Responses
     }
 
+    fn endpoint(&self) -> Option<&str> {
+        Some(self.http.endpoint())
+    }
+
     fn provider(&self) -> Option<&str> {
         Some(PROVIDER)
     }

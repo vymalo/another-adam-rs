@@ -121,6 +121,7 @@ pub async fn serve(
             // that cannot be reached.
             parking: ModelParking::new(worker.model.park_limit)
                 .when_unreachable(worker.model.injected_run),
+            switch_confirm: worker.model.switch_confirm,
         }),
         _ => None,
     };

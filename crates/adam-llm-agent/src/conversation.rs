@@ -1022,6 +1022,24 @@ pub struct Conversation {
     /// written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_switch: Option<ModelSwitch>,
+    /// What the last model call was made to and how big its prompt was (ADR 0097, decision 5): the
+    /// base a switch of model, gateway or wire is found against. A run that continues this one
+    /// carries it. Absent from state written before it existed (no switch is found against nothing),
+    /// and not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_call: Option<crate::switch::LastCall>,
+    /// The switches of this run, oldest first, each with its decision: the record a replay and a
+    /// reader find. Not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<crate::switch::SwitchRecord>,
+    /// The switch the run asked about and waits on: its question is [`pending_wait`](Self::pending_wait).
+    /// Not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_switch: Option<crate::switch::PendingSwitch>,
+    /// The model a refused switch keeps the run on while its context still names the refused one.
+    /// Carried by a continuation. Not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_hold: Option<crate::switch::ModelHold>,
     /// The turn whose prompt the provider rejected as too long, once: a second rejection of the same
     /// turn fails the run. Absent from state written before it existed, and not written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1532,6 +1550,10 @@ impl Conversation {
             summary: self.summary.clone(),
             compactions: self.compactions.clone(),
             model_switch: self.model_switch.clone(),
+            last_call: self.last_call.clone(),
+            switches: self.switches.clone(),
+            pending_switch: self.pending_switch.clone(),
+            model_hold: self.model_hold.clone(),
             overflow_turn: self.overflow_turn,
             overflow_message: self.overflow_message.clone(),
             compact_next: self.compact_next,
@@ -2074,6 +2096,10 @@ impl Conversation {
             chain_started: self.chain_started,
             images: Arc::clone(&self.images),
             sent_images: self.sent_images.clone(),
+            // What the conversation's last call was made to: a message that picks another model
+            // in the continuing run is a switch against it (ADR 0097).
+            last_call: self.last_call.clone(),
+            model_hold: self.model_hold.clone(),
             ..Self::default()
         }
         .with_unnamed_images_dropped()
