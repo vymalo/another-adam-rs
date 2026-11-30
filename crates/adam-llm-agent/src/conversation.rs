@@ -588,6 +588,69 @@ pub struct LimitHit {
     pub answer: Option<Value>,
 }
 
+/// The system prompt a run fixed at its first model call, and the words in force after it (ADR
+/// 0097, slice W3b). The text is what every request of the run sends as `system`; the words that
+/// came later are in the history as [`Message::WordsAdded`], and `words` says which are in force,
+/// so a later call records only what changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixedSystem {
+    /// The system prompt, byte for byte: the agent's own text, then the words the sources gave at
+    /// the first call, each part set apart by a blank line.
+    pub text: String,
+    /// How many bytes of [`text`](Self::text) are the agent's own text (the folder's instructions,
+    /// the skills section, the tail, the session's instructions). A call whose own text is no
+    /// longer these bytes (another session configuration) fixes the prompt anew, once.
+    pub base_len: usize,
+    /// The parts of words in force after the last [`Message::WordsAdded`] (or the first call): what
+    /// the sources say now is compared with them, and only the difference is recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
+}
+
+impl FixedSystem {
+    /// The prompt of a first call: `base`, then `words`, each part set apart by a blank line.
+    pub fn first(base: Option<&str>, words: Vec<String>) -> Self {
+        let base = base.filter(|b| !b.trim().is_empty()).unwrap_or_default();
+        Self {
+            text: Self::compose(base, &words),
+            base_len: base.len(),
+            words,
+        }
+    }
+
+    fn compose(base: &str, words: &[String]) -> String {
+        let mut text = base.to_owned();
+        for part in words {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(part);
+        }
+        text
+    }
+
+    /// The agent's own text of the prompt.
+    pub fn base(&self) -> &str {
+        self.text.get(..self.base_len).unwrap_or_default()
+    }
+
+    /// Whether `base` is the agent's own text this prompt was made from.
+    pub fn is_of(&self, base: Option<&str>) -> bool {
+        self.base() == base.filter(|b| !b.trim().is_empty()).unwrap_or_default()
+    }
+
+    /// The prompt as a request sends it: `None` when it is empty.
+    pub fn sent(&self) -> Option<String> {
+        (!self.text.is_empty()).then(|| self.text.clone())
+    }
+
+    /// Say the words in force in the text again: the text is rebuilt from the agent's own text and
+    /// the words in force. Called at a compaction, which rewrites the prefix anyway.
+    fn fold(&mut self) {
+        self.text = Self::compose(self.base(), &self.words);
+    }
+}
+
 /// The state of an [`LlmAgent`](crate::LlmAgent) run: the persisted history
 /// plus the bookkeeping the loop needs to resume from any commit.
 ///
@@ -691,6 +754,14 @@ pub struct Conversation {
         with = "adam_model::stored_tools"
     )]
     pub fixed_tools: Vec<ToolSpec>,
+    /// The system prompt of the run, **decided at its first model call and never edited after**
+    /// (ADR 0097, slice W3b): every request of the run sends [`FixedSystem::text`], byte for byte.
+    /// The words a group the run loads or a mode a message picks adds later are in the history,
+    /// as [`Message::WordsAdded`] where they came; a compaction folds them back into the text.
+    /// `None` before the first call and in state written before it existed (the run's next call
+    /// then fixes it, once). A run that continues this one carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_system: Option<FixedSystem>,
     /// Model calls made so far.
     #[serde(default)]
     pub turns: u32,
@@ -1506,6 +1577,7 @@ impl Conversation {
             loaders: self.loaders.clone(),
             removed_tools: self.removed_tools.clone(),
             fixed_tools: self.fixed_tools.clone(),
+            fixed_system: self.fixed_system.clone(),
             event_budget: self.event_budget.clone(),
             carried_tools: self.carried_tools.clone(),
             tools_appended: self.tools_appended.clone(),
@@ -1907,11 +1979,25 @@ impl Conversation {
         }
     }
 
-    /// Drop the [`Message::ToolsAdded`] records the history still holds, after
+    /// Drop the [`Message::ToolsAdded`] and [`Message::WordsAdded`] records the history still holds, after
     /// [`fold_added_tools`](Self::fold_added_tools) took what they said.
     pub(crate) fn drop_added_records(&mut self) {
-        Arc::make_mut(&mut self.messages)
-            .retain(|message| !matches!(message, Message::ToolsAdded { .. }));
+        Arc::make_mut(&mut self.messages).retain(|message| {
+            !matches!(
+                message,
+                Message::ToolsAdded { .. } | Message::WordsAdded { .. }
+            )
+        });
+    }
+
+    /// Fold the words in force into [`fixed_system`](Self::fixed_system): a compaction rewrites
+    /// the prefix anyway, so the text may change there, and what the model was given a part at a
+    /// time (and what it was told no longer applies) is then in the system prompt once. The
+    /// [`Message::WordsAdded`] records are dropped with [`drop_added_records`](Self::drop_added_records).
+    pub(crate) fn fold_added_words(&mut self) {
+        if let Some(fixed) = self.fixed_system.as_mut() {
+            fixed.fold();
+        }
     }
 
     /// The model has been given the reports of `rounds`: remember them, each once, the oldest
@@ -2089,6 +2175,8 @@ impl Conversation {
             // The array the run sent stays the array of the run that continues it, so the cache
             // of the conversation holds across the two (what was added is in the history).
             fixed_tools: self.fixed_tools.clone(),
+            // The same for the system prompt, and the words in force with it.
+            fixed_system: self.fixed_system.clone(),
             // A journal written before `loaded` existed names the servers in `loaded_servers`; the
             // continuation carries the field so its first turn can seed from it.
             loaded_servers: self.loaded_servers.clone(),

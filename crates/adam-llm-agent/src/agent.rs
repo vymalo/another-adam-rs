@@ -43,11 +43,11 @@ use crate::compaction::{
     RETRY_AFTER_TURNS,
 };
 use crate::conversation::{
-    ArtifactRef, Conversation, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded, Loader,
-    MODEL_CONTEXT_KEY, ModelSwitch, PendingQuestion, PendingRemote, PendingRun, PendingSession,
-    PendingWait, REASONING_EFFORT_CONTEXT_KEY, Repeats, asks_to_close, asks_to_edit, parse_context,
-    parse_model_run, parse_prompt_statement, parse_root_run, parse_root_step, parse_session,
-    parse_user_text,
+    ArtifactRef, Conversation, FixedSystem, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded,
+    Loader, MODEL_CONTEXT_KEY, ModelSwitch, PendingQuestion, PendingRemote, PendingRun,
+    PendingSession, PendingWait, REASONING_EFFORT_CONTEXT_KEY, Repeats, asks_to_close,
+    asks_to_edit, parse_context, parse_model_run, parse_prompt_statement, parse_root_run,
+    parse_root_step, parse_session, parse_user_text,
 };
 use crate::events::EventRegistry;
 use crate::history::{RunChars, record_shortenings_from};
@@ -102,12 +102,12 @@ async fn apply_sources(
     request: &mut ModelRequest,
     inject: bool,
 ) -> Sourced {
-    let (notes, offered, carried, restricted) = match source_ctx {
+    let (notes, offered, carried, restricted, words) = match source_ctx {
         Some(source_ctx) => offered_by(sources, source_ctx, narrowing, request).await,
         None => {
             // No sources, but a session's `tools` and `deny_tools` hold all the same.
             narrowing.retain(&mut request.tools);
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
         }
     };
     let own = order::prepare(&mut request.tools, inject);
@@ -117,6 +117,7 @@ async fn apply_sources(
         offered,
         carried,
         restricted,
+        words,
     }
 }
 
@@ -131,6 +132,9 @@ struct Sourced {
     offered: Vec<String>,
     carried: Vec<String>,
     restricted: Vec<String>,
+    /// What the sources say to the instructions now, one part each ([`instructed`]). **Not** in
+    /// `request.system`: [`settle_words`] decides what the prompt of the call is.
+    words: Vec<String>,
 }
 
 /// Whether the wire takes a tool added after a run's first call as a suffix of the tools array
@@ -159,6 +163,102 @@ fn sent_array(fixed: &[ToolSpec], added: &[ToolSpec], wire: adam_model::Wire) ->
         out.extend(added.iter().cloned());
     }
     out
+}
+
+/// What the model is told when the words in force change after the run's first call: the lead-in
+/// of a [`Message::WordsAdded`] record. The record is complete text, so every wire sends the same
+/// words.
+const WORDS_ADDED_LEAD: &str = "Instructions added during this run. They apply from here on, with \
+the weight of the system prompt:";
+
+/// The line before the headings of the words a [`Message::WordsAdded`] record takes back.
+const WORDS_ENDED_LEAD: &str = "These instructions no longer apply:";
+
+/// The first line of a part of words, cut to a heading's length: how a record names what it takes back.
+fn words_heading(part: &str) -> String {
+    let line = part.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let line = line.trim();
+    match line.char_indices().nth(80) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
+/// The text of the record of a change of the words in force, or `None` when nothing changed.
+fn words_record(now: &[String], told: &[String]) -> Option<String> {
+    let added: Vec<&String> = now.iter().filter(|part| !told.contains(part)).collect();
+    let ended: Vec<&String> = told.iter().filter(|part| !now.contains(part)).collect();
+    if added.is_empty() && ended.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    if !ended.is_empty() {
+        text.push_str(WORDS_ENDED_LEAD);
+        for part in &ended {
+            text.push_str("\n- ");
+            text.push_str(&words_heading(part));
+        }
+    }
+    if !added.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(WORDS_ADDED_LEAD);
+        for part in &added {
+            text.push_str("\n\n");
+            text.push_str(part);
+        }
+    }
+    Some(text)
+}
+
+/// A change of the words in force, as the turn records it: the text of the record in the history and
+/// the parts in force after it. Both are written together, or neither (an answer that did not read a
+/// message that arrived leaves them to the next call, which finds the change again).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct WordsChange {
+    text: String,
+    now: Vec<String>,
+}
+
+/// What a model call's system prompt is.
+struct SettledWords {
+    /// The prompt to send.
+    system: Option<String>,
+    /// The prompt the run starts with, when this is its first call (or the first since a journal
+    /// that held none, or since the agent's own text changed): to be written to
+    /// [`Conversation::fixed_system`].
+    fixed: Option<FixedSystem>,
+    /// What the sources say now, when it differs from what the run has told the model.
+    change: Option<WordsChange>,
+}
+
+/// Decide the system prompt of one model call (ADR 0097, slice W3b): `base` is the agent's own text
+/// now and `parts` what the sources say to the instructions now.
+///
+/// * First call: the prompt is `base` and the parts, and it is the run's from here on.
+/// * Later: the prompt is the fixed one, byte for byte; the difference between the parts now and the
+///   ones in force is a **record** in the history (a load's words, a mode the message picked, a mode
+///   it left), never an edit of the prompt.
+fn settle_words(base: Option<&str>, parts: &[String], fixed: Option<&FixedSystem>) -> SettledWords {
+    match fixed.filter(|fixed| fixed.is_of(base)) {
+        None => {
+            let first = FixedSystem::first(base, parts.to_vec());
+            SettledWords {
+                system: first.sent(),
+                fixed: Some(first),
+                change: None,
+            }
+        }
+        Some(fixed) => SettledWords {
+            system: fixed.sent(),
+            fixed: None,
+            change: words_record(parts, &fixed.words).map(|text| WordsChange {
+                text,
+                now: parts.to_vec(),
+            }),
+        },
+    }
 }
 
 /// What a model call's tools are, once the sources have said what they offer now.
@@ -284,7 +384,13 @@ async fn offered_by(
     source_ctx: &SourceCtx,
     narrowing: &SessionNarrowing,
     request: &mut ModelRequest,
-) -> (Vec<ToolNote>, Vec<String>, Vec<String>, Vec<String>) {
+) -> (
+    Vec<ToolNote>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+) {
     let (more, notes) = offered(sources, source_ctx, &request.tools).await;
     request.tools.extend(more);
     // What a source has already given the run during itself goes at the end, after everything:
@@ -323,14 +429,10 @@ async fn offered_by(
             .retain(|t| !held.iter().any(|h| h.is_unlisted() && h.tool == t.name));
     }
     let carried = carried_loaded(source_ctx, request);
-    // What the sources add to the instructions (the agents a person mentioned).
-    if let Some(more) = instructed(sources, source_ctx).await {
-        request.system = Some(match request.system.take() {
-            Some(own) if !own.trim().is_empty() => format!("{own}\n\n{more}"),
-            _ => more,
-        });
-    }
-    (notes, offered, carried, restricted)
+    // What the sources add to the instructions (the agents a person mentioned, a mode, a group the
+    // run loaded): the parts, for the loop to compare with what the run has told the model.
+    let words = instructed(sources, source_ctx).await;
+    (notes, offered, carried, restricted, words)
 }
 
 /// The summary call of a compaction as the journal records it: the summary (none when the model said
@@ -1463,6 +1565,17 @@ struct Recorded {
         with = "adam_model::stored_tools"
     )]
     added: Vec<ToolSpec>,
+    /// The system prompt this call fixed for the run, when it was the run's first (or the first
+    /// since a journal that held none): the transition writes it to
+    /// [`Conversation::fixed_system`](crate::Conversation::fixed_system). Absent on every later
+    /// call, and in journals written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fixed_system: Option<FixedSystem>,
+    /// The change of the words in force this call made: the transition records it in the history in
+    /// front of the answer ([`Message::WordsAdded`]) and in the fixed prompt's `words`. Absent
+    /// when the sources said what they had said, and in journals written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<WordsChange>,
     /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
     /// step itself: a replay that finds the step recorded asks no hook again, and the loop
     /// performs the action as its own journaled step after this one. Absent when no hook asked
@@ -3811,6 +3924,7 @@ impl LlmAgent {
         // The array the run fixed at its first call and what its history says was added since:
         // read here, from the state, so the closure below decides the same on a replay.
         let fixed_tools = state.fixed_tools.clone();
+        let fixed_system = state.fixed_system.clone();
         let added_before = state.added_tools();
         let wire = self.model.wire();
         let need_loaders = loaders_needed(state.turns, &state.loaders);
@@ -3920,6 +4034,7 @@ impl LlmAgent {
                     offered,
                     mut carried,
                     restricted,
+                    words,
                 } = apply_sources(
                     &sources,
                     source_ctx.as_ref(),
@@ -3948,6 +4063,18 @@ impl LlmAgent {
                     });
                 }
                 let (fixed_now, added_now, grew) = (settled.fixed, settled.added, settled.grew);
+                // The system prompt of the run is its first call's, byte for byte (slice W3b): what
+                // the sources say later (a group's words, a mode, the agents a person mentioned)
+                // is a record in the history, after the tools' and before the answer.
+                let own_text = request.system.take();
+                let said = settle_words(own_text.as_deref(), &words, fixed_system.as_ref());
+                request.system = said.system;
+                if let Some(change) = &said.change {
+                    Arc::make_mut(&mut request.messages).push(Message::WordsAdded {
+                        text: change.text.clone(),
+                    });
+                }
+                let (fixed_system_now, words_now) = (said.fixed, said.change);
                 if let Some(source_ctx) = source_ctx.as_ref() {
                     carried = source_ctx
                         .loaded()
@@ -4110,6 +4237,8 @@ impl LlmAgent {
                         grew,
                         fixed: fixed_now,
                         added: added_now,
+                        fixed_system: fixed_system_now,
+                        words: words_now,
                         action: step_action,
                         request: recorded_request,
                     });
@@ -4171,6 +4300,8 @@ impl LlmAgent {
                     grew,
                     fixed: fixed_now,
                     added: added_now,
+                    fixed_system: fixed_system_now,
+                    words: words_now,
                     action: step_action,
                     request: recorded_request,
                 })
@@ -4243,6 +4374,8 @@ impl LlmAgent {
                 grew,
                 fixed,
                 added,
+                fixed_system: fixed_system_now,
+                words,
                 action,
                 request,
             }) => {
@@ -4266,6 +4399,10 @@ impl LlmAgent {
                 if let Some(fixed) = fixed {
                     state.fixed_tools = fixed;
                 }
+                // So was the system prompt: the words that came later are in the history.
+                if let Some(fixed_system) = fixed_system_now {
+                    state.fixed_system = Some(fixed_system);
+                }
                 state.note_growth(grew);
                 state.note_carried(carried);
                 seen_at = seen.unwrap_or(state.messages.len());
@@ -4285,6 +4422,16 @@ impl LlmAgent {
                 // not the last word: the next call finds the addition again.
                 if !answered_stale && !added.is_empty() {
                     Arc::make_mut(&mut state.messages).push(Message::ToolsAdded { tools: added });
+                    seen_at += 1;
+                }
+                // The words the request was given after the run's first call follow the tools'.
+                if !answered_stale
+                    && let Some(change) = words
+                    && let Some(fixed) = state.fixed_system.as_mut()
+                {
+                    fixed.words = change.now;
+                    Arc::make_mut(&mut state.messages)
+                        .push(Message::WordsAdded { text: change.text });
                     seen_at += 1;
                 }
                 // What the model was told goes into the history in front of its answer. An answer
@@ -4783,6 +4930,7 @@ impl LlmAgent {
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
         let fixed_tools = state.fixed_tools.clone();
+        let fixed_system = state.fixed_system.clone();
         let added_before = state.added_tools();
         let wire = self.model.wire();
         let run = ctx.run_id();
@@ -4814,7 +4962,7 @@ impl LlmAgent {
                     )
                     .await;
                 }
-                apply_sources(
+                let Sourced { words, .. } = apply_sources(
                     &sources,
                     source_ctx.as_ref(),
                     &narrowing,
@@ -4822,6 +4970,19 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The summary request is the request before it and one message more: the run's
+                // own prompt, whose later words are in the history it carries (slice W3b). A run
+                // that never fixed one (a journal from before it) is asked with what the sources
+                // say now.
+                match &fixed_system {
+                    Some(fixed) if fixed.is_of(request.system.as_deref()) => {
+                        request.system = fixed.sent();
+                    }
+                    _ => {
+                        request.system =
+                            FixedSystem::first(request.system.as_deref(), words).sent();
+                    }
+                }
                 // The summary request is the request before it and one message more: the run's
                 // own array, whatever the sources offer now (ADR 0097). A run that never fixed
                 // one (a journal from before it) is asked with what the sources offer.
@@ -10210,6 +10371,8 @@ mod failure_tests {
             grew: false,
             fixed: None,
             added: Vec::new(),
+            fixed_system: None,
+            words: None,
             action: None,
             request: None,
         };
@@ -10241,6 +10404,8 @@ mod failure_tests {
             grew: false,
             fixed: None,
             added: Vec::new(),
+            fixed_system: None,
+            words: None,
             action: None,
             request: None,
         };
@@ -10264,6 +10429,8 @@ mod failure_tests {
             grew: false,
             fixed: None,
             added: Vec::new(),
+            fixed_system: None,
+            words: None,
             action: None,
             request: None,
         };
@@ -10294,6 +10461,8 @@ mod failure_tests {
             grew: false,
             fixed: None,
             added: Vec::new(),
+            fixed_system: None,
+            words: None,
             action: None,
             request: None,
         };
@@ -10328,6 +10497,8 @@ mod failure_tests {
             grew: false,
             fixed: None,
             added: Vec::new(),
+            fixed_system: None,
+            words: None,
             action: None,
             request: None,
         };

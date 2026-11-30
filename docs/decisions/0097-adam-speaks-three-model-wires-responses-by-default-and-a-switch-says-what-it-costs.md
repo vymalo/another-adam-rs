@@ -93,8 +93,11 @@ costs them.
 
    *Built 2026-11-29 (slice W3).* A source says whether it **restricts** a tool (the tier, a mode: the tool stays in the
    array, the model is not told, a call is refused) or **does not offer** it (a group not loaded, a removed member: it is
-   left out of the first array). A group's words still follow the system prompt when it loads, which on Responses
-   changes the head of the prompt; moving them into the same record is left open. The evidence is the agent page.
+   left out of the first array). *Built 2026-11-30 (slice W3b).* A group's words and a mode's words follow the same
+   rule: the system prompt of a run is the bytes of its first call, and the words that come later are a record in the
+   history (`Message::WordsAdded`), sent by each wire as an input item that does not move the prompt. A compaction folds
+   them into the prompt. A binary older than this cannot read a journal that holds one: drain, then upgrade. The
+   evidence is the agent page.
 
 5. **A switch of model, gateway or wire warns, and proceeds.** A switch is: a message that picks another model
    (`model-pick/v1`), a continued run whose model, gateway or wire differs from the last call's (a configuration

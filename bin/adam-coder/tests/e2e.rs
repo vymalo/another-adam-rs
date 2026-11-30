@@ -1241,6 +1241,7 @@ async fn a_plain_text_stop_is_a_question_and_the_answer_resumes_the_run(store: D
             ),
             adam_model::Message::Tool { content, .. } => format!("tool:{content}"),
             adam_model::Message::ToolsAdded { tools } => format!("added:{}", tools.len()),
+            adam_model::Message::WordsAdded { .. } => "words".to_owned(),
         })
         .collect();
     assert_eq!(

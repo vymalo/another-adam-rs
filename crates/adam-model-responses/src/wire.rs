@@ -262,6 +262,14 @@ fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Vec<Value>, ModelEr
                 "role": "developer",
                 "tools": tool_defs(tools),
             })),
+            // Words the run was given after its first call: a `developer` message at the point
+            // they came, so `instructions` keeps the bytes of the first call and the cache of the
+            // whole input holds (ADR 0097, slice W3b).
+            Message::WordsAdded { text } => items.push(json!({
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": text}],
+            })),
             // The Responses format has no error flag on a call's output, so `is_error` is not sent:
             // a tool describes its failure in its content.
             Message::Tool {

@@ -365,6 +365,15 @@ fn messages(req: &ModelRequest, options: RequestOptions<'_>) -> Result<Vec<Value
             }
             // The record says where a tool was added; this wire marks it by name in `tools`.
             Message::ToolsAdded { .. } => {}
+            // Words the run was given after its first call: a text block in the user turn at the
+            // point they came, after the cache breakpoint of `system` (ADR 0097, slice W3b).
+            Message::WordsAdded { text } => {
+                push_turn(
+                    &mut turns,
+                    "user",
+                    vec![json!({"type": "text", "text": text})],
+                );
+            }
             Message::Tool {
                 call_id,
                 content,

@@ -953,7 +953,7 @@ pub(crate) fn rewrite_images(
                 }
                 *images = kept;
             }
-            Message::ToolsAdded { .. } => {}
+            Message::ToolsAdded { .. } | Message::WordsAdded { .. } => {}
         }
     }
 }
@@ -1006,7 +1006,7 @@ fn rewrites_an_image(message: &adam_model::Message, limits: Option<&ImageLimits>
             images.iter().any(|image| not_sent(image, limits).is_some())
         }
         // A record of tools added after the first call: no content, no image.
-        Message::ToolsAdded { .. } => false,
+        Message::ToolsAdded { .. } | Message::WordsAdded { .. } => false,
     }
 }
 

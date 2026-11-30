@@ -1284,7 +1284,7 @@ fn assert_paired(messages: &[Message]) {
                 );
                 open.retain(|id| id != call_id);
             }
-            Message::User { .. } | Message::ToolsAdded { .. } => {}
+            Message::User { .. } | Message::ToolsAdded { .. } | Message::WordsAdded { .. } => {}
         }
     }
 }
