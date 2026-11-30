@@ -136,6 +136,26 @@ struct Plan {
     injected: HashMap<Method, u64>,
     /// Times `claim_due` handed each run to its caller.
     claimed: HashMap<RunId, u64>,
+    /// Calls of every method, failed ones included (see `FaultyStore::total_calls`).
+    total: u64,
+    /// The one call, by its index in `total`, that fails and how (see `FaultyStore::fail_nth`).
+    nth: Option<(u64, Mode)>,
+    /// What the last `fail_nth` fault struck.
+    struck: Option<Strike>,
+}
+
+/// The call a [`FaultyStore::fail_nth`] fault struck: what a sweep prints when the state after it
+/// is wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strike {
+    /// The index of the call among all calls the wrapper saw (1 is the first), failed ones included.
+    pub call: u64,
+    /// The method it called.
+    pub method: Method,
+    /// Whether the operation was performed before the error.
+    pub mode: Mode,
+    /// The run the call was about, for the methods that take one.
+    pub run: Option<RunId>,
 }
 
 /// The error a fault produces: the source of a transient [`StoreError::Backend`], with the
@@ -192,6 +212,31 @@ impl FaultyStore {
     /// ([`Mode::After`]): the write happened, the acknowledgement was lost.
     pub fn fail_after_apply(&self, method: Method, n: u64) {
         self.script(method, Some(n), Mode::After);
+    }
+
+    /// Fail the `n`-th call from now (1 is the next call), whatever its method, once: before it
+    /// reaches the store ([`Mode::Before`], a request lost) or after it is performed
+    /// ([`Mode::After`], an acknowledgement lost). Replaces an earlier `fail_nth` that has not
+    /// struck. The fault sweep of ADR 0095 walks `n` over every call of a scripted run.
+    ///
+    /// `migrate` is not a call: it is neither counted nor failed.
+    pub fn fail_nth(&self, n: u64, mode: Mode) {
+        self.plan.with(|plan| {
+            plan.nth = Some((plan.total + n.max(1), mode));
+            plan.struck = None;
+        });
+    }
+
+    /// How many calls of any method have been made (failed ones included): the length of a
+    /// scripted run, which a sweep reads once without faults to know how far `n` goes.
+    pub fn total_calls(&self) -> u64 {
+        self.plan.with(|plan| plan.total)
+    }
+
+    /// The call the last [`fail_nth`](Self::fail_nth) struck, or `None` when it has not reached
+    /// its call yet (the run was shorter than `n`).
+    pub fn struck(&self) -> Option<Strike> {
+        self.plan.with(|plan| plan.struck)
     }
 
     fn script(&self, method: Method, remaining: Option<u64>, mode: Mode) {
@@ -271,9 +316,23 @@ impl FaultyStore {
     /// scoped to that run first, and the rule of the method after it.
     fn strike(&self, method: Method, run: Option<RunId>) -> Option<Mode> {
         self.plan.with(|plan| {
+            plan.total += 1;
             *plan.calls.entry(method).or_default() += 1;
             if let Some(run) = run {
                 *plan.run_calls.entry((method, run)).or_default() += 1;
+            }
+            if let Some((target, mode)) = plan.nth
+                && target == plan.total
+            {
+                plan.nth = None;
+                plan.struck = Some(Strike {
+                    call: target,
+                    method,
+                    mode,
+                    run,
+                });
+                *plan.injected.entry(method).or_default() += 1;
+                return Some(mode);
             }
             let mode = run
                 .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
@@ -648,6 +707,49 @@ mod tests {
 
     async fn create(store: &FaultyStore) -> StoreResult<RunRecord> {
         store.create_run(NewRun::new("fault-test", json!({}))).await
+    }
+
+    /// `fail_nth` strikes exactly the n-th call from now, whatever its method, once; before
+    /// the call is performed or after, and `struck` says which call it was.
+    #[tokio::test]
+    async fn fail_nth_strikes_one_call_by_its_index_in_either_mode() {
+        for (mode, applied) in [(Mode::Before, false), (Mode::After, true)] {
+            let store = faulty();
+            let run = create(&store).await.unwrap();
+            assert_eq!(store.total_calls(), 1);
+            store.fail_nth(2, mode);
+            assert!(
+                store.load_run(run.id).await.unwrap().is_some(),
+                "call 1 passes"
+            );
+            assert!(store.struck().is_none(), "it has not struck yet");
+            let failed = store
+                .commit_run(
+                    run.id,
+                    run.version,
+                    RunUpdate::new(RunStatus::Done, json!({})),
+                )
+                .await
+                .expect_err("call 2 fails");
+            assert!(is_injected(&failed));
+            let strike = store.struck().expect("it struck");
+            assert_eq!(
+                (strike.call, strike.method, strike.mode, strike.run),
+                (3, Method::CommitRun, mode, Some(run.id))
+            );
+            let loaded = store.load_run(run.id).await.unwrap().unwrap();
+            assert_eq!(
+                loaded.status == RunStatus::Done,
+                applied,
+                "{mode:?}: the commit is {} the fault",
+                if applied { "applied by" } else { "lost to" }
+            );
+            assert_eq!(store.injected(Method::CommitRun), 1);
+            assert!(
+                store.load_run(run.id).await.is_ok(),
+                "once: the next call works"
+            );
+        }
     }
 
     /// The wrapper must not swallow `release_worker_leases`: a wrapped store that answers the trait
