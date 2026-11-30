@@ -6012,12 +6012,28 @@ mod cases {
             .await
             .unwrap();
         let worker = spawn_worker(&rt);
-        wait_waiting(&rt, mid).await;
-        wait_waiting(&rt, leaf).await;
+        // Each look at a watched run parks it again a minute from the clock *as the look reads it*,
+        // so the clock moves only when no look is in flight. The leaf's park tells the mid child
+        // (`CHILD_PARKED_KIND`) after the leaf's own commit: the mid child is runnable once more,
+        // looks at that notice and parks again. Advancing before that look lets it read the
+        // advanced clock and park a minute past it, where nothing advances again.
+        wait_for(&rt, mid, "parked, told of the leaf and idle", |v| {
+            v.waiting && v.pending_inbox == 1 && !v.claimed
+        })
+        .await;
+        wait_for(&rt, leaf, "parked and idle", |v| v.waiting && !v.claimed).await;
+        let leaf_before = rt.view(leaf).await.unwrap().unwrap().version;
 
         rt.cancel(root, "stop").await.unwrap();
         clock.advance(Duration::from_secs(61));
         wait_failed(&rt, mid).await;
+        // The leaf is due at the same advance. Wait for its look (it parked again under the mid
+        // child, or already failed with it) and for it to let go of the run before the next advance:
+        // a look still reading the parent then would read the clock after that advance.
+        wait_for(&rt, leaf, "looked at once and idle", |v| {
+            (v.status == RunStatus::Failed || v.version > leaf_before) && !v.claimed
+        })
+        .await;
         clock.advance(Duration::from_secs(61));
         let ended = wait_failed(&rt, leaf).await;
         worker.stop().await;
