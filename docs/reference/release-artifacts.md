@@ -4,11 +4,12 @@ For agents: [the files and the evidence](../../.agents/docs/how-to/releases.md#t
 [How a release happens](../explanation/how-a-release-happens.md). How to pin and check one:
 [Deploy and check a release](../how-to/releases.md).
 
-A release `X.Y.Z` is these four artifacts.
+A release `X.Y.Z` is these artifacts.
 
 | Artifact | Name | Signed |
 |---|---|---|
 | Image | `ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z`, and `:X.Y` for the newest patch of a minor | cosign, keyless; provenance and an SBOM in the image |
+| Agent image | `ghcr.io/vymalo/another-adam-rs/agent:X.Y.Z`, and `:X.Y` for the newest patch of a minor: `adam-agent` alone, on distroless, for an agent that is only a folder ([ADR 0102](../decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)) | cosign, keyless; provenance and an SBOM in the image |
 | Chart | `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`, version `X.Y.Z`, whose `image.tag` is `X.Y.Z` | cosign, keyless |
 | `adam-agent` | `adam-agent_X.Y.Z_<os>_<arch>.tar.gz` on the GitHub release, for linux and darwin, amd64 and arm64, and `brew install vymalo/tap/adam-agent` | the `SHA256SUMS` file, cosign keyless |
 | Notes | the GitHub release `vX.Y.Z` and `CHANGELOG.md`, from the commits since the last release | no |

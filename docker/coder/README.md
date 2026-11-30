@@ -1,5 +1,7 @@
 # The coder image
 
+A folder agent that needs no toolchain runs from the much smaller [agent image](../agent/README.md) ([ADR 0102](../../docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)); this image still carries `adam-agent`.
+
 `ghcr.io/vymalo/another-adam-rs/coder` is built from this directory, from the **repository root**:
 
 ```sh

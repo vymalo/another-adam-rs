@@ -12,8 +12,9 @@
 #
 # The entrypoint is adam-coder. A service that serves an agent folder runs the
 # same image with the entrypoint `tini -- adam-agent` and the folder mounted at
-# ADAM_AGENT_DIR (compose.yaml, service `agent`): one image and one package, so
-# there is nothing else to publish or to make public.
+# ADAM_AGENT_DIR (compose.yaml, service `agent`). An agent that is only a folder needs none of the
+# toolchains here: docker/agent/Dockerfile is its slim image (ADR 0102); this one keeps `adam-agent` for
+# consumers that rely on it.
 #
 # Stage 1 compiles the seven binaries (and `adam-kube-exec`, the client a run's commands use to run in a pod of
 # their own, ADR 0019, `adam-egress`, the HTTPS-only proxy those pods reach the internet through,

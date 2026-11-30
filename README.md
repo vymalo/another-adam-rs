@@ -15,7 +15,12 @@ OpenAI-compatible model. Every piece of infrastructure (database, model, code ho
 | [`adam-egress`](bin/adam-egress/README.md) | an HTTPS-only forward proxy with an allow-list, for the sandboxes that run an agent's commands | its README |
 | The library | [`crates/`](docs/architecture.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/how-to/embed-adam.md) |
 
-All binaries ship in one image, `ghcr.io/vymalo/another-adam-rs/coder`.
+Two images, one per class of binary ([ADR 0102](docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)):
+
+| Image | For | What is in it |
+|---|---|---|
+| `ghcr.io/vymalo/another-adam-rs/agent` | an agent that is only a folder | `adam-agent` and `tini` on distroless: tens of megabytes, no shell, no toolchain, no git ([docker/agent](docker/agent/README.md)) |
+| `ghcr.io/vymalo/another-adam-rs/coder` | the coder and its run pods | every binary, on the workspace image (Rust, Flutter, Node, git, language servers); it still carries `adam-agent` |
 
 ## Features
 
