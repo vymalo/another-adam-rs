@@ -32,7 +32,10 @@ fn defaults() -> CatalogDefaults {
         apis: vec![ApiSection {
             anchor: "https://agent.example.test/a2a".to_owned(),
             title: "echo-agent (A2A)".to_owned(),
-            service_desc: vec![link("/.well-known/agent-card.json", Some("application/json"))],
+            service_desc: vec![link(
+                "/.well-known/agent-card.json",
+                Some("application/json"),
+            )],
             service_doc: vec![link("/docs", Some("text/html"))],
             status: vec![link("/healthz", None)],
             service_meta: vec![link("/openapi.json", Some("application/json"))],
@@ -124,7 +127,10 @@ async fn the_catalogue_is_a_linkset_with_the_profile_and_the_headers_of_the_refe
     assert_eq!(h["cache-control"], "public, max-age=300");
     assert_eq!(h["x-content-type-options"], "nosniff");
     let body = response.text().await.unwrap();
-    assert_eq!(h["content-length"].to_str().unwrap(), body.len().to_string());
+    assert_eq!(
+        h["content-length"].to_str().unwrap(),
+        body.len().to_string()
+    );
     let document: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
         document,
@@ -146,7 +152,13 @@ async fn head_has_the_headers_of_get_and_no_body() {
     let get = server.send(Method::GET, &[]).await;
     let head = server.send(Method::HEAD, &[]).await;
     assert_eq!(head.status(), 200);
-    for name in ["content-type", "link", "cache-control", "etag", "content-length"] {
+    for name in [
+        "content-type",
+        "link",
+        "cache-control",
+        "etag",
+        "content-length",
+    ] {
         assert_eq!(head.headers()[name], get.headers()[name], "{name}");
     }
     assert!(head.bytes().await.unwrap().is_empty());
@@ -159,14 +171,23 @@ async fn a_matching_etag_is_a_304_with_no_body_and_a_stale_one_is_a_200() {
         .to_str()
         .unwrap()
         .to_owned();
-    for value in [etag.clone(), format!("W/{etag}"), format!("\"x\", {etag}"), "*".to_owned()] {
+    for value in [
+        etag.clone(),
+        format!("W/{etag}"),
+        format!("\"x\", {etag}"),
+        "*".to_owned(),
+    ] {
         let answer = server.send(Method::GET, &[("if-none-match", &value)]).await;
         assert_eq!(answer.status(), 304, "{value}");
         assert_eq!(answer.headers()["etag"], etag.as_str());
-        assert!(answer.headers().contains_key("link") && answer.headers().contains_key("cache-control"));
+        assert!(
+            answer.headers().contains_key("link") && answer.headers().contains_key("cache-control")
+        );
         assert!(answer.bytes().await.unwrap().is_empty());
     }
-    let stale = server.send(Method::GET, &[("if-none-match", "\"stale\"")]).await;
+    let stale = server
+        .send(Method::GET, &[("if-none-match", "\"stale\"")])
+        .await;
     assert_eq!(stale.status(), 200);
 }
 
@@ -213,9 +234,15 @@ fn an_operator_path_credentials_or_a_fragment_are_refused_naming_the_key_and_nev
         ("/debug/zzz", "names an internal path"),
         ("/pprof/zzz", "names an internal path"),
         ("/actuator/zzz", "names an internal path"),
-        ("https://user:zzz@host.example.test/healthz", "must not carry credentials"),
+        (
+            "https://user:zzz@host.example.test/healthz",
+            "must not carry credentials",
+        ),
         ("/healthz#zzz", "must not carry a fragment"),
-        ("ftp://host.example.test/zzz", "expected an absolute http(s) URL or a /path"),
+        (
+            "ftp://host.example.test/zzz",
+            "expected an absolute http(s) URL or a /path",
+        ),
         ("", "must not be empty"),
     ] {
         let messages = refusals(json!({"apis": [{
@@ -229,15 +256,25 @@ fn an_operator_path_credentials_or_a_fragment_are_refused_naming_the_key_and_nev
             "{messages:?}"
         );
         assert!(messages[0].contains(reason), "{href}: {messages:?}");
-        assert!(!messages[0].contains("zzz"), "the value leaked: {messages:?}");
+        assert!(
+            !messages[0].contains("zzz"),
+            "the value leaked: {messages:?}"
+        );
     }
 }
 
 #[test]
 fn the_origin_the_anchor_and_the_required_relations_are_checked_and_each_refusal_is_invalid() {
-    for base in ["https://host.example.test/path", "https://u:zzz@host.example.test", "nonsense"] {
+    for base in [
+        "https://host.example.test/path",
+        "https://u:zzz@host.example.test",
+        "nonsense",
+    ] {
         let messages = refusals(json!({"base_url": base}));
-        assert!(messages[0].starts_with("a2a.catalog.base_url: "), "{messages:?}");
+        assert!(
+            messages[0].starts_with("a2a.catalog.base_url: "),
+            "{messages:?}"
+        );
         assert!(!messages[0].contains("zzz") && !messages[0].contains("nonsense"));
     }
     let api = |extra: Value| {
@@ -259,13 +296,20 @@ fn the_origin_the_anchor_and_the_required_relations_are_checked_and_each_refusal
         refusals(api(json!({"status": []}))),
         ["a2a.catalog.apis[0].status: needs a status link"]
     );
-    assert_eq!(refusals(json!({"apis": []})), ["a2a.catalog.apis: name at least one API"]);
+    assert_eq!(
+        refusals(json!({"apis": []})),
+        ["a2a.catalog.apis: name at least one API"]
+    );
     assert_eq!(
         refusals(json!({"max_age_secs": 0})),
         ["a2a.catalog.max_age_secs: expected a whole number of seconds between 1 and 86400"]
     );
-    let errors = Catalog::from_section(&section(json!({"max_age_secs": 0})), "a2a.catalog", &defaults())
-        .unwrap_err();
+    let errors = Catalog::from_section(
+        &section(json!({"max_age_secs": 0})),
+        "a2a.catalog",
+        &defaults(),
+    )
+    .unwrap_err();
     assert!(errors.iter().all(|e| e.class() == ErrorClass::Invalid));
 }
 
