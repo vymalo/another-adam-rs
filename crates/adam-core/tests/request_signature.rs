@@ -404,3 +404,37 @@ async fn a_history_signature_is_never_a_request_signature() {
         Err(TurnSignatureError::Malformed)
     );
 }
+
+/// The acceptance window is 300 s back and 60 s ahead of the verifier's clock, to the second. (A
+/// replay store's 10 minutes of retention is the verifier's, not an acceptance window.)
+#[tokio::test]
+async fn the_window_is_300_seconds_back_and_60_ahead() {
+    assert_eq!(REQUEST_MAX_AGE_SECS, 300);
+    assert_eq!(REQUEST_MAX_SKEW_SECS, 60);
+
+    let case = Case::read("device");
+    let keys = Ed25519TurnKeys::from_pkcs8_pem(
+        &pem("device-ed25519"),
+        Some(KeyId::new("vault:turn-key#v1").unwrap()),
+        None,
+    )
+    .unwrap();
+    let set = keys.key_set().await.unwrap();
+    let call = case.call();
+    let iat = i64::try_from(case.iat).unwrap();
+    let signature = sign_request_at(&keys, &call, case.iat, case.nonce)
+        .await
+        .unwrap();
+    let at = |now: i64| verify_request(&set, &signature, &call, now);
+
+    // The verifier's clock is `iat + 300`: the signature is 300 s old.
+    assert!(at(iat + 300).is_ok());
+    assert_eq!(at(iat + 301), Err(TurnSignatureError::Expired));
+    // The verifier's clock is `iat - 60`: the signature is 60 s ahead.
+    assert!(at(iat - 60).is_ok());
+    assert_eq!(at(iat - 61), Err(TurnSignatureError::Expired));
+    // The middle, and a 10-minute-old signature, which the retention of a replay store is not a
+    // reason to accept.
+    assert!(at(iat).is_ok());
+    assert_eq!(at(iat + 600), Err(TurnSignatureError::Expired));
+}

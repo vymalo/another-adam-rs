@@ -34,8 +34,9 @@ pub const TURN_SIGNATURE_HEADER: &str = "Turn-Signature";
 /// The bytes of a request signature's nonce.
 pub const REQUEST_NONCE_LEN: usize = COSE_NONCE_LEN;
 
-/// How old a request signature's `iat` may be, in seconds, when it is verified: 10 minutes.
-pub const REQUEST_MAX_AGE_SECS: i64 = 600;
+/// How old a request signature's `iat` may be, in seconds, when it is verified: 300 s before the
+/// verifier's clock. This is the acceptance window, not the replay store's retention (10 minutes).
+pub const REQUEST_MAX_AGE_SECS: i64 = 300;
 
 /// How far ahead of the verifier's clock a request signature's `iat` may be, in seconds.
 pub const REQUEST_MAX_SKEW_SECS: i64 = 60;
