@@ -104,3 +104,15 @@ refused. Such a run sends `Prompt-User-Signature` and no `Prompt-Statement`. An 
 id, for its request signature ([ADR 0068](0068-adam-signs-its-own-history.md), *Amended 2026-11-25 (the request
 signature)*): the statement's `jti`, or the envelope's `nonce`. With `SignedRequests` the values are sent whatever the
 inner credentials (not only by `InjectedRun`), because the signature binds them.
+
+## Amended 2026-12-01 (a prompt value in the COSE form)
+
+A prompt statement or a person's envelope may now also be an untagged `COSE_Sign1` sent as base64url without padding,
+of the form `adam_core::turn::cose_header` reads: the protected header `{4: kid, 15: {6: iat, 7: nonce}}`, an empty
+unprotected header, a byte string or `null` as the payload, a 64-byte signature, and deterministic CBOR. A compact JWS
+is still kept. Either form is checked, never verified, and sent byte for byte. The bound is the same 8 KiB, renamed
+`adam_model::MAX_PROMPT_SIGNATURE_BYTES` (it was `MAX_PROMPT_JWS_BYTES`). What adam reads for its request signature is
+now the prompt's 8-byte nonce (`PromptStatement::prompt_nonce`), from the COSE statement, or from the COSE envelope
+when there is no statement; `prompt_jti` is removed
+([ADR 0068](0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request signature as COSE)*).
+

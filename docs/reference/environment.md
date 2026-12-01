@@ -135,11 +135,12 @@ problem (exit 78). [ADR 0030](../decisions/0030-a2a-push-notifications-list-task
 ### Turn signing
 
 adam signs **every model request** with the turn key when one is given: each call carries `Turn-Signature`, adam's
-signature of that request (its run, method, path and query, the SHA-256 of its exact body, the prompt's id, the time
-and a nonce), beside `X-Run-Id` and the run's prompt headers ([ADR 0068](../decisions/0068-adam-signs-its-own-history.md),
-*Amended 2026-11-25 (the request signature)*). Read with the model's configuration, so by every role that calls a
-model (`all`, `worker`). A run with no prompt statement is signed with `prompt_jti` `null`; a call adam cannot sign is
-not sent ([errors](errors.md)). Signing the turns of a run's history (slice T3) does not exist yet; slice T2 will make
+signature of that request, a detached `COSE_Sign1` over its run, method, path, query, the SHA-256 of its exact body
+and the prompt's 8-byte nonce, with the time and a nonce in its header, beside `X-Run-Id` and the run's prompt headers
+([ADR 0068](../decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request signature as COSE)*).
+Read with the model's configuration, so by every role that calls a model (`all`, `worker`). A run with no prompt
+statement is signed with the prompt's nonce `null`; a call adam cannot sign is not sent, a run whose prompt value is a
+JWS included ([errors](errors.md)). Signing the turns of a run's history (slice T3) does not exist yet; slice T2 will make
 the key required. The turn key is not the card's key.
 
 | Variable | Meaning | Default |
@@ -325,8 +326,8 @@ one, and nothing is less safe without it. For each one that is set, the process 
 The sidecar that signs a run's model requests with the run's own certificate
 ([ADR 0086](../decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): an agent points
 `MODEL_BASE_URL` at it with `MODEL_AUTH=injector`, and it forwards each call to the model gateway with a
-`Turn-Signature` added ([ADR 0068](../decisions/0068-adam-signs-its-own-history.md), *Amended 2026-11-25 (the request
-signature)*). Source: `bin/run-signer/src/config.rs`. Problems are reported all at once (exit 78).
+`Turn-Signature` added ([ADR 0068](../decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request
+signature as COSE)*; the sidecar's known gap is in its README). Source: `bin/run-signer/src/config.rs`. Problems are reported all at once (exit 78).
 
 | Variable | Meaning | Default |
 |---|---|---|

@@ -10,7 +10,7 @@ use ed25519_dalek::VerifyingKey;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{KeyId, Signature};
+use super::{CertificateChain, CoseKid, KeyId, Signature};
 
 /// An Ed25519 public key. It verifies; nothing can sign with it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,6 +81,11 @@ impl fmt::Debug for PublicKey {
 ///
 /// It holds public keys only: a JWKS that carries a private member (`d`) is refused.
 ///
+/// A request signature names its key by an 8-byte id ([`CoseKid`]), which [`by_cose_kid`](Self::by_cose_kid)
+/// finds: the id of a key named by a certificate is registered with the key
+/// ([`insert_certified`](Self::insert_certified)); a key named by its id alone is found by
+/// [`CoseKid::of_key_id`]. The JWKS form does not carry the registered ids.
+///
 /// The JWKS form ([`from_jwks`](Self::from_jwks), [`to_jwks`](Self::to_jwks)) is RFC 7517 with
 /// one member more, `revoked`, a list of key ids:
 ///
@@ -94,6 +99,7 @@ impl fmt::Debug for PublicKey {
 pub struct KeySet {
     keys: BTreeMap<KeyId, PublicKey>,
     revoked: BTreeSet<KeyId>,
+    cose: BTreeMap<CoseKid, KeyId>,
 }
 
 impl KeySet {
@@ -126,6 +132,61 @@ impl KeySet {
                 Ok(())
             }
         }
+    }
+
+    /// Add `key` under the chain's [`kid`](CertificateChain::kid), and register the chain's 8-byte
+    /// [`cose_kid`](CertificateChain::cose_kid) for it: what an adapter whose key a certificate
+    /// names puts in its key set, so that its request signatures verify.
+    ///
+    /// # Errors
+    ///
+    /// [`KeySetError::Conflict`] when the set holds another key under the chain's `kid`, or the
+    /// 8-byte id for another `kid`.
+    pub fn insert_certified(
+        &mut self,
+        chain: &CertificateChain,
+        key: PublicKey,
+    ) -> Result<(), KeySetError> {
+        let cose = chain.cose_kid();
+        if self.cose.get(&cose).is_some_and(|held| held != chain.kid()) {
+            return Err(KeySetError::Conflict {
+                kid: chain.kid().clone(),
+            });
+        }
+        self.insert(chain.kid().clone(), key)?;
+        self.cose.insert(cose, chain.kid().clone());
+        Ok(())
+    }
+
+    /// The set with `key` named by `chain` ([`insert_certified`](Self::insert_certified)).
+    ///
+    /// # Errors
+    ///
+    /// As [`insert_certified`](Self::insert_certified).
+    pub fn with_certified(
+        mut self,
+        chain: &CertificateChain,
+        key: PublicKey,
+    ) -> Result<Self, KeySetError> {
+        self.insert_certified(chain, key)?;
+        Ok(self)
+    }
+
+    /// The id of the key an 8-byte request-signature id names: a registered certificate's
+    /// ([`insert_certified`](Self::insert_certified)), else the one held key whose
+    /// [`CoseKid::of_key_id`] it is. `None` when none does, or more than one would (an ambiguous
+    /// id names no key). The key may be revoked: [`key`](Self::key) says.
+    pub fn by_cose_kid(&self, cose: &CoseKid) -> Option<&KeyId> {
+        if let Some(kid) = self.cose.get(cose) {
+            return Some(kid);
+        }
+        let mut found = self
+            .keys
+            .keys()
+            .chain(self.revoked.iter())
+            .filter(|kid| CoseKid::of_key_id(kid) == *cose);
+        let first = found.next()?;
+        found.all(|other| other == first).then_some(first)
     }
 
     /// Refuse every signature of `kid` from now on.

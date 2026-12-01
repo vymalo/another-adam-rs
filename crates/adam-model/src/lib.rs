@@ -112,10 +112,10 @@ pub use profiles::{
     resolve_context_window,
 };
 pub use prompt::{
-    MAX_PROMPT_JWS_BYTES, NoPerson, NoPromptId, NotAPromptStatement, PROMPT_STATEMENT_HEADER,
+    MAX_PROMPT_SIGNATURE_BYTES, NoPerson, NoPromptId, NotAPromptStatement, PROMPT_STATEMENT_HEADER,
     PROMPT_USER_SIGNATURE_HEADER, PromptStatement,
 };
-pub use signed::{KeySource, SignedRequests, TURN_SIGNATURE_HEADER, request_target};
+pub use signed::{KeySource, SignedRequests, TURN_SIGNATURE_HEADER, request_target, split_target};
 pub use switch::SwitchConfirm;
 pub use types::{
     ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,

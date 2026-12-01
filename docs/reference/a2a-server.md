@@ -429,10 +429,12 @@ message's prompt statement and the person's envelope to the gateway in front of 
 it only when the model calls send them: with `MODEL_AUTH=injector`, or with a turn key (`TURN_SIGNING_KEY_FILE`, every
 call signed, [turn signing](environment.md#turn-signing)).
 
-A request that **activates** it may carry `metadata[URI] = {"statement": "<JWS>", "user": "<JWS>"}`: `user` may be
-absent, and on a device, which has no orchestrator, `statement` is absent and `user` alone is required. Each must be a
-compact JWS of at most 8 KiB; an entry with neither, or anything else, refuses the message with `InvalidParams`, which
-names the member and never its value. A request that did not activate it carries nothing.
+A request that **activates** it may carry `metadata[URI] = {"statement": "<signature>", "user": "<signature>"}`:
+`user` may be absent, and on a device, which has no orchestrator, `statement` is absent and `user` alone is required.
+Each must be a signature of at most 8 KiB: a compact JWS, or an untagged `COSE_Sign1` as base64url without padding
+(the protected header `{4: kid, 15: {6: iat, 7: nonce}}`, deterministic CBOR). An entry with neither, or anything
+else, refuses the message with `InvalidParams`, which names the member and never its value. A request that did not
+activate it carries nothing.
 
 | Message | The run's values |
 |---|---|
@@ -443,9 +445,10 @@ names the member and never its value. A request that did not activate it carries
 
 Every model call of the run carries `Prompt-Statement` when there is a statement and `Prompt-User-Signature` when
 there is an envelope, byte for byte, beside `X-Run-Id`: the root's calls, a local subagent's (started with its parent's
-values) and a session round's. With a turn key each call also carries `Turn-Signature`, whose `prompt_jti` is the
-statement's `jti`, or the envelope's `nonce` when there is no statement. The values live in the run's state, not its
-context, and are in no log line.
+values) and a session round's. With a turn key each call also carries `Turn-Signature`, a detached `COSE_Sign1` that
+binds the 8-byte nonce of the COSE statement, or of the COSE envelope when there is no statement; with a turn key, a
+run whose prompt value is a JWS has no such nonce, and its calls are refused before they are sent. The values live in
+the run's state, not its context, and are in no log line.
 
 ## The reasoning effort (`reasoning/v1`)
 

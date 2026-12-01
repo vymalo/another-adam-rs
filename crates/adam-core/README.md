@@ -40,17 +40,17 @@ database driver.
 | `ProcessEnv`, `NoSecrets` | the process environment (a server's default), and a source that refuses every name, set or not (an embedded engine's default) |
 | `jcs::canonicalize` (also `adam_core::canonicalize`) | RFC 8785 (JCS) of a JSON value: what a card signature (`adam-a2a`, which re-exports it) and a turn signature are made over. Moved here from `adam-a2a` so the engine has it |
 | `TurnKeys` (trait), `DynTurnKeys`, `<dyn TurnKeys>::ephemeral()` | the turn key port: `current` (the key that signs now, `CurrentKey`), `sign(kid, input)` (an Ed25519 `Signature`, never the private key), `key_set` (the `KeySet` it verifies with), `kind`; see *Turn keys and signatures* |
-| `CurrentKey`, `KeyIdentity`, `KeyStatus`, `CertificateChain`, `KeyId`, `Signature` | how the signing key is named (`Id`, or `Certificate`: a chain that rides as `x5c`), whether it is `Active` or `Renewing` (both enums closed), a key id (printable ASCII, at most 256 bytes) |
+| `CurrentKey`, `KeyIdentity`, `KeyStatus`, `CertificateChain`, `KeyId`, `Signature` | how the signing key is named (`Id`, or `Certificate`: a chain that rides as `x5c` in a history signature), whether it is `Active` or `Renewing` (both enums closed), a key id (printable ASCII, at most 256 bytes); **`KeyIdentity::cose_kid` and `CertificateChain::cose_kid` (new)** give the 8-byte id a request signature names the key by |
 | `Ed25519TurnKeys` | `TurnKeys` over one Ed25519 key: `from_pkcs8_pem`, `from_files` (the PEM and the verify JWKS a server mounts), `ephemeral` |
-| `KeySet`, `PublicKey` | the public keys by `kid` and the revoked ids, read from and written as a JWKS (`from_jwks`, `to_jwks`); a private member is refused |
-| `sign_detached`, `verify_detached`, `SignatureType`, `MAX_SIGNATURE_LEN` | the detached EdDSA JWS of a payload as `adam-turn/v1`, `adam-head/v1` or `adam-step/v1`; **`SignatureType::Request` (`adam-request/v1`) is a new variant of the closed enum**: a `match` on it needs one more arm |
-| `sign_attached`, `verify_attached` | the same JWS with the payload attached (`header.payload.signature`): the header and the signing input are the detached form's |
-| `ModelCall`, `request_payload`, `sign_request`, `sign_request_at`, `verify_request`, `VerifiedRequest`, `body_sha256`, `TURN_SIGNATURE_HEADER`, `REQUEST_NONCE_LEN`, `REQUEST_MAX_AGE_SECS`, `REQUEST_MAX_SKEW_SECS` | the request signature ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-11-25 (the request signature)*): the payload `{typ, run, method, path, body_sha256, prompt_jti, iat, nonce}` attached, signed now with a random nonce (`sign_request`) or at a given `iat` and nonce for a test vector; `verify_request(set, jws, call, now)` checks the form, the key and the signature, each member against the request (`Mismatch { member }`), then the window, 300 s before to 60 s after (`Expired`). `ModelCall`'s `Debug` shows the body's length only |
+| `KeySet`, `PublicKey` | the public keys by `kid` and the revoked ids, read from and written as a JWKS (`from_jwks`, `to_jwks`); a private member is refused. **New:** `insert_certified` and `with_certified` add a key a certificate names and register its 8-byte id; `by_cose_kid` finds a key by that id (a registered certificate's, else the one key whose `CoseKid::of_key_id` it is). The JWKS form does not carry the registered ids |
+| `sign_detached`, `verify_detached`, `SignatureType`, `MAX_SIGNATURE_LEN` | the detached EdDSA JWS of a payload as `adam-turn/v1`, `adam-head/v1` or `adam-step/v1`. `SignatureType::Request` (`adam-request/v1`) stays in the closed enum for adam's bookkeeping; the request signature on the wire is the COSE form below. **`sign_attached` and `verify_attached` are removed** |
+| `ModelCall`, `sign_request`, `sign_request_at`, `verify_request`, `VerifiedRequest`, `request_external_aad`, `request_signed_bytes`, `body_sha256`, `TURN_SIGNATURE_HEADER`, `REQUEST_NONCE_LEN`, `REQUEST_MAX_AGE_SECS`, `REQUEST_MAX_SKEW_SECS` | the request signature ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request signature as COSE)*): a detached `COSE_Sign1`, see *The request signature*. **Changed:** `ModelCall` has `path` and `query` apart and `prompt_nonce: Option<[u8; 8]>` in place of `prompt_jti`; `sign_request_at` takes `iat: u64` and an 8-byte nonce; `body_sha256` answers the 32 bytes; `VerifiedRequest` adds `cose_kid` and holds `iat: u64` and the 8-byte nonce; the window is 600 s before to 60 s after. `request_payload` is removed. `ModelCall`'s `Debug` shows neither the body nor the query |
+| `CoseKid`, `CoseHeader`, `cose_header`, `SignatureAlgorithm`, `COSE_KID_LEN`, `COSE_NONCE_LEN` | **new**: the 8-byte key id (`of_certificate`, `of_key_id`, `to_hex`), the protected header `{4: kid, 15: {6: iat, 7: nonce}}` (`to_bytes`), `cose_header(message)` (the header of a `COSE_Sign1` of the form, checked and not verified: how a prompt signature's nonce is read), and the closed `SignatureAlgorithm` (`Ed25519` is `-19`, `P256` is `-9`) |
 | `turn_payload`, `sign_turn`, `verify_turn`, `TurnPosition`, `ChainHash` (with `parse`), `ConversationHash`, `turn_signature`, `set_turn_signature` | a turn's payload `{typ, run, cnv, idx, prv, msg}`, the chain `prv`, and the member `extra_content.adam.turn_signature` |
 | `head_payload`, `sign_head`, `verify_head` | a run's head signature (`adam-head/v1`, ADR 0068 decision 4, slice T3a-2): the payload `{typ, run, cnv, len, chain, head}`; the runtime decides which members of its state document are `head` |
 | `step_payload`, `sign_step`, `verify_step` | a journal entry's signature (`adam-step/v1`, ADR 0068 decision 2, slice T3a-4): the payload `{typ, run, seq, name, ok, payload}` with the payload as `storable` keeps it, detached, and **not** chained; `verify_step` answers `Unsigned` for an entry with no signature, which the caller adopts or refuses |
 | `TurnKeyError`, `TurnKeyConfigError`, `KeySetError`, `TurnSignatureError` | see *Errors* |
-| `turn::testkit`, `turn_keys_conformance!` | the cases every `TurnKeys` passes, and `testkit::Certified`: a key named by a certificate chain, whose signatures carry `x5c` |
+| `turn::testkit`, `turn_keys_conformance!` | the cases every `TurnKeys` passes (**six**: the new `a_request_signature_names_the_key_by_its_8_byte_id` holds an adapter whose key a certificate names to register the leaf's 8-byte id in its key set, with `KeySet::insert_certified`), `testkit::Certified`: a key named by a certificate chain, whose history signatures carry `x5c`, and **`testkit::prompt_signature(nonce, payload)`** (new): the unsigned shape of a COSE prompt signature |
 | `RunCertIssuer` (trait), `DynRunCertIssuer`, `CertificateRequest`, `RunCertError` | the run-certificate issuer port ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): `issue(&CertificateRequest)` answers the `CertificateChain` that vouches for a run key, `kind()` for `Debug`; the request is a bounded PKCS#10 CSR as DER (1 to 8 KiB, `Debug` shows the length), the error carries a class. No driver type is in the trait |
 | `RunKeys` (trait), `DynRunKeys` | a `TurnKeys` that belongs to **one run** ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): no method of its own, and no blanket implementation, so a process key is never passed as a run key. It signs the run's model requests only; the history keeps the process `TurnKeys` |
 | `RunKeyring`, `RunSubject`, `RunClock`, `SystemClock`, `RunKeyError` | the `RunKeys` over any `RunCertIssuer` ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) decisions 3 and 5): a key per run made in memory, a CSR whose critical URI SAN is `urn:another:person:<sub>:agent:<run>`, the chain cached, renewal at two thirds of the leaf's life with a new key each time, and an expired leaf that refuses to sign (`Expired`, `Transient`). `RunClock` is the clock it reads (`SystemClock` in a server) |
@@ -268,6 +268,26 @@ read here (`TURN_SIGNING_KEY_FILE`, `TURN_SIGNING_KEY_ID`, `TURN_VERIFY_KEYS_FIL
   2.1 GHz Xeon, 2026-11-25): a signature 20 µs, a verification 49 µs; a 2 KB turn signed with its
   RFC 8785 form 45 µs, verified 67 µs; the chain over 1,000 such turns 7.3 ms.
 
+### The request signature
+
+A model request is signed in its own form ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md),
+*Amended 2026-12-01*), the value of `Turn-Signature`:
+
+* **The message** is the base64url (no padding) of an untagged `COSE_Sign1` (RFC 9052):
+  `[protected, {}, null, signature]`. The payload is detached and the signature is 64 bytes.
+* **The protected header** is exactly `{4: kid, 15: {6: iat, 7: nonce}}`: the key's 8-byte id, and the CWT Claims
+  (RFC 9597) `iat` (seconds) and an 8-byte random nonce. No `alg`, `typ` or `x5c`.
+* **The key's id** is the first 8 bytes of the SHA-256 of the leaf certificate's DER; a key named by its id alone
+  takes the first 8 bytes of the SHA-256 of the id's text (adam's own rule).
+* **What is signed** is `["Signature1", protected, external_aad, h'']`, with `external_aad` the array
+  `[1, 3, alg, run, method, path, query or null, sha256(body), prompt_nonce]`. `alg` is the key's: `-19` for Ed25519,
+  `-9` for P-256 (RFC 9864). adam's keys are Ed25519. The verifier rebuilds `external_aad`; it is never sent.
+* **Deterministic CBOR** (RFC 8949 §4.2.1) is written and read by `src/cbor.rs`, a small encoder of only the types
+  the format uses. Its decoder refuses floats, tags, indefinite lengths, other simple values, unsorted or repeated map
+  keys, trailing bytes, and any head longer than it needs.
+* **`verify_request`** checks the form (`Malformed`), the key (`UnknownKey`, `Revoked`), the signature over the
+  rebuilt bytes (`Invalid`, for any member of the request that differs), and the window (`Expired`).
+
 ### Run certificates
 
 [ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) adds a second key for
@@ -358,7 +378,7 @@ The turn errors carry no key, no signed content and no signature; they name a ke
 | `TurnKeyError::Unavailable`, `Refused` | `Transient`, `Unauthenticated` |
 | `TurnKeyConfigError` (a key file that cannot be read, is not an Ed25519 PKCS#8 private key, a public key, a revoked signing key, a bad verify set) | `Invalid`; `NoRandomness` is `Internal` |
 | `KeySetError`, `BadKeyId`, `BadCertificateChain` | `Invalid` |
-| `TurnSignatureError` (unsigned, too long, malformed, another type, an unknown or revoked key, does not verify; for a request signature, a member that is not the request's, an `iat` outside the window) | `Corrupt` |
+| `TurnSignatureError` (unsigned, too long, malformed, another type, an unknown or revoked key, does not verify; for a request signature, an `iat` outside the window. **`Mismatch` is removed**: a request that differs is `Invalid`) | `Corrupt` |
 | `RunCertError` (the CA refuses the request as written, cannot be reached, refuses to issue, or answers a chain that is not one) | `Invalid`, `Transient`, `Unauthenticated`, `Internal` |
 | `BadCertificateRequest` (a CSR that is empty or over 8 KiB) | `Invalid` |
 
@@ -397,12 +417,15 @@ Python and OpenSSL), each payload field changed, a `kid` outside the set, both k
 public-only key, a revoked key, no `Debug` or error holding a key, the size bound, the form, a
 certificate chain in the header, and the conformance suite run on the ephemeral, PEM and
 certificate keys; `src/turn/ed25519.rs` reads PKCS#8 v1 and both forms of v2.
-`tests/request_signature.rs` reproduces the shared prompt-signature contract's vector V7 byte for byte
-(`tests/fixtures/request-signature/`, test material only, its README says where it comes from): V7a by a key
-named by a certificate chain (`x5c`, `testkit::Certified`), V7b by a `kid`; both verify, and a changed body,
-method, path, `prompt_jti` or run, a changed byte of the signature and an `iat` outside the window fail; a request
-signature is neither a history signature nor a detached one; no prompt signs `null`, and each signature has its
-own nonce. The round trip of a
+`tests/request_signature.rs` reads adam's own test vectors (`tests/vectors/`, test material only, written and
+checked by `generate.py`): the signer gives the Ed25519 cases (a device-style key that signs itself, a cloud-style
+run leaf under a test root, a run with no prompt) byte for byte, and the encoder gives every case's `external_aad`
+and `Sig_structure`, the P-256 one included. Each verifies; a changed body, path, query, method, run or prompt nonce,
+a changed byte of the signature, an `iat` outside the window, an unknown and a revoked key fail; sixteen messages of
+a wrong form, each signed validly, are refused (an explicit `alg`, an extra label or claim, a tag, non-deterministic
+bytes, a nonce or `kid` of the wrong length, an attached payload, a signature under the other algorithm). A history
+signature is never a request signature, and each request signature has its own nonce. `src/cbor.rs` pins
+RFC 8949's examples and refuses every non-deterministic form. The round trip of a
 signed message through every store is `a_message_canonicalizes_as_it_was_written` and
 `body_a_row_canonicalizes_as_it_was_written` in `adam-store-testkit`. Database gating is described in the
 [testing guide](../../docs/how-to/testing.md).

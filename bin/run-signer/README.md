@@ -2,7 +2,8 @@
 
 A **loopback sidecar** that signs each of a run's model requests with the run's own key, and forwards the request to
 the gateway in front of the model. The agent process sends plain HTTP to `127.0.0.1:8443`; the sidecar adds
-`Turn-Signature`, an attached JWS over the request as it is sent, and passes everything else through unchanged.
+`Turn-Signature`, a detached `COSE_Sign1` over the request as it is sent, and passes everything else through
+unchanged.
 
 It exists so that the run's private key never enters the process that runs the model's answers: the key is made in
 this sidecar's memory, certified for that run, and used to sign there. No method, log line, error or `Debug`
@@ -19,6 +20,15 @@ RUN_CERT_TOKEN_FILE=/var/run/secrets/run-cert/token \
   run-signer
 ```
 
+## A known gap: the person under the COSE form
+
+The request signature is a detached `COSE_Sign1` ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md),
+*Amended 2026-12-01*), and it binds the 8-byte nonce of a COSE prompt statement. A COSE statement does not carry the
+person: its verifier knows the person. A JWS statement carries the person (`sub`) and no 8-byte nonce. So the sidecar
+names the person from a JWS statement and signs with the prompt's nonce `null`, which a verifier of the COSE form
+refuses together with the JWS statement; and it refuses a COSE statement for naming no person. Where the sidecar takes
+the person from under the COSE form is not decided yet.
+
 ## What a request gets
 
 ```mermaid
@@ -33,7 +43,7 @@ sequenceDiagram
     S->>S: the target as received, refused when the URL parser would rewrite it
     S->>K: the run's keyring, made on first use from its issuer
     K-->>S: the leaf's key
-    S->>S: sign {run, method, path, body_sha256, prompt_jti, iat, nonce}
+    S->>S: sign [run, method, path, query, sha256(body), prompt nonce] as a detached COSE_Sign1
     S->>G: the same request, plus Turn-Signature
     G-->>S: the answer, streamed
     S-->>A: the answer, streamed, byte for byte
@@ -90,7 +100,7 @@ the same reason.
 |---|---|
 | no `X-Run-Id`, an empty one, over 128 bytes, or not a run id | `400` |
 | two `X-Run-Id` headers, or two `Prompt-Statement` headers: the request names its run (or its statement) twice | `400` |
-| no `Prompt-Statement`, or one that is not a compact JWS of at most 8 KiB (three base64url segments, its header and signature non-empty) | `400` |
+| no `Prompt-Statement`, or one that is neither a compact JWS (three base64url segments, its header and signature non-empty) nor a `COSE_Sign1` of the form adam reads, of at most 8 KiB; or a statement that names no person (a COSE statement, or a JWS with no `sub`) | `400` |
 | a `Prompt-Statement` whose payload has no `sub` (the person), or no `jti` (the prompt id) | `400` |
 | a target that is not `/`-rooted (`CONNECT gateway:443`, `OPTIONS *`), or one `Url::parse` rewrites (`..`, `%2e%2e`, `\`, `{}`): the signature covers the target as received, so this sidecar will not sign one path and send another | `400` |
 | a body over `Limits::max_body` (16 MiB) | `413` |

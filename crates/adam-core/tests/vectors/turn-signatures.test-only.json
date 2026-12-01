@@ -1,0 +1,205 @@
+{
+  "test_only": true,
+  "description": "adam-rs turn-signature vectors (ADR 0068, amended 2026-12-01). TEST ONLY. Written by generate.py; do not edit. Every hex value is lowercase; `turn_signature` is the Turn-Signature header's value. `chains` lists each key's certificates, leaf first, as base64 DER; `kid` is the first 8 bytes of the SHA-256 of the leaf.",
+  "chains": {
+    "device-ed25519": [
+      "MIH+MIGxoAMCAQICAQIwBQYDK2VwMCAxHjAcBgNVBAMMFWFkYW0gdGVzdCBkZXZpY2UgbGVhZjAeFw0yNjAxMDEwMDAwMDBaFw0zNjAxMDEwMDAwMDBaMCAxHjAcBgNVBAMMFWFkYW0gdGVzdCBkZXZpY2UgbGVhZjAqMAUGAytlcAMhAPKGK3CsBpaMoq3xRaPTrgsTg8hPosrg/DSZ7b1mHsXIoxAwDjAMBgNVHRMBAf8EAjAAMAUGAytlcANBABYGp+86JbWbtqPpXeQ02NUmqnD6QPn/QXCz9xzouLKmLRq2fBSypbZiJdT+j1kdeNIE+a2jBOwWUkK1T2RUXQ4="
+    ],
+    "run-ed25519": [
+      "MIH0MIGnoAMCAQICAQMwBQYDK2VwMBkxFzAVBgNVBAMMDmFkYW0gdGVzdCByb290MB4XDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAwMDAwMFowHTEbMBkGA1UEAwwSYWRhbSB0ZXN0IHJ1biBsZWFmMCowBQYDK2VwAyEAPL8hMNmB9Cn7PlZxO1GTU+manFCjMjEb5yaRPn/07wejEDAOMAwGA1UdEwEB/wQCMAAwBQYDK2VwA0EAXaAP3qG29ufR6C6qm2WNkF3YjDgAy+7bQb3pDxyq1K6aJ9hc+i4D02RF6bnohd3TIM3f2HXzUH5R7PZFf7HQDA==",
+      "MIHzMIGmoAMCAQICAQEwBQYDK2VwMBkxFzAVBgNVBAMMDmFkYW0gdGVzdCByb290MB4XDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOYWRhbSB0ZXN0IHJvb3QwKjAFBgMrZXADIQCzpIGxCS7l3o4BcMYPRkmPQbxyNq/1y3LR8uq1oeo6B6MTMBEwDwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQDF4hy4V5N4Z0Mm7MD7O4+H6+p9JlLoe5OOEyTkNauqsEnHV+AMuNJnxOScIkAXan2EQKkx2uD/MpUf8zFmx1IB"
+    ],
+    "p256": [
+      "MIIBJDCB16ADAgECAgEEMAUGAytlcDAZMRcwFQYDVQQDDA5hZGFtIHRlc3Qgcm9vdDAeFw0yNjAxMDEwMDAwMDBaFw0zNjAxMDEwMDAwMDBaMB4xHDAaBgNVBAMME2FkYW0gdGVzdCBwMjU2IGxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS3/dsY+sCdxdQrdgtbGkLPFzmdhjkl9r5hf9Z/YuSQw7xYMVT1KljC7sLGk5rN+QIatvIk+Z/K83cxNLoLtRGKoxAwDjAMBgNVHRMBAf8EAjAAMAUGAytlcANBAJ4ooKLKvcvQMNZC7kvdRWVQ6u4WNBm4Pf0PnMd0vq5k+TlGuhP74ZHYT2EsSzJjHET6HbSijzZkl3b7el4ChA4=",
+      "MIHzMIGmoAMCAQICAQEwBQYDK2VwMBkxFzAVBgNVBAMMDmFkYW0gdGVzdCByb290MB4XDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAwMDAwMFowGTEXMBUGA1UEAwwOYWRhbSB0ZXN0IHJvb3QwKjAFBgMrZXADIQCzpIGxCS7l3o4BcMYPRkmPQbxyNq/1y3LR8uq1oeo6B6MTMBEwDwYDVR0TAQH/BAUwAwEB/zAFBgMrZXADQQDF4hy4V5N4Z0Mm7MD7O4+H6+p9JlLoe5OOEyTkNauqsEnHV+AMuNJnxOScIkAXan2EQKkx2uD/MpUf8zFmx1IB"
+    ]
+  },
+  "cases": [
+    {
+      "id": "device",
+      "description": "A device-style key: an Ed25519 leaf that signs itself. The prompt's nonce is the envelope's.",
+      "key": "device-ed25519",
+      "alg": -19,
+      "kid": "940c1f5555cd3d25",
+      "iat": 1800000000,
+      "nonce": "0102030405060708",
+      "request": {
+        "run": "run-test-0001",
+        "method": "POST",
+        "path": "/v1/responses",
+        "query": null,
+        "body": "{\"model\":\"test-model\",\"input\":[{\"role\":\"user\",\"content\":\"Summarise the open pull requests of the example repository.\"}],\"store\":false,\"stream\":true}"
+      },
+      "prompt_nonce": "a1a2a3a4a5a6a7a8",
+      "protected": "a20448940c1f5555cd3d250fa2061a6b49d20007480102030405060708",
+      "external_aad": "890103326d72756e2d746573742d3030303164504f53546d2f76312f726573706f6e736573f658201cd438de85d348ec3505091155f3afa5d5324bc326237477777fa86739acb53248a1a2a3a4a5a6a7a8",
+      "sig_structure": "846a5369676e617475726531581da20448940c1f5555cd3d250fa2061a6b49d200074801020304050607085851890103326d72756e2d746573742d3030303164504f53546d2f76312f726573706f6e736573f658201cd438de85d348ec3505091155f3afa5d5324bc326237477777fa86739acb53248a1a2a3a4a5a6a7a840",
+      "signature": "f019732ad22184f14385ecceab03d61d4f64896b9ba3d94329a5fa5400d8f1afe0851424196ec098111c5e1d6ade254afce4e6bcea255438371eb17e9e1b4405",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIAQIDBAUGBwig9lhA8BlzKtIhhPFDhezOqwPWHU9kiWubo9lDKaX6VADY8a_ghRQkGW7AmBEcXh1q3iVK_OTmvOolVDg3HrF-nhtEBQ"
+    },
+    {
+      "id": "cloud",
+      "description": "A cloud-style key: an Ed25519 run leaf issued by a test root. A query is signed as sent.",
+      "key": "run-ed25519",
+      "alg": -19,
+      "kid": "e2f22b66f23fbd5d",
+      "iat": 1800000000,
+      "nonce": "1112131415161718",
+      "request": {
+        "run": "run-test-0002",
+        "method": "POST",
+        "path": "/v1/responses",
+        "query": "api-version=1",
+        "body": "{\"model\":\"test-model\",\"input\":[{\"role\":\"user\",\"content\":\"Summarise the open pull requests of the example repository.\"}],\"store\":false,\"stream\":true}"
+      },
+      "prompt_nonce": "b1b2b3b4b5b6b7b8",
+      "protected": "a20448e2f22b66f23fbd5d0fa2061a6b49d20007481112131415161718",
+      "external_aad": "890103326d72756e2d746573742d3030303264504f53546d2f76312f726573706f6e7365736d6170692d76657273696f6e3d3158201cd438de85d348ec3505091155f3afa5d5324bc326237477777fa86739acb53248b1b2b3b4b5b6b7b8",
+      "sig_structure": "846a5369676e617475726531581da20448e2f22b66f23fbd5d0fa2061a6b49d20007481112131415161718585e890103326d72756e2d746573742d3030303264504f53546d2f76312f726573706f6e7365736d6170692d76657273696f6e3d3158201cd438de85d348ec3505091155f3afa5d5324bc326237477777fa86739acb53248b1b2b3b4b5b6b7b840",
+      "signature": "4688a0364d6a8251712d7bbd914cf7128e7f41fcab6ab87538e5e8cce2ec083258e409497c96d304c4a77dd4de8812131e1a6a6706f20790433583a750223e0b",
+      "turn_signature": "hFgdogRI4vIrZvI_vV0PogYaa0nSAAdIERITFBUWFxig9lhARoigNk1qglFxLXu9kUz3Eo5_Qfyrarh1OOXozOLsCDJY5AlJfJbTBMSnfdTeiBITHhpqZwbyB5BDNYOnUCI-Cw"
+    },
+    {
+      "id": "p256",
+      "description": "A P-256 leaf (alg -9, r || s). adam signs with no such key: the case checks the bytes signed.",
+      "key": "p256",
+      "alg": -9,
+      "kid": "c0a036d7624300a3",
+      "iat": 1800000000,
+      "nonce": "2122232425262728",
+      "request": {
+        "run": "run-test-0003",
+        "method": "POST",
+        "path": "/v1/responses",
+        "query": null,
+        "body": "{\"model\":\"test-model\",\"input\":[{\"role\":\"user\",\"content\":\"Summarise the open pull requests of the example repository.\"}],\"store\":false,\"stream\":true}"
+      },
+      "prompt_nonce": "c1c2c3c4c5c6c7c8",
+      "protected": "a20448c0a036d7624300a30fa2061a6b49d20007482122232425262728",
+      "external_aad": "890103286d72756e2d746573742d3030303364504f53546d2f76312f726573706f6e736573f658201cd438de85d348ec3505091155f3afa5d5324bc326237477777fa86739acb53248c1c2c3c4c5c6c7c8",
+      "sig_structure": "846a5369676e617475726531581da20448c0a036d7624300a30fa2061a6b49d200074821222324252627285851890103286d72756e2d746573742d3030303364504f53546d2f76312f726573706f6e736573f658201cd438de85d348ec3505091155f3afa5d5324bc326237477777fa86739acb53248c1c2c3c4c5c6c7c840",
+      "signature": "ace37b7056a3fdc3ba9815b4578ed71b457d9eb78284acec0b0601ff29d9166de64f66b90b41332a2b613e445206d804b4e747065ad1110576fdd8716d753a48",
+      "turn_signature": "hFgdogRIwKA212JDAKMPogYaa0nSAAdIISIjJCUmJyig9lhArON7cFaj_cO6mBW0V47XG0V9nreChKzsCwYB_ynZFm3mT2a5C0EzKithPkRSBtgEtOdHBlrREQV2_dhxbXU6SA"
+    },
+    {
+      "id": "no-prompt",
+      "description": "adam's own case: a run with no prompt signature writes null as the prompt's nonce.",
+      "key": "device-ed25519",
+      "alg": -19,
+      "kid": "940c1f5555cd3d25",
+      "iat": 1800000000,
+      "nonce": "3132333435363738",
+      "request": {
+        "run": "run-test-0004",
+        "method": "POST",
+        "path": "/v1/responses",
+        "query": null,
+        "body": "{}"
+      },
+      "prompt_nonce": null,
+      "protected": "a20448940c1f5555cd3d250fa2061a6b49d20007483132333435363738",
+      "external_aad": "890103326d72756e2d746573742d3030303464504f53546d2f76312f726573706f6e736573f6582044136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8af6",
+      "sig_structure": "846a5369676e617475726531581da20448940c1f5555cd3d250fa2061a6b49d200074831323334353637385849890103326d72756e2d746573742d3030303464504f53546d2f76312f726573706f6e736573f6582044136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8af640",
+      "signature": "124946e76d0d80f240288dbc021962fa8942e0f8dddfceab6ad2d2b478d7620d8d8675a64fe6ae001ea3525d3576094c551dd8de2c2b08ba83ac882a31d72200",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIMTIzNDU2Nzig9lhAEklG520NgPJAKI28Ahli-olC4Pjd386ratLStHjXYg2NhnWmT-auAB6jUl01dglMVR3Y3iwrCLqDrIgqMdciAA"
+    }
+  ],
+  "refused": [
+    {
+      "id": "R1",
+      "description": "An explicit alg (1: -19) in the protected header, even the right one.",
+      "expect": "malformed",
+      "turn_signature": "hFgfowEyBEiUDB9VVc09JQ-iBhprSdIAB0gBAgMEBQYHCKD2WECk8J199_5v-Iy7Cb7IpDT83RU6Ui1nTlAUytqa3_AAFd9Xx4aFLxbA7npYbEtTutTyCu1heG8ntoeCUUhqMpsO"
+    },
+    {
+      "id": "R2",
+      "description": "An extra label (3, content type) in the protected header.",
+      "expect": "malformed",
+      "turn_signature": "hFgfowMABEiUDB9VVc09JQ-iBhprSdIAB0gBAgMEBQYHCKD2WEB1AKm3OD3dNJR591uGFTik4uBHGgj395cGusyJA6aUJiXPKSoghKduJUkwJQJ5F2g7r235Rsr7stRwQ9sxnkAC"
+    },
+    {
+      "id": "R3",
+      "description": "Tag 18 (COSE_Sign1_Tagged) in front.",
+      "expect": "malformed",
+      "turn_signature": "0oRYHaIESJQMH1VVzT0lD6IGGmtJ0gAHSAECAwQFBgcIoPZYQPAZcyrSIYTxQ4XszqsD1h1PZIlrm6PZQyml-lQA2PGv4IUUJBluwJgRHF4dat4lSvzk5rzqJVQ4Nx6xfp4bRAU"
+    },
+    {
+      "id": "R4",
+      "description": "The protected header's entries in the other order (15 before 4): not deterministic.",
+      "expect": "malformed",
+      "turn_signature": "hFgdog-iBhprSdIAB0gBAgMEBQYHCARIlAwfVVXNPSWg9lhAqcIP68OmMRst0LzcIji5albSIXtEC655pJUxQjPXiVHqQuBWLTv4neh5awU_3LmwXL8VKSN8aM1EN96zujJyBA"
+    },
+    {
+      "id": "R5",
+      "description": "iat in an 8-byte head: not the shortest form.",
+      "expect": "malformed",
+      "turn_signature": "hFghogRIlAwfVVXNPSUPogYbAAAAAGtJ0gAHSAECAwQFBgcIoPZYQEARjeQgqSLEgh32QWV122cSJ83QnkhmBKDNMb14nusWcsHwsnJJqj0oMIAX41qLl-DgpAFBHzBlHnKbPjO_kAI"
+    },
+    {
+      "id": "R6",
+      "description": "A nonce of 7 bytes.",
+      "expect": "malformed",
+      "turn_signature": "hFgcogRIlAwfVVXNPSUPogYaa0nSAAdHAQIDBAUGB6D2WEArAlTtIPphdY5bGH-Sr9YLxqsPnCYIgFuhTf3_-V0wn0Aep90zBVlOYgXADbMwbMyYjKQBFzZj1MIWIFPA1hoF"
+    },
+    {
+      "id": "R7",
+      "description": "A nonce of 9 bytes.",
+      "expect": "malformed",
+      "turn_signature": "hFgeogRIlAwfVVXNPSUPogYaa0nSAAdJAQIDBAUGBwgAoPZYQBKlrNCuuqi82nM_Vijqt8WG5K6jPObqGrRJuodO-JJYJ3zzfrTXWBVGV71sgNfTgesctXe8EOQ4quby0rlKywY"
+    },
+    {
+      "id": "R8",
+      "description": "A kid of 9 bytes.",
+      "expect": "malformed",
+      "turn_signature": "hFgeogRJlAwfVVXNPSUAD6IGGmtJ0gAHSAECAwQFBgcIoPZYQJN1DXXZ0WS3g47xLR-8b2gknBHmP4xSMXAxDnS7Jry7hey-e9AUDAqHucN1JgQYj1aLA0PV6uRXJQFpiEAVaQY"
+    },
+    {
+      "id": "R9",
+      "description": "A kid of 7 bytes.",
+      "expect": "malformed",
+      "turn_signature": "hFgcogRHlAwfVVXNPQ-iBhprSdIAB0gBAgMEBQYHCKD2WEAXchgglJ3YIcYPdYQGL3hv3xtGR2rxAJbTG2mY7hM71b9FYijUeZ3ggalcevFSRaWJpL2xRBlwT9Pw4V9z8W8L"
+    },
+    {
+      "id": "R10",
+      "description": "A non-empty unprotected header.",
+      "expect": "malformed",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIAQIDBAUGBwihBEiUDB9VVc09JfZYQPAZcyrSIYTxQ4XszqsD1h1PZIlrm6PZQyml-lQA2PGv4IUUJBluwJgRHF4dat4lSvzk5rzqJVQ4Nx6xfp4bRAU"
+    },
+    {
+      "id": "R11",
+      "description": "An attached payload (an empty byte string) where it must be null.",
+      "expect": "malformed",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIAQIDBAUGBwigQFhA8BlzKtIhhPFDhezOqwPWHU9kiWubo9lDKaX6VADY8a_ghRQkGW7AmBEcXh1q3iVK_OTmvOolVDg3HrF-nhtEBQ"
+    },
+    {
+      "id": "R12",
+      "description": "The signature's length in a two-byte head: not the shortest form.",
+      "expect": "malformed",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIAQIDBAUGBwig9lkAQPAZcyrSIYTxQ4XszqsD1h1PZIlrm6PZQyml-lQA2PGv4IUUJBluwJgRHF4dat4lSvzk5rzqJVQ4Nx6xfp4bRAU"
+    },
+    {
+      "id": "R13",
+      "description": "A negative iat.",
+      "expect": "malformed",
+      "turn_signature": "hFgZogRIlAwfVVXNPSUPogYgB0gBAgMEBQYHCKD2WECPadoYP-Th5vHilT_b8rgjbZZkumrSvOrdsdvkOfJNHb06yAafNcNr0XA3CZ-Vrx7VB_2L0omxc59XCHGgkx8E"
+    },
+    {
+      "id": "R14",
+      "description": "A claim more (1, iss) in the CWT Claims.",
+      "expect": "malformed",
+      "turn_signature": "hFggogRIlAwfVVXNPSUPowFheAYaa0nSAAdIAQIDBAUGBwig9lhA2H6RlkiWPL5zlmTXYvVDR1nsaJaF0bwWlrudVqeHQ2XfwIzSbgI5jjo81QTwQP56Id3VJVD-bmqBMO-a1ToKCA"
+    },
+    {
+      "id": "R15",
+      "description": "The honest message with base64 padding.",
+      "expect": "malformed",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIAQIDBAUGBwig9lhA8BlzKtIhhPFDhezOqwPWHU9kiWubo9lDKaX6VADY8a_ghRQkGW7AmBEcXh1q3iVK_OTmvOolVDg3HrF-nhtEBQ="
+    },
+    {
+      "id": "R-alg",
+      "description": "Signed by the Ed25519 key over an external_aad that names -9: the key's type gives -19.",
+      "expect": "invalid",
+      "turn_signature": "hFgdogRIlAwfVVXNPSUPogYaa0nSAAdIAQIDBAUGBwig9lhA1rGJ3P39boc8DH1WPFS0Eq1wG6hfMFJBZQOs0NSui6Jmqi1ZDmvjMD-2so-XhzbY6a19Zt5xeQgo4U4xuGn5CA"
+    }
+  ]
+}

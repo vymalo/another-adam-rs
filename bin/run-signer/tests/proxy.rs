@@ -244,8 +244,10 @@ async fn a_signature_it_adds_verifies_against_the_runs_leaf() {
         run: &run_text,
         method: "POST",
         path: "/v1/chat/completions",
+        query: None,
         body: &body,
-        prompt_jti: Some("jti-1"),
+        // A JWS statement carries no 8-byte nonce: the module's known gap.
+        prompt_nonce: None,
     };
     let verified = verify_request(&set, &jws, &call, Timestamp::now().as_second())
         .expect("the signature does not verify against the run's leaf");
@@ -302,8 +304,10 @@ async fn a_responses_request_is_signed_over_its_own_target_and_body() {
         run: &run_text,
         method: "POST",
         path: "/v1/responses",
+        query: None,
         body: &body,
-        prompt_jti: Some("jti-1"),
+        // A JWS statement carries no 8-byte nonce: the module's known gap.
+        prompt_nonce: None,
     };
     verify_request(&set, &jws, &call, Timestamp::now().as_second())
         .expect("the signature does not verify over /v1/responses");

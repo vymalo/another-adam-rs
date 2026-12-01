@@ -15,8 +15,9 @@
 //! * A journal entry's signature (`adam-step/v1`, [`sign_step`], [`verify_step`]): the same form over
 //!   `{typ, run, seq, name, ok, payload}` ([`step_payload`]), detached and not chained.
 //! * The request signature: adam's signature of one model request as it sends it
-//!   (`adam-request/v1`, [`sign_request`], [`verify_request`]), its payload attached
-//!   ([`sign_attached`]) and carried in the header [`TURN_SIGNATURE_HEADER`].
+//!   ([`sign_request`], [`verify_request`]), a detached `COSE_Sign1` over deterministic CBOR
+//!   ([`cose_header`], [`CoseKid`]) carried in the header [`TURN_SIGNATURE_HEADER`]. Its key is named
+//!   by an 8-byte id ([`KeyIdentity::cose_kid`]), never by a chain.
 //! * [`testkit`]: the cases every `TurnKeys` passes, [`turn_keys_conformance!`](crate::turn_keys_conformance),
 //!   and [`testkit::Certified`], a key named by a certificate chain.
 //! * [`run_cert`]: the run's certificate ([ADR 0086]): [`RunCertIssuer`] (a CSR in, a chain out),
@@ -33,6 +34,7 @@
 //! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 
 mod chain;
+mod cose;
 mod ed25519;
 mod form;
 mod key_set;
@@ -54,16 +56,18 @@ pub use chain::{
     ChainHash, ConversationHash, TurnPosition, head_payload, set_turn_signature, sign_head,
     sign_turn, turn_payload, turn_signature, verify_head, verify_turn,
 };
+pub use cose::{
+    COSE_KID_LEN, COSE_NONCE_LEN, CoseHeader, CoseKid, SignatureAlgorithm, cose_header,
+};
 pub use ed25519::{Ed25519TurnKeys, TurnKeyConfigError};
 pub use form::{
-    MAX_SIGNATURE_LEN, SignatureType, TurnSignatureError, sign_attached, sign_detached,
-    verify_attached, verify_detached,
+    MAX_SIGNATURE_LEN, SignatureType, TurnSignatureError, sign_detached, verify_detached,
 };
 pub use key_set::{KeySet, KeySetError, PublicKey};
 pub use request::{
     ModelCall, REQUEST_MAX_AGE_SECS, REQUEST_MAX_SKEW_SECS, REQUEST_NONCE_LEN,
-    TURN_SIGNATURE_HEADER, VerifiedRequest, body_sha256, request_payload, sign_request,
-    sign_request_at, verify_request,
+    TURN_SIGNATURE_HEADER, VerifiedRequest, body_sha256, request_external_aad,
+    request_signed_bytes, sign_request, sign_request_at, verify_request,
 };
 pub use run_cert::{
     BadCertificateRequest, BadRenewFraction, BadRunSubject, CertificateRequest, DynRunCertIssuer,
@@ -212,6 +216,16 @@ impl KeyIdentity {
             Self::Certificate(chain) => Some(chain),
         }
     }
+
+    /// The 8-byte id a request signature names the key by: the first 8 bytes of the SHA-256 of
+    /// the leaf certificate's DER ([`CertificateChain::cose_kid`]), or, for a key named by its id
+    /// alone, [`CoseKid::of_key_id`]. A key set finds it with [`KeySet::by_cose_kid`].
+    pub fn cose_kid(&self) -> CoseKid {
+        match self {
+            Self::Id(kid) => CoseKid::of_key_id(kid),
+            Self::Certificate(chain) => chain.cose_kid(),
+        }
+    }
 }
 
 /// Whether the signing key is being renewed.
@@ -336,6 +350,12 @@ impl CertificateChain {
     /// The certificates, leaf first, as DER.
     pub fn certificates(&self) -> &[Vec<u8>] {
         &self.der
+    }
+
+    /// The 8-byte id a request signature names the key by: the first 8 bytes of the SHA-256 of the
+    /// leaf's DER, whatever [`kid`](Self::kid) is.
+    pub fn cose_kid(&self) -> CoseKid {
+        CoseKid::of_certificate(&self.der[0])
     }
 }
 

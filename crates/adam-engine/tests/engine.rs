@@ -261,9 +261,9 @@ async fn send_starts_then_continues() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_say_carries_the_persons_envelope_to_every_model_call() {
     use adam_engine::adam_model::PromptStatement;
-    // opengrep-ignore: a fake prompt envelope fixture, not a token (its body is {"typ":"prompt/v1"})
-    const ENVELOPE: &str =
-        "eyJhbGciOiJFZERTQSIsIm5vbmNlIjoibi0xIn0.eyJ0eXAiOiJwcm9tcHQvdjEifQ.c2ln";
+    // The shape of a COSE envelope whose nonce is eight 0x11 bytes; not signed.
+    let envelope_value = adam_core::turn::testkit::prompt_signature([0x11; 8], Some(b"p"));
+    let envelope_text = envelope_value.as_str();
     let rig = Rig::new(None).await;
     rig.mock
         .push_text("one")
@@ -273,7 +273,7 @@ async fn a_say_carries_the_persons_envelope_to_every_model_call() {
         .engine
         .send(
             None,
-            Say::new("hi").with_prompt_statement(PromptStatement::envelope(ENVELOPE).unwrap()),
+            Say::new("hi").with_prompt_statement(PromptStatement::envelope(envelope_text).unwrap()),
         )
         .await
         .unwrap();
@@ -304,16 +304,16 @@ async fn a_say_carries_the_persons_envelope_to_every_model_call() {
             })
         })
         .collect();
-    let envelope = Some((None, Some(ENVELOPE.to_owned())));
+    let envelope = Some((None, Some(envelope_text.to_owned())));
     assert_eq!(carried, vec![envelope, None, None]);
     assert_eq!(
         rig.mock.requests()[0]
             .prompt_statement
             .as_ref()
             .unwrap()
-            .prompt_jti()
+            .prompt_nonce()
             .unwrap(),
-        "n-1"
+        [0x11; 8]
     );
     rig.stop().await;
 }
