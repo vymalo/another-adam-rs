@@ -13,6 +13,7 @@ rust-version.workspace = true
 stronger = ["adam-store-testkit/stronger"]
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 async-trait.workspace = true

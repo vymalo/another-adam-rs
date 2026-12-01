@@ -478,6 +478,31 @@ async fn files_of_every_earlier_version_get_the_rules() {
     }
 }
 
+/// `trace_statements` counts the statements of the store it was called on, and no other store's in the same process
+/// (the callback is a `fn` pointer, so it reads its counter from the thread that runs the call).
+#[tokio::test]
+async fn a_counter_sees_only_its_own_store() {
+    let (traced, _) = store("traced").await;
+    let (other, _) = store("other").await;
+    let counter = Arc::new(AtomicU64::new(0));
+    traced.trace_statements(counter.clone()).await.unwrap();
+    counter.store(0, Ordering::Relaxed);
+
+    other.create_run(NewRun::new("a", json!({}))).await.unwrap();
+    assert_eq!(counter.load(Ordering::Relaxed), 0, "another store's call");
+    traced
+        .create_run(NewRun::new("a", json!({})))
+        .await
+        .unwrap();
+    assert_eq!(counter.load(Ordering::Relaxed), 1, "its own call");
+
+    let replaced = Arc::new(AtomicU64::new(0));
+    traced.trace_statements(replaced.clone()).await.unwrap();
+    traced.ping().await.unwrap();
+    assert_eq!(counter.load(Ordering::Relaxed), 1, "the replaced counter");
+    assert_eq!(replaced.load(Ordering::Relaxed), 1, "the new counter");
+}
+
 /// The budget of ADR 0094: the statements SQLite starts for one call (`BEGIN` and `COMMIT`
 /// included, a trigger's statements not). A count that rises is a finding.
 #[tokio::test]
