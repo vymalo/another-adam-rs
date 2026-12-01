@@ -27,6 +27,7 @@ A2A_BEARER_TOKENS a2a.bearer_tokens l
 A2A_CARD_SIGNING_JKU a2a.card_signing.jku s
 A2A_CARD_SIGNING_KEY_FILE a2a.card_signing.key_file s
 A2A_CARD_SIGNING_KEY_ID a2a.card_signing.key_id s
+A2A_CATALOG a2a.catalog j
 A2A_DOCS a2a.docs b
 A2A_PUSH_ALLOWED_URLS a2a.push.allowed_urls l
 A2A_PUSH_ALLOW_PRIVATE a2a.push.allow_private b
