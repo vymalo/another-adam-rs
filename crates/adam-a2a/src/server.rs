@@ -58,6 +58,9 @@ pub struct ServerOptions {
     /// `GET /internal/activity`). Merged under the authentication layer: a request without a valid
     /// credential never reaches them.
     pub protected_routes: Option<Router>,
+    /// The public API catalogue at `/.well-known/api-catalog` ([`crate::catalog`], RFC 9727): public, for every method. `None`
+    /// (the default): no such route, and the path asks for a credential like any unknown one.
+    pub catalog: Option<crate::catalog::Catalog>,
 }
 
 impl Default for ServerOptions {
@@ -68,6 +71,7 @@ impl Default for ServerOptions {
             card_signer: None,
             docs: true,
             protected_routes: None,
+            catalog: None,
         }
     }
 }
@@ -104,6 +108,13 @@ impl ServerOptions {
         self
     }
 
+    /// Serve the public API catalogue at `/.well-known/api-catalog` ([`crate::catalog`]).
+    #[must_use]
+    pub fn with_catalog(mut self, catalog: crate::catalog::Catalog) -> Self {
+        self.catalog = Some(catalog);
+        self
+    }
+
     /// Serve Swagger UI and the OpenAPI document (`true`, the default) or not (`false`: both
     /// routes are then behind authentication like any unknown route, and answer 404 to a caller
     /// with a token).
@@ -124,6 +135,7 @@ impl ServerOptions {
 /// | `GET /.well-known/agent-card.json` | public |
 /// | `GET /healthz` | public |
 /// | `GET /.well-known/jwks.json` (only when the card is signed) | public |
+/// | `GET`, `HEAD /.well-known/api-catalog` (only with [`ServerOptions::with_catalog`]; any other method is `405`) | public |
 /// | `GET /docs` (Swagger UI) and `GET /openapi.json` (unless [`ServerOptions::with_docs`] turned them off) | public |
 /// | `POST /` JSON-RPC: `SendMessage`, `SendStreamingMessage` (SSE), `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask` (SSE), the four push-notification methods (when push is on), `GetExtendedAgentCard` (when configured) | required |
 /// | HTTP+JSON, the same methods: `POST /message:send`, `POST /message:stream` (SSE), `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `POST /tasks/{id}:subscribe` (SSE), `/tasks/{id}/pushNotificationConfigs[/{configId}]`, `GET /extendedAgentCard`, and the SDK's aliases of earlier drafts | required |
@@ -208,6 +220,9 @@ impl A2aServer {
         if options.docs {
             authenticator = authenticator.with_public_docs();
         }
+        if options.catalog.is_some() {
+            authenticator = authenticator.with_public_catalog();
+        }
         let authenticator = Arc::new(authenticator);
 
         let declared: Arc<[String]> = card.extension_uris().into();
@@ -255,6 +270,9 @@ impl A2aServer {
         }
         if let Some(routes) = options.protected_routes.clone() {
             router = router.merge(routes);
+        }
+        if let Some(catalog) = &options.catalog {
+            router = router.merge(catalog.router());
         }
         if options.docs {
             let document = openapi::document(&card, flags, options.card_signer.is_some());

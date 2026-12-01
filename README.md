@@ -164,6 +164,13 @@ flowchart LR
 A client sends a message; the server stores a task; a worker claims it, calls the model and the tools, and saves
 each step. Any worker can resume a run another one left: [the architecture](docs/architecture.md).
 
+## API catalogue
+
+The A2A server serves a public API catalogue at `/.well-known/api-catalog`, as [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727.html)
+defines it. It is a Linkset (`application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"`, arrays as in
+[RFC 9264](https://www.rfc-editor.org/rfc/rfc9264.html)). It lists the A2A endpoint, its agent card and its health route, and it needs
+no credential. The optional key `a2a.catalog` sets what it lists. See [the reference](docs/reference/api-catalog.md).
+
 ## Documentation
 
 | | |

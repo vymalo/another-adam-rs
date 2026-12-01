@@ -550,6 +550,10 @@ pub enum ServeError {
     /// other code or configuration fixes it.
     #[error("setting up push notifications")]
     Push(#[source] BoxError),
+    /// The `a2a.catalog` section breaks a rule: a message that names each key and never a value. The configuration check
+    /// reports the same, so this is for a caller that built its configuration by hand.
+    #[error("the API catalogue: {0}")]
+    Catalog(String),
 }
 
 /// Deliver push notifications until `stop`, and let a status event of any run start a round at
@@ -1137,6 +1141,16 @@ async fn run(
     let host = match card {
         Some(card) if role.runs_control_plane() => {
             let (options, deliverer) = a2a_features(config, &service)?;
+            // The public API catalogue (ADR 0103), listed under the card's own name.
+            let options = options.with_catalog(config.catalog(&card.name).map_err(|errors| {
+                ServeError::Catalog(
+                    errors
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            })?);
             push_delivery = deliverer;
             let app = service.router_with_options(
                 card,

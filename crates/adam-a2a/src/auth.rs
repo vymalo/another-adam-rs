@@ -64,6 +64,9 @@ pub(crate) struct Authenticator {
     /// Whether Swagger UI and the OpenAPI document need no credential (they exist only when the
     /// docs are on).
     public_docs: bool,
+    /// Whether `/.well-known/api-catalog` needs no credential, for every method (the route answers `405` to what it does not
+    /// serve). It exists only when the host gave the server a catalogue.
+    public_catalog: bool,
 }
 
 /// Where the public key set of the card signature is served, when there is one.
@@ -114,6 +117,7 @@ impl Authenticator {
             mode,
             public_jwks: false,
             public_docs: false,
+            public_catalog: false,
         }
     }
 
@@ -131,10 +135,17 @@ impl Authenticator {
         self
     }
 
+    /// Let the API catalogue's path through for every method: the route itself answers `405`.
+    pub(crate) fn with_public_catalog(mut self) -> Self {
+        self.public_catalog = true;
+        self
+    }
+
     /// Whether `method path` needs no credential: [`is_public`], and the key set and the docs when
     /// they are served.
     fn is_open(&self, method: &Method, path: &str) -> bool {
-        is_public(method, path)
+        (self.public_catalog && path == crate::catalog::WELL_KNOWN_PATH)
+            || is_public(method, path)
             || (method == Method::GET
                 && ((self.public_jwks && path == JWKS_PATH)
                     || (self.public_docs && docs::is_docs_path(path))))

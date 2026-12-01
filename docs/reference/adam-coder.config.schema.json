@@ -48,6 +48,10 @@
           },
           "type": "object"
         },
+        "catalog": {
+          "description": "the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file) holding `base_url`, `apis`, `catalogs` and `max_age_secs`; without it the A2A endpoint is listed at the origin of `PUBLIC_URL`. Any JSON value; references are not expanded inside it.",
+          "x-adam-env": "A2A_CATALOG"
+        },
         "docs": {
           "anyOf": [
             {

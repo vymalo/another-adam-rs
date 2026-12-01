@@ -60,7 +60,8 @@
 //! `GET /tasks/{id}`, ...) are the same handler behind the same layers; the card lists
 //! JSON-RPC first and HTTP+JSON second, at the same URL. `GET /docs` serves Swagger UI and
 //! `GET /openapi.json` the OpenAPI 3.1 document of both, publicly (the calls need the token);
-//! [`ServerOptions::with_docs`] turns them off.
+//! [`ServerOptions::with_docs`] turns them off. [`ServerOptions::with_catalog`] adds the public API catalogue at
+//! `/.well-known/api-catalog` ([`catalog`], RFC 9727).
 //!
 //! # Streaming
 //!
@@ -109,6 +110,8 @@ mod activation;
 mod auth;
 mod backend;
 mod card;
+#[cfg(feature = "server")]
+pub mod catalog;
 #[cfg(feature = "server")]
 mod docs;
 mod extensions;
@@ -166,6 +169,11 @@ pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PageToken, TaskPage, TaskQuery}
 // The closed vocabulary `reasoning/v1` reads and advertises, re-exported so a caller of
 // `ReasoningEfforts` names the type from this crate.
 pub use adam_model::ReasoningEffort;
+#[cfg(feature = "server")]
+#[cfg(feature = "server")]
+pub use catalog::{
+    ApiSection, Catalog, CatalogDefaults, CatalogError, CatalogSection, LinkSection,
+};
 pub use reasoning::{REASONING_EFFORT_MEMBER, ReasoningEfforts};
 #[cfg(feature = "server")]
 pub use server::{A2aServer, SDK_KEEPALIVE_INTERVAL, ServerOptions};

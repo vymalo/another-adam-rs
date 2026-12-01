@@ -15,6 +15,7 @@
 //! | `A2A_CARD_SIGNING_KEY_FILE` | a PKCS#8 PEM private key (ECDSA P-256 or Ed25519) that signs the agent card; mount it from a Secret ([`CardSigning`]) | unset: the card is unsigned |
 //! | `A2A_CARD_SIGNING_KEY_ID` | the `kid` of the signature | the key's RFC 7638 thumbprint |
 //! | `A2A_CARD_SIGNING_JKU` | the `jku` (URL of the key set) in the signature header; the server serves the key set at `/.well-known/jwks.json` | unset: no `jku` |
+//! | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file): `base_url`, `apis`, `catalogs`, `max_age_secs` ([`A2aSettings::catalog`]) | unset: the A2A endpoint at the origin of `PUBLIC_URL` |
 //! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` turns them off ([`A2aSettings::docs`]) | `true` |
 //! | `LISTEN_ADDR` | bind address: the A2A server, or for `worker` its `/healthz` listener | `0.0.0.0:8080` |
 //! | `ACTIVITY_LISTEN_ADDR` | turns on the **activity listener**: a bind address that serves `GET /internal/activity` and nothing else, behind `ACTIVITY_BEARER_TOKENS`; the A2A port then stops serving the route ([`ActivitySettings`]). Read by every role; it must differ from `LISTEN_ADDR` | unset: the route stays on `LISTEN_ADDR` behind `A2A_BEARER_TOKENS` (**deprecated**) |
@@ -503,7 +504,7 @@ impl ServiceConfig {
                 }
             }
         });
-        Self {
+        let config = Self {
             role,
             database: crate::database::DatabaseSettings::parse(lookup, &database_url, problems),
             database_url: SecretString::from(database_url),
@@ -521,7 +522,12 @@ impl ServiceConfig {
             hooks: crate::hooks::HooksSettings::parse(&get, problems),
             prompt_statement: is_injector(lookup)
                 || not_blank(lookup, "TURN_SIGNING_KEY_FILE").is_some(),
+        };
+        // The catalogue's rules are the configuration's, so a bad `a2a.catalog` stops the start with the others.
+        if front && let Err(errors) = config.catalog("adam") {
+            problems.extend(errors.iter().map(ToString::to_string));
         }
+        config
     }
 }
 
@@ -749,6 +755,9 @@ pub struct A2aSettings {
     /// `A2A_DOCS`: Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, public.
     /// **On** (`true`) unless the variable says `false`.
     pub docs: bool,
+    /// `A2A_CATALOG` (`a2a.catalog`): the public API catalogue's section, as JSON. `None`: the catalogue lists the A2A endpoint
+    /// at the origin of `PUBLIC_URL` (ADR 0103).
+    pub catalog: Option<adam_a2a::CatalogSection>,
 }
 
 impl Default for A2aSettings {
@@ -757,6 +766,7 @@ impl Default for A2aSettings {
             push: None,
             card_signing: None,
             docs: true,
+            catalog: None,
         }
     }
 }
@@ -887,15 +897,87 @@ impl CardSigning {
     }
 }
 
+impl ServiceConfig {
+    /// The public API catalogue (ADR 0103): the `a2a.catalog` section over what the card gives. `name` is the card's.
+    ///
+    /// The default lists the A2A endpoint (`PUBLIC_URL`) with `service-desc` the agent card, `status` `/healthz` and, while the
+    /// docs are on, `service-doc` Swagger UI and `service-meta` the OpenAPI document.
+    ///
+    /// # Errors
+    ///
+    /// Every rule the section breaks, each naming its key under `a2a.catalog` and never a value.
+    pub fn catalog(&self, name: &str) -> Result<adam_a2a::Catalog, Vec<adam_a2a::CatalogError>> {
+        use adam_a2a::{ApiSection, CatalogDefaults, LinkSection};
+        let link = |href: &str, media_type: &str| LinkSection {
+            href: href.to_owned(),
+            media_type: Some(media_type.to_owned()),
+            title: None,
+        };
+        // A process with no A2A front has no `PUBLIC_URL`, and no catalogue is served there.
+        let (origin, anchor) = self.public_url.as_ref().map_or_else(
+            || ("http://localhost".to_owned(), "http://localhost".to_owned()),
+            |url| {
+                (
+                    url.origin().ascii_serialization(),
+                    url.as_str().trim_end_matches('/').to_owned(),
+                )
+            },
+        );
+        let mut api = ApiSection {
+            anchor,
+            title: format!("{name} (A2A)"),
+            service_desc: vec![link("/.well-known/agent-card.json", "application/json")],
+            service_doc: Vec::new(),
+            status: vec![LinkSection {
+                href: "/healthz".to_owned(),
+                media_type: None,
+                title: None,
+            }],
+            service_meta: Vec::new(),
+        };
+        if self.a2a.docs {
+            api.service_doc = vec![link("/docs", "text/html")];
+            api.service_meta = vec![link("/openapi.json", "application/json")];
+        }
+        let defaults = CatalogDefaults {
+            base_url: origin,
+            apis: vec![api],
+        };
+        let section = self
+            .a2a
+            .catalog
+            .clone()
+            .unwrap_or(adam_a2a::CatalogSection {
+                base_url: None,
+                apis: None,
+                catalogs: Vec::new(),
+                max_age_secs: None,
+            });
+        adam_a2a::Catalog::from_section(&section, "a2a.catalog", &defaults)
+    }
+}
+
 impl A2aSettings {
     /// Read the optional A2A variables, adding a problem for each unusable one.
     pub fn parse(lookup: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Self {
         let get = |name: &str| not_blank(lookup, name);
         let docs = get("A2A_DOCS").is_none() || parse_flag(&get, "A2A_DOCS", problems);
+        let catalog = get("A2A_CATALOG").and_then(|raw| {
+            serde_json::from_str::<adam_a2a::CatalogSection>(&raw)
+                .map_err(|_| {
+                    // The text names the variable and the shape; it never repeats what the file wrote.
+                    problems.push(
+                        "A2A_CATALOG is not a catalogue section: it holds base_url, apis (anchor, title, service_desc, service_doc, status, service_meta), catalogs and max_age_secs"
+                            .into(),
+                    );
+                })
+                .ok()
+        });
         Self {
             push: PushSettings::parse(lookup, problems),
             card_signing: CardSigning::parse(lookup, problems),
             docs,
+            catalog,
         }
     }
 }
