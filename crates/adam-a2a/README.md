@@ -57,6 +57,14 @@ let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
 axum::serve(listener, app).await?;
 ```
 
+## The API catalogue
+
+`catalog` serves `GET` and `HEAD /.well-known/api-catalog` ([ADR 0103](../../docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md),
+[the reference](../../docs/reference/api-catalog.md)). `Catalog::from_section(section, prefix, defaults)` checks a `CatalogSection`
+over the `CatalogDefaults` the host derives and writes the answer once. `ServerOptions::with_catalog` mounts it: the path is public
+for every method, and the route answers `405` to what it does not serve. A refusal is a `CatalogError` of class `invalid`, naming the key
+and never the value.
+
 ## Routes
 
 | Route | Auth |
@@ -212,7 +220,7 @@ answered as described under *Protocol notes*, not through `BackendError`.
 | `server` | **yes** | the A2A server (`A2aServer`, `ServerOptions`, `AuthConfig`, the REST binding, Swagger UI, the extended card), card signing (`CardSigner`, `VerifyingKey`, …) and the `push` module; pulls in `axum`, `a2a-server-lf`, `utoipa-swagger-ui`, `reqwest` and `rustls` with `aws-lc-rs`. Without it ([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), the embedded set) the crate is the `TaskBackend` port, the card's configuration, the extension constants (`REPLACEABLE_ARTIFACT` among them, also re-exported from `push`), `AccessTier`, `Locale`, `ReasoningEfforts`, `ModelChoices`, `AgentModes` and the page types: data, no HTTP, no TLS |
 | `test-util` | no | ships `InMemoryBackend`, `InMemoryPushStore` and `generate_signing_key_pem` (pulls in `tokio-stream`; the last two need `server`); also useful to other repositories' tests |
 
-No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*` and `A2A_DOCS` in
+No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_CATALOG` and `A2A_DOCS` in
 [`adam-service`](../adam-service/README.md) and pass them in `ServerOptions`).
 
 ## Tests
@@ -250,6 +258,8 @@ keepalive frames, caller isolation). Unit tests in `src/backend.rs`
 `a2a_errors_do_not_leak_the_cause`, the extension entries of `src/extensions.rs`, `steer/v1` included, `locale/v1`'s card entry and its reading (`src/locale.rs`), `reasoning/v1`'s entry and its reading (`src/reasoning.rs`), `model-pick/v1`'s entry and its reading (`src/model_pick.rs`), `prompt-statement/v1`'s entry and its reading (`src/prompt_statement.rs`: activation, an absent envelope, every malformed entry refused without its value), the send paths and
 the legacy push config of `src/rest.rs`, and which paths are public in `src/docs.rs` and `src/auth.rs`). The crate's own
 dev-dependency turns on `test-util`. Offline, no environment variables.
+
+`tests/catalog.rs` (ADR 0103): the catalogue's document, `Content-Type` with the profile, `Link`, `HEAD`, `304`, `405`, each refusal, and no credential needed beside a closed A2A endpoint.
 
 ## See also
 

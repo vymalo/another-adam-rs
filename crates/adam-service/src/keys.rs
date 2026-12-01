@@ -76,6 +76,7 @@ pub const KEYS: &[Key] = &[
     // The A2A server.
     k("a2a.bearer_tokens", "A2A_BEARER_TOKENS", Kind::List).secret(),
     k("a2a.public_url", "PUBLIC_URL", Kind::String),
+    k("a2a.catalog", "A2A_CATALOG", Kind::Json),
     k("a2a.listen_addr", "LISTEN_ADDR", Kind::String).default_value("0.0.0.0:8080"),
     k("activity.listen_addr", "ACTIVITY_LISTEN_ADDR", Kind::String),
     k(
