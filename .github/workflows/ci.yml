@@ -290,6 +290,21 @@ jobs:
           workspaces: tools/sqlite-probe
       - run: cargo test --manifest-path tools/sqlite-probe/Cargo.toml --locked
 
+  # `adam-store-sqlite` accepts `rusqlite` 0.38 to 0.41 (ADR 0053, amended 2026-12-01): the lock is on 0.41.1, so this
+  # job pins 0.38.0 (and its `libsqlite3-sys` 0.36) in a lock it does not keep, and runs the store's tests on it.
+  sqlite-rusqlite-minimum:
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo update -p rusqlite --precise 0.38.0
+      - run: cargo clippy -p adam-store-sqlite --all-targets -- -D warnings
+      - run: cargo test -p adam-store-sqlite --features stronger
+
   # The required check. It compiles nothing: it fails unless every job above passed, so a clippy, doctest,
   # rustdoc, embedded-set or TLS-provider error cannot merge on a green `lint`. The jobs below are extra
   # checks, not required ones.
@@ -297,7 +312,7 @@ jobs:
     name: lint
     # `changes` is in the list so a failure in the decider cannot pass as "everything was skipped":
     # if it fails, this job fails with it.
-    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, phone-targets, tls-provider]
+    needs: [changes, fmt, clippy-default, clippy-features, doctest-default, doctest-features, rustdoc, embedded, sqlite-probe, sqlite-rusqlite-minimum, phone-targets, tls-provider]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -315,6 +330,7 @@ jobs:
             "rustdoc=${{ needs.rustdoc.result }}" \
             "embedded=${{ needs.embedded.result }}" \
             "sqlite-probe=${{ needs['sqlite-probe'].result }}" \
+            "sqlite-rusqlite-minimum=${{ needs['sqlite-rusqlite-minimum'].result }}" \
             "phone-targets=${{ needs['phone-targets'].result }}" \
             "tls-provider=${{ needs['tls-provider'].result }}"
           do

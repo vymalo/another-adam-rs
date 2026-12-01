@@ -39,10 +39,12 @@
 
 #![forbid(unsafe_code)]
 
+use std::cell::RefCell;
 use std::fmt;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use adam_core::store::{
@@ -98,6 +100,9 @@ struct Inner {
     /// moved owned into the blocking task (ADR 0101).
     conn: Arc<tokio::sync::Mutex<Connection>>,
     path: PathBuf,
+    /// The counter [`SqliteStore::trace_statements`] set, if any. A blocking call hands it to the thread that runs the
+    /// call (see [`TraceScope`]).
+    trace: adam_cell::Cell<Option<Arc<AtomicU64>>>,
     /// The exclusive advisory lock on `<path>.lock`, held for the life of the store. The operating
     /// system releases it when the process exits, so a killed process never leaves it held.
     _lock: Option<File>,
@@ -154,6 +159,7 @@ impl SqliteStore {
             inner: Arc::new(Inner {
                 conn: Arc::new(tokio::sync::Mutex::new(conn)),
                 path: path.to_path_buf(),
+                trace: adam_cell::Cell::new(None),
                 _lock: lock,
             }),
             sql: Arc::new(Sql::new("adam_")),
@@ -208,21 +214,18 @@ impl SqliteStore {
     /// # Errors
     ///
     /// SQLite refuses the callback.
-    pub async fn trace_statements(
-        &self,
-        counter: Arc<std::sync::atomic::AtomicU64>,
-    ) -> StoreResult<()> {
+    pub async fn trace_statements(&self, counter: Arc<AtomicU64>) -> StoreResult<()> {
+        self.inner.trace.set(Some(counter));
+        #[allow(clippy::unit_arg)]
+        // rusqlite 0.38's `trace_v2` returns `()`; `TraceResult` makes it a `Result`
         self.blocking(move |conn, _| {
+            // The same `fn` pointer every time: it carries no state, so it is a `fn(TraceEvent)` for rusqlite 0.38 and
+            // an `FnMut + Send + 'static` for 0.39 and later. The counter reaches it through `TraceScope`.
             conn.trace_v2(
                 rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
-                Some(move |event: rusqlite::trace::TraceEvent<'_>| {
-                    if let rusqlite::trace::TraceEvent::Stmt(_, text) = event
-                        && !text.starts_with("--")
-                    {
-                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    }
-                }),
+                Some(count_statement as fn(rusqlite::trace::TraceEvent<'_>)),
             )
+            .into_result()
             .map_err(classify)
         })
         .await
@@ -237,9 +240,69 @@ impl SqliteStore {
         let inner = self.inner.clone();
         let sql = self.sql.clone();
         let mut conn = Arc::clone(&inner.conn).lock_owned().await;
-        tokio::task::spawn_blocking(move || f(&mut conn, &sql))
-            .await
-            .map_err(StoreError::internal)?
+        let counter = inner.trace.get();
+        tokio::task::spawn_blocking(move || {
+            let _scope = TraceScope::enter(counter);
+            f(&mut conn, &sql)
+        })
+        .await
+        .map_err(StoreError::internal)?
+    }
+}
+
+/// What `Connection::trace_v2` returns: `()` in rusqlite 0.38, `Result<()>` from 0.39 on (verified 2026-12-01 in the
+/// sources of 0.38.0 and 0.41.1). Both end as one `Result`, so the code compiles on every version the crate accepts.
+trait TraceResult {
+    fn into_result(self) -> rusqlite::Result<()>;
+}
+
+impl TraceResult for () {
+    fn into_result(self) -> rusqlite::Result<()> {
+        Ok(())
+    }
+}
+
+impl TraceResult for rusqlite::Result<()> {
+    fn into_result(self) -> rusqlite::Result<()> {
+        self
+    }
+}
+
+thread_local! {
+    /// The counter of the blocking call this thread is running (ADR 0101: a `thread_local`, no lock).
+    static TRACE_COUNTER: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+}
+
+/// Makes the store's counter the thread's for the length of one blocking call.
+///
+/// rusqlite 0.38 takes a `fn` pointer for the trace callback, so the callback cannot capture the counter, and a
+/// statement event does not name its connection. SQLite runs the callback on the thread that steps the statement, and
+/// a store runs a call's statements on one blocking thread with its one connection locked, so the thread's counter is
+/// the counter of the store that is running the call: another store in the process never counts into it.
+struct TraceScope(Option<Arc<AtomicU64>>);
+
+impl TraceScope {
+    fn enter(counter: Option<Arc<AtomicU64>>) -> Self {
+        Self(TRACE_COUNTER.with(|slot| slot.replace(counter)))
+    }
+}
+
+impl Drop for TraceScope {
+    fn drop(&mut self) {
+        TRACE_COUNTER.with(|slot| *slot.borrow_mut() = self.0.take());
+    }
+}
+
+/// The trace callback: counts a top-level statement into the thread's counter.
+fn count_statement(event: rusqlite::trace::TraceEvent<'_>) {
+    if let rusqlite::trace::TraceEvent::Stmt(_, text) = event
+        && !text.starts_with("--")
+    {
+        TRACE_COUNTER.with(|slot| {
+            if let Some(counter) = slot.borrow().as_ref() {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+        });
     }
 }
 

@@ -152,9 +152,10 @@ rmcp = { version = "3.9", default-features = false }
 # `search_files` (adam-coder): a linear-time engine, with no backtracking and a size limit.
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "stream", "json", "query"] }
-# The SQLite store (adam-store-sqlite): bundled SQLite, on the minor cratestack-rusqlite uses
-# (0.41.1), so an application that links both has one libsqlite3-sys (ADR 0053 decision 2).
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled", "cache", "trace"] }
+# The SQLite store (adam-store-sqlite): bundled SQLite. A range, so an application that links the store beside another
+# crate's `rusqlite` (cratestack-rusqlite on 0.41, Servo on 0.38) has one libsqlite3-sys: Cargo picks the minor the
+# application accepts (ADR 0053 decision 2, amended 2026-12-01). This repository's lock stays on 0.41.1.
+rusqlite = { version = ">=0.38, <0.42", default-features = false, features = ["bundled", "cache", "trace"] }
 # The process-wide TLS provider (adam-env-kubernetes): kube builds its TLS configuration with it, and a binary whose tree enables both providers
 # (the coder's does) has to name one. Already in the tree under rustls.
 rustix = { version = "1", default-features = false }

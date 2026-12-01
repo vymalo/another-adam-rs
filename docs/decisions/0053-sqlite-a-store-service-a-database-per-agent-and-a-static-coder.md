@@ -174,6 +174,17 @@ What the pieces offer, checked on 2026-11-19:
    `ServeError::Connect` is a struct variant whose message names the backend (`connecting to Postgres`,
    `connecting to SQLite`), not a generic "connecting to the store".
 
+   *Amended 2026-12-01: `rusqlite` is a range, 0.38 to 0.41.* The owner approved it ("Yes, patch adam") so the phone's
+   agent loop can sit in `skyengpro/another-app`'s Cargo workspace beside Servo, which takes `rusqlite ^0.38`
+   (`libsqlite3-sys` 0.36) workspace-wide. The workspace now asks for `>=0.38, <0.42`; Cargo picks the minor the
+   application accepts, so an application still has one `libsqlite3-sys`, and this repository's lock stays on 0.41.1.
+   The only API that differs is `Connection::trace_v2` (*verified 2026-12-01* in the sources of 0.38.0 and 0.41.1:
+   0.38 is `&self`, takes `Option<fn(TraceEvent)>` and returns `()`; 0.41 is `&mut self`, takes `Option<F>` with
+   `F: FnMut + Send + 'static` and returns `Result<()>`). `SqliteStore::trace_statements` now passes a `fn` pointer,
+   which both accept, and reaches its counter through a thread-local set for the length of each blocking call. CI job
+   `sqlite-rusqlite-minimum` runs the store's tests on 0.38.0. The same range was taken by
+   `vymalo/another-agentic-system` #786.
+
 ### A store service
 
 4. **`Store` is served over CrateStack RPC with CBOR**, not gRPC: CrateStack does what this needs (above) and removed its
