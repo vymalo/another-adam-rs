@@ -724,7 +724,9 @@ and 8 for the request signature. Its items 1, 4, 5, 6 and 9 stand, with the chan
    or a `kid` or nonce of the wrong length is `Malformed`); the key (`UnknownKey`, `Revoked`); the signature over the
    rebuilt `Sig_structure` (`Invalid`); then the window. A request that differs in any member fails as `Invalid`:
    `TurnSignatureError::Mismatch` is gone, because a detached signature cannot say which member differs. The window
-   is 10 minutes after `iat` and 60 seconds before it. `sign_attached`, `verify_attached` and `request_payload` are
+   accepts an `iat` from 300 seconds before the verifier's clock to 60 seconds after it. A replay store keeps
+   `(kid, iat, nonce)` for 10 minutes; that is its retention, not an acceptance window (corrected the same day:
+   the first text of this amendment said 10 minutes after `iat`, and the code briefly accepted 600 s). `sign_attached`, `verify_attached` and `request_payload` are
    removed. `SignatureType::Request` stays, for adam's own bookkeeping, not the wire.
 9. **Test vectors.** adam's own vectors, test material only, are in `crates/adam-core/tests/vectors/` with the
    generator that writes and checks them: an Ed25519 key that signs itself (a device-style key), an Ed25519 run leaf
