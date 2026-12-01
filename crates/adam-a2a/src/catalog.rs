@@ -518,7 +518,7 @@ impl Catalog {
         response
     }
 
-    /// The route: merge it beside [`router`](crate::router), outside any authentication layer. The catalogue is public.
+    /// The route: merge it beside [`A2aServer::router`](crate::A2aServer::router), outside any authentication layer. The catalogue is public.
     pub fn router(&self) -> Router {
         Router::new()
             .route(WELL_KNOWN_PATH, any(serve))
