@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.12.0](https://github.com/vymalo/another-adam-rs/compare/v0.11.0...v0.12.0) (2026-12-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** ModelCall has path and query apart and prompt_nonce in place of prompt_jti; sign_request_at takes iat: u64 and an 8-byte nonce; body_sha256 returns the 32 bytes; VerifiedRequest changes; sign_attached, verify_attached, request_payload and TurnSignatureError::Mismatch are removed; PromptStatement::prompt_jti is replaced by prompt_nonce; MAX_PROMPT_JWS_BYTES is renamed MAX_PROMPT_SIGNATURE_BYTES; run-signer's person_and_jti is replaced by person_and_nonce.
+
+### Features
+
+* **a2a:** serve a public API catalogue at /.well-known/api-catalog ([#737](https://github.com/vymalo/another-adam-rs/issues/737)) ([9417aa4](https://github.com/vymalo/another-adam-rs/commit/9417aa4f9a918330366bff7fed37e72d7385ba7e))
+* **core:** sign model requests as a detached COSE_Sign1 ([#734](https://github.com/vymalo/another-adam-rs/issues/734)) ([6a2650c](https://github.com/vymalo/another-adam-rs/commit/6a2650c250c25ce4c6273274e4b5fb795bfacda6)), closes [#445](https://github.com/vymalo/another-adam-rs/issues/445)
+
+
+### Bug Fixes
+
+* **a2a:** cover ServeError::Catalog and list a2a.catalog in the coder chart ([#738](https://github.com/vymalo/another-adam-rs/issues/738)) ([c20f27f](https://github.com/vymalo/another-adam-rs/commit/c20f27fbfa8d695b35485dc3930923291d4f2cd0))
+* **adam-core:** accept a request signature 300 s back and 60 s ahead ([#736](https://github.com/vymalo/another-adam-rs/issues/736)) ([226958e](https://github.com/vymalo/another-adam-rs/commit/226958e46bfc3160a96a7c5a9f918f2f7cac1e1a))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-226958e ([74a1926](https://github.com/vymalo/another-adam-rs/commit/74a19264b15f3105303ee11f1b295c6b70d6a6f7))
+* **deploy:** bump coder to sha-6a2650c ([b4e816f](https://github.com/vymalo/another-adam-rs/commit/b4e816fe5a20948e7c705c1234c2316a3388c847))
+* **deploy:** bump coder to sha-f591137 ([b55f2f9](https://github.com/vymalo/another-adam-rs/commit/b55f2f9f5720276bb36196f91dbe0148d97ec7ea))
+
 ## [0.11.0](https://github.com/vymalo/another-adam-rs/compare/v0.10.1...v0.11.0) (2026-11-30)
 
 
