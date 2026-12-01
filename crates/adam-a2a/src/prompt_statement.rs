@@ -1,7 +1,8 @@
 //! `prompt-statement/v1`: the prompt statement and the person's envelope a message carries.
 //!
 //! A client that signs what a person asked sends, in the message's metadata under
-//! [`PROMPT_STATEMENT_EXTENSION`], `{"statement": "<JWS>", "user": "<JWS>"}` (`user` may be absent;
+//! [`PROMPT_STATEMENT_EXTENSION`], `{"statement": "<signature>", "user": "<signature>"}`, each a compact
+//! JWS or an untagged `COSE_Sign1` as base64url (`user` may be absent;
 //! on a device, which has no orchestrator, `statement` is absent and `user` is required).
 //! The agent keeps both with the run and every model call of the run carries them, byte for byte,
 //! as the headers `Prompt-Statement` and `Prompt-User-Signature` (adam ADR 0077). The agent checks
@@ -10,7 +11,7 @@
 //! * **Only an activated extension is read** ([`statement_of_request`]): a message whose request did
 //!   not name the extension carries nothing, whatever its metadata says.
 //! * **A malformed entry refuses the message.** A statement that is missing, not a string or not a
-//!   compact JWS, or an envelope that is not one, is an error naming the member and never its
+//!   signature of either form, or an envelope that is not one, is an error naming the member and never its
 //!   value. The message is not taken without it: a message that brings no values keeps the run's
 //!   current ones, so taking a broken entry as "none" would sign the new prompt with the old
 //!   statement.
@@ -24,10 +25,11 @@ use serde_json::Value;
 use crate::Caller;
 use crate::extensions::PROMPT_STATEMENT_EXTENSION;
 
-/// The member of the entry that carries the statement: `{"statement": "<JWS>"}`. Part of the wire.
+/// The member of the entry that carries the statement: `{"statement": "<signature>"}`. Part of the
+/// wire.
 pub const PROMPT_STATEMENT_MEMBER: &str = "statement";
 
-/// The member of the entry that carries the person's envelope: `{"user": "<JWS>"}`. Part of the
+/// The member of the entry that carries the person's envelope: `{"user": "<signature>"}`. Part of the
 /// wire; absent (or `null`) when the client has no envelope.
 pub const PROMPT_USER_MEMBER: &str = "user";
 
@@ -40,8 +42,8 @@ pub const PROMPT_USER_MEMBER: &str = "user";
 ///
 /// A sentence naming what is wrong, for `InvalidParams`: an entry that is not an object, a
 /// [`PROMPT_STATEMENT_MEMBER`] or a [`PROMPT_USER_MEMBER`] that is neither absent, `null` nor a
-/// string, neither of the two, or a value that is not a compact JWS of at most
-/// [`adam_model::MAX_PROMPT_JWS_BYTES`] bytes. It never quotes a value.
+/// string, neither of the two, or a value that is not a compact JWS or a `COSE_Sign1` of at most
+/// [`adam_model::MAX_PROMPT_SIGNATURE_BYTES`] bytes. It never quotes a value.
 pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptStatement>, String> {
     let Some(entry) = metadata.get(PROMPT_STATEMENT_EXTENSION) else {
         return Ok(None);

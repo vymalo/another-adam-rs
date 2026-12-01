@@ -9,10 +9,10 @@
 //!   it included); one that brings none keeps them; a malformed entry is refused and writes nothing.
 //! * A message whose request did not activate it, or that forges the payload key, sends neither.
 //! * Neither value is in any log line of the run, at any level, nor in an error's text.
-//! * With `SignedRequests` (ADR 0068, amended 2026-11-25) every call of the run, the root's, a local
-//!   subagent's and a session round's, carries a `Turn-Signature` that verifies over the request
-//!   the mock received and binds the statement's `jti` (or a device envelope's `nonce`); no
-//!   signature is in any log line.
+//! * With `SignedRequests` (ADR 0068, amended 2026-12-01) every call of the run, the root's, a local
+//!   subagent's and a session round's, carries a `Turn-Signature`, a detached `COSE_Sign1` that
+//!   verifies over the request the mock received and binds the 8-byte nonce of the COSE statement
+//!   (or of a device's COSE envelope); no signature is in any log line.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use adam_cell::Cell;
@@ -35,8 +35,6 @@ use adam_model::{DynModel, InjectedRun, SignedRequests, ToolSpec};
 use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_runtime::{BroadcastSink, Runtime, child_run_id};
 use async_trait::async_trait;
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use tokio::sync::{Notify, oneshot};
@@ -584,32 +582,21 @@ async fn without_the_activation_no_call_carries_either_header() {
 // The request signature
 // ---------------------------------------------------------------------------
 
-/// A statement whose attached payload names the prompt's `jti`; a device envelope whose header
-/// names its `nonce`. Shapes only.
-fn statement_with_jti(jti: &str) -> String {
-    format!(
-        "{}.{}.c3RhdGVtZW50LWo",
-        URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA"}"#),
-        URL_SAFE_NO_PAD.encode(format!(r#"{{"jti":"{jti}"}}"#))
-    )
-}
-
-fn device_envelope(nonce: &str) -> String {
-    format!(
-        "{}.{}.ZW52ZWxvcGUtZA",
-        URL_SAFE_NO_PAD.encode(format!(r#"{{"alg":"EdDSA","nonce":"{nonce}"}}"#)),
-        URL_SAFE_NO_PAD.encode(r#"{"typ":"prompt/v1"}"#)
-    )
+/// A COSE statement, or a device's COSE envelope, whose protected header carries `nonce`. Shapes
+/// only: not signed.
+fn cose_prompt(nonce: [u8; 8]) -> String {
+    adam_core::turn::testkit::prompt_signature(nonce, Some(b"facts"))
 }
 
 /// The `Turn-Signature` of each call to `prefix`, verified over the request the mock received:
-/// its `X-Run-Id`, method, target and exact body, and `prompt_jti`. The signatures, in order.
+/// its `X-Run-Id`, method, path, query and exact body, and the prompt's nonce. The signatures, in
+/// order.
 async fn signed_calls(
     server: &MockServer,
     prefix: &str,
     set: &KeySet,
     run: &str,
-    prompt_jti: &str,
+    prompt_nonce: [u8; 8],
 ) -> Vec<String> {
     let now = jiff::Timestamp::now().as_second();
     server
@@ -629,8 +616,9 @@ async fn signed_calls(
                     run,
                     method: r.method.as_str(),
                     path: r.url.path(),
+                    query: r.url.query(),
                     body: &r.body,
-                    prompt_jti: Some(prompt_jti),
+                    prompt_nonce: Some(prompt_nonce),
                 },
                 now,
             )
@@ -642,15 +630,17 @@ async fn signed_calls(
 
 fn assert_no_signature_logged(signatures: &[String]) {
     let text = String::from_utf8_lossy(&logs().get()).into_owned();
-    for jws in signatures {
-        let tail = jws.rsplit('.').next().unwrap();
-        assert!(!text.contains(tail), "a turn signature is in the logs");
+    for signature in signatures {
+        assert!(
+            !text.contains(signature.as_str()),
+            "a turn signature is in the logs"
+        );
     }
     assert!(!text.contains("PRIVATE KEY"));
 }
 
 /// The root's calls, the local subagent's and the session round's each carry a signature of that
-/// request, bound to the run and to the statement's `jti`.
+/// request, bound to the run and to the statement's nonce.
 #[tokio::test]
 async fn every_model_call_of_the_run_is_signed() {
     let keys = <dyn TurnKeys>::ephemeral().unwrap();
@@ -683,7 +673,7 @@ async fn every_model_call_of_the_run_is_signed() {
     script(&rig.server, "helper", vec![text("helper done")]).await;
 
     let who = signing(&token);
-    let entry = json!({"statement": statement_with_jti("jti-root-1"), "user": USER_A});
+    let entry = json!({"statement": cose_prompt([0x51; 8]), "user": cose_prompt([0x52; 8])});
     let task = rig
         .backend
         .submit(who.clone(), message("go", "m-1", Some(entry)), None, None)
@@ -695,9 +685,9 @@ async fn every_model_call_of_the_run_is_signed() {
     worker.await.ok();
 
     let run = root_run.to_string();
-    let root = signed_calls(&rig.server, "root", &set, &run, "jti-root-1").await;
-    let child = signed_calls(&rig.server, "child", &set, &run, "jti-root-1").await;
-    let helper = signed_calls(&rig.server, "helper", &set, &run, "jti-root-1").await;
+    let root = signed_calls(&rig.server, "root", &set, &run, [0x51; 8]).await;
+    let child = signed_calls(&rig.server, "child", &set, &run, [0x51; 8]).await;
+    let helper = signed_calls(&rig.server, "helper", &set, &run, [0x51; 8]).await;
     assert_eq!((root.len(), child.len(), helper.len()), (4, 1, 1));
     let mut all: Vec<String> = root.into_iter().chain(child).chain(helper).collect();
     assert_no_signature_logged(&all);
@@ -707,7 +697,7 @@ async fn every_model_call_of_the_run_is_signed() {
 }
 
 /// A device's envelope alone: every call carries it, no statement, and the signature binds the
-/// envelope's `nonce`.
+/// envelope's nonce.
 #[tokio::test]
 async fn a_device_envelope_alone_is_sent_and_its_nonce_is_signed() {
     let keys = <dyn TurnKeys>::ephemeral().unwrap();
@@ -716,7 +706,7 @@ async fn a_device_envelope_alone_is_sent_and_its_nonce_is_signed() {
     script(&rig.server, "root", vec![text("done")]).await;
     let token = format!("token-{}", RunId::new());
     let who = signing(&token);
-    let envelope = device_envelope("bm9uY2UtZGV2aWNl");
+    let envelope = cose_prompt([0xde; 8]);
     let task = rig
         .backend
         .submit(
@@ -736,7 +726,7 @@ async fn a_device_envelope_alone_is_sent_and_its_nonce_is_signed() {
         heads(&rig.server, "root").await,
         vec![(None, Some(envelope), Some(task.id.clone()))]
     );
-    let signatures = signed_calls(&rig.server, "root", &set, &task.id, "bm9uY2UtZGV2aWNl").await;
+    let signatures = signed_calls(&rig.server, "root", &set, &task.id, [0xde; 8]).await;
     assert_eq!(signatures.len(), 1);
     assert_no_signature_logged(&signatures);
 }

@@ -16,4 +16,4 @@ pub use error::{EX_CONFIG, EX_OSERR, SignerError, exit_code};
 pub use issuer::IssuerFactory;
 pub use keyrings::{Keyrings, Refusal};
 pub use proxy::{Signer, run, serve};
-pub use statement::{PromptIdentity, StatementError, person_and_jti};
+pub use statement::{PromptIdentity, StatementError, person_and_nonce};

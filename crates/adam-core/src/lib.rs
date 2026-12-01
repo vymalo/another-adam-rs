@@ -4,6 +4,7 @@
 //! [`store::Store`]) that every backend adapter implements, so a developer can
 //! pick Postgres, MongoDB, or their own storage without touching agent code.
 
+pub(crate) mod cbor;
 pub mod jcs;
 pub mod secrets;
 pub mod store;

@@ -17,6 +17,10 @@ certified for that run, when the host gives run keys
 ([ADR 0086](0086-a-run-signs-its-model-requests-with-a-certificate.md)). The history keeps the process `TurnKeys`; nothing
 else changes. See *Amended 2026-11-28 (the run's certificate)* at the end.
 
+*Amended 2026-12-01 (the request signature as COSE):* the bytes of `Turn-Signature` change. A model request is now
+signed as a detached `COSE_Sign1` over deterministic CBOR, its key named by an 8-byte id, and no longer as an attached
+JWS. The history signatures do not change. See *Amended 2026-12-01 (the request signature as COSE)* at the end.
+
 It has two parts. **Part 1 is not decided here**: adam carries every opaque member a provider attaches (Gemini 3's
 `thought_signature` in a tool call's `extra_content`) byte for byte, sends it back only to the model that made it, and
 drops it when a run changes model; that is [adam-rs#322](https://github.com/vymalo/another-adam-rs/issues/322), built
@@ -673,3 +677,63 @@ signature "is not built", lines above and in *Amended 2026-11-27*) is now closed
    fails the run `Corrupt` with neither effect run, and a store that drops the signature of a write fails the run too
    (`tests/common/stripping.rs` wraps a store to answer stripped entries; the testkit's altered cases mutate a local clone
    and so exercise `verify_step`, not a store).
+
+## Amended 2026-12-01 (the request signature as COSE)
+
+The verifier that adam's signed requests go to now reads a different form, and every request signed in the form of
+*Amended 2026-11-25 (the request signature)* is refused there as malformed
+([#445](https://github.com/vymalo/another-adam-rs/issues/445)). This amendment replaces that amendment's items 2, 3, 7
+and 8 for the request signature. Its items 1, 4, 5, 6 and 9 stand, with the changes said below. The history signatures
+(`adam-turn/v1`, `adam-head/v1`, `adam-step/v1`) do not change: they stay detached EdDSA JWS over RFC 8785.
+
+1. **The form.** `Turn-Signature` carries the base64url (no padding) of an untagged `COSE_Sign1` (RFC 9052 §4.2):
+   `[protected, {}, null, signature]`. The payload is detached (`null`), the unprotected header is the empty map, and
+   the signature is 64 bytes. There is no CBOR tag in front.
+2. **The protected header** is exactly `{4: kid, 15: {6: iat, 7: nonce}}`. Label 15 is the CWT Claims parameter
+   (RFC 9597). `kid` is 8 bytes, `iat` an unsigned integer in seconds, and `nonce` 8 random bytes (it was 16). There is
+   no `alg`, `typ` or `x5c`: the verifier finds the key by `kid`.
+3. **What is signed** is the `Sig_structure` `["Signature1", protected, external_aad, h'']`. `external_aad` is the
+   deterministic array `[1, 3, alg, run, method, path, query or null, sha256(body), prompt_nonce]`: the format's
+   version, the use (a turn signature), the key's algorithm, the run (`X-Run-Id`), the method, the path and the query
+   as sent (the query `null` when the target has no `?`), the 32-byte SHA-256 of the exact body, and the prompt's
+   8-byte nonce. The verifier rebuilds it from the request; the signer never sends it.
+4. **The algorithm is the key's.** Ed25519 is `-19` and ECDSA P-256 (`r || s`) is `-9`, the fully specified
+   identifiers of RFC 9864 (*verified* 2026-12-01, RFC 9864 section 4.2.1, rfc-editor.org). `TurnKeys::sign` gives Ed25519
+   signatures, so adam always writes `-19`. `SignatureAlgorithm::P256` exists so that the encoder, and its test vector,
+   cover the other key type a verifier accepts.
+5. **Deterministic CBOR** (RFC 8949 §4.2.1): shortest-form integers and lengths, definite lengths, map keys sorted by
+   their encoded bytes and never repeated, no floats, no tags, no simple values but `true`, `false` and `null`. adam
+   writes it with a small encoder of just these types (`crates/adam-core/src/cbor.rs`), not a crate, so the meaning of
+   "deterministic" is this file's. Its decoder refuses anything else, and re-encodes what it read and compares.
+6. **The key's 8-byte id.** For a key a certificate names, the first 8 bytes of the SHA-256 of the leaf's DER
+   (`CertificateChain::cose_kid`). For a key named by its id alone (a file key with no certificate), the first 8 bytes
+   of the SHA-256 of the id's text (`CoseKid::of_key_id`). That is adam's own rule: a verifier that finds keys by their
+   certificate knows no such key. `KeyIdentity::cose_kid` gives it. **`TurnKeys` gains no method**: the identity it
+   already returns carries what the id is made from. A key set finds a key by its 8-byte id (`KeySet::by_cose_kid`).
+   An adapter whose key a certificate names registers the id with the key (`KeySet::insert_certified`), and the
+   conformance case `a_request_signature_names_the_key_by_its_8_byte_id` holds every adapter to it. No chain travels on
+   a request.
+7. **The prompt's nonce replaces `prompt_jti`.** It is the 8-byte nonce in the protected header of the prompt
+   statement, or, on a device with no statement, of the person's envelope (`PromptStatement::prompt_nonce`). Only a
+   prompt value in the COSE form has one: with turn keys, a run whose prompt value is a JWS is refused before its call
+   is sent (`InvalidRequest`), as an unreadable `jti` was. A run with no prompt value still writes `null` (item 5 of
+   the 2026-11-25 amendment). `PromptStatement` keeps a value in either form and sends it byte for byte
+   ([ADR 0077](0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md), *Amended 2026-12-01*).
+8. **`verify_request`** reads the same form and checks, in order: the form (any of the faults above, an attached
+   payload, a non-empty unprotected header, an explicit `alg`, another label or claim, a tag, non-deterministic bytes,
+   or a `kid` or nonce of the wrong length is `Malformed`); the key (`UnknownKey`, `Revoked`); the signature over the
+   rebuilt `Sig_structure` (`Invalid`); then the window. A request that differs in any member fails as `Invalid`:
+   `TurnSignatureError::Mismatch` is gone, because a detached signature cannot say which member differs. The window
+   is 10 minutes after `iat` and 60 seconds before it. `sign_attached`, `verify_attached` and `request_payload` are
+   removed. `SignatureType::Request` stays, for adam's own bookkeeping, not the wire.
+9. **Test vectors.** adam's own vectors, test material only, are in `crates/adam-core/tests/vectors/` with the
+   generator that writes and checks them: an Ed25519 key that signs itself (a device-style key), an Ed25519 run leaf
+   under a test root (a cloud-style key), and a P-256 leaf. The signer gives the Ed25519 strings byte for byte, and
+   the encoder gives every case's `external_aad` and `Sig_structure`, the P-256 one included. Sixteen messages of a
+   wrong form, each signed validly, are refused. The vectors of 2026-11-25 (`tests/fixtures/request-signature/`) are
+   removed with the form they described.
+10. **The run signer sidecar (a known gap).** `run-signer` names the run's leaf by the person a JWS statement's `sub`
+    gives. A COSE statement does not carry the person: its verifier knows it. So the sidecar still reads the person
+    from a JWS statement and signs with the prompt's nonce `null`, which a verifier of the COSE form refuses with the
+    JWS statement itself; a COSE statement is refused by the sidecar for naming no person. Where the sidecar takes the
+    person from is not decided here.

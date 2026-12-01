@@ -1,65 +1,72 @@
-//! The request signature: adam's signature of **one model request** as it sends it
-//! (`adam-request/v1`, [ADR 0068], *Amended 2026-11-25 (the request signature)*), carried in the
-//! header [`TURN_SIGNATURE_HEADER`].
+//! The request signature: adam's signature of **one model request** as it sends it, carried in the
+//! header [`TURN_SIGNATURE_HEADER`] ([ADR 0068], *Amended 2026-12-01 (the request signature as
+//! COSE)*).
 //!
-//! The payload is the RFC 8785 form of
-//! `{typ, run, method, path, body_sha256, prompt_jti, iat, nonce}` and rides **attached**
-//! ([`sign_attached`]): whoever verifies it cannot rebuild `iat` and `nonce` from the request.
+//! It is a detached `COSE_Sign1` ([`cose_header`](super::cose_header)): the protected header
+//! `{4: kid, 15: {6: iat, 7: nonce}}`, an empty unprotected header, the payload `null`, and a
+//! 64-byte signature over the RFC 9052 `Sig_structure`
+//!
+//! ```text
+//! ["Signature1", protected, external_aad, h'']
+//! external_aad = [1, 3, alg, run, method, path, query or null, sha256(body), prompt_nonce]
+//! ```
+//!
+//! `1` is the format's version and `3` its use (a turn signature). `alg` is the key's (`-19` for
+//! Ed25519, `-9` for P-256), never sent. The verifier rebuilds `external_aad` from the request, so
+//! the message carries only the header and the signature.
 //!
 //! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::fmt;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::form::{SignatureType, TurnSignatureError, sign_attached, verify_attached};
-use super::{KeyId, KeySet, TurnKeyError, TurnKeys};
-use crate::jcs::canonicalize;
+use super::cose::{
+    COSE_NONCE_LEN, CoseHeader, CoseKid, CoseSign1, SignatureAlgorithm, sig_structure,
+};
+use super::form::{MAX_SIGNATURE_LEN, TurnSignatureError};
+use super::{KeyId, KeySet, Signature, TurnKeyError, TurnKeys};
+use crate::cbor::{self, Item};
 
 /// The header a signed model request carries its signature in.
 pub const TURN_SIGNATURE_HEADER: &str = "Turn-Signature";
 
-/// The bytes of a request signature's `nonce`, before base64url.
-pub const REQUEST_NONCE_LEN: usize = 16;
+/// The bytes of a request signature's nonce.
+pub const REQUEST_NONCE_LEN: usize = COSE_NONCE_LEN;
 
-/// How old a request signature's `iat` may be, in seconds, when it is verified.
-pub const REQUEST_MAX_AGE_SECS: i64 = 300;
+/// How old a request signature's `iat` may be, in seconds, when it is verified: 10 minutes.
+pub const REQUEST_MAX_AGE_SECS: i64 = 600;
 
 /// How far ahead of the verifier's clock a request signature's `iat` may be, in seconds.
 pub const REQUEST_MAX_SKEW_SECS: i64 = 60;
 
-/// The members of a request signature's payload, sorted as RFC 8785 writes them.
-const MEMBERS: [&str; 8] = [
-    "body_sha256",
-    "iat",
-    "method",
-    "nonce",
-    "path",
-    "prompt_jti",
-    "run",
-    "typ",
-];
+/// The first member of `external_aad`: the format's version.
+const FORMAT_VERSION: u64 = 1;
+
+/// The second member of `external_aad`: the use, a turn signature.
+const USE_TURN: u64 = 3;
 
 /// One model request as adam sends it: what a request signature covers.
 ///
 /// `Debug` shows the run, the method, the path and the body's length: never the body, which
-/// holds the prompt.
+/// holds the prompt, nor the query.
 #[derive(Clone, Copy)]
 pub struct ModelCall<'a> {
     /// The root run the request belongs to: the value of `X-Run-Id` beside it.
     pub run: &'a str,
     /// The HTTP method, upper case (`POST`).
     pub method: &'a str,
-    /// The request target as sent: the path and the query (`/v1/responses`).
+    /// The path as sent (`/v1/responses`), without the query.
     pub path: &'a str,
+    /// The query as sent, without its `?`; `None` when the request target has no `?`.
+    pub query: Option<&'a str>,
     /// The body's exact bytes.
     pub body: &'a [u8],
-    /// The `jti` of the run's prompt statement, or the `nonce` of the person's envelope when there
-    /// is no statement; `None` when the run has neither, written as JSON `null`.
-    pub prompt_jti: Option<&'a str>,
+    /// The 8-byte nonce of the prompt signature the request belongs to: the statement's, or on a
+    /// device the person's envelope's. `None` when the run has neither, written as CBOR `null`
+    /// (adam's choice: a verifier that requires a prompt refuses such a call for the missing
+    /// prompt header).
+    pub prompt_nonce: Option<[u8; COSE_NONCE_LEN]>,
 }
 
 impl fmt::Debug for ModelCall<'_> {
@@ -68,30 +75,42 @@ impl fmt::Debug for ModelCall<'_> {
             .field("run", &self.run)
             .field("method", &self.method)
             .field("path", &self.path)
+            .field("query", &self.query.map(|_| "[set]"))
             .field("body_len", &self.body.len())
-            .field("prompt_jti", &self.prompt_jti.map(|_| "[set]"))
+            .field("prompt_nonce", &self.prompt_nonce.map(|_| "[set]"))
             .finish()
     }
 }
 
-/// The base64url (no padding) SHA-256 of `body`: the payload's `body_sha256`.
-pub fn body_sha256(body: &[u8]) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(body))
+/// The SHA-256 of `body`: the `external_aad`'s eighth member.
+pub fn body_sha256(body: &[u8]) -> [u8; 32] {
+    Sha256::digest(body).into()
 }
 
-/// The RFC 8785 bytes of the payload of `request`, signed at `iat` (seconds since the epoch) with
-/// the base64url `nonce`.
-pub fn request_payload(request: &ModelCall<'_>, iat: i64, nonce: &str) -> Vec<u8> {
-    canonicalize(&json!({
-        "typ": SignatureType::Request.typ(),
-        "run": request.run,
-        "method": request.method,
-        "path": request.path,
-        "body_sha256": body_sha256(request.body),
-        "prompt_jti": request.prompt_jti,
-        "iat": iat,
-        "nonce": nonce,
-    }))
+/// The deterministic CBOR of a request signature's `external_aad` for `call` under a key of `alg`:
+/// `[1, 3, alg, run, method, path, query or null, sha256(body), prompt_nonce or null]`.
+pub fn request_external_aad(alg: SignatureAlgorithm, call: &ModelCall<'_>) -> Vec<u8> {
+    cbor::encode(&Item::Array(vec![
+        Item::Uint(FORMAT_VERSION),
+        Item::Uint(USE_TURN),
+        Item::int(alg.cose()),
+        Item::text(call.run),
+        Item::text(call.method),
+        Item::text(call.path),
+        call.query.map_or(Item::Null, Item::text),
+        Item::bytes(&body_sha256(call.body)),
+        call.prompt_nonce.map_or(Item::Null, |n| Item::bytes(&n)),
+    ]))
+}
+
+/// The bytes a request signature signs: the `Sig_structure` `["Signature1", protected,
+/// external_aad, h'']` of `call` under the protected header `protected` and a key of `alg`.
+pub fn request_signed_bytes(
+    alg: SignatureAlgorithm,
+    protected: &[u8],
+    call: &ModelCall<'_>,
+) -> Vec<u8> {
+    sig_structure(protected, &request_external_aad(alg, call), &[])
 }
 
 /// Sign `request` with the current key of `keys`, now, with a new random nonce: the value of the
@@ -100,19 +119,23 @@ pub fn request_payload(request: &ModelCall<'_>, iat: i64, nonce: &str) -> Vec<u8
 /// # Errors
 ///
 /// [`TurnKeyError`] from the keys, and [`TurnKeyError::Unavailable`] when the system gives no
-/// random numbers.
+/// random numbers or the clock is before 1970.
 pub async fn sign_request(
     keys: &(impl TurnKeys + ?Sized),
     request: &ModelCall<'_>,
 ) -> Result<String, TurnKeyError> {
     let mut nonce = [0_u8; REQUEST_NONCE_LEN];
     getrandom::fill(&mut nonce).map_err(|_| TurnKeyError::Unavailable("no randomness".into()))?;
-    let iat = jiff::Timestamp::now().as_second();
+    let iat = u64::try_from(jiff::Timestamp::now().as_second())
+        .map_err(|_| TurnKeyError::Unavailable("the clock is before 1970".into()))?;
     sign_request_at(keys, request, iat, nonce).await
 }
 
-/// [`sign_request`] with a given `iat` and `nonce`: for a test vector, never for a real request
-/// (a repeated nonce is a replay).
+/// [`sign_request`] with a given `iat` (seconds since the epoch) and `nonce`: for a test vector,
+/// never for a real request (a repeated nonce is a replay).
+///
+/// The key is named by [`KeyIdentity::cose_kid`](super::KeyIdentity::cose_kid); the algorithm is
+/// Ed25519, the only kind of key [`TurnKeys`] signs with. No certificate travels with it.
 ///
 /// # Errors
 ///
@@ -120,96 +143,87 @@ pub async fn sign_request(
 pub async fn sign_request_at(
     keys: &(impl TurnKeys + ?Sized),
     request: &ModelCall<'_>,
-    iat: i64,
+    iat: u64,
     nonce: [u8; REQUEST_NONCE_LEN],
 ) -> Result<String, TurnKeyError> {
-    let payload = request_payload(request, iat, &URL_SAFE_NO_PAD.encode(nonce));
-    sign_attached(keys, SignatureType::Request, &payload).await
+    let current = keys.current().await?;
+    let protected = CoseHeader {
+        kid: current.identity.cose_kid(),
+        iat,
+        nonce,
+    }
+    .to_bytes();
+    let signed = request_signed_bytes(SignatureAlgorithm::Ed25519, &protected, request);
+    let signature = keys.sign(current.kid(), &signed).await?;
+    Ok(CoseSign1::write(&protected, None, &signature.to_bytes()))
 }
 
 /// What a verified request signature says beyond the request it covers.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedRequest {
-    /// The key that made it.
+    /// The key that made it, as the key set names it.
     pub kid: KeyId,
+    /// The 8-byte id the signature named the key by.
+    pub cose_kid: CoseKid,
     /// When adam signed, in seconds since the epoch.
-    pub iat: i64,
-    /// Its nonce, base64url: with the key, what a replay store remembers.
-    pub nonce: String,
+    pub iat: u64,
+    /// Its nonce: with the key and `iat`, what a replay store remembers.
+    pub nonce: [u8; REQUEST_NONCE_LEN],
 }
 
-/// Verify that `jws` is adam's signature of `request` by a key of `set`, at `now` (seconds since
-/// the epoch), in the order the shared prompt-signature contract checks it: the form, the key and
-/// the signature; then each member against the request (`run`, `method`, `path`, `body_sha256`,
-/// `prompt_jti`); then `iat` within [`REQUEST_MAX_AGE_SECS`] before and [`REQUEST_MAX_SKEW_SECS`]
-/// after `now`. A replay store is the verifier's, not this function's.
-///
-/// Trusting a certificate chain in the header (`x5c`) is the verifier's too: this verifies by the
-/// header's `kid` against `set`.
+/// Verify that `signature` is adam's signature of `request` by a key of `set`, at `now` (seconds
+/// since the epoch): the form, then the key ([`KeySet::by_cose_kid`]), then the signature over the
+/// `Sig_structure` rebuilt from `request` (Ed25519, the key set's only kind), then `iat` within
+/// [`REQUEST_MAX_AGE_SECS`] before and [`REQUEST_MAX_SKEW_SECS`] after `now`. A replay store is
+/// the verifier's, not this function's.
 ///
 /// # Errors
 ///
-/// [`TurnSignatureError`]: `Malformed` for anything but the form adam writes (a payload that is not
-/// the RFC 8785 form of exactly its eight members, a nonce that is not 16 bytes), the key and
-/// signature errors of [`verify_attached`], [`Mismatch`](TurnSignatureError::Mismatch) naming the
-/// first member that differs, and [`Expired`](TurnSignatureError::Expired).
+/// [`TurnSignatureError`]: `Malformed` for anything but the form adam writes (not base64url without
+/// padding, a tag in front, not deterministic CBOR, an attached payload, a non-empty unprotected
+/// header, a protected header that is not exactly `{4: kid, 15: {6: iat, 7: nonce}}`, an explicit
+/// `alg`, a `kid` or nonce that is not 8 bytes, a signature that is not 64 bytes), `TooLong`,
+/// `UnknownKey` (named by the 8-byte id in hex) and `Revoked`, `Invalid` for a request that
+/// differs from the one signed in any member, and `Expired`.
 pub fn verify_request(
     set: &KeySet,
-    jws: &str,
+    signature: &str,
     request: &ModelCall<'_>,
     now: i64,
 ) -> Result<VerifiedRequest, TurnSignatureError> {
-    let (kid, payload) = verify_attached(set, SignatureType::Request, jws)?;
-    let value: Value =
-        serde_json::from_slice(&payload).map_err(|_| TurnSignatureError::Malformed)?;
-    let Value::Object(map) = &value else {
-        return Err(TurnSignatureError::Malformed);
-    };
-    if canonicalize(&value) != payload
-        || map.len() != MEMBERS.len()
-        || !MEMBERS.iter().all(|m| map.contains_key(*m))
-    {
+    if signature.len() > MAX_SIGNATURE_LEN {
+        return Err(TurnSignatureError::TooLong);
+    }
+    let message = CoseSign1::read(signature)?;
+    if message.payload.is_some() {
         return Err(TurnSignatureError::Malformed);
     }
-    let text = |name: &str| map.get(name).and_then(Value::as_str);
-    if text("typ") != Some(SignatureType::Request.typ()) {
-        return Err(TurnSignatureError::WrongType);
-    }
-    let iat = map
-        .get("iat")
-        .and_then(Value::as_i64)
-        .ok_or(TurnSignatureError::Malformed)?;
-    let nonce = text("nonce")
-        .filter(|n| {
-            URL_SAFE_NO_PAD
-                .decode(n)
-                .is_ok_and(|b| b.len() == REQUEST_NONCE_LEN)
-        })
-        .ok_or(TurnSignatureError::Malformed)?
-        .to_owned();
-    let prompt_jti = match map.get("prompt_jti") {
-        Some(Value::Null) => None,
-        Some(Value::String(jti)) => Some(jti.as_str()),
-        _ => return Err(TurnSignatureError::Malformed),
-    };
-    let digest = body_sha256(request.body);
-    for (member, wanted) in [
-        ("run", request.run),
-        ("method", request.method),
-        ("path", request.path),
-        ("body_sha256", digest.as_str()),
-    ] {
-        if text(member) != Some(wanted) {
-            return Err(TurnSignatureError::Mismatch { member });
-        }
-    }
-    if prompt_jti != request.prompt_jti {
-        return Err(TurnSignatureError::Mismatch {
-            member: "prompt_jti",
+    let header = message.header;
+    let Some(kid) = set.by_cose_kid(&header.kid).cloned() else {
+        return Err(TurnSignatureError::UnknownKey {
+            kid: KeyId::new(header.kid.to_hex()).map_err(|_| TurnSignatureError::Malformed)?,
         });
+    };
+    if set.is_revoked(&kid) {
+        return Err(TurnSignatureError::Revoked { kid });
     }
-    if iat < now - REQUEST_MAX_AGE_SECS || iat > now + REQUEST_MAX_SKEW_SECS {
+    let Some(key) = set.key(&kid) else {
+        return Err(TurnSignatureError::UnknownKey { kid });
+    };
+    let signed = request_signed_bytes(SignatureAlgorithm::Ed25519, &message.protected, request);
+    if !key.verifies(&signed, &Signature::from_bytes(message.signature)) {
+        return Err(TurnSignatureError::Invalid { kid });
+    }
+    let iat = i64::try_from(header.iat).map_err(|_| TurnSignatureError::Expired)?;
+    if iat < now.saturating_sub(REQUEST_MAX_AGE_SECS)
+        || iat > now.saturating_add(REQUEST_MAX_SKEW_SECS)
+    {
         return Err(TurnSignatureError::Expired);
     }
-    Ok(VerifiedRequest { kid, iat, nonce })
+    Ok(VerifiedRequest {
+        kid,
+        cose_kid: header.kid,
+        iat: header.iat,
+        nonce: header.nonce,
+    })
 }

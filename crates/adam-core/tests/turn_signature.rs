@@ -618,7 +618,7 @@ impl TurnKeys for WithChain {
 
     async fn key_set(&self) -> Result<Arc<KeySet>, TurnKeyError> {
         let mut set = KeySet::new();
-        set.insert(self.chain.kid().clone(), self.inner.public_key())
+        set.insert_certified(&self.chain, self.inner.public_key())
             .map_err(|e| TurnKeyError::Unavailable(Box::new(e)))?;
         Ok(Arc::new(set))
     }

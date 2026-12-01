@@ -367,10 +367,7 @@ impl RunKeyring {
             ));
         }
         let set = KeySet::new()
-            .with_key(
-                chain.kid().clone(),
-                PublicKey::from_verifying(key.verifying_key()),
-            )
+            .with_certified(&chain, PublicKey::from_verifying(key.verifying_key()))
             .map_err(|why| RunKeyError::Chain(Box::new(why)))?;
         Ok(Live {
             key,
@@ -739,10 +736,7 @@ mod tests {
         let live = Live {
             set: Arc::new(
                 KeySet::new()
-                    .with_key(
-                        chain.kid().clone(),
-                        PublicKey::from_verifying(key.verifying_key()),
-                    )
+                    .with_certified(&chain, PublicKey::from_verifying(key.verifying_key()))
                     .unwrap(),
             ),
             chain,

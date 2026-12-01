@@ -1,8 +1,8 @@
-//! Every model request signed (ADR 0068, amended 2026-11-25): a client whose credentials are
+//! Every model request signed (ADR 0068, amended 2026-12-01): a client whose credentials are
 //! `SignedRequests` sends `Turn-Signature` on every call, streamed or not, the retry after a `401`
 //! included, and what the mock server received verifies with the key set: the run of `X-Run-Id`,
-//! the method, the request target and the SHA-256 of the exact body it got. A client that cannot
-//! sign sends nothing.
+//! the method, the path, the query, the SHA-256 of the exact body it got and the prompt's nonce. A
+//! client that cannot sign sends nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::sync::Arc;
@@ -14,8 +14,6 @@ use adam_model::{
     SignedRequests,
 };
 use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::StreamExt;
 use secrecy::SecretString;
 use serde_json::json;
@@ -24,12 +22,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const ROOT: &str = "run-root-signed";
 
-fn statement(jti: &str) -> String {
-    format!(
-        "{}.{}.c2ln",
-        URL_SAFE_NO_PAD.encode(r#"{"alg":"EdDSA"}"#),
-        URL_SAFE_NO_PAD.encode(format!(r#"{{"jti":"{jti}"}}"#))
-    )
+/// A COSE statement whose header carries `nonce`: shape only, not signed.
+fn statement(nonce: [u8; 8]) -> String {
+    adam_core::turn::testkit::prompt_signature(nonce, Some(b"facts"))
 }
 
 fn answer() -> ResponseTemplate {
@@ -51,26 +46,23 @@ fn sse() -> ResponseTemplate {
 }
 
 /// Every received request carries a `Turn-Signature` that verifies over what was received.
-fn assert_signed(requests: &[wiremock::Request], set: &KeySet, prompt_jti: Option<&str>) {
+fn assert_signed(requests: &[wiremock::Request], set: &KeySet, prompt_nonce: Option<[u8; 8]>) {
     let now = jiff::Timestamp::now().as_second();
     let mut nonces = Vec::new();
     for r in requests {
         let text = |name: &str| r.headers.get(name).map(|v| v.to_str().unwrap().to_owned());
         let jws = text("turn-signature").expect("every call is signed");
         let run = text("x-run-id").expect("every call names its run");
-        let target = match r.url.query() {
-            Some(q) => format!("{}?{q}", r.url.path()),
-            None => r.url.path().to_owned(),
-        };
         let verified = verify_request(
             set,
             &jws,
             &ModelCall {
                 run: &run,
                 method: r.method.as_str(),
-                path: &target,
+                path: r.url.path(),
+                query: r.url.query(),
                 body: &r.body,
-                prompt_jti,
+                prompt_nonce,
             },
             now,
         )
@@ -106,7 +98,7 @@ async fn every_call_carries_a_signature_of_the_request_as_sent() {
             let mut req = ModelRequest::new("gw-model");
             Arc::make_mut(&mut req.messages).push(Message::user_text(format!("{words} é 😀")));
             req.run = Some(ROOT.to_owned());
-            req.prompt_statement = Some(PromptStatement::new(statement("jti-9"), None).unwrap());
+            req.prompt_statement = Some(PromptStatement::new(statement([9; 8]), None).unwrap());
             if streaming {
                 let _: Vec<_> = client.stream(req).await.unwrap().collect().await;
             } else {
@@ -115,7 +107,7 @@ async fn every_call_carries_a_signature_of_the_request_as_sent() {
         }
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 2);
-        assert_signed(&requests, &set, Some("jti-9"));
+        assert_signed(&requests, &set, Some([9; 8]));
     }
 }
 

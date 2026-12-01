@@ -1,6 +1,6 @@
 //! Every model request signed: [`SignedRequests`] wraps the credentials of a model client and adds
-//! adam's request signature ([`TURN_SIGNATURE_HEADER`], `adam-request/v1`) to each call
-//! ([ADR 0068], *Amended 2026-11-25 (the request signature)*).
+//! adam's request signature ([`TURN_SIGNATURE_HEADER`], a detached `COSE_Sign1`) to each call
+//! ([ADR 0068], *Amended 2026-12-01 (the request signature as COSE)*).
 //!
 //! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
 
@@ -29,17 +29,18 @@ use crate::{
 /// |---|---|
 /// | `X-Run-Id` | the call's root run ([`CredentialRequest::run`]) |
 /// | `Prompt-Statement`, `Prompt-User-Signature` | the run's values, when it has them, byte for byte ([`PromptStatement`](crate::PromptStatement)) |
-/// | `Turn-Signature` | adam's signature of this request: its run, method, request target, the SHA-256 of its exact body, the prompt's id, the time and a nonce, signed by the [`KeySource`] ([`adam_core::turn::sign_request`]) |
+/// | `Turn-Signature` | adam's signature of this request: a detached `COSE_Sign1` over its run, method, path, query, the SHA-256 of its exact body and the prompt's 8-byte nonce, with the time and a nonce in its header, signed by the [`KeySource`] ([`adam_core::turn::sign_request`]) |
 ///
 /// Each call and each attempt is signed anew, so a retry after a `401` carries a new signature. The
-/// key is named as the source names it: by `kid`, or by a certificate chain, which the header then
-/// carries as `x5c` ([`KeySource`]).
+/// key is named by its 8-byte id ([`KeyIdentity::cose_kid`](adam_core::turn::KeyIdentity::cose_kid)):
+/// for a key a certificate names, the first 8 bytes of the SHA-256 of the leaf. No chain travels
+/// with the call.
 ///
 /// **It fails closed**: a call it cannot sign is not sent. A call that names no run, a URL with no
-/// request target, a prompt statement whose id cannot be read ([`PromptStatement::prompt_jti`](crate::PromptStatement::prompt_jti))
+/// request target, a prompt statement with no 8-byte nonce (a JWS, [`PromptStatement::prompt_nonce`](crate::PromptStatement::prompt_nonce))
 /// is [`ModelError::InvalidRequest`]; keys that cannot be reached are a transient error (the call is
 /// retried as a model outage is); keys that refuse are [`ModelError::Auth`]. A run with no prompt
-/// statement is signed with `prompt_jti` `null`.
+/// statement is signed with the prompt's nonce `null`.
 ///
 /// Refusals and parks are `inner`'s. Its `Debug` names the source and the keys' kind, nothing else.
 pub struct SignedRequests {
@@ -128,16 +129,17 @@ impl ModelCredentials for SignedRequests {
                 "a signed model call names no run",
             ));
         };
-        let Some(path) = request_target(call.url) else {
+        let Some(target) = request_target(call.url) else {
             return Err(ModelError::invalid_request(
                 "a signed model call has no request target",
             ));
         };
-        let prompt_jti = match call.prompt_statement {
+        let (path, query) = split_target(&target);
+        let prompt_nonce = match call.prompt_statement {
             None => None,
             Some(prompt) => Some(
                 prompt
-                    .prompt_jti()
+                    .prompt_nonce()
                     .map_err(|why| ModelError::invalid_request(why.to_string()))?,
             ),
         };
@@ -152,9 +154,10 @@ impl ModelCredentials for SignedRequests {
         let request = ModelCall {
             run,
             method: call.method,
-            path: &path,
+            path,
+            query,
             body: call.body,
-            prompt_jti: prompt_jti.as_deref(),
+            prompt_nonce,
         };
         let signature = match sign_request(&self.source, &request).await {
             // The key was renewed between naming it and signing: name the current one again, once.
@@ -185,6 +188,15 @@ fn key_error(err: TurnKeyError) -> ModelError {
     }
 }
 
+/// The path and the query of a request target: what comes before the first `?`, and what comes
+/// after it (`Some("")` for a bare `?`), or `None` when there is no `?`.
+pub fn split_target(target: &str) -> (&str, Option<&str>) {
+    match target.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (target, None),
+    }
+}
+
 /// The request target of `url` as an HTTP client sends it (RFC 9112 §3.2.1, origin form): the path
 /// and the query, `/` for an empty path, never the fragment. `None` when `url` has no scheme.
 ///
@@ -211,27 +223,9 @@ mod tests {
     use super::*;
     use crate::{InjectedRun, PromptStatement, StaticBearer};
 
-    /// A statement whose attached payload names `jti`, and a device envelope whose header names a
-    /// `nonce`: shapes only, no real signature.
-    fn b64(json: &str) -> String {
-        use base64::Engine as _;
-        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)
-    }
-
-    fn statement(jti: &str) -> String {
-        format!(
-            "{}.{}.c2ln",
-            b64(r#"{"alg":"EdDSA"}"#),
-            b64(&format!(r#"{{"jti":"{jti}"}}"#))
-        )
-    }
-
-    fn device_envelope(nonce: &str) -> String {
-        format!(
-            "{}.{}.c2ln",
-            b64(&format!(r#"{{"alg":"EdDSA","nonce":"{nonce}"}}"#)),
-            b64(r#"{"typ":"prompt/v1"}"#)
-        )
+    /// A COSE prompt signature whose header carries `nonce`: shape only, no real signature.
+    fn cose_prompt(nonce: [u8; 8]) -> String {
+        adam_core::turn::testkit::prompt_signature(nonce, Some(b"facts"))
     }
 
     fn call<'a>(prompt: Option<&'a PromptStatement>, body: &'a [u8]) -> CredentialRequest<'a> {
@@ -270,6 +264,14 @@ mod tests {
     }
 
     #[test]
+    fn a_target_splits_at_its_first_question_mark() {
+        assert_eq!(split_target("/v1/responses"), ("/v1/responses", None));
+        assert_eq!(split_target("/v1/c?x=1&y=2"), ("/v1/c", Some("x=1&y=2")));
+        assert_eq!(split_target("/a?"), ("/a", Some("")));
+        assert_eq!(split_target("/a?b?c"), ("/a", Some("b?c")));
+    }
+
+    #[test]
     fn the_request_target_is_the_path_and_query() {
         for (url, target) in [
             ("https://h.test/v1/chat/completions", "/v1/chat/completions"),
@@ -288,7 +290,7 @@ mod tests {
     async fn a_cloud_call_is_signed_over_its_run_body_and_statement() {
         let (keys, set) = keys().await;
         let signed = SignedRequests::new(Arc::new(InjectedRun::new()), keys);
-        let prompt = PromptStatement::new(statement("jti-1"), Some(statement("x"))).unwrap();
+        let prompt = PromptStatement::new(cose_prompt([1; 8]), Some(cose_prompt([9; 8]))).unwrap();
         let body = br#"{"model":"m","messages":[]}"#;
         let headers = signed.headers(call(Some(&prompt), body)).await.unwrap();
         let names: Vec<String> = pairs(&headers).into_iter().map(|(n, _)| n).collect();
@@ -306,11 +308,12 @@ mod tests {
             run: "run-root-1",
             method: "POST",
             path: "/v1/chat/completions",
+            query: None,
             body,
-            prompt_jti: Some("jti-1"),
+            prompt_nonce: Some([1; 8]),
         };
-        verify_request(&set, &jws, &request, now()).unwrap();
-        assert_eq!(
+        let verified = verify_request(&set, &jws, &request, now()).unwrap();
+        assert!(matches!(
             verify_request(
                 &set,
                 &jws,
@@ -320,10 +323,8 @@ mod tests {
                 },
                 now()
             ),
-            Err(TurnSignatureError::Mismatch {
-                member: "body_sha256"
-            })
-        );
+            Err(TurnSignatureError::Invalid { kid }) if kid == verified.kid
+        ));
         let again = signed.headers(call(Some(&prompt), body)).await.unwrap();
         assert_ne!(header(&again, TURN_SIGNATURE_HEADER).unwrap(), jws);
     }
@@ -334,7 +335,7 @@ mod tests {
         let (keys, set) = keys().await;
         let bearer = Arc::new(StaticBearer::new(SecretString::from("device-token")));
         let signed = SignedRequests::new(bearer, keys);
-        let prompt = PromptStatement::envelope(device_envelope("nonce-7")).unwrap();
+        let prompt = PromptStatement::envelope(cose_prompt([7; 8])).unwrap();
         let headers = signed.headers(call(Some(&prompt), b"{}")).await.unwrap();
         assert_eq!(
             header(&headers, "authorization").as_deref(),
@@ -344,7 +345,7 @@ mod tests {
         assert_eq!(header(&headers, "Prompt-Statement"), None);
         assert_eq!(
             header(&headers, "Prompt-User-Signature"),
-            Some(device_envelope("nonce-7"))
+            Some(cose_prompt([7; 8]))
         );
         let jws = header(&headers, TURN_SIGNATURE_HEADER).unwrap();
         verify_request(
@@ -354,16 +355,17 @@ mod tests {
                 run: "run-root-1",
                 method: "POST",
                 path: "/v1/chat/completions",
+                query: None,
                 body: b"{}",
-                prompt_jti: Some("nonce-7"),
+                prompt_nonce: Some([7; 8]),
             },
             now(),
         )
         .unwrap();
     }
 
-    /// No prompt: signed, `prompt_jti` null. No run, an unreadable prompt id: nothing is signed
-    /// and the call is refused before it is sent.
+    /// No prompt: signed, the prompt's nonce null. No run, a JWS prompt (no 8-byte nonce): nothing
+    /// is signed and the call is refused before it is sent.
     #[tokio::test]
     async fn it_fails_closed_on_what_it_cannot_sign() {
         let (keys, set) = keys().await;
@@ -377,8 +379,9 @@ mod tests {
                 run: "run-root-1",
                 method: "POST",
                 path: "/v1/chat/completions",
+                query: None,
                 body: b"{}",
-                prompt_jti: None,
+                prompt_nonce: None,
             },
             now(),
         )
@@ -393,6 +396,7 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, ModelError::InvalidRequest { .. }), "{err:?}");
 
+        // A JWS statement carries no 8-byte nonce to bind.
         let opaque = PromptStatement::new("eyJh.eyJw.c2ln", None).unwrap();
         let err = signed
             .headers(call(Some(&opaque), b"{}"))
@@ -439,21 +443,19 @@ mod tests {
         );
     }
 
-    /// A run's key: the signature carries the certificate chain, and it verifies with the run's
-    /// key set. The process source is the default; a run source is chosen by name.
+    /// A run's key: the signature names the leaf by its 8-byte id, carries no chain, and verifies
+    /// with the run's key set. The process source is the default; a run source is chosen by name.
     #[tokio::test]
     async fn a_run_key_signs_with_its_certificate_chain() {
         use adam_core::turn::run_cert::testkit::{FakeRunCertIssuer, request_for};
         use adam_core::turn::testkit::Certified;
         use adam_core::turn::{Ed25519TurnKeys, RunCertIssuer};
-        use base64::Engine as _;
-        use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
         let issuer = FakeRunCertIssuer::new();
         // A real request: the fake parses a PKCS#10 CSR since A2, so hand-written bytes are
         // refused before a leaf is minted.
         let chain = issuer.issue(&request_for("run-root-1")).await.unwrap();
-        let run = Certified::new(Ed25519TurnKeys::ephemeral().unwrap(), chain);
+        let run = Certified::new(Ed25519TurnKeys::ephemeral().unwrap(), chain.clone());
         let set = run.key_set().await.unwrap();
         let signed = SignedRequests::with_key_source(
             Arc::new(StaticBearer::new(SecretString::from(""))),
@@ -468,18 +470,17 @@ mod tests {
                 run: "run-root-1",
                 method: "POST",
                 path: "/v1/chat/completions",
+                query: None,
                 body: b"{}",
-                prompt_jti: None,
+                prompt_nonce: None,
             },
             now(),
         )
         .unwrap();
-        let protected = jws.split('.').next().unwrap();
-        let header_json: serde_json::Value =
-            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(protected).unwrap()).unwrap();
-        assert!(
-            header_json.get("x5c").is_some(),
-            "the run key's signature carries no certificate chain: {header_json}"
+        assert_eq!(
+            adam_core::turn::cose_header(&jws).unwrap().kid,
+            chain.cose_kid(),
+            "the run key's signature names its leaf"
         );
         assert_eq!(
             format!("{signed:?}"),

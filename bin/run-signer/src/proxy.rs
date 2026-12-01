@@ -178,7 +178,7 @@ async fn handle(State(state): State<Arc<Shared>>, request: Request) -> Response 
     let Some(statement) = header(headers, PROMPT_STATEMENT_HEADER) else {
         return answer(400, "the request carries no Prompt-Statement");
     };
-    let identity = match statement::person_and_jti(statement) {
+    let identity = match statement::person_and_nonce(statement) {
         Ok(identity) => identity,
         Err(error) => return answer(400, error.detail()),
     };
@@ -219,12 +219,14 @@ async fn handle(State(state): State<Arc<Shared>>, request: Request) -> Response 
 
     // 6. The signature over the request as it will be sent.
     let method = parts.method.as_str().to_owned();
+    let (path, query) = adam_model::split_target(&target);
     let call = ModelCall {
         run: run_text,
         method: &method,
-        path: &target,
+        path,
+        query,
         body: &body,
-        prompt_jti: Some(&identity.jti),
+        prompt_nonce: identity.nonce,
     };
     let signature = match sign_with_retry(&*keyring, &call).await {
         Ok(signature) => signature,
@@ -671,8 +673,9 @@ mod tests {
             run: "run-1",
             method: "POST",
             path: "/v1/chat/completions",
+            query: None,
             body,
-            prompt_jti: Some("jti-1"),
+            prompt_nonce: Some([1; 8]),
         };
         let signature = sign_with_retry(&keys, &call).await.unwrap();
         assert!(!signature.is_empty());
@@ -723,8 +726,9 @@ mod tests {
             run: "run-1",
             method: "POST",
             path: "/v1/chat",
+            query: None,
             body: b"{}",
-            prompt_jti: None,
+            prompt_nonce: None,
         };
         let error = sign_with_retry(&keys, &call).await.unwrap_err();
         assert_eq!(error.class(), ErrorClass::Conflict);
