@@ -79,7 +79,8 @@ jobs:
             rust=true; docs=true; compose=true; run_pods=true
           fi
           echo "$changed" | grep -qE '^(crates/|bin/|tools/.*\.rs$|build\.rs$)' && rust=true
-          echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain)' && rust=true
+          # The fmt job runs tools/check-workflow-pins.sh, which reads mise.toml and tools/workflow-pins.txt.
+          echo "$changed" | grep -qE '^(\.cargo/|rust-toolchain|mise\.toml$|tools/check-workflow-pins\.sh$|tools/workflow-pins\.txt$)' && rust=true
           echo "$changed" | grep -qE '^(docs/|\.agents/|README|CONTRIBUTING|SECURITY|.*\.md$|tools/docs-check/)' && docs=true
           echo "$changed" | grep -qE '^(compose\.yaml|dev/|docker/)' && compose=true
           echo "$changed" | grep -qE '^(deploy/|dev/|docker/)' && run_pods=true
