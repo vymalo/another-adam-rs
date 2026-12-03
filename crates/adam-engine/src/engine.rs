@@ -1974,7 +1974,7 @@ fn inbound(message: &Message) -> Result<adam_runtime::Inbound, String> {
 }
 
 /// `say` as the message the backend reads: its text, under its id, the model it names and the
-/// prompt statement it carries.
+/// person's pair it carries.
 fn message(say: &Say) -> Message {
     let mut message = Message::new(Role::User, vec![Part::text(say.text.clone())]);
     message.message_id = say.id.clone();

@@ -85,7 +85,7 @@ stateDiagram-v2
 
 Read once at startup, the allow-list file too (a change to it is a restart); every problem is reported at once
 (`invalid configuration`, exit 78). The same table is in
-[`docs/reference/environment.md`](../../docs/reference/environment/07-the-run-signer-egress-git-sandbox-and-local-stack.md#egress-proxy-adam-egress).
+[`docs/reference/environment.md`](../../docs/reference/environment/07-the-egress-proxy-git-sandbox-and-local-stack.md#egress-proxy-adam-egress).
 
 | Variable | Meaning | Default |
 |---|---|---|

@@ -255,13 +255,13 @@ async fn send_starts_then_continues() {
     rig.stop().await;
 }
 
-/// A device's envelope given with a `Say` reaches the model calls of the run it starts; the next run
-/// of the conversation is its own prompt, and a `Say` with none carries none. The
-/// host's client sends and signs it (`SignedRequests`); this checks the engine hands it over.
+/// The person's pair given with a `Say` reaches the model calls of the run it starts; the next run
+/// of the conversation is its own prompt, and a `Say` with none carries none. The host's client sends
+/// it (`InjectedRun`); this checks the engine hands it over.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_say_carries_the_persons_envelope_to_every_model_call() {
     use adam_engine::adam_model::PromptStatement;
-    // The shape of a COSE envelope whose nonce is eight 0x11 bytes; not signed.
+    // The shape of a COSE envelope; not signed.
     let envelope_value = adam_core::turn::testkit::prompt_signature([0x11; 8], Some(b"p"));
     let envelope_text = envelope_value.as_str();
     let rig = Rig::new(None).await;
@@ -273,7 +273,8 @@ async fn a_say_carries_the_persons_envelope_to_every_model_call() {
         .engine
         .send(
             None,
-            Say::new("hi").with_prompt_statement(PromptStatement::envelope(envelope_text).unwrap()),
+            Say::new("hi")
+                .with_prompt_statement(PromptStatement::new(envelope_text, "hGFhYWJj").unwrap()),
         )
         .await
         .unwrap();
@@ -291,30 +292,18 @@ async fn a_say_carries_the_persons_envelope_to_every_model_call() {
         .unwrap();
     rig.wait(plain.run, RunState::Done).await;
 
-    let carried: Vec<Option<(Option<String>, Option<String>)>> = rig
+    let carried: Vec<Option<(String, String)>> = rig
         .mock
         .requests()
         .iter()
         .map(|r| {
-            r.prompt_statement.as_ref().map(|p| {
-                (
-                    p.statement().map(str::to_owned),
-                    p.user().map(str::to_owned),
-                )
-            })
+            r.prompt_statement
+                .as_ref()
+                .map(|p| (p.user().to_owned(), p.binding().to_owned()))
         })
         .collect();
-    let envelope = Some((None, Some(envelope_text.to_owned())));
-    assert_eq!(carried, vec![envelope, None, None]);
-    assert_eq!(
-        rig.mock.requests()[0]
-            .prompt_statement
-            .as_ref()
-            .unwrap()
-            .prompt_nonce()
-            .unwrap(),
-        [0x11; 8]
-    );
+    let pair = Some((envelope_text.to_owned(), "hGFhYWJj".to_owned()));
+    assert_eq!(carried, vec![pair, None, None]);
     rig.stop().await;
 }
 

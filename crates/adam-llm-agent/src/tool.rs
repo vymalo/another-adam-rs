@@ -1141,7 +1141,7 @@ pub struct ToolCtx {
     workspace_run: RunId,
     /// The run this run's model calls name (ADR 0067), handed to its children and its sessions.
     model_run: RunId,
-    /// The run's prompt statement and the person's envelope (ADR 0077), handed to its children and
+    /// The run's person envelope and its binding (ADR 0104), handed to its children and
     /// its sessions' rounds. Its `Debug` holds no value.
     prompt_statement: Option<adam_model::PromptStatement>,
     /// The step of the root run this run works under, when it is a child (see
@@ -1702,7 +1702,7 @@ impl ToolCtx {
         self
     }
 
-    /// With the run's prompt statement and the person's envelope (ADR 0077), which a child this
+    /// With the run's person envelope and its binding (ADR 0104), which a child this
     /// call starts, and a round of a session it opens or sends to, start with.
     #[must_use]
     pub(crate) fn with_prompt_statement(
@@ -1902,8 +1902,8 @@ impl ToolCtx {
             );
             // The step of the root the child works under: this call's own when this run is the
             // root, the one this run works under when it is a child itself.
-            // The prompt statement of this run is the child's: its model calls carry the same
-            // headers (ADR 0077).
+            // The person's pair of this run is the child's: its model calls carry the same
+            // headers (ADR 0104).
             if let Some(prompt) = &self.prompt_statement
                 && let Ok(value) = serde_json::to_value(prompt)
             {

@@ -9,14 +9,34 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use adam_cell::Cell;
-use adam_model::{DynModel, JobId, ModelClient, Urgency, Usage};
+use adam_model::{
+    CredentialHeaders, CredentialRequest, DynModel, InjectedRun, JobId, ModelClient,
+    ModelCredentials, ModelError, Urgency, Usage,
+};
 use adam_model_responses::{BatchOptions, ResponsesClient, ResponsesConfig};
 use adam_model_testkit::JobsFixture;
+use async_trait::async_trait;
 use common::{message_item, response};
 use secrecy::SecretString;
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
+
+/// The injector's credentials with a person's pair on every call (what a run holding a
+/// `PromptStatement` sends), so a call can be a line of a mixed upload.
+struct Paired;
+
+#[async_trait]
+impl ModelCredentials for Paired {
+    async fn headers(&self, call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        Ok(InjectedRun::new()
+            .headers(call)
+            .await?
+            .with("Prompt-User-Signature", SecretString::from(user))
+            .with("Prompt-Binding", SecretString::from("hGFhYWJj")))
+    }
+}
 
 /// What the provider holds, by batch id: its status and, once completed, the text; and the custom
 /// id of the line each batch was made from.
@@ -201,12 +221,8 @@ impl JobsFixture for Fixture {
             return Arc::new(client);
         };
         cell.get_or_init(|| async {
-            let keys = <dyn adam_core::turn::TurnKeys>::ephemeral().unwrap();
             let client = client
-                .with_credentials(Arc::new(adam_model::SignedRequests::new(
-                    Arc::new(adam_model::InjectedRun::new()),
-                    keys,
-                )))
+                .with_credentials(Arc::new(Paired))
                 .with_mixed_batches(adam_model_responses::MixOptions::new(
                     std::time::Duration::from_millis(20),
                     10,
@@ -237,7 +253,7 @@ impl JobsFixture for Fixture {
 
 adam_model_testkit::model_jobs_conformance!(fixture);
 
-/// The same suite with mixing on and every request signed: a call is one line of a mixed upload with a
+/// The same suite with mixing on and every call carrying the person's pair: a call is one line of a mixed upload with a
 /// manifest, and its job id names its line.
 mod mixed {
     use super::*;

@@ -2422,70 +2422,25 @@ check "a2a with a loopback http url is accepted" promo_a2a --set config.memoryPr
 check "a token Secret without its key is refused" fails promo_a2a --set config.memoryPromotion.url=https://judge.example --set config.memoryPromotion.tokenSecret.name=j
 check "a delegate url beside mode builtin is refused" fails promo --set config.memory.urlSecret.name=m --set config.memory.urlSecret.key=k --set config.siMemoryDir=/m --set config.memoryPromotion.mode=builtin --set config.memoryPromotion.url=https://judge.example
 
-# The turn key (adam ADR 0068): from the ExternalSecret only, mounted as a file, in every role.
+# Model-call signing is gone (adam ADR 0104): there is one coder image, a default render carries no signing
+# variable, volume or image, and a value that asked for signing is refused rather than ignored.
 helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
-check "by default no turn key is rendered" lacks 'TURN_SIGNING|TURN_VERIFY|turn-signing'
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
-check "the ExternalSecret copies the key as a file, not a variable" \
-  dhas ExternalSecret 'secretKey: TURN_SIGNING_KEY.pem'
-check "... and the StatefulSet names the mounted file" \
-  dhas StatefulSet 'name: TURN_SIGNING_KEY_FILE'
-check "... at the mounted directory" dhas StatefulSet 'value: "/var/run/secrets/turn-signing/private-key.pem"'
-check "... with the Secret mounted read-only" dhas StatefulSet 'mountPath: /var/run/secrets/turn-signing'
-check "... and no verify set when its property is empty" lacks 'TURN_VERIFY_KEYS'
-check "the chart renders no Secret of its own for it" dlacks Secret 'TURN_SIGNING_KEY'
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key --set turnSigning.keyId='vault:adam#v2' \
-  --set externalSecrets.properties.turnVerifyKeys=turn_verify_keys > "$out"
-check "a key id becomes TURN_SIGNING_KEY_ID" dhas StatefulSet 'name: TURN_SIGNING_KEY_ID'
-check "a verify set becomes TURN_VERIFY_KEYS_FILE" dhas StatefulSet 'name: TURN_VERIFY_KEYS_FILE'
-check "... copied by the ExternalSecret" dhas ExternalSecret 'secretKey: TURN_VERIFY_KEYS.json'
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
-check "split: the front gets the turn key too" dhas Deployment 'name: TURN_SIGNING_KEY_FILE'
-check "... and so does the worker" dhas StatefulSet 'name: TURN_SIGNING_KEY_FILE'
-check "a turn key without the ExternalSecret is refused" \
-  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set externalSecrets.enabled=false --set externalSecrets.properties.turnSigningKey=k
-check "a key id without a key is refused" \
-  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set turnSigning.keyId=vault:adam#v2
-check "a verify set without a key is refused" \
+check "by default no signing is rendered" lacks 'TURN_SIGNING|TURN_VERIFY|turn-signing|RUN_CERT|coder-signed|turn-key'
+check "the coder's image is the one repository" dhas StatefulSet 'image: "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"'
+check "a turn key property is refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set externalSecrets.properties.turnSigningKey=k
+check "a verify set property is refused" \
   fails helm template coder "$chart" --set image.tag=sha-abc1234 --set externalSecrets.properties.turnVerifyKeys=k
-
-# Model-call signing is a build (adam ADR 0068 and 0086): the plain image does not sign and exits 78 on any signing
-# setting, the `coder-signed` image signs and exits 78 without a source. So a deployment that signs renders the signed
-# image (`image.signedRepository`, the same `image.tag`) in every container of the coder's own image, and a default
-# render stays the plain image byte for byte.
-plain_image='image: "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"'
-signed_image='image: "ghcr.io/vymalo/another-adam-rs/coder-signed:sha-abc1234"'
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
-check "by default no container runs the signed image" lacks 'coder-signed'
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
-check "a turn key: the StatefulSet runs the signed image, with the same tag" dhas StatefulSet "$signed_image"
-check "... and none of its containers the plain one" dlacks StatefulSet "$plain_image"
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
-check "split with a turn key: the front runs the signed image" dhas Deployment "$signed_image"
-check "... and so does the worker" dhas StatefulSet "$signed_image"
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
-  --set config.extraEnv.RUN_CERT_ISSUER=broker > "$out"
-check "a RUN_CERT_* variable in extraEnv: the signed image too" dhas StatefulSet "$signed_image"
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set runPods.enabled=true \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
-check "run pods with a turn key: the egress proxy and the init containers use the same signed image" \
-  dhas Deployment "$signed_image"
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
-  --set externalSecrets.properties.turnSigningKey=turn_signing_key \
-  --set image.signedRepository=registry.example/mirror/coder-signed > "$out"
-check "image.signedRepository names the signed image (a mirror)" \
-  dhas StatefulSet 'image: "registry.example/mirror/coder-signed:sha-abc1234"'
-check "a turn key and a RUN_CERT_* variable are two sources: refused" \
-  fails helm template coder "$chart" --set image.tag=sha-abc1234 \
-    --set externalSecrets.properties.turnSigningKey=turn_signing_key --set config.extraEnv.RUN_CERT_ISSUER=broker
-check "signing with an empty image.signedRepository is refused" \
-  fails helm template coder "$chart" --set image.tag=sha-abc1234 \
-    --set externalSecrets.properties.turnSigningKey=turn_signing_key --set image.signedRepository=
+check "turnSigning values are refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set turnSigning.keyId=vault:adam#v2
+check "turnSigning.generate is refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set turnSigning.generate.enabled=true
+check "image.signedRepository is refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set image.signedRepository=registry.example/coder-signed
+check "a RUN_CERT_* variable in extraEnv is refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.extraEnv.RUN_CERT_ISSUER=broker
+check "a TURN_SIGNING_* variable in extraEnv is refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set config.extraEnv.TURN_SIGNING_KEY_FILE=/k
 
 # GET /internal/activity on a port of its own, with tokens of its own (activity.*, adam ADR 0083). Off by
 # default and then invisible (the goldens, byte for byte); on, on the pods the Service selects, the tokens from
@@ -2564,44 +2519,6 @@ check "refused: enabled that is not a boolean" fails helm_act --set-string activ
 check "refused: the tokens as a value in extraEnv, even with activity off" \
   fails helm_act --set-string config.extraEnv.ACTIVITY_BEARER_TOKENS=t
 check "refused: the address in extraEnv" fails helm_act_on --set-string config.extraEnv.ACTIVITY_LISTEN_ADDR=0.0.0.0:9100
-
-# The turn key generated in the cluster (convention cluster-generated-secrets): a one-shot Job writes it, a
-# PushSecret pushes it to AWS, and the pods mount the generated Secret instead of the ExternalSecret's.
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
-check "by default no turn-key Job or PushSecret is rendered" lacks 'turn-key'
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
-  --set turnSigning.generate.enabled=true > "$out"
-# The Job's name carries a hash of its pod template (a Job's template is immutable, so a change must make a new Job
-# rather than fail `helm upgrade`); the Secret and the PushSecret keep the stable name.
-check "generate: a Job makes the key" grep -qE 'name: coder-turn-key-[0-9a-f]{8}$' "$out"
-check "... it generates a PKCS#8 Ed25519 key with openssl" dhas Job 'openssl genpkey -algorithm ed25519'
-check "... and is idempotent: an existing key is left alone" dhas Job 'already exists'
-check "... it runs as its own ServiceAccount, not the default one" dhas Job 'serviceAccountName: coder-turn-key'
-check "... and mounts that account's token, the one pod that does" dhas Job 'automountServiceAccountToken: true'
-check "generate: the account exists and may write Secrets" dhas ServiceAccount 'name: coder-turn-key'
-check "... through a Role that creates Secrets" dhas Role 'resources: \["secrets"\]'
-check "... and reaches the turn-key one by name" dhas Role 'resourceNames: \["coder-turn-key"\]'
-check "... bound to that account" dhas RoleBinding 'name: coder-turn-key'
-check "a changed image makes a new Job, so an upgrade never meets an immutable template" \
-  sh -c 'a=$(helm template coder "'"$chart"'" --set image.tag=sha-abc1234 --set turnSigning.generate.enabled=true | grep -m1 -E "name: coder-turn-key-[0-9a-f]{8}$"); b=$(helm template coder "'"$chart"'" --set image.tag=sha-abc1234 --set turnSigning.generate.enabled=true --set turnSigning.generate.image=busybox:1.36 | grep -m1 -E "name: coder-turn-key-[0-9a-f]{8}$"); [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]'
-check "generate: a PushSecret copies it to the AWS secret" dhas PushSecret 'property: turn_signing_key'
-check "... from the Secret the Job writes" dhas PushSecret 'name: coder-turn-key'
-check "generate: the pods mount the generated Secret" dhas StatefulSet 'secretName: coder-turn-key'
-check "... with the generated key's item" dhas StatefulSet 'key: private-key.pem'
-check "generate: the ExternalSecret no longer copies a key" dlacks ExternalSecret 'TURN_SIGNING_KEY.pem'
-check "generate and a pulled key together are refused" \
-  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set turnSigning.generate.enabled=true --set externalSecrets.properties.turnSigningKey=k
-check "generate without the ExternalSecret's store is refused" \
-  fails helm template coder "$chart" --set image.tag=sha-abc1234 --set turnSigning.generate.enabled=true --set externalSecrets.enabled=false
-
-# A long release name must not push a generated name past 63 characters: a Job's name reaches its pods through the
-# `job-name` label, whose value is limited to 63, so a longer one makes the Job's pods fail to be created.
-helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set turnSigning.generate.enabled=true \
-  --set fullnameOverride=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa > "$out"
-job_name=$(doc Job | awk '/^  name: /{print $2; exit}')
-account_name=$(doc ServiceAccount | awk '/^  name: /{print $2; exit}')
-check "a long fullname keeps the Job name within 63 characters (${#job_name})" test "${#job_name}" -le 63
-check "... and its ServiceAccount too (${#account_name})" test "${#account_name}" -le 63
 
 # The database's pool and direct URL (adam ADR 0092): nothing by default (the golden above does not move), and
 # an environment variable only for a value that is set. `0` is a value.

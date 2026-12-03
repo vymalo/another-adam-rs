@@ -21,7 +21,7 @@
 //! | `reasoning/v1` | [`REASONING_EXTENSION`] | the card lists the root model's reasoning levels and the resolved default, and an activated message names one (`effort`); a level the model does not take is refused (ADR 0063, decision 5) |
 //! | `uploads/v1` | [`UPLOADS_EXTENSION`] | the card lists it with no `params`; a message that activates it carries the orchestrator's limits |
 //! | `promotion/v1` | [`PROMOTION_EXTENSION`] | a **delegate's** extension, not an agent's own: the card of an agent that can judge a promotion pass declares it, and a deployment's `A2aPass` (`adam-memory-a2a`) reads the card first and sends a request (`adam.promotion.request/v1`) only to a card that does; the answer is `adam.promotion.verdicts/v1` (ADR 0096) |
-//! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the prompt statement and the person's envelope (two JWS); every model call of the run carries them as headers to the injector in front of the model (ADR 0077) |
+//! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the person's envelope and its binding; every model call of the run carries them as headers to the gateway in front of the model (ADR 0104) |
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
 //!
@@ -151,12 +151,12 @@ pub const MODEL_PICK_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions
 pub const AGENT_MODE_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/agent-mode/v1";
 
 /// The URI of the `prompt-statement/v1` extension (proposed): a message that activates it carries,
-/// in its metadata under this URI, `{"statement": "<JWS>", "user": "<JWS>"}`: the statement of the
-/// prompt and the person's envelope. `user` may be absent; `statement` may be absent on a device,
-/// which has no orchestrator to state the prompt, and then `user` is required. The agent keeps both
-/// with the run and every model call of the run carries them as the headers `Prompt-Statement` and
-/// `Prompt-User-Signature`, byte for byte ([`crate::statement_of_request`]). The card's entry has
-/// no `params`. The contract is the shared prompt-signature contract; ADR 0077 is this
+/// in its metadata under this URI, `{"user": "<envelope>", "binding": "<binding>"}`: the person's
+/// `COSE_Sign1` envelope and the base64url CBOR preimage of its payload `p`, both required. The
+/// `statement` member of the first version is gone (the owner's decision of 2026-12-03): an entry
+/// that has it is refused. The agent keeps the pair with the run and every model call of the run
+/// carries it as the headers `Prompt-User-Signature` and `Prompt-Binding`, byte for byte
+/// ([`crate::statement_of_request`]). The card's entry has no `params`. ADR 0104 is this
 /// repository's side.
 pub const PROMPT_STATEMENT_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1";
@@ -678,15 +678,14 @@ impl ExtensionConfig {
         extension
     }
 
-    /// The `prompt-statement/v1` extension: the agent carries a message's prompt statement and the
-    /// person's envelope on every model call of its run. Optional, no parameters. Listed only by a
-    /// process that forwards them (`MODEL_AUTH=injector`, ADR 0077): a card that lists it promises
-    /// the headers.
+    /// The `prompt-statement/v1` extension: the agent carries a message's person envelope and
+    /// binding on every model call of its run. Optional, no parameters. Listed only by a process
+    /// that forwards them (`MODEL_AUTH=injector`, ADR 0104): a card that lists it promises the
+    /// headers.
     pub fn prompt_statement() -> Self {
         let mut extension = Self::new(PROMPT_STATEMENT_EXTENSION);
-        extension.description = Some(
-            "Carries the message's prompt statement and the person's envelope to the model.".into(),
-        );
+        extension.description =
+            Some("Carries the message's person envelope and its binding to the model.".into());
         extension
     }
 

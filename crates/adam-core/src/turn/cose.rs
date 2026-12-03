@@ -178,8 +178,16 @@ impl CoseHeader {
     }
 }
 
-/// A `COSE_Sign1` read in the form adam writes.
+/// A `COSE_Sign1` read in the form adam writes. adam reads only its header (a person's envelope is
+/// verified in front of the model); the other members are read by the tests.
 #[derive(Clone)]
+#[cfg_attr(
+    not(test),
+    allow(
+        dead_code,
+        reason = "only the tests read the members the header does not need"
+    )
+)]
 pub(crate) struct CoseSign1 {
     pub(crate) header: CoseHeader,
     /// The protected bucket's bytes, as they came: what is signed.
@@ -249,24 +257,13 @@ impl CoseSign1 {
 /// map, a byte string or `null` as the payload, a 64-byte signature, deterministic CBOR, no tag.
 /// Nothing is verified: no key is looked up and no signature checked.
 ///
-/// adam reads a prompt signature's nonce with it ([`ModelCall::prompt_nonce`](super::ModelCall)).
+/// adam checks the shape of the person's envelope with it before it keeps one (ADR 0104).
 ///
 /// # Errors
 ///
 /// [`TurnSignatureError::Malformed`] for anything else.
 pub fn cose_header(message: &str) -> Result<CoseHeader, TurnSignatureError> {
     CoseSign1::read(message).map(|m| m.header)
-}
-
-/// The RFC 9052 `Sig_structure` of a `COSE_Sign1`, the bytes that are signed:
-/// `["Signature1", protected, external_aad, payload]`, the payload `h''` when detached.
-pub(crate) fn sig_structure(protected: &[u8], external_aad: &[u8], payload: &[u8]) -> Vec<u8> {
-    cbor::encode(&Item::Array(vec![
-        Item::text("Signature1"),
-        Item::bytes(protected),
-        Item::bytes(external_aad),
-        Item::bytes(payload),
-    ]))
 }
 
 #[cfg(test)]

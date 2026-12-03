@@ -927,9 +927,9 @@ impl RuntimeTaskBackend {
         // A message that activated `uploads/v1` says so, with its limits, in the run's context: the
         // tool that holds a file over its inline cap asks for a slot only then.
         crate::uploads::put(caller, &message, &mut inbound);
-        // A message that activated `prompt-statement/v1` brings the statement and the person's
-        // envelope its run's model calls carry; a malformed entry is refused before anything is
-        // written (ADR 0077).
+        // A message that activated `prompt-statement/v1` brings the person's envelope and
+        // its binding, which its run's model calls carry; a malformed entry is refused before anything is
+        // written (ADR 0104).
         crate::prompt_statement::put(caller, &message, &mut inbound)
             .map_err(BackendError::InvalidParams)?;
         // A client that activated `child-sessions/v1` shows the sessions of this run: the fact

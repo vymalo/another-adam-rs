@@ -17,7 +17,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::{ModelError, PROMPT_STATEMENT_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement};
+use crate::{ModelError, PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement};
 
 /// The call a provider is asked to authorise. Its `Debug` shows the body's length, never the body.
 #[derive(Clone, Copy)]
@@ -33,14 +33,12 @@ pub struct CredentialRequest<'a> {
     ///
     /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub run: Option<&'a str>,
-    /// The prompt statement and the person's envelope of the call's run
+    /// The person's envelope and its binding for the call's run
     /// ([`ModelRequest::prompt_statement`](crate::ModelRequest::prompt_statement)), when it has
-    /// them: what [`InjectedRun`] sends beside the run ([ADR 0077]). Its `Debug` holds no value.
-    ///
-    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
+    /// them: what [`InjectedRun`] sends beside the run (ADR 0104). Its `Debug` holds no value.
     pub prompt_statement: Option<&'a PromptStatement>,
     /// The exact bytes of the call's body, as they are sent: what a request signature hashes
-    /// ([`SignedRequests`](crate::SignedRequests)). Empty for a call with no body.
+    /// (a proof bound to the request). Empty for a call with no body.
     pub body: &'a [u8],
 }
 
@@ -391,25 +389,21 @@ impl ModelCredentials for StaticKeyHeader {
     }
 }
 
-/// `headers` and the values of `prompt`: [`PROMPT_STATEMENT_HEADER`] when it has a statement,
-/// [`PROMPT_USER_SIGNATURE_HEADER`] when it has the person's envelope, each byte for byte.
+/// `headers` and the pair of `prompt`: [`PROMPT_USER_SIGNATURE_HEADER`] and
+/// [`PROMPT_BINDING_HEADER`], each byte for byte.
 pub(crate) fn with_prompt(
-    mut headers: CredentialHeaders,
+    headers: CredentialHeaders,
     prompt: &PromptStatement,
 ) -> CredentialHeaders {
-    if let Some(statement) = prompt.statement() {
-        headers = headers.with(
-            PROMPT_STATEMENT_HEADER,
-            SecretString::from(statement.to_owned()),
-        );
-    }
-    if let Some(user) = prompt.user() {
-        headers = headers.with(
-            PROMPT_USER_SIGNATURE_HEADER,
-            SecretString::from(user.to_owned()),
-        );
-    }
     headers
+        .with(
+            PROMPT_USER_SIGNATURE_HEADER,
+            SecretString::from(prompt.user().to_owned()),
+        )
+        .with(
+            PROMPT_BINDING_HEADER,
+            SecretString::from(prompt.binding().to_owned()),
+        )
 }
 
 /// The name of the header [`InjectedRun`] sends.
@@ -420,12 +414,12 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 /// credential the run was leased and adds it upstream. The run id is an opaque capability, not a
 /// secret.
 ///
-/// A call whose run has a prompt statement ([`CredentialRequest::prompt_statement`], ADR 0077) also
-/// carries [`PROMPT_STATEMENT_HEADER`] when it has a statement and [`PROMPT_USER_SIGNATURE_HEADER`]
-/// when the person's envelope is there, each byte for byte; a run without one sends neither. Of the
-/// providers here only this one and [`SignedRequests`](crate::SignedRequests) send them: a key or a
-/// device grant alone talks to the model's own endpoint, which has no use for the person's
-/// signature.
+/// A call whose run has the person's pair ([`CredentialRequest::prompt_statement`], ADR 0104) also
+/// carries [`PROMPT_USER_SIGNATURE_HEADER`] (the envelope) and [`PROMPT_BINDING_HEADER`] (its
+/// binding, at most 1 KiB decoded), each byte for byte, on **every** call; a run without a pair sends
+/// neither, and the gateway refuses the call. A newer message's pair replaces the old one for the
+/// later calls of the run. Of the providers here only this one sends them: a key or a device grant
+/// alone talks to the model's own endpoint, which has no use for the person's signature.
 ///
 /// A call that names no run is refused with [`ModelError::InvalidRequest`] before anything is sent:
 /// there is no fallback to a key.
@@ -434,7 +428,9 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 ///
 /// | Answer | Park |
 /// |---|---|
-/// | `unauthenticated`, `run_not_bound`, `lease_expired` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)` |
+/// | `unauthenticated`, `run_not_bound`, `lease_expired`, `missing_identity`, `signature_refused` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)` |
+/// | `prompt_expired` (the envelope is older than the gateway allows) | [`Park::UntilWoken`]: the person's next signed message brings a fresh one |
+/// | `prompt_signature_invalid`, `prompt_signature_required` | [`Park::No`]: waiting does not cure a bad or missing pair |
 /// | any `402` ([`OVER_LIMIT_SLUG`], `model_locked`, or no problem document) | [`Park::UntilWoken`] |
 /// | `rate_limited`, `unavailable` | [`Park::OnTimer`] of `Retry-After`, at least [`FIRST_PARK`] and at most [`MAX_PARK`] |
 /// | none ([`ProblemType::Absent`]), on a `401` or `403` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)`, as `unauthenticated` (an edge's own denial may carry no problem body, *unverified*) |
@@ -489,8 +485,13 @@ impl ModelCredentials for InjectedRun {
             ProblemType::Unreadable => Park::No,
             _ if refusal.status == 402 => Park::UntilWoken,
             ProblemType::Slug(slug) => match slug.as_str() {
-                "unauthenticated" | "run_not_bound" | "lease_expired" => Park::OnTimer(FIRST_PARK),
-                "over_limit" => Park::UntilWoken,
+                // A gateway that checks a workload's signature calls a missing or refused one
+                // `missing_identity` or `signature_refused`: a signer that restarts or a clock that
+                // drifts heals, as an unauthenticated call does.
+                "unauthenticated" | "run_not_bound" | "lease_expired" | "missing_identity"
+                | "signature_refused" => Park::OnTimer(FIRST_PARK),
+                "over_limit" | "prompt_expired" => Park::UntilWoken,
+                "prompt_signature_invalid" | "prompt_signature_required" => Park::No,
                 "rate_limited" | "unavailable" => after_retry_after(),
                 // `model_locked` is no park (the client makes it `ModelLocked`), nor a slug it does
                 // not know.
@@ -602,13 +603,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_injector_sends_the_prompt_statement_and_the_envelope_when_the_run_has_them() {
-        let (statement, user) = ("aGVhZA.cGF5.c2ln", "dXNlcg.ZW52.c2ln");
-        let both = PromptStatement::new(statement, Some(user.to_owned())).unwrap();
+    async fn the_injector_sends_the_envelope_and_its_binding_on_every_call() {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        let binding = "hGFhYWJj";
+        let pair = PromptStatement::new(user.clone(), binding).unwrap();
+        for attempt in [0, 1] {
+            let headers = InjectedRun::new()
+                .headers(CredentialRequest {
+                    run: Some("run-root-1"),
+                    attempt,
+                    prompt_statement: Some(&pair),
+                    ..call()
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                header_pairs(&headers),
+                vec![
+                    ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
+                    ("Prompt-User-Signature".to_owned(), user.clone()),
+                    ("Prompt-Binding".to_owned(), binding.to_owned()),
+                ]
+            );
+            // No `Prompt-Statement`: the statement member is gone (ADR 0104).
+            assert!(
+                !header_pairs(&headers)
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case("Prompt-Statement"))
+            );
+            assert!(!format!("{headers:?}").contains(binding));
+        }
+        // A newer message's pair replaces the old one: the call carries what it is given.
+        let newer_user = adam_core::turn::testkit::prompt_signature([2; 8], Some(b"q"));
+        let newer = PromptStatement::new(newer_user.clone(), "AAEC").unwrap();
         let headers = InjectedRun::new()
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
-                prompt_statement: Some(&both),
+                prompt_statement: Some(&newer),
                 ..call()
             })
             .await
@@ -617,33 +648,15 @@ mod tests {
             header_pairs(&headers),
             vec![
                 ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
-                ("Prompt-Statement".to_owned(), statement.to_owned()),
-                ("Prompt-User-Signature".to_owned(), user.to_owned()),
+                ("Prompt-User-Signature".to_owned(), newer_user),
+                ("Prompt-Binding".to_owned(), "AAEC".to_owned()),
             ]
         );
-        // No envelope: the statement alone. Neither value shows in a `Debug` of the headers.
-        let only = PromptStatement::new(statement, None).unwrap();
-        let headers = InjectedRun::new()
-            .headers(CredentialRequest {
-                run: Some("run-root-1"),
-                prompt_statement: Some(&only),
-                ..call()
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            header_pairs(&headers),
-            vec![
-                ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
-                ("Prompt-Statement".to_owned(), statement.to_owned()),
-            ]
-        );
-        assert!(!format!("{headers:?}").contains(statement));
         // A key never sends them.
         let headers = StaticBearer::new(SecretString::from("k"))
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
-                prompt_statement: Some(&both),
+                prompt_statement: Some(&pair),
                 ..call()
             })
             .await
@@ -736,6 +749,28 @@ mod tests {
             (refusal(503, Some("unavailable"), Some(1)), timer(30)),
             (refusal(503, Some("unavailable"), Some(90)), timer(90)),
             (refusal(403, Some("model_locked"), None), Park::No),
+            // The person's envelope (ADR 0104): an expired one waits for the next signed message; a
+            // bad or missing pair is no park, whatever the status.
+            (refusal(403, Some("prompt_expired"), None), Park::UntilWoken),
+            (
+                refusal(403, Some("prompt_expired"), Some(5)),
+                Park::UntilWoken,
+            ),
+            (
+                refusal(403, Some("prompt_signature_invalid"), None),
+                Park::No,
+            ),
+            (
+                refusal(401, Some("prompt_signature_required"), None),
+                Park::No,
+            ),
+            (
+                refusal(403, Some("prompt_signature_required"), None),
+                Park::No,
+            ),
+            // A workload signature that is missing or refused heals as `unauthenticated` does.
+            (refusal(401, Some("missing_identity"), None), timer(30)),
+            (refusal(401, Some("signature_refused"), None), timer(30)),
             // A 401 or a 403 with no slug is `unauthenticated`.
             (refusal(401, None, None), timer(30)),
             (refusal(403, None, None), timer(30)),

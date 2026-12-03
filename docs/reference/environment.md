@@ -6,7 +6,7 @@ Both agents are configured by the environment, and optionally by a file under it
 below is also a key in it (dotted snake_case, `MAX_PROCESSES` is `limits.max_processes`), the environment wins, a blank
 variable is unset, and a secret is written as `${VAR}` or `${file:/path}`. With no file, nothing changes. The keys are
 the table `adam_coder::config::keys()` and `adam_agent::config::keys()` (the shared rows are `adam_service::KEYS`), and
-a test keeps this page and those tables listing the same names; the other binaries (`run-signer`, `adam-egress`,
+a test keeps this page and those tables listing the same names; the other binaries (`adam-egress`,
 `adam-git-sandbox`) stay environment only. A value that is a number or a word (`RUN_RETENTION_DAYS`, `COMMAND_MEMORY_MAX`,
 `MODEL_PARK_LIMIT`) is a string in the file: write `"30"`. Problems are reported all at once at startup
 (`invalid configuration`, exit 78). `adam-coder config print` and `adam-agent config print` show what is in force
@@ -15,7 +15,7 @@ environment with `${VAR}` references, and `config check` validates without servi
 file is [`adam-coder.config.schema.json`](adam-coder.config.schema.json) and [`adam-agent.config.schema.json`](adam-agent.config.schema.json),
 generated from the same tables, with examples in `config-examples/` ([coder, minimal](config-examples/adam-coder.minimal.yaml) (also [as JSON](config-examples/adam-coder.minimal.json)), [coder, full](config-examples/adam-coder.full.yaml), [agent, minimal](config-examples/adam-agent.minimal.yaml), [agent, full](config-examples/adam-agent.full.yaml)). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
 `bin/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
-`bin/adam-egress/src/config.rs`, `bin/run-signer/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
+`bin/adam-egress/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
 row below `crates/adam-notify-postgres/src/lib.rs`.
 The chart sets these from its values: it renders every setting that is not a secret into the `adam.yaml` ConfigMap it mounts at `/etc/adam/adam.yaml`, and the pod's environment keeps the secrets (each named in the file as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which still wins over the file ([chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#settings-are-a-file)). Secrets are never in
 files or logs; they are `SecretString`s and absent from `Debug`.
@@ -52,4 +52,4 @@ The variables are on these pages, in this order:
 4. [Optional A2A features, signing, traces and notifications](environment/04-a2a-features-signing-traces-and-notifications.md)
 5. [The agent folder and export](environment/05-the-agent-folder-and-export.md)
 6. [The coder](environment/06-the-coder.md)
-7. [The run signer, the egress proxy, the git sandbox and the local stack](environment/07-the-run-signer-egress-git-sandbox-and-local-stack.md)
+7. [The egress proxy, the git sandbox and the local stack](environment/07-the-egress-proxy-git-sandbox-and-local-stack.md)

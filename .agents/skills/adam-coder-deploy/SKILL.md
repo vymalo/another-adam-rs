@@ -1,19 +1,14 @@
 ---
 name: adam-coder-deploy
-description: "Build, publish and deploy the adam-rs coder image (ghcr.io/vymalo/another-adam-rs/coder, which also carries adam-agent) and its Helm chart deploy/coder: image tags sha-<7> for development and releases X.Y.Z (signed images and the OCI chart, cut by release-please), the CI that builds and bumps image.tag, chart topologies and placements, secrets, render checks. Use when changing docker/coder or deploy/coder, releasing the image, or deploying the coder or a folder agent to Kubernetes."
+description: "Build, publish and deploy the adam-rs coder image (ghcr.io/vymalo/another-adam-rs/coder, which also carries adam-agent) and its Helm chart deploy/coder: image tags sha-<7> for development and releases X.Y.Z (the signed image and the OCI chart, cut by release-please), the CI that builds and bumps image.tag, chart topologies and placements, secrets, render checks. Use when changing docker/coder or deploy/coder, releasing the image, or deploying the coder or a folder agent to Kubernetes."
 ---
 
 # Build, publish and deploy the coder image and chart
 
-Two images (ADR 0102). The slim `ghcr.io/vymalo/another-adam-rs/agent` (`docker/agent/Dockerfile`, workflow `agent.yml`; `release.yml` jobs `agent-image-build` and `agent-image-publish`) is `adam-agent` and `tini` on distroless static, user 10001, entrypoint `tini -- adam-agent`, no shell: use it for an agent that is only a folder, and build on it for the rest. The coder image, `ghcr.io/vymalo/another-adam-rs/coder`, carries seven static binaries: `adam-coder` (the
+Two images (ADR 0102). The slim `ghcr.io/vymalo/another-adam-rs/agent` (`docker/agent/Dockerfile`, workflow `agent.yml`; `release.yml` jobs `agent-image-build` and `agent-image-publish`) is `adam-agent` and `tini` on distroless static, user 10001, entrypoint `tini -- adam-agent`, no shell: use it for an agent that is only a folder, and build on it for the rest. The coder image, `ghcr.io/vymalo/another-adam-rs/coder`, carries six static binaries: `adam-coder` (the
 entrypoint), `adam-agent` (run with `--entrypoint tini ... -- adam-agent`, see `adam-agent-folder`),
-`adam-kube-exec`, `adam-egress`, `run-signer` (the loopback sidecar that signs a run's model requests with
-the run's own certificate, ADR 0086), `adam-git-sandbox` and `adam-git` (run pods and the git sandbox, see
-`deploy/coder/README.md`). **Signing is a build**: that image does not sign model calls and exits 78 on any `TURN_SIGNING_*`,
-`TURN_VERIFY_*` or `RUN_CERT_*` setting; the same Dockerfile with `--build-arg SIGNING=true` (cargo feature `signing`) is
-`ghcr.io/vymalo/another-adam-rs/coder-signed`, same tags, which signs every model call in process and exits 78 unless exactly
-one source is set (a turn key or `RUN_CERT_*`). One Helm chart, `deploy/coder`, deploys the coder; it has no folder-agent mode, and it renders
-`coder-signed` (`image.signedRepository`, the same `image.tag`) by itself when the deployment signs.
+`adam-kube-exec`, `adam-egress`, `adam-git-sandbox` and `adam-git` (run pods and the git sandbox, see
+`deploy/coder/README.md`). **adam signs no model call**: the person's signature rides on every call (the owner's decision of 2026-12-03), and the image exits 78 on any `TURN_*` or `RUN_CERT_*` setting. One Helm chart, `deploy/coder`, deploys the coder; it has no folder-agent mode, and it refuses the retired signing values.
 A release also publishes the chart as an OCI package, `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`.
 
 On Kubernetes the coder (or a folder agent) can also run as `AgentService` and `AgentConfig` custom
@@ -37,17 +32,13 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
 ## Procedure
 
 1. **The image.** `docker/coder/Dockerfile` builds from the **repository root**
-   (`docker buildx build -f docker/coder/Dockerfile .`): stage 1 compiles the seven binaries for
+   (`docker buildx build -f docker/coder/Dockerfile .`): stage 1 compiles the six binaries for
    `x86_64-unknown-linux-musl` on a pinned `rust:1.98-trixie` (tag and digest, plus `musl-tools` and the
    target), statically linked with `mimalloc` as the global allocator, so they start in any x86-64 Linux
    image whatever its C library (ADR 0053 decision 11); stage 2 is the workspace image
    `ghcr.io/vymalo/another-agentic-images/workspace:${WORKSPACE_TAG}` (the `ARG WORKSPACE_TAG` is
    an immutable `<rust toolchain>-<sha7>` tag; it moves together with `runPods.image` of the chart) with the
-   binaries and the pinned `github-mcp-server` added. `ARG SIGNING` (default `false`; `true` compiles adam-coder and
-   adam-agent with `--features adam-coder/signing,adam-agent/signing`, per package so that no other binary takes it) makes
-   the signed image; the label `dev.vymalo.adam.signing` says which one an image is. `coder.yml`'s job `image-signed` builds
-   and smoke-tests it (`signing-smoke.sh`, a throwaway turn key through `docker/coder/test/signing.sh`), `image-push` pushes both
-   on `main`, and `release.yml`'s `signed-image-build` and `signed-image-publish` sign and tag it like the coder's. The image carries no devcontainer CLI and no container
+   binaries and the pinned `github-mcp-server` added. `coder.yml`'s job `image-push` pushes the one image on `main`. The image carries no devcontainer CLI and no container
    engine's client (ADR 0052). Runtime user is
    uid 10001, `/work` is the workspace volume, `EXPOSE 8080`, entrypoint
    `tini -- adam-coder`. The build argument `ADAM_BUILD_REVISION` (CI passes the commit) is baked into the
@@ -64,7 +55,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `deploy/coder/bump-tag.sh deploy/coder/values.yaml sha-<7>` and pushes
    `chore(deploy): bump coder to sha-<7>` to main (it is idempotent, edits only `image.tag`, and
    skips when `main` moved on). Pull requests get a dry run that shows the edit. Do not edit
-   `image.tag` by hand in a pull request. This is development: `sha-<7>` images are unsigned.
+   `image.tag` by hand in a pull request. 
 4. **Releases (ADR 0084).** release-please (`.github/workflows/release-please.yml`,
    `release-please-config.json`, `.release-please-manifest.json`) keeps one release pull request,
    `chore: release main`, open on `main`; merging it tags `vX.Y.Z`. One version for the repository:
@@ -242,10 +233,9 @@ sh tools/release/check-versions.sh           # every version a release moves is 
 sh deploy/coder/tests/render-goldens.sh && git diff --exit-code deploy/coder/tests/golden   # goldens are the chart's render
 shellcheck deploy/coder/bump-tag.sh deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
 docker buildx build -f docker/coder/Dockerfile -t coder:smoke --load .
-sh docker/coder/test/static-smoke.sh coder:smoke    # `file` says static; each starts in debian:bookworm-slim and alpine (run-signer also on loopback, stopped by SIGTERM)
+sh docker/coder/test/static-smoke.sh coder:smoke    # `file` says static; each starts in debian:bookworm-slim and alpine
 sh docker/coder/test/container-smoke.sh coder:smoke   # needs a reachable Postgres, see the script header; EXPECT_REVISION=<sha> checks the build argument
 sh docker/coder/test/agent-smoke.sh coder:smoke
-sh docker/coder/test/signing-smoke.sh coder:smoke   # the plain image refuses a signing setting; with `--build-arg SIGNING=true` (tag coder-signed:smoke) it refuses to start with no source or two
 ```
 
 The smoke tests also check that `/docs` and `/openapi.json` are public and that `GET /tasks` (the HTTP+JSON binding) needs
@@ -271,8 +261,7 @@ Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 ## Pitfalls
 
 * A new GHCR package is private until its owner makes it public: check an anonymous pull before
-  a deployment points at it (`adam-upgrade` has the token and manifest request). `coder-signed` is one: the chart renders
-  it as soon as a deployment signs.
+  a deployment points at it (`adam-upgrade` has the token and manifest request).
 * The build context is the repository root, not `docker/coder`.
 * The binaries are static (musl), but their TLS roots are not: `adam-coder`, `adam-agent` and
   `adam-kube-exec` read the system's CA bundle, so an image that runs the coder without CA certificates cannot

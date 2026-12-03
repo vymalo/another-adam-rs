@@ -416,33 +416,21 @@ from service.yaml, which every render contains, so they always run.
 {{- fail "config.modelBaseUrlFromSecret is on: externalSecrets.properties.modelBaseUrl must name the AWS property that holds the gateway's URL (model_base_url)" -}}
 {{- end -}}
 {{- end -}}
-{{- /* The turn key (ADR 0068): a key is never a chart value, and the verify set needs the key. */ -}}
-{{- if and .Values.externalSecrets.properties.turnSigningKey (not .Values.externalSecrets.enabled) -}}
-{{- fail "externalSecrets.properties.turnSigningKey is set and externalSecrets.enabled=false: the turn key comes from the ExternalSecret only. Set externalSecrets.enabled=true, or empty the property" -}}
+{{- /* Model-call signing is gone (adam ADR 0104): a value that asked for it is refused, never ignored, so a deployment that believes its calls are signed hears it. */ -}}
+{{- if hasKey .Values "turnSigning" -}}
+{{- fail "turnSigning was removed: adam signs no model call (the person's envelope and its binding travel with each call). Remove the value" -}}
 {{- end -}}
-{{- if and .Values.turnSigning.keyId (not .Values.externalSecrets.properties.turnSigningKey) -}}
-{{- fail "turnSigning.keyId is set and externalSecrets.properties.turnSigningKey is empty: a key id names a key the chart is not given. Set the property, or empty turnSigning.keyId" -}}
+{{- range $name := list "turnSigningKey" "turnVerifyKeys" -}}
+{{- if hasKey $.Values.externalSecrets.properties $name -}}
+{{- fail (printf "externalSecrets.properties.%s was removed: adam signs no model call. Remove the value" $name) -}}
 {{- end -}}
-{{- if and .Values.externalSecrets.properties.turnVerifyKeys (not .Values.externalSecrets.properties.turnSigningKey) -}}
-{{- fail "externalSecrets.properties.turnVerifyKeys is set and externalSecrets.properties.turnSigningKey is empty: a verify set without a signing key is never read. Set the key's property, or empty the verify set's" -}}
 {{- end -}}
-{{- /* Model-call signing takes exactly one source (the signed image exits 78 on two), and a signed deployment names where its image is. */ -}}
-{{- if and (include "coder.turnSigning" .) (include "coder.runCertEnv" .) -}}
-{{- fail "the turn key is on (externalSecrets.properties.turnSigningKey or turnSigning.generate) and config.extraEnv sets a RUN_CERT_* variable: the signed image takes exactly one signing source, the process's turn key or a certificate for each run. Remove one" -}}
+{{- if hasKey .Values.image "signedRepository" -}}
+{{- fail "image.signedRepository was removed: there is one coder image and it signs no model call. Remove the value" -}}
 {{- end -}}
-{{- if and (include "coder.signing" .) (not .Values.image.signedRepository) -}}
-{{- fail "the deployment signs model calls (the turn key, or a TURN_SIGNING_*, TURN_VERIFY_* or RUN_CERT_* variable in config.extraEnv) and image.signedRepository is empty: the plain image does not sign and exits 78 on those settings. Set image.signedRepository (ghcr.io/vymalo/another-adam-rs/coder-signed)" -}}
-{{- end -}}
-{{- /* turnSigning.generate: the key is made in the cluster and pushed, so it is not also pulled. */ -}}
-{{- if .Values.turnSigning.generate.enabled -}}
-{{- if not .Values.externalSecrets.enabled -}}
-{{- fail "turnSigning.generate is on and externalSecrets.enabled=false: a generated key is pushed through the ExternalSecret's store, and there is none" -}}
-{{- end -}}
-{{- if .Values.externalSecrets.properties.turnSigningKey -}}
-{{- fail "turnSigning.generate is on and externalSecrets.properties.turnSigningKey is set: the chart would pull a key and generate one. Empty the property, or turn generate off" -}}
-{{- end -}}
-{{- if not .Values.externalSecrets.key -}}
-{{- fail "turnSigning.generate is on and externalSecrets.key is empty: a generated key is pushed to that AWS secret" -}}
+{{- range $name, $_ := (.Values.config.extraEnv | default dict) -}}
+{{- if or (hasPrefix "RUN_CERT_" $name) (hasPrefix "TURN_SIGNING_" $name) (hasPrefix "TURN_VERIFY_" $name) -}}
+{{- fail (printf "config.extraEnv.%s was removed with model-call signing (adam ADR 0104): the coder exits 78 on it. Remove it" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- /* config.modelAuth: MODEL_AUTH, a string, one of key, device or injector (the binary folds case but not whitespace; the chart normalises before rendering). */ -}}

@@ -1,5 +1,5 @@
 //! Mixed batches (ADR 0098, slice D11): the `Bulk` calls of several runs in one upload, bound to their
-//! runs by a manifest and each run's own signature of its line. Against a stateful mock of files and
+//! runs by a manifest and each run's own person pair for its line. Against a stateful mock of files and
 //! batches that keeps what it was sent. Shapes of the provider as in `tests/batch.rs`
 //! (*verified 2026-12-03*); that a real provider accepts the manifest part is *unverified*.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
@@ -11,11 +11,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use adam_cell::Cell;
-use adam_core::turn::{DynTurnKeys, ModelCall, TurnKeys, verify_request};
 use adam_model::{
     Classify, CredentialHeaders, CredentialRequest, DynCredentials, ErrorClass, InjectedRun, JobId,
     JobKey, JobPoll, JobScope, Message, ModelClient, ModelCredentials, ModelError, ModelRequest,
-    SignedRequests, Urgency, Usage,
+    Urgency, Usage,
 };
 use adam_model_responses::{
     BatchOptions, MANIFEST_METADATA, MANIFEST_PART, MixOptions, ResponsesClient, ResponsesConfig,
@@ -164,11 +163,33 @@ fn client(
     }
 }
 
-fn signed(keys: &DynTurnKeys) -> DynCredentials {
-    Arc::new(SignedRequests::new(
-        Arc::new(InjectedRun::new()),
-        Arc::clone(keys),
-    ))
+/// The pair a test person of `run` holds: an envelope-shaped value whose nonce and payload name the
+/// run, and a binding that is the run's name as base64url.
+fn pair_of(run: &str) -> (String, String) {
+    use base64::Engine as _;
+    let nonce = u8::try_from(run.len()).unwrap();
+    let user = adam_core::turn::testkit::prompt_signature([nonce; 8], Some(run.as_bytes()));
+    let binding = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(run);
+    (user, binding)
+}
+
+/// Credentials of the injector that also give each run its own pair (what a run holding a
+/// `PromptStatement` gives): the pair of the run the call names.
+struct Paired;
+
+#[async_trait]
+impl ModelCredentials for Paired {
+    async fn headers(&self, call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
+        let headers = InjectedRun::new().headers(call).await?;
+        let (user, binding) = pair_of(call.run.unwrap_or_default());
+        Ok(headers
+            .with("Prompt-User-Signature", SecretString::from(user))
+            .with("Prompt-Binding", SecretString::from(binding)))
+    }
+}
+
+fn paired() -> DynCredentials {
+    Arc::new(Paired)
 }
 
 fn bulk(run: &str) -> ModelRequest {
@@ -229,23 +250,12 @@ async fn both(
     tokio::join!(jobs.submit(&ka, bulk(a)), jobs.submit(&kb, bulk(b)))
 }
 
-fn now() -> i64 {
-    jiff::Timestamp::now().as_second()
-}
-
 /// Two runs call within one window: one upload and one batch hold both lines; the manifest verifies
 /// and each run's proof verifies for its own run and body; each run gets its own answer.
 #[tokio::test]
 async fn two_runs_share_one_upload_and_each_gets_its_own_answer() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
-    let set = keys.key_set().await.unwrap();
     let (server, provider) = provider().await;
-    let client = client(
-        &server,
-        Some(signed(&keys)),
-        Duration::from_millis(200),
-        100,
-    );
+    let client = client(&server, Some(paired()), Duration::from_millis(200), 100);
     let jobs = client.jobs().unwrap();
 
     let (a, b) = both(jobs, "run-a", "run-b").await;
@@ -272,44 +282,17 @@ async fn two_runs_share_one_upload_and_each_gets_its_own_answer() {
     assert_eq!(runs.len(), 2);
     assert!(runs.contains(&"run-a") && runs.contains(&"run-b"));
 
-    // Each run authorised its own line: its proof verifies for its run, POST, the endpoint and its body.
+    // Each run authorised its own line: the proof is its own pair, for its own run, and no other's.
     for (line, body) in verified.manifest.lines.iter().zip(&verified.bodies) {
-        verify_request(
-            &set,
-            &line.proof.turn_signature,
-            &ModelCall {
-                run: &line.run,
-                method: "POST",
-                path: &verified.manifest.endpoint,
-                query: None,
-                body,
-                prompt_nonce: None,
-            },
-            now(),
-        )
-        .unwrap_or_else(|e| panic!("{}: {e:?}", line.run));
-        // ... and for no other run.
+        let (user, binding) = pair_of(&line.run);
+        assert_eq!(line.proof.prompt_user_signature, user, "{}", line.run);
+        assert_eq!(line.proof.prompt_binding, binding, "{}", line.run);
         let other = if line.run == "run-a" {
             "run-b"
         } else {
             "run-a"
         };
-        assert!(
-            verify_request(
-                &set,
-                &line.proof.turn_signature,
-                &ModelCall {
-                    run: other,
-                    method: "POST",
-                    path: &verified.manifest.endpoint,
-                    query: None,
-                    body,
-                    prompt_nonce: None
-                },
-                now(),
-            )
-            .is_err()
-        );
+        assert_ne!(line.proof.prompt_user_signature, pair_of(other).0);
         let text = String::from_utf8_lossy(body);
         assert!(
             text.contains(&format!("summarise for {}", line.run)),
@@ -317,24 +300,13 @@ async fn two_runs_share_one_upload_and_each_gets_its_own_answer() {
         );
     }
 
-    // The upload is signed (the batch-level signature) by one of the runs of the manifest, over the
-    // whole multipart body; the create is bound to the manifest by its metadata and signed too.
+    // The upload and the create carry the pair of one of the runs of the manifest (the uploader),
+    // as its `X-Run-Id` says; the create is bound to the manifest by its metadata.
     let uploader = header(upload, "x-run-id").unwrap();
     assert!(runs.contains(&uploader.as_str()));
-    verify_request(
-        &set,
-        &header(upload, "turn-signature").unwrap(),
-        &ModelCall {
-            run: &uploader,
-            method: "POST",
-            path: "/v1/files",
-            query: None,
-            body: &upload.body,
-            prompt_nonce: None,
-        },
-        now(),
-    )
-    .unwrap();
+    let (user, binding) = pair_of(&uploader);
+    assert_eq!(header(upload, "prompt-user-signature"), Some(user.clone()));
+    assert_eq!(header(upload, "prompt-binding"), Some(binding.clone()));
     let create = seen.iter().find(|r| r.url.path() == "/v1/batches").unwrap();
     let create_body: Value = serde_json::from_slice(&create.body).unwrap();
     assert_eq!(
@@ -345,20 +317,8 @@ async fn two_runs_share_one_upload_and_each_gets_its_own_answer() {
         header(create, "x-run-id").as_deref(),
         Some(uploader.as_str())
     );
-    verify_request(
-        &set,
-        &header(create, "turn-signature").unwrap(),
-        &ModelCall {
-            run: &uploader,
-            method: "POST",
-            path: "/v1/batches",
-            query: None,
-            body: &create.body,
-            prompt_nonce: None,
-        },
-        now(),
-    )
-    .unwrap();
+    assert_eq!(header(create, "prompt-user-signature"), Some(user));
+    assert_eq!(header(create, "prompt-binding"), Some(binding));
 
     // Each run polls with its own signature and reads its own line.
     provider.answers.with(|m| {
@@ -391,12 +351,7 @@ async fn two_runs_share_one_upload_and_each_gets_its_own_answer() {
     );
 
     // A restart: a client that never saw the batch finds the line by the id the run journaled.
-    let restarted = self::client(
-        &server,
-        Some(signed(&keys)),
-        Duration::from_millis(200),
-        100,
-    );
+    let restarted = self::client(&server, Some(paired()), Duration::from_millis(200), 100);
     match restarted
         .jobs()
         .unwrap()
@@ -427,9 +382,9 @@ async fn a_run_with_no_signer_is_not_mixed() {
     }
 }
 
-/// A signer that signs for every run but one, which it refuses.
+/// A provider that serves every run but one, which it refuses.
 struct Gate {
-    inner: SignedRequests,
+    inner: Paired,
     denied: &'static str,
 }
 
@@ -449,10 +404,9 @@ impl ModelCredentials for Gate {
 /// dropped), nothing of it is uploaded, and the other run's call goes on, mixed or not.
 #[tokio::test]
 async fn a_run_the_signer_refuses_is_not_put_in_the_batch() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
     let (server, provider) = provider().await;
     let credentials: DynCredentials = Arc::new(Gate {
-        inner: SignedRequests::new(Arc::new(InjectedRun::new()), keys),
+        inner: Paired,
         denied: "run-denied",
     });
     let client = client(&server, Some(credentials), Duration::from_millis(150), 100);
@@ -473,9 +427,8 @@ async fn a_run_the_signer_refuses_is_not_put_in_the_batch() {
 /// The line cap closes a window at once, and a call that names no run is never mixed.
 #[tokio::test]
 async fn the_line_cap_closes_the_upload_at_once() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
     let (server, provider) = provider().await;
-    let client = client(&server, Some(signed(&keys)), Duration::from_secs(600), 2);
+    let client = client(&server, Some(paired()), Duration::from_secs(600), 2);
     let jobs = client.jobs().unwrap();
     let (a, b) = both(jobs, "run-a", "run-b").await;
     a.unwrap();
@@ -495,14 +448,8 @@ async fn the_line_cap_closes_the_upload_at_once() {
 /// when the last line is.
 #[tokio::test]
 async fn one_runs_cancel_leaves_the_others_answer_intact() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
     let (server, provider) = provider().await;
-    let client = client(
-        &server,
-        Some(signed(&keys)),
-        Duration::from_millis(150),
-        100,
-    );
+    let client = client(&server, Some(paired()), Duration::from_millis(150), 100);
     let jobs = client.jobs().unwrap();
     let (a, b) = both(jobs, "run-a", "run-b").await;
     let (a, b) = (a.unwrap(), b.unwrap());
@@ -511,12 +458,7 @@ async fn one_runs_cancel_leaves_the_others_answer_intact() {
     jobs.cancel(&a, &scope("run-a")).await.unwrap();
     assert_eq!(provider.cancels.get(), 0, "run-b still waits on the batch");
     // A process that never saw the batch cannot know its other lines: it abandons, never cancels.
-    let restarted = self::client(
-        &server,
-        Some(signed(&keys)),
-        Duration::from_millis(150),
-        100,
-    );
+    let restarted = self::client(&server, Some(paired()), Duration::from_millis(150), 100);
     restarted
         .jobs()
         .unwrap()

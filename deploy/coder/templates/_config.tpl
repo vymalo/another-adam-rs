@@ -139,15 +139,6 @@ OTEL_SERVICE_NAME otel.service_name s
 PR_DRAFT coder.pr_draft b
 PUBLIC_URL a2a.public_url s
 ROLE role s
-RUN_CERT_CA_FILE run_cert.ca_file s
-RUN_CERT_ISSUER run_cert.issuer s
-RUN_CERT_ISSUER_URL run_cert.issuer_url s
-RUN_CERT_OPENBAO_AUTH_MOUNT run_cert.openbao.auth_mount s
-RUN_CERT_OPENBAO_AUTH_ROLE run_cert.openbao.auth_role s
-RUN_CERT_OPENBAO_MOUNT run_cert.openbao.mount s
-RUN_CERT_OPENBAO_ROLE run_cert.openbao.role s
-RUN_CERT_RENEW_FRACTION run_cert.renew_fraction s
-RUN_CERT_TOKEN_FILE run_cert.token_file s
 RUN_ENVIRONMENT run_pod.environment s
 RUN_POD_CONTAINER run_pod.container s
 RUN_POD_EXEC_BINARY run_pod.exec_binary s
@@ -170,9 +161,6 @@ SESSION_MAX_WORKING session.max_working i
 SI_MEMORY memory.si s
 SI_MEMORY_DIR memory.si_dir s
 THREAD_TOOLS_MAX_CALL_SECS limits.thread_tools_max_call_secs i
-TURN_SIGNING_KEY_FILE signing.turn.key_file s
-TURN_SIGNING_KEY_ID signing.turn.key_id s
-TURN_VERIFY_KEYS_FILE signing.turn.verify_keys_file s
 UPLOADS_INLINE_MAX_BYTES uploads.inline_max_bytes i
 WORKERS workers i
 WORKER_ID worker_id s
@@ -571,9 +559,6 @@ the values.
 {{- with (include "coder.databasePoolEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
-{{- with (include "coder.turnSigningEnv" . | trim) }}
-{{- . | nindent 0 }}
-{{- end }}
 {{- if .Values.externalSecrets.enabled }}
 {{- if include "coder.runsWorkers" . }}
 - name: MODEL_API_KEY
@@ -653,9 +638,6 @@ the values.
 {{- end }}
 {{- include "coder.databaseUrlEnv" . | nindent 0 }}
 {{- with (include "coder.databasePoolEnv" . | trim) }}
-{{- . | nindent 0 }}
-{{- end }}
-{{- with (include "coder.turnSigningEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
 {{- if .Values.externalSecrets.enabled }}

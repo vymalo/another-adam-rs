@@ -25,8 +25,8 @@
 //! * the **credentials**, a [`adam_model::ModelCredentials`]. The header is the provider's choice:
 //!   [`adam_model::StaticBearer`] sends `Authorization: Bearer`, [`adam_model::StaticKeyHeader`]
 //!   sends a key under the name a wire needs (`x-api-key`) with fixed companions
-//!   (`anthropic-version`). Request signing ([`adam_model::SignedRequests`]) is a provider too: it
-//!   signs the target and the exact body of whatever path the wire sends.
+//!   (`anthropic-version`). [`adam_model::InjectedRun`] is a provider too: no key, the run's id and the
+//!   person's envelope with its binding.
 //!
 //! No retries: failures are mapped onto [`adam_model::ModelError`] and returned; the runtime decides
 //! ([`adam_error::Classify::is_retryable`]).

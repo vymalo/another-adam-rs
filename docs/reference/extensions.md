@@ -35,9 +35,30 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 | Locale | `https://agents.vymalo.com/a2a/extensions/locale/v1` | when `DEFAULT_LOCALE` is set | the same | yes | [`locale-v1`](https://vymalo.github.io/another-agentic-system/api/locale-v1) |
 | Reasoning | `https://agents.vymalo.com/a2a/extensions/reasoning/v1` | when the deployment profiles the model (`MODEL_ALIASES_FILE`) and the model takes a level | the same | yes: a named level reaches every model call; the echo of the effort on the task is not built yet | no page of its own; the system describes how it reads it in [`model-pick-v1`](https://vymalo.github.io/another-agentic-system/api/model-pick-v1), and adam's side is [ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md) |
 | Model pick | `https://agents.vymalo.com/a2a/extensions/model-pick/v1` | when the deployment offers a model besides the agent's own | the same | yes | [`model-pick-v1`](https://vymalo.github.io/another-agentic-system/api/model-pick-v1) |
-| Prompt statement | `https://agents.vymalo.com/a2a/extensions/prompt-statement/v1` | with `MODEL_AUTH=injector` or a turn signing key | the same | yes, on adam's side: the headers go on every model call | no contract page yet; adam's side is [ADR 0077](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md) |
+| Prompt statement | `https://agents.vymalo.com/a2a/extensions/prompt-statement/v1` | with `MODEL_AUTH=injector` | the same | yes, on adam's side: the person's pair goes on every model call (entry below) | no contract page yet; adam's side is [ADR 0077](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md), amended by the owner's decision of 2026-12-03 |
 | Uploads | `https://agents.vymalo.com/a2a/extensions/uploads/v1` | always | always | **partly**: the coder's `share_file` sends a file over the inline threshold by reference; a folder agent has no tool that does, and `files: true` results from MCP servers still go inline | [`uploads-v1`](https://vymalo.github.io/another-agentic-system/api/uploads-v1) |
 | Promotion | `https://agents.vymalo.com/a2a/extensions/promotion/v1` | never: it is the **delegate's** to declare, a judge of the promotion pass | never | yes, on the client side: `A2aPass` (`adam-memory-a2a`) reads the delegate's card and sends nothing without it; the sample delegate in `dev/promotion-delegate` declares it and answers (`dev/promotion-e2e.sh` runs one pass against it); no shipped agent serves it | no contract page yet; adam's side is [ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) |
+
+## The prompt-statement entry
+
+A client that activated `prompt-statement/v1` puts one entry in a message's metadata under the URI:
+
+```json
+{"user": "<the person's COSE envelope, base64url>", "binding": "<base64url CBOR preimage of the envelope's payload>"}
+```
+
+Both members are required, and no other member is allowed. `user` is at most 1,024 base64url characters and `binding` at most 1,368 (1 KiB decoded). The
+agent checks shape and size only; the gateway in front of the model recomputes the payload from the binding and
+verifies the envelope.
+
+* **Every model call of the run carries the pair**, byte for byte, as `Prompt-User-Signature` and `Prompt-Binding`,
+  beside `X-Run-Id`. adam sends no `Prompt-Statement` and signs nothing. A newer message's pair (a steer or a new
+  message of the task) replaces the old one; a message with no entry keeps the one the run has.
+* **The old shape is refused.** An entry with a `statement` member, a missing member or a malformed value refuses the
+  message (the error names the member, never its value). This is a hard cutover, not a mode. A run whose stored
+  state holds the old shape loads with no pair, so its next call is refused by the gateway and the run parks (below).
+* **Gateway refusals.** `prompt_expired` parks the run until the person's next signed message (`Park::UntilWoken`).
+  `prompt_signature_invalid` and `prompt_signature_required` do not park it: the call fails.
 
 ## What to read from it
 
@@ -56,7 +77,8 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 * **The coder lists one URI the folder agent does not**: `access-tier/v1`, because only the coder works under a tier.
 * **Three URIs have no contract page on the system's site yet**: `build/v1`, `prompt-statement/v1` and `agent-mode/v1`. Their contracts are
   adam's own ADRs, linked in the table. The system's index of extensions says the orchestrator reads `build/v1` and does
-  not yet send `prompt-statement/v1` (its own words on 2026-11-26, *unverified* here: that is its code, not ours); the
+  not yet send `prompt-statement/v1` (its own words on 2026-11-26, *unverified* here: that is its code, not ours; the
+  entry above is the shape adam now reads); the
   modes page and the composer's switch are ANR-979.
 * **A model pick can ask a question.** Picking another model mid-run (or a deployment that changed gateway or wire under a run) makes the run say what the switch costs, as a step, and, by default (`MODEL_SWITCH_CONFIRM=on`, [environment](environment.md)), wait in `input-required` for a yes before it calls the new model. No new extension: it is the ordinary question and the `steps/v1` step ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
 * **Reasoning has no page of its own** on either side: adam's ADR 0063 is its contract and the system's `model-pick-v1`

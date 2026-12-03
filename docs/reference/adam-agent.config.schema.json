@@ -949,63 +949,6 @@
       "type": "string",
       "x-adam-env": "ROLE"
     },
-    "run_cert": {
-      "additionalProperties": false,
-      "properties": {
-        "ca_file": {
-          "description": "a PEM bundle trusted for the broker beside the system roots; a file that cannot be read or holds no certificate is exit 78.",
-          "type": "string",
-          "x-adam-env": "RUN_CERT_CA_FILE"
-        },
-        "issuer": {
-          "description": "which adapter issues the chain: `broker` (the internal contract v1), or `openbao` (the PKI mount directly, A6); anything else is exit 78.",
-          "type": "string",
-          "x-adam-env": "RUN_CERT_ISSUER"
-        },
-        "issuer_url": {
-          "description": "the broker's base URL; adam posts to `{URL}/internal/runs/{run}/certificate` (a path prefix on the URL is kept)",
-          "type": "string",
-          "x-adam-env": "RUN_CERT_ISSUER_URL"
-        },
-        "openbao": {
-          "additionalProperties": false,
-          "properties": {
-            "auth_mount": {
-              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
-              "type": "string",
-              "x-adam-env": "RUN_CERT_OPENBAO_AUTH_MOUNT"
-            },
-            "auth_role": {
-              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
-              "type": "string",
-              "x-adam-env": "RUN_CERT_OPENBAO_AUTH_ROLE"
-            },
-            "mount": {
-              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
-              "type": "string",
-              "x-adam-env": "RUN_CERT_OPENBAO_MOUNT"
-            },
-            "role": {
-              "description": "the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...",
-              "type": "string",
-              "x-adam-env": "RUN_CERT_OPENBAO_ROLE"
-            }
-          },
-          "type": "object"
-        },
-        "renew_fraction": {
-          "description": "when the run's key is replaced: `n/d`, strictly between 0 and 1.",
-          "type": "string",
-          "x-adam-env": "RUN_CERT_RENEW_FRACTION"
-        },
-        "token_file": {
-          "description": "the projected service-account token, **re-read on every call**, never from the environment's value; never in a log, `Debug` or an error.",
-          "type": "string",
-          "x-adam-env": "RUN_CERT_TOKEN_FILE"
-        }
-      },
-      "type": "object"
-    },
     "session": {
       "additionalProperties": false,
       "properties": {
@@ -1059,33 +1002,6 @@
           ],
           "description": "the most rounds of one conversation working at once, 1 to 32 and at most `SESSION_MAX_OPEN` (when it is not set, the default is cut down to `SESSION_MAX_OPEN`, so a small `SESSION_MAX_OPEN` alone is fine; set both and conflicting is exit...",
           "x-adam-env": "SESSION_MAX_WORKING"
-        }
-      },
-      "type": "object"
-    },
-    "signing": {
-      "additionalProperties": false,
-      "properties": {
-        "turn": {
-          "additionalProperties": false,
-          "properties": {
-            "key_file": {
-              "description": "a PKCS#8 PEM Ed25519 private key (`-----BEGIN PRIVATE KEY-----`, `openssl genpkey -algorithm ed25519`), mounted from a Secret.",
-              "type": "string",
-              "x-adam-env": "TURN_SIGNING_KEY_FILE"
-            },
-            "key_id": {
-              "description": "the `kid` of its signatures: the vault reference `vault:<name>#v<n>`, or the id a registry knows the key by (printable ASCII, at most 256 bytes); without the key file: exit 78.",
-              "type": "string",
-              "x-adam-env": "TURN_SIGNING_KEY_ID"
-            },
-            "verify_keys_file": {
-              "description": "a JWKS of the public keys of earlier versions, each with its `kid` (`kty` `OKP`, `crv` `Ed25519`; a private member `d` is refused), and `revoked`, a list of the ids no longer accepted; not secret (a ConfigMap)",
-              "type": "string",
-              "x-adam-env": "TURN_VERIFY_KEYS_FILE"
-            }
-          },
-          "type": "object"
         }
       },
       "type": "object"

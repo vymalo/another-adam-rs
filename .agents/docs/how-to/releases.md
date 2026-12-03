@@ -46,12 +46,6 @@ Written at `ce99d98` plus this change on 2026-11-27, amended the same day for AN
 4. **A tag names only a signed, smoke-tested digest.** `publish` signs before `imagetools create`. It uses
    `--prefer-index=false` (a carbon copy of the index, *verified* in the buildx reference on 2026-11-27). It reads
    both tags back with `registry-digest.sh`, and another digest fails the run.
-4a. **The signed image is released the same way, in jobs of its own.** `signed-image-build` builds `docker/coder/Dockerfile` with
-   `SIGNING=true` (provenance and SBOM, by digest, cache scope `signed`), smoke-tests the digest (`static-smoke.sh`, `signing-smoke.sh`,
-   `container-smoke.sh`, `agent-smoke.sh`), and `signed-image-publish` signs it (the same keyless identity, this file at this tag) and
-   names it `X.Y.Z` and `X.Y` with the same never-moved rule. Both need `gate` only, so a failure there never unpublishes the coder.
-   The chart's release copy renders the plain image for a default install (the packaged-chart check above is unchanged) and
-   `coder-signed:X.Y.Z` when the deployment signs.
 5. **Nothing published is overwritten.** An existing `X.Y.Z` of the image with another digest stops the run. The chart
    is probed first, because `helm push` overwrites silently (vpay measured it against `registry:2`; *unverified* here):
    * published and signed: stop;

@@ -1359,7 +1359,7 @@ async fn the_card_lists_locale_exactly_when_the_deployment_names_a_default_langu
 }
 
 /// `MODEL_AUTH=injector` reaches the card through `serve`: the card lists `prompt-statement/v1`
-/// with no `params` when the model calls go through the injector, and nothing with a key (ADR 0077).
+/// with no `params` when the model calls go through the injector, and nothing with a key (ADR 0104).
 #[tokio::test]
 async fn the_card_lists_prompt_statement_exactly_behind_the_injector() {
     use a2a_client::agent_card::AgentCardResolver;

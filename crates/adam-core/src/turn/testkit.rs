@@ -24,9 +24,8 @@ use serde_json::json;
 
 use super::{
     CertificateChain, ChainHash, ConversationHash, CurrentKey, Ed25519TurnKeys, KeyId, KeyIdentity,
-    KeySet, KeyStatus, ModelCall, Signature, SignatureType, TurnKeyError, TurnKeys, TurnPosition,
-    TurnSignatureError, cose_header, set_turn_signature, sign_detached, sign_request_at, sign_turn,
-    verify_detached, verify_request, verify_turn,
+    KeySet, KeyStatus, Signature, SignatureType, TurnKeyError, TurnKeys, TurnPosition,
+    TurnSignatureError, set_turn_signature, sign_detached, sign_turn, verify_detached, verify_turn,
 };
 use crate::RunId;
 
@@ -103,9 +102,8 @@ pub fn prompt_signature(nonce: [u8; super::COSE_NONCE_LEN], payload: Option<&[u8
 
 /// The names of the cases, in the order [`turn_keys_conformance!`](crate::turn_keys_conformance)
 /// generates them.
-pub const CASES: [&str; 6] = [
+pub const CASES: [&str; 5] = [
     "a_signature_verifies_with_the_key_set",
-    "a_request_signature_names_the_key_by_its_8_byte_id",
     "a_signature_covers_its_payload_and_its_type",
     "the_current_key_is_in_the_key_set",
     "a_key_it_does_not_hold_does_not_sign",
@@ -142,40 +140,6 @@ pub async fn a_signature_verifies_with_the_key_set(keys: &dyn TurnKeys) {
         sign_turn(keys, &position, &message).await.unwrap()
     ));
     assert_eq!(verify_turn(&set, &position, &signed).unwrap(), kid);
-}
-
-/// A request signature names the current key by its 8-byte id (the first 8 bytes of the SHA-256
-/// of the leaf's DER for a key a certificate names), and the key set finds the key by that id.
-#[allow(
-    clippy::unwrap_used,
-    reason = "test code: a failed unwrap is a failed case"
-)]
-pub async fn a_request_signature_names_the_key_by_its_8_byte_id(keys: &dyn TurnKeys) {
-    let current = keys.current().await.unwrap();
-    if let Some(chain) = current.identity.chain() {
-        assert_eq!(
-            current.identity.cose_kid(),
-            super::CoseKid::of_certificate(&chain.certificates()[0])
-        );
-    }
-    let set = keys.key_set().await.unwrap();
-    let call = ModelCall {
-        run: "adam-testkit-run",
-        method: "POST",
-        path: "/v1/responses",
-        query: None,
-        body: b"{}",
-        prompt_nonce: Some([1; 8]),
-    };
-    let iat = 1_800_000_000;
-    let signature = sign_request_at(keys, &call, iat, [2; 8]).await.unwrap();
-    assert_eq!(
-        cose_header(&signature).unwrap().kid,
-        current.identity.cose_kid()
-    );
-    let verified = verify_request(&set, &signature, &call, 1_800_000_000).unwrap();
-    assert_eq!(&verified.kid, current.kid());
-    assert_eq!(verified.cose_kid, current.identity.cose_kid());
 }
 
 /// The signature does not verify other bytes, or as another type.
@@ -246,7 +210,6 @@ macro_rules! turn_keys_conformance {
     ($make:path) => {
         $crate::turn_keys_conformance!(@cases $make;
             a_signature_verifies_with_the_key_set,
-            a_request_signature_names_the_key_by_its_8_byte_id,
             a_signature_covers_its_payload_and_its_type,
             the_current_key_is_in_the_key_set,
             a_key_it_does_not_hold_does_not_sign,

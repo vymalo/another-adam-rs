@@ -9,7 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-# The request signature (`SignedRequests`): the turn keys and the form, ADR 0068 amended 2026-11-25.
+# The envelope's shape check (`PromptStatement`): `adam_core::turn::cose_header`.
 adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true

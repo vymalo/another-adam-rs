@@ -14,32 +14,22 @@
 //!   ([`ChainHash`]); every byte string signed is RFC 8785 ([`crate::jcs`]).
 //! * A journal entry's signature (`adam-step/v1`, [`sign_step`], [`verify_step`]): the same form over
 //!   `{typ, run, seq, name, ok, payload}` ([`step_payload`]), detached and not chained.
-//! * The request signature: adam's signature of one model request as it sends it
-//!   ([`sign_request`], [`verify_request`]), a detached `COSE_Sign1` over deterministic CBOR
-//!   ([`cose_header`], [`CoseKid`]) carried in the header [`TURN_SIGNATURE_HEADER`]. Its key is named
-//!   by an 8-byte id ([`KeyIdentity::cose_kid`]), never by a chain.
 //! * [`testkit`]: the cases every `TurnKeys` passes, [`turn_keys_conformance!`](crate::turn_keys_conformance),
 //!   and [`testkit::Certified`], a key named by a certificate chain.
-//! * [`run_cert`]: the run's certificate ([ADR 0086]): [`RunCertIssuer`] (a CSR in, a chain out),
-//!   [`RunKeys`] (a `TurnKeys` that belongs to one run), and
-//!   [`run_cert_issuer_conformance!`](crate::run_cert_issuer_conformance).
 //!
 //! Slice T1 of the ADR builds the history's form; the turns are signed by the agent loop (T3a-1)
 //! and verified on re-entry (T3a-3), the head by the runtime (T3a-2, [`head_payload`]), and a
 //! journal entry by the runtime's `Ctx` when it writes one, checked when it replays one
-//! ([`sign_step`], [`verify_step`]). Every model request is signed when the host gives keys
-//! (`adam_model::SignedRequests`).
+//! ([`sign_step`], [`verify_step`]). A model request is no longer signed by adam: the person's
+//! envelope and its binding travel with each call instead (ADR 0104).
 //!
 //! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
-//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 
 mod chain;
 mod cose;
 mod ed25519;
 mod form;
 mod key_set;
-mod request;
-pub mod run_cert;
 mod step;
 pub mod testkit;
 
@@ -64,16 +54,6 @@ pub use form::{
     MAX_SIGNATURE_LEN, SignatureType, TurnSignatureError, sign_detached, verify_detached,
 };
 pub use key_set::{KeySet, KeySetError, PublicKey};
-pub use request::{
-    ModelCall, REQUEST_MAX_AGE_SECS, REQUEST_MAX_SKEW_SECS, REQUEST_NONCE_LEN,
-    TURN_SIGNATURE_HEADER, VerifiedRequest, body_sha256, request_external_aad,
-    request_signed_bytes, sign_request, sign_request_at, verify_request,
-};
-pub use run_cert::{
-    BadCertificateRequest, BadRenewFraction, BadRunSubject, CertificateRequest, DynRunCertIssuer,
-    DynRunKeys, RENEW_RETRY_SECS, RenewFraction, RunCertError, RunCertIssuer, RunClock,
-    RunKeyError, RunKeyring, RunKeys, RunSubject, SystemClock,
-};
 pub use step::{sign_step, step_payload, verify_step};
 
 /// Signs with the turn key and gives the keys a turn signature is verified with ([ADR 0068]

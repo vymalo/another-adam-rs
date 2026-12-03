@@ -9,11 +9,10 @@ mod common;
 use std::sync::Arc;
 
 use adam_cell::Cell;
-use adam_core::turn::{ModelCall, TurnKeys, verify_request};
 use adam_model::{
     Classify, ErrorClass, InjectedRun, JobId, JobKey, JobPoll, JobScope, Mechanism, Message,
-    ModelClient, ModelRequest, ModelResponse, Retention, SignedRequests, Urgency, UrgencyPolicy,
-    Usage, Wire, resolve,
+    ModelClient, ModelRequest, ModelResponse, Retention, Urgency, UrgencyPolicy, Usage, Wire,
+    resolve,
 };
 use adam_model_responses::{BackgroundWindow, BatchOptions, ResponsesClient, ResponsesConfig};
 use common::{message_item, response};
@@ -501,12 +500,10 @@ async fn a_call_is_submitted_by_the_mechanism_that_serves_its_urgency() {
 }
 
 /// Every request of the flow (the upload, the create, a poll, the download of the output, the
-/// cancel) goes through the credential provider with its real method and URL and is signed bound to
-/// the run: the signature verifies over what the server received, for the run.
+/// cancel) goes through the credential provider with its real method and URL: each carries the
+/// run's id.
 #[tokio::test]
-async fn the_request_signature_covers_upload_poll_download_and_cancel() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
-    let set = keys.key_set().await.unwrap();
+async fn every_request_of_the_flow_names_the_run() {
     let server = MockServer::start().await;
     mount_submit(&server).await;
     batch_is(&server, &batch("completed", Some("file-out"), None)).await;
@@ -521,10 +518,7 @@ async fn the_request_signature_covers_upload_poll_download_and_cancel() {
         .respond_with(ResponseTemplate::new(200).set_body_json(batch("cancelling", None, None)))
         .mount(&server)
         .await;
-    let client = client(&server).with_credentials(Arc::new(SignedRequests::new(
-        Arc::new(InjectedRun::new()),
-        keys,
-    )));
+    let client = client(&server).with_credentials(Arc::new(InjectedRun::new()));
     let jobs = client.jobs().unwrap();
     let id = jobs.submit(&key(), bulk()).await.unwrap();
     assert!(matches!(
@@ -550,65 +544,24 @@ async fn the_request_signature_covers_upload_poll_download_and_cancel() {
         .map(|(m, p)| (m.to_owned(), p.to_owned())),
         "every request of the flow reached the endpoint"
     );
-    let now = jiff::Timestamp::now().as_second();
     for r in &seen {
-        let text = |name: &str| r.headers.get(name).map(|v| v.to_str().unwrap().to_owned());
-        let jws = text("turn-signature")
-            .unwrap_or_else(|| panic!("{} {} is unsigned", r.method, r.url.path()));
-        assert_eq!(text("x-run-id").as_deref(), Some(RUN), "bound to the run");
-        verify_request(
-            &set,
-            &jws,
-            &ModelCall {
-                run: RUN,
-                method: r.method.as_str(),
-                path: r.url.path(),
-                query: r.url.query(),
-                body: &r.body,
-                prompt_nonce: None,
-            },
-            now,
-        )
-        .unwrap_or_else(|e| panic!("{} {}: {e:?}", r.method, r.url.path()));
+        let run = r.headers.get("x-run-id").map(|v| v.to_str().unwrap());
+        assert_eq!(
+            run,
+            Some(RUN),
+            "{} {} names the run",
+            r.method,
+            r.url.path()
+        );
     }
-    // The upload's signature covers the multipart bytes: a different body does not verify.
-    let upload = &seen[0];
-    let jws = upload
-        .headers
-        .get("turn-signature")
-        .unwrap()
-        .to_str()
-        .unwrap();
-    let mut tampered = upload.body.clone();
-    tampered.push(b' ');
-    assert!(
-        verify_request(
-            &set,
-            jws,
-            &ModelCall {
-                run: RUN,
-                method: "POST",
-                path: "/v1/files",
-                query: None,
-                body: &tampered,
-                prompt_nonce: None,
-            },
-            now,
-        )
-        .is_err()
-    );
 }
 
-/// A signer refuses a call with no run, so a batch request without one is not sent at all.
+/// The injector refuses a call with no run, so a batch request without one is not sent at all.
 #[tokio::test]
-async fn a_signed_batch_call_with_no_run_is_not_sent() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
+async fn a_batch_call_with_no_run_is_not_sent_through_the_injector() {
     let server = MockServer::start().await;
     mount_submit(&server).await;
-    let client = client(&server).with_credentials(Arc::new(SignedRequests::new(
-        Arc::new(InjectedRun::new()),
-        keys,
-    )));
+    let client = client(&server).with_credentials(Arc::new(InjectedRun::new()));
     let mut req = bulk();
     req.run = None;
     let error = client

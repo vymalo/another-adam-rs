@@ -70,20 +70,29 @@ fn is_problem_json(content_type: Option<&str>) -> bool {
         })
 }
 
-/// The problem type of a refusal (ADR 0067 decision 3), read only from a body whose `Content-Type`
-/// is `application/problem+json`.
+/// The problem type of a refusal (ADR 0067 decision 3), read from one of three bodies:
 ///
-/// * [`ProblemType::Absent`]: no problem document, an empty body, no `type` member, `about:blank`.
-/// * [`ProblemType::Slug`]: the `type`'s last path segment
-///   (`https://gw.example/problems/run_not_bound` is `run_not_bound`), or the member as is when it
-///   holds no `/`, when it is a word of at most 64 letters, digits, `_`, `-` and `.`.
-/// * [`ProblemType::Unreadable`]: any other `type` (a `urn:`, a query, a fragment, a trailing `/`,
-///   a member that is not a string), and a body that is not a JSON object.
+/// * a body whose `Content-Type` is `application/problem+json` (RFC 9457): its `type` member;
+/// * any other JSON object with an `error` object, the shape of OpenAI's errors: `error.code`;
+/// * the same with no `error.code`, the shape of Anthropic's errors: `error.details.error_code`.
+///
+/// What it returns:
+///
+/// * [`ProblemType::Absent`]: no such body, an empty body, no `type` or code (or a `null` one),
+///   `about:blank`.
+/// * [`ProblemType::Slug`]: the code, or the `type`'s last path segment
+///   (`https://gw.example/problems/run_not_bound` is `run_not_bound`), when it is a word of at most
+///   64 letters, digits, `_`, `-` and `.`.
+/// * [`ProblemType::Unreadable`]: any other `type` or code (a `urn:`, a query, a fragment, a
+///   trailing `/`, a member that is not a string), and a problem document that is not a JSON object.
 ///
 /// The slug is the only part of a refusal's body an error keeps.
 pub fn problem_type(content_type: Option<&str>, body: &str) -> ProblemType {
-    if !is_problem_json(content_type) || body.trim().is_empty() {
+    if body.trim().is_empty() {
         return ProblemType::Absent;
+    }
+    if !is_problem_json(content_type) {
+        return error_code(body);
     }
     let Ok(Value::Object(document)) = serde_json::from_str::<Value>(body) else {
         return ProblemType::Unreadable;
@@ -96,14 +105,40 @@ pub fn problem_type(content_type: Option<&str>, body: &str) -> ProblemType {
     if kind == "about:blank" {
         return ProblemType::Absent;
     }
-    let slug = kind.rsplit('/').next().unwrap_or(kind);
-    let word = !slug.is_empty()
-        && slug.len() <= MAX_SLUG
-        && slug
+    slug(kind.rsplit('/').next().unwrap_or(kind))
+}
+
+/// The code of an OpenAI-shaped (`error.code`) or Anthropic-shaped (`error.details.error_code`) error
+/// body. A body of another shape has none.
+fn error_code(body: &str) -> ProblemType {
+    let Ok(Value::Object(document)) = serde_json::from_str::<Value>(body) else {
+        return ProblemType::Absent;
+    };
+    let Some(Value::Object(error)) = document.get("error") else {
+        return ProblemType::Absent;
+    };
+    let code = match error.get("code") {
+        None | Some(Value::Null) => error
+            .get("details")
+            .and_then(|details| details.get("error_code")),
+        code => code,
+    };
+    match code {
+        None | Some(Value::Null) => ProblemType::Absent,
+        Some(Value::String(code)) => slug(code.trim()),
+        Some(_) => ProblemType::Unreadable,
+    }
+}
+
+/// `word` as a slug, when it is one.
+fn slug(word: &str) -> ProblemType {
+    let is_word = !word.is_empty()
+        && word.len() <= MAX_SLUG
+        && word
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-    if word {
-        ProblemType::Slug(slug.to_owned())
+    if is_word {
+        ProblemType::Slug(word.to_owned())
     } else {
         ProblemType::Unreadable
     }
@@ -376,6 +411,7 @@ mod tests {
             "",
             "application/problem+xml",
         ] {
+            // A `type` member is read only from a problem document.
             assert_eq!(problem_type(Some(no), body), ProblemType::Absent, "{no}");
             assert_eq!(
                 problem_type(Some(no), "not json"),
@@ -384,6 +420,51 @@ mod tests {
             );
         }
         assert_eq!(problem_type(None, body), ProblemType::Absent);
+    }
+
+    #[test]
+    fn a_gateway_code_is_read_from_an_openai_or_anthropic_error_body() {
+        let read = |body: &str| problem_type(Some("application/json"), body);
+        let slug = |s: &str| ProblemType::Slug(s.to_owned());
+        // The OpenAI shape: `error.code`.
+        assert_eq!(
+            read(
+                r#"{"error":{"message":"too old","type":"permission_error","param":null,"code":"prompt_expired"}}"#
+            ),
+            slug("prompt_expired")
+        );
+        // The Anthropic shape: `error.details.error_code`.
+        assert_eq!(
+            read(
+                r#"{"type":"error","error":{"type":"permission_error","message":"bad","details":{"error_code":"prompt_signature_invalid"}}}"#
+            ),
+            slug("prompt_signature_invalid")
+        );
+        // The same with no content type at all.
+        assert_eq!(
+            problem_type(None, r#"{"error":{"code":"prompt_signature_required"}}"#),
+            slug("prompt_signature_required")
+        );
+        // No code: the status says it all.
+        for absent in [
+            "not json",
+            "[]",
+            r#"{"title":"no error"}"#,
+            r#"{"error":"a string"}"#,
+            r#"{"error":{"message":"no code"}}"#,
+            r#"{"error":{"code":null,"message":"x"}}"#,
+            r#"{"type":"error","error":{"type":"permission_error","message":"x"}}"#,
+        ] {
+            assert_eq!(read(absent), ProblemType::Absent, "{absent}");
+        }
+        // A code that is there and is no word: never taken for no code.
+        for unreadable in [
+            r#"{"error":{"code":401}}"#,
+            r#"{"error":{"code":"two words"}}"#,
+            r#"{"error":{"details":{"error_code":["x"]}}}"#,
+        ] {
+            assert_eq!(read(unreadable), ProblemType::Unreadable, "{unreadable}");
+        }
     }
 
     #[test]
