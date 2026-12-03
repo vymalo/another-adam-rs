@@ -17,6 +17,13 @@ path = "src/lib.rs"
 name = "adam-agent"
 path = "src/main.rs"
 
+[features]
+# Model-call signing (ADR 0068, ADR 0086): off by default, so the plain build is the unsigned one and
+# refuses any `TURN_SIGNING_*` / `RUN_CERT_*` setting (exit 78). `--features signing` is the build of
+# the `coder-signed` image: it signs every model call, in process, and refuses to start with no
+# signing source (docs/reference/environment.md).
+signing = ["adam-service/signing"]
+
 [dependencies]
 adam-cell.workspace = true
 # The L1 self-improvement memory's folder adapter (ADR 0081 decision 2).

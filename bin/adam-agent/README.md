@@ -83,6 +83,15 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
 * A **control plane** serves the card and starts runs, which needs no tools, so it connects no server and
   validates no MCP variable; only `all` and `worker` do.
 
+## Signing is a build
+
+`cargo build -p adam-agent` does **not** sign model calls, and the binary exits 78 on any `TURN_SIGNING_*`, `TURN_VERIFY_*` or
+`RUN_CERT_*` setting, naming it and the signed image. `--features signing` (forwarded to `adam-service/signing`) compiles signing in:
+every model call is signed in process by the turn key or by a certificate for each run, and the binary exits 78 on a role that
+calls a model unless exactly one of the two is set. The image `ghcr.io/vymalo/another-adam-rs/coder-signed` is built that way
+([the rule and its settings](https://github.com/vymalo/another-adam-rs/blob/main/docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md)).
+`tests/config_table.rs` proves both directions (the unsigned refusal and the signed one-source rule) in the build that applies.
+
 ## The process
 
 ```mermaid

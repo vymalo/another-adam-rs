@@ -101,7 +101,6 @@ use std::str::FromStr;
 
 use adam_a2a::CardSigner;
 use adam_a2a::push::PushPolicy;
-use adam_core::turn::{DynRunCertIssuer, RenewFraction, RunKeyring, RunSubject};
 use adam_error::{Classify, ErrorClass};
 use adam_host::Role;
 use adam_model::{
@@ -114,10 +113,12 @@ use adam_model_openai::{
     endpoint_for_logs,
 };
 use adam_model_responses::{ResponsesClient, ResponsesConfig};
-use adam_run_cert_broker::{BrokerError, BrokerIssuer};
 use secrecy::SecretString;
 use std::collections::BTreeSet;
 use url::Url;
+
+#[cfg(feature = "signing")]
+pub use adam_run_cert_broker::{OpenBaoSettings, RunCertIssuerKind, RunCertSettings};
 
 use crate::service::RuntimeOptions;
 use adam_runtime::SessionLimits;
@@ -163,7 +164,7 @@ impl Classify for ConfigError {
 
 /// `lookup(name)` with a blank value counting as unset (every variable but `MODEL_API_KEY`, which
 /// may be empty on purpose).
-fn not_blank(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+pub(crate) fn not_blank(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
     lookup(name).filter(|v| !v.trim().is_empty())
 }
 
@@ -522,9 +523,11 @@ impl ServiceConfig {
             default_locale,
             uploads_inline_max_bytes,
             hooks: crate::hooks::HooksSettings::parse(&get, problems),
-            prompt_statement: is_injector(lookup)
-                || not_blank(lookup, "TURN_SIGNING_KEY_FILE").is_some(),
+            prompt_statement: is_injector(lookup) || signing_source_is_set(lookup),
         };
+        // Every role reads the signing settings' names: a build that does not sign refuses them
+        // here, and a build that signs refuses two sources (the one-source rule is the workers').
+        check_signing_settings(lookup, false, problems);
         // The catalogue's rules are the configuration's, so a bad `a2a.catalog` stops the start with the others.
         if front && let Err(errors) = config.catalog("adam") {
             problems.extend(errors.iter().map(ToString::to_string));
@@ -1285,298 +1288,6 @@ impl WorkerSettings {
     }
 }
 
-/// `RUN_CERT_ISSUER`: which adapter of `RunCertIssuer` a run's certificate comes from. A closed
-/// set: `broker` is built; `openbao` is reserved for A6 and refused until then; anything else is a
-/// startup problem naming the variable (exit 78).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunCertIssuerKind {
-    /// The credential broker's internal route, contract v1 (`adam-run-cert-broker`).
-    Broker,
-    /// The OpenBao issuer (A6): parsed, not built.
-    OpenBao,
-}
-
-impl RunCertIssuerKind {
-    fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "broker" => Some(Self::Broker),
-            "openbao" => Some(Self::OpenBao),
-            _ => None,
-        }
-    }
-
-    /// The value `RUN_CERT_ISSUER` holds.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Broker => "broker",
-            Self::OpenBao => "openbao",
-        }
-    }
-}
-
-/// `RUN_CERT_*`: a run's certificate comes from `RUN_CERT_ISSUER_URL`, presenting the projected
-/// token in `RUN_CERT_TOKEN_FILE`, trusting the anchors of `RUN_CERT_CA_FILE` beside the system
-/// roots, and renewing at `RUN_CERT_RENEW_FRACTION` of the leaf's life (ADR 0086, A3).
-///
-/// **Nothing is on unless every required variable is set.** All of them unset is off; any of them
-/// set without `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL` and `RUN_CERT_TOKEN_FILE` is a startup
-/// problem naming the variable (exit 78), because a half-set run certificate would silently sign
-/// with the process turn key instead. `RUN_CERT_CA_FILE` and `RUN_CERT_RENEW_FRACTION` are
-/// optional, but they too are refused without the three required ones.
-///
-/// The token itself is never read here: only its file's path. [`issuer`](Self::issuer) builds one
-/// issuer per run, and [`keyring`](Self::keyring) the run's keyring over it.
-#[derive(Clone)]
-pub struct RunCertSettings {
-    /// `RUN_CERT_ISSUER`: the adapter.
-    pub issuer: RunCertIssuerKind,
-    /// `RUN_CERT_ISSUER_URL`: the broker's base URL, without the route.
-    pub url: String,
-    /// `RUN_CERT_TOKEN_FILE`: the projected token, re-read on every call.
-    pub token_file: std::path::PathBuf,
-    /// `RUN_CERT_CA_FILE`: PEM anchors trusted beside the system roots, read at startup.
-    pub ca_file: Option<std::path::PathBuf>,
-    /// `RUN_CERT_RENEW_FRACTION`: when the run key is replaced, two thirds by default.
-    pub renew_fraction: RenewFraction,
-    /// The OpenBao adapter's own settings, when `RUN_CERT_ISSUER=openbao` (A6).
-    pub openbao: Option<OpenBaoSettings>,
-    http: adam_run_cert_broker::HttpClient,
-}
-
-/// The `RUN_CERT_OPENBAO_*` variables: what the OpenBao adapter needs beyond the URL and the token
-/// file, which every issuer shares.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OpenBaoSettings {
-    /// `RUN_CERT_OPENBAO_MOUNT`: the PKI secrets engine's mount, `pki` by default.
-    pub mount: String,
-    /// `RUN_CERT_OPENBAO_ROLE`: the PKI role that signs a run's request.
-    pub role: String,
-    /// `RUN_CERT_OPENBAO_AUTH_MOUNT`: the auth method's mount, `kubernetes` by default.
-    pub auth_mount: String,
-    /// `RUN_CERT_OPENBAO_AUTH_ROLE`: the Kubernetes-auth role the pod logs in as.
-    pub auth_role: String,
-}
-
-impl RunCertSettings {
-    /// Read the `RUN_CERT_*` variables. `None` when none is set (run certificates off); a problem
-    /// naming the variable for every missing or malformed one, and `None` too.
-    pub fn parse(
-        lookup: &impl Fn(&str) -> Option<String>,
-        problems: &mut Vec<String>,
-    ) -> Option<Self> {
-        let get = |name: &str| not_blank(lookup, name);
-        let issuer_raw = get("RUN_CERT_ISSUER");
-        let url_raw = get("RUN_CERT_ISSUER_URL");
-        let token_raw = get("RUN_CERT_TOKEN_FILE");
-        let ca_raw = get("RUN_CERT_CA_FILE");
-        let fraction_raw = get("RUN_CERT_RENEW_FRACTION");
-        if [&issuer_raw, &url_raw, &token_raw, &ca_raw, &fraction_raw]
-            .iter()
-            .all(|value| value.is_none())
-        {
-            return None;
-        }
-        let off = "unset every RUN_CERT_* variable to turn run certificates off";
-        let mut complete = true;
-        for (name, value) in [
-            ("RUN_CERT_ISSUER", &issuer_raw),
-            ("RUN_CERT_ISSUER_URL", &url_raw),
-            ("RUN_CERT_TOKEN_FILE", &token_raw),
-        ] {
-            if value.is_none() {
-                problems.push(format!(
-                    "{name} is required when any RUN_CERT_* variable is set ({off})"
-                ));
-                complete = false;
-            }
-        }
-
-        let issuer = issuer_raw
-            .as_deref()
-            .and_then(|raw| match RunCertIssuerKind::parse(raw) {
-                Some(RunCertIssuerKind::Broker) => Some(RunCertIssuerKind::Broker),
-                Some(RunCertIssuerKind::OpenBao) => Some(RunCertIssuerKind::OpenBao),
-                None => {
-                    problems.push(format!(
-                        "RUN_CERT_ISSUER is invalid: {raw:?} (broker, or openbao once built)"
-                    ));
-                    None
-                }
-            });
-        let url = url_raw.as_deref().and_then(|raw| {
-            match Url::parse(raw.trim()) {
-                Ok(url)
-                    if matches!(url.scheme(), "http" | "https")
-                        && url.host_str().is_some()
-                        && url.query().is_none()
-                        && url.fragment().is_none() =>
-                {
-                    Some(raw.trim().to_owned())
-                }
-                _ => {
-                    problems.push(
-                        "RUN_CERT_ISSUER_URL must be an absolute http(s) URL with a host, no query and no fragment"
-                            .into(),
-                    );
-                    None
-                }
-            }
-        });
-        let token_file = parse_file(&get, "RUN_CERT_TOKEN_FILE", problems);
-        // The OpenBao adapter's own settings: read only when it is the issuer, so a broker
-        // deployment that leaves them out is not asked for them.
-        let openbao = if issuer == Some(RunCertIssuerKind::OpenBao) {
-            let mount = get("RUN_CERT_OPENBAO_MOUNT").unwrap_or_else(|| "pki".to_owned());
-            let auth_mount =
-                get("RUN_CERT_OPENBAO_AUTH_MOUNT").unwrap_or_else(|| "kubernetes".to_owned());
-            let role = get("RUN_CERT_OPENBAO_ROLE");
-            let auth_role = get("RUN_CERT_OPENBAO_AUTH_ROLE");
-            for (name, value) in [
-                ("RUN_CERT_OPENBAO_ROLE", &role),
-                ("RUN_CERT_OPENBAO_AUTH_ROLE", &auth_role),
-            ] {
-                if value.is_none() {
-                    problems.push(format!(
-                        "{name} is required when RUN_CERT_ISSUER=openbao (the PKI role that signs \
-                         a run's request, and the Kubernetes-auth role the pod logs in as)"
-                    ));
-                    complete = false;
-                }
-            }
-            role.zip(auth_role)
-                .map(|(role, auth_role)| OpenBaoSettings {
-                    mount,
-                    role,
-                    auth_mount,
-                    auth_role,
-                })
-        } else {
-            None
-        };
-        let ca_file = parse_file(&get, "RUN_CERT_CA_FILE", problems);
-        let mut fraction_ok = true;
-        let renew_fraction = fraction_raw.as_deref().map_or(
-            RenewFraction::TWO_THIRDS,
-            |raw| match parse_renew_fraction(raw.trim()) {
-                Some(fraction) => fraction,
-                None => {
-                    problems.push(format!(
-                        "RUN_CERT_RENEW_FRACTION is invalid: {raw:?} (n/d with 0 < n/d < 1, e.g. 2/3)"
-                    ));
-                    fraction_ok = false;
-                    RenewFraction::TWO_THIRDS
-                }
-            },
-        );
-
-        let (Some(issuer), Some(url), Some(token_file)) = (issuer, url, token_file) else {
-            return None;
-        };
-        if !complete || !fraction_ok || (ca_raw.is_some() && ca_file.is_none()) {
-            return None;
-        }
-        let ca_pem = match ca_file.as_deref() {
-            Some(path) => match read_ca_file(path) {
-                Ok(pem) => Some(pem),
-                Err(why) => {
-                    problems.push(format!("RUN_CERT_CA_FILE is unusable: {why}"));
-                    return None;
-                }
-            },
-            None => None,
-        };
-        let http = match adam_run_cert_broker::http_client(ca_pem.as_deref()) {
-            Ok(http) => http,
-            Err(why) => {
-                problems.push(format!("RUN_CERT_CA_FILE is unusable: {why}"));
-                return None;
-            }
-        };
-        Some(Self {
-            issuer,
-            url,
-            token_file,
-            ca_file,
-            renew_fraction,
-            openbao,
-            http,
-        })
-    }
-
-    /// The issuer of `run`: one broker issuer, at the URL and with the token file this
-    /// configuration names.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError`] when the URL the configuration accepted cannot make a route.
-    pub fn issuer(&self, run: adam_core::RunId) -> Result<DynRunCertIssuer, BrokerError> {
-        if let (RunCertIssuerKind::OpenBao, Some(openbao)) = (self.issuer, &self.openbao) {
-            // The run names itself in its request, so one adapter serves every run: nothing here
-            // is per run but the key the request carries.
-            let url = Url::parse(&self.url).map_err(BrokerError::Url)?;
-            let config = adam_run_cert_broker::OpenBaoConfig {
-                url,
-                mount: openbao.mount.clone(),
-                role: openbao.role.clone(),
-                auth_mount: openbao.auth_mount.clone(),
-                auth_role: openbao.auth_role.clone(),
-                token_file: self.token_file.clone(),
-            };
-            return Ok(std::sync::Arc::new(
-                adam_run_cert_broker::OpenBaoIssuer::with_client(config, self.http.clone()),
-            ));
-        }
-        let issuer =
-            BrokerIssuer::with_client(&self.url, &self.token_file, run, self.http.clone())?;
-        Ok(std::sync::Arc::new(issuer))
-    }
-
-    /// The keyring of `subject`'s run: an issuer per run, and the configured renewal fraction.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError`] when the URL the configuration accepted cannot make a route.
-    pub fn keyring(&self, subject: RunSubject) -> Result<RunKeyring, BrokerError> {
-        Ok(RunKeyring::new(self.issuer(subject.run())?, subject)
-            .with_renew_fraction(self.renew_fraction))
-    }
-}
-
-impl std::fmt::Debug for RunCertSettings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RunCertSettings")
-            .field("issuer", &self.issuer)
-            // The broker's address is a deployment secret: scheme and host only, as the model's.
-            .field("url", &endpoint_for_logs(&self.url))
-            .field("token_file", &self.token_file)
-            .field("ca_file", &self.ca_file)
-            .field("renew_fraction", &self.renew_fraction)
-            .finish_non_exhaustive()
-    }
-}
-
-/// `n/d`, both integers, strictly between 0 and 1.
-fn parse_renew_fraction(raw: &str) -> Option<RenewFraction> {
-    let (numerator, denominator) = raw.split_once('/')?;
-    let numerator: u32 = numerator.trim().parse().ok()?;
-    let denominator: u32 = denominator.trim().parse().ok()?;
-    RenewFraction::new(numerator, denominator).ok()
-}
-
-/// The PEM of `path`, capped like the broker's client caps it.
-fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|e| format!("it cannot be read: {e}"))?
-        .len();
-    if size > adam_run_cert_broker::MAX_CA_PEM_BYTES as u64 {
-        return Err(format!(
-            "it is longer than {} bytes",
-            adam_run_cert_broker::MAX_CA_PEM_BYTES
-        ));
-    }
-    std::fs::read(path).map_err(|e| format!("it cannot be read: {e}"))
-}
-
 /// The model of an LLM agent: an OpenAI-compatible gateway, its key and the alias of the model
 /// (`MODEL_BASE_URL`, `MODEL_API_KEY`, `MODEL`). Read by the roles that run workers.
 #[derive(Clone)]
@@ -1604,13 +1315,17 @@ pub struct ModelConfig {
     /// `MODEL_CA_FILE`: certificates trusted for the model endpoint beside the default roots, read
     /// and checked at startup. `None` when unset.
     pub ca_roots: Option<ExtraRoots>,
-    /// `RUN_CERT_*`: the run's certificate comes from a broker ([`RunCertSettings`], ADR 0086,
-    /// A3). `None` when none of the variables is set: no run certificate, and the process turn
-    /// keys sign every request. A half-set configuration is a startup problem (exit 78).
+    /// `RUN_CERT_*`: every run signs its model calls with a key a CA certified for that run
+    /// ([`RunCertSettings`], ADR 0086). `None` when none of the variables is set. Only in a build
+    /// with the `signing` feature; exactly one of this and [`turn_keys`](Self::turn_keys) is set
+    /// there, and a half-set configuration is a startup problem (exit 78).
+    #[cfg(feature = "signing")]
     pub run_cert: Option<RunCertSettings>,
     /// `TURN_SIGNING_KEY_FILE` (with `TURN_SIGNING_KEY_ID` and `TURN_VERIFY_KEYS_FILE`): the keys
     /// every model call is signed with ([`adam_model::SignedRequests`], ADR 0068 amended
-    /// 2026-11-25), read and checked at startup. `None` when unset: no call is signed.
+    /// 2026-11-25), read and checked at startup. `None` when unset. Only in a build with the
+    /// `signing` feature; exactly one of this and [`run_cert`](Self::run_cert) is set there.
+    #[cfg(feature = "signing")]
     pub turn_keys: Option<adam_core::turn::DynTurnKeys>,
     /// `MODEL_PARK_LIMIT`: how long parks on a timer in a row may last, from the first, before the
     /// run fails with the last reason (ADR 0067; `adam_llm_agent::ModelParking::limit`). 24 hours
@@ -1722,16 +1437,20 @@ pub enum PromptCacheKey {
 
 impl std::fmt::Debug for ModelConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ModelConfig")
+        let mut debug = f.debug_struct("ModelConfig");
+        debug
             // The gateway's address is a secret of the deployment: scheme and host only.
             .field("base_url", &endpoint_for_logs(&self.base_url))
             .field("alias", &self.alias)
             .field("wire", &self.wire)
             .field("device_grant", &self.device_grant)
             .field("injected_run", &self.injected_run)
-            .field("ca_roots", &self.ca_roots)
+            .field("ca_roots", &self.ca_roots);
+        #[cfg(feature = "signing")]
+        debug
             .field("turn_keys", &self.turn_keys)
-            .field("run_cert", &self.run_cert)
+            .field("run_cert", &self.run_cert);
+        debug
             .field("park_limit", &self.park_limit)
             .field("switch_confirm", &self.switch_confirm)
             .field("urgency", &self.urgency)
@@ -1837,6 +1556,9 @@ impl ModelConfig {
                  clamped to the context window when one is known (ADR 0064)"
             );
         }
+        // The workers sign every model call in a signed build, so one source is required; a build
+        // that does not sign refuses the settings' names (a library caller of this parser too).
+        check_signing_settings(lookup, true, problems);
         let mut urgency = parse_urgency_policy(&get, problems);
         let background_window =
             parse_background_window(&get("MODEL_BACKGROUND_WINDOW"), wire, problems);
@@ -1863,7 +1585,9 @@ impl ModelConfig {
             device_grant,
             injected_run,
             ca_roots: parse_ca_file(&get, problems),
-            turn_keys: parse_turn_keys(&get, problems),
+            #[cfg(feature = "signing")]
+            turn_keys: crate::turn_key::parse_turn_keys(&get, problems),
+            #[cfg(feature = "signing")]
             run_cert: RunCertSettings::parse(lookup, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
             switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
@@ -2003,8 +1727,9 @@ impl ModelConfig {
         }
     }
 
-    /// What signs the model calls in: the device grant, the injector, the run's turn keys over
-    /// either (or over the key), or `None` for the plain key.
+    /// What signs the model calls in: the device grant, the injector, the signature of the
+    /// request over either (or over the key; a build with the `signing` feature only), or `None`
+    /// for the plain key.
     fn credentials(&self) -> Option<adam_model::DynCredentials> {
         let mut credentials: Option<adam_model::DynCredentials> = None;
         if let Some(grant) = &self.device_grant {
@@ -2015,7 +1740,8 @@ impl ModelConfig {
         if self.injected_run {
             credentials = Some(std::sync::Arc::new(adam_model::InjectedRun::new()));
         }
-        if let Some(keys) = &self.turn_keys {
+        #[cfg(feature = "signing")]
+        if self.turn_keys.is_some() || self.run_cert.is_some() {
             let inner = credentials.unwrap_or_else(|| {
                 if self.wire == Wire::Anthropic && self.anthropic_auth == AuthStyle::ApiKey {
                     std::sync::Arc::new(adam_model::StaticKeyHeader::new(
@@ -2026,10 +1752,17 @@ impl ModelConfig {
                     std::sync::Arc::new(adam_model::StaticBearer::new(self.api_key.clone()))
                 }
             });
-            credentials = Some(std::sync::Arc::new(adam_model::SignedRequests::new(
-                inner,
-                keys.clone(),
-            )));
+            credentials = Some(match (&self.turn_keys, &self.run_cert) {
+                // The process's key signs every run (ADR 0068).
+                (Some(keys), _) => {
+                    std::sync::Arc::new(adam_model::SignedRequests::new(inner, keys.clone()))
+                }
+                // Each run signs with the key a CA certified for it (ADR 0086), in this process.
+                (None, Some(settings)) => std::sync::Arc::new(
+                    crate::run_signing::RunCertSigned::new(inner, settings.clone()),
+                ),
+                (None, None) => inner,
+            });
         }
         credentials
     }
@@ -2175,43 +1908,100 @@ fn is_injector(lookup: &impl Fn(&str) -> Option<String>) -> bool {
     not_blank(lookup, "MODEL_AUTH").is_some_and(|auth| auth.eq_ignore_ascii_case("injector"))
 }
 
-/// `TURN_SIGNING_KEY_FILE`, `TURN_SIGNING_KEY_ID`, `TURN_VERIFY_KEYS_FILE`: the turn keys, `None`
-/// when the key file is unset. A key file that cannot be read or is not an Ed25519 private key, a
-/// bad id, a bad verify set, or an id or a set without a key file, is a problem naming the
-/// variable, never a key.
-fn parse_turn_keys(
-    get: &impl Fn(&str) -> Option<String>,
+/// The settings of model-call signing, which exist in every build (the file's keys and the
+/// variables are known to the loader either way), in two groups: the process's turn key
+/// (`signing.turn.*`) and a certificate for each run (`run_cert.*`). Whether a build acts on them
+/// is its `signing` feature.
+fn signing_settings(
+    prefix: &'static str,
+) -> impl Iterator<Item = &'static adam_config::Key> + 'static {
+    crate::keys::KEYS
+        .iter()
+        .filter(move |key| key.key.starts_with(prefix))
+}
+
+/// The first setting of a group that is set (not blank), by its row.
+fn first_signing_setting(
+    lookup: &impl Fn(&str) -> Option<String>,
+    prefix: &'static str,
+) -> Option<&'static adam_config::Key> {
+    signing_settings(prefix).find(|key| not_blank(lookup, key.var).is_some())
+}
+
+/// Whether any signing source is named: a turn key setting or a run certificate setting.
+fn signing_source_is_set(lookup: &impl Fn(&str) -> Option<String>) -> bool {
+    cfg!(feature = "signing")
+        && (first_signing_setting(lookup, "signing.turn.").is_some()
+            || first_signing_setting(lookup, "run_cert.").is_some())
+}
+
+/// Push `message` once: the service's and the model's checks both run on a worker.
+fn push_once(problems: &mut Vec<String>, message: String) {
+    if !problems.contains(&message) {
+        problems.push(message);
+    }
+}
+
+/// A build **without** the `signing` feature does not sign model calls, and a setting that asks
+/// for it is a startup error naming the setting, never an ignored one (a deployment that believes
+/// its calls are signed would send them unsigned).
+#[cfg(not(feature = "signing"))]
+fn check_signing_settings(
+    lookup: &impl Fn(&str) -> Option<String>,
+    _workers: bool,
     problems: &mut Vec<String>,
-) -> Option<adam_core::turn::DynTurnKeys> {
-    use adam_core::turn::{Ed25519TurnKeys, KeyId};
-    let kid = get("TURN_SIGNING_KEY_ID");
-    let verify = get("TURN_VERIFY_KEYS_FILE");
-    let Some(key) = get("TURN_SIGNING_KEY_FILE") else {
-        for (name, value) in [
-            ("TURN_SIGNING_KEY_ID", &kid),
-            ("TURN_VERIFY_KEYS_FILE", &verify),
-        ] {
-            if value.is_some() {
-                problems.push(format!("{name} needs TURN_SIGNING_KEY_FILE"));
+) {
+    for prefix in ["signing.turn.", "run_cert."] {
+        for key in signing_settings(prefix) {
+            if not_blank(lookup, key.var).is_some() {
+                push_once(
+                    problems,
+                    format!(
+                        "{var} ({key}) is set, but this build does not sign model calls: it was \
+                         built without the `signing` feature. Use the signed image \
+                         (ghcr.io/vymalo/another-adam-rs/coder-signed, built with `--features \
+                         signing`), or unset {var}",
+                        var = key.var,
+                        key = key.key,
+                    ),
+                );
             }
         }
-        return None;
-    };
-    let kid = match kid.map(|kid| KeyId::new(kid.trim())) {
-        None => None,
-        Some(Ok(kid)) => Some(kid),
-        Some(Err(e)) => {
-            problems.push(format!("TURN_SIGNING_KEY_ID: {e}"));
-            return None;
-        }
-    };
-    let verify = verify.map(|path| std::path::PathBuf::from(path.trim()));
-    match Ed25519TurnKeys::from_files(std::path::Path::new(key.trim()), kid, verify.as_deref()) {
-        Ok(keys) => Some(std::sync::Arc::new(keys)),
-        Err(e) => {
-            problems.push(format!("TURN_SIGNING_KEY_FILE: {e}"));
-            None
-        }
+    }
+}
+
+/// A build **with** the `signing` feature signs every model call, so it takes exactly one signing
+/// source: the process's turn key (`TURN_SIGNING_KEY_FILE`) or a certificate for each run
+/// (`RUN_CERT_*`). Two are a conflict on every role; none is a startup error on the roles that run
+/// workers (`workers`), which are the ones that call a model: a signed deployment never runs
+/// unsigned.
+#[cfg(feature = "signing")]
+fn check_signing_settings(
+    lookup: &impl Fn(&str) -> Option<String>,
+    workers: bool,
+    problems: &mut Vec<String>,
+) {
+    let turn = first_signing_setting(lookup, "signing.turn.");
+    let cert = first_signing_setting(lookup, "run_cert.");
+    match (turn, cert) {
+        (Some(turn), Some(cert)) => push_once(
+            problems,
+            format!(
+                "{} and {} are both set: this build takes exactly one signing source, the \
+                 process's turn key (signing.turn.*) or a certificate for each run (run_cert.*). \
+                 Unset one of them",
+                turn.var, cert.var
+            ),
+        ),
+        (None, None) if workers => push_once(
+            problems,
+            "no signing source is configured, and this build signs every model call (it was built \
+             with the `signing` feature): set TURN_SIGNING_KEY_FILE (signing.turn.key_file), or \
+             RUN_CERT_ISSUER, RUN_CERT_ISSUER_URL and RUN_CERT_TOKEN_FILE (run_cert.*). To run \
+             without signing use the unsigned image (ghcr.io/vymalo/another-adam-rs/coder)"
+                .to_owned(),
+        ),
+        _ => {}
     }
 }
 
@@ -3331,20 +3121,24 @@ mod tests {
                 "{auth}"
             );
         }
-        let dir =
-            std::env::temp_dir().join(format!("adam-service-card-key-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let key = dir.join("turn.pem");
-        std::fs::write(
-            &key,
-            "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n",
-        )
-        .unwrap();
-        let key: &'static str = Box::leak(key.to_str().unwrap().to_owned().into_boxed_str());
-        let mut vars = full();
-        vars.insert("TURN_SIGNING_KEY_FILE", key);
-        assert!(parse(&vars).expect("valid").prompt_statement, "a turn key");
-        std::fs::remove_dir_all(&dir).ok();
+        // A turn key lists it too, in a build that signs (an unsigned one refuses the key).
+        #[cfg(feature = "signing")]
+        {
+            let dir =
+                std::env::temp_dir().join(format!("adam-service-card-key-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let key = dir.join("turn.pem");
+            std::fs::write(
+                &key,
+                "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n",
+            )
+            .unwrap();
+            let key: &'static str = Box::leak(key.to_str().unwrap().to_owned().into_boxed_str());
+            let mut vars = full();
+            vars.insert("TURN_SIGNING_KEY_FILE", key);
+            assert!(parse(&vars).expect("valid").prompt_statement, "a turn key");
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 
     /// `NOTIFY_LOCAL_ONLY` is a startup variable of every role (every role runs
@@ -4057,10 +3851,140 @@ mod tests {
         );
     }
 
+    /// What a worker needs in a build with the `signing` feature: one signing source. `vars` as
+    /// they are when they name one (a turn key setting or a `RUN_CERT_*` one), else with a
+    /// throwaway turn key, so the tests that are not about signing need not know the build.
+    fn with_signing_source(vars: &Vars) -> Vars {
+        #[allow(unused_mut)] // an unsigned build adds nothing
+        let mut vars = vars.clone();
+        #[cfg(feature = "signing")]
+        if !vars
+            .keys()
+            .any(|name| name.starts_with("TURN_") || name.starts_with("RUN_CERT_"))
+        {
+            use tokio::sync::OnceCell;
+            static KEY: OnceCell<&'static str> = OnceCell::const_new();
+            let key = adam_cell::get_or_init(&KEY, || {
+                let dir = std::env::temp_dir()
+                    .join(format!("adam-service-test-source-{}", std::process::id()));
+                std::fs::create_dir_all(&dir).unwrap();
+                let path = dir.join("turn.pem");
+                std::fs::write(
+                    &path,
+                    "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n",
+                )
+                .unwrap();
+                Box::leak(path.to_str().unwrap().to_owned().into_boxed_str())
+            });
+            vars.insert("TURN_SIGNING_KEY_FILE", key);
+        }
+        vars
+    }
+
     fn model_problems(vars: &Vars) -> (ModelConfig, Vec<String>) {
         let mut problems = Vec::new();
-        let model = ModelConfig::parse(&lookup(vars), &mut problems);
+        let model = ModelConfig::parse(&lookup(&with_signing_source(vars)), &mut problems);
         (model, problems)
+    }
+
+    /// The parser on `vars` exactly as given, for the tests about the signing rules themselves.
+    fn model_problems_raw(vars: &Vars) -> Vec<String> {
+        let mut problems = Vec::new();
+        let _ = ModelConfig::parse(&lookup(vars), &mut problems);
+        problems
+    }
+
+    /// A build **without** the `signing` feature refuses every signing setting, naming it and the
+    /// signed image, on a worker and on a control plane (ADR 0068, ADR 0086).
+    #[cfg(not(feature = "signing"))]
+    #[test]
+    fn an_unsigned_build_refuses_every_signing_setting() {
+        let settings = crate::keys::KEYS
+            .iter()
+            .filter(|key| key.key.starts_with("signing.turn.") || key.key.starts_with("run_cert."))
+            .map(|key| key.var)
+            .collect::<Vec<_>>();
+        assert!(settings.contains(&"TURN_SIGNING_KEY_FILE"));
+        assert!(settings.contains(&"RUN_CERT_ISSUER"));
+        for name in settings {
+            let mut vars = model_vars();
+            vars.insert(name, "x");
+            let problems = model_problems_raw(&vars);
+            assert!(
+                problems.iter().any(|p| p.starts_with(name)
+                    && p.contains("this build does not sign")
+                    && p.contains("coder-signed")),
+                "{name}: {problems:?}"
+            );
+            let mut vars = with_role("control-plane");
+            vars.insert(name, "x");
+            let problems = problems_of(&vars);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with(name) && p.contains("this build does not sign")),
+                "control plane, {name}: {problems:?}"
+            );
+        }
+        // Blank is unset, and nothing set is no problem.
+        let mut vars = model_vars();
+        vars.insert("TURN_SIGNING_KEY_FILE", "  ");
+        assert!(model_problems_raw(&vars).is_empty());
+        assert!(model_problems_raw(&model_vars()).is_empty());
+        assert!(parse(&with_role("control-plane")).is_ok());
+    }
+
+    /// A build **with** the `signing` feature takes exactly one source: none is refused on a
+    /// worker, two on every role, and the message names the settings.
+    #[cfg(feature = "signing")]
+    #[test]
+    fn a_signed_build_takes_exactly_one_signing_source() {
+        let none = model_problems_raw(&model_vars());
+        assert!(
+            none.iter()
+                .any(|p| p.starts_with("no signing source is configured")
+                    && p.contains("TURN_SIGNING_KEY_FILE")
+                    && p.contains("RUN_CERT_ISSUER")),
+            "{none:?}"
+        );
+        // A control plane calls no model: it needs no source, but two are a conflict there too.
+        assert!(parse(&with_role("control-plane")).is_ok());
+        let mut both = model_vars();
+        both.insert("TURN_SIGNING_KEY_FILE", "/nope");
+        both.insert("RUN_CERT_ISSUER", "broker");
+        let problems = model_problems_raw(&both);
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.starts_with("TURN_SIGNING_KEY_FILE and RUN_CERT_ISSUER are both set")),
+            "{problems:?}"
+        );
+        let mut plane = with_role("control-plane");
+        plane.insert("TURN_SIGNING_KEY_ID", "k");
+        plane.insert("RUN_CERT_CA_FILE", "/nope");
+        let problems = problems_of(&plane);
+        assert!(
+            problems.iter().any(|p| p.contains("are both set")),
+            "{problems:?}"
+        );
+        // One message, even though the worker checks twice (the service's and the model's).
+        let mut worker = with_role("all");
+        worker.insert("MODEL_BASE_URL", "https://gw.example/v1");
+        worker.insert("MODEL_API_KEY", "k");
+        worker.insert("MODEL", "m");
+        worker.insert("TURN_SIGNING_KEY_FILE", "/nope");
+        worker.insert("RUN_CERT_ISSUER", "broker");
+        let mut problems = Vec::new();
+        ServiceConfig::parse(&lookup(&worker), &mut problems);
+        ModelConfig::parse(&lookup(&worker), &mut problems);
+        assert_eq!(
+            problems
+                .iter()
+                .filter(|p| p.contains("are both set"))
+                .count(),
+            1,
+            "{problems:?}"
+        );
     }
 
     fn model_vars() -> Vars {
@@ -5330,279 +5254,285 @@ mod tests {
         }
     }
 
-    /// `TURN_SIGNING_KEY_FILE`: a readable Ed25519 key turns request signing on, with its id;
-    /// anything else is a problem naming the variable and never the key. Unset: nothing is signed.
-    #[test]
-    fn the_turn_signing_key_turns_on_request_signing() {
-        // RFC 8032 §7.1 test 1's seed, as `openssl genpkey -algorithm ed25519` writes it.
-        const PEM: &str = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n";
-        let dir =
-            std::env::temp_dir().join(format!("adam-service-turn-key-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let key = dir.join("turn.pem");
-        std::fs::write(&key, PEM).unwrap();
-        let not_a_key = dir.join("not.pem");
-        std::fs::write(&not_a_key, "hello").unwrap();
-        // The variables are `&'static str`: a test may leak two paths.
-        let key: &'static str = Box::leak(key.to_str().unwrap().to_owned().into_boxed_str());
-        let not_a_key: &'static str =
-            Box::leak(not_a_key.to_str().unwrap().to_owned().into_boxed_str());
+    /// The settings of model-call signing, in a build with the `signing` feature.
+    #[cfg(feature = "signing")]
+    mod signing {
+        use adam_core::turn::RenewFraction;
 
-        let (model, problems) = model_problems(&model_vars());
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(model.turn_keys.is_none());
+        use super::*;
 
-        let mut vars = model_vars();
-        vars.insert("TURN_SIGNING_KEY_FILE", key);
-        vars.insert("TURN_SIGNING_KEY_ID", "vault:turn-key#v1");
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let keys = model.turn_keys.clone().expect("signing is on");
-        let current = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(keys.current())
-            .unwrap();
-        assert_eq!(current.kid().as_str(), "vault:turn-key#v1");
-        assert!(!format!("{model:?}").contains("MC4C"));
-        model.client().expect("a usable client");
+        /// `TURN_SIGNING_KEY_FILE`: a readable Ed25519 key turns request signing on, with its id;
+        /// anything else is a problem naming the variable and never the key. Unset: nothing is signed.
+        #[test]
+        fn the_turn_signing_key_turns_on_request_signing() {
+            // RFC 8032 §7.1 test 1's seed, as `openssl genpkey -algorithm ed25519` writes it.
+            const PEM: &str = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n";
+            let dir =
+                std::env::temp_dir().join(format!("adam-service-turn-key-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let key = dir.join("turn.pem");
+            std::fs::write(&key, PEM).unwrap();
+            let not_a_key = dir.join("not.pem");
+            std::fs::write(&not_a_key, "hello").unwrap();
+            // The variables are `&'static str`: a test may leak two paths.
+            let key: &'static str = Box::leak(key.to_str().unwrap().to_owned().into_boxed_str());
+            let not_a_key: &'static str =
+                Box::leak(not_a_key.to_str().unwrap().to_owned().into_boxed_str());
 
-        for (name, value, problem) in [
-            ("TURN_SIGNING_KEY_FILE", not_a_key, "TURN_SIGNING_KEY_FILE"),
-            ("TURN_SIGNING_KEY_ID", "has space", "TURN_SIGNING_KEY_ID"),
-        ] {
-            let mut bad = vars.clone();
-            bad.insert(name, value);
-            let problems = model_problems(&bad).1;
-            assert!(mentions(&problems, problem), "{name}: {problems:?}");
-            assert!(!problems.iter().any(|p| p.contains("MC4C")));
-        }
-        let mut orphan = model_vars();
-        orphan.insert("TURN_SIGNING_KEY_ID", "k");
-        assert!(mentions(
-            &model_problems(&orphan).1,
-            "TURN_SIGNING_KEY_ID needs TURN_SIGNING_KEY_FILE"
-        ));
-        std::fs::remove_dir_all(&dir).ok();
-    }
+            // Nothing set is a worker with no source (checked in `a_signed_build_takes_exactly_one_signing_source`).
 
-    /// A token file for the `RUN_CERT_*` tests: the path, leaked because `Vars` holds `&'static str`,
-    /// and the directory to remove.
-    fn run_cert_token(name: &str) -> (&'static str, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "adam-service-run-cert-{name}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let token = dir.join("token");
-        std::fs::write(&token, "a-projected-token\n").unwrap();
-        let path: &'static str = Box::leak(token.display().to_string().into_boxed_str());
-        (path, dir)
-    }
-
-    fn run_cert_complete(token: &'static str) -> Vars {
-        let mut vars = model_vars();
-        vars.insert("RUN_CERT_ISSUER", "broker");
-        vars.insert("RUN_CERT_ISSUER_URL", "https://broker.internal:8443");
-        vars.insert("RUN_CERT_TOKEN_FILE", token);
-        vars
-    }
-
-    #[test]
-    fn run_certificates_are_off_until_every_required_variable_is_set() {
-        let (model, problems) = model_problems(&model_vars());
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(model.run_cert.is_none(), "off when none is set");
-    }
-
-    #[test]
-    fn a_half_set_run_certificate_names_the_variable_and_is_78() {
-        let (token, dir) = run_cert_token("half-set");
-        for missing in [
-            "RUN_CERT_ISSUER",
-            "RUN_CERT_ISSUER_URL",
-            "RUN_CERT_TOKEN_FILE",
-        ] {
-            let mut vars = run_cert_complete(token);
-            vars.remove(missing);
-            let (model, problems) = model_problems(&vars);
-            assert!(
-                mentions(&problems, missing),
-                "{missing} is not named: {problems:?}"
-            );
-            assert!(model.run_cert.is_none(), "{missing}");
-            let error = ConfigError::check(problems).unwrap_err();
-            assert_eq!(crate::exit_code(&error), 78, "{missing}");
-        }
-        // The optional two alone are half a configuration too, and the three required are named.
-        for (name, value) in [
-            ("RUN_CERT_CA_FILE", token),
-            ("RUN_CERT_RENEW_FRACTION", "2/3"),
-        ] {
             let mut vars = model_vars();
-            vars.insert(name, value);
+            vars.insert("TURN_SIGNING_KEY_FILE", key);
+            vars.insert("TURN_SIGNING_KEY_ID", "vault:turn-key#v1");
             let (model, problems) = model_problems(&vars);
-            for required in [
+            assert!(problems.is_empty(), "{problems:?}");
+            let keys = model.turn_keys.clone().expect("signing is on");
+            let current = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap()
+                .block_on(keys.current())
+                .unwrap();
+            assert_eq!(current.kid().as_str(), "vault:turn-key#v1");
+            assert!(!format!("{model:?}").contains("MC4C"));
+            model.client().expect("a usable client");
+
+            for (name, value, problem) in [
+                ("TURN_SIGNING_KEY_FILE", not_a_key, "TURN_SIGNING_KEY_FILE"),
+                ("TURN_SIGNING_KEY_ID", "has space", "TURN_SIGNING_KEY_ID"),
+            ] {
+                let mut bad = vars.clone();
+                bad.insert(name, value);
+                let problems = model_problems(&bad).1;
+                assert!(mentions(&problems, problem), "{name}: {problems:?}");
+                assert!(!problems.iter().any(|p| p.contains("MC4C")));
+            }
+            let mut orphan = model_vars();
+            orphan.insert("TURN_SIGNING_KEY_ID", "k");
+            assert!(mentions(
+                &model_problems(&orphan).1,
+                "TURN_SIGNING_KEY_ID needs TURN_SIGNING_KEY_FILE"
+            ));
+            std::fs::remove_dir_all(&dir).ok();
+        }
+
+        /// A token file for the `RUN_CERT_*` tests: the path, leaked because `Vars` holds `&'static str`,
+        /// and the directory to remove.
+        fn run_cert_token(name: &str) -> (&'static str, std::path::PathBuf) {
+            let dir = std::env::temp_dir().join(format!(
+                "adam-service-run-cert-{name}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let token = dir.join("token");
+            std::fs::write(&token, "a-projected-token\n").unwrap();
+            let path: &'static str = Box::leak(token.display().to_string().into_boxed_str());
+            (path, dir)
+        }
+
+        fn run_cert_complete(token: &'static str) -> Vars {
+            let mut vars = model_vars();
+            vars.insert("RUN_CERT_ISSUER", "broker");
+            vars.insert("RUN_CERT_ISSUER_URL", "https://broker.internal:8443");
+            vars.insert("RUN_CERT_TOKEN_FILE", token);
+            vars
+        }
+
+        #[test]
+        fn run_certificates_are_off_until_every_required_variable_is_set() {
+            let (model, problems) = model_problems(&model_vars());
+            assert!(problems.is_empty(), "{problems:?}");
+            assert!(model.run_cert.is_none(), "off when none is set");
+        }
+
+        #[test]
+        fn a_half_set_run_certificate_names_the_variable_and_is_78() {
+            let (token, dir) = run_cert_token("half-set");
+            for missing in [
                 "RUN_CERT_ISSUER",
                 "RUN_CERT_ISSUER_URL",
                 "RUN_CERT_TOKEN_FILE",
             ] {
+                let mut vars = run_cert_complete(token);
+                vars.remove(missing);
+                let (model, problems) = model_problems(&vars);
                 assert!(
-                    mentions(&problems, required),
-                    "{name}: {required} is not named: {problems:?}"
+                    mentions(&problems, missing),
+                    "{missing} is not named: {problems:?}"
+                );
+                assert!(model.run_cert.is_none(), "{missing}");
+                let error = ConfigError::check(problems).unwrap_err();
+                assert_eq!(crate::exit_code(&error), 78, "{missing}");
+            }
+            // The optional two alone are half a configuration too, and the three required are named.
+            for (name, value) in [
+                ("RUN_CERT_CA_FILE", token),
+                ("RUN_CERT_RENEW_FRACTION", "2/3"),
+            ] {
+                let mut vars = model_vars();
+                vars.insert(name, value);
+                let (model, problems) = model_problems(&vars);
+                for required in [
+                    "RUN_CERT_ISSUER",
+                    "RUN_CERT_ISSUER_URL",
+                    "RUN_CERT_TOKEN_FILE",
+                ] {
+                    assert!(
+                        mentions(&problems, required),
+                        "{name}: {required} is not named: {problems:?}"
+                    );
+                }
+                assert!(model.run_cert.is_none(), "{name}");
+                assert_eq!(
+                    crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+                    78,
+                    "{name}"
                 );
             }
-            assert!(model.run_cert.is_none(), "{name}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{name}"
-            );
+            let _ = std::fs::remove_dir_all(dir);
         }
-        let _ = std::fs::remove_dir_all(dir);
-    }
 
-    #[test]
-    fn a_complete_run_certificate_builds_an_issuer_and_a_keyring_and_hides_the_token() {
-        let (token, dir) = run_cert_token("complete");
-        let vars = run_cert_complete(token);
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let settings = model.run_cert.as_ref().expect("run certificates are on");
-        assert_eq!(settings.issuer, RunCertIssuerKind::Broker);
-        assert_eq!(settings.renew_fraction, RenewFraction::TWO_THIRDS);
-        assert_eq!(settings.token_file, std::path::PathBuf::from(token));
-
-        let run = adam_core::RunId::new();
-        let issuer = settings.issuer(run).expect("the broker issuer");
-        assert_eq!(issuer.kind(), "broker");
-        assert_eq!(format!("{issuer:?}"), "RunCertIssuer(broker)");
-        let keyring = settings
-            .keyring(adam_core::turn::RunSubject::new("st-abc", run).unwrap())
-            .expect("the run's keyring");
-        assert_eq!(keyring.renew_fraction(), RenewFraction::TWO_THIRDS);
-
-        // The token is in the file and in none of the renderings.
-        assert!(
-            std::fs::read_to_string(token)
-                .unwrap()
-                .contains("a-projected-token")
-        );
-        for shown in [format!("{settings:?}"), format!("{model:?}")] {
-            assert!(shown.contains("broker.internal"), "{shown}");
-            assert!(!shown.contains("a-projected-token"), "{shown}");
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_run_certificate_issuer_is_a_closed_set() {
-        let (token, dir) = run_cert_token("closed-set");
-        let mut vars = run_cert_complete(token);
-        vars.insert("RUN_CERT_ISSUER", "vault");
-        let (model, problems) = model_problems(&vars);
-        assert!(
-            problems
-                .iter()
-                .any(|p| p.starts_with("RUN_CERT_ISSUER is invalid")),
-            "{problems:?}"
-        );
-        assert!(model.run_cert.is_none());
-        assert_eq!(
-            crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-            78
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A6: `RUN_CERT_ISSUER=openbao` is built now, and it asks for its own roles. Without them the
-    /// start stops with 78 and names the variable; with them the adapter is an `openbao` issuer.
-    #[test]
-    fn openbao_asks_for_its_roles_and_is_78_without_them() {
-        let (token, dir) = run_cert_token("openbao");
-        let mut vars = run_cert_complete(token);
-        vars.insert("RUN_CERT_ISSUER", "openbao");
-        let (model, problems) = model_problems(&vars);
-        for name in ["RUN_CERT_OPENBAO_ROLE", "RUN_CERT_OPENBAO_AUTH_ROLE"] {
-            assert!(
-                problems.iter().any(|p| p.starts_with(name)),
-                "{name} missing from {problems:?}"
-            );
-        }
-        assert!(model.run_cert.is_none());
-        assert_eq!(
-            crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-            78
-        );
-
-        // With both roles the adapter is built, with the defaults for the two mounts.
-        let mut vars = run_cert_complete(token);
-        vars.insert("RUN_CERT_ISSUER", "openbao");
-        vars.insert("RUN_CERT_OPENBAO_ROLE", "agents");
-        vars.insert("RUN_CERT_OPENBAO_AUTH_ROLE", "adam-worker");
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let settings = model.run_cert.as_ref().expect("run certificates are on");
-        let openbao = settings.openbao.as_ref().expect("the OpenBao settings");
-        assert_eq!(openbao.mount, "pki");
-        assert_eq!(openbao.auth_mount, "kubernetes");
-        assert_eq!(openbao.role, "agents");
-        let issuer = settings
-            .issuer(adam_core::RunId::new())
-            .expect("the openbao issuer");
-        assert_eq!(issuer.kind(), "openbao");
-        // Nothing of the token or the address is rendered.
-        let shown = format!("{settings:?}");
-        assert!(!shown.contains("a-projected-token"), "{shown}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_bad_run_certificate_setting_names_its_variable() {
-        let (token, dir) = run_cert_token("bad-settings");
-        let ca = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../adam-model-openai/tests/fixtures/test-ca.pem");
-        let ca: &'static str = Box::leak(ca.display().to_string().into_boxed_str());
-        let missing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../adam-model-openai/tests/fixtures/not-here.pem");
-        let missing: &'static str = Box::leak(missing.display().to_string().into_boxed_str());
-
-        for (name, value) in [
-            ("RUN_CERT_ISSUER_URL", "ftp://broker.internal"),
-            ("RUN_CERT_ISSUER_URL", "broker.internal"),
-            ("RUN_CERT_ISSUER_URL", "https://broker.internal/?tenant=1"),
-            ("RUN_CERT_TOKEN_FILE", missing),
-            ("RUN_CERT_CA_FILE", missing),
-            ("RUN_CERT_CA_FILE", token),
-            ("RUN_CERT_RENEW_FRACTION", "0/1"),
-            ("RUN_CERT_RENEW_FRACTION", "1/1"),
-            ("RUN_CERT_RENEW_FRACTION", "2/1"),
-            ("RUN_CERT_RENEW_FRACTION", "2/0"),
-            ("RUN_CERT_RENEW_FRACTION", "2"),
-            ("RUN_CERT_RENEW_FRACTION", "-1/2"),
-        ] {
-            let mut vars = run_cert_complete(token);
-            vars.insert(name, value);
+        #[test]
+        fn a_complete_run_certificate_builds_an_issuer_and_a_keyring_and_hides_the_token() {
+            let (token, dir) = run_cert_token("complete");
+            let vars = run_cert_complete(token);
             let (model, problems) = model_problems(&vars);
-            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
-            assert!(model.run_cert.is_none(), "{name}={value}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{name}={value}"
+            assert!(problems.is_empty(), "{problems:?}");
+            let settings = model.run_cert.as_ref().expect("run certificates are on");
+            assert_eq!(settings.issuer, RunCertIssuerKind::Broker);
+            assert_eq!(settings.renew_fraction, RenewFraction::TWO_THIRDS);
+            assert_eq!(settings.token_file, std::path::PathBuf::from(token));
+
+            let run = adam_core::RunId::new();
+            let issuer = settings.issuer(run).expect("the broker issuer");
+            assert_eq!(issuer.kind(), "broker");
+            assert_eq!(format!("{issuer:?}"), "RunCertIssuer(broker)");
+            let keyring = settings
+                .keyring(adam_core::turn::RunSubject::new("st-abc", run).unwrap())
+                .expect("the run's keyring");
+            assert_eq!(keyring.renew_fraction(), RenewFraction::TWO_THIRDS);
+
+            // The token is in the file and in none of the renderings.
+            assert!(
+                std::fs::read_to_string(token)
+                    .unwrap()
+                    .contains("a-projected-token")
             );
+            for shown in [format!("{settings:?}"), format!("{model:?}")] {
+                assert!(shown.contains("broker.internal"), "{shown}");
+                assert!(!shown.contains("a-projected-token"), "{shown}");
+            }
+            let _ = std::fs::remove_dir_all(dir);
         }
 
-        // A good CA and fraction are read, and the fraction reaches the keyring.
-        let mut vars = run_cert_complete(token);
-        vars.insert("RUN_CERT_CA_FILE", ca);
-        vars.insert("RUN_CERT_RENEW_FRACTION", " 1 / 2 ");
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let settings = model.run_cert.expect("on");
-        assert_eq!(settings.ca_file.as_deref(), Some(std::path::Path::new(ca)));
-        assert_eq!(settings.renew_fraction, RenewFraction::new(1, 2).unwrap());
-        let _ = std::fs::remove_dir_all(dir);
+        #[test]
+        fn the_run_certificate_issuer_is_a_closed_set() {
+            let (token, dir) = run_cert_token("closed-set");
+            let mut vars = run_cert_complete(token);
+            vars.insert("RUN_CERT_ISSUER", "vault");
+            let (model, problems) = model_problems(&vars);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with("RUN_CERT_ISSUER is invalid")),
+                "{problems:?}"
+            );
+            assert!(model.run_cert.is_none());
+            assert_eq!(
+                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+                78
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        /// A6: `RUN_CERT_ISSUER=openbao` is built now, and it asks for its own roles. Without them the
+        /// start stops with 78 and names the variable; with them the adapter is an `openbao` issuer.
+        #[test]
+        fn openbao_asks_for_its_roles_and_is_78_without_them() {
+            let (token, dir) = run_cert_token("openbao");
+            let mut vars = run_cert_complete(token);
+            vars.insert("RUN_CERT_ISSUER", "openbao");
+            let (model, problems) = model_problems(&vars);
+            for name in ["RUN_CERT_OPENBAO_ROLE", "RUN_CERT_OPENBAO_AUTH_ROLE"] {
+                assert!(
+                    problems.iter().any(|p| p.starts_with(name)),
+                    "{name} missing from {problems:?}"
+                );
+            }
+            assert!(model.run_cert.is_none());
+            assert_eq!(
+                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+                78
+            );
+
+            // With both roles the adapter is built, with the defaults for the two mounts.
+            let mut vars = run_cert_complete(token);
+            vars.insert("RUN_CERT_ISSUER", "openbao");
+            vars.insert("RUN_CERT_OPENBAO_ROLE", "agents");
+            vars.insert("RUN_CERT_OPENBAO_AUTH_ROLE", "adam-worker");
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{problems:?}");
+            let settings = model.run_cert.as_ref().expect("run certificates are on");
+            let openbao = settings.openbao.as_ref().expect("the OpenBao settings");
+            assert_eq!(openbao.mount, "pki");
+            assert_eq!(openbao.auth_mount, "kubernetes");
+            assert_eq!(openbao.role, "agents");
+            let issuer = settings
+                .issuer(adam_core::RunId::new())
+                .expect("the openbao issuer");
+            assert_eq!(issuer.kind(), "openbao");
+            // Nothing of the token or the address is rendered.
+            let shown = format!("{settings:?}");
+            assert!(!shown.contains("a-projected-token"), "{shown}");
+            let _ = std::fs::remove_dir_all(dir);
+        }
+
+        #[test]
+        fn a_bad_run_certificate_setting_names_its_variable() {
+            let (token, dir) = run_cert_token("bad-settings");
+            let ca = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../adam-model-openai/tests/fixtures/test-ca.pem");
+            let ca: &'static str = Box::leak(ca.display().to_string().into_boxed_str());
+            let missing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../adam-model-openai/tests/fixtures/not-here.pem");
+            let missing: &'static str = Box::leak(missing.display().to_string().into_boxed_str());
+
+            for (name, value) in [
+                ("RUN_CERT_ISSUER_URL", "ftp://broker.internal"),
+                ("RUN_CERT_ISSUER_URL", "broker.internal"),
+                ("RUN_CERT_ISSUER_URL", "https://broker.internal/?tenant=1"),
+                ("RUN_CERT_TOKEN_FILE", missing),
+                ("RUN_CERT_CA_FILE", missing),
+                ("RUN_CERT_CA_FILE", token),
+                ("RUN_CERT_RENEW_FRACTION", "0/1"),
+                ("RUN_CERT_RENEW_FRACTION", "1/1"),
+                ("RUN_CERT_RENEW_FRACTION", "2/1"),
+                ("RUN_CERT_RENEW_FRACTION", "2/0"),
+                ("RUN_CERT_RENEW_FRACTION", "2"),
+                ("RUN_CERT_RENEW_FRACTION", "-1/2"),
+            ] {
+                let mut vars = run_cert_complete(token);
+                vars.insert(name, value);
+                let (model, problems) = model_problems(&vars);
+                assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+                assert!(model.run_cert.is_none(), "{name}={value}");
+                assert_eq!(
+                    crate::exit_code(&ConfigError::check(problems).unwrap_err()),
+                    78,
+                    "{name}={value}"
+                );
+            }
+
+            // A good CA and fraction are read, and the fraction reaches the keyring.
+            let mut vars = run_cert_complete(token);
+            vars.insert("RUN_CERT_CA_FILE", ca);
+            vars.insert("RUN_CERT_RENEW_FRACTION", " 1 / 2 ");
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{problems:?}");
+            let settings = model.run_cert.expect("on");
+            assert_eq!(settings.ca_file.as_deref(), Some(std::path::Path::new(ca)));
+            assert_eq!(settings.renew_fraction, RenewFraction::new(1, 2).unwrap());
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     #[test]

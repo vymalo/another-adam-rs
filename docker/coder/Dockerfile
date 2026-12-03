@@ -10,6 +10,13 @@
 #
 #   docker buildx build -f docker/coder/Dockerfile .
 #
+# Two images come from this file. The default build does NOT sign model calls (no `signing` cargo
+# feature): it refuses any TURN_SIGNING_* or RUN_CERT_* setting (exit 78) and is published as
+# `ghcr.io/vymalo/another-adam-rs/coder`. `--build-arg SIGNING=true` builds adam-coder and adam-agent with
+# `--features signing` (a turn key or a certificate for each run, issued in process; exactly one source or
+# exit 78) and is published as `ghcr.io/vymalo/another-adam-rs/coder-signed`. Same tags, same layers
+# otherwise.
+#
 # The entrypoint is adam-coder. A service that serves an agent folder runs the
 # same image with the entrypoint `tini -- adam-agent` and the folder mounted at
 # ADAM_AGENT_DIR (compose.yaml, service `agent`). An agent that is only a folder needs none of the
@@ -76,9 +83,14 @@ COPY bin bin
 # it on their card as the version's build metadata (`0.1.0+<first 7>`) and in `build/v1` (ADR 0028). A build
 # without it says `unknown`. Declared after the COPYs so that it never invalidates them.
 ARG ADAM_BUILD_REVISION=
+# `true` compiles model-call signing into adam-coder and adam-agent (`--features signing`); anything else
+# is the unsigned image. Per package (`pkg/feature`), so that no other binary here takes the feature.
+ARG SIGNING=false
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked --target x86_64-unknown-linux-musl \
+    set --; \
+    if [ "$SIGNING" = true ]; then set -- --features adam-coder/signing,adam-agent/signing; fi; \
+    cargo build --release --locked --target x86_64-unknown-linux-musl "$@" \
       -p adam-coder --bin adam-coder -p adam-agent --bin adam-agent \
       -p adam-env-kubernetes --bin adam-kube-exec -p adam-egress --bin adam-egress \
       -p adam-run-signer --bin run-signer \
@@ -98,7 +110,9 @@ FROM ghcr.io/github/github-mcp-server:v1.12.2@sha256:508a0857ec762b1ab1cece29193
 
 FROM ghcr.io/vymalo/another-agentic-images/workspace:${WORKSPACE_TAG}
 
-LABEL org.opencontainers.image.source="https://github.com/vymalo/another-adam-rs" \
+ARG SIGNING=false
+LABEL dev.vymalo.adam.signing="${SIGNING}" \
+      org.opencontainers.image.source="https://github.com/vymalo/another-adam-rs" \
       org.opencontainers.image.description="adam-coder: coding task to verified pull request over A2A; adam-agent: any agent folder over A2A (entrypoint override)" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 
@@ -145,8 +159,26 @@ EXPOSE 8080
 # /opt/adam/bin (adam-exec only: no OpenCode link, ADR 0038), and adam-kube-exec rejects an empty
 # command line.
 # obscura comes with the base; it is checked because the coder's instructions name it.
+# The signing rule of the build (ADR 0068, ADR 0086): the plain image refuses a turn key setting and says to use
+# the signed image; the signed image refuses to start for want of a signing source.
 RUN --mount=type=bind,source=docker/coder/test/github-mcp-tools.sh,target=/tmp/github-mcp-tools.sh \
     bash -lc 'set -e; \
+      if [ "$SIGNING" = true ]; then \
+        code=0; out="$(env -i PATH="$PATH" adam-coder 2>&1)" || code=$?; \
+        test "$code" = 78; \
+        echo "$out" | grep -q "no signing source is configured"; \
+        code=0; out="$(env -i PATH="$PATH" TURN_SIGNING_KEY_FILE=/nope RUN_CERT_ISSUER=broker adam-coder 2>&1)" || code=$?; \
+        test "$code" = 78; \
+        echo "$out" | grep -q "TURN_SIGNING_KEY_FILE and RUN_CERT_ISSUER are both set"; \
+      else \
+        code=0; out="$(env -i PATH="$PATH" TURN_SIGNING_KEY_FILE=/nope adam-coder 2>&1)" || code=$?; \
+        test "$code" = 78; \
+        echo "$out" | grep -q "TURN_SIGNING_KEY_FILE (signing.turn.key_file) is set, but this build does not sign model calls"; \
+        echo "$out" | grep -q "coder-signed"; \
+        code=0; out="$(env -i PATH="$PATH" RUN_CERT_ISSUER=broker adam-agent 2>&1)" || code=$?; \
+        test "$code" = 78; \
+        echo "$out" | grep -q "RUN_CERT_ISSUER (run_cert.issuer) is set, but this build does not sign model calls"; \
+      fi; \
       test "$(id -u)" = 10001; \
       command -v adam-coder adam-agent adam-kube-exec adam-egress run-signer adam-git-sandbox adam-git git opencode tini github-mcp-server obscura; \
       github-mcp-server --version | grep -q "v1.12.2"; \
