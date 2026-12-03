@@ -100,39 +100,6 @@ async fn a_retried_commit_with_a_body_and_blobs_writes_nothing_again() {
     assert_eq!(head.version, 2);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_retries_of_one_commit_land_once() {
-    let Some(url) = support::test_url() else {
-        return;
-    };
-    let (_pool, store, _p) = setup(&url).await;
-    let store = std::sync::Arc::new(store);
-    let run = store.create_run(NewRun::new("a", json!({}))).await.unwrap();
-    // Sixteen copies of one intended commit (the same key): the first lands, the rest are its
-    // retries and receive the recorded record (the testkit's concurrent case covers sixteen
-    // different commits, which leave one winner).
-    let mut tasks = tokio::task::JoinSet::new();
-    for _ in 0..16 {
-        let store = store.clone();
-        tasks.spawn(async move {
-            let update = RunUpdate::new(RunStatus::Runnable, json!({"same": true}))
-                .write_key(WriteKey::new("one-commit"));
-            store.commit_run(run.id, 1, update).await
-        });
-    }
-    let mut results = Vec::new();
-    while let Some(result) = tasks.join_next().await {
-        results.push(result.unwrap());
-    }
-    assert!(results.iter().all(Result::is_ok), "{results:?}");
-    let versions: Vec<u64> = results
-        .iter()
-        .map(|r| r.as_ref().unwrap().version)
-        .collect();
-    assert!(versions.iter().all(|v| *v == 2), "{versions:?}");
-    assert_eq!(store.load_run(run.id).await.unwrap().unwrap().version, 2);
-}
-
 #[tokio::test]
 async fn the_sched_at_function_is_the_cores_rule() {
     let Some(url) = support::test_url() else {

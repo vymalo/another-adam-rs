@@ -269,47 +269,6 @@ fn audience_id(scope_key: &str, audience: &str) -> String {
     format!("aud:{}:{scope_key}{audience}", scope_key.len())
 }
 
-/// M1: sixteen writers record sixteen different lessons on one audience whose limit is four: four
-/// are stored, twelve are refused `AudienceFull`, and the audience serves exactly four. A check
-/// before the write (the load-then-write form this replaced) lets several pass together. Repeated
-/// over five audiences, the first write of each racing to create the document.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sixteen_writers_on_one_audience_stay_within_its_limit() {
-    let Some((memory, _)) = limited("limit-16", 4).await else {
-        return;
-    };
-    for round in 0..5 {
-        let audience = Arc::new(Audience::new(format!("limit-{round}")));
-        let mut writers = Vec::new();
-        for i in 0..16 {
-            let memory = Arc::clone(&memory);
-            let audience = Arc::clone(&audience);
-            writers.push(tokio::spawn(async move {
-                memory
-                    .record(lesson_draft(&audience, &format!("lesson {i}")))
-                    .await
-            }));
-        }
-        let (mut stored, mut full) = (0, 0);
-        for writer in writers {
-            match writer.await.expect("a writer task does not panic") {
-                Ok(_) => stored += 1,
-                Err(MemoryError::AudienceFull { limit }) => {
-                    assert_eq!(limit, 4);
-                    full += 1;
-                }
-                Err(other) => panic!("round {round}: {other:?}"),
-            }
-        }
-        assert_eq!((stored, full), (4, 12), "round {round}");
-        assert_eq!(
-            memory.recall(&audience).await.expect("recall").len(),
-            4,
-            "round {round}: the audience serves more than its limit"
-        );
-    }
-}
-
 /// Sixteen writers of one root cause land one lesson, and sixteen retirements of it retire it once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sixteen_writers_of_one_root_cause_leave_one_lesson() {

@@ -134,43 +134,6 @@ fn limited(url: &str, scope: &str, limit: usize) -> Arc<RedisMemory> {
     )
 }
 
-/// Sixteen writers record sixteen different lessons on one audience whose limit is four: four are
-/// stored, twelve are refused `AudienceFull`, the audience serves exactly four. One script call
-/// counts and writes, so no writer passes the count while another is writing.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn sixteen_writers_on_one_audience_stay_within_its_limit() {
-    let Some(url) = test_env("ADAM_TEST_REDIS_URL") else {
-        return;
-    };
-    let memory = limited(&url, "limit-16", 4);
-    for round in 0..5 {
-        let audience = Arc::new(Audience::new(format!("limit-{round}")));
-        let mut writers = Vec::new();
-        for i in 0..16 {
-            let memory = Arc::clone(&memory);
-            let audience = Arc::clone(&audience);
-            writers.push(tokio::spawn(async move {
-                memory
-                    .record(lesson_draft(&audience, &format!("lesson {i}")))
-                    .await
-            }));
-        }
-        let (mut stored, mut full) = (0, 0);
-        for writer in writers {
-            match writer.await.expect("a writer task does not panic") {
-                Ok(_) => stored += 1,
-                Err(MemoryError::AudienceFull { limit }) => {
-                    assert_eq!(limit, 4);
-                    full += 1;
-                }
-                Err(other) => panic!("round {round}: {other:?}"),
-            }
-        }
-        assert_eq!((stored, full), (4, 12), "round {round}");
-        assert_eq!(memory.recall(&audience).await.expect("recall").len(), 4);
-    }
-}
-
 /// A server that lost its scripts (a restart, `SCRIPT FLUSH`) answers `NOSCRIPT`; the client loads
 /// the script and calls again, and the caller sees nothing.
 #[tokio::test]

@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use tokio_postgres::error::SqlState;
 use uuid::Uuid;
 
+/// The base of the case (the load of the stronger runs only raises it, ADR 0095 T7).
 const TASKS: usize = 16;
 const ROUNDS: usize = 5;
 
@@ -71,20 +72,22 @@ fn head() -> Value {
     json!({"v": 5, "turns": 1, "body": {}})
 }
 
-/// Sixteen tasks commit the same version of one run, each with its own state, key, body rows and
+/// Sixteen tasks (more under `ADAM_TEST_RACE_WORKERS`) commit the same version of one run, each with its own state, key, body rows and
 /// blob: exactly one wins; every other gets `Conflict` with the version that won; the run holds
 /// the winner's state and only the winner's body rows (a loser writes nothing).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_commits_single_winner() {
-    let Some((store, pool, p)) = store("ccw", TASKS).await else {
+    let load = adam_store_testkit::Load::smoke(TASKS);
+    let (tasks_n, rounds_n) = (load.workers, load.rounds.max(ROUNDS));
+    let Some((store, pool, p)) = store("ccw", tasks_n).await else {
         return;
     };
     let store = Arc::new(store);
     let agent = agent();
-    for round in 0..ROUNDS {
+    for round in 0..rounds_n {
         let run = run_of(&store, &agent).await;
         let mut tasks = Vec::new();
-        for task in 0..TASKS {
+        for task in 0..tasks_n {
             let store = Arc::clone(&store);
             tasks.push(tokio::spawn(async move {
                 let update = RunUpdate::new(RunStatus::Runnable, json!({"winner": task}))
@@ -132,56 +135,6 @@ async fn concurrent_commits_single_winner() {
         )
         .await;
         assert_eq!(all, 3, "round {round}: a loser left rows behind");
-    }
-}
-
-/// Sixteen workers claim one due run at once: exactly one owns its lease.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn two_claimers_never_both_own_a_lease() {
-    let Some((store, _pool, _p)) = store("ccl", TASKS).await else {
-        return;
-    };
-    let store = Arc::new(store);
-    for round in 0..ROUNDS * 4 {
-        let agent = agent();
-        let run = run_of(&store, &agent).await;
-        let at = now() + jiff::SignedDuration::from_secs(1);
-        let mut tasks = Vec::new();
-        for worker in 0..TASKS {
-            let store = Arc::clone(&store);
-            let agent = agent.clone();
-            tasks.push(tokio::spawn(async move {
-                store
-                    .claim_due(
-                        &[agent],
-                        &format!("w{worker}"),
-                        ClaimScope::Any,
-                        &[],
-                        at,
-                        Duration::from_secs(60),
-                        1,
-                    )
-                    .await
-                    .unwrap()
-            }));
-        }
-        let mut owners = Vec::new();
-        for task in tasks {
-            for lease in task.await.unwrap() {
-                assert_eq!(lease.run.id, run);
-                owners.push(lease.worker);
-            }
-        }
-        assert_eq!(owners.len(), 1, "round {round}: owners {owners:?}");
-        let until = store.lease_until(run).await.unwrap();
-        assert!(until.is_some());
-        assert!(
-            store
-                .renew_lease(run, &owners[0], at, Duration::from_secs(60))
-                .await
-                .unwrap(),
-            "the one owner renews"
-        );
     }
 }
 
@@ -308,75 +261,6 @@ async fn push_config(store: &PgStore, agent: &str) -> RunId {
         .await
         .unwrap();
     run
-}
-
-/// Sixteen deliveries commit the same version of one push configuration: one wins, the rest are
-/// `Conflict` with the winner's version. Sixteen workers claim one due configuration: one owns it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn push_commits_and_claims_have_one_winner() {
-    let Some((store, _pool, _p)) = store("ccp", TASKS).await else {
-        return;
-    };
-    let store = Arc::new(store);
-    for round in 0..ROUNDS {
-        let agent = agent();
-        let run = push_config(&store, &agent).await;
-        let mut tasks = Vec::new();
-        for task in 0..TASKS {
-            let store = Arc::clone(&store);
-            tasks.push(tokio::spawn(async move {
-                store
-                    .push_commit(run, "cfg", 1, progress(i64::try_from(task).unwrap()))
-                    .await
-            }));
-        }
-        let (mut won, mut lost) = (0, 0);
-        for task in tasks {
-            match task.await.unwrap() {
-                Ok(record) => {
-                    assert_eq!(record.version, 2);
-                    won += 1;
-                }
-                Err(StoreError::Conflict {
-                    expected, actual, ..
-                }) => {
-                    assert_eq!((expected, actual), (1, 2));
-                    lost += 1;
-                }
-                Err(other) => panic!("round {round}: {other:?}"),
-            }
-        }
-        assert_eq!((won, lost), (1, TASKS - 1), "round {round}");
-    }
-    for round in 0..ROUNDS {
-        let agent = agent();
-        let run = push_config(&store, &agent).await;
-        let mut tasks = Vec::new();
-        for worker in 0..TASKS {
-            let store = Arc::clone(&store);
-            let agent = agent.clone();
-            tasks.push(tokio::spawn(async move {
-                store
-                    .push_claim_due(
-                        &[agent],
-                        &format!("w{worker}"),
-                        now() + jiff::SignedDuration::from_secs(1),
-                        Duration::from_secs(60),
-                        1,
-                    )
-                    .await
-                    .unwrap()
-            }));
-        }
-        let mut claimed = 0;
-        for task in tasks {
-            for record in task.await.unwrap() {
-                assert_eq!(record.run, run);
-                claimed += 1;
-            }
-        }
-        assert_eq!(claimed, 1, "round {round}");
-    }
 }
 
 /// The push twin of [`a_commit_locks_the_run_before_it_writes`]: a delivery that finds the row
