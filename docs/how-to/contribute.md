@@ -2,7 +2,7 @@
 
 Start with [`CONTRIBUTING.md`](https://github.com/vymalo/another-adam-rs/blob/main/CONTRIBUTING.md): how to claim an
 issue, build, test and open a pull request. It stays at the repository root and is linked from here, not copied, so
-there is one version to keep true. Where the library is going is the [roadmap](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/roadmap.md).
+there is one version to keep true. Where the library is going is the [roadmap](../../ROADMAP.md).
 
 | I want to... | Go to |
 |---|---|

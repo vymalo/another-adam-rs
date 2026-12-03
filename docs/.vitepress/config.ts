@@ -22,7 +22,10 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
 
 // The shared section structure: see STRUCTURE.md. The system's and the platform's sites use the same one.
 const sidebar = [
-  { text: "Overview", items: [{ text: "adam-rs", link: "/" }] },
+  {
+    text: "Overview",
+    items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" }],
+  },
   {
     text: "Get started",
     items: [

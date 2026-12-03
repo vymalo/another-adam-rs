@@ -57,7 +57,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Behaviour | [Store adapters](reference/store-adapters.md) | what each database adapter guarantees and how, data caveats |
 | Local stack | [The local stack](reference/dev-stack.md) | compose services, mocks, scripted models |
 | Terms | [Glossary](architecture/12-glossary.md) | each term in one line, with its ADR |
-| Status | [Roadmap](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/roadmap.md) | what the library has built and what it has not |
+| Status | [Roadmap](../ROADMAP.md) | what the library has built and what it has not |
 | Layout | [Repository layout](reference/repository-layout.md) | what each folder of the repository holds |
 
 ## Explanation
