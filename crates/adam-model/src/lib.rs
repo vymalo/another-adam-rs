@@ -95,6 +95,7 @@ mod mock_jobs;
 mod peak;
 mod profiles;
 mod prompt;
+mod provider;
 mod switch;
 mod types;
 mod urgency;
@@ -119,6 +120,10 @@ pub use profiles::{
 pub use prompt::{
     MAX_PROMPT_BINDING_BYTES, MAX_PROMPT_SIGNATURE_BYTES, NotAPromptStatement,
     PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement,
+};
+pub use provider::{
+    Api, DEEPINFRA, OPENROUTER, Offer, Provider, ProviderClient, ProviderOffers, Source, TOGETHER,
+    TOGETHER_BATCH_MODELS,
 };
 pub use switch::SwitchConfirm;
 pub use types::{

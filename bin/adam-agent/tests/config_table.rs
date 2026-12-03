@@ -122,6 +122,7 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("MODEL_BACKGROUND_WINDOW", "2h"),
         ("MODEL_BATCH", "true"),
         ("MODEL_SERVICE_TIER", "flex"),
+        ("MODEL_PROVIDER", "together"),
         ("MODEL_TIER_BUDGET_RETRIES", "3"),
         ("MODEL_TIER_BUDGET_BACKOFF", "500ms"),
         ("MODEL_TIER_BUDGET_MAX_WAIT", "20s"),
