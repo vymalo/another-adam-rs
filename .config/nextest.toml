@@ -81,3 +81,28 @@ test-group = "store-global-sweeps"
 [[profile.stronger.overrides]]
 filter = 'binary(=stronger_budgets)'
 threads-required = "num-cpus"
+
+# ADR 0095, T3b: the wire-fault and kill suites (`stronger_proxy_faults`, `stronger_kills`) of one database share a proxy and a
+# container that they cut, kill and start again, so they run one at a time. The two databases have their own proxies and containers
+# and run beside each other. Nothing else may use the database while they do: the `faults` job of `stronger.yml` starts its own.
+[test-groups.store-faults-postgres]
+max-threads = 1
+
+[test-groups.store-faults-mongodb]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'package(adam-store-postgres) & (binary(=stronger_proxy_faults) | binary(=stronger_kills))'
+test-group = "store-faults-postgres"
+
+[[profile.default.overrides]]
+filter = 'package(adam-store-mongodb) & (binary(=stronger_proxy_faults) | binary(=stronger_kills))'
+test-group = "store-faults-mongodb"
+
+[[profile.stronger.overrides]]
+filter = 'package(adam-store-postgres) & (binary(=stronger_proxy_faults) | binary(=stronger_kills))'
+test-group = "store-faults-postgres"
+
+[[profile.stronger.overrides]]
+filter = 'package(adam-store-mongodb) & (binary(=stronger_proxy_faults) | binary(=stronger_kills))'
+test-group = "store-faults-mongodb"

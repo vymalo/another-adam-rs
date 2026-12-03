@@ -2,17 +2,24 @@
 # ADR 0095, T5: run the stronger tests (property and race suites, behind the `stronger` cargo feature) of every
 # store crate that has them, against the databases named by the ADAM_TEST_* variables.
 #
-#   sh tools/stronger-tests.sh [--quick | --full] [--only memory|sqlite|postgres|mongodb]...
+#   sh tools/stronger-tests.sh [--quick | --full] [--only memory|sqlite|postgres|mongodb|budgets|faults]...
 #
 #   --quick   (default) 256 sequences of up to 20 operations, 20 race rounds: the local run before a pull request
 #   --full    the counts `main` runs: 4096 sequences of up to 80 operations, 200 race rounds
 #   --only    run one adapter (repeatable); the default is all four and the budgets. `budgets` is the performance gate
-#             of the PostgreSQL store (ADR 0095, T4): `--quick` gates statements only, `--full` statements and latency
+#             of the PostgreSQL store (ADR 0095, T4): `--quick` gates statements only, `--full` statements and latency.
+#             `faults` is the wire faults and kills (ADR 0095, T3b): a toxiproxy between the stores and their databases, and
+#             the databases' containers killed and started; never in the default selection (below)
 #
 # Needs: cargo and cargo-nextest, and the databases of docs/how-to/testing.md (`docker compose up -d --wait`):
 #   ADAM_TEST_POSTGRES_URL  ADAM_TEST_MONGODB_URI   (sqlite and the memory store need nothing)
 #   `budgets` also needs the PostgreSQL started with `-c shared_preload_libraries=pg_stat_statements` (the compose
 #   stack's server has no such module; docs/how-to/testing.md has the one-line `docker run`).
+#   `faults` also needs toxiproxy and the databases' own containers, which the tests kill and start (never a shared
+#   database): ADAM_TEST_TOXIPROXY_URL, ADAM_TEST_POSTGRES_CONTAINER, ADAM_TEST_MONGODB_CONTAINER, and, when toxiproxy
+#   does not see the databases at the address the tests use, ADAM_TEST_POSTGRES_UPSTREAM and ADAM_TEST_MONGODB_UPSTREAM
+#   (`host:port` as toxiproxy sees them); ADAM_TEST_POSTGRES_PROXY_PORT / ADAM_TEST_MONGODB_PROXY_PORT (15432, 17017) are
+#   where the proxies listen. `--only faults` sets ADAM_TEST_REQUIRE_TOXIPROXY=1: a missing piece fails, never skips.
 # A selected adapter whose variable is unset FAILS (ADAM_TEST_REQUIRE_DB=1 is set here, as in CI): a run that skipped
 # is not a run. Unselect it with --only. The budgets run SKIPS (with a message) when `pg_stat_statements` is not
 # loaded, unless `--only budgets` names it: then ADAM_TEST_REQUIRE_PG_STAT=1 is set and the run fails instead.
@@ -37,12 +44,12 @@ while [ "$#" -gt 0 ]; do
     --only)
       [ "$#" -ge 2 ] || { echo "stronger-tests: --only needs an adapter" >&2; exit 2; }
       case "$2" in
-        memory|sqlite|postgres|mongodb|budgets) only="$only $2" ;;
-        *) echo "stronger-tests: unknown adapter '$2' (memory, sqlite, postgres, mongodb, budgets)" >&2; exit 2 ;;
+        memory|sqlite|postgres|mongodb|budgets|faults) only="$only $2" ;;
+        *) echo "stronger-tests: unknown adapter '$2' (memory, sqlite, postgres, mongodb, budgets, faults)" >&2; exit 2 ;;
       esac
       shift
       ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "stronger-tests: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift
@@ -67,6 +74,10 @@ if [ -z "${ADAM_TEST_SEED:-}" ]; then
 fi
 ADAM_TEST_REQUIRE_DB=1
 export ADAM_TEST_CASES ADAM_TEST_MAX_OPS ADAM_TEST_RACE_ROUNDS ADAM_TEST_SEED ADAM_TEST_REQUIRE_DB ADAM_TEST_BUDGETS
+# `faults` is never run by accident: the tests kill the database's container and need the proxy.
+case "$only" in
+  *faults*) ADAM_TEST_REQUIRE_TOXIPROXY=1; export ADAM_TEST_REQUIRE_TOXIPROXY ;;
+esac
 if [ "$require_pg_stat" = 1 ]; then
   ADAM_TEST_REQUIRE_PG_STAT=1
   export ADAM_TEST_REQUIRE_PG_STAT
@@ -78,12 +89,14 @@ features=""
 filter='binary(~stronger_)'
 for a in $only; do
   case "$a" in
-    memory) crate=adam-store-testkit ;;
-    budgets) crate=adam-store-postgres ;;
-    *) crate="adam-store-$a" ;;
+    memory) crates=adam-store-testkit ;;
+    budgets) crates=adam-store-postgres ;;
+    faults) crates="adam-store-postgres adam-store-mongodb" ;;
+    *) crates="adam-store-$a" ;;
   esac
-  case " $pkgs " in *" -p $crate "*) ;; *) pkgs="$pkgs -p $crate" ;; esac
-  features="${features:+$features,}$crate/stronger"
+  for crate in $crates; do
+    case " $pkgs " in *" -p $crate "*) ;; *) pkgs="$pkgs -p $crate"; features="${features:+$features,}$crate/stronger" ;; esac
+  done
   # The budgets measure the memory's calls too (the `memory` feature of the PostgreSQL store).
   [ "$a" != budgets ] || features="$features,adam-store-postgres/memory"
 done
@@ -95,6 +108,18 @@ esac
 # `--only budgets` is the performance gate alone, not the PostgreSQL suites with it.
 case "$only" in
   " budgets") filter='binary(=stronger_budgets)' ;;
+esac
+# The wire faults and the kills need a proxy and containers of their own: they run when `faults` is named, and never
+# with the other suites (the others share their databases; these cut and restart one).
+wire='binary(=stronger_proxy_faults) | binary(=stronger_kills)'
+case " $only " in
+  *" faults "*)
+    case "$only" in
+      " faults") filter="$wire" ;;
+      *) filter="($filter) | ($wire)" ;;
+    esac
+    ;;
+  *) filter="($filter) & !($wire)" ;;
 esac
 
 echo "stronger-tests: mode=$mode seed=$ADAM_TEST_SEED cases=$ADAM_TEST_CASES max_ops=$ADAM_TEST_MAX_OPS race_rounds=$ADAM_TEST_RACE_ROUNDS adapters=$only"

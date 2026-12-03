@@ -70,6 +70,30 @@ services:
       interval: 2s
       retries: 30
 
+  # Faults on the wire (profile `faults`, ADR 0095, T3b): a toxiproxy between the stronger tests and the two
+  # databases. The tests make their own proxies over the API (a proxy of PostgreSQL on 15432, of MongoDB on
+  # 17017) and put a toxic on them for the length of one call. Start it with `--profile faults`; the stack's
+  # PostgreSQL and MongoDB are the proxies' upstreams, by service name, so run the tests with
+  #   ADAM_TEST_TOXIPROXY_URL=http://127.0.0.1:8474 ADAM_TEST_POSTGRES_UPSTREAM=postgres:5432
+  #   ADAM_TEST_MONGODB_UPSTREAM=mongodb:27017   (docs/how-to/testing.md has the whole list)
+  # 2.13.0 by tag and digest (the manifest list of ghcr.io/shopify/toxiproxy:2.13.0, *verified 2026-12-03*
+  # from the registry; 2.13.0 is the newest release tag there). The image has no shell: its healthcheck is
+  # its own CLI.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa
+    profiles: ["faults"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongodb: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TOXIPROXY_PORT:-8474}:8474"
+      - "127.0.0.1:${POSTGRES_PROXY_PORT:-15432}:15432"
+      - "127.0.0.1:${MONGODB_PROXY_PORT:-17017}:17017"
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 2s
+      retries: 30
+
   # ---------------------------------------------------------------- mocks --
 
   # OpenAI-compatible Responses (`POST /v1/responses`, also `/responses` without /v1):
