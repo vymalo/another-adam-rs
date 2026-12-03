@@ -52,10 +52,10 @@ commands and the evidence. Checked at `257175c` on 2026-11-26. The skill for a r
 | it serialises with an advisory lock | `crates/adam-store-postgres/src/lib.rs:309` |
 | the version is raised and never lowered | `crates/adam-store-postgres/src/lib.rs:765-770`; MongoDB `crates/adam-store-mongodb/src/lib.rs:882` (`$lt`) |
 | SQLite refuses a newer file | `crates/adam-store-sqlite/src/lib.rs:488-496` |
-| a v4 process fails a run the contract converted | `docs/how-to/deploy-the-coder.md` "The contract release", `docs/architecture.md` "The head and the body"; ADR 0055 |
+| a v4 process fails a run the contract converted | `docs/how-to/deploy-the-coder.md` "The contract release", [`docs/architecture.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md) "The head and the body"; ADR 0055 |
 | the lease is 30 s | `crates/adam-runtime/src/runtime.rs:1270`, `crates/adam-service/src/service.rs:55` |
 | the worker pod gets 120 s to finish | `deploy/coder/values.yaml:746` (`terminationGracePeriodSeconds`); the front's is `:28` (30) |
-| SIGTERM stops the control plane first, then the workers | `docs/architecture.md` "Processes and roles" |
+| SIGTERM stops the control plane first, then the workers | [`docs/architecture.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md) "Processes and roles" |
 | App without run pods: the render fails | `deploy/coder/templates/_validate.tpl`; `docs/how-to/deploy-the-coder.md` "Upgrading an App deployment" |
 | a release from chart 0.4.x or earlier: `kubectl delete statefulset <release>-coder --cascade=orphan`, then `helm upgrade`; without `--cascade=orphan` the delete removes the pods | `deploy/coder/README.md:455-457` ("Upgrading from chart 0.4.x or earlier needs one extra step"); `podManagementPolicy` is immutable |
 | finished runs older than 90 days are deleted by default | `docs/reference/environment.md:58` (`RUN_RETENTION_DAYS`) |

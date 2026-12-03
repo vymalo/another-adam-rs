@@ -226,7 +226,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
 
 ## See also
 
-* `docs/how-to/embed-adam.md`, `docs/architecture.md`, `crates/adam-host/README.md`, `crates/adam-service/README.md`,
+* `docs/how-to/embed-adam.md`, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md`, `crates/adam-host/README.md`, `crates/adam-service/README.md`,
   `crates/adam/README.md`, `bin/adam-agent/README.md`.
 * `adam-agent-folder`, `adam-store-adapter`, `adam-upgrade`.
 * https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-service/README.md

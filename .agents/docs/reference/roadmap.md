@@ -1,6 +1,6 @@
 # Roadmap: the evidence
 
-For people: [Roadmap](../../../docs/reference/roadmap.md). This page is how to re-check each row and what it was checked against.
+For people: [Roadmap](../../../ROADMAP.md). This page is how to re-check each row and what it was checked against.
 The page for people decides; this page never contradicts it.
 
 ## Checked against
@@ -30,7 +30,7 @@ tags and workflow runs. GraphQL is not available from a session.
 
 ## To update with a change
 
-1. Move the row in `docs/reference/roadmap.md` and say what proves it. Never move a row down without a named proof.
+1. Move the row in `ROADMAP.md` and say what proves it. Never move a row down without a named proof.
 2. Fix the README feature table where it disagrees; the two must agree.
 3. `npm --prefix tools/docs-check ci && node tools/docs-check/check-docs.mjs`.
 

@@ -18,7 +18,7 @@ gates, risk tiers and documentation rules. Install the skills with
 Rules of this repository that override the skills:
 
 - ADRs use this repository's own format, not MADR's front matter and status values (Rule 7).
-- Architecture stays in the single `docs/architecture.md`, not an arc42 folder.
+- Architecture is arc42 in `docs/architecture/`, one file per section.
 - Docs sit in one folder per Diátaxis mode (ADR 0100).
 
 ## Rules

@@ -48,7 +48,7 @@ orchestration layer writes what a client sends and reads. The system's pages wer
   otherwise it is refused, never inlined. **A folder agent (`adam-agent`) has no such tool**, and a file an MCP server
   returns with `files: true` still goes inline, so a client that sends a large file through them gets no help: the rest of
   the gap tracked as [vymalo/another-adam-rs#282](https://github.com/vymalo/another-adam-rs/issues/282) and row 10 of
-  [Parity](parity.md). The orchestration layer's side is built; the end-to-end through it is not (it is proven here on a
+  [Parity](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md). The orchestration layer's side is built; the end-to-end through it is not (it is proven here on a
   fake thread-tools endpoint and a mock bucket).
 * **A conditional row is listed exactly when it is served.** The process adds the entry when its own configuration makes
   it true (a locale, a profiled model, a subagent, a signed model call), and a card that already lists the URI keeps its

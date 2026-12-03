@@ -31,10 +31,10 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Operate | [Read a run's state when it is stuck](how-to/read-a-stuck-run.md) | a task does not finish: is it waiting, or is it stuck, and where to look in the store |
 | Operate | [Troubleshoot by error class](how-to/troubleshoot-by-error-class.md) | a pod exited or a task failed: from the class of the error to what to do |
 | Operate | [Export runs for training](how-to/export-runs-for-training.md) | you want adam's runs as training records (JSON Lines in the chat shape) to fine-tune a small model for one stack, and how to curate and evaluate it |
-| Operate | [Troubleshooting a local run](how-to/run-locally.md#troubleshooting), [the chart's known risks](how-to/deploy-the-coder.md#known-risks) | something does not work on your machine, or you want to know what can go wrong in a cluster |
+| Operate | [Troubleshooting a local run](how-to/run-locally.md#troubleshooting), [the chart's known risks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#known-risks) | something does not work on your machine, or you want to know what can go wrong in a cluster |
 | Extend | [Embed adam](how-to/embed-adam.md) | you host adam agents inside your own Rust program, a server |
 | Extend | [Embed adam in an application](how-to/embed-in-an-app.md) | adam runs inside your application (a desktop or a phone), with no server and nothing on the network of its own |
-| Extend | [Store adapters](reference/store-adapters.md#adding-a-backend) | you add a database behind the `Store` trait |
+| Extend | [Store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend) | you add a database behind the `Store` trait |
 
 ## Reference
 
@@ -48,16 +48,16 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Configuration | [The chart](../deploy/coder/README.md) | every value of the coder's Helm chart |
 | Configuration | [Dashboards](../deploy/dashboards/README.md) | the Grafana dashboards of the exported metrics: what each panel shows, how they are generated and checked, and what a deployment needs to import them |
 | Configuration | [Release artifacts](reference/release-artifacts.md) | the image, chart, binaries and notes of a release, and their names |
-| Configuration | [Parity of the surfaces](reference/parity.md) | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
+| Configuration | [Parity of the surfaces](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
 | Errors | [Errors](reference/errors.md) | error classes, the variant-to-class tree, A2A codes and exit codes |
-| Rust API | [Rustdoc of the library crates](rust/adam/index.html){target="_self"} | the generated API of every library crate (published with the site); [the crate map](architecture.md#the-crate-map) says which crate does what, and each crate's README is its guide |
+| Rust API | [Rustdoc of the library crates](rust/adam/index.html){target="_self"} | the generated API of every library crate (published with the site); [the crate map](architecture/05-building-block-view.md#the-crate-map) says which crate does what, and each crate's README is its guide |
 | Behaviour | [The coder agent](reference/coder-agent.md) | its flow and states, the rules its tools enforce, how a run ends |
 | Behaviour | [Child runs and remote tasks](reference/child-runs.md) | how a subagent waits, and every failure interleaving |
 | Behaviour | [Workspace and environments](reference/workspace-and-environments.md) | placement, a run's slots, devcontainers and run pods |
 | Behaviour | [Store adapters](reference/store-adapters.md) | what each database adapter guarantees and how, data caveats |
 | Local stack | [The local stack](reference/dev-stack.md) | compose services, mocks, scripted models |
-| Terms | [Glossary](reference/glossary.md) | each term in one line, with its ADR |
-| Status | [Roadmap](reference/roadmap.md) | what the library has built and what it has not |
+| Terms | [Glossary](architecture/12-glossary.md) | each term in one line, with its ADR |
+| Status | [Roadmap](../ROADMAP.md) | what the library has built and what it has not |
 | Layout | [Repository layout](reference/repository-layout.md) | what each folder of the repository holds |
 
 ## Explanation
@@ -66,7 +66,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 |---|---|
 | [Concepts](explanation/concepts.md) | the ideas in one screen: run, journal, lease, store, host role, agent folder, tool, A2A server |
 | [How a release happens](explanation/how-a-release-happens.md) | how a merge becomes a signed image, chart and binary |
-| [Architecture](architecture.md) | the mental model, the crate map, the ports, the path of a task, the run lifecycle, the data schema, signals, errors (it mixes explanation and reference; [ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md) says why it stays one page) |
+| [Architecture](architecture/README.md) | the mental model, the crate map, the ports, the path of a task, the run lifecycle, the data schema, signals, errors (it mixes explanation and reference; [ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md) says why it stays one page) |
 
 ## Decisions
 
@@ -77,7 +77,7 @@ decision is a dated *Amended* note, never a silent edit.
 
 | Page | What it is |
 |---|---|
-| [Roadmap](reference/roadmap.md) | the library's roadmap; it names the other repositories' roadmaps |
+| [Roadmap](../ROADMAP.md) | the library's roadmap; it names the other repositories' roadmaps |
 | [Optimisation review, 2026-11-18](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews/2026-11-18-optimisation.md) | where the framework's RAM, CPU and I/O go, and the ranked fixes |
 
 ## Contributing

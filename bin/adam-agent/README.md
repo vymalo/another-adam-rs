@@ -30,7 +30,7 @@ only tools it brings are the person's screen and a plan: `ask_user`, `show`, `ui
 An `agent/mcp.json` (and one next to each subagent's file) names the MCP servers whose tools the agent gets,
 named `<server>__<tool>`. Every worker connects them once at startup, before it serves. The format and the
 rules are [`adam-mcp`](../../crates/adam-mcp/README.md)'s and
-[MCP tools at run time](../../docs/reference/agent-files.md#mcp-tools-at-run-time-feature-mcp); this is how a folder
+[MCP tools at run time](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#mcp-tools-at-run-time-feature-mcp); this is how a folder
 declares a web-search server for a researcher:
 
 ```json
@@ -76,7 +76,7 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
   most 6 MiB; a subagent's files stay on the subagent's run. Without the key a file is described in a line and
   no byte of it is kept. [ADR 0033](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md),
   rules in [`adam-mcp`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#files-files-true).
-* **Instructions, timeouts and prompts of an MCP server.** What a server says when it initializes is appended to the agent's instructions once, at startup; `timeoutSecs` and `connectTimeoutSecs` set its own timeouts (capped by `MCP_MAX_CALL_SECS`); its prompts are commands named `<server>__<prompt>`, on the card and expanded when a message names one. A process with no workers (a control plane) connects no server, lists none, and refuses a message that names `/<server>__<prompt>` for a server of the folder's `mcp.json` (`invalid params`, one warning at start). See [`mcp.json`](../../docs/reference/agent-files.md#timeouts-instructions-and-prompts); the `dev/agents/painter` folder and `dev/painter-e2e.sh` show all three on a mock.
+* **Instructions, timeouts and prompts of an MCP server.** What a server says when it initializes is appended to the agent's instructions once, at startup; `timeoutSecs` and `connectTimeoutSecs` set its own timeouts (capped by `MCP_MAX_CALL_SECS`); its prompts are commands named `<server>__<prompt>`, on the card and expanded when a message names one. A process with no workers (a control plane) connects no server, lists none, and refuses a message that names `/<server>__<prompt>` for a server of the folder's `mcp.json` (`invalid params`, one warning at start). See [`mcp.json`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#timeouts-instructions-and-prompts); the `dev/agents/painter` folder and `dev/painter-e2e.sh` show all three on a mock.
 * **A server that is down** at startup stops the process with exit 69, so a supervisor restarts it until the
   server is up; a mistake in the files or in the policy is 78. A tool call that fails later is an error result
   the model reads, not a failed run.

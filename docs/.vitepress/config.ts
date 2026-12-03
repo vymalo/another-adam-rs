@@ -22,7 +22,10 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
 
 // The shared section structure: see STRUCTURE.md. The system's and the platform's sites use the same one.
 const sidebar = [
-  { text: "Overview", items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "/reference/roadmap" }] },
+  {
+    text: "Overview",
+    items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" }],
+  },
   {
     text: "Get started",
     items: [
@@ -58,14 +61,15 @@ const sidebar = [
       // rustdoc of the library crates, built by the docs-site workflow into /rust/ (not a VitePress page);
       // target "_self" makes it a full page load, since the client router skips links with a target.
       { text: "Rust API", link: "/rust/adam/index.html", target: "_self" },
-      ...pages("reference", ["roadmap.md"]),
+      ...pages("reference"),
     ],
   },
   {
     text: "Architecture",
     items: [
       { text: "Concepts", link: "/explanation/concepts" },
-      { text: "Architecture", link: "/architecture" },
+      { text: "Architecture", link: "/architecture/" },
+      ...pages("architecture"),
     ],
   },
   {
@@ -112,7 +116,7 @@ export function escapeUnknownTags(md: any) {
 
 const REPO = "https://github.com/vymalo/another-adam-rs";
 // The folders' README.md files that `rewrites` below serves as index pages.
-const INDEX_PAGES = new Set(["README.md"]);
+const INDEX_PAGES = new Set(["README.md", "architecture/README.md"]);
 
 // A relative link out of docs/, or to a file in docs/ that is not a page (json, yaml, images), is the file on GitHub;
 // a link to a README.md that the site serves as an index lands on that index.
@@ -145,7 +149,7 @@ export default withMermaid(
     description: "A Rust framework for durable AI agents.",
     base: process.env.DOCS_BASE ?? "/another-adam-rs/",
     cleanUrls: true,
-    rewrites: { "README.md": "index.md" },
+    rewrites: { "README.md": "index.md", "architecture/README.md": "architecture/index.md" },
     // Links that leave docs/ (crate READMEs, deploy/, .agents/, ...) are rewritten to GitHub below, so every dead link
     // left fails the build. /rust/ is the rustdoc the workflow copies in after this build, so it does not exist yet
     // while links are checked; docs/.vitepress/check-links.mjs skips it for the same reason.
@@ -157,7 +161,7 @@ export default withMermaid(
         { text: "Overview", link: "/" },
         { text: "Get started", link: "/tutorials/getting-started" },
         { text: "Reference", link: "/reference/a2a-server" },
-        { text: "Architecture", link: "/architecture" },
+        { text: "Architecture", link: "/architecture/" },
       ],
       sidebar,
       outline: { level: [2, 3] },

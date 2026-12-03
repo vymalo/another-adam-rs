@@ -61,7 +61,7 @@ agent/
 | `tools:` | optional selection among the agent's tools; `linear__*` takes a server's tools; an unknown name is refused with a suggestion |
 | `tools_loading:` | `eager` puts every tool in every request, as before the key existed, including a server whose `mcp.json` entry has a `when`; `lazy` (the default) starts lean and lets a run load tools in groups (ADR 0066). `searchable` is accepted and behaves as `lazy` until searchable groups land |
 | `skills:`, `preload_skills:` | which skills the model sees, and which are put in the prompt whole |
-| `session:` | subagent only: `mode` (`one_shot`, `sealed`, `open`) is what a `subagent_start` that names none gets and the widest it may ask; `wait` is a default only (ADR 0089; [agent files](../reference/agent-files.md#agent-and-subagent-files-instructionsmd-subagentsmd-agentmd)) |
+| `session:` | subagent only: `mode` (`one_shot`, `sealed`, `open`) is what a `subagent_start` that names none gets and the widest it may ask; `wait` is a default only (ADR 0089; [agent files](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#agent-and-subagent-files-instructionsmd-subagentsmd-agentmd)) |
 | `plugins:` | compiled hooks the deployment registered by name (`AgentDef::plugin`); a subagent inherits them, and a name nobody registered stops startup (exit 78) |
 
 Rules worth knowing:
@@ -81,11 +81,11 @@ Rules worth knowing:
   * Plain `http` to a service of the cluster needs `A2A_ALLOW_INSECURE_REMOTES=true`.
   * One declared in a subagent's directory (`subagents/researcher/subagents/`) is that subagent's.
   * A file in its answer (a screenshot) reaches the parent as a line. `files: true` has no effect
-    any more ([Remote subagents](../reference/agent-files.md#remote-subagents-a2a)).
+    any more ([Remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#remote-subagents-a2a)).
 * **References** (`references:` in the root's frontmatter) are repositories the **coder** reads beside the one it works
   on and never writes. Each has a `name`, a `url`, an optional `branch` and a one-line `description`. `adam-agent` does
   not serve them (it logs one warning), so use them in a coder's folder
-  ([format](../reference/agent-files.md#references-references), [how they are read](../reference/workspace-and-environments.md#references)).
+  ([format](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#references-references), [how they are read](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md#references)).
 * **A subagent of Adam shares its root run's workspace**: `bin/adam-coder/agent/subagents/` has two read-only ones
   (`explorer`, `reviewer`) that read the worktree the calling run prepared.
 * **The agent already has** these tools, whatever its `tools:` says:
@@ -110,12 +110,12 @@ Rules worth knowing:
     instructions.
   * `"prompts": false` stops its prompts from becoming commands `/<server>__<prompt>`.
 
-  See [the reference](../reference/agent-files.md#timeouts-instructions-and-prompts).
+  See [the reference](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#timeouts-instructions-and-prompts).
 * **Commands** are templates for the messages people send often. Take `commands/review.md` with a `description`,
   an optional `argument-hint` and a body that uses `$ARGUMENTS` or `$1` to `$9`. The card lists it, and a
   client (or a person typing `/review acme/app`) invokes it. The agent expands it before the run starts. A
   `/word` that is not one of yours stays plain text, and nothing in a template is ever executed
-  ([format and limits](../reference/agent-files.md#commands-commandsnamemd)).
+  ([format and limits](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#commands-commandsnamemd)).
 * **`plugins:` names hooks the deployment compiled in, never a program.**
   * Each entry is a name or `{name, options}` of scalars. It must be one the binary or the embedding host registered
     (`AgentDef::plugin`, or `plugin_with` when the options decide how the plugin is made).
@@ -125,7 +125,7 @@ Rules worth knowing:
   * **No shipped binary registers one yet** (*verified 2026-11-27*), so `plugins:` in a folder `adam-agent` or
     `adam-coder` serves is exit 78. The audit plugin (`adam-plugin`'s `Audit`, one JSON line per observed event) needs a host that registers it.
     So does any hook you write
-    ([the key](../reference/agent-files.md#file-formats), [the plugin API](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
+    ([the key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#file-formats), [the plugin API](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
 * **Edits apply at the next start.** The folder is read once; restart, no rebuild.
 
 ## When it does not start
@@ -166,7 +166,7 @@ policy applies, or the tool's own: `#[tool(retry(attempts = 3, backoff = "1s", o
 Embed the folder with `adam_agent_fs::build("agent").emit()` in `build.rs` and
 `adam::include_agent!()`. Bind it with `AgentDef::from_manifest(AGENT)?.bind(tools)?.state(env).model(model, alias)?`.
 Files for the common case, a Rust wrapper around the assembled agent for policy (the coder does this for its
-completion rule). The full contract: [Agent files and `#[tool]`](../reference/agent-files.md#the-tool-contract).
+completion rule). The full contract: [Agent files and `#[tool]`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#the-tool-contract).
 
 ## Where to read more
 
@@ -176,5 +176,5 @@ completion rule). The full contract: [Agent files and `#[tool]`](../reference/ag
 | What a binary does with a folder | [`bin/adam-agent`](../../bin/adam-agent/README.md) |
 | Every variable | [Environment](../reference/environment.md) |
 | The screen's tools (`ask_user` with `choices`: a title, why, typed questions, pictures; `show`) | [`adam-ui`](../../crates/adam-ui/README.md) |
-| Deploying a folder agent | [Deploy the coder](deploy-the-coder.md#a-folder-agent-instead-of-the-coder) |
+| Deploying a folder agent | [Deploy the coder](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#a-folder-agent-instead-of-the-coder) |
 | For an AI assistant working on this | the `adam-agent-folder` skill |

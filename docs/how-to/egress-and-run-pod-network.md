@@ -110,4 +110,4 @@ The rest of the upgrade is [Upgrade an adam deployment](upgrade-an-adam-deployme
 * **IPv6 is denied.** No rule names an IPv6 range, and the proxy connects over IPv4 only.
 * **curl and npm** are tried to read the variables; git, cargo, pip and go are documented to (*unverified* here).
 
-The rest of the run pod's isolation (what it mounts, the git sandbox) is in [Deploy the coder](deploy-the-coder.md#run-pods).
+The rest of the run pod's isolation (what it mounts, the git sandbox) is in [Deploy the coder](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods).

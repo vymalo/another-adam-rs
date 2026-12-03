@@ -113,7 +113,7 @@ addresses tried, and 25 s for the tunnels to finish after SIGTERM (`Limits`, `sr
 
 The failure is one JSON log line, `adam-egress failed`, with the cause chain. Values and classes: `src/error.rs`
 (`EgressError` implements `adam_error::Classify`, as does every other error here), and
-[the exit codes of both agents](../../docs/reference/errors.md#exit-codes).
+[the exit codes of both agents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#exit-codes).
 
 ## Logs
 

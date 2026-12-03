@@ -12,7 +12,7 @@ pages, with the same number, and a test that makes it happen without sleeping.
 Each one has a test that makes it happen without sleeping: steps are held at gates, the 60 s timer is
 moved with a `ManualClock`, and a fault is scripted on one run of the `FaultyStore` (`fail_run`,
 `fail_run_after_apply`). Names are in `crates/adam-runtime/tests/runtime.rs` (memory, PostgreSQL and
-MongoDB) and `crates/adam-llm-agent/tests/child_runs.rs`. The cases: [failure interleavings of a local child](../../../docs/reference/child-runs.md#failure-interleavings).
+MongoDB) and `crates/adam-llm-agent/tests/child_runs.rs`. The cases: [failure interleavings of a local child](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#failure-interleavings).
 
 | # | Test |
 |---|---|
@@ -36,7 +36,7 @@ MongoDB) and `crates/adam-llm-agent/tests/child_runs.rs`. The cases: [failure in
 
 ## A session's limits (ADR 0054, slice 1c)
 
-For people: [a session's own limits](../../../docs/reference/child-runs.md#sessions-adr-0045-slices-1-to-4). The header's
+For people: [a session's own limits](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#sessions-adr-0045-slices-1-to-4). The header's
 `config` is read where each limit is enforced, never raised: `LlmAgent::limits_of` (`max_turns`, `max_tool_calls`),
 `live_model` (`max_output_tokens`, `0` of the folder = the session's, never `0`), `parallel_of` (`max_parallel_tool_calls`),
 `history_budget` with `compaction::effective_window` (`context_window`: `min` with the model's window, held to
@@ -63,7 +63,7 @@ clamped by `SessionBounds::clamp` **before** the round-limit check).
 ## Session interleavings
 
 Each has a test in `crates/adam-llm-agent/tests/sessions.rs` (memory, PostgreSQL and MongoDB, with no fixed sleeps; the report
-is read from the store, the notice is only a wake-up). The cases: [session interleavings](../../../docs/reference/child-runs.md#session-interleavings).
+is read from the store, the notice is only a wake-up). The cases: [session interleavings](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#session-interleavings).
 
 | # | Test |
 |---|---|
@@ -94,7 +94,7 @@ is read from the store, the notice is only a wake-up). The cases: [session inter
 
 ## Remote session interleavings
 
-Each has a test in `crates/adam-assembly/tests/remote_sessions.rs` (memory, and PostgreSQL when set). The cases: [remote session interleavings](../../../docs/reference/child-runs.md#remote-session-interleavings).
+Each has a test in `crates/adam-assembly/tests/remote_sessions.rs` (memory, and PostgreSQL when set). The cases: [remote session interleavings](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#remote-session-interleavings).
 
 | # | Test |
 |---|---|
@@ -115,7 +115,7 @@ Each has a test in `crates/adam-assembly/tests/remote_sessions.rs` (memory, and 
 The failure interleavings of a task a tool waits on (`ToolError::AwaitRemote`). Since ADR 0089 slice C4 no tool of the
 assembly does (a remote subagent is a remote session, above), so the cases are proved on a scripted tool in
 `crates/adam-llm-agent/tests/remote_tasks.rs`, and for a remote subagent by the same cases as a round in
-`crates/adam-assembly/tests/remote.rs` (named after each row). The cases: [remote tasks](../../../docs/reference/child-runs.md#remote-tasks-the-same-wait-without-a-message).
+`crates/adam-assembly/tests/remote.rs` (named after each row). The cases: [remote tasks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/child-runs.md#remote-tasks-the-same-wait-without-a-message).
 
 | # | Test |
 |---|---|

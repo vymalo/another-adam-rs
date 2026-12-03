@@ -27,7 +27,7 @@ A front (`ROLE=control-plane`) only starts, delivers and cancels runs. A task it
 ## The tables
 
 The store keeps its tables with the prefix `adam_` (PostgreSQL and SQLite; MongoDB keeps collections of the same names). They are described in
-[Data: the run store](../architecture.md#data-the-run-store).
+[Data: the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#data-the-run-store).
 
 | Table | One row is | You read it for |
 |---|---|---|
@@ -108,7 +108,7 @@ A lease that keeps renewing while nothing is committed means a worker is inside 
 * **A command** that has not ended. A tool has a time limit (300 seconds unless it says otherwise), and a cancel kills the command.
 * **A run pod that is not there yet.** With run pods, a command waits for a slot of the quota, up to `RUN_POD_WAIT_SECS`. The chart sets 1020 seconds and the
   binary's own default is 600. A command also waits for a node to pull the
-  image on first use. [Run pods](deploy-the-coder.md#run-pods) says what is rendered. A pod refused in words in the log
+  image on first use. [Run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods) says what is rendered. A pod refused in words in the log
   is the deployment's mistake, not the run's.
 * **The git sandbox** that cannot be reached: the step is retried, never run in the coder's own container.
 * **A model that is slow.** The coder waits for the gateway; a gateway that refuses parks the run on a timer instead.

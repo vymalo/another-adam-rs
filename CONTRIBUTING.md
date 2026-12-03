@@ -2,7 +2,7 @@
 
 Thank you for helping. The adam-rs repository is a Rust framework for **durable AI agents**. It is also the home of
 the **coder**, the agent that takes a coding task to a verified pull request. It is one of four repositories.
-This repository's own library roadmap is [`docs/reference/roadmap.md`](docs/reference/roadmap.md).
+This repository's own library roadmap is [`ROADMAP.md`](ROADMAP.md).
 
 ## Find something to work on
 
@@ -12,7 +12,7 @@ This repository's own library roadmap is [`docs/reference/roadmap.md`](docs/refe
 3. On a large or security ticket, **agree the approach in the issue** before you write code.
 
 Read the ten rules in [`CLAUDE.md`](CLAUDE.md) first. Among them: every infrastructure boundary is a trait with a
-conformance testkit, closed enums stay closed, and the coder fails closed. [`docs/architecture.md`](docs/architecture.md)
+conformance testkit, closed enums stay closed, and the coder fails closed. [`docs/architecture/`](docs/architecture/README.md)
 is the map.
 
 ## Set up, build and test

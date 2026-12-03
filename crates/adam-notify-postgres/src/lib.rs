@@ -65,7 +65,7 @@
 //! detected.
 //!
 //! Its lifecycle, and the guarantees, are in the [crate README](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-notify-postgres/README.md)
-//! and `docs/architecture.md`.
+//! and `docs/architecture/`.
 
 #![warn(missing_docs)]
 

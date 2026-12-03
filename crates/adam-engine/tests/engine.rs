@@ -1379,7 +1379,7 @@ async fn a_reader_behind_a_running_run_gets_a_snapshot() {
     rig.stop().await;
 }
 
-// --- parity with the binaries (docs/reference/parity.md) -----------------------------------------
+// --- parity with the binaries (https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) -----------------------------------------
 
 /// A folder's `schedules/` run in the engine as in `adam-agent` (ADR 0060, #269, #289): the scheduler is
 /// registered, the reconcile at `start` starts it, and the firing is a run of the agent, in the

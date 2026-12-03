@@ -5,7 +5,7 @@
 //! the parent whose payload is a [`ChildStatus`]. That message is a hint that saves the parent a
 //! wait: it is sent after the child's commit, so a crash in between loses it, and the parent
 //! therefore keeps a timer and reads the child with [`Ctx::child_status`](crate::Ctx::child_status)
-//! when the timer fires. See "Child runs" in `docs/architecture.md`.
+//! when the timer fires. See "Child runs" in `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
