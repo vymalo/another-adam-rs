@@ -57,12 +57,27 @@ Every value below is made up.
 | `capUSD`, `perRunBudgetUSD` | the most the benchmark may spend, and what one run reserves (not above the cap) |
 | `arms` | named JSON fragments merged into every request of the arm; they may not set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options` or `n` |
 | `keyEnv` | the environment variable that holds the key (default `BENCH_MODEL_API_KEY`) |
+| `urgency` | optional: what the endpoint serves (ADR 0098). `asked` is `interactive`, `deferred` or `bulk`; `mechanism` is `stream`, `background`, `tier`, `off_peak` or `batch`. Default `interactive` and `stream`. A mechanism lazier than `asked` is refused |
+| `mechanismPrices` | optional: per mechanism, `{ "multiplier": 0.5 }` of `prices`, above 0 and at most 1 (the cap counts the base prices, so it stays an upper bound). `stream` is 1 unless given. A mechanism with no entry has an unknown cost in the report |
 | `concurrency` | runs at once, 1 to 8 (default 2) |
 | `repeats` | runs of every cell: each task is run this many times per agent and arm, 1 to 10 (default 1). A repeat is a paid run, so the pilot's projection and the per-run reservations count every one; the repeats of one task are not independent observations, so a cell's interval is indicative |
 | `contextWindow` | **required**: the model's context window; both agents are given this one value |
 | `limits` | optional, the same for both agents: `minutes` (the time limit of a run, 50), `steps` (adam's turn limit and OpenCode's `steps`, 200), `cancelGraceSeconds` (60) and `outputTokens` (the meter's clamp of every call's output, and OpenCode's output limit, 8192; a reasoning arm needs more: at 8192 the reasoning used it all and no answer came, 2026-11-21) |
 | `timeouts` | optional: the meter's first-byte and idle timeouts in seconds |
 | `tasks` | optional: task sources and grading, see Tasks |
+
+A placeholder for the two optional blocks (made-up numbers):
+
+```json
+{ "urgency": { "asked": "bulk", "mechanism": "batch" }, "mechanismPrices": { "batch": { "multiplier": 0.5 } } }
+```
+
+**Cost and latency by mechanism.** The report has one row per mechanism: runs, calls, tokens in and out, the meter's
+cost at the base prices, the cost at the mechanism's price, latency p50 and p95 per call, and how many calls were served
+more immediately than asked. The meter writes `urgency`, `mechanism` and, on a downgrade, a `note`
+(`asked`, `served`, `mechanism`, `cause`, adam's shape) on each call's pending record. The source is the configuration
+checked against the wire: a call that streamed is `stream` whatever was configured (cause `observed`). adam's own note
+is not read: `usage/v1` does not carry it. A ledger from before this change shows `not recorded`, with an unknown cost.
 
 The file is `$BENCH_CONFIG` (default `~/.config/adam-bench/config.json`); results are in `$BENCH_HOME`
 (default `~/.local/share/adam-bench`, also refused inside a work tree, as are `--ledger`, `--against` and `--out`). The schema is `SCHEMA` in

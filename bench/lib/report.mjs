@@ -9,6 +9,7 @@
 import { formatUSD } from './cost.mjs';
 import { bootstrapPairedDiff, mcnemarExact, median, percentile, seedFrom, wilson } from './stats.mjs';
 import { foldRecords } from './ledger.mjs';
+import { MECHANISM_HEADER, byMechanism, mechanismTableRows } from './urgency.mjs';
 import { CRITERIA, RUBRIC_VERSION, scoresByCell } from './review.mjs';
 
 const MIN_TASKS_PER_LANGUAGE = 15;
@@ -361,6 +362,12 @@ export function buildReport(foldedOrRecords, opts = {}) {
     out.push('\n\nTool calls by tool, read from the model\'s answers (the tool each call named; a cell whose calls are not all named says how many in the row "(no name)"):\n\n');
     out.push(table(['Tool', ...byTool.map((t) => t.cell)], rows));
   }
+
+  h('Cost and latency by mechanism');
+  out.push(
+    'Per mechanism that served the model calls of the counted runs (ADR 0098: stream, background, tier, off_peak, batch). The mechanism is what the owner\'s configuration says the endpoint serves, checked against the wire for the one thing the meter sees: a call that streamed was served by `stream`. adam\'s own note of a call it served more immediately than asked is not in what the bench reads. Latency is from the request to the settled answer, per call. The meter\'s cost is at the base prices; the mechanism\'s cost is that times the multiplier of `mechanismPrices`, and a mechanism with no price shows `unknown`, never $0.\n\n',
+  );
+  out.push(table(MECHANISM_HEADER, mechanismTableRows(byMechanism(counted, opts.mechanismPrices ?? {}))));
 
   h('Infrastructure failures');
   out.push('A run that failed in the infrastructure (the environment, the model endpoint, a container that would not stop) is tried again at most twice and is never a fail. Left out of the rates when it never finished.\n\n');

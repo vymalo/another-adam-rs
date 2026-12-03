@@ -5,6 +5,7 @@
 // never holds the key: the key is read from the environment variable `keyEnv` names. Every error
 // names a field and never quotes a value. A bad configuration exits with 78.
 import { AGENT_NAMES } from './variants.mjs';
+import { DEFAULT_URGENCY, MECHANISMS, URGENCIES, urgencyOf } from './urgency.mjs';
 
 export const DEFAULT_AGENTS = Object.freeze(['adam', 'opencode']);
 import fs from 'node:fs';
@@ -44,6 +45,21 @@ export const SCHEMA = {
   perRunBudgetUSD: { type: 'money', required: true, doc: 'What one run reserves before it starts' },
   arms: { type: 'arms', required: true, doc: 'Named JSON fragments merged into every request of the arm' },
   agents: { type: 'agents', optional: true, doc: 'The agent variants to run (bench/lib/variants.mjs), each in every arm; default adam and opencode' },
+  urgency: {
+    type: 'object',
+    optional: true,
+    doc: 'What the endpoint serves (ADR 0098): the urgency asked and the mechanism that serves it; default interactive and stream',
+    fields: {
+      asked: { type: 'enum', values: URGENCIES, default: DEFAULT_URGENCY.asked },
+      mechanism: { type: 'enum', values: MECHANISMS, default: DEFAULT_URGENCY.mechanism },
+    },
+  },
+  mechanismPrices: {
+    type: 'object',
+    optional: true,
+    doc: 'Per mechanism, a multiplier of `prices` above 0 and up to 1; a mechanism that is not here and is not stream has an unknown cost in the report',
+    fields: Object.fromEntries(MECHANISMS.map((m) => [m, { type: 'object', fields: { multiplier: { type: 'number' } } }])),
+  },
   keyEnv: { type: 'envName', default: 'BENCH_MODEL_API_KEY', doc: 'The environment variable that holds the key' },
   concurrency: { type: 'int', min: 1, max: 8, default: 2, doc: 'Runs at once' },
   repeats: { type: 'int', min: 1, max: 10, default: 1, doc: 'Runs of every cell: each task is run this many times per agent and arm; a repeat is a paid run' },
@@ -273,6 +289,9 @@ export function normalizeConfig(raw) {
   limits.limitMs = limits.minutes * 60_000;
   limits.cancelGraceMs = limits.cancelGraceSeconds * 1000;
 
+  const urgency = normalizeUrgency(raw.urgency);
+  const mechanismPrices = normalizeMechanismPrices(raw.mechanismPrices);
+
   const t = raw.timeouts ?? {};
   if (!isObject(t)) throw new ConfigError('timeouts', 'must be an object');
   checkUnknown(t, SCHEMA.timeouts.fields, 'timeouts');
@@ -284,7 +303,39 @@ export function normalizeConfig(raw) {
   const timeouts = { firstByteMs: seconds('firstByteSeconds'), idleMs: seconds('idleSeconds') };
 
   const tasks = normalizeTasks(raw.tasks);
-  return { endpoint, modelId, modelLabel, prices, capMicro, perRunBudgetMicro, arms, agents, keyEnv, concurrency, repeats, contextWindow, limits, timeouts, tasks };
+  return { endpoint, modelId, modelLabel, prices, capMicro, perRunBudgetMicro, arms, agents, keyEnv, concurrency, repeats, contextWindow, limits, timeouts, tasks, urgency, mechanismPrices };
+}
+
+/** The `urgency` block: what the owner says the endpoint serves. A mechanism lazier than the urgency asked is refused. */
+function normalizeUrgency(raw) {
+  const f = SCHEMA.urgency.fields;
+  if (raw === undefined) return { ...DEFAULT_URGENCY };
+  if (!isObject(raw)) throw new ConfigError('urgency', 'must be an object');
+  checkUnknown(raw, f, 'urgency');
+  const pick = (name) => {
+    const v = raw[name] ?? f[name].default;
+    if (!f[name].values.includes(v)) throw new ConfigError(`urgency.${name}`, `must be one of ${f[name].values.join(', ')}`);
+    return v;
+  };
+  const out = { asked: pick('asked'), mechanism: pick('mechanism') };
+  if (URGENCIES.indexOf(urgencyOf(out.mechanism)) > URGENCIES.indexOf(out.asked)) throw new ConfigError('urgency.mechanism', `serves ${urgencyOf(out.mechanism)}, lazier than the urgency asked (${out.asked})`);
+  return out;
+}
+
+/** The `mechanismPrices` block: a multiplier of the base prices per mechanism, above 0 and at most 1 (the cap counts the base prices, so it stays an upper bound). */
+function normalizeMechanismPrices(raw) {
+  if (raw === undefined) return {};
+  if (!isObject(raw)) throw new ConfigError('mechanismPrices', 'must be an object');
+  checkUnknown(raw, SCHEMA.mechanismPrices.fields, 'mechanismPrices');
+  const out = {};
+  for (const [name, entry] of Object.entries(raw)) {
+    if (!isObject(entry)) throw new ConfigError(`mechanismPrices.${name}`, 'must be an object with a multiplier');
+    checkUnknown(entry, { multiplier: true }, `mechanismPrices.${name}`);
+    const m = entry.multiplier;
+    if (typeof m !== 'number' || !Number.isFinite(m) || m <= 0 || m > 1) throw new ConfigError(`mechanismPrices.${name}.multiplier`, 'must be a number above 0 and at most 1 (the cap counts the base prices)');
+    out[name] = { multiplier: m };
+  }
+  return out;
 }
 
 /** The `tasks` block: task sources and grading. Every field optional; the commands that need one say which. */
