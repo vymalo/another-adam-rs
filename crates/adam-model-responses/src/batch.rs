@@ -82,7 +82,7 @@ impl ResponsesClient {
     /// `options`. **Off until this is called**: whether the gateway in front passes `/files` and
     /// `/batches` through (and a request signer accepts them) is the deployment's to know. A batch
     /// keeps its input and output files at OpenAI for 30 days by default
-    /// ([`Retention::Days`]), and
+    /// ([`Retention::Days`](adam_model::Retention::Days)), and
     /// [`ModelClient::serves`](adam_model::ModelClient::serves) says so. Without it, a
     /// `Bulk` call is not served and runs one level more immediate, or is refused, by the
     /// deployment's urgency policy.
