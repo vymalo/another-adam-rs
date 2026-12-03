@@ -44,7 +44,6 @@ impl Drop for KillOnDrop {
 }
 
 #[cfg(unix)]
-#[test]
 fn a_second_process_is_refused_and_a_killed_ones_leases_are_claimable() {
     let database = unique("process");
     let marker = unique("process-marker");
@@ -147,7 +146,6 @@ fn a_second_process_is_refused_and_a_killed_ones_leases_are_claimable() {
 /// A second name for one database file (a symlink, or a path with `..`) takes the same lock: the
 /// lock is on the file's real path, not on the spelling of the `DATABASE_URL`.
 #[cfg(unix)]
-#[test]
 fn a_second_name_for_the_same_file_is_refused() {
     let database = unique("symlink-target");
     let link = unique("symlink-name");
@@ -182,11 +180,22 @@ fn a_second_name_for_the_same_file_is_refused() {
     let _ = std::fs::remove_file(lock_of(&database));
 }
 
+/// Both checks, one after the other, in one test. They must not run on two threads: `fork` copies every open
+/// file descriptor until the child calls `exec`, and a `flock` belongs to the open file description, so a child
+/// spawned by the first check keeps a concurrent check's lock alive for a moment after that check dropped its
+/// store, and the reopen after the drop is refused.
+#[cfg(unix)]
+#[test]
+fn one_process_per_file() {
+    a_second_process_is_refused_and_a_killed_ones_leases_are_claimable();
+    a_second_name_for_the_same_file_is_refused();
+}
+
 /// The child half of [`a_second_process_is_refused_and_a_killed_ones_leases_are_claimable`].
 /// Ignored, so only the parent's re-execution runs it.
 #[cfg(unix)]
 #[test]
-#[ignore = "spawned by a_second_process_is_refused_and_a_killed_ones_leases_are_claimable"]
+#[ignore = "spawned by one_process_per_file"]
 fn a_child_process_holds_the_store() {
     let database = std::env::var("ADAM_SQLITE_CHILD_DB").expect("the child database");
     let marker = std::env::var("ADAM_SQLITE_CHILD_MARKER").expect("the child marker");
