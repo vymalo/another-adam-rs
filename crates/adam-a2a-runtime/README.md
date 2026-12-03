@@ -67,7 +67,7 @@ tests of `src/convert.rs` (`a_park_on_the_model_says_its_state_and_its_reason`) 
 ## Push notifications
 
 The configs and each one's delivery progress are kept by the `Store` (`push_put`, `push_list`, `push_delete`,
-`push_claim_due`, `push_commit`: see [`adam-core`](../adam-core/README.md#push-configurations)), and `StorePushStore` maps the
+`push_claim_due`, `push_commit`: see [`adam-core`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-core/README.md#push-configurations)), and `StorePushStore` maps the
 `adam_a2a::push::PushStore` port onto them (`TaskPushNotificationConfig` and `PushCursor` as the store's opaque JSON; the agent
 name scopes the claims, so two agents sharing a database never deliver each other's). A stored config that cannot be read is
 given up on (`GaveUp`, "the stored configuration cannot be read") and never returned; a cursor that cannot be read starts

@@ -253,7 +253,7 @@ kubectl -n another-agentic-system port-forward svc/coder 8080:8080
 
 Try it out calls the address the page was opened from, so it works through the port-forward. `config.extraEnv.A2A_DOCS:
 "false"` turns the docs off (chart README, "Swagger UI",
-https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md#swagger-ui).
+https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#swagger-ui).
 
 Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 (`dev/coder-e2e.sh`, `dev/greeting-e2e.sh`, `dev/agent-e2e.sh`, `dev/coder-choices-e2e.sh`,

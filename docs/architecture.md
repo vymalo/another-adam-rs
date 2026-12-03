@@ -165,7 +165,7 @@ carry no credential run in a container that holds no secret, because git runs wh
 (see [its README](../crates/adam-git-sandbox/README.md); off unless `GIT_SANDBOX_SOCKET` is set, which the chart does for the
 coder pod with run pods, running the server as a second container of that pod with the same work volume, the same user and no
 secret, for [ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)'s open decision 6: [the chart's
-section](../deploy/coder/README.md#the-git-sandbox)). The workspace is `crates/*` and `bin/*`
+section](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-git-sandbox)). The workspace is `crates/*` and `bin/*`
 (root `Cargo.toml`): a new crate joins by adding a directory with a `README.md`.
 
 ## Ports and implementations

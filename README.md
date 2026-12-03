@@ -98,7 +98,7 @@ ADAM_AGENT_DIR=my-agent DATABASE_URL="sqlite://$PWD/adam.db" MODEL_BASE_URL=http
   A2A_BEARER_TOKENS=dev-token PUBLIC_URL=http://127.0.0.1:8080/ adam-agent    # the card: curl http://127.0.0.1:8080/.well-known/agent-card.json
 ```
 
-Every variable: [`adam-agent`'s README](bin/adam-agent/README.md#configuration). The archives, their signed checksums and
+Every variable: [`adam-agent`'s README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-agent/README.md#configuration). The archives, their signed checksums and
 how to verify them are on each [GitHub release](https://github.com/vymalo/another-adam-rs/releases) and in
 [Deploy and check a release](docs/how-to/releases.md#check-an-adam-agent-archive). The macOS binaries are not notarized.
 

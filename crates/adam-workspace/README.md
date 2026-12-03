@@ -2,7 +2,7 @@
 
 Per-run git worktrees, push and pull requests for coding agents. git is the
 durable artifact: a run's result is a pushed branch and a pull request. A run's workspace holds
-several repositories and scratch projects ([below](#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them)).
+several repositories and scratch projects ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them)).
 
 ## Where it sits
 

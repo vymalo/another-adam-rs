@@ -71,7 +71,7 @@ stateDiagram-v2
 | `worker` | `worker`, `health`, `notify` | `/healthz` on `LISTEN_ADDR` (and `GET /internal/activity`, bearer-protected, while `ACTIVITY_LISTEN_ADDR` is unset), no A2A |
 
 With `ACTIVITY_LISTEN_ADDR` set, every role also runs `activity` (in the control-plane tier on `all` and `control-plane`, in the
-worker tier on `worker`): the activity route alone on its own listener ([below](#get-internalactivity)).
+worker tier on `worker`): the activity route alone on its own listener ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#get-internalactivity)).
 
 `notify` exists only for a Postgres store: SQLite's signals are in-process (`LocalNotifier`) and
 MongoDB has none, so a worker polls.

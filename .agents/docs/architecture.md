@@ -115,7 +115,7 @@ alone with one warning, equal, different, one invalid, blank alias; the `WARN` l
 `tracing_subscriber` writer), `the_context_window_is_a_positive_count_for_the_models_alias` (both names' bounds);
 `adam-agent` `src/config.rs` `the_context_window_is_read_by_the_workers_and_a_bad_one_stops_the_start` (exit 78 for
 a conflict). For people: [Environment](../../docs/reference/environment.md), the chart's
-[README](../../deploy/coder/README.md#the-models-context-window).
+[README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-models-context-window).
 
 ## Signed turns on re-entry (ADR 0068, slice T3a-3)
 

@@ -23,12 +23,12 @@ adam-mcp  (feature mcp) ──────────────────�
 It depends on `adam-agent-fs`, `adam-llm-agent`, `adam-model`, `adam-runtime`, `adam-error`,
 `adam-core`, `async-trait`, `jiff`, `serde`, `serde_json`, `thiserror`, `tokio` (a lock and a timeout), `secrecy` (the tokens)
 and `tracing`, on the A2A client for remote subagents (`a2a-client-lf`, `a2a-lf`, `reqwest`, `url`) behind the feature
-`remote`, **on by default** (see [Without remote subagents](#without-remote-subagents-feature-remote)), on `adam-a2a` and
+`remote`, **on by default** (see [Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)), on `adam-a2a` and
 `adam-a2a-runtime` (its `ChildSessions` type, both without their defaults) behind the feature `sessions` (the
 sessions of local subagents alone: no A2A server or client, what `adam-engine` turns on), and with their defaults behind
 the feature `a2a` (which turns `remote` and `sessions` on), on [`adam-mcp`](../adam-mcp/README.md) behind the feature `mcp` (the MCP client; see
-[MCP tools](#mcp-tools-feature-mcp)), and, behind the feature `dev` only, on [`notify`](https://crates.io/crates/notify) (see
-[Dev reload](#dev-reload-feature-dev)). It has no `unsafe`. Its I/O is the skill tools (the bytes are read once at startup, or come
+[MCP tools](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#mcp-tools-feature-mcp)), and, behind the feature `dev` only, on [`notify`](https://crates.io/crates/notify) (see
+[Dev reload](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#dev-reload-feature-dev)). It has no `unsafe`. Its I/O is the skill tools (the bytes are read once at startup, or come
 from the binary) and the remote subagents' tool: the environment variable of `auth: bearer:VAR` at `bind`, and
 the network (agent card, `SendMessage`, `GetTask`) only when a call needs it.
 
@@ -157,7 +157,7 @@ for a path that may hold several agents, with `ADAM_AGENT_DIR` replacing the pat
 ## Errors
 
 `Error` is a closed enum (`UnknownRetryTool` and `InvalidRetry` are the newest variants; `RemoteNotEnabled` is one in every build: see
-[Without remote subagents](#without-remote-subagents-feature-remote)); every variant about the files carries an `Origin { agent, file }`, printed as
+[Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)); every variant about the files carries an `Origin { agent, file }`, printed as
 ``agent `coder/reviewer` (agent/subagents/reviewer.md)``. All are `ErrorClass::Invalid` (the same input
 never succeeds) except `Manifest`, which keeps its source's class (a folder that is not there is `NotFound`), and `Mcp`, which keeps the class of the MCP
 client's error in its `class` field (a server that is down is transient). `Mcp` is a variant of every build, with

@@ -40,7 +40,7 @@ labels, and that a name the alphabet refuses produces no point.
 
 ## Steps
 
-Every tool call is a **step** ([`RunEvent::Step`](../adam-runtime/README.md#steps), the vocabulary of the orchestration
+Every tool call is a **step** ([`RunEvent::Step`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#steps), the vocabulary of the orchestration
 layer's `steps/v1`; [ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md)). The agent reports the
 step `tool:<call id>` as `running` before the tool runs and, after it, `completed` (a result), `failed` (an error
 result, a `Permanent` error, an unknown tool, a call whose arguments are not JSON, or a `Transient` failure the run retries) or `waiting` (the tool asked

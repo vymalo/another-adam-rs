@@ -22,7 +22,7 @@ It is durable (every model and tool step is journaled by `adam-runtime`, so a
 restarted worker replays instead of repeating a side effect) and addressable
 (an A2A 1.0 server from `adam-a2a`, backed by `adam-a2a-runtime`). By default one
 process serves A2A and runs the workers; replicas share one Postgres. `ROLE` splits
-the two halves into separate processes (see [Roles](#roles)); a control plane
+the two halves into separate processes (see [Roles](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#roles)); a control plane
 needs no model or GitHub configuration.
 
 **The tools are moving to a library.** The file and command tools become

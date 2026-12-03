@@ -81,7 +81,7 @@ reaches the working copy, the reference's own name reaches the reference); slots
   `initialize_empty` gives an empty repository its first commit, the only push outside `agent/*`.
 * A workspace made before slots existed (`<root>/worktrees/<run>`) is read as a slot and removed with the rest.
 * API, layout and locks: the
-  [`adam-workspace` README](../../crates/adam-workspace/README.md#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them).
+  [`adam-workspace` README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them).
 
 ```mermaid
 stateDiagram-v2
@@ -386,7 +386,7 @@ stateDiagram-v2
 ```
 
 See also the [`adam-workspace` README](../../crates/adam-workspace/README.md#where-a-runs-processes-run-the-environment-port)
-and [the coder README](../../bin/adam-coder/README.md#where-the-processes-of-a-run-run).
+and [the coder README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#where-the-processes-of-a-run-run).
 
 ### A repository's own image (ADR 0052)
 
@@ -453,4 +453,4 @@ pod the sweep deleted before a restart, or a new run of the conversation, starts
 puts the run back on the deployment's image, and a pod with a command running is not replaced until it ends. If the slot's
 file is gone the tool is withheld, so `off` is not available then: the run keeps its image until it ends. The admission policy
 is the control: the `run` container may use an image that starts with an allowed prefix, and the init containers keep the
-exact list. The deployment's value and its refusals: [the chart README](../../deploy/coder/README.md#run-pods).
+exact list. The deployment's value and its refusals: [the chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#run-pods).

@@ -101,7 +101,7 @@ cargo run -p adam-coder
 `MODEL=mock-model` gives canned text answers (no tool call, so no pull request); use `mock-coder` for the script.
 `ROLE=control-plane` and `ROLE=worker` over the same `DATABASE_URL` (different `LISTEN_ADDR`) split the two
 halves. All variables: [Environment](../reference/environment.md). Against a real model and GitHub, see the
-live smoke test in the [coder README](../../bin/adam-coder/README.md#live-smoke-test-manual-not-run-in-ci).
+live smoke test in the [coder README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#live-smoke-test-manual-not-run-in-ci).
 
 With no database server at all, use `export DATABASE_URL=sqlite:///tmp/adam.sqlite` and `ROLE=all`: the
 file holds one process, and a second one is refused ([store adapters](../reference/store-adapters.md#sqlite)).

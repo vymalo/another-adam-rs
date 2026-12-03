@@ -2,7 +2,7 @@
 
 The servers of an agent's `mcp.json` as tools an [`LlmAgent`](../adam-llm-agent/README.md) can call. Slice S11
 of the authoring layer ([`docs/reference/agent-files.md`](../../docs/reference/agent-files.md)); the wiring into an agent (whose tools
-they are, and the checks at `bind`) is [`adam-assembly`](../adam-assembly/README.md#mcp-tools-feature-mcp), behind
+they are, and the checks at `bind`) is [`adam-assembly`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#mcp-tools-feature-mcp), behind
 its feature `mcp`.
 
 It is an MCP **client** over the official Rust SDK, [`rmcp`](https://crates.io/crates/rmcp). It connects to

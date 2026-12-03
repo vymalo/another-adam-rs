@@ -51,7 +51,7 @@ every tool the server offers whose name fits is taken), and `tools: ['search__*'
 select them. A **researcher** is exactly this: a persona, a skill (`web-research`) and this `mcp.json`. The client
 works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-Session-Id`, `405` for `GET` and
 `DELETE`: the shape a small mock has), which `tests/` runs against (*verified 2026-10-01*, see
-[Tests](#tests)); a server that streams its answers or keeps sessions works as well (`adam-mcp`'s own tests).
+[Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-agent/README.md#tests)); a server that streams its answers or keeps sessions works as well (`adam-mcp`'s own tests).
 
 * **The process is non-dumpable.** At startup `adam-agent` calls `adam_service::harden::make_non_dumpable` (`prctl(PR_SET_DUMPABLE, 0)`,
   Linux), as `adam-coder` does: the command of a `stdio` MCP server (when the deployment allows one) is a process of the same user, and
@@ -75,7 +75,7 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
   A file is at most 4 MiB and a run shares at
   most 6 MiB; a subagent's files stay on the subagent's run. Without the key a file is described in a line and
   no byte of it is kept. [ADR 0033](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md),
-  rules in [`adam-mcp`](../../crates/adam-mcp/README.md#files-files-true).
+  rules in [`adam-mcp`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#files-files-true).
 * **Instructions, timeouts and prompts of an MCP server.** What a server says when it initializes is appended to the agent's instructions once, at startup; `timeoutSecs` and `connectTimeoutSecs` set its own timeouts (capped by `MCP_MAX_CALL_SECS`); its prompts are commands named `<server>__<prompt>`, on the card and expanded when a message names one. A process with no workers (a control plane) connects no server, lists none, and refuses a message that names `/<server>__<prompt>` for a server of the folder's `mcp.json` (`invalid params`, one warning at start). See [`mcp.json`](../../docs/reference/agent-files.md#timeouts-instructions-and-prompts); the `dev/agents/painter` folder and `dev/painter-e2e.sh` show all three on a mock.
 * **A server that is down** at startup stops the process with exit 69, so a supervisor restarts it until the
   server is up; a mistake in the files or in the policy is 78. A tool call that fails later is an error result

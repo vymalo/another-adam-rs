@@ -15,9 +15,9 @@ adam = "0.1"
 | Feature | Default | What |
 |---|---|---|
 | `macros` | yes | `#[tool]` (`adam::tool`, and in the prelude) |
-| `remote` | yes | remote subagents (`a2a:` in a subagent file): the A2A client, an HTTP client and TLS (turns on `adam-assembly/remote`; see [Without remote subagents](../adam-assembly/README.md#without-remote-subagents-feature-remote)). An application that embeds adam (ADR 0047) turns it off with `default-features = false`, and `bind` then refuses an `a2a:` subagent with `Error::RemoteNotEnabled`. This crate depends on `adam-assembly` without its defaults, so a crate that turns `adam`'s off gets no `remote` |
+| `remote` | yes | remote subagents (`a2a:` in a subagent file): the A2A client, an HTTP client and TLS (turns on `adam-assembly/remote`; see [Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)). An application that embeds adam (ADR 0047) turns it off with `default-features = false`, and `bind` then refuses an `a2a:` subagent with `Error::RemoteNotEnabled`. This crate depends on `adam-assembly` without its defaults, so a crate that turns `adam`'s off gets no `remote` |
 | `a2a` | no | `Assembly::card`: the root agent's `card:` as an `adam_a2a::AgentCardConfig` (turns on `adam-assembly/a2a`, and with it `adam-assembly/remote`) |
-| `mcp` | no | `mcp.json` tools: `adam::mcp` (the MCP client: `McpPolicy`, `Env`, `McpServers`) and `AgentDef::connect_mcp`, which connects each agent's MCP servers at startup and gives it their tools as `<server>__<tool>` (turns on `adam-assembly/mcp`; see [MCP tools](../adam-assembly/README.md#mcp-tools-feature-mcp)). Off by default: a build cannot start a process or reach a server because an `mcp.json` said so unless it opts in |
+| `mcp` | no | `mcp.json` tools: `adam::mcp` (the MCP client: `McpPolicy`, `Env`, `McpServers`) and `AgentDef::connect_mcp`, which connects each agent's MCP servers at startup and gives it their tools as `<server>__<tool>` (turns on `adam-assembly/mcp`; see [MCP tools](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#mcp-tools-feature-mcp)). Off by default: a build cannot start a process or reach a server because an `mcp.json` said so unless it opts in |
 | `dev` | no | dev reload: `adam::LiveAssembly` watches the agent directory and swaps the agents when a file changes (turns on `adam-assembly/dev`, which brings `notify`). Off by default, so a release build cannot watch and reload prompts unless it opts in. Reading a folder once, at startup, needs no feature: `adam::AgentFolder` |
 
 **Breaking:** remote subagents are the feature `remote`. A crate that depends on `adam` with `default-features = false`
@@ -28,7 +28,7 @@ with `Error::RemoteNotEnabled`. Add `"remote"` to its features to keep them.
 the shape of `mcp.json`, that a binary adds to the agent's own with `AgentDef::with_extra_mcp_file` (a name both have is an
 error; `AgentDef::mcp_env_references` lists the `${VAR}` names of every local agent's servers). No feature for those;
 connecting the servers is the feature `mcp`. See
-[extra MCP servers](../adam-assembly/README.md#extra-mcp-servers-adam_extra_mcp_file) and
+[extra MCP servers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#extra-mcp-servers-adam_extra_mcp_file) and
 [ADR 0018](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0018-extra-mcp-servers-are-a-file-merged-over-the-agents-own.md). `adam::agent_fs::McpServer`
 has the field `optional` (`optional: true` in the file: a server that may be missing at startup).
 
@@ -39,7 +39,7 @@ embedded at build time (`adam::include_agent!()`, below), and `AgentDef`, which 
 reads one agent's folder when the process starts (`ADAM_AGENT_DIR`, no feature; see
 [run-time folders](../adam-assembly/README.md#run-time-folders-no-feature)), and, with the feature
 `dev`, `adam::LiveAssembly`, which reloads the directory while the process runs (the rules for runs in flight
-are in the [dev reload](../adam-assembly/README.md#dev-reload-feature-dev) section).
+are in the [dev reload](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#dev-reload-feature-dev) section).
 
 ## `#[tool]`
 

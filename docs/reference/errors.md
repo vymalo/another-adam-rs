@@ -388,7 +388,7 @@ error carries one (`AgentError::with_retry`, `Ctx::step_retrying`; ADR 0061), el
 retries only the classes it lists (`retry_on`, all three by default), so an error of another class fails
 the run at once. Failures are counted per step's key, under a ceiling of 100 consecutive failures, and
 the messages name the key (``gave up after 3 attempts of `fetch` ``); see the
-[adam-runtime README](../../crates/adam-runtime/README.md#retries-per-step). Any other class fails the run. A store error while stepping is decided by class: `Corrupt` and
+[adam-runtime README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-runtime/README.md#retries-per-step). Any other class fails the run. A store error while stepping is decided by class: `Corrupt` and
 `Invalid` fail the run; everything else leaves the run to its lease and is logged with its class.
 
 ## Admission refusals
@@ -468,7 +468,7 @@ the protocol, 141 its output could not be written. A command that could not go t
 `WorkspaceError` of the coder, never a command run in its own container instead: `Transient` when the sandbox cannot be
 reached (the step is retried), `Corrupt` when it refuses the directory, and `Corrupt` for a command that carries a credential.
 A mirror whose configuration holds keys the workspace did not write is not an error: they are removed before the next
-command that carries a credential, and one warning names the keys and not their values ([the repair](../../crates/adam-workspace/README.md#the-mirrors-configuration-is-put-back-not-trusted)).
+command that carries a credential, and one warning names the keys and not their values ([the repair](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-workspace/README.md#the-mirrors-configuration-is-put-back-not-trusted)).
 A mirror whose `config`, `HEAD` or `packed-refs` is not a regular file (or whose `config` is over 1 MiB), or that has a `commondir`, is
 a `WorkspaceError::Corrupt` that names the file; git never makes any of them, so nothing is put back and no credential is sent.
 

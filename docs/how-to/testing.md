@@ -96,7 +96,7 @@ adam-git-sandbox` in the target directory and profile of the running test binary
 `adam-coder`'s tests build the fake ACP agent), so the first of them takes a moment and a build in progress makes the others wait. They
 need `git`, a Unix socket and `/proc`, and nothing else; they prove that the commands go where they should and that what a repository
 runs runs under the server, **not** the container isolation, which is the chart's and is shown on a cluster by the `run-pods` job (`deploy/coder/tests/kind-run-pods.sh`, below) and,
-on the render, by `deploy/coder/tests/render-check.sh` ([`adam-git-sandbox`](../../crates/adam-git-sandbox/README.md#what-it-does-not-do)).
+on the render, by `deploy/coder/tests/render-check.sh` ([`adam-git-sandbox`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-git-sandbox/README.md#what-it-does-not-do)).
 
 ## Suites that need a service of their own
 
