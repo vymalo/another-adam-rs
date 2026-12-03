@@ -120,13 +120,14 @@ by default); otherwise it is a line of text. `docs/reference/a2a-server.md` ("Im
    messages are read (the "Wiring" section of `crates/adam-ui/README.md`). Declaring an extension
    is a promise: do not declare `steer/v1` for an agent that can lose an accepted message
    (`adam-a2a-runtime` README, "Steering a running task").
-5. **Add a new extension to adam-rs** (the contract is first written in the docs/api
-   directory of `vymalo/another-agentic-system`): an ADR, which the maintainers keep privately (the existing ones:
-   `0006` for A2UI, ui-catalog and thread-tools (`0056` moved A2UI to v1.0 only), `0007` for steps and text-stream, `0011` for step
-   input and output, `0015` for mentions and long tool calls, `0016` for steer, `0032` for usage, `0063` for reasoning), a constant and an
-   `ExtensionConfig` constructor in `crates/adam-a2a/src/extensions.rs`, the card entry
-   (`adam_ui::card_extensions()` or the binary's `card_of`), the behaviour in `adam-a2a-runtime`
-   or `adam-ui`, and tests (`crates/adam-a2a-runtime/tests/`, `bin/adam-agent/tests/agent.rs`
+5. **Add a new extension to adam-rs.** The contract is first written in the docs/api
+   directory of `vymalo/another-agentic-system`. Write an ADR; the maintainers keep the ADRs privately.
+   The existing ones: `0006` for A2UI, ui-catalog and thread-tools (`0056` moved A2UI to v1.0 only), and `0007` for
+   steps and text-stream. Then `0011` for step input and output, `0015` for mentions and long tool calls,
+   `0016` for steer, `0032` for usage and `0063` for reasoning. Add a constant and an
+   `ExtensionConfig` constructor in `crates/adam-a2a/src/extensions.rs`, and the card entry
+   (`adam_ui::card_extensions()` or the binary's `card_of`). Put the behaviour in `adam-a2a-runtime`
+   or `adam-ui`, and add tests (`crates/adam-a2a-runtime/tests/`; `bin/adam-agent/tests/agent.rs`
    asserts the card's extensions). Update the crate READMEs in the same change.
 
 ## Verify

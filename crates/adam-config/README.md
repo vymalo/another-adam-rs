@@ -68,13 +68,15 @@ a type from the `Kind`, the built-in `default`, `additionalProperties: false` at
 variable that overrides the key). A number or a flag may also be a `${...}` string. A key that is a string takes a string,
 so `retention.days` is `"90"`. A secret key takes a string that holds a reference (its `pattern`), and a URL key says that
 a password in it is a reference. The one thing a table does not hold is the sentence of meaning: the caller passes it
-(`Options::describe`; the binaries' tests read it from `docs/reference/environment.md` and its pages in
-`docs/reference/environment/`, as one text from `reference_page`).
+(`Options::describe`; the binaries' tests read it from `docs/reference/environment.md`).
+
+The reference page has parts in `docs/reference/environment/`. `testkit::reference_page` reads the page and its parts
+as one text, in order, for the binaries' tests.
 
 A file may carry a top-level `$schema` string, which names its schema and sets nothing; a YAML file names it in a
 `# yaml-language-server: $schema=...` comment.
 
-The testkit gains `reference_page`, `assert_schema_golden` (equal to the committed file; `ADAM_UPDATE_GOLDEN=1` rewrites it),
+The testkit gains `assert_schema_golden` (equal to the committed file; `ADAM_UPDATE_GOLDEN=1` rewrites it),
 `assert_schema_agrees_with_the_loader`, `assert_examples_are_valid` (every example file validates against the schema, loads,
 and the `.full.` one sets every key), `assert_print_redacts_every_secret`, `assert_sources_name_the_layer` and
 `assert_emit_file_writes_references`. The `testkit` feature brings `jsonschema` (already in the tree).
