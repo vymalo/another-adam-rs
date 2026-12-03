@@ -7,7 +7,7 @@ is [ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e0
 
 A page here that has a page for people sits at the same relative path, and the two link to each other. The folders are the
 Diátaxis modes of [ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md): `how-to/`,
-`reference/` and `explanation/`. The evidence behind an ADR moved with the ADRs to another-context, `adr/another-adam-rs/NNNN-*.agent.md`.
+`reference/` and `explanation/`. The evidence behind an ADR moved with the ADRs, which the maintainers keep privately (`NNNN-*.agent.md` beside each ADR).
 
 | Page | For people | What it holds |
 |---|---|---|
