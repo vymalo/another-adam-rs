@@ -11,6 +11,18 @@
 //!   "reasoningTokens": 300, "cachedInputTokens": 38000, "contextWindow": 131072}}
 //! ```
 //!
+//! A call that asked for more than an interactive stream (a deferred or bulk call, served by a
+//! background request, a tier, off-peak hours or a batch, or served more immediately than asked)
+//! carries an `urgency` member (ADR 0098): `asked`, the `mechanism` that served it, and, only when adam
+//! ran it more immediately, so dearer, than asked, a `note` with what it was `served` at and the
+//! `cause`. An interactive call has no member, so its report is the one it always was:
+//!
+//! ```json
+//! {"call": "<run>-c3-9f8e7d6c", "model": "glm-5.3", "inputTokens": 900, "outputTokens": 40,
+//!  "totalTokens": 940, "urgency": {"asked": "bulk", "mechanism": "background",
+//!  "note": {"served": "deferred", "cause": "ceiling"}}}
+//! ```
+//!
 //! A task that ended (`completed`, `failed`, `canceled`, `rejected`) or waits (`input-required`,
 //! `auth-required`) carries its totals in the **task's** `metadata`, for every reader (a poll,
 //! `ListTasks`, a stream's snapshot), from the `usage_totals` its agent keeps in its state:
@@ -56,8 +68,8 @@ use std::collections::HashMap;
 use a2a::{TaskState, TaskStatus, TaskStatusUpdateEvent};
 use adam_a2a::{TaskEvent, USAGE_EXTENSION};
 use adam_runtime::{
-    MAX_SANDBOX_ENTRIES, MAX_USAGE_CALL_BYTES, MAX_USAGE_LABEL_BYTES, MAX_USAGE_TOTALS, RunView,
-    SandboxUsage, ShorteningUsage, Usage, UsageEvent, UsageTotals,
+    CallUrgency, MAX_SANDBOX_ENTRIES, MAX_USAGE_CALL_BYTES, MAX_USAGE_LABEL_BYTES,
+    MAX_USAGE_TOTALS, RunView, SandboxUsage, ShorteningUsage, Usage, UsageEvent, UsageTotals,
 };
 use serde_json::{Map, Value};
 
@@ -100,7 +112,26 @@ pub(crate) fn report(call: &UsageEvent) -> Value {
     if let Some(effort) = call.effort {
         report.insert("effort".into(), effort.as_str().into());
     }
+    if let Some(urgency) = call.urgency {
+        report.insert("urgency".into(), urgency_report(urgency));
+    }
     Value::Object(report)
+}
+
+/// The `urgency` member of a call report (ADR 0098): `asked` and `mechanism`, and `note`
+/// (`served`, `cause`) when adam ran the call more immediately than asked. Every word is the
+/// type's own `as_str`, so a variant added later is spelled without a change here.
+fn urgency_report(urgency: CallUrgency) -> Value {
+    let mut members = Map::new();
+    members.insert("asked".into(), urgency.asked.as_str().into());
+    members.insert("mechanism".into(), urgency.mechanism.as_str().into());
+    if let Some(note) = urgency.note {
+        let mut said = Map::new();
+        said.insert("served".into(), note.served.as_str().into());
+        said.insert("cause".into(), note.cause.as_str().into());
+        members.insert("note".into(), Value::Object(said));
+    }
+    Value::Object(members)
 }
 
 /// The task's `metadata` for the totals its agent keeps (`state.usage_totals`, the shape of
@@ -283,6 +314,92 @@ mod tests {
         assert_eq!(
             report(&UsageEvent::new("c1", "m", Usage::default())),
             json!({"call": "c1", "model": "m", "inputTokens": 0, "outputTokens": 0, "totalTokens": 0})
+        );
+    }
+
+    #[test]
+    fn an_interactive_call_has_no_urgency_member_and_a_served_call_says_asked_and_mechanism() {
+        let plain = report(&UsageEvent::new("c1", "m", Usage::new(1, 2)));
+        assert!(plain.get("urgency").is_none(), "byte for byte as before");
+
+        let job = UsageEvent::new("c2", "m", Usage::new(1, 2)).with_urgency(CallUrgency {
+            asked: adam_model::Urgency::Bulk,
+            mechanism: adam_model::Mechanism::Batch,
+            note: None,
+        });
+        assert_eq!(
+            report(&job)["urgency"],
+            json!({"asked": "bulk", "mechanism": "batch"})
+        );
+    }
+
+    #[test]
+    fn a_downgraded_call_says_the_note_and_the_words_are_the_wire_words() {
+        let call = UsageEvent::new("c3", "m", Usage::new(1, 2)).with_urgency(CallUrgency {
+            asked: adam_model::Urgency::Bulk,
+            mechanism: adam_model::Mechanism::Background,
+            note: Some(adam_model::UrgencyNote {
+                asked: adam_model::Urgency::Bulk,
+                served: adam_model::Urgency::Deferred,
+                mechanism: adam_model::Mechanism::Background,
+                cause: adam_model::Downgrade::Ceiling,
+            }),
+        });
+        let wire = report(&call);
+        assert_eq!(
+            wire["urgency"],
+            json!({"asked": "bulk", "mechanism": "background",
+                   "note": {"served": "deferred", "cause": "ceiling"}})
+        );
+        // Every variant is spelled by its own `as_str`, which is its serde word too.
+        for mechanism in [
+            adam_model::Mechanism::Stream,
+            adam_model::Mechanism::Background,
+            adam_model::Mechanism::Tier,
+            adam_model::Mechanism::OffPeak,
+            adam_model::Mechanism::Batch,
+        ] {
+            assert_eq!(
+                serde_json::to_value(mechanism).unwrap(),
+                json!(mechanism.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn the_event_round_trips_and_an_old_client_ignores_the_member() {
+        let call = UsageEvent::new("c4", "m", Usage::new(3, 4)).with_urgency(CallUrgency {
+            asked: adam_model::Urgency::Deferred,
+            mechanism: adam_model::Mechanism::Tier,
+            note: None,
+        });
+        let text = serde_json::to_string(&call).unwrap();
+        assert_eq!(serde_json::from_str::<UsageEvent>(&text).unwrap(), call);
+        // A stored event of an older build has no member: it reads as none.
+        let old = serde_json::to_value(UsageEvent::new("c5", "m", Usage::new(1, 1))).unwrap();
+        assert!(old.get("urgency").is_none());
+        assert_eq!(
+            serde_json::from_value::<UsageEvent>(old).unwrap().urgency,
+            None
+        );
+
+        // An old client reads the report with the members of before: the new one is not among
+        // them, and serde's default for a struct that names its fields ignores it.
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Before {
+            call: String,
+            model: String,
+            total_tokens: u64,
+        }
+        let before: Before = serde_json::from_value(report(&call)).unwrap();
+        assert_eq!(
+            (
+                before.call.as_str(),
+                before.model.as_str(),
+                before.total_tokens
+            ),
+            ("c4", "m", 7)
         );
     }
 

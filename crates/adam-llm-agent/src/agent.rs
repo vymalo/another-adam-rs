@@ -23,10 +23,11 @@ use adam_plugin::{
 };
 use adam_runtime::{
     AGENT_TEXT_KIND, Agent, AgentError, AgentStarter, CHILD_PARKED_KIND, CHILD_REPORTED_KIND,
-    CancelToken, ChildLook, ChildStarter, ChildStatus, Ctx, Emitter, Inbound, MAX_RUN_FILE_BYTES,
-    MAX_SESSION_PAGE, RUN_FINISHED_KIND, ReservedStep, RetryPolicy, RunEvent, SESSION_CLOSE_KIND,
-    SESSION_EDIT_KIND, SandboxUsage, SessionEditRequest, SessionState, SessionSummary, StepEvent,
-    StepIcon, StepKind, StepState, Transition, UsageEvent, UsageTotals, child_run_id,
+    CallUrgency, CancelToken, ChildLook, ChildStarter, ChildStatus, Ctx, Emitter, Inbound,
+    MAX_RUN_FILE_BYTES, MAX_SESSION_PAGE, RUN_FINISHED_KIND, ReservedStep, RetryPolicy, RunEvent,
+    SESSION_CLOSE_KIND, SESSION_EDIT_KIND, SandboxUsage, SessionEditRequest, SessionState,
+    SessionSummary, StepEvent, StepIcon, StepKind, StepState, Transition, UsageEvent, UsageTotals,
+    child_run_id,
 };
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -1510,6 +1511,10 @@ impl From<ModelError> for ModelFailure {
         }
     }
 }
+
+/// What [`LlmAgent::job_plan`] decides: the job to park on (none for a stream), the downgrade note
+/// the call's usage carries, and what the `usage/v1` report says of the call's urgency.
+type Planned = (Option<JobPlan>, Option<UrgencyNote>, Option<CallUrgency>);
 
 /// How the model call of one turn is made as a provider job ([`crate::model_job`]).
 struct JobPlan {
@@ -3884,7 +3889,7 @@ impl LlmAgent {
         ctx: &Ctx,
         state: &mut Conversation,
         alias: &str,
-    ) -> Result<(Option<JobPlan>, Option<UrgencyNote>), ModelError> {
+    ) -> Result<Planned, ModelError> {
         let existing = state.model_job.clone().filter(|j| j.turn == state.turns);
         if existing.is_none() {
             state.model_job = None;
@@ -3896,6 +3901,20 @@ impl LlmAgent {
                     job.id
                 )));
             }
+            // The job was submitted by an earlier transition: what it asked for is what this run
+            // asks for now, and the note is the one `resolve` gives again when it picks the
+            // mechanism the job was submitted by (it is pure). A job submitted again one level more
+            // immediate after it expired has no note: its cause is not known here.
+            let asked = self.urgency_of(ctx, state);
+            let note = adam_model::resolve(asked, &self.model.serves(alias), &self.urgency_policy)
+                .ok()
+                .filter(|resolution| resolution.mechanism() == job.mechanism)
+                .and_then(|resolution| resolution.note());
+            let urgency = CallUrgency {
+                asked,
+                mechanism: job.mechanism,
+                note,
+            };
             return Ok((
                 Some(JobPlan {
                     key: job.key.clone(),
@@ -3906,18 +3925,24 @@ impl LlmAgent {
                     policy: self.urgency_policy,
                 }),
                 None,
+                Some(urgency),
             ));
         }
         let asked = self.urgency_of(ctx, state);
         if asked == Urgency::Interactive {
-            return Ok((None, None));
+            return Ok((None, None, None));
         }
         let serves = self.model.serves(alias);
         let resolution = adam_model::resolve(asked, &serves, &self.urgency_policy)?;
         resolution.log();
         let note = resolution.note();
+        let urgency = CallUrgency {
+            asked,
+            mechanism: resolution.mechanism(),
+            note,
+        };
         if resolution.mechanism() == Mechanism::Stream {
-            return Ok((None, note));
+            return Ok((None, note, Some(urgency)));
         }
         if self.model.jobs().is_none() {
             return Err(ModelError::unsupported(format!(
@@ -3935,6 +3960,7 @@ impl LlmAgent {
                 policy: self.urgency_policy,
             }),
             note,
+            Some(urgency),
         ))
     }
 
@@ -4423,7 +4449,7 @@ impl LlmAgent {
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
         // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
-        let (job_plan, urgency_note) = match self.job_plan(ctx, state, &live_alias) {
+        let (job_plan, urgency_note, call_urgency) = match self.job_plan(ctx, state, &live_alias) {
             Ok(plan) => plan,
             Err(error) => {
                 return Ok((
@@ -4743,8 +4769,15 @@ impl LlmAgent {
             Ok(r) => {
                 let usage = r.response.usage.accounted();
                 let call = r.call.clone().unwrap_or_else(|| old_call_id(run, turn));
-                self.report_usage(ctx, state, call, &live_alias, usage, call_effort)
-                    .await;
+                self.report_usage(
+                    ctx,
+                    state,
+                    call,
+                    &live_alias,
+                    usage,
+                    (call_effort, call_urgency),
+                )
+                .await;
                 usage
             }
             Err(_) => adam_model::Usage::default(),
@@ -5624,8 +5657,15 @@ impl LlmAgent {
             Ok(done) => {
                 // The call was made and counts, whatever its summary is worth. A summary is a
                 // model call of the round: its tokens count toward the session's spend too.
-                self.report_usage(ctx, state, done.call.clone(), &live_alias, done.usage, None)
-                    .await;
+                self.report_usage(
+                    ctx,
+                    state,
+                    done.call.clone(),
+                    &live_alias,
+                    done.usage,
+                    (None, None),
+                )
+                .await;
                 Self::count_tokens(state, done.usage);
                 state
                     .usage_totals
@@ -5716,9 +5756,12 @@ impl LlmAgent {
         call: String,
         alias: &str,
         usage: adam_model::Usage,
-        effort: Option<ReasoningEffort>,
+        (effort, urgency): (Option<ReasoningEffort>, Option<CallUrgency>),
     ) {
         let mut event = UsageEvent::new(call, alias, usage);
+        if let Some(urgency) = urgency {
+            event = event.with_urgency(urgency);
+        }
         if let Some(level) = effort {
             event = event.with_effort(level);
         }

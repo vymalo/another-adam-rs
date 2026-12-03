@@ -11,9 +11,12 @@ use std::time::{Duration, Instant};
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{LlmAgent, LlmAgentBuilder, UNATTENDED_URGENCY, user_message};
 use adam_model::{
-    Downgrade, DynModel, Fallback, MockJobs, MockModel, Urgency, UrgencyNote, UrgencyPolicy,
+    Downgrade, DynModel, Fallback, Mechanism, MockJobs, MockModel, Urgency, UrgencyNote,
+    UrgencyPolicy,
 };
-use adam_runtime::{CollectingSink, Inbound, RunEvent, RunView, Runtime, UNATTENDED_CONTEXT_KEY};
+use adam_runtime::{
+    CallUrgency, CollectingSink, Inbound, RunEvent, RunView, Runtime, UNATTENDED_CONTEXT_KEY,
+};
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -84,6 +87,18 @@ impl Harness {
             .into_iter()
             .filter_map(|e| match e {
                 RunEvent::Usage(u) => Some(u.usage.urgency),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The `urgency` of the usage events of `run`, one per completed call.
+    fn call_urgencies(&self, run: RunId) -> Vec<Option<CallUrgency>> {
+        self.sink
+            .events_for(run)
+            .into_iter()
+            .filter_map(|e| match e {
+                RunEvent::Usage(u) => Some(u.urgency),
                 _ => None,
             })
             .collect()
@@ -377,5 +392,66 @@ async fn the_fail_fallback_never_touches_a_chat_turn() {
     let run = h.rt.start("llm", user_message("hi"), None).await.unwrap();
     assert_eq!(h.finished(run).await.status, RunStatus::Done);
     assert_eq!(mock.requests()[0].urgency, Urgency::Interactive);
+    h.stop().await;
+}
+
+/// An interactive call's usage event says nothing of urgency: its report is the one it always was.
+#[tokio::test]
+async fn an_interactive_calls_usage_event_has_no_urgency() {
+    let (mock, _jobs) = with_jobs();
+    mock.push_text("hello");
+    let h = Harness::start(builder(&mock).build());
+    let run = h.rt.start("llm", user_message("hi"), None).await.unwrap();
+    assert_eq!(h.finished(run).await.status, RunStatus::Done);
+    assert_eq!(h.call_urgencies(run), vec![None]);
+    h.stop().await;
+}
+
+/// A deferred call served by a job says what it asked for and the mechanism, with no note: it
+/// ran as asked. The usage is reported when the job's answer arrives, on a later transition.
+#[tokio::test]
+async fn a_deferred_call_served_by_a_job_reports_asked_and_mechanism() {
+    let (mock, jobs) = with_jobs();
+    let h = Harness::start(builder(&mock).build());
+    let run =
+        h.rt.start("llm", firing(), Some(FIRING_CONVERSATION))
+            .await
+            .unwrap();
+    until("the submit", async || {
+        (jobs.submits().len() == 1).then_some(())
+    })
+    .await;
+    let id = until("the job", async || jobs.created().first().cloned()).await;
+    jobs.finish_text(&id, "the answer");
+    assert_eq!(h.finished(run).await.status, RunStatus::Done);
+    let urgencies = h.call_urgencies(run);
+    assert_eq!(urgencies.len(), 1);
+    let urgency = urgencies[0].expect("a deferred call says its urgency");
+    assert_eq!(urgency.asked, Urgency::Deferred);
+    assert_eq!(urgency.mechanism.urgency(), Urgency::Deferred);
+    assert_eq!(urgency.note, None, "it ran as asked");
+    h.stop().await;
+}
+
+/// A call served more immediately than asked reports the note beside what it asked and how it
+/// was served.
+#[tokio::test]
+async fn a_downgraded_call_reports_the_note() {
+    let mock = Arc::new(MockModel::new());
+    mock.push_text("done");
+    let h = Harness::start(builder(&mock).build());
+    let run =
+        h.rt.start("llm", firing(), Some(FIRING_CONVERSATION))
+            .await
+            .unwrap();
+    assert_eq!(h.finished(run).await.status, RunStatus::Done);
+    let urgency = h.call_urgencies(run)[0].expect("a deferred call says its urgency");
+    assert_eq!(urgency.asked, Urgency::Deferred);
+    assert_eq!(urgency.mechanism, Mechanism::Stream);
+    let note = urgency.note.expect("it ran dearer than asked");
+    assert_eq!(
+        (note.served, note.cause),
+        (Urgency::Interactive, Downgrade::NotServed)
+    );
     h.stop().await;
 }
