@@ -240,29 +240,23 @@ impl Drop for CancelOnDrop {
 }
 
 impl ResponsesClient {
-    /// The window background calls use, `None` when the client does not serve them.
+    /// The window background calls use, `None` (the default) when the client does not serve them.
     #[must_use]
     pub fn background_window(&self) -> Option<BackgroundWindow> {
         self.background
     }
 
     /// Serve [`Urgency::Deferred`](adam_model::Urgency::Deferred) by background mode with
-    /// `window` (the default is [`BackgroundWindow::TwoHours`]). Background mode keeps the
+    /// `window` ([`BackgroundWindow::default`] is two hours). **Off until this is called**: whether
+    /// the gateway in front passes `GET /responses/{id}` and `POST /responses/{id}/cancel` through
+    /// (and a request signer accepts them) is the deployment's to know. Background mode keeps the
     /// response at OpenAI for a time it does not state, even with `store: false`, and
     /// [`ModelClient::serves`](adam_model::ModelClient::serves) says so
-    /// ([`Retention::Temporary`]).
+    /// ([`Retention::Temporary`]). Without it, `serves` lists the stream only and a `Deferred`
+    /// call is refused with class `Unsupported`.
     #[must_use]
     pub fn with_background_window(mut self, window: BackgroundWindow) -> Self {
         self.background = Some(window);
-        self
-    }
-
-    /// Do not serve background calls: for a gateway that does not pass `background` through, or a
-    /// deployment that keeps nothing at the provider. A `Deferred` call is then refused with class
-    /// `Unsupported`, and `serves` lists the stream only.
-    #[must_use]
-    pub fn without_background(mut self) -> Self {
-        self.background = None;
         self
     }
 
@@ -273,7 +267,7 @@ impl ResponsesClient {
         self
     }
 
-    /// What the client serves: the stream, and background mode unless it was turned off.
+    /// What the client serves: the stream, and background mode once [`with_background_window`](Self::with_background_window) turned it on.
     pub(crate) fn serves_for(&self) -> Serves {
         let serves = Serves::interactive_only();
         let Some(window) = self.background else {

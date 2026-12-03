@@ -43,6 +43,15 @@ fn client(server: &MockServer, window: BackgroundWindow) -> ResponsesClient {
     .with_polling(fast())
 }
 
+/// A client nobody turned background mode on for: what every deployment gets by default.
+fn plain(server: &MockServer) -> ResponsesClient {
+    ResponsesClient::new(ResponsesConfig::new(
+        format!("{}/v1", server.uri()),
+        SecretString::from("k"),
+    ))
+    .unwrap()
+}
+
 fn deferred() -> ModelRequest {
     let mut req = ModelRequest::new(MODEL);
     req.messages = std::sync::Arc::new(vec![adam_model::Message::user_text("summarise")]);
@@ -443,9 +452,10 @@ async fn serves_declares_background_with_its_window_and_retention() {
         assert_eq!(resolved.mechanism(), Mechanism::Background);
         assert_eq!(resolved.cause, None);
     }
-    // Turned off, and under a policy that forbids retention, a deferred call runs interactive.
-    let off = client(&server, BackgroundWindow::TwoHours).without_background();
-    assert!(!off.serves(MODEL).serves(Urgency::Deferred));
+    // Off until asked for, and under a policy that forbids retention, a deferred call runs interactive.
+    let off = plain(&server);
+    assert_eq!(off.serves(MODEL), adam_model::Serves::interactive_only());
+    assert_eq!(off.background_window(), None);
     let forbid = UrgencyPolicy {
         retention: adam_model::RetentionPolicy::Forbid,
         ..UrgencyPolicy::default()
@@ -462,7 +472,7 @@ async fn serves_declares_background_with_its_window_and_retention() {
 #[tokio::test]
 async fn a_call_the_client_does_not_serve_is_unsupported_and_sends_nothing() {
     let server = MockServer::start().await;
-    let off = client(&server, BackgroundWindow::TwoHours).without_background();
+    let off = plain(&server);
     let mut bulk = deferred();
     bulk.urgency = Urgency::Bulk;
     for (model, req) in [

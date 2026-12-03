@@ -212,7 +212,7 @@ impl ResponsesClient {
             context_windows: BTreeMap::new(),
             input_modalities: BTreeMap::new(),
             profiles: Arc::default(),
-            background: Some(BackgroundWindow::default()),
+            background: None,
             polling: Polling::default(),
         })
     }
@@ -407,9 +407,9 @@ impl ModelClient for ResponsesClient {
         self.profiles.profile(model)
     }
 
-    /// The stream, and background mode (a [`Deferred`](Urgency::Deferred) call) with the
-    /// configured window, on the Responses wire, keeping data at the provider for a time it does
-    /// not state ([`adam_model::Retention::Temporary`]), unless [`ResponsesClient::without_background`].
+    /// The stream; and, only after [`ResponsesClient::with_background_window`], background mode
+    /// (a [`Deferred`](Urgency::Deferred) call) with that window, on the Responses wire, keeping data at the provider for a time it does
+    /// not state ([`adam_model::Retention::Temporary`]), once [`ResponsesClient::with_background_window`] turned it on.
     fn serves(&self, model: &str) -> Serves {
         let _ = model;
         self.serves_for()

@@ -31,7 +31,7 @@ that embeds adam can use it directly.
 | `.with_reasoning_summary(Option<ReasoningSummary>)` | ask for `reasoning.summary` (`auto`, `concise`, `detailed`): what a person reads of the reasoning; off by default |
 | `.with_profiles(ModelProfiles)`, `.with_context_window(alias, n)`, `.with_input_modalities(alias, m)` | what `ModelClient::profile`, `context_window` and `input_modalities` answer (ADR 0063, 0088) |
 | `.with_extra_roots(&ExtraRoots)` | `MODEL_CA_FILE` roots, beside the defaults |
-| `.with_background_window(BackgroundWindow)`, `.without_background()`, `.with_polling(Polling)` | background mode for a `ModelRequest::urgency` of `Deferred` (below): the window (`Soonest`, `TwoHours` the default, `EightHours`), turning it off, and the poll backoff, deadline and retries. `.background_window()` reads it |
+| `.with_background_window(BackgroundWindow)`, `.with_polling(Polling)` | background mode for a `ModelRequest::urgency` of `Deferred` (below), **off until the window is given** (`Soonest`, `TwoHours`, `EightHours`), and the poll backoff, deadline and retries. `.background_window()` reads it |
 | `PROVIDER` | `"openai"`: the vendor, as the chat client says it |
 | `ResponsesConfigError` | `= adam_model_http::HttpConfigError` |
 
@@ -88,7 +88,7 @@ A stream that ends with no terminal event is transient.
 
 ## Background mode (ADR 0098, slice D2)
 
-`ModelClient::serves` lists the stream and, unless `.without_background()`, `Background` on the
+`ModelClient::serves` lists the stream only, as before D2, until `.with_background_window(..)` adds `Background` on the
 Responses wire only (the chat client declares none), with the window (`2h` or `8h`; none for `soonest`) and
 `Retention::Temporary`, so `adam_model::resolve` can choose it and `MODEL_URGENCY_RETENTION=forbid` skips it.
 A request with `urgency: Deferred` is then served so; `Bulk` is refused with class `Unsupported`.
