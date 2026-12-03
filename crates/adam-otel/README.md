@@ -1,10 +1,10 @@
 # adam-otel
 
 The **OpenTelemetry layer** of adam-rs: OTLP/HTTP spans, **off unless an endpoint is set**
-([ADR 0075](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
+([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
 
 This is the foundation of ADR 0075's trace slices, and the decision's exporter clause is
-[amended](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md):
+[amended](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md):
 the exporter is built on the `opentelemetry` crates, not by hand. `adam-coder`, `adam-agent`, `adam-egress` and
 `adam-git-sandbox` compose the layer beside their JSON log layer (ANR-1412); the configuration that reaches them
 through `adam-service` and the chart is ANR-1386 and ADR 0075's D1.

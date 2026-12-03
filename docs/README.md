@@ -6,9 +6,9 @@ do. Every crate also has a `README.md` next to its `Cargo.toml`.
 
 These pages are for people. The procedures and evidence that coding agents use live in
 [`.agents/docs/`](../.agents/docs/README.md), and each page that has a counterpart there links to it
-([ADR 0079](decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
+([ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
 
-The pages follow the four modes of [Diátaxis](https://diataxis.fr/) ([ADR 0100](decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)):
+The pages follow the four modes of [Diátaxis](https://diataxis.fr/) ([ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)):
 tutorials teach, how-to guides finish a task, reference describes, explanation gives the reasons.
 
 ## Tutorials
@@ -66,11 +66,11 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 |---|---|
 | [Concepts](explanation/concepts.md) | the ideas in one screen: run, journal, lease, store, host role, agent folder, tool, A2A server |
 | [How a release happens](explanation/how-a-release-happens.md) | how a merge becomes a signed image, chart and binary |
-| [Architecture](architecture.md) | the mental model, the crate map, the ports, the path of a task, the run lifecycle, the data schema, signals, errors (it mixes explanation and reference; [ADR 0100](decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md) says why it stays one page) |
+| [Architecture](architecture.md) | the mental model, the crate map, the ports, the path of a task, the run lifecycle, the data schema, signals, errors (it mixes explanation and reference; [ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md) says why it stays one page) |
 
 ## Decisions
 
-[Decisions](decisions/README.md): every ADR, with its decision in one line. ADRs are history: a change to a past
+[Decisions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/README.md): every ADR, with its decision in one line. ADRs are history: a change to a past
 decision is a dated *Amended* note, never a silent edit.
 
 ## Plans and reviews
@@ -78,7 +78,7 @@ decision is a dated *Amended* note, never a silent edit.
 | Page | What it is |
 |---|---|
 | [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md) | the product roadmap |
-| [Optimisation review, 2026-11-18](reviews/2026-11-18-optimisation.md) | where the framework's RAM, CPU and I/O go, and the ranked fixes |
+| [Optimisation review, 2026-11-18](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews/2026-11-18-optimisation.md) | where the framework's RAM, CPU and I/O go, and the ranked fixes |
 
 ## Contributing
 

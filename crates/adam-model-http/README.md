@@ -7,7 +7,7 @@ its events; it owns no HTTP.
 ## Where it sits
 
 Below the **wires** of the model port in [`adam-model`](../adam-model/README.md)
-([ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
 slice W0): [`adam-model-openai`](../adam-model-openai/README.md) (chat completions) today, and the
 Responses and Messages wires after it. It was `adam-model-openai`'s HTTP; moving it out changed no
 behaviour. It depends on `adam-model` only (the types, `ModelCredentials`, `ModelError`), never on
@@ -40,7 +40,7 @@ completions use `StaticBearer` (`Authorization: Bearer`); a wire that reads anot
 `adam_model::StaticKeyHeader::new("x-api-key", key).with_header("anthropic-version", "2023-06-01")`.
 A provider may not set the headers that frame the request (`content-type`, `content-length`,
 `accept`, `host`, `transfer-encoding`), and `extra_headers` may not name `authorization` or
-`proxy-authorization`. Request signing ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md))
+`proxy-authorization`. Request signing ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md))
 is a provider too (`adam_model::SignedRequests`): it signs the target of `HttpEndpoint::url()` and
 the exact bytes of `Post::body`, so a new path or body signs correctly with no change here.
 

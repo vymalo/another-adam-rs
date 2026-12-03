@@ -3,7 +3,7 @@
 The device-state port of adam-rs: the four readings a host pushes about its own machine, and the
 in-process fake they are tested with.
 
-[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 decision 8, slice 5.
 
 ## What is in it
@@ -17,7 +17,7 @@ decision 8, slice 5.
 | `Thermal` | `Nominal`, `Fair`, `Serious`, `Critical`; `is_hot()` is `Serious` or `Critical`. |
 | `Network` | `Unmetered`, `Metered`, `Offline`; `is_metered()`, `is_offline()`. |
 | `MemoryPressure` | `Normal`, `Warn`, `Critical`; `is_critical()`. |
-| `FakeDevice` | The in-process double: `new(readings)`, `set(readings)` and one setter per reading. It is the reference of the conformance suite. Its readings are an `adam_cell::Cell` ([ADR 0101](../../docs/decisions/0101-only-tokio-sync-no-std-locks.md)), so its `Debug` does not print them: read `readings()`. |
+| `FakeDevice` | The in-process double: `new(readings)`, `set(readings)` and one setter per reading. It is the reference of the conformance suite. Its readings are an `adam_cell::Cell` ([ADR 0101](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md)), so its `Debug` does not print them: read `readings()`. |
 
 The value names and the two fields of `Power` (`percent`, `low_power`) are the ADR's, verbatim. The
 four enums are `#[non_exhaustive]`, like every closed value a hosting platform may extend.

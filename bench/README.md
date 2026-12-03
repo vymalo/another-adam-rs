@@ -147,7 +147,7 @@ for on every restart. The report lists such a run among those left out, with its
 |---|---|
 | `bench/lib/config.mjs` | schema, validation, the guards, exit 78 |
 | `bench/lib/ledger.mjs` | append-only JSON lines, fsynced, one writer (a lock made by linking a file that holds the pid); the fold; the resume rules |
-| `bench/lib/cost.mjs` | usage normalised as [ADR 0032](../docs/decisions/0032-usage-per-model-call.md) does; cost in integer micro-dollars; the worst case |
+| `bench/lib/cost.mjs` | usage normalised as [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md) does; cost in integer micro-dollars; the worst case |
 | `bench/lib/cap.mjs` | reservations, the per-call check, the global stop |
 | `bench/lib/meter.mjs` | the only way to the model: the proxy that injects the key, rewrites, clamps and counts |
 | `bench/lib/scripted-model.mjs` | an OpenAI-compatible server for the tests |

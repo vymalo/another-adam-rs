@@ -1,6 +1,6 @@
 # sqlite-probe
 
-A CI probe for [ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
+A CI probe for [ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 2: `adam-store-sqlite` and CrateStack's embedded SQLite runtime (`cratestack-sqlite` →
 `cratestack-rusqlite`) must resolve to **one** `rusqlite` and **one** `libsqlite3-sys`, so an
 application that keeps its own state on cratestack links one `sqlite3`.

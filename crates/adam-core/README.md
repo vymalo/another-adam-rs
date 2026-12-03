@@ -2,9 +2,9 @@
 
 The seam every durable-state backend implements: the `Store` trait, the run
 and journal types, and an in-memory reference store. Also the turn key port
-`TurnKeys` and the turn signature of [ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md)
+`TurnKeys` and the turn signature of [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)
 (slice T1), the run-certificate ports of
-[ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md),
+[ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md),
 and RFC 8785 canonical JSON (`jcs`).
 
 ## Where it sits
@@ -27,16 +27,16 @@ database driver.
 | `head_body`, `set_head_body` | the `(generation, len)` a v5 head's `body` names, and the store's write into it: the runtime leaves the generation `null` and the store resolves it |
 | `BlobId` | the content address of a file artifact's bytes: a SHA-256 as 64 lower-case hex, opaque in this crate (see *File bytes*) |
 | `RunHeader` | a run without its state: `run_header`'s answer, with `claimed(now)` (a runnable run and a live lease) for a reader that only needs the run's own bookkeeping. `adam_core::claimed(status, lease_until, now)` is that rule, shared with a runtime view |
-| `JournalEntry` | the recorded outcome of one step, keyed by `(run, seq)`; `signature: Option<String>` is the runtime's `adam-step/v1` signature of it ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2, slice T3a-4), stored byte for byte and never signed or checked by the store; `None` for an entry written before the feature or without turn keys |
+| `JournalEntry` | the recorded outcome of one step, keyed by `(run, seq)`; `signature: Option<String>` is the runtime's `adam-step/v1` signature of it ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) decision 2, slice T3a-4), stored byte for byte and never signed or checked by the store; `None` for an entry written before the feature or without turn keys |
 | `ClaimScope` | `Any` (default) or `Pinned`, the scope of a `claim_due`. Closed: no `#[non_exhaustive]` |
 | `Lease` | a run claimed by a worker until a deadline |
 | `RunQuery`, `ConversationScope` | what `list_runs` and `count_runs` select: always scoped (`Prefix` of an owner's conversations, or `Exact`), optionally by run statuses and last update, one page after a `(updated_at, id)` position |
 | `NewPushConfig`, `PushRecord`, `PushProgress`, `PushState` | an A2A push-notification configuration and how far its delivery got; `PushState` (`Active`, `Done`, `GaveUp`) is closed on purpose |
 | `StoreError`, `StoreResult` | `AlreadyExists`, `NotFound`, `Conflict`, `ConversationBusy`, `NonDeterminism`, `InvalidInput`, `Corrupt`, `Backend { class, source }`; `#[non_exhaustive]`, see *Errors* |
-| `Timestamp`, `now`, `truncate_ms`, `add_ttl` | the instant every `Store` value carries: a `jiff::Timestamp` whose serde bytes are the ones `chrono::DateTime<Utc>` wrote ([ADR 0057](../../docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md)) |
-| `storable` | the one rule every adapter applies before it writes a JSON value: a NUL in a string or a key becomes U+FFFD, so a state or a journal payload is the same value in every backend ([ADR 0051](../../docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)) |
+| `Timestamp`, `now`, `truncate_ms`, `add_ttl` | the instant every `Store` value carries: a `jiff::Timestamp` whose serde bytes are the ones `chrono::DateTime<Utc>` wrote ([ADR 0057](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md)) |
+| `storable` | the one rule every adapter applies before it writes a JSON value: a NUL in a string or a key becomes U+FFFD, so a state or a journal payload is the same value in every backend ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)) |
 | `MemoryStore` | in-memory `Store`, the reference implementation of the suite |
-| `SecretSource` (trait), `DynSecretSource`, `SecretError` | where a secret that agent files name comes from ([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 5): `secret(name)` gives a `SecretString` or `Missing`, `NotUnicode`, `Refused` (`#[non_exhaustive]`: a reader treats a reason it does not know as `Refused`); it is synchronous, so a source answers from memory (a host fetches a vault's secrets first); `kind()` names the source, and `Debug` of a `dyn SecretSource` shows only that, never a value, so a host's source needs no `Debug`; used by `adam-assembly`'s `AgentDef::secrets` and `adam-mcp`'s `Env::source` |
+| `SecretSource` (trait), `DynSecretSource`, `SecretError` | where a secret that agent files name comes from ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 5): `secret(name)` gives a `SecretString` or `Missing`, `NotUnicode`, `Refused` (`#[non_exhaustive]`: a reader treats a reason it does not know as `Refused`); it is synchronous, so a source answers from memory (a host fetches a vault's secrets first); `kind()` names the source, and `Debug` of a `dyn SecretSource` shows only that, never a value, so a host's source needs no `Debug`; used by `adam-assembly`'s `AgentDef::secrets` and `adam-mcp`'s `Env::source` |
 | `ProcessEnv`, `NoSecrets` | the process environment (a server's default), and a source that refuses every name, set or not (an embedded engine's default) |
 | `jcs::canonicalize` (also `adam_core::canonicalize`) | RFC 8785 (JCS) of a JSON value: what a card signature (`adam-a2a`, which re-exports it) and a turn signature are made over. Moved here from `adam-a2a` so the engine has it |
 | `TurnKeys` (trait), `DynTurnKeys`, `<dyn TurnKeys>::ephemeral()` | the turn key port: `current` (the key that signs now, `CurrentKey`), `sign(kid, input)` (an Ed25519 `Signature`, never the private key), `key_set` (the `KeySet` it verifies with), `kind`; see *Turn keys and signatures* |
@@ -44,16 +44,16 @@ database driver.
 | `Ed25519TurnKeys` | `TurnKeys` over one Ed25519 key: `from_pkcs8_pem`, `from_files` (the PEM and the verify JWKS a server mounts), `ephemeral` |
 | `KeySet`, `PublicKey` | the public keys by `kid` and the revoked ids, read from and written as a JWKS (`from_jwks`, `to_jwks`); a private member is refused. **New:** `insert_certified` and `with_certified` add a key a certificate names and register its 8-byte id; `by_cose_kid` finds a key by that id (a registered certificate's, else the one key whose `CoseKid::of_key_id` it is). The JWKS form does not carry the registered ids |
 | `sign_detached`, `verify_detached`, `SignatureType`, `MAX_SIGNATURE_LEN` | the detached EdDSA JWS of a payload as `adam-turn/v1`, `adam-head/v1` or `adam-step/v1`. `SignatureType::Request` (`adam-request/v1`) stays in the closed enum for adam's bookkeeping; the request signature on the wire is the COSE form below. **`sign_attached` and `verify_attached` are removed** |
-| `ModelCall`, `sign_request`, `sign_request_at`, `verify_request`, `VerifiedRequest`, `request_external_aad`, `request_signed_bytes`, `body_sha256`, `TURN_SIGNATURE_HEADER`, `REQUEST_NONCE_LEN`, `REQUEST_MAX_AGE_SECS`, `REQUEST_MAX_SKEW_SECS` | the request signature ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request signature as COSE)*): a detached `COSE_Sign1`, see *The request signature*. **Changed:** `ModelCall` has `path` and `query` apart and `prompt_nonce: Option<[u8; 8]>` in place of `prompt_jti`; `sign_request_at` takes `iat: u64` and an 8-byte nonce; `body_sha256` answers the 32 bytes; `VerifiedRequest` adds `cose_kid` and holds `iat: u64` and the 8-byte nonce; `iat` is accepted from 300 s before to 60 s after the verifier's clock (a replay store keeps `(kid, iat, nonce)` for 10 minutes: that is its retention, not an acceptance window; corrected 2026-12-01, the same day). `request_payload` is removed. `ModelCall`'s `Debug` shows neither the body nor the query |
+| `ModelCall`, `sign_request`, `sign_request_at`, `verify_request`, `VerifiedRequest`, `request_external_aad`, `request_signed_bytes`, `body_sha256`, `TURN_SIGNATURE_HEADER`, `REQUEST_NONCE_LEN`, `REQUEST_MAX_AGE_SECS`, `REQUEST_MAX_SKEW_SECS` | the request signature ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request signature as COSE)*): a detached `COSE_Sign1`, see *The request signature*. **Changed:** `ModelCall` has `path` and `query` apart and `prompt_nonce: Option<[u8; 8]>` in place of `prompt_jti`; `sign_request_at` takes `iat: u64` and an 8-byte nonce; `body_sha256` answers the 32 bytes; `VerifiedRequest` adds `cose_kid` and holds `iat: u64` and the 8-byte nonce; `iat` is accepted from 300 s before to 60 s after the verifier's clock (a replay store keeps `(kid, iat, nonce)` for 10 minutes: that is its retention, not an acceptance window; corrected 2026-12-01, the same day). `request_payload` is removed. `ModelCall`'s `Debug` shows neither the body nor the query |
 | `CoseKid`, `CoseHeader`, `cose_header`, `SignatureAlgorithm`, `COSE_KID_LEN`, `COSE_NONCE_LEN` | **new**: the 8-byte key id (`of_certificate`, `of_key_id`, `to_hex`), the protected header `{4: kid, 15: {6: iat, 7: nonce}}` (`to_bytes`), `cose_header(message)` (the header of a `COSE_Sign1` of the form, checked and not verified: how a prompt signature's nonce is read), and the closed `SignatureAlgorithm` (`Ed25519` is `-19`, `P256` is `-9`) |
 | `turn_payload`, `sign_turn`, `verify_turn`, `TurnPosition`, `ChainHash` (with `parse`), `ConversationHash`, `turn_signature`, `set_turn_signature` | a turn's payload `{typ, run, cnv, idx, prv, msg}`, the chain `prv`, and the member `extra_content.adam.turn_signature` |
 | `head_payload`, `sign_head`, `verify_head` | a run's head signature (`adam-head/v1`, ADR 0068 decision 4, slice T3a-2): the payload `{typ, run, cnv, len, chain, head}`; the runtime decides which members of its state document are `head` |
 | `step_payload`, `sign_step`, `verify_step` | a journal entry's signature (`adam-step/v1`, ADR 0068 decision 2, slice T3a-4): the payload `{typ, run, seq, name, ok, payload}` with the payload as `storable` keeps it, detached, and **not** chained; `verify_step` answers `Unsigned` for an entry with no signature, which the caller adopts or refuses |
 | `TurnKeyError`, `TurnKeyConfigError`, `KeySetError`, `TurnSignatureError` | see *Errors* |
 | `turn::testkit`, `turn_keys_conformance!` | the cases every `TurnKeys` passes (**six**: the new `a_request_signature_names_the_key_by_its_8_byte_id` holds an adapter whose key a certificate names to register the leaf's 8-byte id in its key set, with `KeySet::insert_certified`), `testkit::Certified`: a key named by a certificate chain, whose history signatures carry `x5c`, and **`testkit::prompt_signature(nonce, payload)`** (new): the unsigned shape of a COSE prompt signature |
-| `RunCertIssuer` (trait), `DynRunCertIssuer`, `CertificateRequest`, `RunCertError` | the run-certificate issuer port ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): `issue(&CertificateRequest)` answers the `CertificateChain` that vouches for a run key, `kind()` for `Debug`; the request is a bounded PKCS#10 CSR as DER (1 to 8 KiB, `Debug` shows the length), the error carries a class. No driver type is in the trait |
-| `RunKeys` (trait), `DynRunKeys` | a `TurnKeys` that belongs to **one run** ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): no method of its own, and no blanket implementation, so a process key is never passed as a run key. It signs the run's model requests only; the history keeps the process `TurnKeys` |
-| `RunKeyring`, `RunSubject`, `RunClock`, `SystemClock`, `RunKeyError` | the `RunKeys` over any `RunCertIssuer` ([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) decisions 3 and 5): a key per run made in memory, a CSR whose critical URI SAN is `urn:another:person:<sub>:agent:<run>`, the chain cached, renewal at two thirds of the leaf's life with a new key each time, and an expired leaf that refuses to sign (`Expired`, `Transient`). `RunClock` is the clock it reads (`SystemClock` in a server) |
+| `RunCertIssuer` (trait), `DynRunCertIssuer`, `CertificateRequest`, `RunCertError` | the run-certificate issuer port ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): `issue(&CertificateRequest)` answers the `CertificateChain` that vouches for a run key, `kind()` for `Debug`; the request is a bounded PKCS#10 CSR as DER (1 to 8 KiB, `Debug` shows the length), the error carries a class. No driver type is in the trait |
+| `RunKeys` (trait), `DynRunKeys` | a `TurnKeys` that belongs to **one run** ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): no method of its own, and no blanket implementation, so a process key is never passed as a run key. It signs the run's model requests only; the history keeps the process `TurnKeys` |
+| `RunKeyring`, `RunSubject`, `RunClock`, `SystemClock`, `RunKeyError` | the `RunKeys` over any `RunCertIssuer` ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) decisions 3 and 5): a key per run made in memory, a CSR whose critical URI SAN is `urn:another:person:<sub>:agent:<run>`, the chain cached, renewal at two thirds of the leaf's life with a new key each time, and an expired leaf that refuses to sign (`Expired`, `Transient`). `RunClock` is the clock it reads (`SystemClock` in a server) |
 | `RenewFraction`, `BadRenewFraction` | when the keyring renews: `TWO_THIRDS` (the default), or `new(n, d)` for any fraction strictly between 0 and 1 (`RUN_CERT_RENEW_FRACTION`); `at(notBefore, notAfter)` is the exact instant, and a bad fraction is `Invalid`. `RunKeyring::with_renew_fraction` moves it without changing that the key is replaced as a whole |
 | `turn::run_cert::testkit`, `run_cert_issuer_conformance!` | the cases every `RunCertIssuer` passes (a carryable chain, a `kid` that is the leaf's `x5t#S256`, two requests getting two leaves), and `testkit::FakeRunCertIssuer`, a fake CA that mints a real leaf per request and passes them, with `testkit::TestClock` |
 | `testing` (`#[doc(hidden)]`) | `test_env`, `skipped`, `require_db`: gate for database-backed tests, not part of the supported API |
@@ -82,7 +82,7 @@ note **what that document is**: in the contract release the reads that return a 
 `body_list(run, generation)` itself.
 Of the run writes, `journal_put` is the exception: it returns the payload it stored, which is what the
 loop decodes the step's outcome from (a store may have replaced a NUL in it,
-[ADR 0051](../../docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)); the push
+[ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)); the push
 methods return the cleaned configuration and cursor too.
 
 The semantics (CAS commits, first-writer-wins journal, leases, one open run
@@ -101,7 +101,7 @@ per conversation) are described in the [architecture](../../docs/architecture.md
 A run's *owner* is scheduling data next to the lease, not part of `RunRecord` or the run state.
 `release_lease` and `commit_run` leave it alone, so a released run comes back only to the same
 worker. It is never cleared: a pinned run whose owner is gone is stranded (nothing adopts it;
-see [ADR 0002](../../docs/decisions/0002-workspace-placement.md)). `adam-core` does not know
+see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)). `adam-core` does not know
 about `Placement`; the host maps `Placement::pins_runs()` to `ClaimScope::Pinned`
 ([`adam-host`](../adam-host/README.md)). The signature change is breaking for anyone who
 implements `Store`; the conformance cases in
@@ -171,7 +171,7 @@ same sweep. A digest shared by several runs survives until the last one is purge
 
 ## Transcripts: the head and the body
 
-The contract release of [ADR 0055](../../docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md)
+The contract release of [ADR 0055](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md)
 keeps a run's transcript apart from its head: the runtime writes the head, the rows and — for a store
 that keeps bodies — the tombstone (`state = null`) on every commit, and **every read that returns a
 record answers the same document**: the head when `head_version == version`, the whole `state`
@@ -211,7 +211,7 @@ keeps no bodies keeps today's bytes exactly. A store does not decide the format.
 
 ## The commit's write key
 
-[ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+[ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 K1. `RunUpdate` gained the public field `write_key: Option<WriteKey>`, set with `.write_key(WriteKey::new(..))`.
 A commit that landed and whose acknowledgement was lost is retried at the old version; without a
 key that is a `Conflict` with `actual = expected + 1`, indistinguishable from another writer's
@@ -232,7 +232,7 @@ uses `RunUpdate::new(..)`, which sets it. `MemoryStore` does it; the testkit's
 
 ## Turn keys and signatures
 
-[ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) has adam sign the turns it
+[ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) has adam sign the turns it
 produces and verify every history that comes back. This crate holds the port, its Ed25519
 implementation, the form and the payloads; the agent loop signs the turns, and the runtime
 (`adam-runtime`) signs the head and each journal entry, and checks what it reads back. No variable is
@@ -270,7 +270,7 @@ read here (`TURN_SIGNING_KEY_FILE`, `TURN_SIGNING_KEY_ID`, `TURN_VERIFY_KEYS_FIL
 
 ### The request signature
 
-A model request is signed in its own form ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md),
+A model request is signed in its own form ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md),
 *Amended 2026-12-01*), the value of `Turn-Signature`:
 
 * **The message** is the base64url (no padding) of an untagged `COSE_Sign1` (RFC 9052):
@@ -290,7 +290,7 @@ A model request is signed in its own form ([ADR 0068](../../docs/decisions/0068-
 
 ### Run certificates
 
-[ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) adds a second key for
+[ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) adds a second key for
 the request path: a run's **model requests** may be signed by a key a certificate authority certified for that
 run, while the history keeps the process `TurnKeys`.
 
@@ -313,7 +313,7 @@ run, while the history keeps the process `TurnKeys`.
 
 A2A push notifications must survive a restart and a second replica, so the webhook a client
 registered for a task, and how far its delivery got, are kept in the store beside the run
-([ADR 0030](../../docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md)).
+([ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md)).
 The store knows nothing of A2A: `config` and `cursor` are opaque JSON, and what it owns is the
 scheduling, as for runs.
 

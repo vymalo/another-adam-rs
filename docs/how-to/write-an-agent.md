@@ -31,7 +31,7 @@ ADAM_AGENT_DIR=my-agent DATABASE_URL=postgres://... MODEL_BASE_URL=... MODEL_API
 A2A_BEARER_TOKENS=dev-token PUBLIC_URL=http://127.0.0.1:8080/ cargo run -p adam-agent
 ```
 
-Or mount it into the slim image `ghcr.io/vymalo/another-adam-rs/agent` (`ADAM_AGENT_DIR=/etc/adam/agent`; the entrypoint is already `adam-agent`; [the image](../../docker/agent/README.md), [ADR 0102](../decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)) or into the coder image with the entrypoint `adam-agent`, or add a service to
+Or mount it into the slim image `ghcr.io/vymalo/another-adam-rs/agent` (`ADAM_AGENT_DIR=/etc/adam/agent`; the entrypoint is already `adam-agent`; [the image](../../docker/agent/README.md), [ADR 0102](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)) or into the coder image with the entrypoint `adam-agent`, or add a service to
 `compose.yaml`: copy `agent`, change the folder, port and token. `dev/agents/assistant/agent` is a working
 example and `dev/agents/researcher/agent` a second one with an `mcp.json`.
 
@@ -75,7 +75,7 @@ Rules worth knowing:
   * A file copied from `.claude/agents/` parses unchanged, but its `tools` must name adam's tools.
   * **A subagent is no tool.** The parent starts it with `subagent_start` (`wait: true` to have its answer as the
     result). A `tools:` that names a subagent stops the load (exit 78) saying so
-    ([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)).
+    ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)).
 * **A remote subagent** is a file with `a2a: <agent-card URL>`: another A2A agent, started like a subagent.
   * Its token is the environment's (`auth: bearer:VAR`).
   * Plain `http` to a service of the cluster needs `A2A_ALLOW_INSECURE_REMOTES=true`.
@@ -125,7 +125,7 @@ Rules worth knowing:
   * **No shipped binary registers one yet** (*verified 2026-11-27*), so `plugins:` in a folder `adam-agent` or
     `adam-coder` serves is exit 78. The audit plugin (`adam-plugin`'s `Audit`, one JSON line per observed event) needs a host that registers it.
     So does any hook you write
-    ([the key](../reference/agent-files.md#file-formats), [the plugin API](../decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
+    ([the key](../reference/agent-files.md#file-formats), [the plugin API](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md)).
 * **Edits apply at the next start.** The folder is read once; restart, no rebuild.
 
 ## When it does not start
@@ -156,11 +156,11 @@ arguments struct and its JSON Schema are generated. The call runs inside the jou
 The calls of one model turn run at the same time (up to 10 by default). A tool that shares something with other calls
 says so: `#[tool(parallel = "read", path = "path")]`, `"write"`, `"independent"`, or `access = my_fn`. A tool that says
 nothing runs by itself, after the calls before it
-([ADR 0049](../decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)).
+([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)).
 
 A tool that fails with `ToolError::Transient` (or `Retryable`, a rate limit or a conflict) is retried. The runtime's
 policy applies, or the tool's own: `#[tool(retry(attempts = 3, backoff = "1s", on = ["rate-limited"]))]`
-([ADR 0061](../decisions/0061-a-step-names-its-retry-policy.md)). A folder sets it per tool in its frontmatter,
+([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)). A folder sets it per tool in its frontmatter,
 `retry: { web_search: { attempts: 5, backoff: 2s, on: [rate-limited] } }`, and that wins over the tool's.
 
 Embed the folder with `adam_agent_fs::build("agent").emit()` in `build.rs` and

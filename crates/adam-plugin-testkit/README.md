@@ -1,6 +1,6 @@
 # adam-plugin-testkit
 
-The doubles and the conformance cases of [`adam-plugin`](../adam-plugin/README.md) ([ADR 0050](../../docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+The doubles and the conformance cases of [`adam-plugin`](../adam-plugin/README.md) ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
 slice H1). Test code, not a product.
 
 ## The doubles

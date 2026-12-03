@@ -17,7 +17,7 @@ The Mermaid syntax of every diagram is checked in CI by `tools/docs-check`.
 
 **Verified 2026-10-07, executed:** Swagger UI at `/docs` of `adam-agent` (PostgreSQL 16, a stub model) in headless
 Chromium: rendered under its CSP with no error and no request to another origin, Authorize then Try it out over both
-bindings ([ADR 0031](../../docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)).
+bindings ([ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)).
 
 **Unverified:**
 

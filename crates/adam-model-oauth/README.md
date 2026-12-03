@@ -6,7 +6,7 @@ token, so an agent can call a model endpoint that takes short-lived tokens from 
 ## Where it sits
 
 An **adapter** of the credentials port in [`adam-model`](../adam-model/README.md)
-([ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)). A
+([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)). A
 client that takes a provider ([`adam-model-responses`](../adam-model-responses/README.md)'s `with_credentials`) asks it
 for the headers of every model call. [`adam-service`](../adam-service/README.md) builds one from `MODEL_AUTH=device`
 and `MODEL_OAUTH_*`; a host that embeds adam and already holds the person's session gives its own provider
@@ -97,7 +97,7 @@ No Cargo features. The environment variables are `adam-service`'s (`MODEL_AUTH`,
 
 ## See also
 
-[ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md),
+[ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md),
 [`adam-model`](../adam-model/README.md), [`adam-model-responses`](../adam-model-responses/README.md),
 [`adam-service`](../adam-service/README.md).
 

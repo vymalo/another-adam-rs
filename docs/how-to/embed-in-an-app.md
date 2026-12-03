@@ -1,7 +1,7 @@
 # Embed adam in an application
 
 `adam-engine` runs adam-rs inside an application (a desktop or a phone app): no server, no protocol, nothing on the
-network of its own ([ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-application.md)). To host agents in a
+network of its own ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)). To host agents in a
 server program that serves A2A, read [Embed adam](embed-adam.md) instead.
 
 The generated API of every library crate is on the site: [Rust API](../rust/adam/index.html){target="_self"}.
@@ -21,14 +21,14 @@ The calls, their refusals and their defaults: the [crate README](../../crates/ad
 | the store | `DynStore` | `adam_store_sqlite::SqliteStore::open(path)`, a file of the application's own that outlives the process (a killed process's runs are finished by the next one); `adam_core::MemoryStore` (a restart forgets every run) |
 | the agent | `AgentDef` | a folder read at startup (`AgentFolder::load`), or one compiled in (`include_agent!`); its `schedules/` run, each firing a run of the agent in the store (not in `list`, as nobody sent it: `Engine::firings` lists them, and `get`, `events` and `cancel` reach one); its `commands/` are expanded from `/name args`, and `Engine::commands()` lists them for a `/` menu |
 | the model | `DynModel`, with its credentials | any `ModelClient`: the engine links no model client and reads no key |
-| the deployment's model profiles | `ModelProfiles` (`EngineBuilder::models`) | none: no model has a profile, so an agent whose file sets `reasoning_effort` or `model_preset` is refused at `start` (fail closed); with them the folder's keys, the preset and the profile resolve each agent's effort and output cap per model ([ADR 0063](../decisions/0063-a-reasoning-effort-is-one-setting.md), [ADR 0064](../decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)) |
+| the deployment's model profiles | `ModelProfiles` (`EngineBuilder::models`) | none: no model has a profile, so an agent whose file sets `reasoning_effort` or `model_preset` is refused at `start` (fail closed); with them the folder's keys, the preset and the profile resolve each agent's effort and output cap per model ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md), [ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)) |
 | the root's reasoning level | `ReasoningEffort` (`EngineBuilder::reasoning_effort`) | none: nothing is sent unless the folder, the preset or the profile sets a level; the folder's own `reasoning_effort` wins over the builder's, and the builder's wins over the agent's `model_preset` and the profile; a level the root model's profile does not take is refused at `start` (`Agent`, `Invalid`) when it applies — when the root's file sets none (a file's own level is validated instead) |
 | its own tools | `ToolSet` (`EngineBuilder::tools`): an `FnTool`, or `#[tool]` functions with `adam = { default-features = false, features = ["macros"] }` | none: the catalog is the screen's tools (`ask_user`, `show`, `ui_catalog`, the plan tools); the files' `tools:` selects from it; a file a tool returns is read with `Engine::files` and `Engine::file` |
 | hooks around the agent loop | `HookSet` or one `Plugin` at a time (`EngineBuilder::hooks`, `plugin`), and what a step shows of a call (`EngineBuilder::step_io`) | none: no hook runs. The host's hooks run in every agent, before any its files name; a hook that asks parks the run for the person's approval ([Approvals](#approvals)) |
 | a local agent over the person's directory | `EngineBuilder::local_agent(dir)` ([ADR 0047] slice 7 part 2) | none: the agent has the screen's tools only. With one, the file and command tools (`read_file`, `read_files`, `write_file`, `edit_file`, `apply_patch`, `run_command`, `run`) run over the directory, with a hook that asks before every write or command. The directory is **never owned, cleaned or restored**: a write stays, a command's changes stay, and the run's listing tells the model what changed. See [A local agent over the person's directory](#a-local-agent-over-the-persons-directory) |
 | secrets the agent's files name | `SecretSource` (`EngineBuilder::secrets`) | none: `default_secrets()` refuses every name |
 | a tokio runtime | the current one at `start` | the worker runs on it |
-| the process's pools | `DynAdmission` (`EngineBuilder::admission`) | none: nothing is admitted, so every model call and tool call runs. With one ([`adam-admission-local`](../../crates/adam-admission-local/README.md), or your own), every model call takes a seat of `Pool::ModelCalls` and every tool call one of `Pool::ToolCalls` ([ADR 0065](../decisions/0065-resource-governance-admission-pools-and-os-limits.md)): a model call waits five seconds and then parks the run at the refusal's `retry_after`, a tool call waits a minute and then runs anyway with a warning |
+| the process's pools | `DynAdmission` (`EngineBuilder::admission`) | none: nothing is admitted, so every model call and tool call runs. With one ([`adam-admission-local`](../../crates/adam-admission-local/README.md), or your own), every model call takes a seat of `Pool::ModelCalls` and every tool call one of `Pool::ToolCalls` ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)): a model call waits five seconds and then parks the run at the refusal's `retry_after`, a tool call waits a minute and then runs anyway with a warning |
 | limits | `Limits` (`EngineBuilder::limits`) | `Limits::default()`; among them `retry`, the runtime's retry policy (5 attempts, 1 s to 60 s), and `sessions`, the child sessions' limits (16 open, 4 working, 20 rounds) |
 
 The engine reads no environment variable and no file it was not given.
@@ -131,7 +131,7 @@ sequenceDiagram
 
 ## Approvals
 
-A tool call can wait for the person's yes ([ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-application.md)
+A tool call can wait for the person's yes ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)
 slice 5). The host installs a hook that asks, renders what it asks, and answers with a button.
 
 1. **Install the hook.** A `Plugin` whose `before_tool` answers `Decision::Ask(question)` for the calls the person must
@@ -189,7 +189,7 @@ Approvals do not reach A2A clients yet: that is a new extension, not built.
 
 ## A local agent over the person's directory
 
-[ADR 0047](../decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 7 part 2: the engine can give the
+[ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 7 part 2: the engine can give the
 agent the file and command tools over a person's own directory. A hook asks before every write or command, and the
 host answers with the same `approve` as for any other hook.
 

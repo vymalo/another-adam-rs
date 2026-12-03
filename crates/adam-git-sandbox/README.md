@@ -17,11 +17,11 @@ The crate is a library and two binaries, all in the coder image:
 | `adam_git_sandbox` (the library) | the protocol, the environment allow-list, the directory check, the server and the **client** that [`adam-workspace`](../adam-workspace/README.md) uses in its own process |
 
 The server's binary composes the process's subscriber with `adam_otel::init(filter)`: the JSON log layer, and the
-OTel layer beside it when `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([ADR 0075](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
+OTel layer beside it when `OTEL_EXPORTER_OTLP_ENDPOINT` is set ([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
 
 It is **off unless the socket is configured** (`GIT_SANDBOX_SOCKET` in the coder). Which commands go where, and why a
 command that carries a token never does, is in [`adam-workspace`](../adam-workspace/README.md#where-git-runs-the-git-sandbox);
-the decision is [ADR 0041](../../docs/decisions/0041-a-run-pod-sees-only-its-own-run.md) (open decision 6, issue
+the decision is [ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md) (open decision 6, issue
 [#118](https://github.com/vymalo/another-adam-rs/issues/118)).
 
 ```sh
@@ -145,7 +145,7 @@ The server reads these once at startup, every problem at once (`invalid configur
 | `GIT_SANDBOX_GIT` | the server | the `git` to run: an absolute path of an executable file | the first `git` on `PATH`, found once at startup |
 | `GIT_SANDBOX_MAX_COMMANDS` | the server | commands run at once (1 to 4096); the next waits | `64` |
 | `RUST_LOG` | the server | log filter; JSON logs on stdout | `info` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | the server | the OTLP/HTTP collector, an absolute `http` or `https` URL with no user, password, query or fragment: the spans this process writes are exported beside the JSON log ([ADR 0075](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)); unset or blank means no exporter and no thread; a refused value is one warning at startup and tracing stays off | unset: off |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the server | the OTLP/HTTP collector, an absolute `http` or `https` URL with no user, password, query or fragment: the spans this process writes are exported beside the JSON log ([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)); unset or blank means no exporter and no thread; a refused value is one warning at startup and tracing stays off | unset: off |
 | `OTEL_SERVICE_NAME` | the server | `service.name` of every exported span's resource | `adam` |
 | `GIT_SANDBOX_SOCKET` | the relay, and the coder | the server's socket, an absolute path | required by the relay; optional for the coder (unset: no sandbox) |
 

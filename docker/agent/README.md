@@ -1,7 +1,7 @@
 # The agent image
 
 `ghcr.io/vymalo/another-adam-rs/agent` serves one agent folder with `adam-agent`, and nothing else. It is for an agent
-that is only a folder: no toolchain, no git, no workspace. Decision: [ADR 0102](../../docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md).
+that is only a folder: no toolchain, no git, no workspace. Decision: [ADR 0102](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md).
 The coding agent and everything that needs a workspace stays in [the coder image](../coder/README.md), which still
 carries `adam-agent` too.
 

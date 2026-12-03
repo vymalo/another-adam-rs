@@ -2,7 +2,7 @@
 
 For people: [Deploy and check a release](../../../docs/how-to/releases.md), [How a release happens](../../../docs/explanation/how-a-release-happens.md)
 and [Release artifacts](../../../docs/reference/release-artifacts.md). Those pages decide; this one gives the files, the invariants
-to check, the commands and the evidence. The decision is [ADR 0084](../../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md).
+to check, the commands and the evidence. The decision is [ADR 0084](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md).
 Written at `ce99d98` plus this change on 2026-11-27, amended the same day for ANR-1195. The model is vaam-apps/vpay at `master` on 2026-11-27
 (`release-please-config.json`, `.release-please-manifest.json`, `.github/workflows/release-please.yml`,
 `.github/workflows/release.yml`; *verified* by reading them).

@@ -1,8 +1,8 @@
 # adam-store-sqlite
 
 `adam_core::Store` on one SQLite file, for a test harness, a desktop or a client application that
-has no database server ([ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
-decisions 2 and 3; it builds [ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)
+has no database server ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+decisions 2 and 3; it builds [ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)
 decision 3 in the main workspace).
 
 ## Where it sits
@@ -64,8 +64,8 @@ or three statements, the blob references **after** the compare-and-set, so a com
 
 ## The rules are in the database
 
-Schema version 4 ([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
-decision 8, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+Schema version 4 ([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
+decision 8, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 S1, S2, L2): the Rust layer binds parameters, calls one statement and maps rows and errors.
 
 | Rule | Where |
@@ -106,12 +106,12 @@ conversation is a partial unique index. A listing is a keyset page on `(updated_
 `SCHEMA_VERSION` is in `<prefix>meta`. `migrate` is idempotent and refuses a file stamped with a
 **newer** version (`StoreError::InvalidInput`, exit 78) instead of reading a schema this binary
 does not know. It never lowers the stamp. Version 2 adds the journal's `signature` column
-([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2): SQLite has no
+([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) decision 2): SQLite has no
 `ADD COLUMN IF NOT EXISTS`, so the upgrade asks `PRAGMA table_info` and runs the `ALTER TABLE` only
 when the column is missing; a fresh file gets it from its `CREATE TABLE`. Version 4 adds the view and the triggers above (a file of an earlier version gets them from
 `migrate`, which drops and creates them whole; no row changes). Version 3 adds
 `<prefix>runs.last_write_key TEXT`, the idempotency key of the run's last commit ([ADR
-0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 K1, `RunUpdate::write_key`): a commit that carries the key the run's last commit carried, at the
 next version, returns the recorded record and writes nothing. Both a fresh and an old file get it
 from the same `ALTER TABLE`, so the columns end in the same order.
@@ -149,7 +149,7 @@ negative version, a row that vanished). A unique violation on a create is `Alrea
 
 ## Properties against the reference model
 
-Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-sqlite --features stronger --test stronger_properties` (no server needed); `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (one connection: the store refuses a second process on a file); run it with `cargo nextest run -p adam-store-sqlite --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`). Slice T3a adds `tests/stronger_faults.rs`: `adam_store_testkit::store_faults!`, a fault at every store call of a scripted run in both modes (the call failed before it ran, or after, with its acknowledgement lost), the state compared with the model after each and the next call checked, and the property again under skewed clocks; run it with `cargo nextest run -p adam-store-sqlite --features stronger -E 'binary(stronger_faults)'` (`ADAM_TEST_FAULT_SCRIPTS`, `ADAM_TEST_FAULT_MAX_OPS`, and the replay variables in the [testkit README](../adam-store-testkit/README.md)).
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-sqlite --features stronger --test stronger_properties` (no server needed); `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (one connection: the store refuses a second process on a file); run it with `cargo nextest run -p adam-store-sqlite --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`). Slice T3a adds `tests/stronger_faults.rs`: `adam_store_testkit::store_faults!`, a fault at every store call of a scripted run in both modes (the call failed before it ran, or after, with its acknowledgement lost), the state compared with the model after each and the next call checked, and the property again under skewed clocks; run it with `cargo nextest run -p adam-store-sqlite --features stronger -E 'binary(stronger_faults)'` (`ADAM_TEST_FAULT_SCRIPTS`, `ADAM_TEST_FAULT_MAX_OPS`, and the replay variables in the [testkit README](../adam-store-testkit/README.md)).
 
 ## Tests
 

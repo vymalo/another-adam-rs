@@ -6,7 +6,7 @@ For agents: [the invariants, the gates and the evidence](../../.agents/docs/how-
 per run (or per assistant turn), in the chat shape most fine-tuning tools read. Use them to train a small model on what a
 strong model did with adam as its harness. An example is an instruct model that knows Rust and CrateStack and drives
 adam's tools well. The decision is
-[ADR 0087](../decisions/0087-runs-are-exported-as-training-records.md).
+[ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md).
 
 ## Export
 

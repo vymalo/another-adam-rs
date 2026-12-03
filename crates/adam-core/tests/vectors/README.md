@@ -5,7 +5,7 @@ with a `TEST ONLY` line, and the JSON says `"test_only": true`. They are made fr
 make them again; none is used anywhere but in tests.
 
 They are adam's own vectors for the request signature, the value of `Turn-Signature`
-([ADR 0068](../../../../docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01*): a detached,
+([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01*): a detached,
 untagged `COSE_Sign1` over deterministic CBOR.
 
 ## The files

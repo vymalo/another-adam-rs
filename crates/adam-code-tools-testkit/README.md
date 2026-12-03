@@ -2,7 +2,7 @@
 
 The conformance cases every implementation of [`adam-code-tools`](../adam-code-tools/README.md)'s
 `CodeWorkspace` and `CommandWorkspace` must pass, and `DirWorkspace`, the reference implementation over named directories
-([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7).
+([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7).
 
 ## Where it sits
 

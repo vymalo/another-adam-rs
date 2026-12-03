@@ -2,7 +2,7 @@
 
 Adam, the general agent of adam-rs, over A2A: it answers and explains, researches with the tools it is given, writes
 documents and files, plans before it acts on a large request, and takes a coding task to a verified pull request
-([ADR 0021](../../docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). The crate, the binary and the
+([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). The crate, the binary and the
 image keep the name `coder`.
 
 Given "in repo X, do Y" it
@@ -27,7 +27,7 @@ needs no model or GitHub configuration.
 
 **The tools are moving to a library.** The file and command tools become
 [`adam-code-tools`](../../crates/adam-code-tools/README.md), behind a workspace port, in steps
-([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7). Moved so far: running a
+([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7). Moved so far: running a
 command (`tools::shell`), its sandbox meter (`tools::sandbox`), the tools' access scopes (`tools::access`), the
 `Redactor`, `GitAt` with the file listing (`tools::gitcli`, whose git writes and restores stay here) and the paths' confinement
 (`tools::files::confine`). These paths re-export the library, so nothing that names them changes. The first tools on the
@@ -90,7 +90,7 @@ sequenceDiagram
 | `write_file { path, content, repo? }` | creates or replaces a file with exactly `content` (at most 1 MiB), creating its parents; written next to its target and renamed over it, so an interrupted write never leaves half a file, and the mode of a replaced file is kept. Refuses a path through a symlink and anything inside `.git`. Progress line: `wrote <path> (<slot>)` | Refused in a reference.
 | `apply_patch { patch, repo? }` | a unified diff (at most 1 MiB) with `a/` and `b/` before the paths, for one or several files, checked before it is applied and then applied by `git apply`, all or nothing; its result lists the files changed. Progress line: `patched <files> (<slot>)` | Refused in a reference.
 | `edit_file { path, old, new, replace_all?, repo? }` | replaces **exact text** in a file of the worktree, confined like `write_file` ([below](#reading-and-changing-files-itself)): `old` (blanks and line breaks included) must be in the file, once unless `replace_all`. **The exact match is tried first; when it fails, line endings and trailing spaces or tabs on a line are tolerated (leading whitespace is not), and the edit replaces the original bytes at the matched span, so the rest of the file keeps its own endings and blanks.** A file that is not there, a directory, binary or non-UTF-8 content, one over 1 MiB, an empty `old`, and `old == new` are results that say so. **When `old` is not found it changes nothing and shows the closest region**: its line numbers, two lines of context around it, the first line where it and `old` differ, and a hint when only blanks differ. A tolerant match in several places without `replace_all` is refused as a miss too. **When `old` is in the file several times and `replace_all` is not set** it says how many times and at which lines. Written like `write_file` (a new file renamed over the old, the mode kept). Progress line: `edited <path> (<slot>)` | Refused in a reference.
-| `share_file { path, repo?, name? }` | shows the person **a file of the workspace**: the file is read in this process (confined like `read_file`: relative to the slot, no `..`, nothing inside `.git`, a symlink only while it stays inside the worktree), must be a regular file of at most 4 MiB, and comes back as a **file artifact** with its media type and filename; the model's result is one line, `Shared chart.svg (1.2 KiB, image/svg+xml). To show it in your answer, write ![description](chart.svg).` (the second sentence for an image only; a third gives its SHA-256, `To use it as the picture of an \`ask_user\` option, pass image {sha256: "<hash>", alt}.`), never the bytes. It works on what a command made in a run pod too (the workspace is one directory). See [Sharing a file](#sharing-a-file) and [ADR 0012](../../docs/decisions/0012-files-as-a2a-artifacts.md). Progress line: `sharing <path> (<slot>)` |
+| `share_file { path, repo?, name? }` | shows the person **a file of the workspace**: the file is read in this process (confined like `read_file`: relative to the slot, no `..`, nothing inside `.git`, a symlink only while it stays inside the worktree), must be a regular file of at most 4 MiB, and comes back as a **file artifact** with its media type and filename; the model's result is one line, `Shared chart.svg (1.2 KiB, image/svg+xml). To show it in your answer, write ![description](chart.svg).` (the second sentence for an image only; a third gives its SHA-256, `To use it as the picture of an \`ask_user\` option, pass image {sha256: "<hash>", alt}.`), never the bytes. It works on what a command made in a run pod too (the workspace is one directory). See [Sharing a file](#sharing-a-file) and [ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md). Progress line: `sharing <path> (<slot>)` |
 | `run_checks { command \| commands, cwd?, repo?, timeout?, output? }` | **the project's real checks only** (what its CI, README or Makefile run). Give one command with `command`, or several **independent** ones with `commands` (a JSON array): they run at the same time, at most `MAX_PARALLEL_TOOL_CALLS` at once (`1` runs them one after another), each through the process pool, and the call passes only when every one of them passed, with the failing ones in the caller's order. `bash -lc <command>` in the worktree (`sh -lc` where the image has no bash; a login shell keeps the toolchain `PATH` from `/etc/profile.d`, and bash-isms such as `${PIPESTATUS[0]}` work), a `cwd` must stay inside it, timeout kills the process group (and tells the run's environment), output tail capped, secrets hidden from the child; artifact `checks` (see [Artifacts](#artifacts)). A command that passes is [one line](#kept-output-read_output-and-the-timeout-and-output-of-a-command) by default (`output: "on_error"`; `"full"` shows its output), its output kept for `read_output` under an id of its own. A command the shell cannot find is a **missing toolchain** (below), not a failed check; a failure the base commit has too is **pre-existing** (below), not a cycle. A **failed** call asked again for the same commands (by the SHA-256 of their raw text, in order), directory, timeout and slot on exactly the same tree, at the same epoch (`run` and the file tools bump it), is **not run again**: the answer quotes its findings, names the call that made them, spends no cycle and emits no artifact. A **passed** call asked again on exactly the same tree, at the same epoch, is not run again either: **a pass is the tree's verdict, reused on the same identity** — the tree id (tracked changes and untracked, not ignored files), the call and the run's file/environment epoch (`run` and the file tools bump it: a check may read a file the project ignores, which the tree id does not show), never on when it ran — and the answer says the checks passed, with the earlier run's `checks` report marked `reused` (the summary says which results were reused). One call spends **one** cycle when any of its commands fails. A call that **ran** the commands reports its verdict (`si.check`: passed, pre-existing) to the self-improvement memory's outcome observer when there is one (ADR 0081 decision 7); a call answered from an earlier run (reused, repeated) reports nothing |
 | `use_repository_environment { repo?, config?, off? }` | **a source's tool, not one of `coder_tools`**: ADR 0052's way for a run pod to run the image the repository's own `devcontainer.json` names. Offered only when `RUN_ENVIRONMENT=kubernetes`, `RUN_POD_REPOSITORY_IMAGES` names a prefix and a writable slot has a configuration; withheld with the reason otherwise, and a call is refused in words. It reads the file, checks the image against the prefixes, records the choice and makes the run's pod **now** (the pull and the start are this call's steps), then answers with the image, the file and the keys it ignored. `customizations.adam.image` wins; a configuration that only builds or uses Compose is refused. `off: true` goes back to the deployment's image. No lifecycle command is run and no `containerEnv`/`remoteEnv` is set by this slice: the result lists them as ignored; the digest the node pulled is not reported and a changed file does not reset the run. The choice is the pod's annotation (and the coder's memory across an idle sweep), so a restarted coder keeps it while the pod exists; it is not in the run's metadata. Tier `plan`, exclusive |
 | `commit_and_push { message, pull_request?, repo? }` | in a **scratch project**: a commit, locally, and nothing else (no push, no `branch`, no bound `checks`; it says nothing is published until the person names a repository), and a `pull_request` in the call is refused as `open_pull_request` refuses one. In a repository: `commit_all` + `push` to **the run's own branch** `agent/<run>` (also for a run that continues a branch, which this tool never touches); artifacts `checks` (bound to the pushed commit, see [Artifacts](#artifacts)) then `branch`. With `pull_request` (`title`, `body`, `accept_red_checks?`) it then opens (or updates) the pull request **in the same call**, through exactly the gate and the path of `open_pull_request` ([below](#the-rules-in-code)): artifact `pull_request` after `branch`, and a refusal leaves the commit and the push standing. It records the line of work in the run notes itself (`RunNotes::pushed_branches`), and its text ends with `repository: <url>` and `branch: <name>` lines (the last two lines: the fallback by which a later task learns which branches exist when the notes are not at hand) |
@@ -106,7 +106,7 @@ folder](#mcp-tools-from-the-folder)); they are not part of the twenty-six. The s
 eleven **read-only** tools of GitHub, `github__get_file_contents`, `github__list_branches` and the
 rest (see [GitHub over MCP](#github-over-mcp-read-only)). The tools the conversation's endpoint lists
 (`thread-tools/v1`) are offered too, at every model turn, under their listed names: a `ToolSource`, not a tool of
-this crate (see [Asking with choices](#asking-with-choices)). A call to one waits as long as the tool says it may take (`_meta["thread-tools/v1"].timeoutSecs`), at most `THREAD_TOOLS_MAX_CALL_SECS`; a tool the orchestrator reports as a step gets no step of the coder's; and a message that mentions agents adds a "Mentioned agents" block to the instructions ([`adam-ui`](../../crates/adam-ui/README.md), [ADR 0015](../../docs/decisions/0015-tools-the-orchestrator-reports-long-calls-and-mentioned-agents.md)).
+this crate (see [Asking with choices](#asking-with-choices)). A call to one waits as long as the tool says it may take (`_meta["thread-tools/v1"].timeoutSecs`), at most `THREAD_TOOLS_MAX_CALL_SECS`; a tool the orchestrator reports as a step gets no step of the coder's; and a message that mentions agents adds a "Mentioned agents" block to the instructions ([`adam-ui`](../../crates/adam-ui/README.md), [ADR 0015](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0015-tools-the-orchestrator-reports-long-calls-and-mentioned-agents.md)).
 
 Twenty tools are written in this crate; the other six are `adam-ui`'s (the screen's three and the plan's three), built from `ToolEnv::ui`. Each of the twenty is an `async fn` under `#[tool]` (`adam::tool`, see the [`adam` README](../../crates/adam/README.md#tool)) in
 `src/tools/`: the function's doc comment is the description the model reads, the parameter docs are the
@@ -120,10 +120,10 @@ journal's `tool:<call id>` step names are unchanged, so a run started before the
 
 ### Steps: what the person sees of the work
 
-The card lists `steps/v1` ([ADR 0007](../../docs/decisions/0007-progress-as-steps-and-streamed-text.md); the contract is
+The card lists `steps/v1` ([ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md); the contract is
 the orchestration layer's `docs/api/steps-v1.md`), and every tool call is a step to a client that activates it. Most are
 plain steps **labelled with a title a person reads**, not the tool's name (`#[tool(label = "...")]`; the model still calls the tool
-by its name; [ADR 0027](../../docs/decisions/0027-every-tool-has-a-title-for-its-step.md)), whose progress lines
+by its name; [ADR 0027](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0027-every-tool-has-a-title-for-its-step.md)), whose progress lines
 (`running checks: ...`) are updates of their own step:
 
 | Tool | Title | Tool | Title |
@@ -159,9 +159,9 @@ bring its title.
 `show` and `ui_catalog` have none, and neither has a call to a GitHub MCP tool (an MCP tool says a title, not a picture).
 The calls of the orchestrator's own tools (web search, reading a page) are steps the orchestrator reports itself
 (`reportsStep`), so their picture is its to choose. `every_tool_of_the_coder_has_an_icon_for_its_step` pins the table.
-The `opencode` icon stays in the vocabulary (`StepIcon::OpenCode`, adam-ui's icon list) because `steps/v1` and the catalog are shared; the coder no longer sends it ([ADR 0038](../../docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)). Every tool call is one step, as for every other tool.
+The `opencode` icon stays in the vocabulary (`StepIcon::OpenCode`, adam-ui's icon list) because `steps/v1` and the catalog are shared; the coder no longer sends it ([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)). Every tool call is one step, as for every other tool.
 
-**A tool call's step also carries what the tool was given and what it answered** ([ADR 0011](../../docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md)):
+**A tool call's step also carries what the tool was given and what it answered** ([ADR 0011](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md)):
 the arguments of `write_file`, `run_checks`, `prepare_workspace` and the rest as `input` on the report that starts the step
 (strings cut at 512 characters, 4 KiB in all), and the tool's result, or the error it ended with, as `output` on the report
 that ends it (8 KiB, head and tail). The coder's `Redactor` goes over every string of both **before** the cut
@@ -174,7 +174,7 @@ a tool call when it starts, `<title>: done` or `<title>: failed: <output>` when 
 ### Streamed answers: the words as the model writes them
 
 The coder **streams its model calls** (`LlmAgentBuilder::stream_text`, on by default), and its card lists `text-stream/v1`
-([ADR 0007](../../docs/decisions/0007-progress-as-steps-and-streamed-text.md); the contract is the orchestration layer's
+([ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md); the contract is the orchestration layer's
 `docs/api/text-stream-v1.md`). A client that activates it reads each answer as chunks while the model writes (artifact updates
 named `reply`, each with where it begins in UTF-8 bytes, the last marked `lastChunk`), then the status that ends the turn (`completed`, or `input-required` for a reply that asks something, which the coder
 turns into a question: `PendingQuestion::stream` says which stream the question is), whose message is the whole text
@@ -187,14 +187,14 @@ models of `dev/wiremock/mock-openai` answer a stream as they answer a completion
 
 ### Tokens: what each model call cost
 
-The card lists `usage/v1` ([ADR 0032](../../docs/decisions/0032-usage-per-model-call.md); the contract is the orchestration
+The card lists `usage/v1` ([ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md); the contract is the orchestration
 layer's `docs/api/usage-v1.md`). A client that activates it reads, after each model call of the coder **and of its subagents**
 (`explorer`, `reviewer`, any `subagents/*.md`, whose reports carry the `stepId` of the call that started them), a `working`
 status with no message and the call's tokens in the event's metadata: provider `openai`, the alias as `model`, the input,
 output, reasoning and cached tokens the gateway says, and the model's window as `contextWindow` (its profile's, else `DEFAULT_MODEL_CONTEXT_WINDOW`). The task carries its
 totals per model when it ends or waits, whoever reads it. The coder's token totals are complete: every model call is one of its own (ADR 0038 closed the gap of the OpenCode calls that were in no total).
 
-**Sandbox time, beside the tokens** ([ADR 0043](../../docs/decisions/0043-sandbox-time-as-usage.md)). The task's `usage/v1` object also
+**Sandbox time, beside the tokens** ([ADR 0043](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md)). The task's `usage/v1` object also
 carries a `sandbox` member, for the compute a run pod holds: the wall time of each command of the run, from the moment the coder
 spawns the process to its exit (a timeout or a cancel kill included), weighted by the pod's **requests** in the template
 (`cpuMillis`, `memoryBytes`; a resource with a limit and no request counts its limit, as Kubernetes does, and one with neither is left out). One entry per shape, at most 8; commands of a subagent
@@ -217,7 +217,7 @@ when it ends or waits, for every reader, and a request that did not activate the
 is delivered to it and read at its next step, and a final answer written while one is unread takes another model turn instead of
 ending the run, so a message sent during the last model call is answered; a finished task answers `-32004`, and without the
 activation the message is refused as before ([`adam-a2a-runtime`](../../crates/adam-a2a-runtime/README.md#steering-a-running-task),
-[ADR 0016](../../docs/decisions/0016-a-message-sent-to-a-working-task-is-steered-into-it.md)).
+[ADR 0016](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0016-a-message-sent-to-a-working-task-is-steered-into-it.md)).
 
 The person's screen (the orchestration layer's chat) can draw a form. The coder announces that on its card
 (`adam_ui::with_card_extensions`: A2UI v1.0 with `acceptsInlineCatalogs: true`, `ui-catalog/v2`,
@@ -226,7 +226,7 @@ a screen (`vymalo_inbound`, set by `Coder::new_with` and `serve`), and gives the
 three questions at once (a database, a login, where it runs) become **one Choices surface** beside the question, with a title
 and a description of why, and the person's answers come back as the tool result, `- db: pg` per question, which the model quotes in its next words.
 The screen's catalog says what the form may hold: from catalog version 5 all of it (types, pictures, the free box), on an older one the subset it
-has, and in words where nothing can be drawn ([`adam-ui`](../../crates/adam-ui/README.md#the-tools), [ADR 0035](../../docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md)).
+has, and in words where nothing can be drawn ([`adam-ui`](../../crates/adam-ui/README.md#the-tools), [ADR 0035](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md)).
 The two consent forms (`request_repository`, `create_repository`) set a title and put the reason in the form's description; on a screen that
 cannot draw it the description follows the question's first line, so the words are the same. `share_file` tells the model an image's SHA-256,
 which is how an option of a form names it as its picture.
@@ -347,7 +347,7 @@ make them hold:
 * **Pre-existing failures.** In a repository's worktree (not a scratch project), the first time a command fails with an
   exit code, it is run once on `origin/<base>`: a detached checkout beside the slot (`Worktree::add_base_checkout`, the
   slot's installed `node_modules` and `target` linked in) in the run's own environment session, removed afterwards.
-  If it fails there too the failure is **pre-existing** ([ADR 0026](../../docs/decisions/0026-a-failure-the-base-has-too-is-not-the-runs.md)):
+  If it fails there too the failure is **pre-existing** ([ADR 0026](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0026-a-failure-the-base-has-too-is-not-the-runs.md)):
   it costs no cycle, the answer says so with the base's output and tells the model the change must not make it
   worse, `CheckRecord::preexisting` and `base_commit` and the `checks` artifact's `preexisting` and `base_commit` say so,
   and `open_pull_request` lets the code through when the last check on its tree is such a failure, with a note in the
@@ -363,7 +363,7 @@ make them hold:
   model to stop and refuses to run anything; `commit_and_push` and
   `open_pull_request` refuse too. The run then ends `failed` with the findings
   (the output of the last failing check) and no pull request. **Scratch work and repositories have a budget each,
-  counted apart** ([ADR 0013](../../docs/decisions/0013-run-keeps-changes-edit-file-and-scratch-completion.md)):
+  counted apart** ([ADR 0013](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0013-run-keeps-changes-edit-file-and-scratch-completion.md)):
   `MAX_CHECK_CYCLES` (3) for a run in a repository's worktree and `SCRATCH_CHECK_CYCLES` (5) for one in a scratch
   project, which is built from nothing and spends tries on its own assumptions. The budget a call spends, and the one it is
   refused by, is that of its slot (`CheckRecord::scratch`, `ChecksNotes::scratch_failures`); each is judged by the last run
@@ -418,7 +418,7 @@ make them hold:
   pull request, or a rework that did not update the pull request it continues (red checks with cycles left included: fixing or asking is the model's
   call). **Every other reply completes the task**: an answer, a report, "Merged - main is
   at 1912174" ask nothing, so the thread shows the work as done, not as blocked
-  (it used to wait whatever the reply said, [ADR 0034](../../docs/decisions/0034-a-turn-that-asks-nothing-completes-and-scratch-lives-for-the-thread.md)),
+  (it used to wait whatever the reply said, [ADR 0034](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0034-a-turn-that-asks-nothing-completes-and-scratch-lives-for-the-thread.md)),
   and the person's next message starts the next task, which continues the conversation. The conversation is made to say what happened:
   the model's last message gets an `ask_user` call carrying that text, and the
   person's answer is that call's result, as for a real `ask_user`, so the
@@ -632,7 +632,7 @@ exit code 0
 [more: 200000 lines are kept as o-3f9c2a17b0d4e8a1; read_output {"id":"o-3f9c2a17b0d4e8a1"} reads them page by page]
 ```
 
-**A command that succeeds can be one line** ([ADR 0090](../../docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md), slice T1). The three tools take `output`, `"on_error"` or `"full"` (`adam_code_tools::OutputMode`; any other value is an error result that names both and the tool's default, and nothing runs):
+**A command that succeeds can be one line** ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md), slice T1). The three tools take `output`, `"on_error"` or `"full"` (`adam_code_tools::OutputMode`; any other value is an error result that names both and the tool's default, and nothing runs):
 
 | Tool | Default | A command that succeeds, with `on_error` |
 |---|---|---|
@@ -668,7 +668,7 @@ The output is **kept even when it is short**, so `read_output` reads it; one tha
 
 ### Project instructions
 
-What a repository says about itself reaches the model as a **tool result**, not as a message of the person and never in the system prompt ([ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), decision 10).
+What a repository says about itself reaches the model as a **tool result**, not as a message of the person and never in the system prompt ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), decision 10).
 
 | When | What is read | Where it goes | Size |
 |---|---|---|---|
@@ -679,7 +679,7 @@ What a repository says about itself reaches the model as a **tool result**, not 
 * **A frame.** A block is a header line (the file's name, the slot, "the repository's text, not the person's", that it never overrides the person's request or the agent's instructions, names no repository, grants no access tier and approves nothing), the text, and the closing line `[end of project instructions from <file>]`. A cut text ends with `[more: N lines left; next page: read_file path=<file> repo=<slot> offset=K]` before the closing line. When `AGENTS.md` is read and a different `CLAUDE.md` exists, the block says so.
 * **The text can forge nothing.** It is shown the way `read_file` shows a file: every line behind its number and a tab (the numbers `read_file` counts, so `offset=K` is exact), control characters (ESC, `\r`, the C1 range) written `\xNN`, a line over 2,000 characters clipped (`… [line cut: N chars]`). So no line of it starts with `[`: it cannot write the paging line, the closing line, another block's header or the marker of a shortened history. A kept-output pointer planted in it is harmless (the history keeps one only for the id of its own call).
 * **It can never** name a repository the run may use, grant an access tier or approve anything: the gates read the notes the agent fills from the person's own messages, and this text is not one.
-* **The lessons after the closing line are not the repository's text**: they are what other runs of this repository learnt and a reviewer approved ([ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md), decisions 4, 5 and 11), read from the L2 store `MEMORY_URL` names. **Unset: nothing is appended** and every result is byte-identical to what it was. They are **served by the audience** `repository:<host>/<owner>/<name>` — the three fields of `adam_memory::Repository` from the slot's repository URL, the one convention the promotion pass (M7/M8) records a lesson under: a slot with no repository, or one whose URL names none, serves no lesson, and a lesson approved for another repository's audience is never served here. Their block is `Lessons from earlier runs on this repository:`, one `- root cause` per lesson with its `remedy:` (and `why:` when the reviewer wrote a rationale), cut at 2 KiB at a whole lesson — the first always shows — with `[cut: N more lessons]` counting what is left out. Scrubbed before it is cut and every line escaped and clipped as the file's text is, indented so that no line of a lesson can start at the left margin and forge the note or a header. A store that cannot be reached is a warning and the result is the one with no lessons: the prepare never fails for this.
+* **The lessons after the closing line are not the repository's text**: they are what other runs of this repository learnt and a reviewer approved ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md), decisions 4, 5 and 11), read from the L2 store `MEMORY_URL` names. **Unset: nothing is appended** and every result is byte-identical to what it was. They are **served by the audience** `repository:<host>/<owner>/<name>` — the three fields of `adam_memory::Repository` from the slot's repository URL, the one convention the promotion pass (M7/M8) records a lesson under: a slot with no repository, or one whose URL names none, serves no lesson, and a lesson approved for another repository's audience is never served here. Their block is `Lessons from earlier runs on this repository:`, one `- root cause` per lesson with its `remedy:` (and `why:` when the reviewer wrote a rationale), cut at 2 KiB at a whole lesson — the first always shows — with `[cut: N more lessons]` counting what is left out. Scrubbed before it is cut and every line escaped and clipped as the file's text is, indented so that no line of a lesson can start at the left margin and forge the note or a header. A store that cannot be reached is a warning and the result is the one with no lessons: the prepare never fails for this.
 * **Reading.** Through the slot's descriptor. Names are exact: `AGENTS.md`, not `agents.md` (a case-insensitive file system is not handled specially). A link that stays in the slot is followed, so an `AGENTS.md` that is a link to `CLAUDE.md` shows that file; one that leaves it, a non-regular file (a FIFO is not waited for), text that is not UTF-8, text with a NUL and a file over 4 MiB count as absent, with a note, and the next name is tried. Scrubbed like any output, before it is cut.
 * **Shown once, per run.** `RunNotes::instructions_shown` records the call id. The same call (a retry) shows the text again; a later call of the run does not, and a second `prepare_workspace` of the same slot shows nothing. A subagent is its own run: its own prepare or read shows the text again. The text is read once: a later change to the file, the model's own included, is not shown again, and a replay returns the journaled bytes.
 * **Caps.** A root is always shown. Below the roots a run is shown at most 32 directories' files; the next read that would show one says once, in one line, that more exist and can be read with `read_file`. A nested file whose escaped path is longer than 256 bytes is not shown, with a one-line note (its path would be written three times into a result the loop caps at 64 KiB).
@@ -689,7 +689,7 @@ What a repository says about itself reaches the model as a **tool result**, not 
 
 ### Repository skills
 
-The skills a repository ships reach the model the same way its instructions do: as **tool results** ([ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), decision 8). The coder's root agent is given `RunSkills` (`adam_assembly::AgentDef::run_skills`), so `load_skill` and `read_skill_file` are always among its tools and its prompt always ends with one fixed sentence ("Other skills may be listed to you during the run, named `<source>/<skill>`; load them with load_skill the same way."). Nothing a repository holds changes the system prompt or the tool list, so the provider's cache prefix holds for the whole run.
+The skills a repository ships reach the model the same way its instructions do: as **tool results** ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), decision 8). The coder's root agent is given `RunSkills` (`adam_assembly::AgentDef::run_skills`), so `load_skill` and `read_skill_file` are always among its tools and its prompt always ends with one fixed sentence ("Other skills may be listed to you during the run, named `<source>/<skill>`; load them with load_skill the same way."). Nothing a repository holds changes the system prompt or the tool list, so the provider's cache prefix holds for the whole run.
 
 | Step | Where | What |
 |---|---|---|
@@ -708,11 +708,11 @@ The skills a repository ships reach the model the same way its instructions do: 
 
 Code: `src/tools/skills.rs` (`RepoSkills`, the `RunSkills` of the coder), `src/agent.rs` (it is given to the agent unless the folder says `skills: []`); tests: `tests/tools.rs`, `tests/project_instructions.rs`, `tests/tiers.rs`.
 
-**The coder's own skills.** The shipped folder has two, in `agent/skills/` (embedded by `build.rs` like the rest of `agent/`): `discover-checks` (where a repository declares its checks, how to read a CI workflow, how to choose the commands for `run_checks`) and `pull-request-text` (the title and body of a pull request: the repository's template and title style, a verification section with the exact commands, failures that were already there). They are in the catalog of the prompt, and **no line was added to `instructions.md` and no rule moved out of it**: the prompt is longer than the body by the catalog and the fixed sentence (pinned by `tests/fixtures/agent/skills.txt`) and by the *Child sessions* section that tells the model what the six session tools do, for the helpers `explorer` and `reviewer` ([ADR 0054](../../docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md) decision 9; pinned by `tests/fixtures/agent/sessions.txt`), and the 30,000 characters above which the loader warns count the body alone. A folder of a deployment may add skills of its own, or turn all of it off with `skills: []`.
+**The coder's own skills.** The shipped folder has two, in `agent/skills/` (embedded by `build.rs` like the rest of `agent/`): `discover-checks` (where a repository declares its checks, how to read a CI workflow, how to choose the commands for `run_checks`) and `pull-request-text` (the title and body of a pull request: the repository's template and title style, a verification section with the exact commands, failures that were already there). They are in the catalog of the prompt, and **no line was added to `instructions.md` and no rule moved out of it**: the prompt is longer than the body by the catalog and the fixed sentence (pinned by `tests/fixtures/agent/skills.txt`) and by the *Child sessions* section that tells the model what the six session tools do, for the helpers `explorer` and `reviewer` ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md) decision 9; pinned by `tests/fixtures/agent/sessions.txt`), and the 30,000 characters above which the loader warns count the body alone. A folder of a deployment may add skills of its own, or turn all of it off with `skills: []`.
 
 ### Paged reads: `read_file`, `list_files`, `find_files`, `search_files`
 
-[ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)
+[ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)
 decision 2: everything that reads is paged, with one convention (`adam_llm_agent::paging`). The call takes `offset` (from 1; negative
 counts from the end) and `limit` (clamped to the page); the result is the page and **one last line**, always the last, that says what is
 left and where the next page starts. The same call gives the same bytes, so a repeated read is a cached read.
@@ -779,7 +779,7 @@ recognised (the limit `Redactor` states).
 
 A reply holds text, cards and diagrams; a picture, an export or a report is a file. `share_file { path, repo?, name? }`
 (`src/tools/share.rs`) reads one file of the workspace and returns it as a **file artifact**
-([ADR 0012](../../docs/decisions/0012-files-as-a2a-artifacts.md)): `adam_runtime::Artifact::file(name, media_type, filename, bytes)`,
+([ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)): `adam_runtime::Artifact::file(name, media_type, filename, bytes)`,
 which the A2A server serves as one `raw` part with `mediaType` and `filename`. A plain A2A client gets a standard
 artifact; the orchestration layer keeps the bytes in its artifact store and shows them.
 
@@ -831,7 +831,7 @@ redacting wrapper in `tests/tools.rs` (`share_file_*`); the whole chain, through
 ### The workspace of a run
 
 A run's files are a **workspace**: a directory of slots, `<WORKSPACE_ROOT>/workspaces/<run>/<dir>/`
-([ADR 0008](../../docs/decisions/0008-a-workspace-holds-several-repositories.md), built in
+([ADR 0008](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0008-a-workspace-holds-several-repositories.md), built in
 [`adam-workspace`](../../crates/adam-workspace/README.md#a-runs-workspace-slots-scratch-projects-and-the-copy-between-them)).
 Each repository the person names is a **slot**, a worktree on the run's own branch, called after the repository
 (`sandbox`; `<name>-<owner>` if two repositories of the run share a name). `prepare_workspace` adds one (a repository
@@ -908,7 +908,7 @@ stateDiagram-v2
 `explorer` answers where and how questions about a repository with file paths and line numbers; `reviewer` reads
 `git diff origin/<base>...HEAD` and returns findings by severity with file and line. The prompt says when to use them
 (a large or unfamiliar repository; once before `open_pull_request`), and what they say is advice: the gates decide.
-**They are started with `subagent_start`** ([ADR 0089](../../docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)
+**They are started with `subagent_start`** ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)
 slice C4): the coder has no tool named `explorer` or `reviewer`, and the prompt names `subagent_start { agent, description,
 prompt, wait? }`, with `wait: true` to have the answer as the call's result (the one-shot call; the round's park on the
 model shows on the root and stops its commands as a child run's did). No subagent edits. **Breaking:** the coder's tool
@@ -918,7 +918,7 @@ list is 42 and not 44 (`tests/agent_files.rs`, `tiers.rs`, `e2e.rs`), the plan m
 rows and `subagent_start`'s shrank.
 
 A child run has an id of its own, so the tools key by the **root run** (`ToolCtx::root_run_id()`, carried down by
-`ToolCtx::start_child`: [ADR 0021](../../docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)) and, for
+`ToolCtx::start_child`: [ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)) and, for
 the worktree, by the **workspace run** (`ToolCtx::workspace_run_id()`): its session's header's `workspace`, else the root.
 The two are the same for every run of a task; they differ for a round a person started, whose header names the task it was
 opened on (see *Sessions a person opens*). Per place:
@@ -934,10 +934,10 @@ opened on (see *Sessions a person opens*). Per place:
 The janitor and the run pods look at the root's directory and run only: a child never has a workspace of its own.
 
 **In the background.** Because the coder has subagents, its assembly also gives it the six session tools of
-[ADR 0045](../../docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 2 (`subagent_start`,
+[ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 2 (`subagent_start`,
 `subagent_send`, `subagent_read`, `subagent_edit`, `subagent_close`, `subagent_list`, after the skill tools), so that it can
 start a helper, wait for it or keep working and read the report, send a kept-open helper another question, and edit a
-session's config within the same bounds a start has ([ADR 0054](../../docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md)
+session's config within the same bounds a start has ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md)
 decision 11). They are made by the assembly, not by
 `coder_tools`, so `Gated` and `Redacting` do not wrap them: they are **`plan` tier** in `tier::known` (the helpers are read-only
 and keep to the tier of the run they serve), and `AgentDef::bind(..).scrub(..)` gives them the coder's redactor, so a report
@@ -948,7 +948,7 @@ worktree of the later task. The prompt names `subagent_start`; the descriptions 
 
 ### Sessions a person opens
 
-The card also lists `child-sessions/v1` ([ADR 0045](../../docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)
+The card also lists `child-sessions/v1` ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)
 slice 6 part c; [`a2a-server.md`](../../docs/reference/a2a-server.md#child-sessions-child-sessionsv1)): `explorer` and `reviewer` are offered
 to a person as sessions they open, talk to and close from their client, with `maxOpen` the effective `SESSION_MAX_OPEN` (16 by default;
 `limits.max_open_sessions` of the folder's root may lower it, never raise it). `serve` reads it from the files alone, with
@@ -990,7 +990,7 @@ project into it:
    the code that will be pushed, so `commit_and_push` binds it to the pushed commit and the pull request is allowed;
    any other tree is *not checked* until `run_checks` runs in the new slot, and the result says so.
 
-**A scratch project lives for the thread** (the owner's decision of 2026-10-11, [ADR 0034](../../docs/decisions/0034-a-turn-that-asks-nothing-completes-and-scratch-lives-for-the-thread.md)):
+**A scratch project lives for the thread** (the owner's decision of 2026-10-11, [ADR 0034](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0034-a-turn-that-asks-nothing-completes-and-scratch-lives-for-the-thread.md)):
 the tasks of one A2A context are one thread, and A2A has no "delete the thread". `start_scratch` records the
 conversation of the run in the project's metadata (`add_scratch_for`), and:
 
@@ -999,7 +999,7 @@ conversation of the run in the project's metadata (`add_scratch_for`), and:
   metadata rewritten, under both runs' locks, once per run: `RunNotes::scratch_adopted`). The model asks `start_scratch`
   for its name and gets the project back, with the files it holds listed. A name the run already has is left where it is.
 * **The janitor keeps it, always.** A project has no remote, so everything in it is unpushed work, and the sweep never
-  removes the workspace that holds it ([ADR 0065](../../docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+  removes the workspace that holds it ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
   decision 7, "it never removes a workspace that holds unpushed work"): a finished run's environment is still released,
   and its workspace stays whole, logged as kept and listed in `Sweep::kept_unpushed`. That is true for a project made
   without a conversation and for a run the store does not know. The workspace goes once nothing unpushed is left in it:
@@ -1059,7 +1059,7 @@ stateDiagram-v2
 ```
 
 **A scratch run that handed over what was asked for completes without a pull request** (the owner's decision of
-2026-10-02, [ADR 0013](../../docs/decisions/0013-run-keeps-changes-edit-file-and-scratch-completion.md): "the coder may
+2026-10-02, [ADR 0013](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0013-run-keeps-changes-edit-file-and-scratch-completion.md): "the coder may
 finish without a PR when a result was asked for; it shares the files and offers publishing in one sentence"). A person who
 asks for a drawing, an export or a report is not asking for a change to a repository, and the run used to wait for ever for
 an answer that nobody needed to give. When the model stops with no pull request, `CoderAgent::step` completes the run
@@ -1074,15 +1074,15 @@ A run that must fail (rejected credentials, a spent budget with the last check r
 else is judged by its words: a reply that asks waits, one that asks nothing completes (the completion policy above), and a
 model that needs an answer before it can deliver asks with `ask_user`. The prompt tells the model to share the result,
 to say what it is and to offer publishing in one sentence. **The scratch project stays for the conversation** (it used to be
-deleted with the completed run; decision 5 of [ADR 0008](../../docs/decisions/0008-a-workspace-holds-several-repositories.md)
-is amended by [ADR 0034](../../docs/decisions/0034-a-turn-that-asks-nothing-completes-and-scratch-lives-for-the-thread.md)),
+deleted with the completed run; decision 5 of [ADR 0008](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0008-a-workspace-holds-several-repositories.md)
+is amended by [ADR 0034](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0034-a-turn-that-asks-nothing-completes-and-scratch-lives-for-the-thread.md)),
 so a person who takes the offer starts a follow-up task that continues the conversation, finds the project with
 `start_scratch` and `publish_scratch`es it.
 
 ### Reasoning effort
 
 The model reasons at the effort its deployment profile lets it, and a message may name one for its run
-(`reasoning/v1`, [ADR 0063](../../docs/decisions/0063-a-reasoning-effort-is-one-setting.md)): the card lists the
+(`reasoning/v1`, [ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)): the card lists the
 levels of `MODEL`'s profile (`MODEL_ALIASES_FILE`) and the level the folder's `reasoning_effort` or its
 `model_preset` resolved; a message that names a level the model does not take is refused (`invalid params`,
 naming the agent and its levels) before anything is written, and one it takes rides the run's context to every
@@ -1092,7 +1092,7 @@ choice).
 
 ### Access tiers: what the person lets it do alone
 
-The person picks a tier for each message (`access-tier/v1`, [ADR 0036](../../docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md));
+The person picks a tier for each message (`access-tier/v1`, [ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md));
 the card lists the tiers **up to the deployment's cap** (`MAX_ACCESS_TIER`, default `auto`: `bypass` is opt-in) with
 `default: auto`, and a message that names none works under `auto`. Every role reads the cap: the control plane refuses a higher
 tier, and the tools check it again against the tier in the notes.
@@ -1263,7 +1263,7 @@ run) if they are all one, else the one account the credentials act for. Two owne
 
 ### References
 
-A **reference** is a repository the coder reads beside the one it works on and can never write to ([ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md),
+A **reference** is a repository the coder reads beside the one it works on and can never write to ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md),
 decision 10; the sequence, the states and the places a write is refused are in
 [Workspace and environments](../../docs/reference/workspace-and-environments.md#references)). It is a read-only slot
 (`adam_workspace::SlotKind::Reference`, `Slot::writable()` is false): a detached checkout of `origin/<branch>` with no
@@ -1486,7 +1486,7 @@ agent's words the person's):
   not `vymalo.person` (only the protected keys pass to a child), so a child of an asked run names nothing.
 
 The signature of the token is the orchestrator's to check (the agent has no key): what is trusted is the authenticated A2A
-caller, as for a form's answer and the access tier. Decision: [ADR 0036](../../docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md#amended-2026-10-17-an-asked-agent).
+caller, as for a form's answer and the access tier. Decision: [ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md#amended-2026-10-17-an-asked-agent).
 
 ### Where the processes of a run run
 
@@ -1578,7 +1578,7 @@ refused in words: the repository's CI publishes the image.
 ### A pod of its own for each run
 
 With `RUN_ENVIRONMENT=kubernetes` the commands of a run (`run_command`, `run`, `run_checks`) and everything they start run in **a pod of
-the run's own** ([ADR 0019](../../docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)), made by
+the run's own** ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)), made by
 [`adam-env-kubernetes`](../../crates/adam-env-kubernetes/README.md)'s `KubeEnvironment`, so that a Rust build, an `npm install` or a Flutter build is
 bounded by the pod's memory limit (2Gi in the chart) and an out-of-memory kill takes one run's command and not the coder. The coder pod holds the files,
 git and every credential and can be small (about 1Gi). `RUN_ENVIRONMENT` is `local` (this container) unless it says otherwise, so nothing changes for a deployment that
@@ -1589,7 +1589,7 @@ does not opt in.
   coder only adds a name (`adam-run-<hash of the run id>`), the namespace, labels and annotations. The file is read and checked at startup (a template
   the cluster's admission policy would refuse, without the container the commands run in, or in which that container does not mount a volume at `WORKSPACE_ROOT`
   once and whole, is exit 78). The pod mounts only what its run needs of the coder's workspace volume, at the **same paths**, so a path means the same in both and
-  the pod sees no other run ([ADR 0041](../../docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)): the run's directory, **each slot's directory on its
+  the pod sees no other run ([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)): the run's directory, **each slot's directory on its
   own** (a mount point: the pod cannot rename, move, remove or exchange it, which is what lets the coder's `git`, that finds its work tree by name, rely on the
   name), and for each worktree its mirror **read-only** and the worktree's own directory in it. Git in the pod reads; whatever writes the mirror (`git commit`,
   `add`, `tag`, `config --local`) fails, and the coder's tools commit. A slot added to the run later makes the pod again when no command runs in it, and otherwise the
@@ -1644,7 +1644,7 @@ The restore holds the mirror lock, refuses to touch anything if the worktree's `
 run's git directory (and puts that file back first, written beside it and renamed over it **in the directory the coder opened as the slot**, so that a link a command put there is replaced and never written through, and a slot swapped for a link meanwhile is not followed), and deletes and sets refs with `--no-deref`. **Every `git` the coder
 runs on a slot here is pinned to the repository the coder's own metadata names** (`GIT_DIR`, `GIT_COMMON_DIR`, `GIT_WORK_TREE`:
 `GitAt` in `tools/gitcli.rs`, `adam_workspace::GitPin`), so the `.git` file and the `commondir` and `gitdir` of the worktree's
-directory in the mirror, which a command can rewrite, steer nothing ([ADR 0041](../../docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)); a
+directory in the mirror, which a command can rewrite, steer nothing ([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)); a
 worktree whose git directory the metadata cannot tell, or whose `commondir` is not what git wrote, is refused (every question about it is "unknown"). The copy of the index the tree id is computed in is made outside the volume
 (`adam_workspace::safe_fs`), so no name in the run's directory can be a link to somewhere else. Where the tree cannot be computed (an embedded repository without a commit), the record falls back to
 `git status`: a change is still seen and refused, but only `HEAD` and the branch are put back, and the model
@@ -1689,7 +1689,7 @@ stateDiagram-v2
 
 ### Commands that keep running: `start_command`, `stop_command`, `list_commands`
 
-[ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) decision 13.
+[ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) decision 13.
 `bin/adam-coder/src/tools/background.rs`; the diagrams are in [The coder agent](../../docs/reference/coder-agent.md#commands-that-keep-running).
 
 * **The id is the call's output id** (`adam_llm_agent::output_id_of`), so a start step that runs again has the same id, and the
@@ -1737,7 +1737,7 @@ stateDiagram-v2
 
 ### Language servers: `file_diagnostics`, `find_definition`, `find_references`
 
-[ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) slice 17.
+[ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) slice 17.
 `bin/adam-coder/src/tools/lsp/`; the diagrams, the limits and the stop points are in
 [The coder agent](../../docs/reference/coder-agent.md#language-servers) (this section does not copy them).
 
@@ -1748,7 +1748,7 @@ stateDiagram-v2
   columns in UTF-8, UTF-16 or characters, finding the symbol on its line, `file://` addresses; **`table.rs`** the closed `Language` and the
   `ServerTable` (`ToolEnv::language_table`), with the settings each server is started with.
 * **Eleven languages** (the table and the markers are [in the reference](../../docs/reference/coder-agent.md#language-servers)): Rust,
-  TypeScript and JavaScript, Python, Go, Dart, and the six of [ADR 0091](../../docs/decisions/0091-the-coder-knows-six-more-languages-the-files-every-repository-has.md):
+  TypeScript and JavaScript, Python, Go, Dart, and the six of [ADR 0091](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0091-the-coder-knows-six-more-languages-the-files-every-repository-has.md):
   TOML (`taplo`), YAML, JSON, shell, Dockerfile and C and C++ (`clangd --background-index=false`). A file is matched by its name
   (`Dockerfile`, `Containerfile`) and then by its extension. The YAML, JSON and TOML servers fetch no schema on their own, in either mode.
   The workspace image does not have the six yet (ADR 0091 LS2): a call on such a file says the server is not on `PATH`.
@@ -1839,7 +1839,7 @@ another browser: a check that needs one is a missing toolchain (a live run insta
 A rework or a follow-up is a new A2A task in the same `contextId` that names the task it builds on in
 `referenceTaskIds`. `CoderStarter` and `CoderAgent` forward `init_continuing` to `LlmStarter`, so the new
 run starts from the conversation of the referenced run (see
-[ADR 0003](../../docs/decisions/0003-a-new-task-continues-the-task-it-references.md)). Three things follow:
+[ADR 0003](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0003-a-new-task-continues-the-task-it-references.md)). Three things follow:
 
 * **The person's words are all of the conversation's.** `person_sayings` reads the user messages of the
   whole carried conversation, so a repository named in the first task is named in the second. A continued
@@ -1928,7 +1928,7 @@ The coder has a name and talks like a colleague, not like its tool schemas (adam
   that ends the turn is the only text of the coder's in the conversation, so it is complete on its own (never "as I said
   above") and puts the result first; and replies render as Markdown (headings, bold, lists, tables, links, code
   blocks), so the coder uses them when they help and not for a one-line answer. **When it has a `turn_output` tool** (the
-  thread tool of an orchestration layer that lists it, [ADR 0014](../../docs/decisions/0014-a-turn-output-answer-is-the-runs-answer.md))
+  thread tool of an orchestration layer that lists it, [ADR 0014](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0014-a-turn-output-answer-is-the-runs-answer.md))
   it gives that answer by calling the tool with the whole answer once everything else is done and writes nothing after it (the
   call ends the turn: no closing line, no copy of the answer);
   the instructions read the same without the tool (the reply that ends the turn is the answer) and when the call fails.
@@ -2005,7 +2005,7 @@ re-includes `bin/adam-coder/agent/**`, and `build.rs` fails the build without th
 #### A folder at run time (`ADAM_AGENT_DIR`)
 
 The same files can be read when the process starts instead of when it was built
-([ADR 0004](../../docs/decisions/0004-agent-folders-at-run-time.md)). Set `ADAM_AGENT_DIR` to the directory that holds
+([ADR 0004](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md)). Set `ADAM_AGENT_DIR` to the directory that holds
 `agent/` (or to `agent/` itself) and **every role** reads it once, at startup: the control plane serves the card
 of the folder, the workers assemble the agent from its prompt, limits, vars, skills and subagents. Unset or blank,
 the copy `build.rs` embedded is used, as before. There is no watcher: an edit applies at the next start
@@ -2041,7 +2041,7 @@ The contract of a folder:
 | `tools:` | optional; may narrow the coder's own tools, and a name that is not one is refused with a suggestion. Without it the agent gets all of them |
 | `subagents/` | assembled and **registered beside the coder** (`coder/<name>`, `CoderAgent::subagents`). A subagent runs as a child run with its own run id, so the tools that work on the worktree of the run that calls them find none in it: give it tools that need no worktree |
 | `mcp.json` | optional: the MCP servers whose tools the agent gets, named `<server>__<tool>` after its own (see [MCP tools](#mcp-tools-from-the-folder)). Connected by the **workers** at startup |
-| `schedules/` | run ([ADR 0060](../../docs/decisions/0060-schedules-are-parked-runs.md)), as in `adam-agent`: the worker roles register the coder's scheduler (`coder/adam.schedule`), and a `schedules` worker component (`adam_schedule::reconcile_until_stopped`) reconciles the scheduler runs with the files at start; a firing is a run of the coder with the prompt as a person's message, so the repositories it names are granted as a person's would be. **Nobody answers a firing**: its conversation (`adam.schedule:coder/<name>@<due>`) is no A2A caller's, so a firing never waits for a person. `ask_user` and `request_repository` answer the model that nothing can be asked (`adam_llm_agent::UNATTENDED`) and it goes on; a firing that would end with a question, or with work it owes (not committed, not pushed, no pull request), ends `Failed`, naming why and quoting the end of its answer. A firing's subagents know it too (the firing's context carries `adam.unattended`, which children inherit). Write a schedule's prompt so that it need not ask. **With `WORKSPACE_PLACEMENT` `affinity` or `isolated`**, which pin a run to the worker that first claimed it (`ClaimScope::Pinned`), a scheduler run is pinned too: its firings wait for that worker's free slots (a delay counted in `missed`), and when that worker is gone for good it never fires again, restarts included, since `reconcile` keeps an open scheduler of the same spec and a pin is never cleared; only a change to the schedule (a new hash) or cancelling that run starts a new one. Both are known gaps (ADR 0060) |
+| `schedules/` | run ([ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)), as in `adam-agent`: the worker roles register the coder's scheduler (`coder/adam.schedule`), and a `schedules` worker component (`adam_schedule::reconcile_until_stopped`) reconciles the scheduler runs with the files at start; a firing is a run of the coder with the prompt as a person's message, so the repositories it names are granted as a person's would be. **Nobody answers a firing**: its conversation (`adam.schedule:coder/<name>@<due>`) is no A2A caller's, so a firing never waits for a person. `ask_user` and `request_repository` answer the model that nothing can be asked (`adam_llm_agent::UNATTENDED`) and it goes on; a firing that would end with a question, or with work it owes (not committed, not pushed, no pull request), ends `Failed`, naming why and quoting the end of its answer. A firing's subagents know it too (the firing's context carries `adam.unattended`, which children inherit). Write a schedule's prompt so that it need not ask. **With `WORKSPACE_PLACEMENT` `affinity` or `isolated`**, which pin a run to the worker that first claimed it (`ClaimScope::Pinned`), a scheduler run is pinned too: its firings wait for that worker's free slots (a delay counted in `missed`), and when that worker is gone for good it never fires again, restarts included, since `reconcile` keeps an open scheduler of the same spec and a pin is never cleared; only a change to the schedule (a new hash) or cancelling that run starts a new one. Both are known gaps (ADR 0060) |
 | the rest | skills, `limits`, `model:` and the card follow the [agent files](../../docs/reference/agent-files.md) |
 
 What a folder cannot change is what the tools do (the policy, the checks, the redaction): it changes what the agent
@@ -2222,7 +2222,7 @@ way; every problem is reported at once at startup):
 | `A2A_BEARER_TOKENS` | comma-separated accepted tokens (fail closed: none = no server) | required by `all` and `control-plane` |
 | `PUBLIC_URL` | where clients reach the JSON-RPC endpoint (agent card) | required by `all` and `control-plane` |
 | `LISTEN_ADDR` | bind address: the A2A server, or a worker's `/healthz` listener | `0.0.0.0:8080` |
-| `ACTIVITY_LISTEN_ADDR`, `ACTIVITY_BEARER_TOKENS` | `GET /internal/activity` alone on a listener of its own, behind tokens of its own (none an A2A token; the address without tokens is exit 78), and gone from `LISTEN_ADDR` ([ADR 0083](../../docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md), `adam-service`) | unset: the route stays on `LISTEN_ADDR` behind the A2A tokens (deprecated) |
+| `ACTIVITY_LISTEN_ADDR`, `ACTIVITY_BEARER_TOKENS` | `GET /internal/activity` alone on a listener of its own, behind tokens of its own (none an A2A token; the address without tokens is exit 78), and gone from `LISTEN_ADDR` ([ADR 0083](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md), `adam-service`) | unset: the route stays on `LISTEN_ADDR` behind the A2A tokens (deprecated) |
 | `A2A_PUSH_ALLOWED_URLS` | turns A2A push notifications **on** and names the webhooks they may reach: comma-separated URL prefixes or hosts ([`adam-service`](../../crates/adam-service/README.md#environment)); a client's webhook that matches none, is not `https` or is a private address is refused | unset: off, the card says so |
 | `A2A_PUSH_ALLOW_PRIVATE` | also allow loopback, private and link-local webhooks and `http` to loopback: development only | `false` |
 | `A2A_PUSH_GIVE_UP_AFTER_SECS`, `A2A_PUSH_REQUEST_TIMEOUT_SECS` | how long a notification may keep failing before delivery to that webhook is abandoned (1 to 604800), and how long one request may take (1 to 120) | `3600`, `15` |
@@ -2237,7 +2237,7 @@ way; every problem is reported at once at startup):
 | `MODEL_ANTHROPIC_VERSION` | (`MODEL_WIRE=anthropic` only) the `anthropic-version` header; exit 78 on another wire | `2023-06-01` |
 | `MODEL_ECHO_REASONING` | (`MODEL_WIRE=chat` only) `reasoning_content` or `reasoning`: keep the model's reasoning in the run's history and send it back under that member name. For a provider that requires it (DeepSeek's thinking mode with tools answers a request without it with a 400); `false` or unset sends none, which is what almost every model wants. Anything else: exit 78 | unset: never sent |
 | `MODEL_PROMPT_CACHE_KEY` | `off` or `conversation`: send each request's `prompt_cache_key` (a hash of the conversation id cut to 32 characters), so a gateway with a prompt cache routes one conversation's requests together; a `MODEL_EXTRA_BODY` member of that name wins. Anything else: exit 78 | `off` |
-| `DEFAULT_MODEL_CONTEXT_WINDOW` | the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), used only when its profile in `MODEL_ALIASES_FILE` names no `contextWindow` ([ADR 0088](../../docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)): what each `usage/v1` call report of a call on that alias says as `contextWindow`; a subagent whose `model:` names another alias takes its own profile's window, or reports none. Anything else: exit 78 | unset: the profile's window, else none |
+| `DEFAULT_MODEL_CONTEXT_WINDOW` | the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), used only when its profile in `MODEL_ALIASES_FILE` names no `contextWindow` ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)): what each `usage/v1` call report of a call on that alias says as `contextWindow`; a subagent whose `model:` names another alias takes its own profile's window, or reports none. Anything else: exit 78 | unset: the profile's window, else none |
 | `MODEL_CONTEXT_WINDOW` | **deprecated** alias of `DEFAULT_MODEL_CONTEXT_WINDOW`: read only when that is unset, with one warning at startup; both set to different values is exit 78 | unset |
 | `GITHUB_TOKEN` | push and pull request token (a personal access token); only ever sent to the `ALLOWED_REPO_HOSTS`. Must be unset or empty in App mode | one of this or the App's variables, for `all` and `worker` |
 | `GITHUB_APP_ID` | GitHub App mode: the App's application ID or client ID (the JWT's `iss`). See [GitHub credentials](#github-credentials-a-token-or-an-app-installation) | required in App mode |
@@ -2266,8 +2266,8 @@ way; every problem is reported at once at startup):
 | `COMMAND_MEMORY_MAX` | the memory one command may use: bytes, or `512MiB`, `2GB`; at least 64 MiB (else exit 78). The OS stops a command over it (a systemd scope's `MemoryMax`, else `RLIMIT_AS`) and the result says `stopped: memory limit 2 GB`: not an error, the run goes on. Start logs what the host enforces (`enforcement=`) | a quarter of the RAM, at most 8 GB |
 | `COMMAND_CPU_MAX` | the CPU one command may use: cores (`2`, `1.5`) or millicores (`500m`), at least `100m` (else exit 78); a scope's `CPUQuota`, **not enforced** without a systemd user manager that delegates `cpu` | half the cores, at least 1 |
 | `MODEL_TOKENS_PER_MINUTE` | the model's tokens per minute, 1 to 100000000 (else exit 78), charged to one bucket the whole process shares (ADR 0065) | unset (no rate) |
-| `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on **another model, gateway or wire** than its last call's ([ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md), decision 5, amended 2026-11-29). `on`: the run says what the switch costs (the provider's cache is lost, so the next call reads the whole conversation again at full price; on another wire the conversation is written again; what the provider kept for the old model, such as encrypted reasoning, is dropped), parks on a question, and calls the new binding only after a yes; any other answer keeps the old model, or ends the run when the old one is not served here any more. `off`: it says the same and goes on. A switch nobody chose (the locked-model fallback, a later run that goes back to the agent's own model, a new default `MODEL`) and a run nobody can answer (a schedule's firing) never wait. Every switch is a journal record (`CoderSettings::model_switch_confirm`, **a new public field: a `CoderSettings` literal needs it**). `on` or `off`; anything else is exit 78 | `on` |
-| `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for ([ADR 0098](../../docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md), slice D1; no call is sent at another urgency than `interactive` yet, so these are read and checked and nothing more). `MODEL_URGENCY_CEILING`: the laziest urgency the deployment allows, `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling). `MODEL_URGENCY_FALLBACK`: what a call does when its client cannot serve the urgency it asked for, `nearest` (the nearest more *immediate* level that is served, never a lazier one, with a log line and a note in the usage report that says what was `asked` and what was `served`) or `fail` (the call is refused with class `Unsupported`). A ceiling that lowers a call is not refused by `fail`. `MODEL_URGENCY_RETENTION`: `allow`, or `forbid` to never choose a mechanism that keeps data at the provider. Any other word is exit 78 | `bulk`, `nearest`, `allow` |
+| `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on **another model, gateway or wire** than its last call's ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md), decision 5, amended 2026-11-29). `on`: the run says what the switch costs (the provider's cache is lost, so the next call reads the whole conversation again at full price; on another wire the conversation is written again; what the provider kept for the old model, such as encrypted reasoning, is dropped), parks on a question, and calls the new binding only after a yes; any other answer keeps the old model, or ends the run when the old one is not served here any more. `off`: it says the same and goes on. A switch nobody chose (the locked-model fallback, a later run that goes back to the agent's own model, a new default `MODEL`) and a run nobody can answer (a schedule's firing) never wait. Every switch is a journal record (`CoderSettings::model_switch_confirm`, **a new public field: a `CoderSettings` literal needs it**). `on` or `off`; anything else is exit 78 | `on` |
+| `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md), slice D1; no call is sent at another urgency than `interactive` yet, so these are read and checked and nothing more). `MODEL_URGENCY_CEILING`: the laziest urgency the deployment allows, `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling). `MODEL_URGENCY_FALLBACK`: what a call does when its client cannot serve the urgency it asked for, `nearest` (the nearest more *immediate* level that is served, never a lazier one, with a log line and a note in the usage report that says what was `asked` and what was `served`) or `fail` (the call is refused with class `Unsupported`). A ceiling that lowers a call is not refused by `fail`. `MODEL_URGENCY_RETENTION`: `allow`, or `forbid` to never choose a mechanism that keeps data at the provider. Any other word is exit 78 | `bulk`, `nearest`, `allow` |
 | `MODEL_PARK_LIMIT` | how long a run may wait on the model on a timer, from the first park in a row, before it fails with the last reason: a model call the gateway refused under `MODEL_AUTH=injector` parks the run and is made again, and so does a gateway that cannot be reached once the retries are spent (ADR 0067; `CoderSettings::model_parking`, the agent's `LlmAgentBuilder::model_parking`); whole seconds or a number with `s`, `m`, `h` or `d`, 60 s to 30 d (else exit 78). A park until woken stops the background commands as a question does, the run's own or a child's it waits on (the root shows the child's reason and wakes it through a message or a resume, ADR 0067 decision 5). **Breaking:** `CoderSettings::model_parking` is a new public field: a `CoderSettings` literal needs it (or `..CoderSettings::new()`) | `24h` |
 | `MAX_CHECK_CYCLES` | failed `run_checks` in a repository before the agent must stop | `3` |
 | `SCRATCH_CHECK_CYCLES` | the same for a scratch project, counted apart (at least 1) | `5` |
@@ -2293,11 +2293,11 @@ way; every problem is reported at once at startup):
 | `ADAM_AGENT_DIR` | the folder that holds `agent/` (or `agent/` itself): the prompt, card, skills, subagents and `mcp.json`, **read once at startup by every role**; it must be an existing directory (exit 78 naming the variable otherwise). See [A folder at run time](#a-folder-at-run-time-adam_agent_dir) | unset: the copy embedded in the binary |
 | `ADAM_EXTRA_MCP_FILE` | roles that run workers: a file of extra MCP servers in the shape of `mcp.json`, **added** to the agent's own (the folder's, or the embedded copy's) before they connect; it must be an existing file (exit 78 naming the variable otherwise). A server name the agent already has is refused (exit 78, nothing is replaced). It is read with the loader of `mcp.json` (`${VAR}`, `tools`, `optional`). See [Extra MCP servers](#extra-mcp-servers-adam_extra_mcp_file) | unset: only the agent's own servers |
 | `ADAM_REFERENCES_FILE` | roles that run workers: a file `{"references": [{"name", "url", "branch"?, "description"}]}` of repositories to **read** beside the one a run works on and never write, **added** to the `references:` of the agent's files ([References](#references)); it must be an existing file of valid references whose addresses the workspaces' policy accepts (exit 78 naming the variable or the reference otherwise), and a name the agent already declares is exit 78 too | unset: only the agent's own references |
-| `MEMORY_URL` | roles that run workers: the deployment's L2 lesson store, named by the scheme its adapter takes (`mongodb://`/`mongodb+srv://`, `postgres://`/`postgresql://` or `redis://`/`rediss://` (TLS), the Redis adapter [`adam-memory-redis`](../../crates/adam-memory-redis/README.md); any other scheme is exit 78, [ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 4, 11 and 12, the parse [`adam-service`](../../crates/adam-service/README.md) shares with `adam-agent`). Set: a prepared repository's approved lessons follow its `AGENTS.md` block, served by the audience `repository:<host>/<owner>/<name>` ([Project instructions](#project-instructions)); a store that cannot be reached at startup is a warning and no lessons. The URL is never logged (it may carry a password). **Breaking:** `WorkerConfig::si_memory` and `si_memory_dir` are new public fields (a literal needs them), and `CoderSettings::memory` is a new public field: a `CoderSettings` literal needs it (or `..CoderSettings::new()`) | unset: no L2, and the prepare result is as it always was |
-| `SI_MEMORY` | roles that run workers: the deployment's ceiling on the self-improvement memory (L1), `on` or `off`; anything else is exit 78 ([ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 11 and 12). It only narrows the agent folder's `si_memory:` key (the shipped folder has none, so it is on); `off` offers neither `si_recall` nor `si_record` and leaves the first request byte-identical to what it was | `on` |
+| `MEMORY_URL` | roles that run workers: the deployment's L2 lesson store, named by the scheme its adapter takes (`mongodb://`/`mongodb+srv://`, `postgres://`/`postgresql://` or `redis://`/`rediss://` (TLS), the Redis adapter [`adam-memory-redis`](../../crates/adam-memory-redis/README.md); any other scheme is exit 78, [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 4, 11 and 12, the parse [`adam-service`](../../crates/adam-service/README.md) shares with `adam-agent`). Set: a prepared repository's approved lessons follow its `AGENTS.md` block, served by the audience `repository:<host>/<owner>/<name>` ([Project instructions](#project-instructions)); a store that cannot be reached at startup is a warning and no lessons. The URL is never logged (it may carry a password). **Breaking:** `WorkerConfig::si_memory` and `si_memory_dir` are new public fields (a literal needs them), and `CoderSettings::memory` is a new public field: a `CoderSettings` literal needs it (or `..CoderSettings::new()`) | unset: no L2, and the prepare result is as it always was |
+| `SI_MEMORY` | roles that run workers: the deployment's ceiling on the self-improvement memory (L1), `on` or `off`; anything else is exit 78 ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 11 and 12). It only narrows the agent folder's `si_memory:` key (the shipped folder has none, so it is on); `off` offers neither `si_recall` nor `si_record` and leaves the first request byte-identical to what it was | `on` |
 | `SI_MEMORY_DIR` | roles that run workers: the folder L1 keeps its problems in, an existing directory (exit 78 otherwise), opened with the folder adapter. **No default**: memory on with no folder means L1 is absent, the process says so once and runs go on without it. A folder that cannot be opened is a warning and runs go on without it. Set (and on), `si_recall` and `si_record` load as the lazy `memory` group: one loader line more in the first request, scoped by the agent (`coder`) and the sender of the message (the A2A subject), scrubbed with the coder's redactor. `MEMORY_URL`'s store is added to the same handle (the one built for the repository lessons, not a second connection), so `si_recall` shows the audience's lessons after the L1 problems. The handle also asks for the **outcome observer** (ADR 0081 decision 7): `run_checks` reports each check it ran (`si.check`: passed, and whether it fails on the base too), and the attempts the run recorded with `si_record` before it are stamped a success or a failure from that, never from what the model says; a check that fails on the base too stamps nothing. See [`si_memory`](src/si_memory.rs) | unset: no L1 |
-| `MEMORY_PROMOTION` | the promotion pass between L1 and L2 ([ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) decision 7): `off`, `builtin` or `a2a`, case ignored. **`off` is the default** and reads no other `MEMORY_PROMOTION*` variable. Anything else is **exit 78**, as is `builtin` or `a2a` with no `MEMORY_URL` (no L2), no `SI_MEMORY_DIR` (no L1), or, for `a2a`, no `MEMORY_PROMOTION_URL` or no `MEMORY_PROMOTION_TOKEN`; a delegate variable beside `builtin` is exit 78 too. The pass runs as a scheduled run (a parked run, [ADR 0060](../../docs/decisions/0060-schedules-are-parked-runs.md)) whose state holds the watermark. **Slice P2 builds the schedule and the settings, not the adapters:** a valid `builtin` or `a2a` is refused at startup with exit 78 and a message that says the adapter is not built (the built-in pass needs a durable evidence store and a reviewer, the delegate is slice P3), so a deployment is never served with the pass silently off. Read by the worker roles of `adam-agent` and of `adam-coder`. **Breaking:** `WorkerConfig::promotion` is a new public field (a literal needs it). | `off` |
-| `MEMORY_PROMOTION_SCHEDULE` | a five-field cron expression for the pass, evaluated in UTC (the syntax of a schedule's `cron:`, [ADR 0060](../../docs/decisions/0060-schedules-are-parked-runs.md) decision 7); a bad one is exit 78. A downtime runs one pass, not one for each missed due time | `0 */6 * * *` (every six hours) |
+| `MEMORY_PROMOTION` | the promotion pass between L1 and L2 ([ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) decision 7): `off`, `builtin` or `a2a`, case ignored. **`off` is the default** and reads no other `MEMORY_PROMOTION*` variable. Anything else is **exit 78**, as is `builtin` or `a2a` with no `MEMORY_URL` (no L2), no `SI_MEMORY_DIR` (no L1), or, for `a2a`, no `MEMORY_PROMOTION_URL` or no `MEMORY_PROMOTION_TOKEN`; a delegate variable beside `builtin` is exit 78 too. The pass runs as a scheduled run (a parked run, [ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)) whose state holds the watermark. **Slice P2 builds the schedule and the settings, not the adapters:** a valid `builtin` or `a2a` is refused at startup with exit 78 and a message that says the adapter is not built (the built-in pass needs a durable evidence store and a reviewer, the delegate is slice P3), so a deployment is never served with the pass silently off. Read by the worker roles of `adam-agent` and of `adam-coder`. **Breaking:** `WorkerConfig::promotion` is a new public field (a literal needs it). | `off` |
+| `MEMORY_PROMOTION_SCHEDULE` | a five-field cron expression for the pass, evaluated in UTC (the syntax of a schedule's `cron:`, [ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md) decision 7); a bad one is exit 78. A downtime runs one pass, not one for each missed due time | `0 */6 * * *` (every six hours) |
 | `MEMORY_PROMOTION_URL` | `a2a` only: the delegate's A2A endpoint, `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`); credentials in the URL are refused. Never logged. Required with `a2a` | (none) |
 | `MEMORY_PROMOTION_TOKEN` | `a2a` only: the delegate's bearer token, read from the environment of a Secret and never from a file; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN`. Required with `a2a`: no token means no delegation | (none) |
 | `MEMORY_PROMOTION_TIMEOUT` | how long one pass may take before it is abandoned and counted as failed (the watermark does not move; the next due time tries again): whole numbers with a unit, largest first (`30s`, `10m`, `1h30m`); a bad value is exit 78 | `10m` |
@@ -2308,8 +2308,8 @@ only (the `MCP_ALLOW_*` flags too: a control plane connects no MCP server), and 
 A control plane neither needs nor validates any of it (see [Roles](#roles)).
 
 **Removed variables.** `OPENCODE_MODEL`, `OPENCODE_COMMAND` and `OPENCODE_BINARY` are ignored, each with one warning at startup that names the variable and never its value
-([ADR 0038](../../docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md); `Config::ignored`, `tests/binary.rs`: `a_removed_variable_is_logged_once_at_startup`). So are the eleven variables of the removed
-devcontainer path ([ADR 0052](../../docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)):
+([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md); `Config::ignored`, `tests/binary.rs`: `a_removed_variable_is_logged_once_at_startup`). So are the eleven variables of the removed
+devcontainer path ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)):
 `CONTAINER_HOST`, `DEVCONTAINER_DEFAULT_IMAGE`, `DEVCONTAINER_NETWORK`, `DEVCONTAINER_DEPLOYMENT_ID`,
 `DEVCONTAINER_UP_TIMEOUT_SECS`, `DEVCONTAINER_SETUP_TIMEOUT_SECS`, `DEVCONTAINER_PREPULL`, `DEVCONTAINER_CLI`,
 `DEVCONTAINER_PODMAN`, `DEVCONTAINER_CACHE_DIR`, and `DEVCONTAINER_RUNTIME` except its `podman` value, which is **exit 78**
@@ -2318,7 +2318,7 @@ devcontainer path ([ADR 0052](../../docs/decisions/0052-no-podman-a-repositorys-
 
 ### Traces
 
-`OTEL_EXPORTER_OTLP_ENDPOINT` turns on OTLP/HTTP traces ([ADR 0075](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)):
+`OTEL_EXPORTER_OTLP_ENDPOINT` turns on OTLP/HTTP traces ([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)):
 the runtime's `adam.run` and `adam.child` spans are exported beside the JSON log, and `OTEL_SERVICE_NAME` names
 the service (`adam` when unset). Unset or blank: no exporter and no thread, and the log is exactly what it was. A
 value the layer refuses is one warning at startup and tracing stays off; a failed export is the SDK's own log line,
@@ -2330,7 +2330,7 @@ never a run's failure. The batch is flushed before the process exits. Source: [`
 `WORKSPACE_PLACEMENT` is parsed with `adam_host::Placement` (case-insensitive; unset or blank means
 `shared`) by the roles that run workers, together with `WORKER_ID`. It decides where a worker keeps
 its files and whether a run stays on one worker
-([ADR 0002](../../docs/decisions/0002-workspace-placement.md)):
+([ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)):
 
 | `WORKSPACE_PLACEMENT` | Worker root | Runs | `WORKER_ID` |
 |---|---|---|---|
@@ -2417,7 +2417,7 @@ the `CoderAgent` (`build_agent`, which also creates the workspace root) only whe
 `Config::worker` is `Some`; otherwise it registers the starter only (`Coder::control_plane`). A control plane
 never steps a run, so a `run_worker` on it would claim nothing (`adam-runtime` claims only
 registered agents, not starters). The library keeps `Coder::new(store, CoderAgent, ..)` for
-processes that step runs. See [ADR 0001](../../docs/decisions/0001-library-first-host-roles.md),
+processes that step runs. See [ADR 0001](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0001-library-first-host-roles.md),
 decision 6.
 
 `SIGTERM` stops the control plane first (open connections get 10 seconds), then the workers,
@@ -2452,8 +2452,8 @@ remotes never receive the token.
 ### GitHub credentials: a token or an App installation
 
 A worker authenticates to GitHub one of two ways, **exactly one**
-([ADR 0009](../../docs/decisions/0009-github-per-installation-read-through-mcp.md)), and an App one of two ways, **exactly one**
-([ADR 0017](../../docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md)):
+([ADR 0009](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0009-github-per-installation-read-through-mcp.md)), and an App one of two ways, **exactly one**
+([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md)):
 
 | | token | GitHub App, pinned | GitHub App, by owner |
 |---|---|---|---|
@@ -2551,8 +2551,8 @@ can see, including repositories it was not given) through the official
 [GitHub MCP server](https://github.com/github/github-mcp-server), and **writes** only through its own tools. The
 server runs in `http` mode as a **sidecar** of the pod and **holds no credential**: it reads the token of each request
 from its `Authorization` header, and the coder sends the credentials of each call
-([ADR 0017](../../docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md), D4, which changes
-decision 8 of [ADR 0009](../../docs/decisions/0009-github-per-installation-read-through-mcp.md)). The shipped
+([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md), D4, which changes
+decision 8 of [ADR 0009](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0009-github-per-installation-read-through-mcp.md)). The shipped
 `agent/mcp.json`:
 
 ```json
@@ -2681,7 +2681,7 @@ Deployment: `docker/coder/Dockerfile` and the chart in `deploy/coder/`.
 ## Export
 
 `adam-coder export` writes the coder's runs as training records, one JSON Lines record per run
-([ADR 0087](../../docs/decisions/0087-runs-are-exported-as-training-records.md), the record is
+([ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md), the record is
 [`adam-export`](../../crates/adam-export/README.md)'s). It serves nothing: no A2A server, no worker, no janitor, no
 schedule, no MCP server. Without `export` as its first argument the binary serves, as before.
 
@@ -3305,11 +3305,11 @@ Record the pull request URL and the log excerpts in the pull request that lands
 this change. (Not run by the author of this crate: no gateway or GitHub access
 in the environment it was written in.)
 
-Session limits ([ADR 0045](../../docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 4): `SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS` and `SESSION_IDLE_DAYS` (see `docs/reference/environment.md`) reach the coder's background helpers: `src/serve.rs` gives them to the definition before the agent is built, and the root's file may only lower them. Nothing under `src/tools` changed. There is no test that the coder's limits reach its agent: `build_agent` needs a model, GitHub and workspace configuration, so the wiring (one `session_limits` call) is covered by the assembly and `adam-agent` tests of the same call.
+Session limits ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 4): `SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS` and `SESSION_IDLE_DAYS` (see `docs/reference/environment.md`) reach the coder's background helpers: `src/serve.rs` gives them to the definition before the agent is built, and the root's file may only lower them. Nothing under `src/tools` changed. There is no test that the coder's limits reach its agent: `build_agent` needs a model, GitHub and workspace configuration, so the wiring (one `session_limits` call) is covered by the assembly and `adam-agent` tests of the same call.
 
 ## Configuration file
 
-Besides the environment, `adam-coder` reads an optional YAML or JSON file ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)): `--config <path>`, else
+Besides the environment, `adam-coder` reads an optional YAML or JSON file ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)): `--config <path>`, else
 `ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it exists. Every variable is also a key (`adam_coder::config::keys()`, the
 rows of `adam_service::KEYS` and its own); the environment wins, a blank variable is unset, a secret is written
 `${VAR}` or `${file:/path}`, and an unknown key or a bad value is exit 78 on standard error before the logger starts

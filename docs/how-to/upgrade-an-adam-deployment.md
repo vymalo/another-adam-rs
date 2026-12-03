@@ -66,7 +66,7 @@ sequenceDiagram
    where a rollout would crash-loop the pods.
 5. **Roll and verify.** `helm upgrade --install`, then check [Verify](deploy-the-coder.md#verify). The agent
    card says which build answers: its `version` is `<crate version>+<first 7 of the commit>`
-   ([ADR 0028](../decisions/0028-the-card-says-which-build-answers.md)). Send one task.
+   ([ADR 0028](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0028-the-card-says-which-build-answers.md)). Send one task.
 
 ## What can need your hand
 
@@ -77,9 +77,9 @@ sequenceDiagram
 | run pods on | the coder rolls once. Run pods made before the egress proxy have no way out until the idle sweep replaces them: [The egress proxy](egress-and-run-pod-network.md#upgrading) |
 | run pods on, from a chart that gave run pods the model key | move the pod template and the coder pin together ([the git sandbox](../../deploy/coder/README.md#the-git-sandbox)) |
 | a release installed with chart 0.4.x or earlier | delete the StatefulSet once, keeping its pods: `kubectl delete statefulset <release>-coder --cascade=orphan`, then `helm upgrade`. Without `--cascade=orphan` the pods stop ([workspace placement](../../deploy/coder/README.md#workspace-placement)) |
-| the expand release of the run-state change ([ADR 0055](../decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md)) | the contract release is a deploy boundary, not an ordinary upgrade: [the contract release](deploy-the-coder.md#the-contract-release-a-one-time-window) |
+| the expand release of the run-state change ([ADR 0055](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md)) | the contract release is a deploy boundary, not an ordinary upgrade: [the contract release](deploy-the-coder.md#the-contract-release-a-one-time-window) |
 | `topology: split` | one `helm upgrade` rolls the front and the worker together. [Deploy the coder](deploy-the-coder.md) asks, for the release that added `child-sessions/v1`, for the workers before the control plane; whether one upgrade meets that is *unverified* |
-| a release from before the settings became a file ([ADR 0099](../decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)) | nothing in your values file changes, but the pod's settings move from its environment to the `<release>-config` ConfigMap, so `kubectl describe` no longer shows them: read them with `kubectl exec <pod> -- adam-coder config print --sources`. `config.extraEnv` still wins over the file. A platform that renders the chart regenerates its goldens ([the chart README](../../deploy/coder/README.md#settings-are-a-file)) |
+| a release from before the settings became a file ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)) | nothing in your values file changes, but the pod's settings move from its environment to the `<release>-config` ConfigMap, so `kubectl describe` no longer shows them: read them with `kubectl exec <pod> -- adam-coder config print --sources`. `config.extraEnv` still wins over the file. A platform that renders the chart regenerates its goldens ([the chart README](../../deploy/coder/README.md#settings-are-a-file)) |
 | a value the chart no longer reads (`config.opencodeModel`) | left in your file it changes nothing, and `NOTES.txt` says so: delete it |
 
 ## What the database does

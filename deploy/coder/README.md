@@ -7,7 +7,7 @@ cluster.
 
 The image (`docker/coder/Dockerfile`) carries seven static binaries — `adam-coder`, `adam-agent`, `adam-kube-exec`,
 `adam-egress`, `adam-git-sandbox`, `adam-git` and `run-signer` — built for `x86_64-unknown-linux-musl` with `mimalloc` as the
-allocator ([ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
+allocator ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 11), so they start in any x86-64 Linux image whatever its C library. The runtime base is still the
 `workspace` image, and the paths are unchanged (`/usr/local/bin`).
 
@@ -37,19 +37,19 @@ helm template coder deploy/coder -f deploy/coder/examples/production.values.yaml
 `image.tag` is bumped by `.github/workflows/coder.yml` on every green build of
 main (`deploy/coder/bump-tag.sh`, also run as a dry run on pull requests). The image is built with the commit as
 `ADAM_BUILD_REVISION`, so the agent card's `version` ends in `+<sha7>` and `build/v1` says the commit and the digest of the
-agent's files ([ADR 0028](../../docs/decisions/0028-the-card-says-which-build-answers.md)): the tag and the card agree.
+agent's files ([ADR 0028](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0028-the-card-says-which-build-answers.md)): the tag and the card agree.
 
 That is development. A **release** `vX.Y.Z` publishes this chart as `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`
 at version `X.Y.Z` with `image.tag: X.Y.Z`, set in the packaged copy and never in `values.yaml`; `Chart.yaml`'s `version` and `appVersion`
 are release-please's, and move with the crates' version
-([Releases](../../docs/how-to/releases.md), [ADR 0084](../../docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
+([Releases](../../docs/how-to/releases.md), [ADR 0084](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
 ## Settings are a file
 
 The chart renders every setting that is not a secret into an `adam.yaml` ConfigMap, and the pod carries only secrets and
-per-pod values in its environment ([ADR 0099](../../docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md), slice C4).
+per-pod values in its environment ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md), slice C4).
 There is **no `config.mode: env` escape**: the chart makes the change in one step, and no chart value is renamed or removed,
 so a values file renders without edits.
 
@@ -82,7 +82,7 @@ The chart's default keeps every command in the coder's own pod (`RUN_ENVIRONMENT
 [run pods](#run-pods) on, each run's commands run in a pod of its own. A repository that brings its own
 environment is an **image**, not a build: `use_repository_environment` runs the run's commands in the
 image its `devcontainer.json` names, once the deployment allows the image's registry
-(`runPods.repositoryImages.allowedPrefixes`, empty by default). [ADR 0052](../../docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)
+(`runPods.repositoryImages.allowedPrefixes`, empty by default). [ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)
 removed the container engine this chart never turned on; a deployment that still sets
 `DEVCONTAINER_RUNTIME` has it ignored with a warning, and `DEVCONTAINER_RUNTIME=podman` stops the coder
 (exit 78).
@@ -110,7 +110,7 @@ environment variable it reads it from).
 
 ## The turn key
 
-adam signs a run's history with an Ed25519 turn key ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md)).
+adam signs a run's history with an Ed25519 turn key ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)).
 The chart never carries the key: it copies it from the AWS secret through its `ExternalSecret` and mounts it as a
 file, because `TURN_SIGNING_KEY_FILE` names a path, not a value.
 
@@ -227,7 +227,7 @@ reaches the pods only when they restart (External Secrets refreshes the Secret e
 ## Model authentication
 
 `config.modelAuth` is `MODEL_AUTH`, how the workers authenticate to the model
-([ADR 0067](../../docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)). Empty by
+([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)). Empty by
 default: nothing is rendered and the binary's own default, `key`, sends `MODEL_API_KEY` from the `ExternalSecret`. Rendered only
 for the roles that run workers; a control plane and the split front render nothing. The value is empty by default, so the
 default render is byte for byte `tests/golden/combined.yaml`.
@@ -236,13 +236,13 @@ default render is byte for byte `tests/golden/combined.yaml`.
 |---|---|
 | `""` (default) | Nothing is rendered; `key`, the binary's default |
 | `key` | `MODEL_AUTH=key`: send `MODEL_API_KEY` |
-| `device` | `MODEL_AUTH=device`: sign in to an OAuth 2.0 issuer with the device grant ([ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)). `MODEL_OAUTH_ISSUER`, `MODEL_OAUTH_CLIENT_ID` and `MODEL_OAUTH_SCOPE` have no chart value: put them in `config.extraEnv`. For the roles that run workers, the first two are required, and the chart refuses `device` without them (the worker would exit 78) |
-| `otel.endpoint` | The OTLP/HTTP collector every role exports its spans to ([ADR 0075](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)): an absolute `http` or `https` URL with no credentials in it. **Empty (the default): no `OTEL_*` variable is rendered**, so the release is exactly what it was — no exporter and no thread. Set, the chart also renders `OTEL_SERVICE_NAME` (`otel.serviceName`, default the release's full name) |
+| `device` | `MODEL_AUTH=device`: sign in to an OAuth 2.0 issuer with the device grant ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)). `MODEL_OAUTH_ISSUER`, `MODEL_OAUTH_CLIENT_ID` and `MODEL_OAUTH_SCOPE` have no chart value: put them in `config.extraEnv`. For the roles that run workers, the first two are required, and the chart refuses `device` without them (the worker would exit 78) |
+| `otel.endpoint` | The OTLP/HTTP collector every role exports its spans to ([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)): an absolute `http` or `https` URL with no credentials in it. **Empty (the default): no `OTEL_*` variable is rendered**, so the release is exactly what it was — no exporter and no thread. Set, the chart also renders `OTEL_SERVICE_NAME` (`otel.serviceName`, default the release's full name) |
 | `otel.serviceName` | `service.name` of every exported span's resource. Empty: the release's full name |
-| `injector` | `MODEL_AUTH=injector`: every call carries `X-Run-Id: <root run id>` and no `Authorization`; an injector in front of the model adds the run's credential ([ADR 0067](../../docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)). No key at all; for the roles that run workers, the chart refuses any `MODEL_OAUTH_*` in `config.extraEnv` (the binary refuses a non-empty one, exit 78) |
+| `injector` | `MODEL_AUTH=injector`: every call carries `X-Run-Id: <root run id>` and no `Authorization`; an injector in front of the model adds the run's credential ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)). No key at all; for the roles that run workers, the chart refuses any `MODEL_OAUTH_*` in `config.extraEnv` (the binary refuses a non-empty one, exit 78) |
 
 With `injector`, point `config.modelBaseUrl` at the injector (or set `config.modelBaseUrlFromSecret`): the default placeholder
-makes every run park for up to `MODEL_PARK_LIMIT` ([ADR 0067](../../docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)), and `NOTES.txt` warns.
+makes every run park for up to `MODEL_PARK_LIMIT` ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)), and `NOTES.txt` warns.
 
 With `device` or `injector` the binary refuses a non-empty `MODEL_API_KEY` (exit 78). The chart still renders `MODEL_API_KEY`
 from the `ExternalSecret`, so the property must stay named and its **value** in AWS must be an empty string:
@@ -270,12 +270,12 @@ and mounting a CA into an agent's pod is a later slice. Checks: `tests/render-ch
 ## The model's reasoning
 
 A model in thinking mode writes its reasoning before its answer, and the chat shows it as a collapsed "Thinking" block
-([ADR 0020](../../docs/decisions/0020-reasoning-is-streamed-beside-the-answer-and-never-stored.md)). Two values, rendered only for the
+([ADR 0020](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0020-reasoning-is-streamed-beside-the-answer-and-never-stored.md)). Two values, rendered only for the
 roles that run workers, both empty by default (nothing is rendered, and the default render is byte for byte `tests/golden/combined.yaml`):
 
 | Value | Variable | What |
 |---|---|---|
-| `config.modelWire` | `MODEL_WIRE` | `responses`, `chat` or `anthropic` ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)). Empty (default): **nothing is rendered**, so every existing value renders what it did, and the binary's own default applies, which is `responses`. **Breaking for a gateway that speaks Chat Completions only: set `chat` before moving to the image that flips the default.** `anthropic` speaks Anthropic Messages (`POST <modelBaseUrl>/messages`: the base URL carries the gateway's prefix). The chart refuses another word, and one given beside `config.extraEnv.MODEL_WIRE`. A chat-only setting (`modelEchoReasoning`, a chat-shaped member of `modelExtraBody`) exits 78 on `responses`. Roles that run workers only |
+| `config.modelWire` | `MODEL_WIRE` | `responses`, `chat` or `anthropic` ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)). Empty (default): **nothing is rendered**, so every existing value renders what it did, and the binary's own default applies, which is `responses`. **Breaking for a gateway that speaks Chat Completions only: set `chat` before moving to the image that flips the default.** `anthropic` speaks Anthropic Messages (`POST <modelBaseUrl>/messages`: the base URL carries the gateway's prefix). The chart refuses another word, and one given beside `config.extraEnv.MODEL_WIRE`. A chat-only setting (`modelEchoReasoning`, a chat-shaped member of `modelExtraBody`) exits 78 on `responses`. Roles that run workers only |
 | `config.modelExtraBody` | `MODEL_EXTRA_BODY` | A JSON object merged into every model request, to make a gateway or a model emit its reasoning: a map (rendered as compact JSON) or a JSON string, for example `{reasoning_effort: medium}`, `{thinking: {type: enabled}}`, `{chat_template_kwargs: {enable_thinking: true}}`. **Not a secret**: it is in the pod's `adam.yaml` and in git. The chart refuses a value that is not a JSON object, one that sets `model`, `messages`, `tools`, `tool_choice` or `stream`, and one given beside `config.extraEnv.MODEL_EXTRA_BODY`; the binary refuses the same at startup (exit 78). It reaches the agent's own model calls, not OpenCode's |
 | `config.modelAnthropicAuth` | `MODEL_ANTHROPIC_AUTH` | `x-api-key` or `bearer`: how the key is sent on the `anthropic` wire. Empty (default): nothing is rendered and the binary sends `x-api-key`. Refused with another word, without `config.modelWire: anthropic`, and beside `config.extraEnv.MODEL_ANTHROPIC_AUTH`. Roles that run workers only |
 | `config.modelAnthropicVersion` | `MODEL_ANTHROPIC_VERSION` | the `anthropic-version` header on the `anthropic` wire. Empty (default): nothing is rendered and the binary sends `2023-06-01`. Same refusals. Roles that run workers only |
@@ -292,7 +292,7 @@ from the logs would be a Rust change; none is made here. Keep the credential, `M
 ## The model's context window
 
 Each model call's `usage/v1` report can say the model's window, so a screen shows how full the context is
-([ADR 0032](../../docs/decisions/0032-usage-per-model-call.md)). Rendered only for the roles that run workers; `null` by default
+([ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md)). Rendered only for the roles that run workers; `null` by default
 (nothing is rendered, and the default render is byte for byte `tests/golden/combined.yaml`).
 
 **The variable was renamed** (ADR 0088): `config.modelContextWindow` renders `DEFAULT_MODEL_CONTEXT_WINDOW`, where it rendered
@@ -314,14 +314,14 @@ value that sets `config.modelContextWindow` now renders the new name (no golden 
 | `config.siMemory` | `SI_MEMORY` | `on` or `off`, the ceiling on the coder's self-improvement memory (ADR 0081). Empty renders nothing (the binary's default, `on`). Workers only |
 | `config.siMemoryDir`, `config.siMemoryClaim` | `SI_MEMORY_DIR` | An absolute path: the folder L1 keeps its problems in, mounted from the claim `siMemoryClaim` names (it must allow ReadWriteMany with more than one replica), else from an `emptyDir` that lives as long as the pod. Empty renders neither the variable nor the volume: no L1. A claim without a folder is refused. Workers only |
 | `config.memory.urlSecret.name`, `.key` | `MEMORY_URL` | The Secret and key that hold the L2 store's URL (`postgres://`, `mongodb://` or `redis://`/`rediss://`), rendered as a `secretKeyRef`: a URL is never a value of the chart. Both empty (default) renders nothing; one without the other is refused. Workers only |
-| `config.memoryPromotion.mode` | `MEMORY_PROMOTION` | `off`, `builtin` or `a2a`: the promotion pass between L1 and L2 ([adam ADR 0096](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)). **Empty (default) renders nothing**, so the default render is unchanged. A value renders as the key `memory.promotion.mode` of the `adam.yaml` ConfigMap. `builtin` and `a2a` need `config.memory.urlSecret` (L2) and `config.siMemoryDir` (L1) and are refused without them. **Today the coder cannot run either one: a value of `builtin` or `a2a` renders, and the coder then exits 78 at startup** (no durable evidence store exists yet), on purpose, instead of being served with the pass silently off. Leave it empty. Workers only (a control plane gets nothing) |
+| `config.memoryPromotion.mode` | `MEMORY_PROMOTION` | `off`, `builtin` or `a2a`: the promotion pass between L1 and L2 ([adam ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)). **Empty (default) renders nothing**, so the default render is unchanged. A value renders as the key `memory.promotion.mode` of the `adam.yaml` ConfigMap. `builtin` and `a2a` need `config.memory.urlSecret` (L2) and `config.siMemoryDir` (L1) and are refused without them. **Today the coder cannot run either one: a value of `builtin` or `a2a` renders, and the coder then exits 78 at startup** (no durable evidence store exists yet), on purpose, instead of being served with the pass silently off. Leave it empty. Workers only (a control plane gets nothing) |
 | `config.memoryPromotion.schedule`, `.timeout` | `MEMORY_PROMOTION_SCHEDULE`, `MEMORY_PROMOTION_TIMEOUT` | A five-field cron expression in UTC (the binary's default is `0 */6 * * *`, every six hours) and how long one pass may take (`30s`, `10m`, `1h30m`; default 10 minutes). Each empty renders nothing. Rendered, with a non-empty mode, as the keys `memory.promotion.schedule` and `memory.promotion.timeout` of `adam.yaml` |
 | `config.memoryPromotion.url`, `.tokenSecret.name`, `.key` | `MEMORY_PROMOTION_URL`, `MEMORY_PROMOTION_TOKEN` | `a2a` only: the delegate's A2A endpoint (`https`, or `http` on `localhost`, `127.0.0.1` or `[::1]`), rendered as the key `memory.promotion.url`; and the Secret and key that hold its bearer token. The token stays a `secretKeyRef` variable of the pod and `adam.yaml` names it `memory.promotion.token: ${MEMORY_PROMOTION_TOKEN}`: a token is never a value of the chart. `a2a` without both is refused, and so is a url or token beside `builtin`; one of name and key without the other is refused. `MEMORY_PROMOTION_LABEL_KEY` (`memory.promotion.label_key`) has no chart value |
-| `config.maxProcesses` | `MAX_PROCESSES` | The most commands, background commands and language servers of a worker at once: a whole number from 1 to 256 ([ADR 0065](../../docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)). `null` (default) renders nothing and the binary runs 4, **so the render of a deployment that does not set it is unchanged**. A folder's `limits.max_processes` may lower it. A value outside 1 to 256, and one given beside `config.extraEnv.MAX_PROCESSES`, is refused; a control plane renders none |
+| `config.maxProcesses` | `MAX_PROCESSES` | The most commands, background commands and language servers of a worker at once: a whole number from 1 to 256 ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)). `null` (default) renders nothing and the binary runs 4, **so the render of a deployment that does not set it is unchanged**. A folder's `limits.max_processes` may lower it. A value outside 1 to 256, and one given beside `config.extraEnv.MAX_PROCESSES`, is refused; a control plane renders none |
 | `config.maxGitProcesses` | `MAX_GIT_PROCESSES` | The most git processes of a worker at once: a whole number from 1 to 64. `null` (default) renders nothing and the binary runs 2. Refused outside 1 to 64 and beside `config.extraEnv.MAX_GIT_PROCESSES`; a control plane renders none |
 | `config.commandMemoryMax` | `COMMAND_MEMORY_MAX` | The memory one command may use: bytes, or a size such as `2GB` or `512MiB`, at least 64 MiB. `null` (default) renders nothing and the binary takes a quarter of the RAM, at most 8 GB. The chart passes the text as it is: a bad one is the binary's exit 78. Refused beside `config.extraEnv.COMMAND_MEMORY_MAX` |
 | `config.commandCpuMax` | `COMMAND_CPU_MAX` | The CPU one command may use: cores (`2`, `1.5`) or millicores (`500m`), at least `100m`. `null` (default) renders nothing and the binary takes half the cores. The chart passes the text as it is. Refused beside `config.extraEnv.COMMAND_CPU_MAX` |
-| `config.modelContextWindow` | `DEFAULT_MODEL_CONTEXT_WINDOW` | The window of `config.model` when its profile (`config.modelProfiles`) names no `contextWindow`, which wins ([ADR 0088](../../docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)), in tokens: a whole number from 1 to 9007199254740991, as a number or a string of digits (written in full, never `1e+06`). The chart refuses anything else, which the binary would refuse at startup (exit 78), and a value given beside `config.extraEnv.DEFAULT_MODEL_CONTEXT_WINDOW` or `config.extraEnv.MODEL_CONTEXT_WINDOW`. A subagent on another alias takes its own profile's window, or none; OpenCode reports none |
+| `config.modelContextWindow` | `DEFAULT_MODEL_CONTEXT_WINDOW` | The window of `config.model` when its profile (`config.modelProfiles`) names no `contextWindow`, which wins ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)), in tokens: a whole number from 1 to 9007199254740991, as a number or a string of digits (written in full, never `1e+06`). The chart refuses anything else, which the binary would refuse at startup (exit 78), and a value given beside `config.extraEnv.DEFAULT_MODEL_CONTEXT_WINDOW` or `config.extraEnv.MODEL_CONTEXT_WINDOW`. A subagent on another alias takes its own profile's window, or none; OpenCode reports none |
 
 **The output cap follows the window.** The coder's `agent/instructions.md` sets no output cap, so each call asks its
 model profile's cap, else 128,000, clamped to the window less 20,000 tokens and the history the agent keeps, at most
@@ -452,7 +452,7 @@ rollout):
 | `database.statementTimeoutMs` | `null` (0, none) | `ADAM_DATABASE_STATEMENT_TIMEOUT_MS`, 0 to 86400000, applied per transaction. |
 
 A pool value that is `null` renders no variable, so the default render is the golden above; `0` is a value. The chart refuses a value out of bounds, a minimum above the maximum and a direct-URL key without a name
-([ADR 0092](../../docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md); `tests/golden/database-pool.yaml` is the render with all of them set).
+([ADR 0092](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md); `tests/golden/database-pool.yaml` is the render with all of them set).
 
 Starting points for three instances (not measurements; size them from your own load):
 
@@ -469,7 +469,7 @@ Backups and the pooler itself (PgBouncer, a CloudNativePG `Pooler`) are not part
 ### PostgreSQL 18
 
 The store refuses a server older than PostgreSQL 18 at startup
-([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
+([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
 decision 11): `migrate()` fails with class `Invalid` and the pod exits 78, before any DDL. The chart
 therefore pins the `Cluster`'s image, `database.imageName`, at 18.7 by tag and digest. It used to name
 no image, so the operator's default applied, and that default is the operator release's own: 17 up
@@ -539,7 +539,7 @@ What the existing database must be:
 A run moves between workers at every step, and the coder keeps its worktree in one worker's
 `/work`. With more than one worker and no plan, a run that lands on a worker without its
 worktree silently forks into a second pull request. `workspace.placement` is the plan
-([ADR 0002](../../docs/decisions/0002-workspace-placement.md)); the chart passes it to the
+([ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)); the chart passes it to the
 binary as `WORKSPACE_PLACEMENT` (`bin/adam-coder/README.md`, "Workspace placement").
 
 | `workspace.placement` | `/work` | Env on the roles that run workers | Runs |
@@ -603,7 +603,7 @@ renders, and `tests/render-check.sh` asserts all three.
 ## The GitHub MCP server: a sidecar
 
 The coder reads GitHub through the official GitHub MCP server ([ADR
-0017](../../docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md), D4). Every pod that runs
+0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md), D4). Every pod that runs
 workers (`all`, `worker`, and the StatefulSet of `topology: split`; **not** a control plane or the split front) has it as
 a **native sidecar**: an init container with `restartPolicy: Always` named `github-mcp`, the coder's own image,
 `github-mcp-server http --read-only --toolsets context,repos,issues,pull_requests --listen-host 127.0.0.1 --port 8082`.
@@ -623,7 +623,7 @@ githubMcp:
   resources: { requests: { cpu: 50m, memory: 64Mi }, limits: { memory: 256Mi } }
 ```
 
-* **Kubernetes 1.37 or later**, the chart's floor ([ADR 0080](../../docs/decisions/0080-helm-4-and-kubernetes-1-37-a-hard-cutover.md)):
+* **Kubernetes 1.37 or later**, the chart's floor ([ADR 0080](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0080-helm-4-and-kubernetes-1-37-a-hard-cutover.md)):
   `kubeVersion` in `Chart.yaml`, `helm template --kube-version 1.36.0` fails, and CI validates the renders with
   kubeconform against 1.37.0. Native sidecars (an init container with `restartPolicy: Always`) are GA since 1.33.
 * `MCP_ALLOW_STDIO` stays on the roles that run workers for one release, for a consumer whose vendored agent folder
@@ -633,7 +633,7 @@ githubMcp:
 ## GitHub: a token or an App installation
 
 `github.auth` (default `token`) picks how the roles that run workers authenticate to GitHub
-([ADR 0009](../../docs/decisions/0009-github-per-installation-read-through-mcp.md)); the binary
+([ADR 0009](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0009-github-per-installation-read-through-mcp.md)); the binary
 accepts exactly one (`bin/adam-coder/README.md`, "GitHub credentials").
 
 * **`token`** is the chart as it was: `GITHUB_TOKEN` from the `ExternalSecret`
@@ -647,7 +647,7 @@ accepts exactly one (`bin/adam-coder/README.md`, "GitHub credentials").
   * `github.app.owners`, a list of accounts (users and organisations; `*` for every account the App is installed on, which
     the coder warns about): **no pin**, the installation of each repository's owner is found with the App's key, and a
     token is minted for each, so one deployment works on several accounts (`GITHUB_APP_OWNERS`, [ADR
-    0017](../../docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md)). There is **no default
+    0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md)). There is **no default
     list**: a public App can be installed by anyone, so the list, and not the installation, says which accounts the coder may
     act for. A list of names or a string separated by commas or spaces; compared without case.
 
@@ -702,7 +702,7 @@ file the agent sends inline: a larger one asks the orchestrator for a presigned 
 ### The access tiers
 
 The person picks an access tier for each message (`plan`, `edits`, `auto`, `bypass`; the default is `auto`;
-[ADR 0036](../../docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)). **`accessTiers.max`** (env
+[ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)). **`accessTiers.max`** (env
 `MAX_ACCESS_TIER`, every role; empty is `auto` and renders nothing) is the highest tier the deployment allows: the card lists the
 tiers up to it, a message that names a higher one is refused, and the tools check it again. **`bypass` (renaming and deleting
 repositories, no consent form for a repository) is opt-in**: set `accessTiers.max: bypass` only for a deployment whose GitHub
@@ -794,11 +794,11 @@ chart therefore does not copy it: with either server on it renders **one file of
 `<release>-coder-mcp` (`mcp.json` in the shape of the agent's, with only `websearch` and/or `context7`), mounts it
 read-only at `/etc/adam/extra-mcp` in the pods that run workers (the combined pod, the split worker; not the front, not a
 control plane), and sets `ADAM_EXTRA_MCP_FILE=/etc/adam/extra-mcp/mcp.json`. At startup the worker adds those servers to
-the agent's own (`github`) before it connects them ([ADR 0018](../../docs/decisions/0018-extra-mcp-servers-are-a-file-merged-over-the-agents-own.md),
+the agent's own (`github`) before it connects them ([ADR 0018](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0018-extra-mcp-servers-are-a-file-merged-over-the-agents-own.md),
 `bin/adam-coder/README.md`, "Extra MCP servers"); a name clash with one of the agent's own servers stops it (exit 78). A
 change to the file rolls the pods (`checksum/extra-mcp`): the file is read at startup only, and a changed tool set can
 fail the replay of a run that is mid-turn, as any deploy of new code can
-([ADR 0004](../../docs/decisions/0004-agent-folders-at-run-time.md)). The rendered entries:
+([ADR 0004](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md)). The rendered entries:
 
 ```json
 "websearch": { "type": "http", "url": "<mcp.websearch.url>", "headers": { "Authorization": "Bearer ${SEARCH_MCP_TOKEN}" }, "optional": true },
@@ -846,7 +846,7 @@ without.
   tool output, errors and steps, so the model never sees it (commits are not scrubbed). The coder's own `git` starts from an
   empty environment, and the process is non-dumpable, so a child cannot read `/proc/<pid>/environ`. What remains (the token
   of the one `git` invocation that fetches or pushes, a proxy URL with a password, a process with `CAP_SYS_PTRACE`) is listed
-  in `bin/adam-coder/README.md`, "Extra MCP servers" and [ADR 0018](../../docs/decisions/0018-extra-mcp-servers-are-a-file-merged-over-the-agents-own.md).
+  in `bin/adam-coder/README.md`, "Extra MCP servers" and [ADR 0018](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0018-extra-mcp-servers-are-a-file-merged-over-the-agents-own.md).
 * **All the properties are read under `externalSecrets.key`.** Set it to the AWS secret that holds `search_mcp_token` and
   `context7_api_key` (and the coder's own properties, or point them at the properties of that secret).
 * **The URL of a server is no secret** and the render refuses one with a user name, a password, a `${VAR}` or a scheme other
@@ -888,7 +888,7 @@ Two optional features of the A2A server, **both off by default**; with both off 
 (`tests/golden/combined.yaml` is the default render, which since 0.5.0 carries `podManagementPolicy: Parallel` and the
 `helm.sh/chart: coder-0.5.0` label). They belong to the pod that serves A2A: the StatefulSet with `topology: combined`, the front
 Deployment with `topology: split` (the worker renders none of it). Design and what a client sees:
-[ADR 0030](../../docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md),
+[ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md),
 [the A2A server](../../docs/reference/a2a-server.md#push-notifications).
 
 | Value | Environment | Effect |
@@ -912,7 +912,7 @@ extended agent card needs no value: it is `card.extended` in the agent's folder.
 that scales the service. **Off by default**, and then nothing of it is rendered (the goldens do not move): the route is on
 the A2A port behind the A2A tokens, a form that is **deprecated**. On, the route has a port of its own and tokens of its own,
 so its caller holds no A2A token and gets no path to the A2A port
-([ADR 0083](../../docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md)).
+([ADR 0083](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md)).
 
 | Value | Renders | Effect |
 |---|---|---|
@@ -928,7 +928,7 @@ renders for these values is said in the pull request.
 
 Every A2A server serves Swagger UI at `/docs` and its OpenAPI document at `/openapi.json`, both public, both bindings
 (JSON-RPC and HTTP+JSON) behind the bearer token
-([ADR 0031](../../docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). The chart adds **no route** to them: the
+([ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). The chart adds **no route** to them: the
 Service stays ClusterIP and in-cluster. Reach them with a port-forward to the Service (the pods that serve A2A):
 
 ```sh
@@ -943,7 +943,7 @@ through (it reaches the pod through the kubelet, not from another namespace); th
 
 ## Run pods
 
-`runPods.enabled: true` ([ADR 0019](../../docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)) runs the processes of each active
+`runPods.enabled: true` ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)) runs the processes of each active
 run, the project's checks, the commands that look around and everything they start, in **a pod of the run's own**, so that a build is bounded by
 a pod's memory and not by the coder's. The files, git and every credential stay in the coder pod, which then needs about 1Gi instead of 6Gi.
 **Off by default, and then invisible**: the render is the golden `tests/golden/combined.yaml`, byte for byte (the chart version moved to 0.3.0, the one
@@ -960,7 +960,7 @@ What it renders, and why each is there:
 | `PriorityClass` `<release>-run`, `ResourceQuota` | the class is value 0 with `preemptionPolicy: Never` and exists to be **scoped by**: a quota cannot select pods by label, only by priority class. The quota (`limits.memory: 8Gi`, `pods: 4`) counts the run pods and nothing else; a pod beyond it is refused (403 `exceeded quota`) and the coder waits for a slot (`runPods.waitSecs`, refused below `runPods.idleSecs + 62`). `runPods.priorityClassName` names a class you manage instead (then none is rendered) |
 | `ServiceAccount`, `Role`, `RoleBinding` | the coder pod's own ServiceAccount (its token is a projected volume mounted in the coder container alone: the pod automounts none, so neither the git sandbox nor the GitHub MCP sidecar has it; the front of `topology: split` and every run pod mount none) may `create`, `delete`, `get`, `list` and `watch` pods and `create` and `get` `pods/exec` (kube's exec is a WebSocket, which the API server authorizes as a GET: *unverified*, from memory), and nothing else: no Secret, no ConfigMap. `runPods.serviceAccount.name` names one you manage |
 | `ValidatingAdmissionPolicy` and its binding | **the guard that lets the coder make pods without being able to read the namespace's other Secrets.** Matched to pods created by that ServiceAccount, in this namespace, it denies a pod that lacks the run labels or the priority class, uses an image other than `runPods.image`, the tools image and `admissionPolicy.extraAllowedImages` (**or, for the `run` container alone, an image that starts with a prefix of `runPods.repositoryImages.allowedPrefixes`**: the init containers keep the exact list), has a volume other than an `emptyDir`, the work claim and the claims `cache.allowedClaims` names (so no `hostPath`, and **no Secret volume**), references **any Secret a container can read** (a `secretKeyRef`, or a Secret by `envFrom`: since ADR 0038 a run pod reads none, so the policy no longer names the ExternalSecret's Secret or a key), names a pull secret the chart did not render (`imagePullSecrets` of the values, none by default; a ServiceAccount you name with `runPods.serviceAccount.name` must carry no pull secret that is not in that value, because the cluster adds a ServiceAccount's pull secrets to the pod before the policy looks), is privileged or may escalate, may run as root (a `runAsUser` other than 0 and `runAsNonRoot` are required explicitly), uses the host's network, PID or IPC namespace, or does not set `automountServiceAccountToken: false`. `failurePolicy: Fail`. Without it the RBAC alone would let the coder make any pod in its namespace, so **the chart refuses to turn it off** unless `admissionPolicy.disableAcknowledged: true`, and the chart's `kubeVersion` refuses a cluster older than 1.37 (ADR 0080) |
-| `NetworkPolicy` `<release>-coder-run-pods` | **deny by default** ([ADR 0042](../../docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)): no ingress; egress to DNS, to the egress proxy's pods on TCP 3128 and to `networkPolicy.extraEgress` (an in-cluster target such as a model gateway), and nothing else. There is no rule for the internet and no value that adds one: `networkPolicy.enabled: false` is refused. No rule names an IPv6 range, so IPv6 egress is denied |
+| `NetworkPolicy` `<release>-coder-run-pods` | **deny by default** ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)): no ingress; egress to DNS, to the egress proxy's pods on TCP 3128 and to `networkPolicy.extraEgress` (an in-cluster target such as a model gateway), and nothing else. There is no rule for the internet and no value that adds one: `networkPolicy.enabled: false` is refused. No rule names an IPv6 range, so IPv6 egress is denied |
 | a `git-sandbox` container in the coder pod, and a projected token volume | **the git sandbox**, where the coder's local git runs because a repository's configuration can name a program: [below](#the-git-sandbox) |
 | `Deployment`, `Service`, `ServiceAccount`, `ConfigMap`, `PodDisruptionBudget`, `NetworkPolicy` `<release>-coder-egress` | **the egress proxy**, the one way out of a run pod: [below](#the-egress-proxy) |
 
@@ -973,7 +973,7 @@ smaller wait, and when nothing frees it stalls the whole 1020 s, 17 minutes, bef
 used to run in the coder's memory runs in the sandbox now, which has a memory limit of its own (`runPods.gitSandbox.resources`, 1Gi).
 
 **A repository's own image.** `runPods.repositoryImages.allowedPrefixes` is empty by default: the run pods use the template's image and the coder never offers
-`use_repository_environment` ([ADR 0052](../../docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)). With a prefix, the
+`use_repository_environment` ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)). With a prefix, the
 chart renders `RUN_POD_REPOSITORY_IMAGES` on the workers and the admission policy admits an image that **starts with** a prefix **for the `run` container
 alone**; the init containers keep the exact list of `runPods.image`, the tools image and `admissionPolicy.extraAllowedImages`. A prefix must end with `/` (a
 registry path, `ghcr.io/acme/`) or `:` (a tag, `ghcr.io/acme/tool:`): a bare host would admit a look-alike (`ghcr.io` admitting `ghcr.io.evil.com`), and the chart
@@ -992,7 +992,7 @@ the default and the run-pods renders with the goldens.
 
 ### What a run pod sees
 
-A run pod sees its own run and nothing of any other ([ADR 0041](../../docs/decisions/0041-a-run-pod-sees-only-its-own-run.md), proposed). The template
+A run pod sees its own run and nothing of any other ([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md), proposed). The template
 mounts the claim once, whole, at `/work`; the coder replaces that one mount, for each pod, by `subPath` mounts at the same paths:
 
 | Mount | Mode |
@@ -1026,7 +1026,7 @@ coder treats 403, 422 and 400 as the deployment's mistake).
 project's `.git/config`, an embedded repository in a worktree), and git has no switch that turns the programs off or a way to override them by name. So the
 coder's own `git status`, `git add -A` and `git diff` would run a person's program in the coder's container, as the user that can read the GitHub App's key and, in the
 environment of its other processes, the model key and the database URL. With run pods on, **those commands run in a second container of the coder pod where none of that
-is readable** ([ADR 0041](../../docs/decisions/0041-a-run-pod-sees-only-its-own-run.md), open decision 6, closed 2026-10-27; issue
+is readable** ([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md), open decision 6, closed 2026-10-27; issue
 [#118](https://github.com/vymalo/another-adam-rs/issues/118); the server and the relay are [`crates/adam-git-sandbox`](../../crates/adam-git-sandbox/README.md)).
 
 ```mermaid
@@ -1098,7 +1098,7 @@ program run by plain git in the coder container (the control) reads all of them.
 
 ### The egress proxy
 
-A run pod has **no way to the internet but one**: `adam-egress`, an HTTPS-only forward proxy ([`bin/adam-egress`](../../bin/adam-egress/README.md), [ADR 0042](../../docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)),
+A run pod has **no way to the internet but one**: `adam-egress`, an HTTPS-only forward proxy ([`bin/adam-egress`](../../bin/adam-egress/README.md), [ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)),
 which the chart runs from the coder's own image (`image.*`: no other image to pin) whenever `runPods.enabled` is on. It accepts `CONNECT host:443` to the hosts on its
 allow-list and nothing else, resolves the name itself, and connects only to public IPv4 addresses. The template sets `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY` and `http_proxy`
 to its Service (`http://<release>-coder-egress.<namespace>.svc:3128`, or the chart's full name and `-egress`) and `NO_PROXY` and `no_proxy` to `localhost,127.0.0.1`; curl and npm
@@ -1135,7 +1135,7 @@ the refusal and nothing of a `Proxy-Authorization` header or a query sent to it;
 
 ## The package cache
 
-The chart mounts **no cache** ([ADR 0040](../../docs/decisions/0040-a-shared-package-cache-at-cache.md), amended
+The chart mounts **no cache** ([ADR 0040](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md), amended
 2026-11-26). The image keeps the caches of npm (`/cache/npm`), pnpm (`/cache/pnpm-store`) and cargo (`/cache/cargo`:
 registry and git sources) under `/cache`, and `/cache` is a directory of each container's own file system, lost with the
 pod. A deployment that wants its runs to keep them across pods gives each run its own claim through the platform
