@@ -24,6 +24,7 @@ Diátaxis modes of [ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b3
 | [Troubleshoot by error class: evidence](how-to/troubleshoot-by-error-class.md) | [Troubleshoot by error class](../../docs/how-to/troubleshoot-by-error-class.md) | where each class's retry, A2A code and exit code is decided |
 | [Export runs for training: invariants and evidence](how-to/export-runs-for-training.md) | [Export runs for training](../../docs/how-to/export-runs-for-training.md) | which fields of a run the exporter reads, what is cleaned and pseudonymised, which runs it reaches, the gates and the tests |
 | [Errors: rules to check](reference/errors.md) | [Errors](../../docs/reference/errors.md) | the rules every error enum keeps |
+| [Mixed batches: rules to check](reference/mixed-batches.md) | [Mixed batches](../../docs/reference/mixed-batches.md) | the invariants and evidence of the mixed batch collector and manifest |
 | [Agent files: the decisions to keep](reference/agent-files.md) | [Agent files](../../docs/reference/agent-files.md) | the owner's decisions behind the folder format |
 | [Child runs: the tests](reference/child-runs.md) | [Child runs](../../docs/reference/child-runs.md) | the test of every failure interleaving, and how the tests make each happen |
 | [Hook programs: the invariants](reference/hooks-protocol.md) | [Hook programs](../../docs/reference/hooks-protocol.md) | the invariants of the stdio adapter, the test behind each claim, and what is not built (P2, H1d) |

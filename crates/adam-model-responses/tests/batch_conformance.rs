@@ -134,12 +134,23 @@ impl Respond for Content {
 struct Fixture {
     provider: Arc<Provider>,
     server: tokio::sync::OnceCell<MockServer>,
+    /// Signed requests and mixed batches (ADR 0098 D11): one client for the whole case, as a
+    /// running process has one collector.
+    mixed: Option<tokio::sync::OnceCell<DynModel>>,
 }
 
 fn fixture() -> Fixture {
     Fixture {
         provider: Arc::new(Provider::default()),
         server: tokio::sync::OnceCell::new(),
+        mixed: None,
+    }
+}
+
+fn mixed_fixture() -> Fixture {
+    Fixture {
+        mixed: Some(tokio::sync::OnceCell::new()),
+        ..fixture()
     }
 }
 
@@ -186,7 +197,24 @@ impl JobsFixture for Fixture {
         .unwrap()
         .with_batch(BatchOptions::default());
         assert!(client.jobs().is_some());
-        Arc::new(client)
+        let Some(cell) = &self.mixed else {
+            return Arc::new(client);
+        };
+        cell.get_or_init(|| async {
+            let keys = <dyn adam_core::turn::TurnKeys>::ephemeral().unwrap();
+            let client = client
+                .with_credentials(Arc::new(adam_model::SignedRequests::new(
+                    Arc::new(adam_model::InjectedRun::new()),
+                    keys,
+                )))
+                .with_mixed_batches(adam_model_responses::MixOptions::new(
+                    std::time::Duration::from_millis(20),
+                    10,
+                ));
+            Arc::new(client) as DynModel
+        })
+        .await
+        .clone()
     }
 
     fn urgency(&self) -> Urgency {
@@ -198,7 +226,8 @@ impl JobsFixture for Fixture {
     }
 
     async fn finish(&self, id: &JobId, text: &str) {
-        let batch = id.as_str().trim_start_matches("batch:").to_owned();
+        let batch = id.as_str().trim_start_matches("batch:");
+        let batch = batch.split('#').next().unwrap().to_owned();
         self.provider.batches.with(|b| {
             let custom = b.get(&batch).map(|(_, _, c)| c.clone()).unwrap();
             b.insert(batch, ("completed".into(), text.to_owned(), custom));
@@ -207,3 +236,11 @@ impl JobsFixture for Fixture {
 }
 
 adam_model_testkit::model_jobs_conformance!(fixture);
+
+/// The same suite with mixing on and every request signed: a call is one line of a mixed upload with a
+/// manifest, and its job id names its line.
+mod mixed {
+    use super::*;
+
+    adam_model_testkit::model_jobs_conformance!(mixed_fixture);
+}
