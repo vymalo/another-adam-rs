@@ -22,6 +22,34 @@ git config core.hooksPath .githooks       # once per clone: the local hooks (Con
 Tests that need a database skip when their variable is unset and fail under `ADAM_TEST_REQUIRE_DB=1`; CI sets it. MSRV is `rust-version` in `Cargo.toml` (CI job `msrv`). Database suites need `ADAM_TEST_POSTGRES_URL` and
 `ADAM_TEST_MONGODB_URI`. The CI jobs are the reference: `.github/workflows/ci.yml` and `coder.yml`.
 
+## The live probe
+
+For people: [Testing](../../../docs/how-to/testing.md#live-probe).
+
+```sh
+cargo build -p adam-agent && dev/live-probe.sh     # targets from PROBE_* variables; none set = skipped, exit 0
+```
+
+* **What drives what.** `dev/live-probe.sh` starts `adam-agent` (`ADAM_AGENT_BIN`, else `PATH`, else `target/{release,debug}`)
+  once per target and model, on `dev/agents/probe/agent`, with `DATABASE_URL=sqlite://` in a temp dir, `MODEL_WIRE` set to
+  `anthropic`, `chat` or `responses`, and `MODEL_INPUT_MODALITIES=text,image` only for the image turn's model. It sends
+  `SendStreamingMessage` with `usage/v1` activated; the image is an A2A `raw` part (a 111-byte red PNG).
+* **Evidence read from the stream.** The final state `TASK_STATE_COMPLETED`; a non-empty answer; the `usage/v1` reports
+  (`call`, `inputTokens`, `outputTokens`) with a tool turn needing at least two; the step line `Write the plan: done` for
+  `plan_work` (`crates/adam-ui/src/plan.rs`). If adam renames that step title, the tool check fails: change both.
+* **Secrets.** The key reaches the child only through `export` inside a subshell that first unsets every `PROBE_*` variable;
+  `adam-agent` is non-dumpable. Nothing is written to disk. `GITHUB_STEP_SUMMARY` gets a table with no keys.
+* **Mocks.** `dev/wiremock/mock-openai/mappings/probe.json` scripts all three wires (streamed only: the agent streams): the
+  `plan_work` call (keyed on the probe's prompt text "Call the plan_work tool"), the answer after a tool result, an image
+  turn (keyed on an image part in the request) and, for Chat Completions, a text answer. It was run green on 2026-12-03.
+* **Workflow.** `.github/workflows/live-probe.yml`: weekly cron and `workflow_dispatch`, job guarded by
+  `github.ref == 'refs/heads/main'`, `contents: read`, builds `adam-agent` then runs the script; no target configured is a
+  green skip. actionlint 1.7.7 passes with no ignore.
+* **Third-party facts.** Model id `claude-haiku-5-5` as the default is *unverified* (taken from the owner's request, 2026-12-03;
+  not checked against Anthropic's model list). That llama.cpp's server speaks `POST /v1/chat/completions` with tool calls and
+  image parts for a vision model is *unverified*; whether it also serves `/v1/responses` is *unverified*, which is why the
+  default wire is `chat` and `responses` is opt-in.
+
 ## Commits and pull requests
 
 Use Conventional Commits (`feat(scope): ...`, `fix`, `docs`, `test`). The coder workflow writes
