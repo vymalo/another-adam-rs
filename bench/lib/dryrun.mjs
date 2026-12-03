@@ -5,7 +5,7 @@
 //   2. the ledger's cost is the scripted usage times the price, and the model saw exactly the settled calls;
 //   3. a run over its budget ends budget_hit and is graded;
 //   4. a harness killed in the middle of a run starts again and re-runs only the interrupted run.
-// It needs a container service; nothing in it has run without one (bench/README.md, "Unverified").
+// It needs a container service; nothing in it has run without one (bench/docs/tests-and-what-is-unverified.md, "Unverified").
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -6,10 +6,10 @@ import { LIMITS } from '../lib/meter.mjs';
 import { MAX_PATCH_BYTES } from '../lib/grade.mjs';
 import { MAX_NON_TEST_LINES } from '../lib/mine.mjs';
 import { OWN_PER_REPO, OWN_TOTAL, PUBLIC_PER_REPO, PUBLIC_TOTAL } from '../lib/tasks-cli.mjs';
+import { benchDocs, decision0048 } from './helpers.mjs';
 
-const read = (rel) => fs.readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-const README = read('../README.md');
-const ADR = read('../../docs/decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md');
+const README = benchDocs();
+const ADR = decision0048();
 const MiB = (n) => `${n / 1024 / 1024} MiB`;
 
 test('the README names the meter limits with the numbers the code has', () => {

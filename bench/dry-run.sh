@@ -7,11 +7,11 @@
 #
 # It proves, from the ledger it leaves: the grades are 1, 1, 0; the cost is the scripted usage times the price; a
 # run over its budget ends budget_hit; a harness killed in the middle of a run starts again and re-runs only the
-# interrupted run (bench/README.md, "The dry run"). It brings the stack of bench/compose.yaml up and, when it ends,
+# interrupted run (bench/docs/doctor-and-the-dry-run.md, "The dry run"). It brings the stack of bench/compose.yaml up and, when it ends,
 # takes it down with its volumes and stops the harness's whole process group, so a stopped run leaves no child (a
 # `resume-child` that outlived it rebuilt the self images under the next run, which then failed with `No such image`).
 # It needs Docker with the compose plugin, Node 22 or newer, and what `node bench/bin/bench.mjs doctor` checks. It has
-# run on the host's Docker (2026-11-19, Docker 29.9.3 rootless; bench/README.md, "The dry run").
+# run on the host's Docker (2026-11-19, Docker 29.9.3 rootless; bench/docs/doctor-and-the-dry-run.md, "The dry run").
 #
 # Environment: BENCH_HOME (default: a new temporary directory, removed at the end), BENCH_METER_BIND (default:
 # 0.0.0.0, which the stack's relay reaches through the host gateway; under rootless Docker the bridge gateway is not

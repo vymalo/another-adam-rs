@@ -19,7 +19,7 @@
 //!   `adam_blob` is content-addressed (`digest` is the primary key, `size` is checked against the
 //!   bytes) and shared by every run that names a digest; `adam_run_blob` is the append-only set of
 //!   digests one run references, primary key `(run_id, digest)`, deleted with its run.
-//! * `adam_memory_lesson` (schema version 10, [ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)'s
+//! * `adam_memory_lesson` (schema version 10, [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)'s
 //!   L2): the lessons of an L2 memory, keyed `(scope, audience, root_cause)`. It is created by
 //!   **every** migration, whatever the `memory` feature says, so a binary that stamps version 10
 //!   never leaves a feature-enabled one on a schema with no table. Written and read by `PgMemory`
@@ -28,7 +28,7 @@
 //! # Concurrency
 //!
 //! * Every store operation is one call of a database function ([ADR
-//!   0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)):
+//!   0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)):
 //!   the Rust side binds the parameters, calls, and maps the columns and the error codes.
 //! * A commit locks the run row (`FOR NO KEY UPDATE`) before it compares the version, so two commits
 //!   of one version serialise there: one wins, the others get `Conflict` with the winner's version
@@ -48,7 +48,7 @@
 //! # Driver
 //!
 //! The statements, the tables and the wire bytes are the ones `sqlx` wrote; only the driver
-//! changed ([ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)).
+//! changed ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)).
 //! Statements are prepared once per connection (`prepare_cached`), time columns bind
 //! `adam_core::time::Timestamp` directly through `postgres-types`' `with-jiff-0_2`, and the
 //! migration and the notification listener take a connection out of the pool (`Object::take`)
@@ -105,7 +105,7 @@ use uuid::Uuid;
 ///   readable document and it is served); `adam_body` holds one row per transcript message, keyed
 ///   `(run_id, generation, idx)`, `ON DELETE CASCADE`. The upgrade is metadata-only.
 /// * 7: the first version that carries the store's database functions
-///   ([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
+///   ([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
 ///   decision 10), created in the migration transaction after the tables they name. Slice P0
 ///   creates none: it is the step the later slices add functions to, and the server floor
 ///   ([`MIN_SERVER_VERSION_NUM`]). A start on a current schema runs no DDL, so a slice that adds,
@@ -120,23 +120,23 @@ use uuid::Uuid;
 ///   busy, lease free and the pinned owner, locked with `SKIP LOCKED`, leased and returned in claim
 ///   order, in one `BEGIN ATOMIC` body. Renewal and release stay inline.
 /// * 10: the L2 memory's lessons, `<prefix>memory_lesson` ([ADR
-///   0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
+///   0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
 ///   decision 4). Created by **every** migration, whatever the `memory` feature says: a binary
 ///   built without the feature that stamps version 10 must not leave a feature-enabled binary on a
 ///   schema with no table. Indexed by `(scope, audience, updated DESC, root_cause)` where `state =
 ///   'active'`, the recall scan; `PgMemory` (feature `memory`) reads and writes it.
 /// * 11: `journal.signature`, the runtime's signature of a journal entry ([ADR
-///   0068](../../docs/decisions/0068-adam-signs-its-own-history.md), decision 2), nullable so a
+///   0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), decision 2), nullable so a
 ///   journal written before it replays as it is. Additive and metadata-only: a fresh database gets
 ///   the column in its `CREATE TABLE`, a version 10 one from `ADD COLUMN IF NOT EXISTS`.
 /// * 12: slices P3, P4 and P5 of ADR 0082 and K1 of [ADR
-///   0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
+///   0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
 ///   `runs.last_write_key` (the idempotency key of a run's last commit, nullable) and the functions
 ///   `<prefix>sched_at` (when a run is due; the create statement calls it), `<prefix>journal_put`
 ///   (the append, the winner's read and the non-determinism check) and `<prefix>commit_run` (the
 ///   version compare, the body plan and write, the blob references, the update and the collection
 ///   of superseded generations, in one call).
-/// * 13: the rest of [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)'s
+/// * 13: the rest of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)'s
 ///   functions: every read, the create, the lease calls, the listings, the push configuration
 ///   calls, the blob calls (R1), the push claim and commit (P6), the purge batch, the blob sweep
 ///   batch and the body collection (P7), and the memory's record, recall and retire (M1);
@@ -146,7 +146,7 @@ use uuid::Uuid;
 pub const SCHEMA_VERSION: i32 = 13;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the
-/// floor of [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
+/// floor of [ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
 /// (decision 11). An older server is refused with [`StoreError::InvalidInput`] (class `Invalid`,
 /// exit 78 in a binary) before any lock or DDL, so it is never half-migrated.
 pub const MIN_SERVER_VERSION_NUM: i32 = 180_000;
@@ -221,7 +221,7 @@ const RUN_HEADER_COLUMNS: &str = "id, agent, conversation_id, parent_id, status,
 /// How a store applies the writes the queue path carries (the commit and the journal append).
 ///
 /// `Direct`, the default, calls the database function from the caller's task. `Queue` (feature
-/// `pgmq`, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+/// `pgmq`, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 /// decision 3) sends the write as a pgmq message that a consumer applies by calling **the same
 /// function**; the store refuses to prepare (`migrate`) without pgmq in the database. The host reads
 /// `ADAM_STORE_WRITE_PATH` and passes the value; this crate reads no environment variable.

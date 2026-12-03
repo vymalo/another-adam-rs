@@ -1,5 +1,5 @@
 //! The SQL of the store's database functions that [ADR
-//! 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+//! 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 //! adds to the four of ADR 0082 (`sched_at`, `claim_due`, `journal_put`, `commit_run`, which stay in
 //! `lib.rs`): the reads, the create, the lease calls, the listings, the push configuration calls,
 //! the blob calls, the purge and the body collection (R1, P6, P7), and the memory (M1).
@@ -525,7 +525,7 @@ fn push_commit(p: &str, push: &str) -> String {
 /// work), then up to `limit` blobs written before `before` that no run references, and returns both
 /// counts. PL/pgSQL, because the blob sweep must see the references the first statement deleted.
 /// The caller repeats while either count reaches `limit`: the loop commits between batches, so it
-/// stays in Rust ([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
+/// stays in Rust ([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
 /// decision 6; `tests/purge.rs` shows why).
 fn purge_finished(p: &str, runs: &str, blob: &str, run_blob: &str) -> String {
     format!(
@@ -611,7 +611,7 @@ fn gc_body(p: &str, runs: &str, body: &str) -> String {
     )
 }
 
-/// The functions of the memory ([ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
+/// The functions of the memory ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
 /// ADR 0094 M1), created beside `<prefix>memory_lesson` by every migration and by `PgMemory`'s own.
 pub(crate) fn memory_functions(p: &str) -> Vec<String> {
     let t = format!("{p}memory_lesson");

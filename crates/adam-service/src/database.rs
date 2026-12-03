@@ -10,7 +10,7 @@
 //! | `ADAM_DATABASE_POOL_MAX_LIFETIME_MS` | `database.pool.maxLifetimeMs` | a connection is replaced after this; `0` never | `0` |
 //! | `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | `database.statementTimeoutMs` | `SET LOCAL statement_timeout` in each transaction, 0 to 86400000; `0` none | `0` |
 //!
-//! | `ADAM_STORE_WRITE_PATH` | `database.writePath` | how the commit and the journal append are applied, Postgres only: `direct` (the function is called from the caller's task) or `queue` (a pgmq message that a consumer applies by calling the same function; needs a build with the `pgmq` feature and pgmq in the database, and **refuses to start** without either, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) decision 3) | `direct` |
+//! | `ADAM_STORE_WRITE_PATH` | `database.writePath` | how the commit and the journal append are applied, Postgres only: `direct` (the function is called from the caller's task) or `queue` (a pgmq message that a consumer applies by calling the same function; needs a build with the `pgmq` feature and pgmq in the database, and **refuses to start** without either, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) decision 3) | `direct` |
 //!
 //! `ADAM_PG_POOL_SIZE` and `ADAM_PG_STATEMENT_TIMEOUT_MS` are **deprecated aliases** of the first
 //! and last: read only when the new name is unset, with a warning at startup; both set to different

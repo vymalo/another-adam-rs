@@ -1,4 +1,4 @@
-//! The pgmq write path (feature `pgmq`, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+//! The pgmq write path (feature `pgmq`, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 //! decision 3, slice Q1).
 //!
 //! In `queue` mode the writes of a run that this slice carries, **the commit and the journal

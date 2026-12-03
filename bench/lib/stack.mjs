@@ -2,7 +2,7 @@
 // the host's Docker (lib/containers.mjs). A slot's work directory is a directory of the harness's on the host, mounted
 // at `/work` into the coder, the git sandbox, the OpenCode container and the helper that reads a tree.
 //
-// What the host trusts (bench/README.md): it runs no git in, reads no file from and deletes no file in a place a
+// What the host trusts (bench/docs/grading-and-what-the-host-trusts.md): it runs no git in, reads no file from and deletes no file in a place a
 // container could write. A tree or a log comes out as `tar -cf -` from a helper container and is parsed with limits
 // (tarstream.mjs); what a container left is removed by a helper container, and checked to be gone. Directory names
 // under the work directory are read on the host (a name is not a file).
