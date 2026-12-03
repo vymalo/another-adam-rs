@@ -211,6 +211,8 @@ pub const KEYS: &[Key] = &[
     // Whole seconds, or a number with `s`, `m`, `h` or `d`: a string. No default: unset is the
     // mechanism's own window (24h for a batch).
     k("model.job_max_wait", "MODEL_JOB_MAX_WAIT", Kind::String),
+    // ADR 0098, slice D8: `<days> <hh:mm-hh:mm,...> UTC`; no default (unset declares no off-peak mechanism).
+    k("model.peak_hours", "MODEL_PEAK_HOURS", Kind::String),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

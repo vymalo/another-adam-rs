@@ -1143,6 +1143,11 @@
           "type": "string",
           "x-adam-env": "MODEL_PARK_LIMIT"
         },
+        "peak_hours": {
+          "description": "the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098, slice D8)",
+          "type": "string",
+          "x-adam-env": "MODEL_PEAK_HOURS"
+        },
         "prompt_cache_key": {
           "default": "off",
           "description": "`off` or `conversation`: with `conversation` every request carries `prompt_cache_key`, the first 32 hex digits of the SHA-256 of the conversation id (never the id; an unsalted hash, so whoever can guess an id can confirm it, and it goes ...",

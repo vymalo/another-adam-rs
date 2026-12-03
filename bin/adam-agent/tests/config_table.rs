@@ -125,6 +125,7 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("MODEL_TIER_BUDGET_BACKOFF", "500ms"),
         ("MODEL_TIER_BUDGET_MAX_WAIT", "20s"),
         ("MODEL_JOB_MAX_WAIT", "6h"),
+        ("MODEL_PEAK_HOURS", "Mon-Fri 01:00-04:00 UTC"),
         ("RUN_RETENTION_DAYS", "30"),
         ("COMMAND_MEMORY_MAX", "2GB"),
         ("COMMAND_CPU_MAX", "500m"),
