@@ -107,8 +107,18 @@ and `background_options` join the members an extra body may not set. Every call 
 cancel) goes through `HttpEndpoint::request`, so credentials and request signing apply to each; a signer
 must accept `GET` and the `/cancel` path.
 
-The wait is **in process**: a crash or a parked run loses the poll, and a drop cancels the job. Parking on the
-job id, replaying a poll and submitting once are slice D3 (`ModelJobs`).
+For a caller that stays, the wait is **in process**: a crash loses the poll, and a drop cancels the job.
+
+### As jobs (slice D3)
+
+With `.with_background_window(..)` the client also implements `adam_model::ModelJobs` (`ModelClient::jobs()` is `Some`
+only then), so a run can park on the response instead: `submit` is the create (`background: true`, **plus the header
+`Idempotency-Key: <run>/model:<turn>`**) and returns the response id; `poll` is one `GET /responses/{id}` (`queued` and
+`in_progress` are pending, `cancelled` is `Cancelled`, `failed` is the classed error, a `404` is `NotFound`); `cancel` is
+`POST /responses/{id}/cancel`. No waiting loop, and a dropped future cancels nothing. `serves` does **not** claim a lookup
+by key (`find` finds nothing), so a submit whose answer was lost may make one duplicate response; the run logs it. That
+`POST /responses` honours `Idempotency-Key` is *unverified* (2026-12-03). The run's side is in
+[`adam-llm-agent`](../adam-llm-agent/README.md).
 
 ## Facts about the API
 
@@ -142,7 +152,7 @@ about 0.8 KiB.
 ## Tests
 
 `cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock: the status
-sequence, the bodies, the resume, the cancel on a deadline and on a drop, failures, `serves`), `tests/conformance.rs` (the shared suite), `tests/wire.rs`
+sequence, the bodies, the resume, the cancel on a deadline and on a drop, failures, `serves`), `tests/conformance.rs` (the shared suite), `tests/jobs_conformance.rs` (`model_jobs_conformance!` against a stateful mock of the provider), `tests/wire.rs`
 (stateless request, an encrypted item replayed byte for byte, items never reaching another model,
 wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
 journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`

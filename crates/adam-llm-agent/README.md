@@ -92,6 +92,26 @@ the `Progress` of `emit_progress` that earlier versions emitted (a breaking chan
 `tool_end`'s `ok` is `completed`, `error` and `transient_error` are `failed`, `needs_input` and `waiting` are `waiting`.
 `adam-a2a-runtime` serves steps to a client that activated `steps/v1` and as lines of text to one that did not.
 
+## A run parked on a provider's job (ADR 0098, slice D3)
+
+`LlmAgentBuilder::urgency(Urgency)` (default `Interactive`) says how long this agent's model calls may wait, `urgency_policy`
+the deployment's ceiling, fallback and retention rule, and `job_poll(Duration)` the least wait between two polls (60 s).
+When `adam_model::resolve` picks a mechanism other than the stream and the client has `jobs()`, the turn's call is a job:
+
+| Step | Journal and state |
+|---|---|
+| submit | inside the turn's step `model:<turn>`, after the request is built: `find(key)` first when the client says it can look a job up by its key, else `submit(key, ..)` carrying the key; `key` is `<run>/model:<turn>`. The step's recorded result is `{"job": {"key", "id", "scope", "mechanism", "seen"}}` (a pending call, not an error) |
+| park | `Conversation::model_job` (`turn`, `key`, `id`, `scope`, `polls`, `parked_since`, `wake_at`), in the head at `/model_job`; the run sleeps until the journaled clock (`ctx.now`) plus the poll interval, or what the provider suggested when longer. The conversation is as before the call |
+| wake | the same step runs again and **polls once**: pending parks again, done is the call's answer (nothing after knows how it was made), a failure is the call's failure, `Cancelled` fails the run |
+| cancel | `Agent::on_cancelled` cancels the job in `model_job` (best effort, once per cancel commit) |
+
+A crash between the provider accepting a job and the step being journaled replays the submit with the same key: a provider
+that finds jobs by key makes none, one that honours the key as an idempotency key answers the same id, and one that does
+neither may keep **one duplicate job** (a warning is logged; it costs, never breaks the run). The answer to a job is dropped
+as stale, like any answer, when a message arrived that it did not read. Nothing sets an urgency except the host calling
+`.urgency(..)` (the folder and the users are slice D10); an interactive turn is never lazier by default. Tests:
+`tests/model_job.rs`.
+
 ## Parallel tool calls
 
 ## Features and environment

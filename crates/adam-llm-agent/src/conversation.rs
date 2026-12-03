@@ -882,6 +882,21 @@ pub struct Conversation {
         skip_serializing_if = "Option::is_none"
     )]
     pub model_wait: Option<crate::ModelWait>,
+    /// Set while the run is parked on a provider's job: the model call of this turn was submitted
+    /// as one ([`ModelJobs`](adam_model::ModelJobs), ADR 0098 slice D3) and the run polls it when
+    /// it wakes, never submitting it again. In the head, so a front reads it at `/model_job` and
+    /// a cancel finds the job to cancel. Cleared by the call's answer; absent from state written
+    /// before it existed, and not written while `None`. A job this build cannot read reads as none.
+    ///
+    /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
+    /// `Conversation` built with a struct literal outside the workspace needs it (or
+    /// `..Default::default()`).
+    #[serde(
+        default,
+        deserialize_with = "crate::model_job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model_job: Option<crate::ModelJob>,
     /// User messages that arrived while tool results were still owed. They are
     /// appended once the last owed result is in (a user message between an
     /// assistant tool call and its result would break the protocol).
@@ -1597,6 +1612,7 @@ impl Conversation {
             ordered_calls: self.ordered_calls.clone(),
             pending_wait: self.pending_wait.clone(),
             model_wait: self.model_wait.clone(),
+            model_job: self.model_job.clone(),
             deferred: self.deferred.clone(),
             artifacts: self.artifacts.clone(),
             announced: self.announced.clone(),

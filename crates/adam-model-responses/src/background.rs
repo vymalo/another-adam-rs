@@ -10,8 +10,10 @@
 //! * resume a stream: `GET /responses/{id}?stream=true&starting_after={sequence_number}`;
 //! * cancel: `POST /responses/{id}/cancel`.
 //!
-//! Here the wait is **in process**: the future of `complete` polls, and dropping it (or a deadline)
-//! cancels the response at the provider. A wait that survives the process is slice D3.
+//! For a caller that stays, the wait is **in process**: the future of `complete` polls, and dropping
+//! it (or a deadline) cancels the response at the provider. For a run that parks, the same calls are
+//! [`ModelJobs`] (slice D3): `submit`, one `poll`, `cancel`, with no waiting loop and no cancel on
+//! drop, so the wait survives the process.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -20,10 +22,11 @@ use std::time::Duration;
 
 use adam_cell::Cell;
 use adam_model::{
-    Classify, ModelDelta, ModelError, ModelRequest, ModelResponse, PromptStatement, Retention,
-    Serves, Wire,
+    Classify, JobId, JobKey, JobPoll, JobScope, ModelDelta, ModelError, ModelJobs, ModelRequest,
+    ModelResponse, PromptStatement, Retention, Serves, Wire,
 };
 use adam_model_http::{Method, Post, SseDecoder, read_body};
+use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
 use serde_json::Value;
 use tokio::time::{Instant, sleep};
@@ -125,6 +128,16 @@ impl Ctx {
             run: req.run.clone(),
             prompt_statement: req.prompt_statement.clone(),
             headers: req.headers.clone(),
+        }
+    }
+
+    /// What a poll or a cancel says: the model and run of the job, and no headers of the call.
+    fn scoped(scope: &JobScope) -> Self {
+        Self {
+            model: scope.model.clone(),
+            run: scope.run.clone(),
+            prompt_statement: None,
+            headers: BTreeMap::new(),
         }
     }
 
@@ -496,5 +509,80 @@ impl Resumable {
             }
             Err(e) => Err(e),
         }
+    }
+}
+
+/// The header a submit carries its key in. OpenAI documents idempotency keys for some endpoints;
+/// that `POST /responses` honours one is *unverified* (2026-12-03), which is why
+/// [`ModelClient::serves`](adam_model::ModelClient::serves) does not claim a lookup by key and a
+/// lost answer to a submit may make one duplicate job (logged by the caller).
+pub const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
+
+/// A provider's 404 on a job is an id it does not know, which polling never cures.
+fn unknown_job(error: ModelError, id: &JobId) -> ModelError {
+    match error {
+        ModelError::InvalidRequest { message, .. } if message.starts_with("HTTP 404") => {
+            ModelError::not_found(format!("the provider does not know the job {id}"))
+        }
+        other => other,
+    }
+}
+
+#[async_trait]
+impl ModelJobs for ResponsesClient {
+    /// `POST /responses` with `background: true` and the window, and the key as
+    /// [`IDEMPOTENCY_HEADER`]. Returns the response's id; never polls.
+    async fn submit(&self, key: &JobKey, mut req: ModelRequest) -> Result<JobId, ModelError> {
+        let window = self.window_for(&req)?;
+        req.headers
+            .insert(IDEMPOTENCY_HEADER.to_owned(), key.as_str().to_owned());
+        let body = wire::build_request(&req, false, self.options_with(Some(window)))?;
+        let response = self.send(body, false, &req).await?;
+        let job = wire::parse_job(&read_body(response).await?)?;
+        Ok(JobId::new(job.id))
+    }
+
+    /// One `GET /responses/{id}`: pending while `queued` or `in_progress`, else the answer.
+    async fn poll(&self, id: &JobId, scope: &JobScope) -> Result<JobPoll, ModelError> {
+        if !wire::valid_id(id.as_str()) {
+            return Err(ModelError::not_found(format!(
+                "`{id}` is not a response id"
+            )));
+        }
+        let ctx = Ctx::scoped(scope);
+        let job = self
+            .retrieve(&ctx, id.as_str())
+            .await
+            .map_err(|e| unknown_job(e, id))?;
+        if job.pending() {
+            return Ok(JobPoll::Pending { poll_after: None });
+        }
+        if job.value.get("status").and_then(Value::as_str) == Some("cancelled") {
+            return Ok(JobPoll::Cancelled);
+        }
+        let finished = wire::parse_response(&job.value)?;
+        Ok(JobPoll::Done(Box::new(
+            self.stamped(finished, &scope.model),
+        )))
+    }
+
+    /// One `POST /responses/{id}/cancel`. Cancelling a response that ended is answered by the
+    /// provider as it likes; only a transport failure or an unknown id is an error here.
+    async fn cancel(&self, id: &JobId, scope: &JobScope) -> Result<(), ModelError> {
+        if !wire::valid_id(id.as_str()) {
+            return Err(ModelError::not_found(format!(
+                "`{id}` is not a response id"
+            )));
+        }
+        let ctx = Ctx::scoped(scope);
+        self.http
+            .request(
+                Method::Post,
+                &format!("/{}/cancel", id.as_str()),
+                ctx.post(false),
+            )
+            .await
+            .map(drop)
+            .map_err(|e| unknown_job(e, id))
     }
 }

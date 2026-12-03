@@ -56,7 +56,7 @@ use adam_model::{
 pub use adam_model_http::{ExtraRoots, MAX_CA_FILE_BYTES, endpoint_for_logs};
 use adam_model_http::{HttpConfigError, HttpEndpoint, Post, Settings, read_body};
 use async_trait::async_trait;
-pub use background::{BackgroundWindow, Polling};
+pub use background::{BackgroundWindow, IDEMPOTENCY_HEADER, Polling};
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
@@ -413,6 +413,13 @@ impl ModelClient for ResponsesClient {
     fn serves(&self, model: &str) -> Serves {
         let _ = model;
         self.serves_for()
+    }
+
+    /// The jobs of background mode, once [`ResponsesClient::with_background_window`] turned it on.
+    fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
+        self.background
+            .is_some()
+            .then_some(self as &dyn adam_model::ModelJobs)
     }
 
     #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, wire = "responses", url = %self.http.url()))]

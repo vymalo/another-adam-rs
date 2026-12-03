@@ -505,3 +505,193 @@ pub mod cases {
         );
     }
 }
+
+/// One job provider, as [`model_jobs_conformance!`] needs it.
+///
+/// Implemented in the adapter's crate, in its tests: it makes the client (over a mock of its
+/// provider) and says how the provider ends a job, which only the provider's side can do.
+#[async_trait::async_trait]
+pub trait JobsFixture: Send + Sync {
+    /// The client under test. Its [`jobs`](adam_model::ModelClient::jobs) must be `Some`.
+    async fn client(&self) -> DynModel;
+
+    /// The model alias the cases name.
+    fn model(&self) -> &str {
+        "conformance-model"
+    }
+
+    /// Make the provider end the job `id` with `text` as the model's answer.
+    async fn finish(&self, id: &adam_model::JobId, text: &str);
+}
+
+/// Generates one `#[tokio::test]` per case of the job port
+/// ([`adam_model::ModelJobs`], ADR 0098 slice D3): a submit returns without waiting, a poll is
+/// pending and then done, an unknown id is `NotFound`, a cancelled job polls as cancelled, a cancel
+/// is idempotent, and a client that finds jobs by key finds the one it submitted.
+///
+/// `$make` is a path to a function that returns the adapter's [`JobsFixture`]. The calling crate
+/// needs `tokio` (with `macros` and `rt`) as a dev-dependency.
+#[macro_export]
+macro_rules! model_jobs_conformance {
+    ($make:path) => {
+        $crate::model_jobs_conformance!(@cases $make;
+            a_submit_returns_before_the_job_ends,
+            a_job_is_pending_then_done_with_the_answer,
+            an_unknown_job_is_not_found,
+            a_cancelled_job_polls_as_cancelled,
+            cancel_is_idempotent,
+            a_job_is_found_by_its_key_when_the_client_says_it_can,
+        );
+    };
+    (@cases $make:path; $($case:ident),+ $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $case() {
+                $crate::job_cases::$case(&$make()).await;
+            }
+        )+
+    };
+}
+
+/// The cases of [`model_jobs_conformance!`], as plain async functions.
+pub mod job_cases {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use adam_model::{
+        Classify, ErrorClass, JobId, JobKey, JobPoll, JobScope, Message, ModelRequest,
+    };
+
+    use super::JobsFixture;
+
+    fn request(fixture: &dyn JobsFixture) -> ModelRequest {
+        let mut req = ModelRequest::new(fixture.model());
+        req.urgency = adam_model::Urgency::Deferred;
+        req.run = Some("run-conformance".to_owned());
+        Arc::make_mut(&mut req.messages).push(Message::user_text("take your time"));
+        req
+    }
+
+    fn scope(fixture: &dyn JobsFixture) -> JobScope {
+        JobScope::new(fixture.model(), Some("run-conformance".to_owned()))
+    }
+
+    /// A key no other case uses.
+    fn key(case: &str) -> JobKey {
+        JobKey::new(format!("run-conformance/model:{case}"))
+    }
+
+    async fn submitted(
+        fixture: &dyn JobsFixture,
+        client: &adam_model::DynModel,
+        case: &str,
+    ) -> JobId {
+        let jobs = client.jobs().expect("the client serves jobs");
+        jobs.submit(&key(case), request(fixture))
+            .await
+            .expect("a submit")
+    }
+
+    /// A submit returns the id as soon as the provider accepted the job: it does not wait for the
+    /// answer, which the provider has not made.
+    pub async fn a_submit_returns_before_the_job_ends(fixture: &dyn JobsFixture) {
+        let client = fixture.client().await;
+        let jobs = client.jobs().expect("the client serves jobs");
+        let id = tokio::time::timeout(
+            Duration::from_secs(5),
+            jobs.submit(&key("returns"), request(fixture)),
+        )
+        .await
+        .expect("a submit does not wait for the job")
+        .expect("a submit");
+        assert!(!id.as_str().is_empty(), "the provider's id is not empty");
+    }
+
+    /// A poll of a job that has not ended is pending; once the provider ends it, the poll is the
+    /// answer the model gave.
+    pub async fn a_job_is_pending_then_done_with_the_answer(fixture: &dyn JobsFixture) {
+        let client = fixture.client().await;
+        let jobs = client.jobs().expect("the client serves jobs");
+        let id = submitted(fixture, &client, "done").await;
+        let scope = scope(fixture);
+        assert!(
+            matches!(
+                jobs.poll(&id, &scope).await.expect("a poll"),
+                JobPoll::Pending { .. }
+            ),
+            "a job nobody ended is pending"
+        );
+        fixture.finish(&id, "the answer").await;
+        match jobs.poll(&id, &scope).await.expect("a poll") {
+            JobPoll::Done(response) => assert_eq!(response.message.text(), "the answer"),
+            other => panic!("a finished job is done, not {other:?}"),
+        }
+    }
+
+    /// An id the provider does not know is class `NotFound`, for a poll and for a cancel.
+    pub async fn an_unknown_job_is_not_found(fixture: &dyn JobsFixture) {
+        let client = fixture.client().await;
+        let jobs = client.jobs().expect("the client serves jobs");
+        let scope = scope(fixture);
+        let nobody = JobId::new("resp_nobody");
+        let poll = jobs.poll(&nobody, &scope).await.expect_err("an unknown id");
+        assert_eq!(poll.class(), ErrorClass::NotFound, "{poll}");
+        let cancel = jobs
+            .cancel(&nobody, &scope)
+            .await
+            .expect_err("an unknown id");
+        assert_eq!(cancel.class(), ErrorClass::NotFound, "{cancel}");
+    }
+
+    /// After a cancel, a poll says the job was cancelled.
+    pub async fn a_cancelled_job_polls_as_cancelled(fixture: &dyn JobsFixture) {
+        let client = fixture.client().await;
+        let jobs = client.jobs().expect("the client serves jobs");
+        let id = submitted(fixture, &client, "cancelled").await;
+        let scope = scope(fixture);
+        jobs.cancel(&id, &scope).await.expect("a cancel");
+        assert_eq!(
+            jobs.poll(&id, &scope).await.expect("a poll"),
+            JobPoll::Cancelled
+        );
+    }
+
+    /// Cancelling twice is not an error, and the job stays cancelled.
+    pub async fn cancel_is_idempotent(fixture: &dyn JobsFixture) {
+        let client = fixture.client().await;
+        let jobs = client.jobs().expect("the client serves jobs");
+        let id = submitted(fixture, &client, "twice").await;
+        let scope = scope(fixture);
+        jobs.cancel(&id, &scope).await.expect("the first cancel");
+        jobs.cancel(&id, &scope).await.expect("the second cancel");
+        assert_eq!(
+            jobs.poll(&id, &scope).await.expect("a poll"),
+            JobPoll::Cancelled
+        );
+    }
+
+    /// A client whose `serves` says a job is found by its key finds the job it submitted under
+    /// that key, and none under another; any other client finds nothing.
+    pub async fn a_job_is_found_by_its_key_when_the_client_says_it_can(fixture: &dyn JobsFixture) {
+        let client = fixture.client().await;
+        let jobs = client.jobs().expect("the client serves jobs");
+        let scope = scope(fixture);
+        let id = submitted(fixture, &client, "found").await;
+        let lookup = client
+            .serves(fixture.model())
+            .all()
+            .iter()
+            .any(|s| s.lookup_by_key);
+        let found = jobs.find(&key("found"), &scope).await.expect("a find");
+        let other = jobs.find(&key("other"), &scope).await.expect("a find");
+        assert_eq!(other, None, "no job was submitted under another key");
+        if lookup {
+            assert_eq!(found, Some(id), "the job submitted under the key");
+        } else {
+            assert_eq!(
+                found, None,
+                "a client that cannot look up by key finds nothing"
+            );
+        }
+    }
+}

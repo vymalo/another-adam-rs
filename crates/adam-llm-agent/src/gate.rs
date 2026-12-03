@@ -150,6 +150,10 @@ impl ModelClient for Admitted {
         self.inner.serves(model)
     }
 
+    fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
+        self.inner.jobs()
+    }
+
     fn profile(&self, model: &str) -> Option<&ModelProfile> {
         self.inner.profile(model)
     }

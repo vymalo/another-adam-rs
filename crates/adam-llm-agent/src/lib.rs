@@ -150,6 +150,7 @@ mod history;
 mod images;
 mod kept;
 mod metrics;
+mod model_job;
 mod model_wait;
 mod order;
 pub mod paging;
@@ -239,6 +240,7 @@ pub use kept::{
     output_id_of, page_of, pointer_line, prepare, read_pointer, scrub_open_end, scrub_open_start,
     scrubbed_for_keeping, unkept_view,
 };
+pub use model_job::{DEFAULT_JOB_POLL, ModelJob};
 pub use model_wait::{
     DEFAULT_MODEL_PARK_LIMIT, MAX_MODEL_BACKOFF, MODEL_RESUME_KIND, ModelPark, ModelParking,
     ModelWait,

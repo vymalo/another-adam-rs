@@ -68,6 +68,7 @@ pub struct MockModel {
     images: Option<ImageLimits>,
     wire: crate::Wire,
     endpoint: Option<String>,
+    jobs: Option<Arc<crate::MockJobs>>,
 }
 
 impl std::fmt::Debug for MockModel {
@@ -140,6 +141,16 @@ impl MockModel {
     #[must_use]
     pub fn seeing_images(mut self, limits: ImageLimits) -> Self {
         self.images = Some(limits);
+        self
+    }
+
+    /// Serve [`Urgency::Deferred`](crate::Urgency::Deferred) as jobs on `jobs`
+    /// ([`ModelClient::jobs`] answers it, [`ModelClient::serves`] lists
+    /// [`Mechanism::Background`](crate::Mechanism::Background), found by key when `jobs` finds by
+    /// key). `complete` and `stream` stay scripted. Keep the [`Arc`] to finish and count jobs.
+    #[must_use]
+    pub fn with_jobs(mut self, jobs: Arc<crate::MockJobs>) -> Self {
+        self.jobs = Some(jobs);
         self
     }
 
@@ -221,6 +232,22 @@ impl ModelClient for MockModel {
 
     fn provider(&self) -> Option<&str> {
         self.provider.as_deref()
+    }
+
+    fn serves(&self, _model: &str) -> crate::Serves {
+        let serves = crate::Serves::interactive_only();
+        let Some(jobs) = &self.jobs else {
+            return serves;
+        };
+        let mut support = crate::MechanismSupport::new(crate::Mechanism::Background);
+        if jobs.finds_by_key() {
+            support = support.found_by_key();
+        }
+        serves.and(support)
+    }
+
+    fn jobs(&self) -> Option<&dyn crate::ModelJobs> {
+        self.jobs.as_deref().map(|j| j as &dyn crate::ModelJobs)
     }
 
     fn context_window(&self, model: &str) -> Option<u64> {
