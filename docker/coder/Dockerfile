@@ -88,9 +88,9 @@ ARG ADAM_BUILD_REVISION=
 ARG SIGNING=false
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    features=""; \
-    if [ "$SIGNING" = true ]; then features="--features adam-coder/signing,adam-agent/signing"; fi; \
-    cargo build --release --locked --target x86_64-unknown-linux-musl $features \
+    set --; \
+    if [ "$SIGNING" = true ]; then set -- --features adam-coder/signing,adam-agent/signing; fi; \
+    cargo build --release --locked --target x86_64-unknown-linux-musl "$@" \
       -p adam-coder --bin adam-coder -p adam-agent --bin adam-agent \
       -p adam-env-kubernetes --bin adam-kube-exec -p adam-egress --bin adam-egress \
       -p adam-run-signer --bin run-signer \
