@@ -3,7 +3,7 @@
 The conformance suite of [`adam_budget::Admission`](../adam-budget/README.md), as the
 `admission_conformance!` macro. Not published (`publish = false`): it is test code.
 
-[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 decision 3 says what an admission must prove. Each case is a function of this crate, documented
 where it lives; the macro writes one `#[tokio::test]` per case into a `mod admission_conformance`
 of the crate that calls it, so the suite is compiled once and every implementation runs the same

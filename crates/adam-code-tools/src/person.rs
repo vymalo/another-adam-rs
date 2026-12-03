@@ -24,7 +24,7 @@
 //! [`MAX_LISTED`] files so a person's home directory cannot make a command's report cost more than
 //! the command.
 //!
-//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
 
 use adam_cell::Cell;
 use std::collections::BTreeMap;
@@ -227,7 +227,7 @@ impl CommandWorkspace for PersonDir {
     /// and the [`Drop`] impl on `Recorded` keeps the invariant that way: two guards for the same
     /// place would race over the listing's `Seen` and corrupt the report.
     ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     async fn guard(
         &self,
         _ctx: &ToolCtx,

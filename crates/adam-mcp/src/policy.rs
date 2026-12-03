@@ -31,7 +31,7 @@ pub const DEFAULT_THREAD_TOOLS_MAX_CALL: Duration = Duration::from_secs(3600);
 /// The most bytes of an MCP result the model reads whole when the deployment says nothing (the
 /// default of [`McpPolicy::result_bytes`]): 16 KiB, the default of the coder's
 /// `CHECK_OUTPUT_TAIL_BYTES`, so that a call costs the same whichever kind of tool made it
-/// ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md),
+/// ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md),
 /// decision 2). A longer result is kept and shown as a first page within the bound, which
 /// `read_output` pages on.
 pub const DEFAULT_RESULT_BYTES: usize = 16 * 1024;

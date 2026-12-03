@@ -2,7 +2,7 @@
 
 For people: [Export runs for training](../../../docs/how-to/export-runs-for-training.md). That page decides. This one gives
 the invariants to check on a change to the exporter, the commands to run, and where each claim stands in the code. The
-decision is [ADR 0087](../../../docs/decisions/0087-runs-are-exported-as-training-records.md); the crate is
+decision is [ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md); the crate is
 [`adam-export`](../../../crates/adam-export/README.md). Written on 2026-11-27 against the working tree on `f69e6ea` plus
 the slice E1 and E2 change. Updated the same day for slice E5 (per-turn samples) on `3bc7997` and for the ports
 and adapters on `6a859c0`. Updated on 2026-11-28 for slice E4 (the outcome contract) on `27afaae`. Line numbers move, so

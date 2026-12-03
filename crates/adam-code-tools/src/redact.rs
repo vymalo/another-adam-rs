@@ -46,7 +46,7 @@ pub const MIN_SECRET_LEN: usize = 4;
 /// The coder's GitHub App keeps the tokens of up to 64 installations (`MAX_CACHED_INSTALLATIONS`
 /// of `adam-workspace`'s feature `github`), and one more of each while a refresh overlaps the old
 /// one: twice that many are remembered here, so no token the credentials can still hold, or hand
-/// out, is forgotten (a test of the coder pins the two together) ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
+/// out, is forgotten (a test of the coder pins the two together) ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
 /// D5). Sixteen, as before, was one live token with room to spare.
 pub const MAX_ADDED: usize = 128;
 

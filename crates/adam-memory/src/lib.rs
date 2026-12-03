@@ -2,7 +2,7 @@
 //! the attempts it made and what it saw), and L2, [`Memory`], the lessons that held across L1
 //! scopes.
 //!
-//! [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+//! [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 //! decision 2 to 5: L1 is every memory next to the agent, and its only adapter is a folder of plain
 //! files the deployment gives it. An entry is a **problem** (a short root cause) with its
 //! **attempts**: the remedy, the rationale, a prediction written before the outcome, the

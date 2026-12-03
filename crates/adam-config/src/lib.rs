@@ -1,4 +1,4 @@
-//! The configuration loader of adam-rs ([ADR 0099](../../../docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
+//! The configuration loader of adam-rs ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
 //!
 //! An optional YAML or JSON file, the environment over it, and `${VAR}` / `${file:/path}`
 //! references so a secret is never in the file. The result, [`Settings`], is a lookup

@@ -466,7 +466,7 @@ impl Mapped {
 /// entry was derived from answers from the entry, so a changed run derives only the artifacts it
 /// added or replaced. An entry holds what it compares: the data of an artifact that is not a file
 /// (a plan, a surface: JSON, never the bytes of a file), and the name and length of a file. A run
-/// never replaces a file ([ADR 0012](../../../docs/decisions/0012-files-as-a2a-artifacts.md)), and
+/// never replaces a file ([ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)), and
 /// its bytes are what its id hashes.
 ///
 /// The cache holds one copy of every non-file artifact's data per subscription; file bytes are

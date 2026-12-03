@@ -30,14 +30,14 @@ Rules of this repository that override the skills:
    No secrets in files or logs.
 5. A notification is never the truth: the store decides.
 6. Errors carry a class (`adam_error::Classify`): callers decide from the class, never from the variant.
-7. Decisions are ADRs: `docs/decisions/NNNN-kebab-title.md`, headed `# NNNN. Title`, then `Status: **Accepted** (date)`,
-   plus an index row. Change a past one with a dated *Amended* note.
+7. Decisions are ADRs in another-context `adr/another-adam-rs/`, headed `# NNNN. Title`, then
+   `Status: **Accepted** (date)`. Change a past one with a dated *Amended* note.
 8. Mark facts about third parties *verified* (date and source) or *unverified*.
 9. A change that alters behaviour updates its page in the same PR ([which page](.agents/docs/how-to/write-these-docs.md)).
 10. Another repository reads `deploy/coder`: say so in the PR when its render changes. Never edit
     `image.tag` in its `values.yaml`.
-11. Only `tokio::sync` ([ADR 0101](docs/decisions/0101-only-tokio-sync-no-std-locks.md)): no `std::sync` lock,
-    `parking_lot`, `once_cell::sync` or `lazy_static`; use `adam_cell`.
+11. Only `tokio::sync` (ADR 0101): no `std::sync` lock, `parking_lot`, `once_cell::sync` or `lazy_static`; use
+    `adam_cell`.
 
 ## Commands
 

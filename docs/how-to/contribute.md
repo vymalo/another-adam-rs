@@ -15,4 +15,4 @@ there is one version to keep true. Where the library is going is the [roadmap](.
 
 Coding agents work from [`CLAUDE.md`](https://github.com/vymalo/another-adam-rs/blob/main/CLAUDE.md) and
 [`.agents/docs/`](https://github.com/vymalo/another-adam-rs/blob/main/.agents/docs/README.md); a page here that has a
-counterpart there links to it ([ADR 0079](../decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
+counterpart there links to it ([ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).

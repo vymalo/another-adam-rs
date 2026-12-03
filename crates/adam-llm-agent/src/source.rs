@@ -271,7 +271,7 @@ impl SourceCtx {
 /// A tool a [`ToolSource`] holds back on one turn, and what to tell the model if it calls it anyway.
 ///
 /// Two kinds, because the tools array of a run is fixed at its first call and never edited
-/// ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+/// ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
 /// decision 4):
 ///
 /// * [`Withheld::new`] **restricts**: the tool stays in the array, the model is not told, and the
@@ -332,7 +332,7 @@ impl Withheld {
 /// `<server>__<tool>` tools of the servers a person attached. A shape is what **can** arrive, not
 /// what one turn offers, like every other name here.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Declared {
     /// Every tool the source can offer, by name, each once: what it offers on a turn **and** what it

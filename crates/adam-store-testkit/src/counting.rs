@@ -240,7 +240,7 @@ const MESSAGE_BYTES: usize = 10 * 1024;
 /// MongoDB (identical state JSON): `p2-measure: commits=50 total_written=13290322
 /// max_commit=521202 first_read=10434 final_read=521202` — 12× over the bound. The disk side is
 /// `dev/p2-measure.sh`; both numbers are recorded in
-/// [ADR 0055](../../../docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md).
+/// [ADR 0055](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md).
 ///
 /// # Panics
 ///

@@ -6,7 +6,7 @@
 //! tokens of every call of a task, one entry per provider and model, which an agent keeps in its state
 //! and the A2A server writes on the task when it ends or waits. The counts are [`Usage`]'s, AG-UI's
 //! `TokenUsage` accounting. See
-//! [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0032-usage-per-model-call.md).
+//! [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md).
 //!
 //! Like every [`RunEvent`](crate::RunEvent) a usage event is best effort and not durable; the totals
 //! are the record.

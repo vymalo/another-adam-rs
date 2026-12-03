@@ -2,7 +2,7 @@
 //! adam's request signature ([`TURN_SIGNATURE_HEADER`], a detached `COSE_Sign1`) to each call
 //! ([ADR 0068], *Amended 2026-12-01 (the request signature as COSE)*).
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::fmt;
 use std::sync::Arc;
@@ -54,16 +54,16 @@ pub struct SignedRequests {
 /// [`new`](SignedRequests::new) takes [`Process`](Self::Process), the process's turn keys, so a
 /// host that gives none signs exactly as it did before a run had a certificate.
 ///
-/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 #[derive(Clone, Debug)]
 pub enum KeySource {
     /// The process's turn keys ([ADR 0068]): one key for every run the process steps.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     Process(DynTurnKeys),
     /// The run's own key, named by a certificate a CA issued for it ([ADR 0086]).
     ///
-    /// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+    /// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
     Run(DynRunKeys),
 }
 

@@ -1,4 +1,4 @@
-//! P7 of [ADR 0094](../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
+//! P7 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
 //! the purge, the blob sweep and the body collection are functions that do **one batch** per call.
 //! The loop that repeats a batch stays in Rust (ADR 0082, decision 6), and
 //! `a_committing_procedure_cannot_run_in_the_transaction_the_timeout_opens` is why: a procedure

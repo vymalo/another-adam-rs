@@ -12,7 +12,7 @@
 //! put that fails, never fails the model call. The turn records no request (logged once), and the
 //! state's `request` is `None` for it.
 //!
-//! [ADR 0087]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0087-runs-are-exported-as-training-records.md
+//! [ADR 0087]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md
 
 use std::sync::atomic::{AtomicBool, Ordering};
 

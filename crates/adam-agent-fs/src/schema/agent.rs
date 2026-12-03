@@ -356,7 +356,7 @@ pub struct Limits {
     /// decision 3): a default per tool. Root agent only (the tools are the process's); read by
     /// `adam-coder`, the agent that has the three tools.
     ///
-    /// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
+    /// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<OutputDef>,
     /// Keys this schema does not know.
@@ -370,7 +370,7 @@ pub struct Limits {
 /// The enum is closed on purpose (Rule 3): `adam-coder` maps it onto the tools' with a match that
 /// has no wildcard, so a mode added on either side fails to compile there.
 ///
-/// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
+/// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputModeDef {
@@ -405,7 +405,7 @@ impl fmt::Display for OutputModeDef {
 /// **Unknown keys are refused** (`deny_unknown_fields`): the keys are the three tools' names, and
 /// a misspelt one would leave a tool showing what the file says it does not.
 ///
-/// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
+/// [ADR 0090]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct OutputDef {
@@ -427,7 +427,7 @@ pub struct OutputDef {
 /// The enum is closed on purpose (Rule 3): `adam-assembly` maps it onto the runtime's with a match
 /// that has no wildcard, so a mode added on either side fails to compile there.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionModeDef {
@@ -466,7 +466,7 @@ impl fmt::Display for SessionModeDef {
 /// **Unknown keys are refused** (`deny_unknown_fields`): a misspelt `mode` would leave a subagent
 /// wider than its file says. A subagent's key: on the root agent it is ignored with a warning.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SessionDef {
@@ -680,7 +680,7 @@ pub struct AgentFrontmatter {
     /// the deployment's aliases alone. The aliases are not resolved here — the assembly checks
     /// them against the deployment's profiles, as it does the agent's own `model`.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<String>>,
     /// The reasoning level this agent's model calls ask for by default (ADR 0063): one of

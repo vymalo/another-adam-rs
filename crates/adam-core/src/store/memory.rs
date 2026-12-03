@@ -71,7 +71,7 @@ struct Slot {
 /// The journal epoch a run started on ([ADR 0076]): the v5 head carries it, a v4 state does, and a
 /// run stored before the field existed is epoch 0.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 fn epoch_of(slot: &Slot) -> u32 {
     let value = slot
         .head
@@ -734,7 +734,7 @@ impl Store for MemoryStore {
     /// Everything this store holds is lost when the process exits, so it is the one store that may
     /// sign with an ephemeral turn key ([ADR 0068] decision 9).
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     fn outlives_the_process(&self) -> bool {
         false
     }

@@ -1,7 +1,7 @@
 # adam-memory-a2a
 
 The delegating promotion pass of adam-rs: `A2aPass` is a [`PromotionPass`](../adam-memory/README.md) whose judge is
-another agent that speaks A2A ([ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
+another agent that speaks A2A ([ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
 slice P3). It lives here, not in `adam-memory`, so the memory port names no A2A type and no HTTP client.
 
 ## What a pass does

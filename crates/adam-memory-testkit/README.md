@@ -6,10 +6,10 @@ The conformance suites of [`adam_memory::SiMemory`](../adam-memory/README.md) an
 pure promotion rule, `reviewer_conformance!` for the `Reviewer` port with the test reviewers, and the doubles the suites must reject. Not published
 (`publish = false`): it is test code.
 
-[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 4, 5 and 10; slices M1 and M2a: a double that answers another scope, or writes twice for
 one key, fails the suite. The evidence suite is slice S2, and the promotion suite slice S3, and the reviewer suite and test reviewers S4, of
-[ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
+[ADR 0093](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## Using it
 
@@ -32,7 +32,7 @@ adam_memory_testkit::si_memory_conformance!(crate::make);
 `$make` is a path to a `fn(&Plan) -> DynSiMemory`. In a file under `tests/`, that is `crate::make`;
 keep the function out of the generated module. The cases are synchronous: no runtime is needed.
 
-For L2 (a `static` is a `tokio::sync::OnceCell` read with `adam_cell::get_or_init`, [ADR 0101](../../docs/decisions/0101-only-tokio-sync-no-std-locks.md); add `adam-cell` to the test's `[dev-dependencies]`):
+For L2 (a `static` is a `tokio::sync::OnceCell` read with `adam_cell::get_or_init`, [ADR 0101](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md); add `adam-cell` to the test's `[dev-dependencies]`):
 
 ```rust
 use std::sync::Arc;

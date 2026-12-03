@@ -3,7 +3,7 @@
 A **hook program** is a process that decides what an adam agent may do, in a language you choose: a
 policy in Python, a check in Go, a shell script. It speaks one JSON object per line on its stdin and
 stdout, and adam runs it behind the same `Plugin` trait a compiled hook uses
-([ADR 0050](../decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
 slice P1). This page is the contract; the Rust implementation is the `adam-hook-exec` crate.
 
 A program never sees a run's context, a secret, or the environment of the process that started it. A
@@ -108,7 +108,7 @@ answers anything but `continue` is refused and counted as a failure.
 - **An empty private directory** is its working directory — the adapter makes one (mode 0700, removed when the
   program goes) unless the deployment names one.
 - **Actions are not built yet.** A reply with a non-empty `actions` — deciding or observing — is refused
-  (`Unsupported`) rather than silently ignored ([ADR 0050](../decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+  (`Unsupported`) rather than silently ignored ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
   slice H1d).
 
 ## When it fails

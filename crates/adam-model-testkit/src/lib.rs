@@ -1,4 +1,4 @@
-//! Conformance suite for [`adam_model::ModelClient`] wires ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+//! Conformance suite for [`adam_model::ModelClient`] wires ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
 //!
 //! Every wire of adam (chat completions, Responses, Messages) says the same things to the agent
 //! loop in a different dialect. A wire's crate gives [`model_client_conformance!`] a function that

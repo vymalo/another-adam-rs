@@ -150,7 +150,7 @@ pub struct ChildSessionAgent {
     /// the front does not know them (a role that binds no agent): such a helper takes **no**
     /// `start.config`, which fails closed.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub bounds: Option<SessionBounds>,
 }
 
@@ -350,7 +350,7 @@ impl ChildSessions {
 /// than the helper takes, and a set longer than a request may name ([`MAX_SESSION_TOOL_ENTRIES`])
 /// would refuse a client that sends all of it.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn config_of(helper: &ChildSessionAgent) -> Option<Value> {
     let bounds = helper.bounds.as_ref()?;
     // The largest answer the helper admits, which is what a context window must leave room for: a
@@ -504,14 +504,14 @@ pub(crate) enum Asked {
         /// Delete the session instead of only closing it ([ADR 0054], decision 10): it implies
         /// `cancel`, and the session is then gone from every listing.
         ///
-        /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         delete: bool,
     },
     /// An edit of the session's config ([ADR 0054], decision 11): the patch the message carries,
     /// held to the helper's bounds where the session is known. Boxed, as `Start` is: a patch is
     /// wide and every other variant is not.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     Edit {
         patch: Box<SessionPatch>,
     },
@@ -613,7 +613,7 @@ fn parse_start(start: &Value, sessions: &ChildSessions) -> Result<Start, String>
 /// given and disagreeing is refused naming both. `sealed` is refused: it leaves the session to the
 /// agent that started it, and a person's session has no such agent.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 fn start_mode(start: &Map<String, Value>) -> Result<SessionMode, String> {
     let words = || SessionMode::ALL.map(SessionMode::as_str).join(", ");
     let asked = match start.get("mode") {
@@ -657,7 +657,7 @@ fn start_mode(start: &Map<String, Value>) -> Result<SessionMode, String> {
 /// The session object's members that say who may write to it ([ADR 0089] decision 2): `mode`,
 /// and the `keepOpen` it means, which a client of before reads.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 pub(crate) fn put_mode(object: &mut Value, mode: SessionMode) {
     object["mode"] = json!(mode.as_str());
     object["keepOpen"] = json!(mode.keeps_open());
@@ -712,7 +712,7 @@ const REMOTE_REFUSED: [&str; 8] = [
 /// [`SessionBounds::admit`], the one function the model's tool uses, with its words naming
 /// `start.config.<member>`. `None` when no option is asked for.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn parse_config(
     value: &Value,
     helper: &ChildSessionAgent,
@@ -816,7 +816,7 @@ pub(crate) fn config_value(config: &SessionConfig) -> Option<Value> {
 /// members are `null` (return that option to the helper's own) or a value. An unknown member is
 /// refused, as in `start.config`; the bounds are checked where the session is known.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn parse_edit(edit: &Value) -> Result<SessionPatch, String> {
     let object = edit
         .as_object()
@@ -858,7 +858,7 @@ fn parse_edit(edit: &Value) -> Result<SessionPatch, String> {
 /// closing it ([ADR 0054], decision 10) and implies `cancel`, as the model's `subagent_close` does.
 /// Unknown members are ignored (the contract says so of `close`).
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn parse_close(close: &Value) -> Result<(bool, bool), String> {
     let object = close
         .as_object()
@@ -1121,7 +1121,7 @@ impl RuntimeTaskBackend {
     /// apart (`TaskNotFound` for a context that is known and gone, `InvalidParams` for an unknown
     /// one, section 7).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub(crate) async fn session_deleted(
         &self,
         caller: &Caller,
@@ -1170,7 +1170,7 @@ impl RuntimeTaskBackend {
     /// The session object of the round a request just **deleted** ([ADR 0054], decision 10): no view
     /// reports the session any more, so the tombstone itself says it is `closed` and `deleted`.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn deleted_object(&self, tombstone: &SessionHeader, round: &Round) -> Value {
         self.said_round(
             tombstone.id,
@@ -1219,7 +1219,7 @@ impl RuntimeTaskBackend {
         // The edits the header keeps ([ADR 0054], decision 11): a round that applied one says so,
         // and the config above is the one it applied.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if let Some(edits) = latest.map(|h| &h.edits).filter(|edits| !edits.is_empty()) {
             object["edits"] = json!(edits);
         }
@@ -1856,7 +1856,7 @@ impl RuntimeTaskBackend {
             // a session that spent it is one of the things an edit is for, as the model's tool says,
             // and a close is exempt there for the same reason.
             //
-            // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+            // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
             if let Some(patch) = edit {
                 let helper = helper.ok_or_else(|| {
                     BackendError::UnsupportedOperation(format!(

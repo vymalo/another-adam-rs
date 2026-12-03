@@ -14,7 +14,7 @@ inbound context, tool sources), [`adam-a2a-runtime`](../adam-a2a-runtime/README.
 extensions of a message in the run's context) and [`adam-mcp`](../adam-mcp/README.md) (`Endpoint`, one request per
 connection), and it is used by [`adam-coder`](../../bin/adam-coder/README.md) and
 [`adam-agent`](../../bin/adam-agent/README.md). The decision is
-[ADR 0006](../../docs/decisions/0006-a2ui-and-the-vymalo-extensions-in-adam-rs.md).
+[ADR 0006](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0006-a2ui-and-the-vymalo-extensions-in-adam-rs.md).
 
 [uicat]: https://github.com/vymalo/another-agentic-system/blob/main/docs/api/ui-catalog-v2.md
 [tt]: https://github.com/vymalo/another-agentic-system/blob/main/docs/api/thread-tools-v1.md
@@ -26,7 +26,7 @@ connection), and it is used by [`adam-coder`](../../bin/adam-coder/README.md) an
 |---|---|
 | `Ui::new(McpPolicy)`, `Ui::with_client(..)` | the tools and the source of one agent process, sharing the catalogs it has read. `McpPolicy` is the deployment's (`MCP_ALLOW_INSECURE` decides whether the thread-tools URL may be plain `http` to another machine; the call timeout, and `thread_tools_max_call`, the cap of `THREAD_TOOLS_MAX_CALL_SECS`) |
 | `Ui::tools() -> ToolSet`, `Ui::with_ask_lead(text)`, `DEFAULT_ASK_LEAD` | `ask_user`, `show`, `ui_catalog`, `plan_work`, `plan_check`, `plan_add`, in that order (**six tools; it was three**: the specs are part of the prompt's stable prefix, so their order is fixed and a build that adds one changes every agent's prefix once). `with_ask_lead` opens the description of `ask_user` with the agent's own words about when to ask (the coder names pull requests); what follows, about `choices`, is the same |
-| `Ui::embedded()` | the same tools with **no thread-tools client** ([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), every build): a catalog a message carries is used, one that would have to be read again is not (the tool says so and the agent answers in text), and no endpoint is ever asked, even when a message names one; its `source()` offers and calls nothing |
+| `Ui::embedded()` | the same tools with **no thread-tools client** ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), every build): a catalog a message carries is used, one that would have to be read again is not (the tool says so and the agent answers in text), and no endpoint is ever asked, even when a message names one; its `source()` offers and calls nothing |
 | `Ui::screen() -> ScreenSource` | the screen's source for an agent without thread tools: no tool, the "Mentioned agents" block and `show` described with the components of a catalog this process holds, as `ThreadTools` does them. Register it **or** `source()`, never both |
 | `Ui::source() -> ThreadTools` | a `ToolSource` that offers **every tool the thread-tools endpoint lists, under its listed name**, read once per grant (a turn reuses the listing; a new grant, a refused call or `LISTING_TTL` lists again), **except `get_ui_catalog`** (the model has `ui_catalog`; the relayed tools of attached servers and `ask_agent` appear with no change here) and any name under `load__` (the loaders' reserved prefix; left out with a warning), and that **describes `show` with the components of the conversation's screen** (`ToolSource::refine`, from the catalogs this process holds). Add it last among an agent's sources, and register `Ui::tools()` on the same agent. It declares **the whole set** (`ToolSource::declared`, ADR 0054 decision 4, amended 2026-11-28): the contract's tools it knows by name and does not hide (`GET_UI_CATALOG`, `TURN_OUTPUT`, `ASK_AGENT`, `REQUEST_UPLOAD`) and the shape `RELAYED_SHAPE` (`*__*`) of the `<server>__<tool>` tools it relays from the servers a person attached. A session's set is therefore complete, and `tools: ["github__*"]` or `["github__search"]` is admitted; a source with no client (`Ui::embedded()`) declares nothing, which is complete too |
 | `AskUser`, `ASK_USER` | `ask_user { question, title?, description?, choices?, freeInput?, submitLabel? }`: see *The tools* |
@@ -59,12 +59,12 @@ inbound function reads a screen's action as JSON text.
 
 ## The tools
 
-**What each shares with the other calls of a turn** ([ADR 0049](../../docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md); `tests/access.rs`): `ui_catalog` is `Independent`, `show` writes the scope `screen` (two `show` calls keep the model's order), `ask_user` and the three plan tools are `Alone`, and so is the thread-tools source (its tools may ask other agents and wait).
+**What each shares with the other calls of a turn** ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md); `tests/access.rs`): `ui_catalog` is `Independent`, `show` writes the scope `screen` (two `show` calls keep the model's order), `ask_user` and the three plan tools are `Alone`, and so is the thread-tools source (its tools may ask other agents and wait).
 
 * **`ask_user { question, title?, description?, choices?, freeInput?, submitLabel? }`** is the question every agent has.
   Without `choices` the run parks as `input-required` with the question as text, as before (a `title` or a
   `description` with no `choices` is ignored). Whenever the answer is one of a few options the model is told to pass
-  `choices` and never to list the options in its text ([ADR 0035](../../docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md)):
+  `choices` and never to list the options in its text ([ADR 0035](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md)):
   one **form** with a `title`, a `description` of why the agent asks, up to 8 questions and an optional `freeInput` box
   (its words come back as the answer's `note`). A question has a `type` (`single`, the default: radio buttons;
   `multiple`: checkboxes, with `min` and `max`; `select`: a searchable list; `images`: a deck of pictures;
@@ -178,7 +178,7 @@ inbound function reads a screen's action as JSON text.
   question comes back as `text: "..."` when the person leaves the box alone: those are the agent's words, so a host that acts
   on what the person said pairs the answer with the call's `choices` (on the surface the answer names) and drops them, comparing
   them with `comparable` (the coder does,
-  [ADR 0036](../../docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)). A typed default with a
+  [ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)). A typed default with a
   character the person cannot see (a control or format character other than a tab or line break) is refused when the form is
   drawn: a page may drop it on the way back, and the words that came back would no longer be the default's. When the
   screen cannot draw it (no catalog, none with `Choices`, one that cannot be read now) the form is listed in the question's
@@ -226,7 +226,7 @@ inbound function reads a screen's action as JSON text.
   `completed` words it can no longer tell are a repeat). The model reads `TURN_OUTPUT_DELIVERED` only when a message
   reached the run meanwhile and it is called again with it. Of several calls in one model message the last wins; a refused call (the turn is over, blank or oversize text, a grant the endpoint no
   longer accepts) announces nothing and the model reads the error. With an endpoint that does not list `turn_output`
-  nothing changes ([ADR 0014](../../docs/decisions/0014-a-turn-output-answer-is-the-runs-answer.md)). The same source rewrites the description of `show` each turn
+  nothing changes ([ADR 0014](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0014-a-turn-output-answer-is-the-runs-answer.md)). The same source rewrites the description of `show` each turn
   from the catalog the conversation has, **when this process holds it** (in its cache, or in the message that
   carried it): a turn never asks the endpoint for the sake of a description.
 * **What the orchestrator says of its tools, and what a call carries** ([`thread-tools/v1`][tt], *the tools on the endpoint*).
@@ -272,7 +272,7 @@ the tools are gone.
 ## The plan
 
 `plan_work`, `plan_check` and `plan_add` are the plan every **root** agent can keep, a chat as much as the coder
-([ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) decision 5).
+([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) decision 5).
 The state is `Conversation::plan` of [`adam-llm-agent`](../adam-llm-agent/README.md#the-plan): a tool reads the plan its call starts
 from (`ToolCtx::plan`) and returns **the whole new plan** (`ToolOutput::with_plan`); the loop keeps it only from a result that
 is not an error, a replay takes the journaled one, and a task that continues another keeps it.
@@ -411,7 +411,7 @@ stateDiagram-v2
 
 | Feature | Default | Effect |
 |---|---|---|
-| `thread-tools` | **yes** | `thread-tools/v1`: `Ui::new`, `Ui::with_client`, `Ui::source`, `ThreadTools`, `ThreadToolsClient`, `Clock`, `GET_UI_CATALOG`, `LISTING_TTL`, `META_KEY`, `TURN_OUTPUT`, `TURN_OUTPUT_DELIVERED`, `ASK_AGENT`, `REQUEST_UPLOAD`, `RELAYED_SHAPE`, and the reading of a catalog again, over `adam-mcp` (`rmcp`). The tests that use them say `required-features = ["thread-tools"]`, so `cargo test --no-default-features` runs the rest (`tests/embedded.rs` and the unit tests). Without it ([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), the embedded set) the crate is the screen's tools over the catalog a message carries, `Ui::embedded` and `Ui::screen`; `adam-a2a` and `adam-a2a-runtime` are dependencies with `default-features = false` |
+| `thread-tools` | **yes** | `thread-tools/v1`: `Ui::new`, `Ui::with_client`, `Ui::source`, `ThreadTools`, `ThreadToolsClient`, `Clock`, `GET_UI_CATALOG`, `LISTING_TTL`, `META_KEY`, `TURN_OUTPUT`, `TURN_OUTPUT_DELIVERED`, `ASK_AGENT`, `REQUEST_UPLOAD`, `RELAYED_SHAPE`, and the reading of a catalog again, over `adam-mcp` (`rmcp`). The tests that use them say `required-features = ["thread-tools"]`, so `cargo test --no-default-features` runs the rest (`tests/embedded.rs` and the unit tests). Without it ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), the embedded set) the crate is the screen's tools over the catalog a message carries, `Ui::embedded` and `Ui::screen`; `adam-a2a` and `adam-a2a-runtime` are dependencies with `default-features = false` |
 
 ## Tests
 

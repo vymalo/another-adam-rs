@@ -448,7 +448,7 @@ pub async fn environment_for(
     }
 }
 
-/// `RUN_ENVIRONMENT=kubernetes`: a pod of its own for each run ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)).
+/// `RUN_ENVIRONMENT=kubernetes`: a pod of its own for each run ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)).
 ///
 /// 1. the pod template is read and checked, which fails the start (exit 78): a template the cluster
 ///    would refuse, or one that does not mount the workspace volume once, whole, at `root` (the coder

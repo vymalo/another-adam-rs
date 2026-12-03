@@ -34,7 +34,7 @@ const PKCS8_V2_IMPLICIT: [u8; 3] = [0x81, 0x21, 0x00];
 /// The key never leaves it: no method gives it out, `Debug` shows its id, and the bytes it was
 /// read from are wiped once it is built; the key itself is wiped on drop.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 pub struct Ed25519TurnKeys {
     key: SigningKey,
     kid: KeyId,
@@ -90,7 +90,7 @@ impl Ed25519TurnKeys {
     /// [`TurnKeyConfigError::Unreadable`] naming which file, and as
     /// [`from_pkcs8_pem`](Self::from_pkcs8_pem).
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn from_files(
         key: &Path,
         kid: Option<KeyId>,

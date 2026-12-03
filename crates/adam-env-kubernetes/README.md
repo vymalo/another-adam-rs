@@ -3,8 +3,8 @@
 A run's processes in a Kubernetes pod of its own: the cluster-backed
 [`Environment`](../adam-workspace/README.md#where-a-runs-processes-run-the-environment-port) of `adam-workspace`.
 The decision, the facts it rests on, and the lifecycle of a run pod are
-[ADR 0019](../../docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md); what a run pod can see of the
-volume is [ADR 0041](../../docs/decisions/0041-a-run-pod-sees-only-its-own-run.md) (proposed).
+[ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md); what a run pod can see of the
+volume is [ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md) (proposed).
 
 ## Where it sits
 
@@ -21,7 +21,7 @@ coder `prepare`s a command and spawns it. The files, the paths and all git work 
 **A run pod sees only its own run** ([below](#what-a-run-pod-mounts)). **No GitHub credential, database URL or bearer token is ever in a run pod.**
 
 **The session says what its pod reserves**: `EnvSession::sandbox_shape()` is the template's requests, which the coder weights each
-command's time by when it reports the run's sandbox usage ([ADR 0043](../../docs/decisions/0043-sandbox-time-as-usage.md)). This crate
+command's time by when it reports the run's sandbox usage ([ADR 0043](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md)). This crate
 only says the shape; the coder spawns the commands and times them.
 
 ## API at a glance
@@ -93,7 +93,7 @@ into the pod. **Breaking change of this crate:** `adam-exec.sh` and `tests/adam_
 `KubeEnvironment` no longer implements `Environment::rebuild` (the method is gone from the port; ADR 0052).
 
 The template names **no Secret**: a run pod gets no model key and no agent binary
-([ADR 0038](../../docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md); `Settings::opencode` and
+([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md); `Settings::opencode` and
 `Settings::model_key` are gone, a breaking change). **Breaking change of the template check:** a template that still names a Secret a
 container could read (a `secretKeyRef`, an `envFrom` Secret, a Secret or projected-Secret volume, in a container or an init container) is a
 configuration error at load (`EnvError::Config`, exit 78 in the coder), naming the container and the member, so that a template of an older
@@ -261,7 +261,7 @@ one line); none carries a secret, and the API server never echoes one in a refus
   the header of the file, and the script that sets a `kind` cluster up and seeds the volume is
   [`deploy/coder/tests/kind-run-pods.sh`](../../deploy/coder/tests/kind-run-pods.sh). The isolation scenario and the nested
   read-only and read-write `subPath` mounts it relies on are *unverified* until CI has run that job. The cluster test does not exercise the
-  `NetworkPolicy`; the script does, after it ([ADR 0042](../../docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)): on
+  `NetworkPolicy`; the script does, after it ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)): on
   kind's own network plugin, which enforces it, a run pod made from the chart's template reaches the internet only through the chart's egress
   proxy (`curl` and `npm view` succeed, a host that is not allowed is `403`, a direct connection and a connection to the API server or another
   pod are refused) and the script fails where a policy is not enforced (`ADAM_TEST_CNI_MAY_IGNORE_POLICIES=1` names a cluster known not to).

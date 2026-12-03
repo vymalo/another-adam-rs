@@ -10,7 +10,7 @@ is the `Store`'s. An adapter crate lists it as a dev-dependency and runs the sam
 the testkit" means "the `Exporter` reads from it (or writes to it) like from every other". It is a
 separate crate from `adam-export` to avoid a dev-dependency cycle, so the reference adapters
 (`RuntimeSource` over the memory store, `JsonLines`) run the suites from this crate's own tests.
-The decision is [ADR 0087](../../docs/decisions/0087-runs-are-exported-as-training-records.md),
+The decision is [ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md),
 *Amended* for ports and adapters.
 
 ## API at a glance

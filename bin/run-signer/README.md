@@ -22,7 +22,7 @@ RUN_CERT_TOKEN_FILE=/var/run/secrets/run-cert/token \
 
 ## A known gap: the person under the COSE form
 
-The request signature is a detached `COSE_Sign1` ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md),
+The request signature is a detached `COSE_Sign1` ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md),
 *Amended 2026-12-01*), and it binds the 8-byte nonce of a COSE prompt statement. A COSE statement does not carry the
 person: its verifier knows the person. A JWS statement carries the person (`sub`) and no 8-byte nonce. So the sidecar
 names the person from a JWS statement and signs with the prompt's nonce `null`, which a verifier of the COSE form

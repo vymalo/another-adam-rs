@@ -245,7 +245,7 @@ pub async fn an_issued_chain_is_a_chain_adam_can_carry(issuer: &dyn RunCertIssue
 /// The chain is named by its leaf's `x5t#S256`, so a signature's `kid` finds the leaf a verifier
 /// trusts ([ADR 0068] slice T1): an adapter never invents a `kid`.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[allow(
     clippy::unwrap_used,
     clippy::expect_used,

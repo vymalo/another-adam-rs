@@ -7,7 +7,7 @@
 //! that names an operator path, carries credentials or a fragment, or an anchor with a query. A refusal names the key and
 //! never the value.
 //!
-//! [ADR 0103]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md
+//! [ADR 0103]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md
 
 use std::collections::BTreeSet;
 use std::fmt;

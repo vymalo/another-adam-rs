@@ -11,7 +11,7 @@
 //! fires schedules as parked runs, and [`reconcile`] reads the store and the runtime's clock to
 //! make an agent's scheduler runs match its schedules.
 //!
-//! [ADR 0060]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0060-schedules-are-parked-runs.md
+//! [ADR 0060]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md
 
 #![warn(missing_docs)]
 

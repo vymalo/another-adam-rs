@@ -6,7 +6,7 @@
 //! the request (its method and URL are given), or a header that names the run for an injector in front
 //! of the model, with no key at all. The client never stores what it is given and never journals it.
 //!
-//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
+//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
 
 use adam_cell::Cell;
 use std::fmt;
@@ -31,13 +31,13 @@ pub struct CredentialRequest<'a> {
     /// The root run the call belongs to ([`ModelRequest::run`](crate::ModelRequest::run)), when the
     /// caller named one: what [`InjectedRun`] sends ([ADR 0067]).
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub run: Option<&'a str>,
     /// The prompt statement and the person's envelope of the call's run
     /// ([`ModelRequest::prompt_statement`](crate::ModelRequest::prompt_statement)), when it has
     /// them: what [`InjectedRun`] sends beside the run ([ADR 0077]). Its `Debug` holds no value.
     ///
-    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
+    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
     pub prompt_statement: Option<&'a PromptStatement>,
     /// The exact bytes of the call's body, as they are sent: what a request signature hashes
     /// ([`SignedRequests`](crate::SignedRequests)). Empty for a call with no body.
@@ -84,7 +84,7 @@ pub enum AfterRejection {
 ///
 /// `#[non_exhaustive]`: build one with [`Refusal::new`] and the `with_` methods.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Refusal {
@@ -168,26 +168,26 @@ pub enum Park {
 /// The first wait of a park on a timer, when the endpoint says no longer one: the first step of the
 /// agent's backoff ([ADR 0067] decision 4).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const FIRST_PARK: Duration = Duration::from_secs(30);
 
 /// The longest wait of a park on a timer, whatever `Retry-After` says: 24 hours, so a wake time is
 /// always one a clock can hold and a limit on parks applies ([ADR 0067] decision 4).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const MAX_PARK: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The slug of a refusal that says the model is not allowed at all
 /// ([`ModelError::ModelLocked`] for every provider, [ADR 0067] decision 7).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const MODEL_LOCKED_SLUG: &str = "model_locked";
 
 /// The slug a refusal of status `402` reads as, whatever the gateway's problem type called it: the
 /// person's usage limit is reached for the model the call named, so a run tries another model and
 /// parks until it is woken when none is left ([ADR 0067] decision 3, amended 2026-11-25).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const OVER_LIMIT_SLUG: &str = "over_limit";
 
 /// The headers of one call. Names are plain; values are secrets, never shown by `Debug`.
@@ -261,7 +261,7 @@ pub trait ModelCredentials: Send + Sync + 'static {
     }
 
     /// The endpoint refused a call (a status of 400 or above): whether the run parks on it
-    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
     /// decision 3). The default is [`Park::No`]: the call fails as it always has, so a wrong key is
     /// a failed task, not a run that waits for ever. Only a provider whose refusals are cured
     /// outside the run ([`InjectedRun`]) parks. Asked after [`rejected`](Self::rejected) gave up.
@@ -444,7 +444,7 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 /// whatever the gateway named it ([ADR 0067] decision 3, amended 2026-11-25). `model_locked` is
 /// [`ModelError::ModelLocked`], which the client gives for every provider.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InjectedRun;
 

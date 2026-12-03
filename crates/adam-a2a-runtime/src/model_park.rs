@@ -2,7 +2,7 @@
 //! wakes it. The section "A run parked on the model" of `docs/reference/a2a-server.md` is the
 //! contract.
 //!
-//! [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+//! [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 
 use a2a::Message;
 use adam_core::RunStatus;

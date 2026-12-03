@@ -4,7 +4,7 @@ For agents: [the files, the invariants and the evidence](../../.agents/docs/how-
 release, see [Deploy and check a release](../how-to/releases.md). The names and files of a release are in
 [Release artifacts](../reference/release-artifacts.md).
 
-adam-rs releases the way vaam-apps/vpay does ([ADR 0084](../decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
+adam-rs releases the way vaam-apps/vpay does ([ADR 0084](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0084-releases-are-cut-by-release-please-and-production-pins-a-version.md)).
 Every merge to `main` still builds a `sha-<7>` image for development. A release is a version, `X.Y.Z`, cut on
 purpose: one number for every crate, the image and the chart. Production deploys releases only.
 

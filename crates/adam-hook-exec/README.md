@@ -1,6 +1,6 @@
 # adam-hook-exec
 
-The `adam-hooks/1` adapter ([ADR 0050](../../docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+The `adam-hooks/1` adapter ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
 slice **P1**): a **program** on stdio, behind the `Plugin` trait. A compiled plugin is code in the
 process; this crate is the other half of the owner's answer — *"both, and compiled first"* — so an
 operator can add a policy without a build.
@@ -32,7 +32,7 @@ again**. The wire format is [the protocol page](../../docs/reference/hooks-proto
 - **No I/O under the lock.** A writer thread owns the program's stdin and takes lines from a bounded
   queue, a reader thread owns its stdout: a program that stops reading is treated as broken, never
   waited for. The queue and the reply a call waits for are an `adam_cell::Cell` and a parked thread
-  (`std::thread::park_timeout`), not a channel of `std` ([ADR 0101](../../docs/decisions/0101-only-tokio-sync-no-std-locks.md)).
+  (`std::thread::park_timeout`), not a channel of `std` ([ADR 0101](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md)).
 - **Only what it should see.** Each payload is scrubbed whole, and a rewrite is applied only when
   the scrubbed payload equals the real one (`Invalid`, so denied): a program cannot write a
   redaction marker into a real call. A verdict's reason is scrubbed too. The child gets an empty

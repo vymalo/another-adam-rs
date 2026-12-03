@@ -1,5 +1,5 @@
 //! A [`ModelClient`] for the Anthropic Messages API
-//! ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+//! ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
 //! slice W5).
 //!
 //! [`AnthropicClient`] speaks `POST {base_url}{path}` (by default `{base_url}/messages`, so a base URL

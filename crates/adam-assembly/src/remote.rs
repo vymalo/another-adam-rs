@@ -7,7 +7,7 @@
 //! network is touched only when a round needs it. There is no tool named after a remote subagent
 //! ([ADR 0089] slice C4): a parent starts it with `subagent_start`.
 //!
-//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 
 use std::sync::Arc;
 use std::time::Duration;

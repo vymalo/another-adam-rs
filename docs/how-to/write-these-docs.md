@@ -3,7 +3,7 @@
 For agents: [writing-docs.md](../../.agents/docs/how-to/write-these-docs.md), with the full table of which page a change updates and
 what the checks enforce.
 
-`docs/` is for people and `.agents/docs/` is for agents ([ADR 0079](../decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
+`docs/` is for people and `.agents/docs/` is for agents ([ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)).
 A page for people gives the answer first and leaves evidence and procedures to the agent page at the same path.
 
 ## The rules

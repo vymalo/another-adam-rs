@@ -6,7 +6,7 @@ the last saved step. Every piece of infrastructure (database, model, code host, 
 behind a trait, chosen at build time.
 
 This page is the mental model. Deep dives are linked from each section; decisions are in
-[`decisions/`](decisions/). Everything here describes the code as built; third-party claims are marked
+[`decisions/`](https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions). Everything here describes the code as built; third-party claims are marked
 *verified* or *unverified*, and what was checked, when and against which commit is on
 [the architecture's page for agents](../.agents/docs/architecture.md#verified-and-unverified).
 
@@ -154,17 +154,17 @@ flowchart TB
 |---|---|---|
 | Contracts | [`adam-error`](../crates/adam-error/README.md), [`adam-core`](../crates/adam-core/README.md), [`adam-model`](../crates/adam-model/README.md), [`adam-a2a`](../crates/adam-a2a/README.md), [`adam-host`](../crates/adam-host/README.md) | Error classes, the `Store` port and run types, the `ModelClient` port, the `TaskBackend` port with the A2A 1.0 server, the process `Role` and `Placement` with a supervisor. |
 | Implementations | `adam-store-postgres`, `adam-store-mongodb`, `adam-store-sqlite`, `adam-model-openai`, [`adam-model-responses`](../crates/adam-model-responses/README.md), [`adam-model-anthropic`](../crates/adam-model-anthropic/README.md), [`adam-model-http`](../crates/adam-model-http/README.md), [`adam-model-oauth`](../crates/adam-model-oauth/README.md), [`adam-workspace`](../crates/adam-workspace/README.md), [`adam-code-tools`](../crates/adam-code-tools/README.md) (the file and command tools as a library, ADR 0047; moving out of the coder in steps), [`adam-git-sandbox`](../crates/adam-git-sandbox/README.md), [`adam-env-kubernetes`](../crates/adam-env-kubernetes/README.md), [`adam-acp`](../crates/adam-acp/README.md), `adam-notify-postgres` | Each in a crate of its own, so a binary links only what it uses. |
-| Runtime | [`adam-runtime`](../crates/adam-runtime/README.md), [`adam-a2a-runtime`](../crates/adam-a2a-runtime/README.md), [`adam-service`](../crates/adam-service/README.md), [`adam-schedule`](../crates/adam-schedule/README.md) (a folder's schedules, [ADR 0060](decisions/0060-schedules-are-parked-runs.md): when they are due, the ids of their firings, each agent's scheduler `<agent>/adam.schedule` and `reconcile`; `adam-agent` and the coder run them with a `schedules` worker component, `reconcile_until_stopped`, and `adam-engine` with one `reconcile` at `start`), [`adam-export`](../crates/adam-export/README.md) (runs as training records, [ADR 0087](decisions/0087-runs-are-exported-as-training-records.md): one JSON Lines record per run in the chat shape, from one or several sources into one sink (both ports, with [`adam-export-testkit`](../crates/adam-export-testkit/README.md)), read through the runtime by the binaries' `export` subcommand; see [Export runs for training](how-to/export-runs-for-training.md)) | The run state machine, journal, workers and retry policy; the A2A backend over it; the composition every agent binary shares; the export of runs. |
+| Runtime | [`adam-runtime`](../crates/adam-runtime/README.md), [`adam-a2a-runtime`](../crates/adam-a2a-runtime/README.md), [`adam-service`](../crates/adam-service/README.md), [`adam-schedule`](../crates/adam-schedule/README.md) (a folder's schedules, [ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md): when they are due, the ids of their firings, each agent's scheduler `<agent>/adam.schedule` and `reconcile`; `adam-agent` and the coder run them with a `schedules` worker component, `reconcile_until_stopped`, and `adam-engine` with one `reconcile` at `start`), [`adam-export`](../crates/adam-export/README.md) (runs as training records, [ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md): one JSON Lines record per run in the chat shape, from one or several sources into one sink (both ports, with [`adam-export-testkit`](../crates/adam-export-testkit/README.md)), read through the runtime by the binaries' `export` subcommand; see [Export runs for training](how-to/export-runs-for-training.md)) | The run state machine, journal, workers and retry policy; the A2A backend over it; the composition every agent binary shares; the export of runs. |
 | Agents and authoring | [`adam-llm-agent`](../crates/adam-llm-agent/README.md), [`adam-ui`](../crates/adam-ui/README.md), [`adam-mcp`](../crates/adam-mcp/README.md), [`adam-agent-fs`](../crates/adam-agent-fs/README.md), [`adam-assembly`](../crates/adam-assembly/README.md), [`adam-macros`](../crates/adam-macros/README.md), [`adam`](../crates/adam/README.md) | The model-and-tools loop; the screen's tools; MCP tools; the agent-folder parser; binding a folder to agents; `#[tool]`; the facade. See [Write an agent](how-to/write-an-agent.md). |
-| Embedded | [`adam-engine`](../crates/adam-engine/README.md) | adam-rs in an application with no server and nothing on the network of its own ([ADR 0047](decisions/0047-adam-rs-can-be-embedded-in-an-application.md)): the embedded set, the runtime and its agent crates with `adam-a2a`'s `server`, `adam-a2a-runtime`'s `push` and `adam-ui`'s `thread-tools` off, checked by `tools/embedded-deps/check.sh`. Its API (slice 4: send, steer, answer, cancel, list, over `RuntimeTaskBackend` and a store and a model the host gives) is built; its stream of events is not yet. |
-| Binaries | [`adam-coder`](../bin/adam-coder/README.md), [`adam-agent`](../bin/adam-agent/README.md), [`adam-egress`](../bin/adam-egress/README.md) | The two agents you can run, library and binary each, over `adam-service`; and the HTTPS-only egress proxy for run pods, which uses only `adam-error` and is in the same image; the chart deploys it with the run pods, whose network policy allows nothing else out ([ADR 0042](decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)). |
+| Embedded | [`adam-engine`](../crates/adam-engine/README.md) | adam-rs in an application with no server and nothing on the network of its own ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)): the embedded set, the runtime and its agent crates with `adam-a2a`'s `server`, `adam-a2a-runtime`'s `push` and `adam-ui`'s `thread-tools` off, checked by `tools/embedded-deps/check.sh`. Its API (slice 4: send, steer, answer, cancel, list, over `RuntimeTaskBackend` and a store and a model the host gives) is built; its stream of events is not yet. |
+| Binaries | [`adam-coder`](../bin/adam-coder/README.md), [`adam-agent`](../bin/adam-agent/README.md), [`adam-egress`](../bin/adam-egress/README.md) | The two agents you can run, library and binary each, over `adam-service`; and the HTTPS-only egress proxy for run pods, which uses only `adam-error` and is in the same image; the chart deploys it with the run pods, whose network policy allows nothing else out ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)). |
 
 `adam-env-kubernetes` also ships the `adam-kube-exec` binary. `adam-git-sandbox` ships the server `adam-git-sandbox` and
 the relay `adam-git`, and its client is what `adam-workspace` sends the coder's local `git` through: the git commands that
 carry no credential run in a container that holds no secret, because git runs what a repository's configuration names
 (see [its README](../crates/adam-git-sandbox/README.md); off unless `GIT_SANDBOX_SOCKET` is set, which the chart does for the
 coder pod with run pods, running the server as a second container of that pod with the same work volume, the same user and no
-secret, for [ADR 0041](decisions/0041-a-run-pod-sees-only-its-own-run.md)'s open decision 6: [the chart's
+secret, for [ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)'s open decision 6: [the chart's
 section](../deploy/coder/README.md#the-git-sandbox)). The workspace is `crates/*` and `bin/*`
 (root `Cargo.toml`): a new crate joins by adding a directory with a `README.md`.
 
@@ -236,8 +236,8 @@ classDiagram
 | Port | Defined in | Real implementations | Doubles |
 |---|---|---|---|
 | `Store` | `adam-core` | `PgStore`, `MongoStore`, `SqliteStore` | `MemoryStore` (reference), `FaultyStore` and `CountingStore` (testkit) |
-| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire), `ResponsesClient` ([`adam-model-responses`](../crates/adam-model-responses/README.md), the Responses wire, the default of `MODEL_WIRE` since slice W6; `MODEL_WIRE=chat` keeps the other), `AnthropicClient` ([`adam-model-anthropic`](../crates/adam-model-anthropic/README.md), the Messages wire, `MODEL_WIRE=anthropic`; [ADR 0097](decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)), over the HTTP they share in [`adam-model-http`](../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../crates/adam-model-testkit/README.md) |
-| `ModelCredentials` | `adam-model` | `StaticBearer` (`MODEL_API_KEY`), `DeviceGrant` (`adam-model-oauth`, `MODEL_AUTH=device`); a host's own: a renewed token, a proof, an injector's tag ([ADR 0058](decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)) | `RenewingCredentials` |
+| `ModelClient` | `adam-model` | `OpenAiCompatible` (`adam-model-openai`, the chat-completions wire), `ResponsesClient` ([`adam-model-responses`](../crates/adam-model-responses/README.md), the Responses wire, the default of `MODEL_WIRE` since slice W6; `MODEL_WIRE=chat` keeps the other), `AnthropicClient` ([`adam-model-anthropic`](../crates/adam-model-anthropic/README.md), the Messages wire, `MODEL_WIRE=anthropic`; [ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)), over the HTTP they share in [`adam-model-http`](../crates/adam-model-http/README.md) | `MockModel`; the suite every wire passes is [`adam-model-testkit`](../crates/adam-model-testkit/README.md) |
+| `ModelCredentials` | `adam-model` | `StaticBearer` (`MODEL_API_KEY`), `DeviceGrant` (`adam-model-oauth`, `MODEL_AUTH=device`); a host's own: a renewed token, a proof, an injector's tag ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)) | `RenewingCredentials` |
 | `TaskBackend` | `adam-a2a` | `RuntimeTaskBackend` (`adam-a2a-runtime`) | `InMemoryBackend` (feature `test-util`) |
 | `PushStore` | `adam-a2a` | `StorePushStore` (`adam-a2a-runtime`, over the `Store`) | `InMemoryPushStore` (feature `test-util`) |
 | `Notifier`, `EventSink` | `adam-runtime` | `PgNotifier`, `PgEventSink` (`adam-notify-postgres`), `BroadcastSink` (in process) | `LocalNotifier`, `NoopSink`, `CollectingSink` |
@@ -251,8 +251,8 @@ classDiagram
 | `CallBearer` | `adam-mcp` | `GitHubReadBearer` (`adam-coder`) | test bearers |
 | `Admission` | `adam-budget` | `LocalAdmission` (`adam-admission-local`): semaphores per pool and per conversation, one token bucket | the conformance suite `admission_conformance!` is the reference |
 | `Confine` | `adam-workspace` | `Rlimits`, `SystemdScope` (`adam-confine`, Unix); `best_effort()` picks | `NoConfine`; the suite `confine_conformance!` (`adam-confine-testkit`) is the reference |
-| `DeviceState` | `adam-device-state` | none yet: the host pushes its readings, and `adam_budget::Throttled` lowers the admission by them ([ADR 0065](decisions/0065-resource-governance-admission-pools-and-os-limits.md) decision 8) | `FakeDevice`, the reference of `device_state_conformance!` |
-| `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, the in-folder store and L1's only one ([ADR 0081](decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decision 2) | `InProcessSiMemory` (reference); `ScopeBlindSiMemory` and `DoubleWritingSiMemory` (testkit, which the suite rejects) |
+| `DeviceState` | `adam-device-state` | none yet: the host pushes its readings, and `adam_budget::Throttled` lowers the admission by them ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md) decision 8) | `FakeDevice`, the reference of `device_state_conformance!` |
+| `SiMemory` (L1) | `adam-memory` | `FolderSiMemory`, the in-folder store and L1's only one ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decision 2) | `InProcessSiMemory` (reference); `ScopeBlindSiMemory` and `DoubleWritingSiMemory` (testkit, which the suite rejects) |
 | `Memory` (L2) | `adam-memory` | `PgMemory` (`adam-store-postgres`, feature `memory`), `MongoMemory` (`adam-store-mongodb`, feature `memory`) and `RedisMemory` (`adam-memory-redis`), ADR 0081 M2b/M2c/M2d | `InProcessMemory` (reference); `ScopeBlindMemory` and `DoubleWritingMemory` (testkit, which the suite rejects) |
 | `RunSource` | `adam-export` | `RuntimeSource` (any `Store` through a `Runtime`) | the suite `source_conformance!` (`adam-export-testkit`); `RuntimeSource` over `MemoryStore` is the reference |
 | `RecordSink` | `adam-export` | `JsonLines` (any `std::io::Write`: a file, standard output) | the suite `sink_conformance!` (`adam-export-testkit`); `JsonLines` is the reference |
@@ -272,7 +272,7 @@ Rules the code follows:
 ### Admission: the budget, the pools and the permit
 
 Before a unit of work starts, it asks the process's `Admission` for a seat of its
-[`Pool`](../crates/adam-budget/README.md) ([ADR 0065](decisions/0065-resource-governance-admission-pools-and-os-limits.md)):
+[`Pool`](../crates/adam-budget/README.md) ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)):
 `Pool::ModelCalls` around a model call, `Pool::ToolCalls` around a tool call, and the pools the later
 slices add for processes, git, MCP servers and command memory. The **`Permit` is released by dropping
 it**, so a cancelled, failed or panicking holder frees its share and nothing releases a permit twice.
@@ -311,7 +311,7 @@ admit up to the whole budget (counting them in the store is `StoreAdmission`, un
 
 Admission says whether a command may start; the operating system holds it to what it was given. A
 command of this container takes a seat, then `Confine::confine` limits it before it starts, and
-`Confined::finish` says afterwards whether the OS stopped it ([ADR 0065](decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+`Confined::finish` says afterwards whether the OS stopped it ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 decision 6). **A command stopped for a limit is not an error**: the tool result says `stopped: memory limit 2 GB` and the
 run goes on, so the model can change approach. adam itself is never stopped.
 
@@ -509,8 +509,8 @@ Follow-ups, `referenceTaskIds`, steering, steps and streamed text are in the
 ### The model's profile
 
 A deployment's models differ, so the reasoning level, the output cap and the extra body follow the model a call
-uses, not the process ([ADR 0063](decisions/0063-a-reasoning-effort-is-one-setting.md),
-[ADR 0064](decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)).
+uses, not the process ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md),
+[ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)).
 `MODEL_ALIASES_FILE` (JSON only for now) holds `profiles` by model id and `presets` by name; `ModelConfig` reads
 and validates it at startup (`crates/adam-service/src/config.rs`), and the types are `adam_model::ModelProfiles`
 (`crates/adam-model/src/profiles.rs`). The assembly resolves each agent's default reasoning effort from its folder,
@@ -520,7 +520,7 @@ per model: the folder's `limits.max_output_tokens`, its preset's, the profile's,
 and the agent's history (`crates/adam-assembly/src/assembly.rs`, `output_cap`; the margin and the compaction budget
 are `crates/adam-llm-agent/src/compaction.rs`). The window is the profile's `contextWindow`, else
 `DEFAULT_MODEL_CONTEXT_WINDOW` (its deprecated alias `MODEL_CONTEXT_WINDOW`) for the alias `MODEL` names, alias by alias, so a subagent on another model has its own
-(`adam_model::resolve_context_window`, [ADR 0088](decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md);
+(`adam_model::resolve_context_window`, [ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md);
 the evidence is on [the page for agents](../.agents/docs/architecture.md#the-models-window-adr-0088-slice-w1)). A profile's `endpoint` is the deployment's own **endpoint label**
 for the model — a label only, never a provider, a host, a URL or a key — which a served `model-pick/v1` choice
 carries beside its alias; a malformed one is omitted, never a refusal of the file (ANR-623,
@@ -536,7 +536,7 @@ duplicate (`crates/adam-model-openai/src/wire.rs`); the profile's `extraBody` is
 
 A completed model call is a `RunEvent::Usage`, sent to the client as a `usage/v1` report when its request activated the
 extension; a subagent's call is an event of the **root** run, under the root's step that started it; the totals ride in the
-agent's state and are written on the task when it ends or waits ([ADR 0032](decisions/0032-usage-per-model-call.md),
+agent's state and are written on the task when it ends or waits ([ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md),
 `crates/adam-llm-agent/src/agent.rs`, `crates/adam-a2a-runtime/src/usage.rs`).
 
 ```mermaid
@@ -579,7 +579,7 @@ The same object carries the compute a run's commands used. A tool reports how lo
 same commit, and a parent adds its child's, as it does the tokens. `totals_metadata` writes it as the `sandbox` member beside
 `totals` when the task ends or waits: one entry per pod shape (the template's CPU and memory requests) with the commands and
 their milliseconds, and for a run in the coder's own container only the environment, which reads as *not
-measured* and never as zero ([ADR 0043](decisions/0043-sandbox-time-as-usage.md), `bin/adam-coder/src/tools/sandbox.rs`,
+measured* and never as zero ([ADR 0043](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md), `bin/adam-coder/src/tools/sandbox.rs`,
 `crates/adam-a2a-runtime/src/usage.rs`).
 
 ### Swagger UI and the REST binding
@@ -587,7 +587,7 @@ measured* and never as zero ([ADR 0043](decisions/0043-sandbox-time-as-usage.md)
 Every agent serves A2A 1.0 twice over the same `BackendHandler`: JSON-RPC at `POST /` and HTTP+JSON at the paths of
 §11 of the specification (`POST /message:send`, `GET /tasks/{id}`, ...; `crates/adam-a2a/src/rest.rs`). The card lists
 `JSONRPC` first and `HTTP+JSON` second, at the same URL. Swagger UI at `/docs` documents both from one OpenAPI document
-([ADR 0031](decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). A person opens it and sends a message over REST:
+([ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). A person opens it and sends a message over REST:
 
 ```mermaid
 sequenceDiagram
@@ -636,7 +636,7 @@ sequenceDiagram
 ### Push notification delivery
 
 Off unless `A2A_PUSH_ALLOWED_URLS` names the webhooks a deployment allows
-([ADR 0030](decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md)). A client registers a
+([ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md)). A client registers a
 webhook for a task (`CreateTaskPushNotificationConfig`, or in `SendMessage`); the config and how far its delivery got are
 kept in the run store, so a restart or another replica loses nothing. A deliverer in the control plane reads the task as
 its owner and tells the webhook what it has not heard.
@@ -802,7 +802,7 @@ sequenceDiagram
   So does a model that makes the same call a third time with the same result and again after the refusal
   (`doom_loop`, `limit: "repeated_call"`). A call that runs past its tool's time limit (300 s unless it says otherwise)
   is stopped inside its step and answered with an error, which the journal keeps.
-* **A hook sits inside the call's step** ([ADR 0050](decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+* **A hook sits inside the call's step** ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
   slices H1 and H1b). `LlmAgentBuilder::hooks`/`.plugin` install a compiled `HookSet`; its `message_received` runs in the step
   that takes a person's message in (`message:start`, `message:<inbound id>`: taken only when a set is installed, and recorded
   as a `MessageDecision` — the rewritten text, or the refusal), its `before_tool` after a source's `withhold` and before the
@@ -820,7 +820,7 @@ sequenceDiagram
   `Hooks` (the default) reaches only observers that subscribe to it; one declared for `Clients` also goes out as a
   `RunEvent::Custom`, which an A2A client reads as a data part. A name outside the declared ones, in a core namespace
   (`tool`, `run`, `adam`, ...), over 4 KiB, or past 16 in a step or 256 in a transition is refused.
-* **The calls of a turn run at the same time** ([ADR 0049](decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)),
+* **The calls of a turn run at the same time** ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)),
   up to `max_parallel` (10 by default). A tool says what a call shares (`Tool::access`); calls that conflict keep the
   model's order, and a call that is `Alone`, repeats the call before it, or follows a limit of 1 runs by itself, after
   the calls before it are applied. The seqs of a segment's steps are reserved in call order
@@ -852,8 +852,8 @@ sequenceDiagram
 ### Compaction: a long history is summarised once
 
 A history that reaches its budget is summarised at a journaled step, so the run goes on in a context
-that fits and the requests after it keep one cached prefix again ([ADR 0044](decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)
-decision 11, [ADR 0039](decisions/0039-the-agent-loop-takes-opencodes-structure-and-agents-get-plugins.md)
+that fits and the requests after it keep one cached prefix again ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)
+decision 11, [ADR 0039](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0039-the-agent-loop-takes-opencodes-structure-and-agents-get-plugins.md)
 decision 5). It is decided at the start of `LlmAgent::step`, from the committed state, and only with no call
 and no wait open (`crates/adam-llm-agent/src/agent.rs`, `compact_if_due`).
 
@@ -914,23 +914,23 @@ has compacted into a `NonDeterminism` error.
 ### Signed turns: each assistant and tool turn is signed when it is committed
 
 An `LlmAgent` given turn keys signs every assistant message and tool result in the step that commits it
-([ADR 0068](decisions/0068-adam-signs-its-own-history.md), slice T3a-1). The signature names the run, the
+([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), slice T3a-1). The signature names the run, the
 conversation, the row's position and a hash of every row before it, so a changed, moved or reordered row no longer
 verifies. A person's message is hashed but never signed. Without keys nothing changes.
 
 Two rules keep a signature true. What is signed is the row **as the store keeps it** (a NUL is already the replacement
-character, [ADR 0051](decisions/0051-a-nul-is-stored-as-the-replacement-character.md)). And a compaction or a
+character, [ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)). And a compaction or a
 shortening, which moves rows or changes their bytes, clears the signature of every row after the change, so the next
 commit signs those rows again. A signing failure fails the step: no turn is committed unsigned.
 
-The runtime signs the run's **head** too ([slice T3a-2](decisions/0068-adam-signs-its-own-history.md)). At every commit
+The runtime signs the run's **head** too ([slice T3a-2](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)). At every commit
 it signs the run, its conversation, how many rows the transcript has, a hash of all of them and the rest of the run's
 state (the inbox, the owed calls, the summary, the counters). When it reads a run back it recomputes the hash and checks
 that one signature before the agent runs. Change a field, add or drop a row, or move the run to another conversation and
 the run fails as corrupt, with no model call. This is on only when the runtime is given keys; without them nothing
 changes. A run with no signature at all, from before the keys, is accepted and signed at its next commit. If the keys cannot be reached when a run is picked up, the run waits and is tried again; it is not failed for it. A parent that reads a finished child's result checks the child first, and a child that does not check out is reported as failed, never as its forged output.
 
-Every turn is checked too ([slice T3a-3](decisions/0068-adam-signs-its-own-history.md)). Whenever a run's history comes back
+Every turn is checked too ([slice T3a-3](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)). Whenever a run's history comes back
 from outside the process (a worker picks the run up after a restart, a new task continues the conversation, a session
 starts its next round, the embedded engine reopens its file), each assistant and tool row of a signed run must carry a
 signature that verifies where the row stands, over everything before it, with a key that is still in the key set. A forged,
@@ -938,7 +938,7 @@ unsigned, moved or revoked-key row fails the run before any model call. A histor
 again under the new run, so no signature names a run it does not belong to; a compaction and a shortening do the same for the
 rows they change. A run with no signature at all is still accepted once and signed at its next commit. A runtime that has keys but an agent that does not sign its turns fails the run at its first step, with an error that says to give the agent the same keys, instead of storing a history it could not read back. Reading a run's history back costs one signature check per turn, with no model call behind it when you ask for its state or continue it; polling a task's status does not pay it. Revoking a key makes every run it signed unreadable for good: to retire a key, add its replacement and keep the old one in the set.
 
-The journal is signed the same way ([slice T3a-4](decisions/0068-adam-signs-its-own-history.md)). Each step's recorded
+The journal is signed the same way ([slice T3a-4](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)). Each step's recorded
 outcome carries a signature over the run, the step's number, its name, whether it succeeded and its payload. The runtime
 signs an entry when it records it and checks it when a replay reads it back; a signed entry changed in the store (its
 payload, name, number or outcome, or moved to another run) fails the run before the step's effect runs again. Entries are
@@ -950,7 +950,7 @@ fails the run at its next step.
 
 ### The access tier: which tools a step may use
 
-The person picks a tier for each message (`plan`, `edits`, `auto`, `bypass`; the A2A extension `access-tier/v1`, [ADR 0036](decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)).
+The person picks a tier for each message (`plan`, `edits`, `auto`, `bypass`; the A2A extension `access-tier/v1`, [ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)).
 The backend reads it (`crates/adam-a2a-runtime/src/tier.rs`), the coder keeps to it for what the **model** does through its tools
 (`bin/adam-coder/src/tier.rs`). It is not a boundary against a command: see the ADR, decision 6.
 
@@ -1009,7 +1009,7 @@ stateDiagram-v2
   as the latter, and once a message said so for the rest of the run); in such a run `request_repository`, `create_repository` and the merge's form return an error result instead of
   a question, no words are a consent, and the person's words are the ones the orchestrator carries beside the grant
   (`vymalo.person`, the `person.said` member of the thread-tools metadata): only the repositories those name are named, never
-  the ask's text ([ADR 0036](decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md#amended-2026-10-17-an-asked-agent)).
+  the ask's text ([ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md#amended-2026-10-17-an-asked-agent)).
 
 ## The run lifecycle
 
@@ -1074,7 +1074,7 @@ stateDiagram-v2
   `retry_after` (capped at 24 h). The policy is the failing step's own when it names one, else the
   runtime's, and the failures are counted per step's key: at that key's `max_attempts`, at 100
   consecutive failures whatever their keys, or for a class the policy does not retry, the run is `Failed`
-  ([ADR 0061](decisions/0061-a-step-names-its-retry-policy.md)).
+  ([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)).
 * **A lease that lapses under a step.** The worker passes the run as `busy` in every `claim_due`, so the
   store never leases it to the same worker twice. Another worker may claim it; the CAS rejects the
   commit that comes second.
@@ -1220,7 +1220,7 @@ references in `adam_run_blob` with `_id = "<run>:<digest>"`, and the transcript 
 (`{head_version: null}` matches a missing field). How each adapter keeps its promises: [store adapters](reference/store-adapters.md).
 
 Beside the run store, the L2 memory's lessons live in the same PostgreSQL schema since version 10
-([ADR 0081](decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)):
+([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)):
 the table `memory_lesson`, keyed `(scope, audience, root_cause)` with `state`, `created`, `updated`
 and `retired_at`, created by **every** migration and read and written by `PgMemory`
 (`adam-store-postgres`, feature `memory`). It is outside the run's cascade: a lesson survives the
@@ -1237,14 +1237,14 @@ What `state` holds (JSON, versioned `v`; the layout is private to the runtime,
 | `agent` | the agent's own state; for an `LlmAgent`, a `Conversation` (below). The whole state in `v: 1`, the head without its messages in `v: 5` |
 | `inbox` | delivered, not yet read messages (`Inbound { id, kind, payload, received_at }`) |
 | `seq`, `attempt`, `rev` | next journal seq; consecutive failed tries of the run's transitions; bumped by each worker commit |
-| `retry` | while a run fails: the failures per step's key and each key's policy, recorded at its first failure; cleared by a transition that succeeds, absent otherwise ([ADR 0061](decisions/0061-a-step-names-its-retry-policy.md)) |
+| `retry` | while a run fails: the failures per step's key and each key's policy, recorded at its first failure; cleared by a transition that succeeds, absent otherwise ([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)) |
 | `output`, `error` | the result of a `Done` run; the reason of a `Failed` one |
 | `artifacts` | artifacts emitted so far, committed with their transitions |
 
 A **file artifact's** bytes are written to the blob table under their SHA-256
 (`adam_runtime::blob_id`) and the commit references the digest (`RunUpdate::blobs`); a v4 state also
 keeps the bytes, so a reader of the old format still reads a run, while a v5 head names them by
-digest and size ([ADR 0055](decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md)).
+digest and size ([ADR 0055](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md)).
 Before a v5 head is built by a split, a failed transition or a cancel, every file it inherits is
 checked with one `blob_stored`; one whose bytes are gone is left out of the head and its references
 (logged), because the head cannot store it again. A delivery writes the head it read unchanged, so a
@@ -1410,7 +1410,7 @@ through itself (`Ctx::resume_child`, ADR 0067 decision 5). A child with a
 conversation (a session round, ADR 0045) reports with `adam.child.reported` instead, and
 `start_child_continuing` starts it ([Child runs](reference/child-runs.md#sessions-adr-0045-slices-1-to-4)).
 
-**Every child is a session, and a subagent has no tool of its own** ([ADR 0089](decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md), slices C1 and C4).
+**Every child is a session, and a subagent has no tool of its own** ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md), slices C1 and C4).
 The one-shot call is `subagent_start` with `mode: one_shot` and `wait: true`: round 1 of a session of the parent, under
 the id the call derives, which closes when its round ends.
 
@@ -1498,7 +1498,7 @@ The failure interleavings, their tests and what the design refuses are in
 
 ### Child sessions
 
-A subagent can also run in the background as a **session** ([ADR 0045](decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)):
+A subagent can also run in the background as a **session** ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)):
 a conversation of child runs ("rounds") in the parent's own conversation, started, read, sent to, edited and closed by six tools
 that return at once. The parent parks only when a read asks to wait, or when its model answers while a session it started
 still works or a round ended and was not yet reported. A round that ends meanwhile is told to the model by its next call: the
@@ -1510,7 +1510,7 @@ The sessions of a conversation are limited by `SESSION_MAX_OPEN`, `SESSION_MAX_W
 
 A lesson reaches L2 only when several L1 memories agree on it. The **promotion pass** is the step that moves
 evidence from the L1 folders to L2 and records the approved lessons
-([ADR 0096](decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)).
+([ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)).
 It is the `PromotionPass` port of `adam-memory`. Two adapters judge it: `BuiltinPass` (a `Reviewer` in this process) and
 `A2aPass` (`adam-memory-a2a`: another A2A agent that declares the promotion extension). The rule that finds candidates is
 local and pure in both. The judge only chooses among them.
@@ -1546,7 +1546,7 @@ sequenceDiagram
 
 | Rule | What it means |
 |---|---|
-| A scheduled run | The pass is a parked run on a cron schedule ([ADR 0060](decisions/0060-schedules-are-parked-runs.md)); a downtime runs one pass, not one for each missed due time |
+| A scheduled run | The pass is a parked run on a cron schedule ([ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)); a downtime runs one pass, not one for each missed due time |
 | The watermark | It lives in the run's state and says what L1 resubmits, not what is judged: every pass judges the whole window, so a deferred candidate is seen again. It moves only when a pass succeeds |
 | The same evidence twice | One lesson. Evidence is an upsert, a lesson is recorded once by its key, so a crash or a second scheduler converges |
 | A down delegate | A connect error, a timeout or a failed task advances nothing and writes nothing; the next due time tries again |
@@ -1617,7 +1617,7 @@ the third environment, a repository's devcontainer on a container service.
 
 Runs move between workers at every step, but a workspace lives on one worker's disk. The deployer picks
 a **placement** (`adam_host::Placement`, read from `WORKSPACE_PLACEMENT`;
-[ADR 0002](decisions/0002-workspace-placement.md)):
+[ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)):
 
 | `WORKSPACE_PLACEMENT` | Worker root | Claims | Needs `WORKER_ID` |
 |---|---|---|---|
@@ -1633,7 +1633,7 @@ Slots, the environments' sequences and states, and the mirror lock are in
 
 The **package caches** (npm, pnpm, cargo) are not part of a workspace: they are one deployment-level volume at `/cache`, mounted
 by every pod that runs toolchains (the coder, its run pods) and shared by all of them, off by default
-([ADR 0040](decisions/0040-a-shared-package-cache-at-cache.md); chart value `cache`). Installed trees (`node_modules`, `target/`) stay in the workspace.
+([ADR 0040](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md); chart value `cache`). Installed trees (`node_modules`, `target/`) stay in the workspace.
 
 The **kept output** of a long command, or of a long MCP result, is a file of the run too:
 `<root>/outputs/<run>/<id>.txt`, written by the coder's own process (never by a pod) after the text is scrubbed
@@ -1780,4 +1780,4 @@ sequenceDiagram
 Both ship in one image, `ghcr.io/vymalo/another-adam-rs/coder`; a service that runs a folder overrides
 the entrypoint with `adam-agent`. How the coder works: [The coder agent](reference/coder-agent.md).
 Deploying it: [guide](how-to/deploy-the-coder.md). `adam-agent` has no embedded agent
-([ADR 0005](decisions/0005-one-binary-serves-any-agent-folder.md)).
+([ADR 0005](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0005-one-binary-serves-any-agent-folder.md)).

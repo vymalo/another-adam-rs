@@ -899,7 +899,7 @@ impl Loader<'_> {
 /// nothing, and a mode that listed it would quietly lose the subagent. Refused, naming the tool
 /// that replaces it.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 fn names_a_subagent(tools: Option<&ToolList>, subagents: &[Subagent]) -> Option<String> {
     let Some(ToolList::Named(names)) = tools else {
         return None;

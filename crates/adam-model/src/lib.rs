@@ -31,7 +31,7 @@
 //! provider that **requires** it (DeepSeek's thinking mode with tools, *verified 2026-10-05*) is
 //! served by a client set to echo it, which then keeps it in [`Message::Assistant::reasoning`].
 //!
-//! The other direction is [`ModelRequest::reasoning_effort`] ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)):
+//! The other direction is [`ModelRequest::reasoning_effort`] ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)):
 //! a caller may ask for a level, and the client sends it through the wire of the request's model
 //! profile. Absent sends nothing and leaves the model's own default.
 //!
@@ -41,7 +41,7 @@
 //! are whole: the first time the accumulated argument text parses as a JSON object, and for every
 //! call it did not say it for, immediately before [`ModelDelta::Finished`]. The call is the one the
 //! response holds (same id, name and arguments), so a caller may start it before the turn ends
-//! ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md),
+//! ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md),
 //! amended). Empty argument text is not complete on its own. A call with no name yet waits for its
 //! name. [`ModelDelta`] is `#[non_exhaustive]`
 //! since this variant: a `match` over it needs one more arm.

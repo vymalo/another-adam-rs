@@ -16,7 +16,7 @@
 //! **It fails closed.** A leaf whose `notAfter` has passed with no renewal in hand refuses to sign:
 //! the call is not sent, and the error carries a class. Nothing is ever signed with an expired leaf.
 //!
-//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 
 use std::fmt;
 use std::sync::Arc;
@@ -47,7 +47,7 @@ pub const RENEW_RETRY_SECS: i64 = 15;
 /// The fraction is exact (`n/d`, both integers) rather than a float, so two deployments that set
 /// the same value renew at the same nanosecond.
 ///
-/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RenewFraction {
     numerator: u32,
@@ -219,7 +219,7 @@ impl Classify for BadRunSubject {
 ///
 /// `Debug` shows the run and the issuer's kind: never a key, a CSR or a chain.
 ///
-/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 pub struct RunKeyring {
     issuer: DynRunCertIssuer,
     subject: RunSubject,

@@ -14,7 +14,7 @@ and `sslkey`, and `sqlx` also accepted aliases (`ssl-mode`, `ssl-root-cert`, `ss
 `ssl-key`), `options[key]` and `statement-cache-capacity`. `PgConfig::parse` strips the TLS keys,
 applies them to a `rustls` connector, folds `options[key]` into `options` and drops the rest with a
 warning, so **every `DATABASE_URL` that worked with `sqlx` keeps working**
-([ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
 decision 1).
 
 ## API
@@ -73,7 +73,7 @@ connection or an I/O/TLS failure is `Internal`.
 ## adam's own SQLSTATEs
 
 The store's database functions
-([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
+([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
 decision 4) refuse with SQLSTATEs of the class `AD`, which PostgreSQL does not use; none ends in
 `000`, which marks a category code. `AdamSqlState` is the one table of them, beside the mapping of
 PostgreSQL's own codes in `classify`; `adam-store-postgres` builds each `StoreError` variant from it.

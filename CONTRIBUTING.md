@@ -48,15 +48,15 @@ credential: [Run it locally](docs/how-to/run-locally.md). Every suite and end-to
   ([Releases](docs/how-to/releases.md)). The `Commit Lint` check refuses a title or a commit that is not one;
   `git config core.hooksPath .githooks` runs the same check (`tools/commit-lint.sh`) when you commit.
   The same hooks also refuse a commit that stages Rust code `cargo fmt --all --check` would change (run `cargo fmt --all`).
-- **Decisions are ADRs** in `docs/decisions/NNNN-kebab-title.md`, the next number, headed `# NNNN. Title` and
-  `Status: **Accepted** (date)`. Add a row to the table in [`docs/decisions/README.md`](docs/decisions/README.md). Change a past decision
-  with a dated *Amended* note, never silently. Use *Proposed* when the owner has yet to confirm it.
+- **Decisions are ADRs**, kept in the maintainers' private context repository as `adr/another-adam-rs/NNNN-kebab-title.md`.
+  Take the next number. Head it `# NNNN. Title` and `Status: **Accepted** (date)`, and add a row to that folder's index.
+  Change a past decision with a dated *Amended* note, never silently. Use *Proposed* when the owner has yet to confirm it.
 - **Mark facts** about third parties, and about what has been tried, as *verified* (date and source) or *unverified*.
 - **Docs stay short and true.** Tables over prose, link instead of copying. A process gets a Mermaid pair: a
   `sequenceDiagram` and a `stateDiagram-v2`. A change that alters behaviour updates its page in the same pull request
   ([writing docs](.agents/docs/how-to/write-these-docs.md#which-page-a-change-updates) says which). `docs/` is for people;
   evidence and procedures go on the agent page of the same path in `.agents/docs/`
-  ([ADR 0079](docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)). Comments in code only where the reason is not obvious.
+  ([ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)). Comments in code only where the reason is not obvious.
 - **Every crate has a `README.md`** next to its `Cargo.toml`. Update it in the same pull request as any change to the
   crate's public API, environment variables or tests. `docs-check` fails on a missing one.
 - **A new required trait method breaks implementers.** Say so in the pull request and in the crate README.

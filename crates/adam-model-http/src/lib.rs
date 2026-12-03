@@ -1,4 +1,4 @@
-//! What the model wires of adam-rs share ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+//! What the model wires of adam-rs share ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
 //!
 //! A wire crate (`adam-model-openai` for chat completions, and the ones for Responses and Messages
 //! after it) owns its request body, its streamed events and its reading of a response. It owns no
@@ -136,7 +136,7 @@ pub enum HttpConfigError {
     /// `proxy-authorization`): credentials come from the provider alone ([ADR 0058], and ADR 0067
     /// decision 1: with an injector nothing in the process may send one).
     ///
-    /// [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
+    /// [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
     #[error("extra header `{0}` carries a credential: credentials come from the provider")]
     CredentialHeader(String),
     /// The HTTP client could not be built (for example, no TLS backend).
@@ -171,7 +171,7 @@ fn ca_error(reason: &str, source: Option<BoxError>) -> HttpConfigError {
 }
 
 /// Certificates trusted for the model endpoint beside the default roots: the PEM file of
-/// `MODEL_CA_FILE` ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+/// `MODEL_CA_FILE` ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
 /// decision 9), for [`HttpEndpoint::with_extra_roots`]. Only the model endpoint's client
 /// trusts them. Its `Debug` says how many.
 #[derive(Clone)]

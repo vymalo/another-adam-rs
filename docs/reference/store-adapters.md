@@ -6,7 +6,7 @@ transcript (body), and the listing of a caller's runs. Two adapters ship, and ev
 the same conformance suite ([`adam-store-testkit`](../../crates/adam-store-testkit/README.md)). The
 PostgreSQL one runs on `tokio-postgres`, pooled by `deadpool-postgres`, with `rustls` on `aws-lc-rs`;
 `sqlx` left the workspace with
-[ADR 0053](../decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
+[ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 1, and the schema and statements did not change. The model they implement is in
 [Architecture](../architecture.md#the-mental-model); the schema is in
 [Data: the run store](../architecture.md#data-the-run-store).
@@ -104,7 +104,7 @@ read direction. A store that keeps no bodies (`keeps_bodies()` is `false`, the d
 `body_list` empty and ignores both fields, exactly as before. **A hand-built `RunUpdate { .. }`
 literal stops compiling**: add `head: None, body: None` or use `RunUpdate::new`.
 
-`RunUpdate` has a third public field, `write_key: Option<WriteKey>` (the commit's idempotency key, [ADR 0094](../decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1): a store keeps the key of the run's last commit and, when a commit names that key at `expected + 1`, returns the recorded record instead of a `Conflict`. **A store that destructures `RunUpdate`, and a hand-built literal, stop compiling**: name the field or use `RunUpdate::new`. The testkit's two K1 cases prove it.
+`RunUpdate` has a third public field, `write_key: Option<WriteKey>` (the commit's idempotency key, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1): a store keeps the key of the run's last commit and, when a commit names that key at `expected + 1`, returns the recorded record instead of a `Conflict`. **A store that destructures `RunUpdate`, and a hand-built literal, stop compiling**: name the field or use `RunUpdate::new`. The testkit's two K1 cases prove it.
 
 Creating a run with a deterministic id gives idempotent "fire once" semantics, for example one run per
 cron tick across all replicas. A second message on a conversation that has an open run gets
@@ -128,7 +128,7 @@ cron tick across all replicas. A second message on a conversation that has an op
 | State | `JSONB` (queryable with SQL) | real BSON document (queryable with dot paths) | JSON text (queryable with SQLite's JSON functions, not `JSONB` operators); the tombstone is the text `null` |
 | Blobs (schema version 5, part 1): put, get | `INSERT .. ON CONFLICT (digest) DO NOTHING` into `blob`; one primary-key `SELECT` | `insertOne` on `_id = <digest>`; a duplicate key is a no-op; one `find_one` | `INSERT OR IGNORE` into `blob`; one primary-key `SELECT` |
 | A commit's blob references | the CAS and `INSERT .. SELECT unnest($digests) ON CONFLICT DO NOTHING` in **one transaction** | one unordered `insertMany` **before** the CAS; a lost CAS leaves rows nothing names, deleted with the run's purge | the CAS and `INSERT OR IGNORE` in **one `BEGIN IMMEDIATE` transaction**; a lost CAS writes nothing |
-| Blob GC | `DELETE .. WHERE created_at < $cutoff AND NOT EXISTS (a run_blob row)`, in batches; run references cascade with the run. The sweep and a commit's ref insert are **not one transaction**: under `READ COMMITTED` an uncommitted ref is invisible, so a sweep can collect a blob a commit is about to name; a later PostgreSQL change closes it with one data-modifying CTE | the same sweep in a loop; run references are deleted with the run. Its find-then-delete has the same uncommitted-ref window, closed by the insert, completeness check, then CAS ([ADR 0055](../decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md), decision 3) | `DELETE .. WHERE created_at < ? AND digest NOT IN (SELECT digest FROM run_blob)`, in the purge's transaction (or `purge_blobs`'s own); references cascade with the run |
+| Blob GC | `DELETE .. WHERE created_at < $cutoff AND NOT EXISTS (a run_blob row)`, in batches; run references cascade with the run. The sweep and a commit's ref insert are **not one transaction**: under `READ COMMITTED` an uncommitted ref is invisible, so a sweep can collect a blob a commit is about to name; a later PostgreSQL change closes it with one data-modifying CTE | the same sweep in a loop; run references are deleted with the run. Its find-then-delete has the same uncommitted-ref window, closed by the insert, completeness check, then CAS ([ADR 0055](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md), decision 3) | `DELETE .. WHERE created_at < ? AND digest NOT IN (SELECT digest FROM run_blob)`, in the purge's transaction (or `purge_blobs`'s own); references cascade with the run |
 | Blob references deleted with their run | `ON DELETE CASCADE` | deleted by the purge before the run document | `ON DELETE CASCADE` |
 | Transcript rows (schema version 5, part 2): a commit's delta, `body_list`, `gc_body` | the CAS, the rows after the head's `len` and the refs are **one transaction** (`INSERT .. SELECT unnest($idx, $messages) ON CONFLICT DO NOTHING`, then the slots another writer owns are read: identical adopted, older than the 5-minute orphan grace collected and retried once, live and different `Conflict`). A compaction writes all rows under a new generation; the old one is collected an hour after the commit (`gc_body`) | a generation is append-only: one unordered `insertMany` of the rows after the old head's `len` **before** the CAS, the completeness check (`inserted + duplicate_keys == rows.len()`, a write-concern error aborts), and a lost CAS deletes the attempt's `writer` rows and refs. A duplicate foreign slot is adopted when its message matches, collected after the 5-minute orphan grace, else a `Conflict`. A compaction writes all rows under a new generation; the old one is collected an hour later (`gc_body`) | the CAS, the rows after the head's `len` and the refs are **one `BEGIN IMMEDIATE` transaction** (`INSERT OR IGNORE`, then the slots another writer owns are read: identical adopted, older than the 5-minute orphan grace collected and retried once, live and different `Conflict`). A compaction writes all rows under a new generation; the old one is collected an hour after the commit (`gc_body`) |
 | The head (schema version 5, part 2; the contract release): `head`, `head_version`, `load_head`, and every read | `head` and `head_version` columns; the store patches the head's `body` to `{generation, len}`; `load_run`, `load_head`, `claim_due`, `open_run` and the listings select the virtual column `served` (since schema version 8; before it, each repeated its `CASE`): `head` when it is an object and either `head_version == version` or the state is the tombstone, else `state`. `Runtime::view` reads it: one lease read and one head read, no body. A v4 commit (the expand release) leaves both alone, so the head is stale and the state is served | `head` and `head_version` on the run document; the store patches the head's `body` to `{generation, len}`; `load_run`, the claim and the listings serve the head through `served_from_doc` (the current head, else `state`), and `load_head` is one projected `find_one` (the head and the record's fields, never `state`) with a second full read only when the head is stale. `Runtime::view` reads it, one projected query and no body on the current path | `head` and `head_version` columns; the store patches the head's `body` to `{generation, len}`; `load_run`, `load_head`, `claim_due`, `open_run_for_conversation` and the listings select one `CASE` (`head` when `json_type(head) = 'object'` and either `head_version == version` or `state = 'null'`, else `state`) as `state`; a commit with `head: None` leaves both alone; a JSON `null` head is not a head. `Runtime::view` reads it: one lease read and one head read, no body |
@@ -139,7 +139,7 @@ cron tick across all replicas. A second message on a conversation that has an op
 | Cross-process signals | `LISTEN`/`NOTIFY` via `adam-notify-postgres` | none: workers poll | none: one process per file, `LocalNotifier` in process |
 
 **PostgreSQL 18 is the oldest server the PostgreSQL store accepts**
-([ADR 0082](../decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md), decision 11):
+([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md), decision 11):
 `migrate()` refuses an older one with class `Invalid` before any DDL, so a binary exits 78. CI runs
 18 alone. Its schema version 7 is the step the store's database functions arrive in, and a function
 that refuses raises one of adam's own SQLSTATEs, `AD001` to `AD004`, each with its error class
@@ -148,9 +148,9 @@ makes the served document a virtual column of the runs table, `served`, so the r
 document a read serves is written once, beside the data, and every read selects it. Schema version 9
 makes the claim a database function (`claim_due`): the due runs that are not busy and whose lease is free (or
 the pinned owner's), locked with `SKIP LOCKED`, leased and returned in claim order, in one call. Schema
-version 10 adds the L2 memory's `<prefix>memory_lesson` table ([ADR 0081](../decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)),
+version 10 adds the L2 memory's `<prefix>memory_lesson` table ([ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)),
 created by every migration and read by `PgMemory` behind the `memory` feature. Schema version 11 adds the
-journal's `signature` column ([ADR 0068](../decisions/0068-adam-signs-its-own-history.md), slice T3a-4):
+journal's `signature` column ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), slice T3a-4):
 nullable, additive (`ADD COLUMN IF NOT EXISTS`, metadata-only), and named **last** in a fresh database's
 `CREATE TABLE` because that is where the upgrade puts it, so a fresh and an upgraded table end with the
 same columns in the same order.
@@ -158,7 +158,7 @@ same columns in the same order.
 ## SQLite
 
 `adam-store-sqlite` is one SQLite file, opened by one process
-([ADR 0053](../decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
 decision 2). It is what a test harness, a desktop or a client application uses when it has no
 database server:
 
@@ -210,7 +210,7 @@ process's claim, and `tests/schema.rs` proves the newer-schema refusal and the c
 * **NUL characters.** `JSONB` cannot hold `\u0000`. Every adapter replaces it with U+FFFD
   (`adam_core::storable`) before it writes a state, a journal payload or a push configuration, so the
   value is the same in every backend and a tool that printed a NUL does not fail the run
-  ([ADR 0051](../decisions/0051-a-nul-is-stored-as-the-replacement-character.md)). `journal_put`,
+  ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)). `journal_put`,
   `push_put` and `push_commit` return the cleaned value they stored; a run's `create_run`/`commit_run`
   return no state, and a read returns the stored one.
 * **Time** is `adam_core::time::Timestamp` (ADR 0057), a `jiff::Timestamp` whose serde bytes are the ones

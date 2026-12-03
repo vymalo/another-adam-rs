@@ -18,7 +18,7 @@
 //! (`effective_window` in `adam-llm-agent`). So a control plane and a worker admit the same
 //! `contextWindow`s, and the same ones are narrowed at run time.
 //!
-//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 
 use adam_agent_fs::{AgentManifest, Limits as FileLimits, Subagent};
 use adam_llm_agent::{DEFAULT_MAX_PARALLEL, Limits, MAX_PARALLEL_LIMIT};

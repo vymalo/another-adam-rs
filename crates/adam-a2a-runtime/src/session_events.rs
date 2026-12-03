@@ -180,7 +180,7 @@ pub(crate) struct Seen {
     /// only step that says it is the one built from its tombstone, and its `closed` event says
     /// `deleted: true`.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub deleted: bool,
     /// What the session was started with (ADR 0054); `None` when it has no configuration.
     pub config: Option<adam_runtime::SessionConfig>,
@@ -373,7 +373,7 @@ impl SessionsTracker {
         // session that vanished for another reason (retention purging its rounds) is forgotten in
         // silence, as before.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         let vanished: Vec<RunId> = self
             .known
             .keys()
@@ -449,7 +449,7 @@ impl RuntimeTaskBackend {
     /// `closed` event says `deleted: true`. `None` when the session vanished for another reason (its
     /// rounds purged by retention), which nothing is said of.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     async fn deleted(&self, caller: &Caller, context: &str, prev: &Seen) -> Option<Seen> {
         if !self
             .session_deleted(caller, context, prev.session)

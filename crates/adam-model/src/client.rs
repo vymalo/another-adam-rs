@@ -28,7 +28,7 @@ pub trait ModelClient: Send + Sync + 'static {
         req: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError>;
 
-    /// The wire this client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+    /// The wire this client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
     /// The loop reads it to decide how a tool that appears after the run's first call reaches the
     /// model: the Responses wire keeps the tools array whole and takes an `additional_tools` item
     /// in the history, the others take a suffix of the array. The default is [`Wire::Chat`], so a
@@ -42,7 +42,7 @@ pub trait ModelClient: Send + Sync + 'static {
     /// prefix of its wire; the id [`ProviderTurn::endpoint`](crate::ProviderTurn::endpoint) carries),
     /// or `None` (the default) when the client does not say. The loop records it beside the model
     /// and the wire of each call, to tell a run that goes on at another gateway from one that does
-    /// not ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+    /// not ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
     /// decision 5). A wrapper must forward it; a client that does not say it is never reported as
     /// having switched gateway.
     fn endpoint(&self) -> Option<&str> {
@@ -57,7 +57,7 @@ pub trait ModelClient: Send + Sync + 'static {
     }
 
     /// The context window, in tokens, of the model the alias `model` names, as the deployment
-    /// configured it ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)):
+    /// configured it ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)):
     /// what the history budget, the clamp of the output cap and each `usage/v1` report use for
     /// that alias. `None` when nobody said: a report then carries no window.
     ///
@@ -93,7 +93,7 @@ pub trait ModelClient: Send + Sync + 'static {
 
     /// What this client can serve for the model the alias `model` names: which
     /// [`Urgency`](crate::Urgency) levels, by which mechanisms, with which limits
-    /// ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
     /// decision 3). [`resolve`](crate::resolve) reads it. The default serves
     /// [`Urgency::Interactive`](crate::Urgency::Interactive) only, by the stream, so a client
     /// written before urgencies existed keeps today's behaviour; a wrapper must forward it.

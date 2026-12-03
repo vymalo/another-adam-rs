@@ -7,7 +7,7 @@ first of all `opencode acp`, plus a scripted fake agent for tests.
 
 An **adapter** for an external agent protocol; nothing in the core depends on
 it, and **no crate depends on it now**: the coder stopped using OpenCode
-([ADR 0038](../../docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)), and the owner keeps ACP for later. It is a
+([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)), and the owner keeps ACP for later. It is a
 workspace member, so it is still built and tested (`tests/fake_agent.rs` against the scripted agent; `tests/live_opencode.rs` is
 opt-in and the nightly job `live-opencode` runs it). It was used to have OpenCode change
 code inside a worktree prepared by
@@ -92,7 +92,7 @@ nothing of its own environment reaches it.
 
 *Unverified:* how `opencode acp` behaves (which requests it sends, its
 configuration keys) is taken from OpenCode's sources as recorded in
-adam-rs's study of OpenCode (v1.18.33 and 1.19.0, [ADR 0037](../../docs/decisions/0037-parallel-subagent-calls-and-an-editing-worker.md), from OpenCode's sources), not
+adam-rs's study of OpenCode (v1.18.33 and 1.19.0, [ADR 0037](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0037-parallel-subagent-calls-and-an-editing-worker.md), from OpenCode's sources), not
 re-checked here.
 
 ## Tests

@@ -3,7 +3,7 @@
 The conformance suite of [`adam_device_state::DeviceState`](../adam-device-state/README.md), as the
 `device_state_conformance!` macro. Not published (`publish = false`): it is test code.
 
-[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 decision 8 names the four readings and their values; each case is a function of this crate,
 documented where it lives, and the macro writes one `#[test]` per case into a
 `mod device_state_conformance` of the crate that calls it, so the suite is compiled once and every

@@ -1,6 +1,6 @@
 # Writing docs: the rules and the checks
 
-For people: [Writing docs](../../../docs/how-to/write-these-docs.md). For agents, this page. The convention is [ADR 0079](../../../docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md);
+For people: [Writing docs](../../../docs/how-to/write-these-docs.md). For agents, this page. The convention is [ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md);
 the short version for people is [Writing these docs](../../../docs/README.md#writing-these-docs).
 
 ## Two audiences, two trees
@@ -11,7 +11,7 @@ the short version for people is [Writing these docs](../../../docs/README.md#wri
 | `.agents/docs/` | coding agents, and anyone who wants the evidence. Not published | procedures, invariants to verify, the evidence (`path:line`, tests, commits, dates), how to run the gates | opinions or decisions the page for people does not state |
 | `CLAUDE.md` (`AGENTS.md` links to it) | agents | what this is, how we work, the rules a tool does not enforce, the main commands, pointers. At most 400 words (`aa-context-budget`) | the layout ([repository layout](../../../docs/reference/repository-layout.md)), the skills table ([skills](install-the-adam-skills.md#which-skill-when)), the commands ([commands](../reference/commands.md)) and anything longer: it links to a page |
 | `.agents/skills/adam-*` | agents in other repositories | installable instructions | relative links (a skill is copied elsewhere) |
-| `docs/decisions/`, `docs/reviews/` | people | dated records: they keep their evidence as written | silent edits: a change is a dated *Amended* note |
+| `docs/decisions/` (ADR 0048 only; the other ADRs are in another-context, `adr/another-adam-rs/`) | people | dated records: they keep their evidence as written | silent edits: a change is a dated *Amended* note |
 
 * **A pair shares its relative path**: `docs/<p>.md` and `.agents/docs/<p>.md`. The page for people links to its agent
   page where the evidence would have been; the agent page opens with `For people: [...]`.
@@ -75,9 +75,9 @@ node tools/docs-check/check-docs.mjs
 3. requires a `README.md` per crate;
 4. checks the first-party skills: frontmatter, mirrors in `.claude/`, `.goose/`, `.kiro/`, no relative link, every
    cited path exists;
-5. checks the split: each pair links both ways, and no page for people outside `docs/decisions` and `docs/reviews`
+5. checks the split: each pair links both ways, and no page for people outside `docs/decisions` and [`docs/reviews`](https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews)
    cites a `path:line`. `docs/reference/parity.md` is listed in the checker as mixed until it is split.
-6. checks that `CLAUDE.md` is within the context budget: it runs `aa-context-budget --strict` ([ADR 0100](../../../docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)).
+6. checks that `CLAUDE.md` is within the context budget: it runs `aa-context-budget --strict` ([ADR 0100](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0100-docs-follow-diataxis-plain-language-and-a-context-budget.md)).
 
 The site has two more checks (`docs-site.yml`). The build fails on a dead link between pages. Its heading ids are
 GitHub's (`tools/docs-check/slug.mjs`, shared with the checker, so a `#59a-...` or em-dash anchor resolves on both).

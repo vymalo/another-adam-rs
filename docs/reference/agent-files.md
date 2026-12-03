@@ -175,7 +175,7 @@ You are the coder agent. Stop after at most {{max_check_cycles}} failed check cy
   without it the cap is its `model_preset`'s, else the model profile's `maxOutputTokens`, else the
   profile's base preset, else 128,000 (ADR 0064). The result is clamped to the model's
   `maxOutputTokensLimit` and, when the context window is known (the model profile's `contextWindow`, else
-  `DEFAULT_MODEL_CONTEXT_WINDOW` for the alias `MODEL` names; [ADR 0088](../decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)),
+  `DEFAULT_MODEL_CONTEXT_WINDOW` for the alias `MODEL` names; [ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)),
   to what the window leaves after
   20,000 tokens and the history the agent keeps: `max_history_tokens` (200,000 when the key is omitted), at most half
   the window, and half the window when it is `0`. A history the window cannot hold gives way, so a 200,000-token
@@ -187,12 +187,12 @@ You are the coder agent. Stop after at most {{max_check_cycles}} failed check cy
   any other, so **a folder with `tools:` must list `plan_*` (or `"*"`) to keep the plan**. A subagent has none of them
   unless it lists them, and even then `plan_*` answers that a subagent keeps no plan: the plan belongs to the
   conversation's root run.
-* **`tools_loading:` chooses how a run sees the tools** ([ADR 0066](../decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md)):
+* **`tools_loading:` chooses how a run sees the tools** ([ADR 0066](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md)):
   `lazy` (the default) starts lean, and a run loads tools in groups; `eager` puts every tool in every request, as
   before the key existed, and **a server whose `mcp.json` entry has a `when` is offered too** (nothing is withheld).
   `searchable` is accepted and behaves as `lazy` until searchable groups land.
-* **`plugins:` names compiled hooks the deployment registered** ([ADR 0050](../decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md), slices H6a and H6b): each entry is a name or `{name, options}` of scalars, and the name is one the **deployment** registered — `AgentDef::plugin` for a plugin that serves every agent alike, `AgentDef::plugin_with` when the entry's options decide how it is made. A name nobody registered stops the agent at startup (exit 78); an option whose name looks like a secret is refused; a subagent runs its parent's plugins and then its own. An agent file never declares a hook program, and `hooks:` stays an ignored key. **No shipped binary registers one yet** (*verified 2026-11-27*: no `bin/` names a plugin), so `adam-agent` and `adam-coder` read the key and have nothing to bind: `plugins:` in a folder they serve is exit 78 until a binary or an embedding host registers the name. `adam-plugin` ships `Audit`, which writes each observed event as one JSON line (slice H6b) and is registered under whatever name the deployment chooses.
-* **`retry:` is a retry policy per tool** ([ADR 0061](../decisions/0061-a-step-names-its-retry-policy.md)): a map from
+* **`plugins:` names compiled hooks the deployment registered** ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md), slices H6a and H6b): each entry is a name or `{name, options}` of scalars, and the name is one the **deployment** registered — `AgentDef::plugin` for a plugin that serves every agent alike, `AgentDef::plugin_with` when the entry's options decide how it is made. A name nobody registered stops the agent at startup (exit 78); an option whose name looks like a secret is refused; a subagent runs its parent's plugins and then its own. An agent file never declares a hook program, and `hooks:` stays an ignored key. **No shipped binary registers one yet** (*verified 2026-11-27*: no `bin/` names a plugin), so `adam-agent` and `adam-coder` read the key and have nothing to bind: `plugins:` in a folder they serve is exit 78 until a binary or an embedding host registers the name. `adam-plugin` ships `Audit`, which writes each observed event as one JSON line (slice H6b) and is registered under whatever name the deployment chooses.
+* **`retry:` is a retry policy per tool** ([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)): a map from
   one of the agent's tool names (its own, an MCP server's `<server>__<tool>` or a skill tool; a subagent is no tool) to `attempts`
   (required, 1 to 20, the tries in all), `backoff` and `max_backoff` (`500ms`, `1s`, `30m`, `1h`; at most `1h`, and
   `max_backoff` not under `backoff`, whose default is `1s`), `multiplier` (a positive number) and `on` (the classes
@@ -206,7 +206,7 @@ You are the coder agent. Stop after at most {{max_check_cycles}} failed check cy
   declared server that gave no tools (an `optional` one that is down) is skipped with a warning. Ignored, with a
   warning, on a remote subagent. A policy only applies to failures the tool reports as retryable: an MCP tool's
   call that fails is an error result for the model, so its `retry:` covers little more than a refused bearer.
-* **`session:` is a subagent's say in its sessions** ([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md),
+* **`session:` is a subagent's say in its sessions** ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md),
   slice C3). `mode` (`one_shot`, `sealed` or `open`) is what a `subagent_start` that names no mode gets, **and the widest
   one a call may ask**: a call only narrows it (`open` is wider than `sealed`, which is wider than `one_shot`). `wait`
   (`true` or `false`) is a default only. Without the block a session starts `one_shot`, may be asked up to `open`, and
@@ -228,7 +228,7 @@ You are the coder agent. Stop after at most {{max_check_cycles}} failed check cy
   subagent's line in `subagent_start`'s description says what the file sets (`(mode sealed by default, at most sealed;
   waits by default)`), and a subagent without the block keeps its line as it was. A person's own session through
   `child-sessions/v1` is theirs and is not held to it.
-* **`limits.output` sets what a command tool shows by default** ([ADR 0090](../decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md),
+* **`limits.output` sets what a command tool shows by default** ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md),
   slice T3). Its keys are the three command tools, `run_checks`, `run` and `run_command`; each value is `on_error` (a
   command that succeeds is one line naming the id its output is kept under) or `full` (the output however it ended).
   A call that gives no `output` takes the file's value; a tool the block leaves out keeps its own default
@@ -415,7 +415,7 @@ so a mode's narrowing reaches the helpers too.
 ```
 
 * **A long result is kept and paged, not cut.** A text answer over 16 KiB (the deployment's bound of a tool result,
-  `CHECK_OUTPUT_TAIL_BYTES` in the coder; [ADR 0090](../decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md))
+  `CHECK_OUTPUT_TAIL_BYTES` in the coder; [ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md))
   is kept and the model is shown a first page within that bound and an output id; the agent gets a `read_output` tool (added when its tools include an MCP tool) that reads the rest by
   lines. A folder agent has no volume, so it keeps the text **in the run's state, at most 4 MiB for the run** (as the tools gave it: a host that sets `ToolCtx::with_scrub` has it scrubbed before it is folded and at every read; the shipped `adam-agent` sets none and has no secrets registry, so it does not); a
   result that would go over is shown as its first page and `[not kept: ...]`. An error result is still cut at
@@ -505,7 +505,7 @@ sequenceDiagram
   `streamable-http` or `sse` (refused at run time). A `url` without `type` is an error; `ws` is unsupported.
   The server name and each allow-listed tool must fit `<server>__<tool>` in 64 characters. A literal
   credential in a header, env value or URL is a warning (an error under `.strict()`).
-* **Schedules** ([ADR 0060](../decisions/0060-schedules-are-parked-runs.md)): exactly one of three keys, a
+* **Schedules** ([ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)): exactly one of three keys, a
   non-empty body (the prompt of each run), and `timezone` (default `UTC`); they belong to the root agent. Read and
   checked here; `adam-agent`, the coder and `adam-engine` run them (their READMEs, "schedules/"). A firing is the prompt as a person's message,
   sent to the agent directly: a `/command` in it is not expanded, and nobody answers it: a tool that asks the person
@@ -630,15 +630,15 @@ of `adam-llm-agent`.
   tool's retry policy, `Tool::retry_policy`: its failures count under `tool:<name>`; `attempts` is required;
   durations are `500ms`, `1s`, `30m`, `1h`; `on` lists `transient`, `rate-limited`, `conflict`; what is left out
   is `RetryPolicy`'s default, 1 s, 60 s, 2.0 and all three classes;
-  [ADR 0061](../decisions/0061-a-step-names-its-retry-policy.md)), `asks_user` (the tool can end a call with `ToolError::NeedsInput`: the
+  [ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)), `asks_user` (the tool can end a call with `ToolError::NeedsInput`: the
   generated `Tool::asks_user` says `true`, so the loop runs such a call alone; whether the person can be asked is decided per
-  run ([ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)), `step`, `label` and
+  run ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)), `step`, `label` and
   `icon` (how a call is drawn as a step, `Tool::step_style`: the kind, a label instead of the tool's name (give one: it is what the person reads), and an
-  icon from the closed vocabulary of the orchestration layer's `steps/v1` (`opencode` is OpenCode's own); [ADR 0007](../decisions/0007-progress-as-steps-and-streamed-text.md)) and
+  icon from the closed vocabulary of the orchestration layer's `steps/v1` (`opencode` is OpenCode's own); [ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md)) and
   `parallel = "independent" | "read" | "write" | "exclusive"` with `path = "<argument>"`, or `access = path::to::fn`
   (what a call shares with the other calls of its turn, `Tool::access`: the calls of a turn run at the same time and
   only calls that conflict keep the model's order; a tool that declares nothing runs alone;
-  [ADR 0049](../decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)) and
+  [ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)) and
   `crate = path` (default `::adam`; `::adam_llm_agent` for a crate that does not use the facade).
   Reserved for later: `approval` (roadmap 5).
 * **Bad model input is the model's problem:** a deserialization failure becomes `ToolOutput::error`
@@ -753,7 +753,7 @@ stateDiagram-v2
 
 ## The self-improvement memory (`si_memory:`)
 
-[ADR 0081](../decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decision 11: `adam-coder` and `adam-agent` run a self-improvement memory by default, and a folder tunes or turns
 it off.
 
@@ -809,7 +809,7 @@ own `skills/`, narrowed by `skills:`), never inherited. A folder with no `skills
   skill never changes the tools a provider caches. An unknown, unselected or made-up name gets the same refusal,
   listing what is available.
 * **Rendered per run.** The catalog is not appended at bind: the run composes it after the folder's instructions,
-  for a session's `skills` when it has one ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
+  for a session's `skills` when it has one ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
   decision 4). A session's catalog lists only the names it kept, and `load_skill`/`read_skill_file` refuse another
   (a preloaded skill excepted: its body is in the prompt, so its files stay readable); a preloaded skill's body
   stays whatever it lists. The root names no selection, so the catalog and the folder's text before it are
@@ -884,7 +884,7 @@ stateDiagram-v2
 ## Subagents at run time
 
 A subagent is a child run ([child runs](child-runs.md)), a round of a session of its parent. Each local subagent is its own
-`LlmAgent` registered as `<root>/<sub>`. **No tool is named after a subagent** ([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md) slice C4; D5 of before): the parent
+`LlmAgent` registered as `<root>/<sub>`. **No tool is named after a subagent** ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md) slice C4; D5 of before): the parent
 starts it with `subagent_start`, and the child never sees the parent's history. The sequence and the states of the wait
 are in [Architecture](../architecture.md#child-runs).
 
@@ -892,7 +892,7 @@ are in [Architecture](../architecture.md#child-runs).
 
 **Every agent with a subagent**, local or remote, the root or a subagent with subagents of its own, gets six tools that
 run a subagent as a session (`subagent_start`, `subagent_send`, `subagent_read`, `subagent_edit`, `subagent_close`, `subagent_list`;
-[ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md),
+[ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md),
 [child runs](child-runs.md#sessions-adr-0045-slices-1-to-4)). No file declares them and `tools:` does not narrow them: they
 follow the agent's own subagents, whose names are the enum of `agent`. A subagent file needs nothing for them, and a remote
 (`a2a:`) subagent works too ([remote sessions](#remote-sessions)). A tool or a subagent named like one of the six is refused
@@ -901,9 +901,9 @@ name ([above](#agent-and-subagent-files-instructionsmd-subagentsmd-agentmd)). A 
 them.
 
 `subagent_edit` changes a session's `config` — a patch, where `null` returns a member to the folder's — within the same
-bounds a start has ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
+bounds a start has ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
 decision 11), and never its `mode`: an edit that names one is refused, and the session keeps the mode it was started with
-([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md), amended 2026-11-28).
+([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md), amended 2026-11-28).
 
 **A `tools:` that names a subagent is refused** when the folder is read (exit 78 in `adam-agent`), at the line of `tools`,
 the agent's or a mode's, the diagnostic naming the file and that line: `` `tools` names the subagents `explorer`, `reviewer`, and they are not
@@ -1077,7 +1077,7 @@ stateDiagram-v2
 
 A server entry may say `"when": { "keywords": ["linear", "ticket"] }`. It becomes one **group** of
 tools, named after the server, loaded by one generated tool, `load__group__<server>`
-([ADR 0066](../decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md)); a server without
+([ADR 0066](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md)); a server without
 `when` is eager and loaded for every run, as before the key existed.
 
 * **The task** is the first part of the run's first message: the words the person sent
@@ -1085,7 +1085,7 @@ tools, named after the server, loaded by one generated tool, `load__group__<serv
   groups as the run before, whatever its new message says. A message with no words (an empty one, or images
   only) matches nothing: only the eager servers are loaded.
 * **When it is decided.** From the task, before the run's first model call: the tools array is the same bytes at
-  every request of a run that loads no group during itself, so the cached prefix holds ([ADR 0044](../decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md),
+  every request of a run that loads no group during itself, so the cached prefix holds ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md),
   decision 1). The decision is **recomputed** from the run's state at each turn, not stored: the state already
   holds the task, and a stored field would be a second place where the same decision lives.
 * **The loader.** An agent with at least one triggered server has one more fixed tool per group,
@@ -1155,7 +1155,7 @@ Six optional keys of a server entry, in `mcp.json` and in the deployment's extra
 | `connectTimeoutSecs` | how long the server may take to start, initialize and list its tools and its prompts: one deadline for all of it | 30 |
 | `instructions` | `false` leaves out the text the server returns when it initializes | on |
 | `prompts` | `false` stops the server's prompts from becoming commands | on |
-| `parallel` | `false` makes the calls of this server's tools run one at a time, alone in their turn; by default they run at the same time as the turn's other calls, up to `MAX_PARALLEL_TOOL_CALLS` ([ADR 0049](../decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)). **Folder agents change behaviour here:** MCP tools now run at the same time by default; a server with a session (a browser, a cursor, a file being written then read) needs `"parallel": false` in mcp.json before you take this revision. | on |
+| `parallel` | `false` makes the calls of this server's tools run one at a time, alone in their turn; by default they run at the same time as the turn's other calls, up to `MAX_PARALLEL_TOOL_CALLS` ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)). **Folder agents change behaviour here:** MCP tools now run at the same time by default; a server with a session (a browser, a cursor, a file being written then read) needs `"parallel": false` in mcp.json before you take this revision. | on |
 | `when` | `{ "keywords": ["…"] }`: the server becomes a group, `load__group__<server>`, whose tools and note reach a run when the task mentions one of the keywords or the run loads it (see [below](#a-server-loaded-only-when-the-task-asks-when)); `paths` is not supported and is ignored with a warning | eager (no `when`) |
 
 * **Seconds.** A whole number, at least 1. Zero, a negative or a fractional number, or text refuses that server
@@ -1210,8 +1210,8 @@ arguments the prompt declares (`<topic> [style]`: required ones in angle bracket
 A headless browser answers `screenshot` with an image block and `pdf` with an embedded blob resource. A server whose
 entry says `"files": true` hands these to the person: each image, audio clip and blob of a result becomes a **file
 artifact of the run**, the shape the coder's `share_file` gives (one A2A `raw` part with `mediaType` and `filename`,
-[ADR 0012](../decisions/0012-files-as-a2a-artifacts.md)), so an A2A client, the orchestration layer included,
-stores and shows it as it does a shared file ([ADR 0033](../decisions/0033-files-from-mcp-results-are-shared-files.md)).
+[ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)), so an A2A client, the orchestration layer included,
+stores and shows it as it does a shared file ([ADR 0033](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md)).
 
 ```json
 { "mcpServers": { "browser": { "type": "http", "url": "http://127.0.0.1:9222/mcp",
@@ -1300,13 +1300,13 @@ stateDiagram-v2
 ## Run-time folders
 
 A deployment can change what an agent says and offers (instructions, card, skills, subagents, `mcp.json`)
-without a build: the binary reads a folder when it starts ([ADR 0004](../decisions/0004-agent-folders-at-run-time.md)).
+without a build: the binary reads a folder when it starts ([ADR 0004](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md)).
 `AgentFolder::load(path)` in `adam-assembly` is the mechanism (one agent; warnings returned, errors refused,
 plus the digest), `agent_dir_from_env()` reads `ADAM_AGENT_DIR`, and a binary that embeds a copy falls back to
 it when the variable is unset (`adam-coder`). The folder is read **once**: no watcher, so a release image stays
 as it was and the next start applies an edit.
 
-`adam-agent` ([ADR 0005](../decisions/0005-one-binary-serves-any-agent-folder.md)) serves *any* folder: a chat
+`adam-agent` ([ADR 0005](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0005-one-binary-serves-any-agent-folder.md)) serves *any* folder: a chat
 assistant or a researcher on a web-search MCP server is a folder (`dev/agents/assistant/agent/`), not a crate,
 and its only deployment step is mounting it.
 

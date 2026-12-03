@@ -105,7 +105,7 @@ before you rely on a detail here.
    to keep it; a subagent has no plan). Everything else comes from the folder, mainly MCP. Tell the agent in its
    instructions to offer options with `ask_user` and `choices` (a `title`, a `description` of why it asks,
    options that each have a `label` and a `description`) and never as a list in its reply: a prose list gets
-   answers like "yes, add that" that cannot be told apart (`docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md`).
+   answers like "yes, add that" that cannot be told apart (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md`).
 5. **MCP servers**: `agent/mcp.json` with `{"mcpServers": {...}}`; tools are named
    `<server>__<tool>`, `tools` in a server entry is the allow-list. Credentials go in `headers`
    as `${VAR}` (unset without default: exit 78 naming the variable). What kinds of server are
@@ -141,7 +141,7 @@ before you rely on a detail here.
      SHA-256, which names it as the picture of an `ask_user` option and in a `show` `Image` block.
      At most 4 MiB a file, 6 MiB a run; a subagent's
      files stay on its own run. Without the key a file is described and dropped. Rules:
-     `crates/adam-mcp/README.md` ("Files"), `docs/decisions/0033-files-from-mcp-results-are-shared-files.md`.
+     `crates/adam-mcp/README.md` ("Files"), `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md`.
    * Pictures for the model are the **deployment's** word, not a key of `mcp.json`: with
      `MODEL_INPUT_MODALITIES=text,image` and `mcp` in `MODEL_IMAGE_SOURCES` (default `person,workspace`: a server's
      call can carry credentials, and an image is never scrubbed) an image block of a result is also offered to the
@@ -190,7 +190,7 @@ before you rely on a detail here.
    operator in vymalo/another-agentic-platform: no manifest to write by hand
    (https://github.com/vymalo/another-agentic-platform/blob/main/deploy/operator/README.md).
 8. **Edits apply at the next start** (ADR 0004,
-   `docs/decisions/0004-agent-folders-at-run-time.md`): restart the service, no rebuild. There
+   `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md`): restart the service, no rebuild. There
    is no hot reload in release images.
 
 ## Verify

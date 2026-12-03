@@ -5,7 +5,7 @@
 //! token from each request's `Authorization` header and holds nothing. The deployment binds the
 //! server's name and origin to a [`GitHubReadBearer`] ([`McpPolicy::bearer_per_call`](adam::mcp::McpPolicy::bearer_per_call)), which says
 //! whose token each call carries, so one process serves every account the coder can act for and
-//! no key or token is at rest in the MCP container ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
+//! no key or token is at rest in the MCP container ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
 //! D4).
 //!
 //! ```mermaid

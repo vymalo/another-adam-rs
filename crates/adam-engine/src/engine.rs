@@ -121,7 +121,7 @@ pub struct Limits {
     pub worker_id: Option<String>,
     /// The runtime's retry policy: what a transient failure that names no policy of its own (a
     /// model provider's outage, a tool with none) is retried under ([ADR
-    /// 0061](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md)).
+    /// 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)).
     /// A folder's `retry:` and a tool's own policy win over it for their tools. Default
     /// [`RetryPolicy::default`]: 5 attempts, 1 s to 60 s.
     pub retry: RetryPolicy,
@@ -199,7 +199,7 @@ impl EngineBuilder {
     /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every model call and every tool
     /// call of every run of this engine asks it for a seat. Without one, nothing is admitted.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
         self
@@ -211,7 +211,7 @@ impl EngineBuilder {
     /// device: new steps held). Without one, the report says the host pushed no device and nothing
     /// is lowered. [`Engine::set_device_state`] replaces it later.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn device_state(mut self, device: DynDeviceState) -> Self {
         self.device = Some(device);
         self
@@ -233,7 +233,7 @@ impl EngineBuilder {
     /// with `<dyn TurnKeys>::ephemeral()`, a key made at start that dies with it, as the history
     /// does.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
         self
@@ -258,7 +258,7 @@ impl EngineBuilder {
     /// ([`RunState::AwaitingApproval`], [`Engine::approve`]). Default none; a later call replaces
     /// the set, and [`plugin`](Self::plugin) appends to it.
     ///
-    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
     pub fn hooks(mut self, hooks: HookSet) -> Self {
         self.hooks = hooks;
         self
@@ -328,7 +328,7 @@ impl EngineBuilder {
     /// the same profiles; a client that has its own profile of an alias keeps it, whole (it is the
     /// one its requests are sent by).
     ///
-    /// [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
+    /// [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
     pub fn models(mut self, profiles: ModelProfiles) -> Self {
         self.profiles = profiles;
         self
@@ -1342,7 +1342,7 @@ impl Engine {
     /// [`device_state`](EngineBuilder::device_state), the report carries no readings, which is not
     /// the same as a device on mains and cool.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     #[must_use]
     pub fn resources(&self) -> crate::ResourceReport {
         let shared = &self.shared;
@@ -1363,7 +1363,7 @@ impl Engine {
     /// What the table cannot say to the admission is not enforced: no new background command on a
     /// low battery, and no clone or large fetch without asking on a metered network.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn set_device_state(&self, device: DynDeviceState) {
         self.shared.device.set(device);
     }

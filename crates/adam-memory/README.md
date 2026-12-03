@@ -5,9 +5,9 @@ it met, the attempts it made, and what it observed; its only adapter is a folder
 deployment gives the agent. **L2** is `Memory`: the lessons that held across L1 scopes, shared across
 sessions and reached over the network, keyed within the adapter's configured scope by audience.
 
-[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b). The `Evidence`
-port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port slice S4, of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
+port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port slice S4, of [ADR 0093](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## What is in it
 
@@ -318,7 +318,7 @@ let draft = lesson_draft(candidate, &approve, "reviewer-1").expect("an approval"
 
 ### The promotion pass
 
-`PromotionPass` is the port above those four (slice P1 of [ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)):
+`PromotionPass` is the port above those four (slice P1 of [ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md)):
 `run(&PassInput) -> Result<PassReport, PassError>` is one turn of L1 to L2. `BuiltinPass` is its default adapter
 and composes `evidence()`, `Evidence::submit` and `gather`, `candidates()`, a `Reviewer`, `lesson_draft` and
 `Memory::record`. It is **idempotent** (evidence is an upsert, a held lesson is never a candidate, a lesson is keyed
@@ -440,7 +440,7 @@ The unit tests cover the class table, the promotion id (normalisation, the audie
 pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
 implementation.
 
-**Slice S1 of [ADR 0093](../../docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md)
+**Slice S1 of [ADR 0093](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md)
 broke both ports** (decisions 1 and 2), and every implementer must change:
 
 * `SiMemory` and `Memory` are `#[async_trait]`: every method is `async`, so an adapter that reaches a
