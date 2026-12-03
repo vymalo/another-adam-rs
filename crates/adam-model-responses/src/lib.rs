@@ -43,6 +43,7 @@
 
 mod background;
 mod batch;
+mod mixed;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -60,6 +61,10 @@ use async_trait::async_trait;
 pub use background::{BackgroundWindow, IDEMPOTENCY_HEADER, Polling};
 pub use batch::BatchOptions;
 use futures::stream::{BoxStream, StreamExt};
+pub use mixed::{
+    MANIFEST_METADATA, MANIFEST_PART, MANIFEST_VERSION, Manifest, ManifestError, ManifestLine,
+    MixOptions, Proof, VerifiedUpload, sha256_hex, verify_upload,
+};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
 
@@ -150,6 +155,7 @@ pub struct ResponsesClient {
     profiles: Arc<ModelProfiles>,
     background: Option<BackgroundWindow>,
     batch: Option<BatchOptions>,
+    mixing: Option<mixed::Mixing>,
     polling: Polling,
 }
 
@@ -170,6 +176,7 @@ impl fmt::Debug for ResponsesClient {
             .field("reasoning_summary", &self.reasoning_summary)
             .field("background", &self.background)
             .field("batch", &self.batch)
+            .field("mixing", &self.mixing.as_ref().map(|m| m.options))
             .field("context_windows", &self.context_windows)
             .field("input_modalities", &self.input_modalities)
             .field(
@@ -218,6 +225,7 @@ impl ResponsesClient {
             profiles: Arc::default(),
             background: None,
             batch: None,
+            mixing: None,
             polling: Polling::default(),
         })
     }
