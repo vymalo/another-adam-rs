@@ -29,7 +29,7 @@ accept the poll latency.
 * `MongoStore::database()`, `SCHEMA_VERSION` (5, parts 1 and 2).
 * `MongoStore::gc_body(run, keep, before)`: delete the superseded body generations of `run` written before
   `before` (the commit path calls it with a one-hour grace; a test or an operator can pass its own
-  cutoff).
+  cutoff). The generation the run's head names is never collected, whatever `keep` is.
 * `Store::blob_stored(id)`: one `find_one` on `_id` in `adam_blob`, so a split that names a file an
   earlier commit uploaded does not send its bytes again.
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the

@@ -14,7 +14,7 @@ dependency.
 
 ## Features and environment
 
-One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `sh tools/stronger-tests.sh` runs the stronger targets of every store crate with one printed seed (`--quick`, `--full`, `--only <adapter>`), and `.github/workflows/stronger.yml` runs it on `main` and `fix/tests/**`; `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` set the race load. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
+One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `store_properties!` also generates a fixed regression, `store_agrees_with_the_model_on_a_body_collected_then_retried` (`properties::body_gc_then_retry`, run by `properties::run_fixed`): a `gc_body` that names a generation other than the head's must leave the head's rows, so a resent append does not find them gone. `sh tools/stronger-tests.sh` runs the stronger targets of every store crate with one printed seed (`--quick`, `--full`, `--only <adapter>`), and `.github/workflows/stronger.yml` runs it on `main` and `fix/tests/**`; `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` set the race load. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
 failure (see `adam_core::testing`).
 
 **Wire faults and kills (ADR 0095, T3b, feature `stronger`).** `proxy`: a client of a toxiproxy server's HTTP API (over a `tokio` socket, no

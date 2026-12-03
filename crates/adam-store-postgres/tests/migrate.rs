@@ -166,7 +166,7 @@ async fn a_version_1_schema_migrates_to_the_current_one_and_keeps_its_runs() {
         "an upgraded journal has a fresh one's columns, in order"
     );
     assert_eq!(version(&pool, &p).await, SCHEMA_VERSION.to_string());
-    assert_eq!(SCHEMA_VERSION, 13);
+    assert_eq!(SCHEMA_VERSION, 14);
     // The push table exists now (a missing table would be a backend error), and so does the L2
     // memory table schema version 10 adds to every migration (ADR 0081).
     assert!(has_table(&pool, &format!("{p}memory_lesson")).await);

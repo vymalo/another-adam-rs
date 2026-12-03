@@ -1080,8 +1080,10 @@ pub trait Store: Send + Sync + 'static {
 
     /// Delete the body generations of `run` other than `keep_generation` that were written before
     /// `before`, and return how many rows went. The generation a head names is never collected,
-    /// however old it is; a superseded one is collected by the next commit of the run, with a
-    /// grace period, or by an explicit call with its own cutoff.
+    /// however old it is **and whatever `keep_generation` says**: a call that names another
+    /// generation collects the superseded ones and leaves the head's rows alone, so a head never
+    /// names rows that are gone. A superseded one is collected by the next commit of the run, with
+    /// a grace period, or by an explicit call with its own cutoff.
     ///
     /// A store that keeps no bodies ([`keeps_bodies`](Self::keeps_bodies)) answers `0`.
     async fn gc_body(

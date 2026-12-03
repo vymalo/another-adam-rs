@@ -796,12 +796,22 @@ impl Store for MemoryStore {
 const BODY_GC_GRACE: SignedDuration = SignedDuration::from_hours(1);
 
 /// Delete the body rows of `run` outside `keep_generation` that were written before `before`, and
-/// return how many rows went. The generation a commit names is never collected, however old it is;
-/// a superseded one is collected once the grace period has passed.
+/// return how many rows went. The generation the run's head names is never collected, however old
+/// it is and whatever `keep_generation` says (the caller's mistake must not leave a head that
+/// names rows no longer there); a superseded one is collected once the grace period has passed.
 fn collect_bodies(inner: &mut Inner, run: RunId, keep_generation: Uuid, before: Timestamp) -> u64 {
+    let named = inner
+        .runs
+        .get(&run)
+        .and_then(|slot| slot.head.as_ref())
+        .and_then(head_body)
+        .map(|(generation, _)| generation);
     let before_len = inner.bodies.len();
     inner.bodies.retain(|(r, generation, _), slot| {
-        !(*r == run && *generation != keep_generation && slot.written_at < before)
+        !(*r == run
+            && *generation != keep_generation
+            && Some(*generation) != named
+            && slot.written_at < before)
     });
     (before_len - inner.bodies.len()) as u64
 }
