@@ -87,7 +87,7 @@ Defaults, each changeable in the local configuration:
   v1.18.33.
 * *Unverified*: the size of the task images; whether `--title` stops OpenCode's extra title call; whether an endpoint
   honours `stream_options.include_usage` and reports cached and reasoning tokens as
-  [ADR 0032](0032-usage-per-model-call.md) assumes; whether nested Podman works under rootless Docker.
+  [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md) assumes; whether nested Podman works under rootless Docker.
 
 ## Amended 2026-11-17: slice 2 is built
 
@@ -347,7 +347,7 @@ records and to the report.
 step 3 does (since #184), and OpenCode's `read` reads one file, so it is renamed to `read` in the table above like `read_file`. Nothing
 else in the decision changes.
 
-## Amended 2026-11-19: the host's container runtime, not Podman ([ADR 0052](0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md))
+## Amended 2026-11-19: the host's container runtime, not Podman ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md))
 
 The owner removed Podman from adam-rs (a hard cutover), and smoke test 4 could not run: each Podman service held its own copy of the
 9.7 GB coder image, and own task images were saved whole and loaded into each, about 30 GB more than one copy. Not built yet; it is
@@ -367,7 +367,7 @@ ADR 0052's slice B1, the first after the record and independent of the rest:
 The proof is that `bench doctor` and the dry run pass on a host with about 20 GB free. The table "Runs in" of `bench/README.md`
 ("the coder container; its commands in a devcontainer of the task image on the Podman service") changes with it.
 
-## Amended 2026-11-19: a static coder and a store service ([ADR 0053](0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md))
+## Amended 2026-11-19: a static coder and a store service ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md))
 
 The owner decided how the bench's adam arm gets past the task image's C library and where its runs are stored. Not built yet;
 ADR 0053 decision 12 and its slices 6a and 6b:

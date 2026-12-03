@@ -1,10 +1,10 @@
 # adam-store-postgres
 
 `adam_core::Store` on PostgreSQL 18 or later through `tokio-postgres`, pooled by `deadpool-postgres`
-([ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
 decision 1: the driver changed, the schema and the statements did not), and — behind the `memory`
 feature — the PostgreSQL L2 memory adapter `PgMemory` ([ADR
-0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
+0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md),
 slice M2b).
 
 ## Where it sits
@@ -29,7 +29,7 @@ store alone (the one table the feature needs is still in the schema, below).
   pooler keeps it; `0` adds nothing). `direct` is the database itself: `migrate()` takes its session advisory lock there. The
   minimum, idle timeout and lifetime are enforced by a task that holds the pool weakly (`adam_postgres::spawn_maintenance`).
   A cancelled statement is a transient error (`57014`); `migrate` is exempt. Needs a pooler with `max_prepared_statements` above 0
-  ([ADR 0092](../../docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md)).
+  ([ADR 0092](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md)).
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
@@ -80,13 +80,13 @@ see [`adam-core`](../adam-core/README.md#runs-the-caller-is-stepping)); one open
 index. No transaction is held open while agent code runs. `JSONB` cannot hold
 `\u0000`: the adapter replaces it with U+FFFD before it writes
 (`adam_core::storable`), as every adapter does, so a state or a journal payload is
-the same value in every backend ([ADR 0051](../../docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
+the same value in every backend ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
 The guarantee table is in the [store adapters reference](../../docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
 
 Time columns (`wake_at`, `sched_at`, `lease_until`, `created_at`, `updated_at`, `recorded_at` and
 the push scheduling fields) are `TIMESTAMPTZ`. `adam_core::time::Timestamp` is a `jiff::Timestamp`
 newtype, and `postgres-types`' `with-jiff-0_2` feature binds it natively: microseconds since 2000,
-the same bytes chrono wrote ([ADR 0057](../../docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md)).
+the same bytes chrono wrote ([ADR 0057](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md)).
 There is no bridge type: the store converts at the edge (`t.0` to bind, `Timestamp(at)` to read).
 
 ## Pool
@@ -193,7 +193,7 @@ the head is served when the state is the tombstone (a run a pre-S3 process faile
 
 ## Schema version 7: the functions, and PostgreSQL 18
 
-[ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md) moves the
+[ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md) moves the
 store's rules into database functions, slice by slice. Slice P0 built the step they arrive in and
 the floor, and created no function (slice P2 adds the first, [below](#schema-version-9-the-claim-is-a-function)):
 
@@ -267,7 +267,7 @@ returns: a migration that alters one of them must drop and recreate it in the sa
 
 ## Schema version 10: the L2 memory's lessons (feature `memory`)
 
-[ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 slice M2b is the PostgreSQL adapter of `adam-memory`'s L2 `Memory` port, `PgMemory`, behind this
 crate's `memory` feature. The table is `<prefix>memory_lesson` — one row per lesson, primary key
 `(scope, audience, root_cause)`, `state` `proposed`/`active`/`retired`, `anchors` and `sources` as
@@ -301,7 +301,7 @@ for callers of ADR 0093 slice S1:** `connect` and `migrate` are `async`, `from_p
 ## Schema version 11: the journal's signature
 
 `<prefix>journal` gains `signature TEXT`, nullable: the runtime's signature of the entry
-(`adam-step/v1`, [ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) decision 2,
+(`adam-step/v1`, [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) decision 2,
 slice T3a-4). `journal_put` stores the string byte for byte and returns it; the adapter never signs
 or checks. A fresh database gets the column in its `CREATE TABLE`; a version 10 one gets it from
 `ALTER TABLE .. ADD COLUMN IF NOT EXISTS signature TEXT`, additive and metadata-only, so a journal
@@ -309,8 +309,8 @@ written before the feature replays with `None` and nothing is rewritten.
 
 ## Schema version 12: the commit, the journal append and `sched_at` are functions; the write key
 
-Slices P3, P4 and P5 of [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
-and K1 of [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
+Slices P3, P4 and P5 of [ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
+and K1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
 Three functions are created in the migration transaction, and `<prefix>runs` gains `last_write_key TEXT`
 (nullable; `ADD COLUMN IF NOT EXISTS`, after `served`, so a fresh and an upgraded table end with the same
 columns in the same order):
@@ -345,7 +345,7 @@ database must be migrated before a create (`tests/fixture.rs` inserts the old re
 
 ## Schema version 13: every operation is one function call
 
-Slices R1, P6, P7, L1 and M1 of [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
+Slices R1, P6, P7, L1 and M1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md).
 Every `Store` operation, reads included, is now **one** call of a function of the migration
 (`SELECT .. FROM <prefix>name($1 ..)`), and `PgMemory`'s three calls are functions too. The Rust side binds the
 parameters, calls, and maps the columns and the `AD` codes; it holds no SQL logic. No table changes.
@@ -382,7 +382,7 @@ parameters, calls, and maps the columns and the `AD` codes; it holds no SQL logi
 
 ## The pgmq write path (feature `pgmq`, off by default)
 
-[ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) decision 3, slice
+[ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) decision 3, slice
 Q1. `PgStore::with_write_path(WritePath::Queue)` (the host reads `ADAM_STORE_WRITE_PATH=direct|queue`, `direct` by default; this
 crate reads no variable) sends **the commit and the journal append** as messages on N [pgmq](https://github.com/pgmq/pgmq) queues
 (`<prefix>w0` to `<prefix>wN-1`, N from `WriteQueueSettings::queues`, 4 by default, chosen by a hash of the run id). The other
@@ -473,11 +473,11 @@ are gone with `sqlx`; a consumer that set them must remove the line.
 
 ## Properties against the reference model
 
-Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-postgres --features stronger --test stronger_properties`; `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (two pools of four connections); run it with `cargo nextest run -p adam-store-postgres --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`). Slice T3a adds `tests/stronger_faults.rs`: `adam_store_testkit::store_faults!`, a fault at every store call of a scripted run in both modes (the call failed before it ran, or after, with its acknowledgement lost), the state compared with the model after each and the next call checked, and the property again under skewed clocks; run it with `cargo nextest run -p adam-store-postgres --features stronger -E 'binary(stronger_faults)'` (`ADAM_TEST_FAULT_SCRIPTS`, `ADAM_TEST_FAULT_MAX_OPS`, and the replay variables in the [testkit README](../adam-store-testkit/README.md)).
+Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam_store_testkit::store_properties!`, random sequences of operations compared with the reference model ([ADR 0095](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1). Run it with `cargo test -p adam-store-postgres --features stronger --test stronger_properties`; `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` are described in the [testkit README](../adam-store-testkit/README.md). Slice T2 adds `tests/stronger_races.rs`: `adam_store_testkit::store_races!`, 32 workers per case on two store handles (two pools of four connections); run it with `cargo nextest run -p adam-store-postgres --features stronger -E 'binary(stronger_races)'` (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`). Slice T3a adds `tests/stronger_faults.rs`: `adam_store_testkit::store_faults!`, a fault at every store call of a scripted run in both modes (the call failed before it ran, or after, with its acknowledgement lost), the state compared with the model after each and the next call checked, and the property again under skewed clocks; run it with `cargo nextest run -p adam-store-postgres --features stronger -E 'binary(stronger_faults)'` (`ADAM_TEST_FAULT_SCRIPTS`, `ADAM_TEST_FAULT_MAX_OPS`, and the replay variables in the [testkit README](../adam-store-testkit/README.md)).
 
 ## Performance budgets
 
-`tests/budgets.toml` (feature `stronger`, target `tests/stronger_budgets.rs`, [ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T4) is the gate over the B1 workload (`tests/b1/mod.rs`, which `tests/baseline.rs` also prints): per operation, `statements` (exact, read from `pg_stat_statements`) and `max_ratio` (`min(operation) / min(load_run)`; the workload runs twice, the better pass counts, red only when both exceed it; the p99 is reported, not gated). `ADAM_TEST_BUDGETS=statements` gates statements only (`--quick`), `ADAM_B1_N` is the timed calls (500; 20 for statements only), `ADAM_B1_JSON` is where `b1.json` goes. The server must preload `pg_stat_statements` (`-c shared_preload_libraries=pg_stat_statements`); without it the target skips, and `ADAM_TEST_REQUIRE_PG_STAT=1` makes that a failure. Run it with `sh tools/stronger-tests.sh --only budgets`; nextest runs it alone (`threads-required`), because it counts the whole database's statements. Add a `memory` operation's budget only with `requires = "memory"` (the target is built with `--features stronger,memory` by the script).
+`tests/budgets.toml` (feature `stronger`, target `tests/stronger_budgets.rs`, [ADR 0095](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T4) is the gate over the B1 workload (`tests/b1/mod.rs`, which `tests/baseline.rs` also prints): per operation, `statements` (exact, read from `pg_stat_statements`) and `max_ratio` (`min(operation) / min(load_run)`; the workload runs twice, the better pass counts, red only when both exceed it; the p99 is reported, not gated). `ADAM_TEST_BUDGETS=statements` gates statements only (`--quick`), `ADAM_B1_N` is the timed calls (500; 20 for statements only), `ADAM_B1_JSON` is where `b1.json` goes. The server must preload `pg_stat_statements` (`-c shared_preload_libraries=pg_stat_statements`); without it the target skips, and `ADAM_TEST_REQUIRE_PG_STAT=1` makes that a failure. Run it with `sh tools/stronger-tests.sh --only budgets`; nextest runs it alone (`threads-required`), because it counts the whole database's statements. Add a `memory` operation's budget only with `requires = "memory"` (the target is built with `--features stronger,memory` by the script).
 
 ## Tests
 

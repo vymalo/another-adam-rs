@@ -7,7 +7,7 @@ kept and sent back to the model that made it.
 ## Where it sits
 
 An **adapter** of the model port in [`adam-model`](../adam-model/README.md), and the **responses
-wire** of [ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)
+wire** of [ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)
 (slice W2). It owns the request body, the reading of a response object and of its stream events
 (`src/wire.rs`); the HTTP, the credentials asked for each call, the `401` retry, the status mapping,
 the SSE framing and its caps, and the CA roots are [`adam-model-http`](../adam-model-http/README.md).
@@ -88,7 +88,7 @@ A stream that ends with no terminal event is transient.
 ## Facts about the API
 
 Verified 2026-11-29 against OpenAI's reference and guides, with the sources, on the
-[evidence page of ADR 0097](../../.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md#slice-w2-the-facts-the-parser-was-written-from).
+[evidence page of ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md#slice-w2-the-facts-the-parser-was-written-from).
 Not confirmed (*unverified*): that a gateway forwards `store`, `include` and a `function_call_output`
 that carries images unchanged; that `include` is accepted for a model that does not reason.
 

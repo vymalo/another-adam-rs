@@ -11,7 +11,7 @@ A run moves between workers at every step: a `Continue` is committed, the lease 
 claim may go to any worker. The coder keeps a workspace per run under a local root, so with two workers on
 two disks a run can land on a worker that has no workspace for it. Nothing fails: `prepare_workspace`
 clones again, a longer branch name is taken, the run notes are gone, and a **second pull request** is
-opened. The deployer therefore chooses a placement ([ADR 0002](../decisions/0002-workspace-placement.md)),
+opened. The deployer therefore chooses a placement ([ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)),
 the closed enum `adam_host::Placement`, read from `WORKSPACE_PLACEMENT`:
 
 | `WORKSPACE_PLACEMENT` | Worker root | Claims | Needs `WORKER_ID` |
@@ -62,7 +62,7 @@ stateDiagram-v2
 ## A run's workspace
 
 A run's files are `<root>/workspaces/<run>/`, a directory of **slots**
-([ADR 0008](../decisions/0008-a-workspace-holds-several-repositories.md)). A slot is a worktree of one
+([ADR 0008](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0008-a-workspace-holds-several-repositories.md)). A slot is a worktree of one
 repository on the run's branch `agent/<run-short-id>`, a **scratch project**: a local git repository
 with an empty root commit, where work can start before anyone names a repository, or a **reference**: a
 repository to read beside the one the run works on, checked out detached with no branch of its own and never
@@ -71,7 +71,7 @@ reaches the working copy, the reference's own name reaches the reference); slots
 
 * The workspace lives as long as the run and is deleted when it ends (the janitor), **except when it holds unpushed
   work**: a worktree with uncommitted changes or commits no `origin` ref has, and every scratch project (a project has
-  no remote, so all of its work is unpushed), keeps the workspace whole ([ADR 0065](../decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+  no remote, so all of its work is unpushed), keeps the workspace whole ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
   decision 7). A scratch project lives for the conversation: the next task of the same A2A context takes it over (its
   first step moves the project into its own workspace), after which the finished run's workspace holds nothing unpushed
   and goes. `SCRATCH_IDLE_DAYS` is the idle time of a conversation, and it decides when the conversation's **images**
@@ -110,7 +110,7 @@ works there, and mounts the reference read-only.
 
 A reference is a repository the coder **reads** beside the one it works on (a design system, an API's source, a sibling
 service) and can never write to
-([ADR 0044](../decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md),
+([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md),
 decision 10). It is a read-only slot: `Slot::writable()` is false, the checkout is detached at `origin/<branch>` with no
 branch of its own, and nothing is pushed from it.
 
@@ -242,7 +242,7 @@ one of them. Two rules hold at that seam, whatever the hooks do:
 ### The environment of a run
 
 The coder brings `adam-exec` into a run pod only (through the chart's init container), read-only: no
-agent binary and no secret ([ADR 0038](../decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)).
+agent binary and no secret ([ADR 0038](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0038-the-coder-drops-opencode-and-adam-acp-stays-a-library.md)).
 Its janitor releases a run's environment before it removes the workspace.
 
 ```mermaid
@@ -282,7 +282,7 @@ stateDiagram-v2
 
 ### Commands that keep running, by placement
 
-`start_command` ([ADR 0044](../decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)
+`start_command` ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)
 decision 13) starts a process that outlives the call, in the same environment as `run`, with `ExecSpec::background`. The coder holds
 the process it spawned (its `Child`), and the environment holds what it started elsewhere. A run moves between workers at every
 step, so a command is **one worker's** (its owner, which writes a beat into the command's record at start and at every sweep) and
@@ -313,11 +313,11 @@ the others see it through the record: [Several workers](coder-agent.md#several-w
 ### A pod for each run
 
 A build is bounded by the pod's memory (2Gi in the chart), and the coder shrinks to about 1Gi
-([ADR 0019](../decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)). The pod is made from a template
+([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)). The pod is made from a template
 that holds the image, resources, priority class, security context and volumes; the code adds a name, labels and
 annotations, and narrows the template's one mount of the workspace volume to the run: its own directory, and for
 each worktree its mirror read-only and the worktree's own directory in it (with `HEAD`, `commondir`, `gitdir` and `logs` read-only on
-top), each at the same path as in the coder, so a pod sees no other run ([ADR 0041](../decisions/0041-a-run-pod-sees-only-its-own-run.md)).
+top), each at the same path as in the coder, so a pod sees no other run ([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md)).
 A reference is mounted **read-only** (`ro <path>` in the pod's mounts annotation), and so is its directory in the
 mirror, whole: a write from the pod is `EROFS`. A repository added to a
 run later, or a slot made again under the same name, makes the pod again, when no command runs in it (a command that keeps

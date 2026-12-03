@@ -11,7 +11,7 @@ gateway that mirrors that protocol. Agents hold an `adam_model::DynModel` and
 never see this crate's types. Retries are not done here: failures map onto
 `ModelError` and the runtime decides.
 
-It is the **chat wire** of [ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md):
+It is the **chat wire** of [ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md):
 the request body and the reading of chat chunks live here (`src/wire.rs`), and everything the
 wires share (the HTTP client, the credentials asked for each call, the `401` retry, the refusal and
 status mapping, the SSE framing and its caps, the CA roots, the endpoint id) lives in
@@ -26,13 +26,13 @@ client in `tests/conformance.rs` ([`adam-model-testkit`](../adam-model-testkit/R
 | Item | What |
 |---|---|
 | `OpenAiConfig` | `base_url`, `api_key: SecretString`, `timeout`, `extra_headers`; `OpenAiConfig::new(base_url, api_key)` |
-| `OpenAiCompatible::with_credentials(DynCredentials)` | the headers of every call come from this provider instead of `api_key` ([ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)); see *Credentials* below |
+| `OpenAiCompatible::with_credentials(DynCredentials)` | the headers of every call come from this provider instead of `api_key` ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)); see *Credentials* below |
 | `OpenAiCompatible` | the client: `OpenAiCompatible::new(config)`, `.with_max_tokens_field(field)`, `.with_extra_body(map)` (members merged into every request), `.with_echo_reasoning(Some(field))` (send reasoning back), `.with_prompt_cache_key(true)` (send `ModelRequest::prompt_cache_key` as the body's `prompt_cache_key`; off by default; a `with_extra_body` member of the same name wins; whether every gateway accepts it is *unverified*; OpenAI's reference page could not be fetched on 2026-11-15, so the field name is *unverified* against a primary source too), `.with_context_window(alias, tokens)` (what `ModelClient::context_window` answers for that alias when its profile names no `contextWindow`; nothing is sent) |
 | `OpenAiCompatible::with_profiles(ModelProfiles)` | the deployment's per-model profiles (`MODEL_ALIASES_FILE`): `ModelClient::profile` answers them, a request's `reasoning_effort` goes out through the model's `reasoningWire`, after the extra body (*Reasoning effort*), and a profile's `contextWindow` is what `ModelClient::context_window` answers for its alias, over `with_context_window` (`adam_model::resolve_context_window`, ADR 0088) |
 | `PROVIDER` | `"openai"`: what `ModelClient::provider` says for this client, whatever gateway is behind it |
 | `ReasoningField` | `ReasoningContent` (`reasoning_content`) or `Reasoning` (`reasoning`): the member that carries reasoning when a client echoes it |
 | `MaxTokensField` | `MaxTokens` (default) or `MaxCompletionTokens`, for models that want the newer field name |
-| `ExtraRoots`, `OpenAiCompatible::with_extra_roots(&roots)` | `MODEL_CA_FILE` ([ADR 0067](../../docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md) decision 9): `ExtraRoots::read(path)` or `from_pem(bytes)` reads a PEM bundle and checks it with the TLS backend (a file that cannot be read, is not PEM, holds no certificate or one the backend refuses is `InvalidCaFile`); `with_extra_roots` builds the client again trusting them **beside** the default roots, for the model endpoint only. `Debug` says how many |
+| `ExtraRoots`, `OpenAiCompatible::with_extra_roots(&roots)` | `MODEL_CA_FILE` ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md) decision 9): `ExtraRoots::read(path)` or `from_pem(bytes)` reads a PEM bundle and checks it with the TLS backend (a file that cannot be read, is not PEM, holds no certificate or one the backend refuses is `InvalidCaFile`); `with_extra_roots` builds the client again trusting them **beside** the default roots, for the model endpoint only. `Debug` says how many |
 | `OpenAiConfigError` | `= adam_model_http::HttpConfigError`: invalid configuration: `InvalidBaseUrl`, `InvalidHeader`, `InvalidApiKey`, `ReservedBodyKey`, `InvalidCaFile { reason, source }`, `CaFileTooLarge { limit }` (a file over `MAX_CA_FILE_BYTES`, 1 MiB, not read past it), `CredentialHeader` (an `extra_headers` entry named `authorization` or `proxy-authorization`), `Client`; the last four are new and the enum is `#[non_exhaustive]`; see *Errors* |
 
 ```rust
@@ -74,7 +74,7 @@ Behaviour (details in the crate docs, `src/lib.rs`):
 * A tool call whose arguments are complete is announced while the stream goes on: `ModelDelta::ToolCallComplete` with
   the call the assembled response holds (the same id, name and arguments), once per call, the first time the accumulated
   argument text parses as a JSON object, and for a call whose text never does (empty, or not JSON) immediately before
-  `Finished` ([ADR 0049](../../docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md), amended). A
+  `Finished` ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md), amended). A
   provider that sends the id and the name in one chunk and the arguments in later ones is announced when the arguments
   close, never as `{}`; a provider that sends a whole call in one chunk is announced in that chunk, after its
   `ToolCallStarted`; and a provider that sends the arguments before the name is announced when the name arrives (a call
@@ -122,7 +122,7 @@ on the message and on each call, and sends it back value for value:
 | build | the members go out on the assistant message and on each call **only when the turn is bound to the request's model alias, to this wire (`Wire::Chat`) and to the endpoint** (`ProviderTurn::is_bound_to`, ADR 0097 W1: a turn another wire produced, and its `items`, are never sent here; a turn recorded before the wire existed is chat completions'); the modelled keys win on a collision |
 | `Message::WordsAdded` | a `user` message at its place (not a second `system` message: gateways and chat templates differ on one that is not first), so `system` keeps the bytes of the first call (ADR 0097, W3b) |
 | a tool added mid-run, an allowed set | `Message::ToolsAdded` is skipped (the loop puts those tools at the end of `tools` for this wire, ADR 0097); `ToolChoice::Allowed` is sent as `auto`: no member for it is taken by every gateway, so the loop refuses a call to a tool outside the set when it is made |
-| adam's maker | `extra_content.adam` is adam's own ([ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md)). A build never sends `Message::Assistant.extra_content` or `Message::Tool.extra_content` (adam-only: another maker's members belong to the bound `provider.members` and go only to the model that produced them); a bound turn's members go out with adam's maker stripped, and none left means no member. A parse, streamed or not, drops only that key from the message's members and from each call's before the turn is recorded (a provider's empty `extra_content` stays as sent) |
+| adam's maker | `extra_content.adam` is adam's own ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)). A build never sends `Message::Assistant.extra_content` or `Message::Tool.extra_content` (adam-only: another maker's members belong to the bound `provider.members` and go only to the model that produced them); a bound turn's members go out with adam's maker stripped, and none left means no member. A parse, streamed or not, drops only that key from the message's members and from each call's before the turn is recorded (a provider's empty `extra_content` stays as sent) |
 | provenance | a parse does not know either, so it leaves the turn unstamped; the client stamps `req.model` and its endpoint id in `complete` and in the streamed `Finished` |
 
 The **output-only** members (`refusal`, `audio`, `function_call`, `annotations`) are consumed and
@@ -266,7 +266,7 @@ Failures map onto `adam_model::ModelError`, which is classified (see
 history once on it. The bodies of other providers (Anthropic-style, Gemini, llama.cpp, Ollama) are
 *unverified* and none is mapped without a captured body.
 
-**Refusals** ([ADR 0067](../../docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+**Refusals** ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
 decision 3). For an answer of status 400 or above, before the table's own rows, the client builds an
 `adam_model::Refusal`: the status, the `Retry-After` (seconds or an HTTP date; a number too large for a `u64` is the
 longest wait, not none) and the problem type, read only from an `application/problem+json` body (any parameters, any
@@ -292,7 +292,7 @@ error is its `source`), `CaFileTooLarge` and `CredentialHeader`, and `Internal` 
 
 ## Credentials
 
-Every call asks the client's `ModelCredentials` for its headers ([ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)): the key of the
+Every call asks the client's `ModelCredentials` for its headers ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)): the key of the
 `OpenAiConfig` by default, or the provider given with `with_credentials`, so a host can mint or renew a token at the moment
 of use, prove it over the request, or send a run's tag with no key.
 

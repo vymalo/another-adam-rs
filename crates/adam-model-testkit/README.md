@@ -6,7 +6,7 @@ completions, Responses, Messages) passes against a local mock server.
 ## Where it sits
 
 The **testkit** of the model port in [`adam-model`](../adam-model/README.md)
-([ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
 slice W0; rule 2 of the agent guide: infrastructure is a trait with a testkit). A wire crate lists
 it as a dev-dependency, says what its provider's answers look like, and gets the cases, so "passes
 the testkit" means "does what the agent loop relies on", whatever the dialect. Today
@@ -40,10 +40,10 @@ the testkit" means "does what the agent loop relies on", whatever the dialect. T
 | `usage_says_the_cached_tokens` | `cached_input_tokens` is a part of `input_tokens`, complete and streamed |
 | `a_refusal_is_its_text_and_a_content_filter_finish`, `a_streamed_refusal_...` | a refusal is the model's words with `FinishReason::ContentFilter`, not an error |
 | `each_failing_status_has_its_class` | `429` (with `Retry-After`) rate limited, `500` and `503` transient and retryable, `401` unauthenticated, `400` invalid; by class, complete and streamed; the client never retries |
-| `the_same_input_is_the_same_bytes` | a request built twice from one input is the same bytes (the cache's prefix rule, [ADR 0044](../../docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)) |
+| `the_same_input_is_the_same_bytes` | a request built twice from one input is the same bytes (the cache's prefix rule, [ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)) |
 
 Still to come with the wires that need them: parallel calls, a reasoning round trip, an image in, the
-signature header ([ADR 0097](../../docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md) decision 1).
+signature header ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md) decision 1).
 
 ```rust,ignore
 struct Chat;

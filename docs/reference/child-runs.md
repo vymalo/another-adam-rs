@@ -1,6 +1,6 @@
 # Child runs and remote tasks
 
-A subagent is a run started by a tool of another run: `subagent_start`, since [ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)
+A subagent is a run started by a tool of another run: `subagent_start`, since [ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md)
 slice C4 the only one the assembly offers (no tool is named after a subagent). This page is the full design of the runtime half:
 the local case, the remote (A2A) case, every failure interleaving and what the design does about it,
 and what the design refuses. The picture is in [Architecture](../architecture.md#child-runs); how a
@@ -67,7 +67,7 @@ or move the clock: [child runs, for agents](../../.agents/docs/reference/child-r
 
 ### A park on the model
 
-A child run's model call can park it ([ADR 0067](../decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+A child run's model call can park it ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
 decisions 4 and 5, [the A2A contract](a2a-server.md#a-run-parked-on-the-model)). The parent shows the wait and
 wakes the child through itself:
 
@@ -117,8 +117,8 @@ wakes the child through itself:
 
 ## Cancel cascades and time limits
 
-[ADR 0044](../decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) slice 10,
-[ADR 0037](../decisions/0037-parallel-subagent-calls-and-an-editing-worker.md) decision 7. **No `Store` method was added**
+[ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md) slice 10,
+[ADR 0037](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0037-parallel-subagent-calls-and-an-editing-worker.md) decision 7. **No `Store` method was added**
 (a cascade over `list_runs` would scan every run, and a `Store::children` would be a new required method): each child looks
 at its **parent**, which it already knows (`RunRecord::parent_id`).
 
@@ -179,7 +179,7 @@ stateDiagram-v2
 * **A remote A2A task.** A subagent on another agent (`a2a:`) called through its tool is a task there, and the cascade
   does not send it `CancelTask`: it keeps running until the remote end stops it, and cancelling the parent stops the wait
   and nothing else. A **round of a remote session** does: the runtime calls `Agent::on_cancelled` after every cancel it
-  commits, and the round agent sends `CancelTask` ([remote sessions](#remote-sessions), [ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 5).
+  commits, and the round agent sends `CancelTask` ([remote sessions](#remote-sessions), [ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) slice 5).
 * **Run pods** are keyed by the root's workspace, so the janitor removes the pod with the failed root.
 * **Time limit of a child.** `Runtime::start_child_within(parent, id, agent, input, Some(limit))` (also
   `ChildStarter::start_within`, `ToolCtx::start_child_within` and, for a session round,
@@ -207,9 +207,9 @@ What the design refuses to do, and why:
   again, the child's end is never read, and the task stays `input-required` with the child's reason until a message,
   a resume or a cancel.
 * **No parallel fan-out of starts that wait.** An `LlmAgent` runs the calls of one model turn at the same time
-  ([ADR 0049](../decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)), but a call that can park the run (a
+  ([ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md)), but a call that can park the run (a
   `subagent_start` with `wait: true`, a remote task) runs alone, so three such calls in one turn run one after the
-  other; starts that do not wait ([ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md))
+  other; starts that do not wait ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md))
   are the way to children side by side. Starting all the
   children first and waiting for all of them in one call needs `pending_wait` to hold several runs.
 * **A child asks the person only in a shown `open` session.** A park with no timer clears the child's deadline,
@@ -251,7 +251,7 @@ reading it sleeps until its timer.
 
 ## Sessions (ADR 0045, slices 1 to 4)
 
-[ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) lets a subagent run in the
+[ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md) lets a subagent run in the
 background as a session that is sent more messages. The runtime half (slice 1) is in `crates/adam-runtime`; the six tools
 (slice 2, and slice 4's `subagent_edit`) are in `crates/adam-llm-agent` (`sessions.rs`) and are given to every agent with subagents by `adam-assembly`
 (the root, and since ADR 0089 slice C4 a subagent with its own: its round's sessions live in its round's conversation). A person can start the same sessions over A2A (`child-sessions/v1`, slice 6): the rounds are runs of the same helper agents, started by the front of a `control-plane` process through start-only registrations (`AgentDef::session_starters`) and stepped by a worker; see [the A2A server](a2a-server.md#child-sessions-child-sessionsv1).
@@ -319,7 +319,7 @@ later task finds the sessions an earlier one started, and no run reaches another
 this conversation's is "no session"). At most 16 sessions that are not closed and 20 rounds per session (decision 5's
 `max_open` and `max_rounds` as constants for now).
 
-**A session's own limits** ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
+**A session's own limits** ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md),
 slice 1). `subagent_start` takes an optional `config` of thirteen options: eight numbers, `max_turns`, `max_tool_calls`,
 `max_output_tokens`, `context_window`, `max_parallel_tool_calls`, `time_limit` (minutes), `max_rounds` and `token_budget`
 (below), two lists of tool names, `tools` and `deny_tools` (below), `report_schema` (below), `skills` (a subset of the

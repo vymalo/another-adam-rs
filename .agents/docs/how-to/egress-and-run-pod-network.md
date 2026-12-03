@@ -2,7 +2,7 @@
 
 For people: [The egress proxy and the network of run pods](../../../docs/how-to/egress-and-run-pod-network.md). That page decides; this one gives the
 evidence and the commands. Checked at `257175c` on 2026-11-26. The decision is
-[ADR 0042](../../../docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md); the values are in
+[ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md); the values are in
 [the chart README](../../../deploy/coder/README.md#the-egress-proxy).
 
 ## Commands

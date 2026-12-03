@@ -15,11 +15,11 @@ dependency.
 ## API at a glance
 
 * `store_conformance!(make)` generates one `#[tokio::test]` per case (53
-  cases (two are the commit's write key, [ADR 0094](../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1: a retry after a lost acknowledgement lands once, and a different write at the same version is a `Conflict`; **a store that does not store `RunUpdate::write_key` fails the first**): create/load, the millisecond precision of every timestamp (`.120` survives, finer truncates),
+  cases (two are the commit's write key, [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1: a retry after a lost acknowledgement lands once, and a different write at the same version is a `Conflict`; **a store that does not store `RunUpdate::write_key` fails the first**): create/load, the millisecond precision of every timestamp (`.120` survives, finer truncates),
   `run_header` against `load_run` + `lease_until`, state round trip, a message whose state, commit and
   journal payload canonicalize (RFC 8785) to the bytes written, with numbers either side of 2^53, `i64`'s extremes, floats in
   exponent form, `-0` and names that sort differently by UTF-16 (what a turn signature of
-  [ADR 0068](../../docs/decisions/0068-adam-signs-its-own-history.md) covers; a `u64` above `i64::MAX` is left out, MongoDB
+  [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) covers; a `u64` above `i64::MAX` is left out, MongoDB
   refuses it), CAS
   conflicts, concurrent commits, journal ordering and first-writer-wins, a journal entry's signature
   (`adam-step/v1`) stored and returned byte for byte with an unsigned one as `None`, an entry
@@ -104,7 +104,7 @@ after a commit that names a different one), a shared
   `total_written`, `max_commit`, `first_read`, `final_read`) and `report()`, the `p2-measure:` line
   `dev/p2-measure.sh` parses. It asserts nothing: the `transcript_measurement!` test prints the line
   and asserts the bound. The before/after numbers are in
-  [ADR 0055](../../docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md).
+  [ADR 0055](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0055-a-runs-state-is-a-head-and-an-append-only-transcript.md).
 * `fault::FaultyStore`: wraps a `DynStore` and fails scripted calls
   (`fail`, `fail_always`, `fail_after_apply`, `heal`, `calls`, `calls_about(method, run)` (the calls that name one run), `injected`, and `claimed(run)`, how many times
   `claim_due` handed a run to its caller; and `fail_run` /
@@ -119,7 +119,7 @@ after a commit that names a different one), a shared
   `fault::is_injected`
   tells an injected error from a real one.
 * `skipped`: re-export of `adam_core::testing::skipped`.
-* **Feature `stronger`** ([ADR 0095](../../docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1; not built without it, so a pull request is no slower):
+* **Feature `stronger`** ([ADR 0095](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md), slice T1; not built without it, so a pull request is no slower):
   * `model` is the **reference model** of the `Store` contract: pure, in memory, built from the trait's documentation
     and **not** from `MemoryStore`. It answers each operation with the value or the refusal the documentation names
     (`Conflict { expected, actual }`, `ConversationBusy`, `NonDeterminism`, ...), and keeps its own clock (the contract
@@ -169,7 +169,7 @@ after a commit that names a different one), a shared
     rules. No new trait method, no seam: the caller's clock was already an argument of the store. Each adapter crate has a
     `[[test]] stronger_faults` with `required-features = ["stronger"]`. The proxy and the kills of the same ADR are T3b.
   * What the generator leaves out, and why, is in the
-    [agent page of ADR 0095](../../.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md).
+    [agent page of ADR 0095](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md).
 
 ```rust
 async fn make_store() -> Option<adam_core::DynStore> {

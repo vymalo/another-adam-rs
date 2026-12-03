@@ -68,7 +68,7 @@ real model, add `-f dev/compose.real-model.yaml`: [Try the agents](../tutorials/
 Say "hi" to either agent and it greets you from its own instructions. The other scenarios (a scratch project,
 a second repository, a repository created on request, a GitHub App) are scripts:
 [Testing](testing.md#end-to-end-scenarios). A run's commands run in the coder's own container; on
-Kubernetes a repository's own environment is a run pod of its image ([ADR 0052](../decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)).
+Kubernetes a repository's own environment is a run pod of its image ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)).
 
 ## Change what an agent says
 

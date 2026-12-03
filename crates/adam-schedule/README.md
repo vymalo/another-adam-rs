@@ -1,6 +1,6 @@
 # adam-schedule
 
-The schedules of an adam-rs agent folder ([ADR 0060](../../docs/decisions/0060-schedules-are-parked-runs.md)):
+The schedules of an adam-rs agent folder ([ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)):
 when each one is due, and the ids and conversations of the runs it fires. `adam-agent-fs` reads and checks
 `schedules/<name>.md`; this crate evaluates them, without a clock or a store (every function takes the instants it
 needs), and runs them: the `adam.schedule` agent, and `reconcile`, which reads the store and the runtime's clock.
@@ -37,7 +37,7 @@ with `adam_assembly::LiveAssembly::schedules()`.
 
 ## The promotion pass as a scheduled run
 
-The promotion pass ([ADR 0096](../../docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
+The promotion pass ([ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md),
 slice P2) is a scheduled run in the sense of ADR 0060: a parked run that wakes at each due time of a cron. It is
 `SchedulerAgent`'s sibling, and it runs the pass itself in a journaled step instead of starting another agent.
 

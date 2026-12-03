@@ -1,6 +1,6 @@
 # API catalogue reference
 
-The A2A server serves a public API catalogue at `/.well-known/api-catalog`, as [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727.html) defines it. A client finds the A2A endpoint, its agent card and its health route from the origin alone. The decision record is [ADR 0103](../decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md).
+The A2A server serves a public API catalogue at `/.well-known/api-catalog`, as [RFC 9727](https://www.rfc-editor.org/rfc/rfc9727.html) defines it. A client finds the A2A endpoint, its agent card and its health route from the origin alone. The decision record is [ADR 0103](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md).
 
 ## 🌐 The endpoint
 
@@ -63,7 +63,7 @@ The catalogue lists the APIs a caller reaches at this origin. It never lists an 
 
 ## ⚙️ Configuration
 
-adam reads an optional `a2a.catalog` key of its file ([ADR 0099](../decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)). Its variable is `A2A_CATALOG`, a JSON object, which wins over the file like every other. The key is **optional**, and so is each key in it. Keys are `snake_case`, as in the rest of the file. Unknown keys are refused.
+adam reads an optional `a2a.catalog` key of its file ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)). Its variable is `A2A_CATALOG`, a JSON object, which wins over the file like every other. The key is **optional**, and so is each key in it. Keys are `snake_case`, as in the rest of the file. Unknown keys are refused.
 
 | Key | Type | Default | Description |
 |---|---|---|---|

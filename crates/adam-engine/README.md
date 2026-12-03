@@ -1,6 +1,6 @@
 # adam-engine
 
-adam-rs embedded in an application ([ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)):
+adam-rs embedded in an application ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)):
 the runtime on the host's tokio runtime, with a store and a model client the host gives, and no server, no protocol and
 nothing on the network of its own.
 
@@ -80,7 +80,7 @@ there for the types a host passes in (`AgentDef`, `DynModel`, `DynStore`, `Secre
 application's own that outlives the process, or `adam_core::MemoryStore`; the engine depends on neither, so the
 host brings the one it chooses), the agent's definition (`AgentDef`, from `include_agent!` or a folder),
 the model (`DynModel`, with its credentials: ADR 0047 decision 4, [ADR
-0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)), the
+0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)), the
 deployment's profiles (`ModelProfiles`, `EngineBuilder::models`: what each model takes as a reasoning effort, the
 preset it starts from, its output cap and its `contextWindow`, ADR 0063, ADR 0064 and ADR 0088; without them an
 agent whose file sets an effort or a preset is refused, fail closed), and, for an embedded agent whose file sets none, the root's reasoning level
@@ -100,11 +100,11 @@ is refused), `event_capacity` 256 live events in the ring (1 to 65 536; the chan
 `worker_id` `None` (a random id at every start; `Some("")` is refused), `retry` `RetryPolicy::default()` (5 attempts, 1 s
 to 60 s: the runtime's policy, for a transient failure that names none of its own, such as a model provider's outage;
 a folder's `retry:` and a tool's own policy win for their tools, [ADR
-0061](../../docs/decisions/0061-a-step-names-its-retry-policy.md)), `sessions` `SessionLimits::default()` (16 child sessions open
+0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)), `sessions` `SessionLimits::default()` (16 child sessions open
 and 4 working at once in a conversation, 20 rounds each; the agent's file may lower them; it replaces what the definition was given with `AgentDef::session_limits`). `Limits` is `Clone` and `PartialEq`, no longer
 `Copy` (it holds the id) nor `Eq` (the policy's factor is a float).
 
-**Schedules** ([ADR 0060](../../docs/decisions/0060-schedules-are-parked-runs.md)): a folder's `schedules/` run in the
+**Schedules** ([ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)): a folder's `schedules/` run in the
 engine as in `adam-agent`. `start` registers the agent's scheduler (`adam_schedule::SchedulerAgent`, whatever the folder
 holds, so a scheduler a folder dropped is stepped to its cancel) and reconciles before the worker starts: a schedule
 added is started, one changed is replaced, one dropped is cancelled. Each due time fires one run of the agent, the
@@ -154,8 +154,8 @@ store, since the ring withholds them.
 
 ## Approvals
 
-[ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 5, over [ADR
-0050](../../docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md) slice H8: a hook of
+[ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md) slice 5, over [ADR
+0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md) slice H8: a hook of
 the host's asks the person before a tool call runs, and the host answers with a yes or a no.
 
 ```rust
@@ -522,7 +522,7 @@ make happen on cue).
 
 ## See also
 
-[ADR 0047](../../docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md),
-[ADR 0058](../../docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md),
+[ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md),
+[ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md),
 [`docs/how-to/embed-in-an-app.md`](../../docs/how-to/embed-in-an-app.md),
 [`docs/how-to/embed-adam.md`](../../docs/how-to/embed-adam.md).

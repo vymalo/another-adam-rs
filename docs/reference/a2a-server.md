@@ -4,7 +4,7 @@ How a task looks from outside: the methods and the two bindings, Swagger UI, fol
 the extended card, the card's signature, and the three live streams (steps, text, reasoning). The request path itself is in
 [Architecture](../architecture.md#request-in-events-out). Code: `crates/adam-a2a` (server),
 `crates/adam-a2a-runtime` (backend over the runtime). Extensions: the `adam-a2a-extensions` skill and
-[ADR 0006](../decisions/0006-a2ui-and-the-vymalo-extensions-in-adam-rs.md).
+[ADR 0006](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0006-a2ui-and-the-vymalo-extensions-in-adam-rs.md).
 
 ## On this page
 
@@ -55,7 +55,7 @@ answer with the matching error).
 
 Every method is served over JSON-RPC (`POST /`, the method in the body) and over HTTP+JSON (A2A 1.0 §11, *verified
 2026-10-07* against <https://a2a-protocol.org/latest/specification/>), by the SDK's `rest_router` over the same handler
-([ADR 0031](../decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). The card lists `JSONRPC` first, then `HTTP+JSON`,
+([ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). The card lists `JSONRPC` first, then `HTTP+JSON`,
 at the same URL (`PUBLIC_URL`): the REST paths are relative to it.
 
 | Method | HTTP+JSON |
@@ -88,7 +88,7 @@ it: [the document, for agents](../../.agents/docs/reference/a2a-server.md#the-co
 
 A client names a webhook for a task and is told when the task changes, without holding a stream open. **A notification
 is a hint; `GetTask` is the truth** (the specification itself says duplicates may occur and delivery may stop). Design and
-reasons: [ADR 0030](../decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md); the delivery sequence and
+reasons: [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md); the delivery sequence and
 a config's lifecycle: [Architecture](../architecture.md#push-notification-delivery).
 
 | What | Behaviour |
@@ -174,7 +174,7 @@ ends **`completed`**, its output (and the `artifact`-less final message) carryin
 | carries a `taskId`, the run is parked on the model (`auth-required`, or `working` on a timer), or waits on a parked child | delivered to the run: see [A run parked on the model](#a-run-parked-on-the-model) |
 | has `adam.resume: true` in its metadata | a resume: see [A run parked on the model](#a-run-parked-on-the-model) |
 | carries a `taskId`, the task has finished | `-32004` (`UnsupportedOperationError`) |
-| carries a `taskId`, the task is `submitted` or `working` | `-32602`, **unless the request activated `steer/v1`**: then it goes to the run's inbox, is read at its next step, and the answer is the task, still working ([ADR 0016](../decisions/0016-a-message-sent-to-a-working-task-is-steered-into-it.md)) |
+| carries a `taskId`, the task is `submitted` or `working` | `-32602`, **unless the request activated `steer/v1`**: then it goes to the run's inbox, is read at its next step, and the answer is the task, still working ([ADR 0016](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0016-a-message-sent-to-a-working-task-is-steered-into-it.md)) |
 | has a `contextId`, no `taskId` | delivered to the context's open task, or starts a new one |
 | has `referenceTaskIds` | starts from the conversation of one of them, below |
 
@@ -185,7 +185,7 @@ task takes the fifth row, and is refused unless the request activated `steer/v1`
 
 ## A run parked on the model
 
-**This section is a contract** ([ADR 0067](../decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md),
+**This section is a contract** ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md),
 decisions 4 and 5). An orchestrator resumes a run with it after it binds the run at the gateway, or after the person raised
 their limit.
 
@@ -250,7 +250,7 @@ wakes it through the task, and its deadline is paused while it waits. A subagent
 ## A new task that continues a finished one
 
 A refinement or a rework is a new task in the same `contextId`, because a finished task accepts nothing.
-`Message.referenceTaskIds` names what it builds on ([ADR 0003](../decisions/0003-a-new-task-continues-the-task-it-references.md)).
+`Message.referenceTaskIds` names what it builds on ([ADR 0003](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0003-a-new-task-continues-the-task-it-references.md)).
 
 ```mermaid
 sequenceDiagram
@@ -302,17 +302,17 @@ sequenceDiagram
 ## Steps
 
 A tool call, the work it hands to another agent and the commands that agent runs are **steps**
-(`RunEvent::Step`, [ADR 0007](../decisions/0007-progress-as-steps-and-streamed-text.md)). The agent
+(`RunEvent::Step`, [ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md)). The agent
 reports `tool:<call id>` before and after every call; a tool says more with `ToolCtx::emit_progress` and
 `report_step`. A client that **activated `steps/v1`** gets each as a `working` status whose metadata
 carries the report; any other client reads a line of text. A tool call's report carries its `input` and
-`output`, redacted by the agent and cut to 4 KiB and 8 KiB ([ADR 0011](../decisions/0011-a-tool-calls-step-carries-its-input-and-output.md));
+`output`, redacted by the agent and cut to 4 KiB and 8 KiB ([ADR 0011](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md));
 a step too big for a `NOTIFY` crosses between processes without them.
 
 A step's **label** is a title a person reads ("Edit a file", "Run the checks"), never the tool's name: the tool says it with
 `Tool::step_style` (`#[tool(label = "...")]`), an MCP tool with its `title`, a tool of a source with `ToolNote::label`, a subagent
 with its own name capitalised. The model keeps calling the tool by its name. A client that did not activate `steps/v1` reads
-the same label in its plain line (`Edit a file: done`) ([ADR 0027](../decisions/0027-every-tool-has-a-title-for-its-step.md)).
+the same label in its plain line (`Edit a file: done`) ([ADR 0027](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0027-every-tool-has-a-title-for-its-step.md)).
 
 ```mermaid
 sequenceDiagram
@@ -351,12 +351,12 @@ events going first) and `subscribe_run` delivers it before the live ones,
 with no gap and no duplicate: a step that started before the subscriber attached keeps its `input`. A
 resubscribe within 30 s may repeat a step (a snapshot by id) or a text piece (it carries its `offset`). A
 process with no event sink replays nothing and sees only the durable record
-([ADR 0007](../decisions/0007-progress-as-steps-and-streamed-text.md), `crates/adam-runtime/src/events.rs`).
+([ADR 0007](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0007-progress-as-steps-and-streamed-text.md), `crates/adam-runtime/src/events.rs`).
 
 ## Which build answers
 
 The card says which build of the agent answers, so that a thread export can be tied to a commit and to the agent's files
-([ADR 0028](../decisions/0028-the-card-says-which-build-answers.md)):
+([ADR 0028](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0028-the-card-says-which-build-answers.md)):
 
 * `version` is `<crate version>+<first 7 characters of the commit>` (`0.1.0+6478fbc`, `0.1.0+unknown` for a build that was
   given no revision): semver build metadata, which does not take part in precedence. The commit is the build argument
@@ -373,7 +373,7 @@ The card says which build of the agent answers, so that a thread export can be t
 
 An agent whose card lists `https://agents.vymalo.com/a2a/extensions/access-tier/v1` (the coder: `params`
 `{"tiers": ["plan", "edits", "auto"], "default": "auto"}`, with `bypass` too under `MAX_ACCESS_TIER=bypass`; the contract is the orchestration layer's
-`docs/api/access-tier-v1.md`, [ADR 0036](../decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)) works under the
+`docs/api/access-tier-v1.md`, [ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)) works under the
 tier the person picks **for each message**. A request that **activates** it must carry
 `metadata[URI] = {"tier": "plan" | "edits" | "auto" | "bypass"}` on the message, or it is `InvalidParams` (`-32602`) and nothing is
 written: that includes a tier that is missing, written in another case, or not one the card lists. A message that does not
@@ -389,7 +389,7 @@ its README, *Access tiers*.
 ## The interface language (`locale/v1`)
 
 An agent whose card lists `https://agents.vymalo.com/a2a/extensions/locale/v1` takes the person's interface language
-**for each message** ([ADR 0069](../decisions/0069-the-interface-language-is-a-hint-and-a-hint-is-all-it-is.md)). The
+**for each message** ([ADR 0069](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0069-the-interface-language-is-a-hint-and-a-hint-is-all-it-is.md)). The
 card's `params` are `{"locale": "<tag>"}`, one tag: the agent's default language, the one it answers in when a
 message names none. It is the deployment's configuration — this repository names no language — and a deployment that
 offers none lists no extension. `adam_a2a::ExtensionConfig::locale` declares the entry and `adam_a2a::Locale` is a
@@ -426,7 +426,7 @@ says.
 
 An agent whose card lists `https://agents.vymalo.com/a2a/extensions/prompt-statement/v1` (no `params`) carries a
 message's prompt statement and the person's envelope to the gateway in front of the model
-([ADR 0077](../decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md)). The card lists
+([ADR 0077](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md)). The card lists
 it only when the model calls send them: with `MODEL_AUTH=injector`, or with a turn key (`TURN_SIGNING_KEY_FILE`, every
 call signed, [turn signing](environment.md#turn-signing)).
 
@@ -454,7 +454,7 @@ the run's state, not its context, and are in no log line.
 ## The reasoning effort (`reasoning/v1`)
 
 An agent whose card lists `https://agents.vymalo.com/a2a/extensions/reasoning/v1` takes a reasoning effort
-**for each message** ([ADR 0063](../decisions/0063-a-reasoning-effort-is-one-setting.md), decision 5). The card
+**for each message** ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md), decision 5). The card
 describes the **root** agent's model: its `params` are
 `{"efforts": [<the model's levels, lowest first>], "default"?: <the level>}`, where `default` is present only
 when the folder, the agent's preset or the model's profile resolved one **and it is one of the levels**. The vocabulary is
@@ -497,7 +497,7 @@ A split control plane knows no model, so it lists no entry (as it lists no `mode
 ## The model a message picks (`model-pick/v1`)
 
 An agent whose card lists `https://agents.vymalo.com/a2a/extensions/model-pick/v1` takes a model
-**for each message** ([ADR 0064](../decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md),
+**for each message** ([ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md),
 amended 2026-11-23). The card's `params` are
 `{"choices": [{"id": "<alias>", "endpoint"?: "<label>"}, ..]}`, the aliases the deployment offers
 this agent — the profiles of `MODEL_ALIASES_FILE` minus the agent's own model — each once. An agent
@@ -546,7 +546,7 @@ profiles file — so a deployment that wants a pick runs `ROLE=all` for now.
 
 An agent whose folder declares `modes/<name>.md` lists
 `https://agents.vymalo.com/a2a/extensions/agent-mode/v1` and works in the mode a person picks **for
-each message**, as they pick the access tier ([ADR 0039](../decisions/0039-the-agent-loop-takes-opencodes-structure-and-agents-get-plugins.md),
+each message**, as they pick the access tier ([ADR 0039](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0039-the-agent-loop-takes-opencodes-structure-and-agents-get-plugins.md),
 decision 3; the contract page is the orchestration layer's, `docs/api/agent-mode-v1.md`,
 ANR-979). The card's `params` are `{"modes": [{"name", "title", "description"}, ..], "default":
 "<name>"}`, in the order the folder gives, and `adam_a2a::ExtensionConfig::agent_mode` builds it
@@ -587,7 +587,7 @@ lists the extension while the backend was given no modes stops the process at st
 (`ServeError::AgentModes`, exit 78), so the card never promises a choice nothing keeps.
 
 ## Child sessions (`child-sessions/v1`)
-A session ([ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)) is a chain of runs of a helper agent
+A session ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)) is a chain of runs of a helper agent
 that share one conversation. A client that **activates** `https://agents.vymalo.com/a2a/extensions/child-sessions/v1` (the
 contract is the orchestration layer's `docs/api/child-sessions-v1.md`) sees the sessions of a parent context on the parent task,
 follows each round as an ordinary task of a **child context**, and starts, talks to, stops and closes a session.
@@ -652,12 +652,12 @@ stateDiagram-v2
   `UnsupportedOperation` for a closed one or one the person may not write to (`mode`, below) (a session idle for
   `SESSION_IDLE_DAYS` reads closed, and the words say so) or one whose `tokenBudget` is spent (ADR 0054, decision 6); a
   `close` closes an idle session by a round that calls no model and a working one when
-  its round ends (`cancel` stops the round first); **`close.delete`** deletes it instead ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md) decision 10, slice 10, ANR-227), as `subagent_close` does: it implies `cancel`, a working round is cancelled and tombstoned **in one commit**, an idle or closed session gets a closing round whose header already says `deleted`, and the session is gone from every listing, its place under `maxOpen` free, its context and its rounds `TaskNotFound` (the context is known and gone, not unknown: `Runtime::session_deleted` tells the two apart); the answer's session object and the parent stream's `closed` event say `deleted: true`; an `edit` changes the session's options, a working round or an idle one
+  its round ends (`cancel` stops the round first); **`close.delete`** deletes it instead ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md) decision 10, slice 10, ANR-227), as `subagent_close` does: it implies `cancel`, a working round is cancelled and tombstoned **in one commit**, an idle or closed session gets a closing round whose header already says `deleted`, and the session is gone from every listing, its place under `maxOpen` free, its context and its rounds `TaskNotFound` (the context is known and gone, not unknown: `Runtime::session_deleted` tells the two apart); the answer's session object and the parent stream's `closed` event say `deleted: true`; an `edit` changes the session's options, a working round or an idle one
   (ADR 0054, decision 11); `taskId` of a round follows the rules of any task (`steer/v1`);
   `ListTasks {contextId: K}` lists the rounds, an unknown or foreign `K` is an empty page.
-  **The card says what each helper takes** ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md), slice 10; `agents[].config`, section 1 of the contract): per helper, the options it takes and the bound of each, a range `{"min": 1, "max": 50}` of whole numbers (`max` absent when the helper sets no ceiling, and for `contextWindow`, whose ceiling is the model's window and which no role here knows) or a set of names for `tools` and `denyTools`, from the helper's `SessionBounds` (`ChildSessions::card_extension`). Only the options this front takes are listed, so a client that sends only what the card lists is never refused; `instructions`, `reportSchema`, `models` and `skills` are not members of `start.config` here and are not listed. A remote helper lists only `timeLimit` and `maxRounds`; a helper whose bounds this process does not know lists no `config`; a malformed config is no config at all (`adam_a2a::ChildSessionInfo::with_config`, fail closed), and the helper stays offered.
-  **`start.config`** ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md)): an optional object, that narrows what the helper's folder and the deployment allow. Eight members are whole numbers (`maxTurns`, `maxToolCalls`, `maxOutputTokens`, `contextWindow`, `maxParallelToolCalls`, `timeLimit`, `maxRounds` and `tokenBudget`, a cap on the whole session's tokens from 1,000 to 2^53 − 1), two are lists of tool names (`tools`, an allow-list, and `denyTools`, a deny-list applied after it; each entry an exact name or a `*` pattern, `github__*` selecting an MCP server; at most 32 entries of at most 200 characters, none blank; `read_output` always stays), and `report_schema` is the JSON Schema below. **`instructions` and `skills` are not members of `start.config` yet** (ADR 0054 decision 4, slice 7): the front refuses both. `skills` is taken by the model's `subagent_start` and `subagent_edit`; `instructions` is taken by neither the front nor the tools yet, though the loop renders it when a header carries it. `instructions` is one block of at most 4,000 characters, rendered **after** the helper's own instructions under a heading that says it comes from the parent agent or the person and that the text above takes precedence. `skills` is a list of at most 32 names of at most 128 characters, none blank, each one a skill the helper's folder selects: the helper's catalog then offers no other, a preloaded skill stays (its body is the folder's own instructions, and its bundled files stay readable), and `load_skill` and `read_skill_file` refuse a skill the list does not name. A member the front does know is admitted with the same function the model's tools use, and the round runs with it. An unknown member, a value above its bound, `maxOutputTokens: 0` and, on a remote helper, any option but `timeLimit` and `maxRounds` (`tools` and `denyTools` included) are `InvalidParams` naming `start.config.<member>`, and nothing starts. A control plane, which binds no agent, holds a `start.config` to the same **numbers** a worker does: it computes them from the folder and the deployment's settings (`AgentDef::session_bounds`, the function the assembly calls too). Give every role the same `MAX_PARALLEL_TOOL_CALLS` and `SESSION_MAX_ROUNDS`. **It does not know the helper's tool names**, so it checks only the shape of `tools` and `denyTools`; a worker, which binds the agent, also refuses a concrete `denyTools` name no tool of the helper has (listing the names) and, when every source of the helper declares its tools, a `tools` entry that selects none (`ToolSource::declared`, ADR 0054 amended 2026-11-28). A declared name may be a **shape** (`*__*` for a relayed `<server>__<tool>`), so `tools: ["github__*"]` and `["github__search"]` are admitted on a complete set and a deny over the family is admitted too. **Both shipped agents have such a complete set**: they add the thread-tools source, which declares the contract's tools it knows by name and that shape, so a mistyped `tools` entry is refused there. The model's window is known to no role here, so `contextWindow` is admitted by its floor alone everywhere and narrowed to the model's window when the round runs. The session object, the parent's `sessions` rows and the events carry `config` (the options that are set) when there is one, and a **deleted** session's round object says `deleted: true` (its `closed` event does too; no other event does). A session whose `tokenBudget` is spent (`SessionHeader::is_spent`, read from the header the front already has) refuses a message with `UnsupportedOperation`, as a closed one does — but not an `edit`, which is what raises the budget. `report_schema` is a JSON Schema (draft 2020-12, at most 16 KiB, no reference outside itself) the helper's final answer must match, on a local helper only.
-  **`edit`** ([ADR 0054](../decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md), decision 11): a
+  **The card says what each helper takes** ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md), slice 10; `agents[].config`, section 1 of the contract): per helper, the options it takes and the bound of each, a range `{"min": 1, "max": 50}` of whole numbers (`max` absent when the helper sets no ceiling, and for `contextWindow`, whose ceiling is the model's window and which no role here knows) or a set of names for `tools` and `denyTools`, from the helper's `SessionBounds` (`ChildSessions::card_extension`). Only the options this front takes are listed, so a client that sends only what the card lists is never refused; `instructions`, `reportSchema`, `models` and `skills` are not members of `start.config` here and are not listed. A remote helper lists only `timeLimit` and `maxRounds`; a helper whose bounds this process does not know lists no `config`; a malformed config is no config at all (`adam_a2a::ChildSessionInfo::with_config`, fail closed), and the helper stays offered.
+  **`start.config`** ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md)): an optional object, that narrows what the helper's folder and the deployment allow. Eight members are whole numbers (`maxTurns`, `maxToolCalls`, `maxOutputTokens`, `contextWindow`, `maxParallelToolCalls`, `timeLimit`, `maxRounds` and `tokenBudget`, a cap on the whole session's tokens from 1,000 to 2^53 − 1), two are lists of tool names (`tools`, an allow-list, and `denyTools`, a deny-list applied after it; each entry an exact name or a `*` pattern, `github__*` selecting an MCP server; at most 32 entries of at most 200 characters, none blank; `read_output` always stays), and `report_schema` is the JSON Schema below. **`instructions` and `skills` are not members of `start.config` yet** (ADR 0054 decision 4, slice 7): the front refuses both. `skills` is taken by the model's `subagent_start` and `subagent_edit`; `instructions` is taken by neither the front nor the tools yet, though the loop renders it when a header carries it. `instructions` is one block of at most 4,000 characters, rendered **after** the helper's own instructions under a heading that says it comes from the parent agent or the person and that the text above takes precedence. `skills` is a list of at most 32 names of at most 128 characters, none blank, each one a skill the helper's folder selects: the helper's catalog then offers no other, a preloaded skill stays (its body is the folder's own instructions, and its bundled files stay readable), and `load_skill` and `read_skill_file` refuse a skill the list does not name. A member the front does know is admitted with the same function the model's tools use, and the round runs with it. An unknown member, a value above its bound, `maxOutputTokens: 0` and, on a remote helper, any option but `timeLimit` and `maxRounds` (`tools` and `denyTools` included) are `InvalidParams` naming `start.config.<member>`, and nothing starts. A control plane, which binds no agent, holds a `start.config` to the same **numbers** a worker does: it computes them from the folder and the deployment's settings (`AgentDef::session_bounds`, the function the assembly calls too). Give every role the same `MAX_PARALLEL_TOOL_CALLS` and `SESSION_MAX_ROUNDS`. **It does not know the helper's tool names**, so it checks only the shape of `tools` and `denyTools`; a worker, which binds the agent, also refuses a concrete `denyTools` name no tool of the helper has (listing the names) and, when every source of the helper declares its tools, a `tools` entry that selects none (`ToolSource::declared`, ADR 0054 amended 2026-11-28). A declared name may be a **shape** (`*__*` for a relayed `<server>__<tool>`), so `tools: ["github__*"]` and `["github__search"]` are admitted on a complete set and a deny over the family is admitted too. **Both shipped agents have such a complete set**: they add the thread-tools source, which declares the contract's tools it knows by name and that shape, so a mistyped `tools` entry is refused there. The model's window is known to no role here, so `contextWindow` is admitted by its floor alone everywhere and narrowed to the model's window when the round runs. The session object, the parent's `sessions` rows and the events carry `config` (the options that are set) when there is one, and a **deleted** session's round object says `deleted: true` (its `closed` event does too; no other event does). A session whose `tokenBudget` is spent (`SessionHeader::is_spent`, read from the header the front already has) refuses a message with `UnsupportedOperation`, as a closed one does — but not an `edit`, which is what raises the budget. `report_schema` is a JSON Schema (draft 2020-12, at most 16 KiB, no reference outside itself) the helper's final answer must match, on a local helper only.
+  **`edit`** ([ADR 0054](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md), decision 11): a
   message to the child context of a session may carry `metadata[URI] = {"edit": {"config": {..}}}` instead of a text part — a
   message starts, closes or edits a session, never two of them. `edit.config` is a **patch** of the same members as
   `start.config`: a member set to `null` returns that option to the helper's own, and one left out is not touched. The front
@@ -666,8 +666,8 @@ stateDiagram-v2
   as it was. A working round receives `adam.session.edit` and reads it at its next step; an idle session gets a round that calls
   no model and has no report; both count toward `max_rounds`. The round event's session object reports the new `config` and the
   `edits`. A session on a remote helper takes `timeLimit` and `maxRounds` only, as a start does.
-  **Limits.** `ChildSessions::with_limits(SessionLimits)` sets the card's `maxOpen`, `max_working` and `max_rounds`; without it the front uses the tools' defaults (16, 4, 20, `max_working` at most `max_open`). `AgentDef::child_sessions` calls it with the root's *effective* limits (`SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS`, which the root's `limits.max_open_sessions`, `max_working_sessions` and `max_session_rounds` may lower, never raise), the same value the session tools enforce, so the card's `maxOpen` is what a worker lets open. Each round's time limit is the tool's `within` (a local helper's `limits.max_minutes`, a remote one's `remote_timeout`). In a `control-plane` process the helpers are registered as start-only agents (`AgentDef::session_starters`) and a worker steps the rounds. A control plane holds no endpoint of a remote helper, so it cannot send the `CancelTask` of a remote round it cancels. Instead, whoever reads a session on a remote helper whose latest round was cancelled, or which expired idle (`SESSION_IDLE_DAYS`), starts a closing round (`ChildSessionAgent::remote`), which a worker steps and which cancels the remote task, including one that waits for an answer. In a session that is closed or expired the round closes it; in a kept-open session it only cancels and the session stays `idle`. The expiry does not wait for a reader: a round of such a session that ends leaves a timer run, parked until `SESSION_IDLE_DAYS` after it (the same value on every process), which a worker wakes to start the closing round if nobody wrote to the session meanwhile, and a cleanup round does not count toward `SESSION_MAX_ROUNDS` ([ADR 0045](../decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md))). A person's `start`, and a message to an idle session that would start a round, past `SESSION_MAX_WORKING` working rounds is `UnsupportedOperation` with words ("N rounds are already working in this context"), as a start past `maxOpen` is; a round that only closes a session is not counted, and a steer into a working round and a close are never refused by it. *This adds a refusal case to the `child-sessions/v1` contract that the clients must handle.*
-* **Who may write: `mode`** ([ADR 0089](../decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md), slice C2).
+  **Limits.** `ChildSessions::with_limits(SessionLimits)` sets the card's `maxOpen`, `max_working` and `max_rounds`; without it the front uses the tools' defaults (16, 4, 20, `max_working` at most `max_open`). `AgentDef::child_sessions` calls it with the root's *effective* limits (`SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS`, which the root's `limits.max_open_sessions`, `max_working_sessions` and `max_session_rounds` may lower, never raise), the same value the session tools enforce, so the card's `maxOpen` is what a worker lets open. Each round's time limit is the tool's `within` (a local helper's `limits.max_minutes`, a remote one's `remote_timeout`). In a `control-plane` process the helpers are registered as start-only agents (`AgentDef::session_starters`) and a worker steps the rounds. A control plane holds no endpoint of a remote helper, so it cannot send the `CancelTask` of a remote round it cancels. Instead, whoever reads a session on a remote helper whose latest round was cancelled, or which expired idle (`SESSION_IDLE_DAYS`), starts a closing round (`ChildSessionAgent::remote`), which a worker steps and which cancels the remote task, including one that waits for an answer. In a session that is closed or expired the round closes it; in a kept-open session it only cancels and the session stays `idle`. The expiry does not wait for a reader: a round of such a session that ends leaves a timer run, parked until `SESSION_IDLE_DAYS` after it (the same value on every process), which a worker wakes to start the closing round if nobody wrote to the session meanwhile, and a cleanup round does not count toward `SESSION_MAX_ROUNDS` ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md))). A person's `start`, and a message to an idle session that would start a round, past `SESSION_MAX_WORKING` working rounds is `UnsupportedOperation` with words ("N rounds are already working in this context"), as a start past `maxOpen` is; a round that only closes a session is not counted, and a steer into a working round and a close are never refused by it. *This adds a refusal case to the `child-sessions/v1` contract that the clients must handle.*
+* **Who may write: `mode`** ([ADR 0089](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md), slice C2).
   Every session has one, chosen when it starts and said on every session object:
 
   | `mode` | After a round | The person |
@@ -709,7 +709,7 @@ An agent that has prompt templates ([`commands/<name>.md`](agent-files.md#comman
 `https://agents.vymalo.com/a2a/extensions/commands/v1` on its card, and **only then**: an agent with no commands
 lists no such extension. The contract page for clients is
 [`commands-v1`](https://vymalo.github.io/another-agentic-system/api/commands-v1)
-([ADR 0044](../decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), decision 9);
+([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md), decision 9);
 this is the agent's side.
 
 The card's `params`, sorted by `name` (`argumentHint` only when the file has one):
@@ -736,7 +736,7 @@ A message invokes one in either of two forms, and both give the same stored text
 * **A2UI is v1.0 only.** The card lists `https://a2ui.org/a2a-extension/a2ui/v1.0` and
   `https://agents.vymalo.com/a2a/extensions/ui-catalog/v2` (`adam_ui::card_extensions`). An A2UI data part is read as an action only
   when its message says `"version": "1.0"` (a part none of whose messages says `"1.0"` is read as any other data part, its JSON as text, never as a form's answer); the renderer's capabilities are read only under `a2uiRendererCapabilities["1.0"]`. Tests:
-  `crates/adam-a2a-runtime/src/vymalo.rs`, `crates/adam-ui/tests/a2ui_schemas.rs`. [ADR 0056](../decisions/0056-a2ui-v1-0-only-a-hard-cutover.md).
+  `crates/adam-a2a-runtime/src/vymalo.rs`, `crates/adam-ui/tests/a2ui_schemas.rs`. [ADR 0056](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0056-a2ui-v1-0-only-a-hard-cutover.md).
 * **A form's answer is never a command.** A message with an A2UI `action` part (the person's click on a form) is stored as it is:
   its text is not read as `/name`, even when the inbound function joins the parts into one text. A command named in the
   metadata of such a message is `InvalidParams` and nothing is written. A NUL character in the metadata `arguments` is
@@ -796,20 +796,20 @@ Backend side: `RuntimeTaskBackend::with_commands` and `Commands` in `crates/adam
 ## Tokens of each model call
 
 Every agent's card lists `https://agents.vymalo.com/a2a/extensions/usage/v1` (optional, no `params`; the contract is the
-orchestration layer's `docs/api/usage-v1.md`, [ADR 0032](../decisions/0032-usage-per-model-call.md)). A request that
+orchestration layer's `docs/api/usage-v1.md`, [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md)). A request that
 **activates it** gets, after each completed model call, a `working` status update with **no message** and the call's report
 in the event's `metadata` under the URI: `call` (unique within the task, the same on a resubscribe), `stepId` for a subagent's
 call (the `tool:<call id>` of the call that started it), `provider` (`openai`), `model` (the alias), `inputTokens`,
 `outputTokens`, `totalTokens`, and, when known, `reasoningTokens`, `cachedInputTokens`, `cacheWriteInputTokens`,
 `contextWindow` (the profile's, else `DEFAULT_MODEL_CONTEXT_WINDOW`) and `effort`, the reasoning level the call named (`none`, `minimal`, `low`,
-`medium`, `high`, `xhigh`, `max`: what the folder, the profile or the run's context asked for, [ADR 0063](../decisions/0063-a-reasoning-effort-is-one-setting.md) decision 7). A call that named no level
+`medium`, `high`, `xhigh`, `max`: what the folder, the profile or the run's context asked for, [ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md) decision 7). A call that named no level
 has no `effort`, which is not `none`: `none` is a level of its own. Any other request gets nothing of it. A task that ended (`completed`, `failed`,
 `canceled`, `rejected`) or waits (`input-required`, `auth-required`) carries `metadata[URI] = {"totals": [...]}`, one entry
 per provider and model, the subagents' calls included, **whoever reads it** (`GetTask`, `ListTasks`, a stream's snapshot); a
 working task carries none. Counts are at most 2^53 - 1 and written as whole numbers (the SDK writes them as floats:
 `41250.0`); labels at most 128 bytes. Details: `adam-a2a-runtime`'s README, *Usage*.
 
-The same object has a `sandbox` member beside `totals` ([ADR 0043](../decisions/0043-sandbox-time-as-usage.md)) when a tool reported the
+The same object has a `sandbox` member beside `totals` ([ADR 0043](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md)) when a tool reported the
 time its commands ran in a run pod: `{"environment": "kubernetes", "usage": [{"cpuMillis": 250, "memoryBytes": 536870912, "commands": 12,
 "milliseconds": 81234}]}`, one entry per pod shape (the template's requests), at most 8, written under the same rules as the totals (when the
 task ends or waits, cumulative, whoever reads it, `totals` always present, `[]` for a run that made no model call). `{"environment": "local"}`
@@ -817,7 +817,7 @@ has no `usage`: the commands were not measured, which is not zero. A report of a
 `{"environment": "devcontainer"}` (ADR 0052 removed it): readers keep the word, and this coder never writes it. A run that never asked for an
 environment has no `sandbox`.
 
-It has a `shortenings` member too ([ADR 0090](../decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md))
+It has a `shortenings` member too ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md))
 when the run shortened old tool results to keep its history within its budget: `{"count": 2, "charsRemoved": 412000}`, how many times
 and the characters that took out. Each shortening moves the cached prompt prefix, so a deployment can see how often that happens. It
 counts the run's own history (not its children's) and is written under the same rules as the totals. A run that never shortened has no
@@ -904,7 +904,7 @@ The states that are lines: `StandIn` is written once into the history (the recor
 * **What is sent follows the settings now.** Whether an image is sent is decided each time a request is built, from the reference and the deployment's settings, and nothing about it is recorded: an image whose source is no longer in `MODEL_IMAGE_SOURCES`, that is over the byte limit now, or for a model that no longer sees, is a line that says the true reason (`this deployment no longer sends images from mcp`, `it is over the 1.0 MiB this deployment sends`, `this model cannot see images`). While the settings stay every request says the same, so the prefix holds; **a change of settings changes the prompt once**.
 * **A request the provider refuses.** When a model request fails for itself (the class `Invalid`: not its length, its credentials or a limit) and it carries images no earlier request carried, those images are recorded as lines (`the model's service refused the request that carried it`) and the request is sent again. An image an earlier request carried successfully is never touched, and with no new image the failure is what it was. The prompt changes once, and it is recorded.
 * **An answer to a question** (`ask_user`) may carry pictures: they are the images of the tool result.
-* **On the wire** an image is a `data:` URL part of a user message (`{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}`, no `detail`); a message with no picture is still a string. A tool's pictures follow the run of tool messages in one user message, `Images from tool results: <call id> <name>; ...`. Both shapes are *unverified* on every provider, the platform's own OpenAI-compatible gateway (the first provider the owner named, 2026-11-16) included, until tried against it ([ADR 0044](../decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)).
+* **On the wire** an image is a `data:` URL part of a user message (`{"type":"image_url","image_url":{"url":"data:image/png;base64,..."}}`, no `detail`); a message with no picture is still a string. A tool's pictures follow the run of tool messages in one user message, `Images from tool results: <call id> <name>; ...`. Both shapes are *unverified* on every provider, the platform's own OpenAI-compatible gateway (the first provider the owner named, 2026-11-16) included, until tried against it ([ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)).
 
 Code: `crates/adam-a2a-runtime/src/files_in.rs`, `crates/adam-llm-agent/src/images.rs`, `crates/adam-model-openai/src/wire.rs`.
 
@@ -975,7 +975,7 @@ stateDiagram-v2
 ## Reasoning
 
 A model in thinking mode writes its reasoning before its answer, on the same streamed step
-([ADR 0020](../decisions/0020-reasoning-is-streamed-beside-the-answer-and-never-stored.md)).
+([ADR 0020](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0020-reasoning-is-streamed-beside-the-answer-and-never-stored.md)).
 `ModelDelta::Reasoning` (read from `reasoning_content` or `reasoning`, `crates/adam-model-openai/src/wire.rs`)
 becomes `RunEvent::ReasoningDelta` in a stream of its own that ends before the words begin, and a
 `text-stream/v1` chunk marked `"kind": "reasoning"`.

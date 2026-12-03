@@ -5,7 +5,7 @@ permit that gives a share back. A pure crate: no I/O, no async of its own (a tra
 `async`, and it performs no I/O), no clock of the wall.
 
 The decision is
-[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md),
+[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md),
 slice 2.
 
 ## What is in it

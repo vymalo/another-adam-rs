@@ -42,7 +42,7 @@ environment: the host owns the name of the variable (`ROLE`, `ORCH_ROLE`) or the
 A new role must be a compile error in every host that matches on it. Then each host decides
 what the new role runs, and none of them runs it by accident. A host that only asks
 `runs_control_plane()` and `runs_workers()` needs no change. See
-[ADR 0001](../../docs/decisions/0001-library-first-host-roles.md).
+[ADR 0001](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0001-library-first-host-roles.md).
 
 ### Placement
 
@@ -61,7 +61,7 @@ equals `as_str()`. Like `Role`, it is closed on purpose.
 This crate does not touch the store. A host maps `pins_runs()` to `ClaimScope::Pinned`
 ([`adam-core`](../adam-core/README.md)) and `needs_workspace()` to "build a workspace root or
 not". A pinning worker needs a stable worker id. See
-[ADR 0002](../../docs/decisions/0002-workspace-placement.md).
+[ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md).
 
 ## The supervisor
 

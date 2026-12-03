@@ -79,7 +79,7 @@ table above:
 
 ## ADR 0090: hidden outputs
 
-[ADR 0090](../docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md)
+[ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md)
 hides a successful command's output behind one line and keeps it for `read_output`. Its decision 5
 keeps that only if it is measured: on the same tasks, before and after, compare calls per task,
 `read_output` calls, input tokens per task and the cache share of the prompt; **if hidden outputs make

@@ -5,7 +5,7 @@ description: "Host adam-rs agents inside your own Rust program: depend on the ad
 
 # Embed adam-rs in your own process
 
-adam-rs is a library first (ADR 0001, `docs/decisions/0001-library-first-host-roles.md`): a host
+adam-rs is a library first (ADR 0001, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0001-library-first-host-roles.md`): a host
 binary composes crates; the shipped binaries `adam-agent` and `adam-coder` are two such
 compositions. This skill is for a repository that is not adam-rs and wants adam agents in its own
 process. If you only need to serve an agent made of files, do not embed: use `adam-agent-folder`.
@@ -96,7 +96,7 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
      with `AgentDef::bind(..)?.hooks(set)` (`adam::BoundDef::hooks`), which installs it on the root
      and every subagent; `adam_service::HooksSettings::hook_set_for(agent, scrub)` turns a
      deployment's `ADAM_HOOKS_FILE` into one (ADR 0050, slice P2).
-     https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+     https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
    * **Limiting commands in your own tools** (ADR 0065): `adam_code_tools::Governor` pairs an
      `adam_budget::Admission` (`adam-admission-local`'s `LocalAdmission` over a `Budget`) with a
      `adam_workspace::Confine`. Build the confine with `adam_confine::best_effort()` (a systemd
@@ -131,8 +131,8 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
 ## In an application: `adam-engine`
 
 For an application (a desktop or a phone app) that runs adam itself, with no server, no protocol and nothing on
-the network of its own (ADR 0047, `docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md`:
-https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), depend on
+the network of its own (ADR 0047, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md`:
+https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), depend on
 `crates/adam-engine` instead of the crates above. The human guide is `docs/how-to/embed-in-an-app.md`:
 https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.md.
 
@@ -152,7 +152,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   profile there (anything else is `EngineError::Invalid`, nothing written; the choice holds for the run until
   a later message names another), and a folder's `model_fallback:` is the alias a run continues on, once, when
   the endpoint refuses its model as locked (ADR 0064, amended 2026-11-23). The engine reads no environment variable.
-  [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+  [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
 * **Then** `start().await?`, `send`, `steer`, `answer`, `approve`, `cancel`, `list`, `get`, `events`, `commands` (the folder's
   `/name` commands, which a message expands), `files` and `file` (what a tool handed over, by SHA-256), `firings` (the runs
   `schedules/` fired, which `get`, `events` and `cancel` reach too), `helpers`, `start_session`, `sessions` and
@@ -221,8 +221,8 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   **root** run (`Emitter::emit_for`), not of the child's, under the root's step it ran under. A model client of your own says
   its `provider()` and `context_window(alias)` (both default to none), and a hand-written agent that wants the task's totals
   on its A2A task keeps `usage_totals` (`adam_runtime::UsageTotals`) in its state
-  (`docs/decisions/0032-usage-per-model-call.md`), and one whose tools run commands in a sandbox it meters keeps
-  `sandbox_usage` (`adam_runtime::SandboxUsage`) beside it (`docs/decisions/0043-sandbox-time-as-usage.md`).
+  (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md`), and one whose tools run commands in a sandbox it meters keeps
+  `sandbox_usage` (`adam_runtime::SandboxUsage`) beside it (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0043-sandbox-time-as-usage.md`).
 
 ## See also
 

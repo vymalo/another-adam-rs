@@ -2,7 +2,7 @@
 
 The **broker** adapter of [`RunCertIssuer`](../adam-core/README.md): it asks a run's credential
 broker for the certificate that names the run, over the internal contract v1
-([ADR 0086](../../docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)).
+([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)).
 
 ## Where it sits
 

@@ -208,7 +208,7 @@ turn fails the run, naming both. A summary request that fails for another reason
 run with that error's class and message; one that is itself too long drops the turns without a summary. Only the two shapes `adam-model-openai` maps (the code `context_length_exceeded`
 and "maximum context length") are recognised.
 
-Three model errors come from [ADR 0067](../decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+Three model errors come from [ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
 decision 3:
 
 | Variant | When | Class |
@@ -223,7 +223,7 @@ before. A refusal the provider parks parks the run on the model (the LLM agent's
 first takes the agent's one switch to its fallback, and parks as `over_limit` (`Park::UntilWoken`) only when no model is
 left — the event a person reads as the limit reached, not a failed run (ADR 0067 decision 3, amended 2026-11-25).
 
-A model call that must be signed ([turn signing](environment.md#turn-signing), [ADR 0068](../decisions/0068-adam-signs-its-own-history.md)
+A model call that must be signed ([turn signing](environment.md#turn-signing), [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)
 amended 2026-11-25) and cannot be is never sent:
 
 | Cause | Error | Class |
@@ -393,7 +393,7 @@ the messages name the key (``gave up after 3 attempts of `fetch` ``); see the
 
 ## Admission refusals
 
-A resource budget ([ADR 0065](../decisions/0065-resource-governance-admission-pools-and-os-limits.md))
+A resource budget ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md))
 refuses an ask with `adam_budget::Refused`, which implements `Classify` and adds **no class**:
 
 | Refusal | Class | What happens |

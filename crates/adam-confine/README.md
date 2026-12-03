@@ -1,7 +1,7 @@
 # adam-confine
 
 The Unix backends of the `Confine` port of `adam-workspace`: the OS limits on a command that
-[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+[ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 decision 6 asks for. A command is stopped for its own overuse, and **adam is not**.
 
 ## What it does

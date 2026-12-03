@@ -5,7 +5,7 @@ For agents: [the evidence and the commands](../../.agents/docs/how-to/egress-and
 A run pod can reach **one thing on the internet: the egress proxy.** This page is for the person who runs the coder with
 `runPods.enabled: true`. Use it to let a build reach one more host, or to find out why a build cannot. The values are in
 [the chart README](../../deploy/coder/README.md#the-egress-proxy). The decision is
-[ADR 0042](../decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md). Without run pods nothing here
+[ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md). Without run pods nothing here
 applies: commands run in the coder's own container, which has the coder's network.
 
 ## What a run pod can reach

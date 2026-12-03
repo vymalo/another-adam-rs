@@ -172,7 +172,7 @@ trait at your rev: its doc comments are the contract.
   check (the runtime checks it before it re-sends a file's bytes; the default `false` means "put
   it"). A blob a surviving run references is never collected; `purge_blobs(before)` and
   `purge_finished` delete only unreferenced blobs older than the cutoff.
-* The commit's write key: `RunUpdate.write_key` ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1) is stored with the run (the key of the **last** commit); a commit at `expected + 1` carrying that key returns the recorded record and writes nothing, any other commit at a used version is a `Conflict`. `store_conformance!` has two cases for it; a store that ignores the field fails the first.
+* The commit's write key: `RunUpdate.write_key` ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md) K1) is stored with the run (the key of the **last** commit); a commit at `expected + 1` carrying that key returns the recorded record and writes nothing, any other commit at a used version is a `Conflict`. `store_conformance!` has two cases for it; a store that ignores the field fails the first.
 * Bodies: a generation is `(run, generation, idx)` and is **append-only**. `RunUpdate.body` is
   `{generation, rows, writer}`: `generation: None` appends `rows[old_len..]` to the current head's
   generation (or starts one when there is no head), `Some(new)` is a compaction and writes all rows
