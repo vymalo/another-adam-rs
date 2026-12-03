@@ -52,6 +52,8 @@ export function dryRunConfig({ endpoint, prices = PRICES, capUSD = 100, perRunBu
     perRunBudgetUSD,
     arms: { max: { reasoning_effort: 'high' }, off: { reasoning_effort: 'none' } },
     keyEnv: KEY_ENV,
+    // The scripted model speaks Chat Completions only.
+    wire: 'chat',
     contextWindow: 131072,
     limits: { minutes: 10, steps: 200, cancelGraceSeconds: 20 },
     tasks: { workspaceImage: `${PINS.coder.image}@${PINS.coder.digest}` },
@@ -149,7 +151,7 @@ async function startHarness({ env, home, name, raw, killSpec = null }) {
     stack,
     config,
     home: dir, // results of this phase; the shared home above is what the stack mounts
-    agents: makeDrivers({ make: { adam: AdamAgent, opencode: OpenCodeAgent }, prompts: { owner: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision }), work: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision, profile: 'work' }) }, agents: DRYRUN_AGENTS, common: { pins: PINS, home, repoDir: REPO_DIR, contextWindow: config.contextWindow } }),
+    agents: makeDrivers({ make: { adam: AdamAgent, opencode: OpenCodeAgent }, prompts: { owner: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision }), work: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision, profile: 'work' }) }, agents: DRYRUN_AGENTS, common: { pins: PINS, home, repoDir: REPO_DIR, contextWindow: config.contextWindow, wire: config.wire } }),
   };
   const close = async () => {
     await meter.close();

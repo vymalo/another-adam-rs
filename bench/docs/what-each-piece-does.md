@@ -15,6 +15,7 @@ Part of the [bench guide](../README.md).
 | `bench/lib/stats.mjs` | Wilson intervals, the exact McNemar test, a seeded bootstrap |
 | `bench/lib/report.mjs` | the report |
 | `bench/lib/urgency.mjs` | urgency and mechanism of a call, and the report's table per mechanism |
+| `bench/lib/wires.mjs`, `bench/lib/wire-report.mjs` | the three wires and the usage fields the meter reads of each; the report's cache and cost table per wire |
 | `bench/lib/numbers.mjs` | the figures from the ledger (`bench numbers`): the three the faster-coder epic rests on, `read_output` calls and input tokens per task, the comparison of two ledgers on the tasks both finished (`--against`, ADR 0090 decision 5), and what the ledger cannot answer ([NUMBERS.md](../NUMBERS.md)) |
 | `bench/lib/toml.mjs` | the TOML subset of `task.toml` |
 | `bench/lib/task.mjs` | the task format and its validator |
@@ -70,8 +71,9 @@ takes its run, and so the total, past its reservation by that call's excess, and
 run's calls in flight at the same moment can each do so. The excess is what the endpoint billed above the estimate,
 which is why the worst case is generous.
 
-**The meter** serves only `POST /r/<token>/v1/chat/completions`. Anything else, an unknown token and
-`/responses` (not forwarded: the two agents use chat completions) are `404` and nothing leaves. It writes a
+**The meter** serves `POST /r/<token>/v1/chat/completions`, `/responses` or `/messages`, the one wire the run was
+opened with (adam's is the configuration's `wire`, OpenCode's is chat; ADR 0097 W7). Anything else, an unknown token
+and another wire's path are `404` and nothing leaves. It writes a
 `pending` record before it forwards, and everything after that record settles the call, even a throw before the
 request leaves (free, as nothing was sent). It logs no body, key, token or URL, and listens on `127.0.0.1` unless
 told otherwise.

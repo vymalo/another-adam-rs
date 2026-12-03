@@ -145,6 +145,36 @@ string is used as written, and empty (or an empty map) is nothing at all.
 {{- end -}}
 
 {{/*
+The urgency settings of ADR 0098: "<values key> <VARIABLE>" for each. Nothing is rendered for a value that is null or empty;
+`false` of modelBatch and `0` of the tier retries are values and are rendered.
+*/}}
+{{- define "coder.urgencyKeys" -}}
+modelUrgencyCeiling MODEL_URGENCY_CEILING
+modelUrgencyFallback MODEL_URGENCY_FALLBACK
+modelUrgencyDeferredOrder MODEL_URGENCY_DEFERRED_ORDER
+modelUrgencyRetention MODEL_URGENCY_RETENTION
+modelBackgroundWindow MODEL_BACKGROUND_WINDOW
+modelBatch MODEL_BATCH
+modelServiceTier MODEL_SERVICE_TIER
+modelTierBudgetRetries MODEL_TIER_BUDGET_RETRIES
+modelTierBudgetBackoff MODEL_TIER_BUDGET_BACKOFF
+modelTierBudgetMaxWait MODEL_TIER_BUDGET_MAX_WAIT
+modelJobMaxWait MODEL_JOB_MAX_WAIT
+modelPeakHours MODEL_PEAK_HOURS
+modelProvider MODEL_PROVIDER
+{{- end -}}
+
+{{/*
+One urgency value as the text its variable holds (argument: the value): trimmed, a whole float in full, a bool as
+true or false; null and empty are nothing at all. Words are lower-cased by _validate.tpl's own list, not here, so a
+wrong case is refused rather than guessed.
+*/}}
+{{- define "coder.urgencyText" -}}
+{{- if kindIs "bool" . -}}{{- . -}}
+{{- else -}}{{- include "coder.settingText" . -}}{{- end -}}
+{{- end -}}
+
+{{/*
 config.modelContextWindow as the text DEFAULT_MODEL_CONTEXT_WINDOW holds (ADR 0088 of adam-rs; it rendered
 MODEL_CONTEXT_WINDOW, now the binary's deprecated alias, before): Helm reads the numbers of a values file as
 floats, so a whole one is written in full (1000000, not 1e+06); anything else is written as it is, for
