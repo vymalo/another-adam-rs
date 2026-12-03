@@ -416,7 +416,7 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 ///
 /// A call whose run has the person's pair ([`CredentialRequest::prompt_statement`], ADR 0104) also
 /// carries [`PROMPT_USER_SIGNATURE_HEADER`] (the envelope) and [`PROMPT_BINDING_HEADER`] (its
-/// binding, at most 1 KiB), each byte for byte, on **every** call; a run without a pair sends
+/// binding, at most 1 KiB decoded), each byte for byte, on **every** call; a run without a pair sends
 /// neither, and the gateway refuses the call. A newer message's pair replaces the old one for the
 /// later calls of the run. Of the providers here only this one sends them: a key or a device grant
 /// alone talks to the model's own endpoint, which has no use for the person's signature.
@@ -428,7 +428,7 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 ///
 /// | Answer | Park |
 /// |---|---|
-/// | `unauthenticated`, `run_not_bound`, `lease_expired` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)` |
+/// | `unauthenticated`, `run_not_bound`, `lease_expired`, `missing_identity`, `signature_refused` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)` |
 /// | `prompt_expired` (the envelope is older than the gateway allows) | [`Park::UntilWoken`]: the person's next signed message brings a fresh one |
 /// | `prompt_signature_invalid`, `prompt_signature_required` | [`Park::No`]: waiting does not cure a bad or missing pair |
 /// | any `402` ([`OVER_LIMIT_SLUG`], `model_locked`, or no problem document) | [`Park::UntilWoken`] |
@@ -485,7 +485,11 @@ impl ModelCredentials for InjectedRun {
             ProblemType::Unreadable => Park::No,
             _ if refusal.status == 402 => Park::UntilWoken,
             ProblemType::Slug(slug) => match slug.as_str() {
-                "unauthenticated" | "run_not_bound" | "lease_expired" => Park::OnTimer(FIRST_PARK),
+                // A gateway that checks a workload's signature calls a missing or refused one
+                // `missing_identity` or `signature_refused`: a signer that restarts or a clock that
+                // drifts heals, as an unauthenticated call does.
+                "unauthenticated" | "run_not_bound" | "lease_expired" | "missing_identity"
+                | "signature_refused" => Park::OnTimer(FIRST_PARK),
                 "over_limit" | "prompt_expired" => Park::UntilWoken,
                 "prompt_signature_invalid" | "prompt_signature_required" => Park::No,
                 "rate_limited" | "unavailable" => after_retry_after(),
@@ -764,6 +768,9 @@ mod tests {
                 refusal(403, Some("prompt_signature_required"), None),
                 Park::No,
             ),
+            // A workload signature that is missing or refused heals as `unauthenticated` does.
+            (refusal(401, Some("missing_identity"), None), timer(30)),
+            (refusal(401, Some("signature_refused"), None), timer(30)),
             // A 401 or a 403 with no slug is `unauthenticated`.
             (refusal(401, None, None), timer(30)),
             (refusal(403, None, None), timer(30)),

@@ -3,8 +3,8 @@
 The seam every durable-state backend implements: the `Store` trait, the run
 and journal types, and an in-memory reference store. Also the turn key port
 `TurnKeys` and the turn signature of [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md)
-(slice T1), and the COSE and CBOR helpers that check an envelope's shape (`turn::cose_header`). It holds no
-run-certificate port: adam signs no model call (the owner's decision of 2026-12-03). and RFC 8785 canonical JSON (`jcs`).
+(slice T1), the COSE and CBOR helpers that check an envelope's shape (`turn::cose_header`), and RFC 8785
+canonical JSON (`jcs`). It holds no run-certificate port: adam signs no model call (ADR 0104).
 
 ## Where it sits
 

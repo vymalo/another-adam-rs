@@ -29,8 +29,8 @@ for byte, as two headers beside `X-Run-Id` (which is for correlation only):
 
 | Header | Content |
 |---|---|
-| `Prompt-User-Signature` | the person's COSE envelope, base64url, from the `user` member of the `prompt-statement/v1` entry of the message (at most 8 KiB) |
-| `Prompt-Binding` | the base64url CBOR preimage of the envelope's payload, from the `binding` member (at most 1 KiB) |
+| `Prompt-User-Signature` | the person's COSE envelope, base64url, from the `user` member of the `prompt-statement/v1` entry of the message (at most 1,024 characters) |
+| `Prompt-Binding` | the base64url CBOR preimage of the envelope's payload, from the `binding` member (at most 1,368 characters, 1 KiB decoded) |
 
 The agent checks only their shape. The gateway recomputes the payload from the binding, checks its age and verifies the
 signature. A newer message of the run brings a new pair that replaces the old one. A run with no pair sends neither

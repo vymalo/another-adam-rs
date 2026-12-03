@@ -75,7 +75,8 @@ pub(crate) fn parse_prompt_statement(payload: &Value) -> Option<adam_model::Prom
 
 /// The pair a stored state holds, or `None` when it holds one of the first shape (a `statement`
 /// member, ADR 0077): such a state still loads, and the run sends no pair until the person's next
-/// signed message brings one (the gateway refuses the calls in between).
+/// signed message brings one. A gateway that requires a pair refuses the calls in between
+/// (`prompt_signature_required`), and the run fails.
 fn lenient_prompt_statement<'de, D>(
     deserializer: D,
 ) -> Result<Option<adam_model::PromptStatement>, D::Error>
@@ -1038,8 +1039,8 @@ pub struct Conversation {
     /// holds no value. Part of the durable state, so a restart or another worker sends the same; a
     /// run that continues another (a later task) does not inherit it. Absent from state written
     /// before it existed, and not written while it is `None`. State written with the first shape
-    /// (a `statement` member, ADR 0077) reads as absent: the gateway then refuses the call and the
-    /// run waits for the person's next signed message.
+    /// (a `statement` member, ADR 0077) reads as absent: a gateway that requires a pair then refuses
+    /// the call (`prompt_signature_required`) and the run fails.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

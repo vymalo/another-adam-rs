@@ -25,18 +25,18 @@ pub const PROMPT_USER_SIGNATURE_HEADER: &str = "Prompt-User-Signature";
 /// as it came.
 pub const PROMPT_BINDING_HEADER: &str = "Prompt-Binding";
 
-/// The longest envelope kept, in bytes. A longer one is refused, never cut: a header of that size
-/// passes the proxies a model endpoint sits behind.
-pub const MAX_PROMPT_SIGNATURE_BYTES: usize = 8 * 1024;
+/// The longest envelope kept, in characters of its base64url text. A longer one is refused, never
+/// cut: a gateway that checks envelopes reads none longer, and a real one is about 200.
+pub const MAX_PROMPT_SIGNATURE_BYTES: usize = 1024;
 
-/// The longest binding kept, in bytes of its base64url text (1 KiB). A longer one is refused, never
-/// cut.
-pub const MAX_PROMPT_BINDING_BYTES: usize = 1024;
+/// The longest binding kept, in characters of its base64url text: 1 KiB once decoded. A longer one
+/// is refused, never cut.
+pub const MAX_PROMPT_BINDING_BYTES: usize = 1024_usize.div_ceil(3) * 4;
 
 /// The person's envelope and its binding, one pair for a run: the envelope an untagged `COSE_Sign1`
-/// (RFC 9052) as base64url without padding of at most [`MAX_PROMPT_SIGNATURE_BYTES`] bytes, of the
+/// (RFC 9052) as base64url without padding of at most [`MAX_PROMPT_SIGNATURE_BYTES`] characters, of the
 /// form [`adam_core::turn::cose_header`] reads, and the binding base64url without padding of at most
-/// [`MAX_PROMPT_BINDING_BYTES`] bytes.
+/// [`MAX_PROMPT_BINDING_BYTES`] characters.
 ///
 /// Built only through [`new`](Self::new) (deserializing checks the same), so a value of this type
 /// is always safe to put in a header. Its `Debug` holds no value.
@@ -106,24 +106,24 @@ pub enum NotAPromptStatement {
     /// The person's envelope.
     #[error(
         "the person's envelope is not a COSE_Sign1 (base64url) of at most \
-         {MAX_PROMPT_SIGNATURE_BYTES} bytes"
+         {MAX_PROMPT_SIGNATURE_BYTES} characters"
     )]
     User,
     /// The binding.
     #[error(
-        "the prompt binding is not base64url without padding of 1 to {MAX_PROMPT_BINDING_BYTES} bytes"
+        "the prompt binding is not base64url without padding of 1 to {MAX_PROMPT_BINDING_BYTES} characters"
     )]
     Binding,
 }
 
 /// Whether `value` is an envelope adam keeps: a `COSE_Sign1` of the form
-/// [`adam_core::turn::cose_header`] reads, of at most [`MAX_PROMPT_SIGNATURE_BYTES`] bytes. No
+/// [`adam_core::turn::cose_header`] reads, of at most [`MAX_PROMPT_SIGNATURE_BYTES`] characters. No
 /// signature is checked.
 fn is_envelope(value: &str) -> bool {
     value.len() <= MAX_PROMPT_SIGNATURE_BYTES && adam_core::turn::cose_header(value).is_ok()
 }
 
-/// Whether `value` is a binding adam keeps: 1 to [`MAX_PROMPT_BINDING_BYTES`] bytes of base64url
+/// Whether `value` is a binding adam keeps: 1 to [`MAX_PROMPT_BINDING_BYTES`] characters of base64url
 /// without padding that decode. Nothing in it is read.
 fn is_binding(value: &str) -> bool {
     use base64::Engine as _;

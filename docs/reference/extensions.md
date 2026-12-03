@@ -47,7 +47,7 @@ A client that activated `prompt-statement/v1` puts one entry in a message's meta
 {"user": "<the person's COSE envelope, base64url>", "binding": "<base64url CBOR preimage of the envelope's payload>"}
 ```
 
-Both members are required, and no other member is allowed. `user` is at most 8 KiB and `binding` at most 1 KiB. The
+Both members are required, and no other member is allowed. `user` is at most 1,024 base64url characters and `binding` at most 1,368 (1 KiB decoded). The
 agent checks shape and size only; the gateway in front of the model recomputes the payload from the binding and
 verifies the envelope.
 

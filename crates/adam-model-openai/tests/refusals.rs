@@ -353,6 +353,54 @@ async fn a_static_key_fails_as_before() {
     }
 }
 
+/// A gateway that answers in OpenAI's error shape (`error.code`) or Anthropic's
+/// (`error.details.error_code`), as `application/json`, is read by that code: an expired envelope
+/// waits for the person's next message, a bad or missing pair fails, and a refused workload
+/// signature parks on a timer.
+#[tokio::test]
+async fn a_gateway_code_in_an_openai_or_anthropic_body_decides_the_park() {
+    let openai = |code: &str| {
+        format!(
+            r#"{{"error":{{"message":"{WORDS}","type":"permission_error","param":null,"code":"{code}"}}}}"#
+        )
+    };
+    let anthropic = |code: &str| {
+        format!(
+            r#"{{"type":"error","error":{{"type":"permission_error","message":"{WORDS}","details":{{"error_code":"{code}"}}}}}}"#
+        )
+    };
+    for body in [openai, anthropic] {
+        for (status, code, park) in [
+            (403, "prompt_expired", Some(Park::UntilWoken)),
+            (401, "missing_identity", Some(timer(30))),
+            (401, "signature_refused", Some(timer(30))),
+            (403, "prompt_signature_invalid", None),
+            (401, "prompt_signature_required", None),
+            (403, "agent_key_required", None),
+        ] {
+            let template =
+                ResponseTemplate::new(status).set_body_raw(body(code), "application/json");
+            let (err, sent) = refused_with(injected(), template, false).await;
+            assert_eq!(sent, 1, "{code}");
+            match park {
+                Some(park) => {
+                    assert!(
+                        matches!(
+                            &err,
+                            ModelError::Refused { slug: Some(slug), park: got, .. }
+                                if slug == code && *got == park
+                        ),
+                        "{code}: {err:?}"
+                    );
+                    assert_holds_no_body(&err);
+                }
+                // No park is the error the status always gave.
+                None => assert!(matches!(err, ModelError::Auth(_)), "{code}: {err:?}"),
+            }
+        }
+    }
+}
+
 /// A problem document whose `type` is there but cannot be read is not one with no type: under the
 /// injector it parks nothing, on a `401` or `403` too, and is the error the status always gave.
 #[tokio::test]
