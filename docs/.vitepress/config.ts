@@ -68,7 +68,6 @@ const sidebar = [
       { text: "Architecture", link: "/architecture" },
     ],
   },
-  { text: "Decisions", collapsed: true, items: [{ text: "ADR index", link: "/decisions/" }, ...pages("decisions")] },
   {
     text: "Contributing",
     items: [
@@ -113,7 +112,7 @@ export function escapeUnknownTags(md: any) {
 
 const REPO = "https://github.com/vymalo/another-adam-rs";
 // The folders' README.md files that `rewrites` below serves as index pages.
-const INDEX_PAGES = new Set(["README.md", "decisions/README.md"]);
+const INDEX_PAGES = new Set(["README.md"]);
 
 // A relative link out of docs/, or to a file in docs/ that is not a page (json, yaml, images), is the file on GitHub;
 // a link to a README.md that the site serves as an index lands on that index.
@@ -146,7 +145,7 @@ export default withMermaid(
     description: "A Rust framework for durable AI agents.",
     base: process.env.DOCS_BASE ?? "/another-adam-rs/",
     cleanUrls: true,
-    rewrites: { "README.md": "index.md", "decisions/README.md": "decisions/index.md" },
+    rewrites: { "README.md": "index.md" },
     // Links that leave docs/ (crate READMEs, deploy/, .agents/, ...) are rewritten to GitHub below, so every dead link
     // left fails the build. /rust/ is the rustdoc the workflow copies in after this build, so it does not exist yet
     // while links are checked; docs/.vitepress/check-links.mjs skips it for the same reason.
@@ -159,7 +158,6 @@ export default withMermaid(
         { text: "Get started", link: "/tutorials/getting-started" },
         { text: "Reference", link: "/reference/a2a-server" },
         { text: "Architecture", link: "/architecture" },
-        { text: "Decisions", link: "/decisions/" },
       ],
       sidebar,
       outline: { level: [2, 3] },
