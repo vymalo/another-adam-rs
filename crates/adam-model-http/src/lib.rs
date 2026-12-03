@@ -33,6 +33,7 @@
 
 #![warn(missing_docs)]
 
+pub mod batch;
 mod client;
 pub mod errors;
 pub mod sse;

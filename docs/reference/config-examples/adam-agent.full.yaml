@@ -155,7 +155,7 @@ model:
   background_window: "off"
   # OpenAI-compatible gateway (with `/v1`) and key.
   base_url: "https://gateway.example.com/v1"
-  # whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4 and D5): OpenAI Batch on `MODEL_WIRE=responses`, the Message Batches API on `anthropic`; off by default, and on `chat` it is exit 78
+  # whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4, D5 and D12): OpenAI Batch on `MODEL_WIRE=responses` and on `chat`, the Message Batches API on `anthropic`; off by default, and on `chat` it is exit 78
   batch: false
   # a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78.
   ca_file: "example"

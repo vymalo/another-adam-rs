@@ -93,6 +93,7 @@
 
 #![warn(missing_docs)]
 
+mod batch;
 mod sse;
 mod tier;
 mod wire;
@@ -111,6 +112,7 @@ use adam_model::{
 pub use adam_model_http::{ExtraRoots, MAX_CA_FILE_BYTES, endpoint_for_logs};
 use adam_model_http::{HttpConfigError, HttpEndpoint, Post, Settings, read_body};
 use async_trait::async_trait;
+pub use batch::BatchOptions;
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
@@ -232,6 +234,8 @@ pub struct OpenAiCompatible {
     tier: Option<ServiceTier>,
     /// How hard a tier call tries ([`with_tier_budget`](OpenAiCompatible::with_tier_budget)).
     tier_budget: TierBudget,
+    /// Provider batch for a [`Bulk`](Urgency::Bulk) call ([`with_batch`](OpenAiCompatible::with_batch)).
+    batch: Option<BatchOptions>,
 }
 
 /// What [`OpenAiCompatible`] says its provider is ([`ModelClient::provider`]): the protocol it
@@ -306,6 +310,7 @@ impl OpenAiCompatible {
             profiles: Arc::default(),
             tier: None,
             tier_budget: TierBudget::default(),
+            batch: None,
         })
     }
 
@@ -649,10 +654,20 @@ impl ModelClient for OpenAiCompatible {
     /// [`adam_model::Mechanism::Tier`] for [`Deferred`](Urgency::Deferred): `service_tier` in the body of one
     /// request, on the chat wire, nothing kept at the provider.
     fn serves(&self, _model: &str) -> Serves {
-        match self.tier {
+        let mut serves = match self.tier {
             Some(tier) => Serves::default().and(tier.support()),
             None => Serves::default(),
+        };
+        if self.batch.is_some() {
+            serves = serves.and(batch::support());
         }
+        serves
+    }
+
+    fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
+        self.batch
+            .is_some()
+            .then_some(self as &dyn adam_model::ModelJobs)
     }
 
     #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, url = %self.http.url()))]

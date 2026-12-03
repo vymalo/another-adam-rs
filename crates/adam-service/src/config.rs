@@ -1332,11 +1332,12 @@ pub struct ModelConfig {
     /// [`client`](Self::client) turns it on (`ResponsesClient::with_background_window`).
     pub background_window: Option<adam_model_responses::BackgroundWindow>,
     /// `MODEL_BATCH`: whether the client serves a [`Bulk`](adam_model::Urgency::Bulk) call by the
-    /// provider's batch API (ADR 0098, slices D4 and D5): OpenAI Batch on `MODEL_WIRE=responses`,
+    /// provider's batch API (ADR 0098, slices D4, D5 and D12): OpenAI Batch on `MODEL_WIRE=responses` and `chat`,
     /// the Message Batches API on `anthropic`. `false` (the default) leaves the stream alone, so a
     /// bulk call runs one level more immediate under [`urgency`](Self::urgency). A batch keeps its
     /// request and answer at the provider for days, which `MODEL_URGENCY_RETENTION=forbid` refuses.
-    /// A wire without a batch API (`chat`) with it is a startup problem.
+    /// On `chat` it is OpenAI Batch with `/v1/chat/completions` lines (slice D12; DeepInfra's too).
+    /// Mixed batches (several runs per file) stay on `responses`.
     /// [`client`](Self::client) turns it on.
     pub batch: bool,
     /// `MODEL_SERVICE_TIER`: the cheaper service tier a [`Deferred`](adam_model::Urgency::Deferred)
@@ -1635,6 +1636,9 @@ impl ModelConfig {
                     if let Some(budget) = self.tier_budget {
                         client = client.with_tier_budget(budget);
                     }
+                }
+                if self.batch {
+                    client = client.with_batch(adam_model_openai::BatchOptions::default());
                 }
                 if let Some(window) = self.context_window {
                     client = client.with_context_window(self.alias.clone(), window);
@@ -2400,22 +2404,16 @@ fn parse_background_window(
     Some(window)
 }
 
-/// `MODEL_BATCH` (ADR 0098, slices D4 and D5): a boolean, off when unset; on a wire with no batch API
-/// it is a startup problem, never a silently ignored setting.
+/// `MODEL_BATCH` (ADR 0098, slices D4, D5 and D12): a boolean, off when unset. Every wire has a batch
+/// now; a provider that does not offer it in this shape is refused by `MODEL_PROVIDER`.
 fn parse_batch(
     get: &impl Fn(&str) -> Option<String>,
     wire: Wire,
     problems: &mut Vec<String>,
 ) -> bool {
-    let on = parse_flag(get, "MODEL_BATCH", problems);
-    if on && wire == Wire::Chat {
-        problems.push(
-            "MODEL_BATCH only fits MODEL_WIRE=responses (OpenAI Batch) or anthropic (Message Batches): the chat wire has no batch API here"
-                .into(),
-        );
-        return false;
-    }
-    on
+    // The chat wire speaks OpenAI Batch too (ADR 0098, slice D12): `/v1/chat/completions` lines.
+    let _ = wire;
+    parse_flag(get, "MODEL_BATCH", problems)
 }
 
 /// `MODEL_PROVIDER` (ADR 0098, slice D6): `deepinfra`, `openrouter` or `together`, unset for none.
@@ -4790,7 +4788,7 @@ mod tests {
     }
 
     /// ADR 0098 slices D4 and D5: a batch is off by default; the setting turns it on for the wires
-    /// that have one (`serves` then lists the mechanism) and refuses the chat wire.
+    /// that have one, the chat wire included (`serves` then lists the mechanism).
     #[test]
     fn the_batch_setting_is_off_by_default_and_turns_the_providers_batch_on() {
         use adam_model::{Mechanism, ModelClient as _, Urgency};
@@ -4819,8 +4817,19 @@ mod tests {
         let mut vars = model_vars();
         vars.insert("MODEL_WIRE", "chat");
         vars.insert("MODEL_BATCH", "true");
-        let (_, problems) = model_problems(&vars);
-        assert!(mentions(&problems, "MODEL_BATCH only fits"), "{problems:?}");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "chat batch: {problems:?}");
+        let serves = model.client().expect("a client").serves("large");
+        let batch = serves.at(Urgency::Bulk).next().expect("batch on chat");
+        assert_eq!(batch.mechanism, Mechanism::Batch);
+        assert_eq!(batch.wires, vec![adam_model::Wire::Chat]);
+        // DeepInfra offers it on chat (ADR 0098 slice D12): served, not refused.
+        vars.insert("MODEL_PROVIDER", "deepinfra");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "deepinfra chat batch: {problems:?}");
+        let serves = model.client().expect("a client").serves("large");
+        assert!(serves.serves(Urgency::Bulk), "deepinfra + chat + batch");
+        vars.remove("MODEL_PROVIDER");
         vars.insert("MODEL_BATCH", "false");
         assert!(model_problems(&vars).1.is_empty(), "off is fine on chat");
         vars.insert("MODEL_BATCH", "maybe");

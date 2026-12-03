@@ -17,11 +17,11 @@
 //! a request signature covers the upload, the create, each poll, each download and the cancel.
 
 use adam_model::{
-    JobId, JobKey, JobPoll, JobScope, Mechanism, MechanismSupport, ModelError, ModelRequest,
-    Retention, Wire,
+    JobId, JobKey, JobPoll, JobScope, MechanismSupport, ModelError, ModelRequest, Wire,
 };
-use adam_model_http::{Method, read_body};
-use serde_json::{Value, json};
+use adam_model_http::Method;
+use adam_model_http::batch::{self as shared, Outcome, State};
+use serde_json::Value;
 
 use crate::ResponsesClient;
 use crate::background::{Ctx, unknown_job};
@@ -32,21 +32,8 @@ use crate::wire;
 /// background response without asking the provider, and no gateway's id format matters.
 const ID_PREFIX: &str = "batch:";
 
-/// The only completion window the API has (*verified 2026-12-03*).
-const WINDOW: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
-
-/// The provider's caps of one batch (*verified 2026-12-03*): requests, and bytes of the input file.
-pub(crate) const MAX_REQUESTS: u64 = 50_000;
-pub(crate) const MAX_BYTES: u64 = 200 * 1024 * 1024;
-
-/// How long OpenAI keeps a batch's output and error files by default (*verified 2026-12-03*).
-const RETENTION_DAYS: u32 = 30;
-
-/// The longest value of a batch's `metadata` (*verified 2026-12-03*).
-const METADATA_VALUE_MAX: usize = 512;
-
-/// The `metadata` member that carries the job key, beside the batch.
-const KEY_METADATA: &str = "adam_custom_id";
+/// The provider's caps of one batch, shared with the other wires (`adam_model_http::batch`).
+pub(crate) use shared::{MAX_BYTES, MAX_REQUESTS};
 
 /// How OpenAI Batch is used ([`ResponsesClient::with_batch`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,12 +53,7 @@ impl Default for BatchOptions {
 
 /// What a client with batches turned on serves: [`Mechanism::Batch`], `24h`, on the Responses wire.
 pub(crate) fn support() -> MechanismSupport {
-    MechanismSupport::new(Mechanism::Batch)
-        .with_window(WINDOW)
-        .with_max_requests(MAX_REQUESTS)
-        .with_max_bytes(MAX_BYTES)
-        .on_wires([Wire::Responses])
-        .retaining(Retention::Days(RETENTION_DAYS))
+    shared::support(Wire::Responses)
 }
 
 /// The provider's batch id inside `id`, when `id` is a batch job's: `batch:<id>` of a one-run batch,
@@ -93,142 +75,6 @@ fn line_of(job: &JobId) -> Result<Option<String>, ModelError> {
     crate::mixed::line_of(job)
         .map(Some)
         .ok_or_else(|| ModelError::not_found(format!("`{job}` is not a batch line id")))
-}
-
-/// The `multipart/form-data` body of an upload of `line` as a batch input file, and its boundary,
-/// with the manifest of a mixed batch as a part before the file (`manifest`). Built by hand so the
-/// exact bytes are the ones signed.
-fn multipart(line: &[u8], manifest: Option<&[u8]>) -> (Vec<u8>, String) {
-    let mut boundary = String::from("adam-batch-boundary");
-    while [Some(line), manifest].into_iter().flatten().any(|part| {
-        part.windows(boundary.len())
-            .any(|w| w == boundary.as_bytes())
-    }) {
-        boundary.push('x');
-    }
-    let mut body = Vec::with_capacity(line.len() + manifest.map_or(0, <[u8]>::len) + 400);
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nbatch\r\n"
-        )
-        .as_bytes(),
-    );
-    if let Some(manifest) = manifest {
-        body.extend_from_slice(
-            format!(
-                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"manifest.json\"\r\n\
-                 Content-Type: application/json\r\n\r\n",
-                crate::mixed::MANIFEST_PART
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(manifest);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(
-        format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"batch.jsonl\"\r\n\
-             Content-Type: application/jsonl\r\n\r\n"
-        )
-        .as_bytes(),
-    );
-    body.extend_from_slice(line);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
-    (body, boundary)
-}
-
-fn json_body(bytes: &[u8]) -> Result<Value, ModelError> {
-    serde_json::from_slice(bytes).map_err(|e| {
-        if e.is_eof() {
-            ModelError::transient("response body ended early").with_source(e)
-        } else {
-            ModelError::protocol("response is not JSON").with_source(e)
-        }
-    })
-}
-
-/// The `id` of an object the API made, checked as a path segment.
-fn made_id(value: &Value, what: &str) -> Result<String, ModelError> {
-    value
-        .get("id")
-        .and_then(Value::as_str)
-        .filter(|id| wire::valid_id(id))
-        .map(str::to_owned)
-        .ok_or_else(|| ModelError::protocol(format!("{what} came without a usable id")))
-}
-
-/// A file id out of a batch object, when it names one.
-fn file_id(batch: &Value, member: &str) -> Result<Option<String>, ModelError> {
-    match batch.get(member).and_then(Value::as_str) {
-        None | Some("") => Ok(None),
-        Some(id) if wire::valid_id(id) => Ok(Some(id.to_owned())),
-        Some(_) => Err(ModelError::protocol(format!(
-            "the batch's {member} is not a usable id"
-        ))),
-    }
-}
-
-/// What one line of an output or error file says.
-enum Line {
-    /// The request ran and answered with this status and body.
-    Answered(u16, Value),
-    /// The request did not run: the error object.
-    Failed(Value),
-}
-
-/// What an `expired` batch's lines say of a request that did not run in time (*verified 2026-12-03*).
-const EXPIRED_CODE: &str = "batch_expired";
-
-fn parse_lines(text: &str) -> Result<Vec<(String, Line)>, ModelError> {
-    let mut lines = Vec::new();
-    for raw in text.lines().filter(|l| !l.trim().is_empty()) {
-        let value = json_body(raw.as_bytes())?;
-        let custom = value
-            .get("custom_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let error = value.get("error").filter(|e| !e.is_null());
-        let response = value.get("response").filter(|r| !r.is_null());
-        let line = match (response, error) {
-            (Some(response), None) => {
-                let status = response
-                    .get("status_code")
-                    .and_then(Value::as_u64)
-                    .and_then(|s| u16::try_from(s).ok())
-                    .ok_or_else(|| ModelError::protocol("a batch line has no status code"))?;
-                Line::Answered(status, response.get("body").cloned().unwrap_or(Value::Null))
-            }
-            (_, Some(error)) => Line::Failed(error.clone()),
-            (None, None) => {
-                return Err(ModelError::protocol(
-                    "a batch line has neither a response nor an error",
-                ));
-            }
-        };
-        lines.push((custom, line));
-    }
-    Ok(lines)
-}
-
-/// The error of a batch-level failure (`status: failed`): the request was refused as a whole. A code
-/// that names a limit is the provider's to lift, so it is `RateLimited`; every other is the
-/// request's (*unverified*: the API lists no codes on the pages read).
-fn batch_failed(batch: &Value) -> ModelError {
-    let first = batch.pointer("/errors/data/0");
-    let code = first
-        .and_then(|e| e.get("code"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let message = first
-        .and_then(|e| e.get("message"))
-        .and_then(Value::as_str)
-        .unwrap_or("the batch was refused");
-    if code.contains("limit") {
-        ModelError::RateLimited { retry_after: None }
-    } else {
-        ModelError::invalid_request(format!("the batch failed ({code}): {message}"))
-    }
 }
 
 impl ResponsesClient {
@@ -297,15 +143,7 @@ impl ResponsesClient {
         let body: Value = serde_json::from_slice(&body).map_err(|e| {
             ModelError::invalid_request("request is not serializable").with_source(e)
         })?;
-        let mut line = serde_json::to_vec(&json!({
-            "custom_id": key.as_str(),
-            "method": "POST",
-            "url": options.endpoint,
-            "body": body,
-        }))
-        .map_err(|e| ModelError::invalid_request("request is not serializable").with_source(e))?;
-        line.push(b'\n');
-        Ok(line)
+        shared::line(key.as_str(), &options.endpoint, &body)
     }
 
     /// `POST /files` then `POST /batches`. Returns `batch:<id>`; never polls.
@@ -327,45 +165,21 @@ impl ResponsesClient {
             ));
         }
         let ctx = Ctx::of(&req);
-        let (body, boundary) = multipart(&line, None);
-        let uploaded = self
-            .http
-            .request_at(
-                Method::Post,
-                "/files",
-                &format!("multipart/form-data; boundary={boundary}"),
-                ctx.post_body(&body, false),
-            )
-            .await?;
-        let uploaded = json_body(&read_body(uploaded).await?)?;
-        let input = made_id(&uploaded, "the uploaded file")?;
-
-        let mut create = json!({
-            "input_file_id": input,
-            "endpoint": options.endpoint,
-            "completion_window": "24h",
-        });
-        if key.as_str().len() <= METADATA_VALUE_MAX {
-            create["metadata"] = json!({ KEY_METADATA: key.as_str() });
-        }
-        let create = serde_json::to_vec(&create).map_err(|e| {
-            ModelError::invalid_request("request is not serializable").with_source(e)
+        let input = shared::upload(&self.http, ctx.post(false), &line, None).await?;
+        let metadata = (key.as_str().len() <= shared::METADATA_VALUE_MAX)
+            .then(|| (shared::KEY_METADATA, key.as_str()));
+        let batch = shared::create(
+            &self.http,
+            ctx.post(false),
+            &input,
+            &options.endpoint,
+            metadata,
+        )
+        .await
+        .inspect_err(|e| {
+            // The file stays at the provider for its retention: nothing here can delete it.
+            tracing::warn!(error = %e, file = %input, "a batch was not created after its file was uploaded");
         })?;
-        let created = self
-            .http
-            .request_at(
-                Method::Post,
-                "/batches",
-                "application/json",
-                ctx.post_body(&create, false),
-            )
-            .await
-            .inspect_err(|e| {
-                // The file stays at the provider for its retention: nothing here can delete it.
-                tracing::warn!(error = %e, file = %input, "a batch was not created after its file was uploaded");
-            })?;
-        let created = json_body(&read_body(created).await?)?;
-        let batch = made_id(&created, "the batch")?;
         Ok(JobId::new(format!("{ID_PREFIX}{batch}")))
     }
 
@@ -480,39 +294,20 @@ impl ResponsesClient {
         // The uploader is the first line's run: its signature on the upload is the batch-level one,
         // and the manifest names its run, so a verifier can require that.
         let ctx = &first.ctx;
-        let (body, boundary) = multipart(&upload.jsonl, Some(&upload.manifest));
-        let uploaded = self
-            .http
-            .request_at(
-                Method::Post,
-                "/files",
-                &format!("multipart/form-data; boundary={boundary}"),
-                ctx.post_body(&body, false),
-            )
-            .await?;
-        let uploaded = json_body(&read_body(uploaded).await?)?;
-        let input = made_id(&uploaded, "the uploaded file")?;
-        let create = serde_json::to_vec(&json!({
-            "input_file_id": input,
-            "endpoint": options.endpoint,
-            "completion_window": "24h",
-            "metadata": { crate::mixed::MANIFEST_METADATA: upload.manifest_sha256 },
-        }))
-        .map_err(|e| ModelError::invalid_request("request is not serializable").with_source(e))?;
-        let created = self
-            .http
-            .request_at(
-                Method::Post,
-                "/batches",
-                "application/json",
-                ctx.post_body(&create, false),
-            )
-            .await
-            .inspect_err(|e| {
-                tracing::warn!(error = %e, file = %input, "a mixed batch was not created after its file was uploaded");
-            })?;
-        let created = json_body(&read_body(created).await?)?;
-        let batch = made_id(&created, "the batch")?;
+        let manifest = (crate::mixed::MANIFEST_PART, upload.manifest.as_slice());
+        let input =
+            shared::upload(&self.http, ctx.post(false), &upload.jsonl, Some(manifest)).await?;
+        let batch = shared::create(
+            &self.http,
+            ctx.post(false),
+            &input,
+            &options.endpoint,
+            Some((crate::mixed::MANIFEST_METADATA, upload.manifest_sha256.as_str())),
+        )
+        .await
+        .inspect_err(|e| {
+            tracing::warn!(error = %e, file = %input, "a mixed batch was not created after its file was uploaded");
+        })?;
         mixing
             .collector
             .record(&batch, entries.iter().map(|e| e.custom_id.clone()));
@@ -520,25 +315,7 @@ impl ResponsesClient {
     }
 
     async fn get_json(&self, ctx: &Ctx, path: &str) -> Result<Value, ModelError> {
-        let response = self
-            .http
-            .request_at(Method::Get, path, "application/json", ctx.post(false))
-            .await?;
-        json_body(&read_body(response).await?)
-    }
-
-    async fn get_lines(&self, ctx: &Ctx, file: &str) -> Result<Vec<(String, Line)>, ModelError> {
-        let response = self
-            .http
-            .request_at(
-                Method::Get,
-                &format!("/files/{file}/content"),
-                "application/json",
-                ctx.post(false),
-            )
-            .await?;
-        let bytes = read_body(response).await?;
-        parse_lines(&String::from_utf8_lossy(&bytes))
+        shared::get_json(&self.http, ctx.post(false), path).await
     }
 
     /// One `GET /batches/{id}`, and the files when it ended.
@@ -557,20 +334,13 @@ impl ResponsesClient {
             .get_json(&ctx, &format!("/batches/{batch}"))
             .await
             .map_err(|e| unknown_job(e, job))?;
-        match object.get("status").and_then(Value::as_str) {
-            Some("validating" | "in_progress" | "finalizing") => {
-                Ok(JobPoll::Pending { poll_after: None })
-            }
-            Some("cancelling" | "cancelled") => Ok(JobPoll::Cancelled),
-            Some("failed") => Err(batch_failed(&object)),
-            Some(status @ ("completed" | "expired")) => {
-                self.batch_answer(&ctx, &object, status == "expired", line.as_deref())
+        match shared::state(&object)? {
+            State::Pending => Ok(JobPoll::Pending { poll_after: None }),
+            State::Cancelled => Ok(JobPoll::Cancelled),
+            State::Ended { expired } => {
+                self.batch_answer(&ctx, &object, expired, line.as_deref())
                     .await
             }
-            other => Err(ModelError::protocol(format!(
-                "the batch has an unknown status: {}",
-                other.unwrap_or("none")
-            ))),
         }
     }
 
@@ -582,55 +352,13 @@ impl ResponsesClient {
         expired: bool,
         line: Option<&str>,
     ) -> Result<JobPoll, ModelError> {
-        // A mixed batch's line is named by the job id; a one-run batch's by its metadata.
-        let wanted = line.or_else(|| {
-            batch
-                .pointer(&format!("/metadata/{KEY_METADATA}"))
-                .and_then(Value::as_str)
-        });
-        let mut lines = Vec::new();
-        for member in ["output_file_id", "error_file_id"] {
-            if let Some(file) = file_id(batch, member)? {
-                lines.extend(self.get_lines(ctx, &file).await?);
-            }
-        }
-        let mut ours = lines
-            .into_iter()
-            .filter(|(custom, _)| wanted.is_none_or(|w| w == custom));
-        let line = match (ours.next(), ours.next()) {
-            (Some((_, line)), None) => line,
-            (None, _) if expired => return Ok(JobPoll::Expired),
-            (None, _) => {
-                return Err(ModelError::protocol(
-                    "the batch ended without a line for its request",
-                ));
-            }
-            (Some(_), Some(_)) => {
-                return Err(ModelError::protocol(
-                    "the batch holds more than one line for its request",
-                ));
-            }
-        };
         let model = ctx.model.as_str();
-        match line {
-            Line::Answered(200, body) => {
+        match shared::outcome(&self.http, ctx.post(false), batch, expired, line).await? {
+            Outcome::Answer(body) => {
                 let response = wire::parse_response(&body)?;
                 Ok(JobPoll::Done(Box::new(self.stamped(response, model))))
             }
-            Line::Answered(status, body) => Err(adam_model_http::from_http(
-                reqwest::StatusCode::from_u16(status)
-                    .unwrap_or(reqwest::StatusCode::INTERNAL_SERVER_ERROR),
-                None,
-                &body.to_string(),
-            )),
-            Line::Failed(error) => {
-                if error.get("code").and_then(Value::as_str) == Some(EXPIRED_CODE) {
-                    return Ok(JobPoll::Expired);
-                }
-                Err(adam_model_http::from_error_object(
-                    &json!({ "error": error }),
-                ))
-            }
+            Outcome::Expired => Ok(JobPoll::Expired),
         }
     }
 
@@ -657,21 +385,8 @@ impl ResponsesClient {
             }
         }
         let ctx = Ctx::scoped(scope);
-        match self
-            .http
-            .request_at(
-                Method::Post,
-                &format!("/batches/{batch}/cancel"),
-                "application/json",
-                ctx.post(false),
-            )
+        shared::cancel(&self.http, ctx.post(false), batch)
             .await
-        {
-            Ok(_) => Ok(()),
-            Err(ModelError::InvalidRequest { message, .. }) if message.starts_with("HTTP 409") => {
-                Ok(())
-            }
-            Err(e) => Err(unknown_job(e, job)),
-        }
+            .map_err(|e| unknown_job(e, job))
     }
 }
