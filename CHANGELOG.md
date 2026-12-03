@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.14.0](https://github.com/vymalo/another-adam-rs/compare/v0.13.0...v0.14.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **service:** ModelConfig gains batch, service_tier and tier_budget, and adam_model::UrgencyPolicy gains job_max_wait: a struct literal needs them.
+* **signing:** the image ghcr.io/vymalo/another-adam-rs/coder no longer signs model calls and exits 78 on any TURN_SIGNING_*, TURN_VERIFY_* or RUN_CERT_* setting. A deployment that signs runs ghcr.io/vymalo/another-adam-rs/coder-signed (the chart does it by itself) and sets exactly one signing source. ModelConfig::turn_keys and ModelConfig::run_cert exist only with the `signing` feature of adam-service.
+* **model:** off-peak scheduling: a deferred call waits for the deployment's peak hours to end (ADR 0098 D8) ([#759](https://github.com/vymalo/another-adam-rs/issues/759))
+* **model:** flex and spot service tiers; a no-capacity answer is transient (ADR 0098 D7) ([#757](https://github.com/vymalo/another-adam-rs/issues/757))
+
+### Features
+
+* **a2a:** usage/v1 reports each call's urgency and mechanism (ADR 0098) ([#761](https://github.com/vymalo/another-adam-rs/issues/761)) ([677692c](https://github.com/vymalo/another-adam-rs/commit/677692c1d441cf0f298bdd3edd49fb77db538a1d))
+* **bench:** cost and latency per mechanism in the report (ADR 0098 D9) ([#758](https://github.com/vymalo/another-adam-rs/issues/758)) ([409ebcb](https://github.com/vymalo/another-adam-rs/commit/409ebcbb75870a88d525c8e422b97e8d8d7a9331))
+* **model-responses:** mixed batches, several runs in one signed upload (ADR 0098 D11) ([#762](https://github.com/vymalo/another-adam-rs/issues/762)) ([2c5fb0b](https://github.com/vymalo/another-adam-rs/commit/2c5fb0b2cffcddbceb5c86639cf30514f192d05e))
+* **model:** flex and spot service tiers; a no-capacity answer is transient (ADR 0098 D7) ([#757](https://github.com/vymalo/another-adam-rs/issues/757)) ([5255a1b](https://github.com/vymalo/another-adam-rs/commit/5255a1b2caaf49a9ffcea4cb8bf1b1b9ebe9a0f9))
+* **model:** off-peak scheduling: a deferred call waits for the deployment's peak hours to end (ADR 0098 D8) ([#759](https://github.com/vymalo/another-adam-rs/issues/759)) ([7f203be](https://github.com/vymalo/another-adam-rs/commit/7f203be87f901ad105aa701a9dc606b09ed18951))
+* **service:** settings for batch, service tier and a job wait cap (ADR 0098) ([#764](https://github.com/vymalo/another-adam-rs/issues/764)) ([5da3b6c](https://github.com/vymalo/another-adam-rs/commit/5da3b6c23340facadc2322b9830a0118f2f7e9aa))
+* **signing:** model-call signing is a build: coder-signed image, in-process run certificates ([#765](https://github.com/vymalo/another-adam-rs/issues/765)) ([ed49cf6](https://github.com/vymalo/another-adam-rs/commit/ed49cf6e97eb635674b0a6d84061d2bb66161549))
+
+
+### Bug Fixes
+
+* **coder:** honour the wait of file_diagnostics while the server works ([#766](https://github.com/vymalo/another-adam-rs/issues/766)) ([a65e260](https://github.com/vymalo/another-adam-rs/commit/a65e2607a1c435fe3034acb4744eb91f15aa3368))
+
+
+### Tests
+
+* **store-mongodb:** the journal round-trip budget counts the run checks around the write ([#763](https://github.com/vymalo/another-adam-rs/issues/763)) ([3dc7f93](https://github.com/vymalo/another-adam-rs/commit/3dc7f93df486594d38c409aab874b2754dcd5a8d))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-0c2c7de ([2acf261](https://github.com/vymalo/another-adam-rs/commit/2acf261a6e3c28855a55d6693694c37a1f8a1c75))
+* **deploy:** bump coder to sha-1393a20 ([ed0b1a8](https://github.com/vymalo/another-adam-rs/commit/ed0b1a8044ba052ea1a65c6af9aee2fc1cd05cc2))
+* **deploy:** bump coder to sha-5a742a7 ([14fb302](https://github.com/vymalo/another-adam-rs/commit/14fb302a74fbb209df257d788f0cc10f2bb4b197))
+* **deploy:** bump coder to sha-677692c ([d535ce1](https://github.com/vymalo/another-adam-rs/commit/d535ce1e3def122e9056af25dae6250140f4ed94))
+
 ## [0.13.0](https://github.com/vymalo/another-adam-rs/compare/v0.12.0...v0.13.0) (2026-12-03)
 
 
