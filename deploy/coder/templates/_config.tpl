@@ -118,6 +118,7 @@ MODEL_OAUTH_ISSUER model.oauth.issuer s
 MODEL_OAUTH_SCOPE model.oauth.scope s
 MODEL_OUTPUT_MODALITIES model.output_modalities l
 MODEL_PARK_LIMIT model.park_limit s
+MODEL_PEAK_HOURS model.peak_hours s
 MODEL_PROMPT_CACHE_KEY model.prompt_cache_key s
 MODEL_SWITCH_CONFIRM model.switch_confirm s
 MODEL_TOKENS_PER_MINUTE model.tokens_per_minute i

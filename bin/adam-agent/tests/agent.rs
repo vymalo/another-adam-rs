@@ -1671,6 +1671,7 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         switch_confirm: adam_model::SwitchConfirm::default(),
         urgency: adam_model::UrgencyPolicy::default(),
         background_window: None,
+        peak_hours: None,
         alias: "m".into(),
         model_aliases_file: None,
         profiles: Default::default(),

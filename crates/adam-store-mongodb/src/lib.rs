@@ -2393,9 +2393,11 @@ mod round_trip_tests {
 
     /// A journaled step is `journal_get` (one read) plus `journal_put`. `journal_put` used to cost
     /// four round trips (read, run check, insert, run check); an upsert that returns the winner
-    /// costs one write and the run check.
+    /// costs one write. The run is checked before the write, so a call for a run that is gone
+    /// writes nothing, and once more after a first write, so a write that raced a purge removes
+    /// itself (#753). A replay is the check before and the upsert: it wrote nothing.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_journal_entry_is_one_write_and_one_check() {
+    async fn a_journal_entry_is_one_write_and_the_checks_around_it() {
         let Some((store, seen)) = counted().await else {
             return;
         };
@@ -2414,8 +2416,8 @@ mod round_trip_tests {
         let commands = sent(&seen);
         assert_eq!(
             commands,
-            vec!["findAndModify", "find"],
-            "the upsert and the check that the run still lives"
+            vec!["find", "findAndModify", "find"],
+            "the check that the run lives, the upsert, and the check that it still lives"
         );
 
         // A replay writes nothing new: the winner's document comes back in the same round trip.
@@ -2427,8 +2429,8 @@ mod round_trip_tests {
         let commands = sent(&seen);
         assert_eq!(
             commands,
-            vec!["findAndModify"],
-            "a replay is the one upsert: the winner comes back with it"
+            vec!["find", "findAndModify"],
+            "a replay is the check and the one upsert: the winner comes back with it"
         );
         assert_eq!(
             store.journal_get(run.id, 0).await.unwrap().unwrap(),

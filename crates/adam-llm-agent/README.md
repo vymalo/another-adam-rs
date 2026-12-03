@@ -128,11 +128,24 @@ Every model call of a run asks for one urgency, chosen when the turn is built, *
 code that builds the agent can ask otherwise. The deployment's `urgency_policy` then caps the level (`ceiling`) and decides what
 happens when the client cannot serve it (`fallback`: the nearest more immediate level, or a refusal of class `Unsupported`).
 A call that ran more immediately than it asked, by the ceiling or because the client lacks the mechanism, writes the
-`adam_model::urgency` log line and carries `Usage::urgency` (`asked`, `served`, `cause`) in its usage report; one that ran as
-asked carries nothing, and its request is the one it was before. Nothing in the library asks a client for `Bulk` itself: the
+`adam_model::urgency` log line and carries `Usage::urgency` (`asked`, `served`, `cause`) in its usage report; the `usage/v1` call report also says,
+for every call that asked for more than the stream, `urgency` `{asked, mechanism, note?}` (`UsageEvent::urgency`, from the
+resolution; a run that resumes on its job asks `resolve` again for the note); an interactive call carries nothing, and its
+request is the one it was before. Nothing in the library asks a client for `Bulk` itself: the
 promotion reviewer, memory refinement and labelling have no model call in this repository (see the
 [environment](../../docs/reference/environment/02-the-model-gateway.md)). Tests: `tests/urgency_defaults.rs` (the default of a
 firing, a folder that overrides it, the floor, the ceiling, a client that cannot defer, the `fail` fallback).
+
+### Off-peak hours (ADR 0098, slice D8)
+
+When a call resolves to `Mechanism::OffPeak` (the client was given the deployment's `MODEL_PEAK_HOURS`, `adam_model::OffPeakClient`),
+the turn reads the journaled clock (`Ctx::now_journaled`) before it calls. Inside the peak hours it makes **no call** and parks
+(`Flow::Sleep`) with the end of the peak window, `PeakHours::next_off_peak(now)`, as its wake time: that is the run's due time in the
+store (ADR 0060), and the step event `off-peak:<turn>` says why. The conversation is as it was, so the wake runs the same turn, which
+calls as any call does (and parks again if it woke inside a peak). Off-peak already, it calls at once. The clock is the journaled one, so
+a replay computes the same wake. An `Interactive` call never waits (the floor), and a ceiling below `Deferred` makes the call stream
+at once with the usage note. A job that expired and is asked again one level more immediate is made now, never held for off-peak
+hours. Tests: `tests/off_peak.rs`.
 
 ## Parallel tool calls
 

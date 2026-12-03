@@ -75,6 +75,15 @@ over (at least once). Run `PushSupport::new(Arc::new(backend.push_store()), poli
 beside the server (`adam-service` does, in the control plane). The mechanism, the guarantees and the lifecycle are in
 [`adam-a2a`](../adam-a2a/README.md) and [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0030-a2a-push-notifications-list-tasks-extended-card-signatures.md).
 
+## Usage: the urgency of a call (ADR 0098)
+
+A `usage/v1` call report has an optional `urgency` member when the call asked for more than an interactive stream: `asked`,
+the `mechanism` that served it, and `note` (`served`, `cause`) only when adam ran it more immediately, so dearer, than asked.
+The words are `Urgency::as_str`, `Mechanism::as_str` and `Downgrade::as_str`, so a variant added to those enums reaches the
+wire with no change here. An interactive call has no member and its report is the one it always was. The member is additive
+(the extension URI stays `usage/v1`; a reader that names the members it knows ignores it). Tests: `src/usage.rs`
+(`an_interactive_call_has_no_urgency_member_*`, `a_downgraded_call_says_the_note_*`, `the_event_round_trips_*`).
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md):

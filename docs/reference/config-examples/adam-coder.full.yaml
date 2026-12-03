@@ -269,6 +269,8 @@ model:
   output_modalities: ["text"]
   # how long a run may wait on the model on a timer, from the first park in a row, before it fails with the last reason (ADR 0067): a model call the gateway refused under a provider that parks (`MODEL_AUTH=injector`) does not fail the run, w...
   park_limit: "24h"
+  # the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098): `<days> <hh:mm-hh:mm[,hh:mm-hh:mm]> UTC`, rules joined by `;`, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`; UTC only, no holiday calendar; unset declares no off-peak mechanism, any other form is exit 78
+  peak_hours: "Mon-Fri 01:00-04:00,06:00-10:00 UTC"
   # `off` or `conversation`: with `conversation` every request carries `prompt_cache_key`, the first 32 hex digits of the SHA-256 of the conversation id (never the id; an unsalted hash, so whoever can guess an id can confirm it, and it goes ...
   prompt_cache_key: "off"
   # whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29)

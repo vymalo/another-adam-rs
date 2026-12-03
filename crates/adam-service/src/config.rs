@@ -44,6 +44,7 @@
 //! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
 //! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `nearest`, `allow` |
 //! | `MODEL_BACKGROUND_WINDOW` | whether a deferred model call is served as an OpenAI **background response** and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the default: the client serves the stream only, so nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a note in its usage report), `soonest`, `2h` or `8h`. Only on `MODEL_WIRE=responses`; OpenAI keeps a background response for a while even with `store: false`, which `MODEL_URGENCY_RETENTION=forbid` refuses. Any other word is a startup error ([`ModelConfig::background_window`]) | `off` |
+//! | `MODEL_PEAK_HOURS` | the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098, slice D8): `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`, days `*`, `Mon` or `Mon-Fri` (may wrap the week), a window ending before it starts spans midnight, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`. UTC only, no holiday calendar, nothing built in; hours that cover the whole week, another zone or any other form is a startup error ([`ModelConfig::peak_hours`]). Set, the client declares the off-peak mechanism, and a run whose deferred call picks it parks until the hours end | unset (no off-peak mechanism) |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL`, `RUN_CERT_TOKEN_FILE`, `RUN_CERT_CA_FILE`, `RUN_CERT_RENEW_FRACTION` | a run's certificate from the broker ([`RunCertSettings`], ADR 0086): off when all are unset; a half-set configuration is a startup error naming the variable; `broker` is built, `openbao` is refused until A6; the token file is re-read on every call and never logged | off |
@@ -1350,6 +1351,10 @@ pub struct ModelConfig {
     /// even with `store: false`, so a deployment that forbids that sets `MODEL_URGENCY_RETENTION`.
     /// [`client`](Self::client) turns it on (`ResponsesClient::with_background_window`).
     pub background_window: Option<adam_model_responses::BackgroundWindow>,
+    /// `MODEL_PEAK_HOURS`: the upstream's peak hours (ADR 0098, slice D8). Set, [`client`](Self::client)
+    /// wraps the client in an [`adam_model::OffPeakClient`], which declares the off-peak mechanism
+    /// beside what the client serves. `None` (unset) declares nothing.
+    pub peak_hours: Option<adam_model::PeakHours>,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1432,6 +1437,7 @@ impl std::fmt::Debug for ModelConfig {
             .field("switch_confirm", &self.switch_confirm)
             .field("urgency", &self.urgency)
             .field("background_window", &self.background_window)
+            .field("peak_hours", &self.peak_hours)
             // The members, not their values.
             .field(
                 "extra_body",
@@ -1559,6 +1565,7 @@ impl ModelConfig {
                 wire,
                 problems,
             ),
+            peak_hours: parse_peak_hours(&get("MODEL_PEAK_HOURS"), problems),
             alias,
             model_aliases_file,
             profiles,
@@ -1577,6 +1584,15 @@ impl ModelConfig {
     /// [`OpenAiConfigError`] for a `MODEL_BASE_URL` that is not an absolute http(s) URL or a key
     /// that cannot be a header value.
     pub fn client(&self) -> Result<DynModel, OpenAiConfigError> {
+        let client = self.wire_client()?;
+        Ok(match &self.peak_hours {
+            Some(hours) => adam_model::OffPeakClient::shared(client, hours.clone()),
+            None => client,
+        })
+    }
+
+    /// The client of the configured wire, before any wrapper.
+    fn wire_client(&self) -> Result<DynModel, OpenAiConfigError> {
         let credentials = self.credentials();
         let cache_key = self.prompt_cache_key == PromptCacheKey::Conversation;
         match self.wire {
@@ -2386,6 +2402,24 @@ fn parse_urgency_policy(
         }
     }
     policy
+}
+
+/// `MODEL_PEAK_HOURS` (ADR 0098, slice D8): unset or empty is no hours; anything the grammar of
+/// [`adam_model::PeakHours`] refuses is a startup problem.
+fn parse_peak_hours(
+    raw: &Option<String>,
+    problems: &mut Vec<String>,
+) -> Option<adam_model::PeakHours> {
+    let raw = raw.as_deref().filter(|r| !r.trim().is_empty())?;
+    match adam_model::PeakHours::parse(raw) {
+        Ok(hours) => Some(hours),
+        Err(error) => {
+            problems.push(format!(
+                "MODEL_PEAK_HOURS must be like `Mon-Fri 01:00-04:00,06:00-10:00 UTC`: {error}"
+            ));
+            None
+        }
+    }
 }
 
 /// `MODEL_BACKGROUND_WINDOW` (ADR 0098, slice D2): `off` (also unset), `soonest`, `2h` or `8h`; any
@@ -4715,6 +4749,48 @@ mod tests {
         );
         vars.insert("MODEL_BACKGROUND_WINDOW", "off");
         assert!(model_problems(&vars).1.is_empty());
+    }
+
+    /// ADR 0098 slice D8: no hours, no off-peak mechanism; hours declare it; a bad form is a startup problem.
+    #[test]
+    fn peak_hours_declare_the_off_peak_mechanism_and_a_bad_form_is_refused() {
+        use adam_model::{Mechanism, ModelClient as _, Urgency};
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.peak_hours.is_none());
+        assert!(
+            !model
+                .client()
+                .expect("a client")
+                .serves("large")
+                .serves(Urgency::Deferred)
+        );
+
+        vars.insert("MODEL_PEAK_HOURS", "Mon-Fri 01:00-04:00,06:00-10:00 UTC");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.peak_hours.is_some());
+        let serves = model.client().expect("a client").serves("large");
+        let mechanisms: Vec<Mechanism> =
+            serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+        assert_eq!(mechanisms, [Mechanism::OffPeak]);
+
+        for bad in [
+            "Mon-Fri 01:00-04:00",
+            "Mon-Fri 01:00-04:00 CET",
+            "nonsense",
+            "* 00:00-24:00 UTC",
+        ] {
+            vars.insert("MODEL_PEAK_HOURS", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_PEAK_HOURS must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
+        vars.insert("MODEL_PEAK_HOURS", "  ");
+        assert!(model_problems(&vars).1.is_empty(), "blank is unset");
     }
 
     /// ADR 0098 slice D1: the three urgency settings default to no ceiling, the nearest level and
