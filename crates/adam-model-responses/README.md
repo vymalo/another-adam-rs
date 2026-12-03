@@ -32,6 +32,7 @@ that embeds adam can use it directly.
 | `.with_profiles(ModelProfiles)`, `.with_context_window(alias, n)`, `.with_input_modalities(alias, m)` | what `ModelClient::profile`, `context_window` and `input_modalities` answer (ADR 0063, 0088) |
 | `.with_extra_roots(&ExtraRoots)` | `MODEL_CA_FILE` roots, beside the defaults |
 | `.with_batch(BatchOptions)`, `.batch_options()` | OpenAI Batch for a `ModelRequest::urgency` of `Bulk` (below), **off until called**; `BatchOptions::default()` posts to `/v1/responses` |
+| `.with_mixed_batches(MixOptions)`, `verify_upload` | several runs' `Bulk` calls in one batch, **off until called** (*Mixed batches*, below); `verify_upload` is a verifier's first check of such an upload |
 | `.with_background_window(BackgroundWindow)`, `.with_polling(Polling)` | background mode for a `ModelRequest::urgency` of `Deferred` (below), **off until the window is given** (`Soonest`, `TwoHours`, `EightHours`), and the poll backoff, deadline and retries. `.background_window()` reads it |
 | `PROVIDER` | `"openai"`: the vendor, as the chat client says it |
 | `ResponsesConfigError` | `= adam_model_http::HttpConfigError` |
@@ -130,9 +131,6 @@ by key (`find` finds nothing), so a submit whose answer was lost may make one du
 `Some`. A job port only: `complete` and `stream` of a `Bulk` call stay `Unsupported`. The job id is `batch:<batch id>`. A submit goes
 by the request's `urgency` (`Bulk` a batch, `Deferred` background); one for a mechanism that is off is `Unsupported`.
 
-**Why here, and only `/v1/responses`.** The line's body is the Responses body this crate builds and its answer is read by
-this crate's parser. A `/v1/chat/completions` line needs the chat crate's body and parser: a follow-up.
-
 | Call | Request |
 |---|---|
 | `submit` | `POST /files`, `multipart/form-data`, `purpose=batch`, one line `{"custom_id": <job key>, "method": "POST", "url": "/v1/responses", "body": <the request>}`; then `POST /batches` with `input_file_id`, `endpoint`, `completion_window: "24h"` and `metadata.adam_custom_id` (the key, when it fits 512 characters). Never polls |
@@ -157,6 +155,14 @@ output line shapes, `custom_id` unique, output in no promised order; an unrun re
 minutes; `GET /batches` takes `after` and `limit`, with no documented metadata filter or order (so no `find`: a lost
 answer to a submit may make one duplicate batch). *Unverified*: `/` and `:` in a `custom_id`; the codes of a `failed` batch; a `409` for cancelling an ended batch; a
 gateway returning `metadata`; `store` and `include` in a batch line.
+
+## Mixed batches (ADR 0098, slice D11)
+
+`.with_mixed_batches(MixOptions::new(window, max_lines))` (**off by default**, with `.with_batch`) puts the `Bulk` calls of
+several runs in one upload with a manifest; each run keeps its own job id `batch:<id>#<base64url key>`. A call with no
+run, no signer, or a signer that refuses its line takes the one-run path (never dropped). One run's `cancel` abandons its
+line; the batch is cancelled only when every line is. The gateway's contract:
+[Mixed batches](../../docs/reference/mixed-batches.md); the rules and tests: [agent page](../../.agents/docs/reference/mixed-batches.md).
 
 ## Facts about the API
 
@@ -187,18 +193,16 @@ about 0.8 KiB.
 
 ## Tests
 
-`cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock: the status
-sequence, the bodies, the resume, the cancel on a deadline and on a drop, failures, `serves`), `tests/conformance.rs` (the shared suite), `tests/jobs_conformance.rs` (`model_jobs_conformance!` against a stateful mock of the provider), `tests/batch.rs` (OpenAI Batch: the upload and create, the status walk, failed and error-file lines by class, expiry, cancel, the id checks, `serves`, and the request signature over every request) and `tests/batch_conformance.rs` (the same suite against a stateful mock of files and batches), `tests/wire.rs`
-(stateless request, an encrypted item replayed byte for byte, items never reaching another model,
-wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
-journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`
-(moved here from `adam-model-openai` when the dev mocks went to this wire) is the client against the
-`mock-openai` WireMock of `compose.yaml` (text and tool-call answers, streamed or not, the error
-scenarios), and **every scripted model** (`mock-coder`, `mock-assistant`, `mock-researcher`,
-`mock-painter`) played from its first request to its final answer both as a completion and as a stream,
-which must say the same: the guard that the SSE twins of `dev/wiremock/mock-openai` do not drift from the
-scripts they copy. It passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the root of
-the mock, no `/v1`; CI's `compose` job sets it). `tests/live.rs` makes
+`cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock), `tests/conformance.rs` and
+`tests/jobs_conformance.rs` (the shared suites), `tests/batch.rs` (OpenAI Batch: the flow, statuses, expiry, cancel and
+the request signature over every request), `tests/batch_conformance.rs` (the job suite against a mock of files and batches,
+also with mixing), `tests/mixed.rs` (mixed batches), `tests/wire.rs` (the stateless request, encrypted items replayed byte
+for byte, failures in a stream, images, the journal bound) and unit tests of the client. No network, no database.
+`tests/wiremock_compose.rs` is the client against the `mock-openai` WireMock of `compose.yaml` (answers streamed or
+not, the error scenarios) and every scripted model (`mock-coder`, `mock-assistant`, `mock-researcher`, `mock-painter`)
+played as a completion and as a stream, which must say the same, so the SSE twins do not drift from their scripts. It
+passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the mock's root, no `/v1`; CI's `compose` job
+sets it). `tests/live.rs` makes
 one real tool round trip (the second request replays the first turn's items) when
 `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set, else passes doing nothing; it
 has **not been run** (no key in the session that wrote it) and the nightly workflow does not run it

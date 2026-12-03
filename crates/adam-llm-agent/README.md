@@ -129,8 +129,10 @@ Every model call of a run asks for one urgency, chosen when the turn is built, *
 code that builds the agent can ask otherwise. The deployment's `urgency_policy` then caps the level (`ceiling`) and decides what
 happens when the client cannot serve it (`fallback`: the nearest more immediate level, or a refusal of class `Unsupported`).
 A call that ran more immediately than it asked, by the ceiling or because the client lacks the mechanism, writes the
-`adam_model::urgency` log line and carries `Usage::urgency` (`asked`, `served`, `cause`) in its usage report; one that ran as
-asked carries nothing, and its request is the one it was before. Nothing in the library asks a client for `Bulk` itself: the
+`adam_model::urgency` log line and carries `Usage::urgency` (`asked`, `served`, `cause`) in its usage report; the `usage/v1` call report also says,
+for every call that asked for more than the stream, `urgency` `{asked, mechanism, note?}` (`UsageEvent::urgency`, from the
+resolution; a run that resumes on its job asks `resolve` again for the note); an interactive call carries nothing, and its
+request is the one it was before. Nothing in the library asks a client for `Bulk` itself: the
 promotion reviewer, memory refinement and labelling have no model call in this repository (see the
 [environment](../../docs/reference/environment/02-the-model-gateway.md)). Tests: `tests/urgency_defaults.rs` (the default of a
 firing, a folder that overrides it, the floor, the ceiling, a client that cannot defer, the `fail` fallback).

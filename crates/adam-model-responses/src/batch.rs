@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use crate::ResponsesClient;
 use crate::background::{Ctx, unknown_job};
+use crate::mixed::{Entry, MixOptions, Mixing, Proof};
 use crate::wire;
 
 /// The prefix of a batch's job id: our own namespace in the journal, so a poll knows a batch from a
@@ -35,8 +36,8 @@ const ID_PREFIX: &str = "batch:";
 const WINDOW: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 /// The provider's caps of one batch (*verified 2026-12-03*): requests, and bytes of the input file.
-const MAX_REQUESTS: u64 = 50_000;
-const MAX_BYTES: u64 = 200 * 1024 * 1024;
+pub(crate) const MAX_REQUESTS: u64 = 50_000;
+pub(crate) const MAX_BYTES: u64 = 200 * 1024 * 1024;
 
 /// How long OpenAI keeps a batch's output and error files by default (*verified 2026-12-03*).
 const RETENTION_DAYS: u32 = 30;
@@ -73,26 +74,60 @@ pub(crate) fn support() -> MechanismSupport {
         .retaining(Retention::Days(RETENTION_DAYS))
 }
 
-/// The provider's batch id inside `id`, when `id` is a batch job's.
+/// The provider's batch id inside `id`, when `id` is a batch job's: `batch:<id>` of a one-run batch,
+/// `batch:<id>#<line>` of a run's line in a mixed batch (the part after `#` is not read here).
 pub(crate) fn batch_id(id: &JobId) -> Option<&str> {
-    id.as_str().strip_prefix(ID_PREFIX)
+    let rest = id.as_str().strip_prefix(ID_PREFIX)?;
+    Some(
+        rest.split_once(crate::mixed::LINE_SEPARATOR)
+            .map_or(rest, |(batch, _)| batch),
+    )
 }
 
-/// The `multipart/form-data` body of an upload of `line` as a batch input file, and its boundary.
-/// Built by hand so the exact bytes are the ones signed.
-fn multipart(line: &[u8]) -> (Vec<u8>, String) {
+/// The line a job id of a mixed batch names: `Ok(None)` for a one-run batch's id, an error for a
+/// `#` suffix that names no key.
+fn line_of(job: &JobId) -> Result<Option<String>, ModelError> {
+    if !job.as_str().contains(crate::mixed::LINE_SEPARATOR) {
+        return Ok(None);
+    }
+    crate::mixed::line_of(job)
+        .map(Some)
+        .ok_or_else(|| ModelError::not_found(format!("`{job}` is not a batch line id")))
+}
+
+/// The `multipart/form-data` body of an upload of `line` as a batch input file, and its boundary,
+/// with the manifest of a mixed batch as a part before the file (`manifest`). Built by hand so the
+/// exact bytes are the ones signed.
+fn multipart(line: &[u8], manifest: Option<&[u8]>) -> (Vec<u8>, String) {
     let mut boundary = String::from("adam-batch-boundary");
-    while line
-        .windows(boundary.len())
-        .any(|window| window == boundary.as_bytes())
-    {
+    while [Some(line), manifest].into_iter().flatten().any(|part| {
+        part.windows(boundary.len())
+            .any(|w| w == boundary.as_bytes())
+    }) {
         boundary.push('x');
     }
-    let mut body = Vec::with_capacity(line.len() + 300);
+    let mut body = Vec::with_capacity(line.len() + manifest.map_or(0, <[u8]>::len) + 400);
     body.extend_from_slice(
         format!(
-            "--{boundary}\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nbatch\r\n\
-             --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"batch.jsonl\"\r\n\
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nbatch\r\n"
+        )
+        .as_bytes(),
+    );
+    if let Some(manifest) = manifest {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"manifest.json\"\r\n\
+                 Content-Type: application/json\r\n\r\n",
+                crate::mixed::MANIFEST_PART
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(manifest);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"batch.jsonl\"\r\n\
              Content-Type: application/jsonl\r\n\r\n"
         )
         .as_bytes(),
@@ -211,6 +246,31 @@ impl ResponsesClient {
         self
     }
 
+    /// Let batches carry the `Bulk` calls of **several runs** (ADR 0098, slice D11), with `options`.
+    /// **Off until this is called**, and it does nothing unless [`with_batch`](Self::with_batch)
+    /// is on too. A call joins the open window (the first call of a window waits at most
+    /// `options.window`) and the calls of the window become one upload with a manifest, bound to
+    /// their runs by each run's own signature of its line; the README's *Mixed batches* is the
+    /// contract a verifier in front of the model implements. A call that names no run, whose
+    /// credentials sign nothing or whose signer refuses its line is not mixed: it takes the one-run
+    /// path. Clones of the client share the window.
+    ///
+    /// Not a breaking change: [`BatchOptions`] is unchanged.
+    #[must_use]
+    pub fn with_mixed_batches(mut self, options: MixOptions) -> Self {
+        self.mixing = Some(Mixing {
+            options: options.clamped(),
+            collector: std::sync::Arc::default(),
+        });
+        self
+    }
+
+    /// Whether batches are mixed, and how.
+    #[must_use]
+    pub fn mix_options(&self) -> Option<MixOptions> {
+        self.mixing.as_ref().map(|m| m.options)
+    }
+
     /// Whether batches are on, and how.
     #[must_use]
     pub fn batch_options(&self) -> Option<&BatchOptions> {
@@ -255,6 +315,11 @@ impl ResponsesClient {
         req: ModelRequest,
     ) -> Result<JobId, ModelError> {
         let options = self.batch_for(&req)?;
+        if let Some(mixing) = &self.mixing
+            && let Some(entry) = self.mixable(key, options, &req).await?
+        {
+            return self.join_mixed(mixing, options, entry).await;
+        }
         let line = self.batch_line(key, options, &req)?;
         if line.len() as u64 > MAX_BYTES {
             return Err(ModelError::invalid_request(
@@ -262,7 +327,7 @@ impl ResponsesClient {
             ));
         }
         let ctx = Ctx::of(&req);
-        let (body, boundary) = multipart(&line);
+        let (body, boundary) = multipart(&line, None);
         let uploaded = self
             .http
             .request_at(
@@ -304,6 +369,156 @@ impl ResponsesClient {
         Ok(JobId::new(format!("{ID_PREFIX}{batch}")))
     }
 
+    /// The entry of `req` for a mixed batch, or `None` when it takes the one-run path: a call that
+    /// names no run, or whose credentials sign nothing (an unsigned line cannot be bound to its
+    /// run), or whose signer **refuses** its line (the one-run path meets the same signer and the
+    /// call fails with its refusal; it is never dropped or sent under another run's name).
+    async fn mixable(
+        &self,
+        key: &JobKey,
+        options: &BatchOptions,
+        req: &ModelRequest,
+    ) -> Result<Option<Entry>, ModelError> {
+        let Some(run) = req.run.clone().filter(|run| !run.is_empty()) else {
+            return Ok(None);
+        };
+        let body = wire::build_request(req, false, self.options_with(None))?;
+        let body: Value = serde_json::from_slice(&body).map_err(|e| {
+            ModelError::invalid_request("request is not serializable").with_source(e)
+        })?;
+        let body = serde_json::to_vec(&body).map_err(|e| {
+            ModelError::invalid_request("request is not serializable").with_source(e)
+        })?;
+        let ctx = Ctx::of(req);
+        let proof = match self
+            .http
+            .signature_headers_at(Method::Post, &options.endpoint, ctx.post_body(&body, false))
+            .await
+        {
+            Ok(headers) => match Proof::of(&headers) {
+                Some(proof) => proof,
+                None => return Ok(None),
+            },
+            Err(error) => {
+                tracing::warn!(%error, "a run's signer refused its line of a mixed batch; it takes the one-run path");
+                return Ok(None);
+            }
+        };
+        let entry = Entry {
+            custom_id: key.as_str().to_owned(),
+            run,
+            body_sha256: crate::mixed::sha256_hex(&body),
+            body,
+            proof,
+            ctx,
+            waiters: Vec::new(),
+        };
+        if entry.body.len() as u64 > MAX_BYTES {
+            return Err(ModelError::invalid_request(
+                "the request is over the 200 MB a batch file may hold",
+            ));
+        }
+        Ok(Some(entry))
+    }
+
+    /// Put `entry` in the window that is open, and wait for the upload that carries it.
+    async fn join_mixed(
+        &self,
+        mixing: &Mixing,
+        options: &BatchOptions,
+        mut entry: Entry,
+    ) -> Result<JobId, ModelError> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        entry.waiters.push(tx);
+        let added = mixing
+            .collector
+            .add(entry, &options.endpoint, mixing.options);
+        for batch in added.flush {
+            let client = self.clone();
+            tokio::spawn(async move { client.flush_mixed(batch).await });
+        }
+        if let Some(generation) = added.timer {
+            let client = self.clone();
+            let window = mixing.options.window;
+            tokio::spawn(async move {
+                tokio::time::sleep(window).await;
+                if let Some(mixing) = &client.mixing {
+                    let batch = mixing.collector.take_window(generation);
+                    if !batch.is_empty() {
+                        client.flush_mixed(batch).await;
+                    }
+                }
+            });
+        }
+        rx.await
+            .map_err(|_| ModelError::transient("the mixed batch was abandoned before its upload"))?
+    }
+
+    /// Upload `entries` as one batch and tell each waiting run its own job id, or the failure.
+    pub(crate) async fn flush_mixed(&self, entries: Vec<Entry>) {
+        let result = self.upload_mixed(&entries).await;
+        for mut entry in entries {
+            for waiter in entry.waiters.drain(..) {
+                let answer = match &result {
+                    Ok(batch) => Ok(crate::mixed::job_id(batch, &entry.custom_id)),
+                    Err(error) => Err(crate::mixed::replicate(error)),
+                };
+                let _ = waiter.send(answer);
+            }
+        }
+    }
+
+    /// `POST /files` (the file and the manifest, signed as the first line's run) then
+    /// `POST /batches` (bound to the manifest by `metadata`). Returns the batch id.
+    async fn upload_mixed(&self, entries: &[Entry]) -> Result<String, ModelError> {
+        let (Some(options), Some(mixing), Some(first)) =
+            (self.batch.as_ref(), self.mixing.as_ref(), entries.first())
+        else {
+            return Err(ModelError::unsupported("this client does not mix batches"));
+        };
+        let upload = crate::mixed::assemble(entries, &options.endpoint, mixing.options.window)?;
+        // The uploader is the first line's run: its signature on the upload is the batch-level one,
+        // and the manifest names its run, so a verifier can require that.
+        let ctx = &first.ctx;
+        let (body, boundary) = multipart(&upload.jsonl, Some(&upload.manifest));
+        let uploaded = self
+            .http
+            .request_at(
+                Method::Post,
+                "/files",
+                &format!("multipart/form-data; boundary={boundary}"),
+                ctx.post_body(&body, false),
+            )
+            .await?;
+        let uploaded = json_body(&read_body(uploaded).await?)?;
+        let input = made_id(&uploaded, "the uploaded file")?;
+        let create = serde_json::to_vec(&json!({
+            "input_file_id": input,
+            "endpoint": options.endpoint,
+            "completion_window": "24h",
+            "metadata": { crate::mixed::MANIFEST_METADATA: upload.manifest_sha256 },
+        }))
+        .map_err(|e| ModelError::invalid_request("request is not serializable").with_source(e))?;
+        let created = self
+            .http
+            .request_at(
+                Method::Post,
+                "/batches",
+                "application/json",
+                ctx.post_body(&create, false),
+            )
+            .await
+            .inspect_err(|e| {
+                tracing::warn!(error = %e, file = %input, "a mixed batch was not created after its file was uploaded");
+            })?;
+        let created = json_body(&read_body(created).await?)?;
+        let batch = made_id(&created, "the batch")?;
+        mixing
+            .collector
+            .record(&batch, entries.iter().map(|e| e.custom_id.clone()));
+        Ok(batch)
+    }
+
     async fn get_json(&self, ctx: &Ctx, path: &str) -> Result<Value, ModelError> {
         let response = self
             .http
@@ -336,6 +551,7 @@ impl ResponsesClient {
         if !wire::valid_id(batch) {
             return Err(ModelError::not_found(format!("`{job}` is not a batch id")));
         }
+        let line = line_of(job)?;
         let ctx = Ctx::scoped(scope);
         let object = self
             .get_json(&ctx, &format!("/batches/{batch}"))
@@ -348,7 +564,8 @@ impl ResponsesClient {
             Some("cancelling" | "cancelled") => Ok(JobPoll::Cancelled),
             Some("failed") => Err(batch_failed(&object)),
             Some(status @ ("completed" | "expired")) => {
-                self.batch_answer(&ctx, &object, status == "expired").await
+                self.batch_answer(&ctx, &object, status == "expired", line.as_deref())
+                    .await
             }
             other => Err(ModelError::protocol(format!(
                 "the batch has an unknown status: {}",
@@ -363,10 +580,14 @@ impl ResponsesClient {
         ctx: &Ctx,
         batch: &Value,
         expired: bool,
+        line: Option<&str>,
     ) -> Result<JobPoll, ModelError> {
-        let wanted = batch
-            .pointer(&format!("/metadata/{KEY_METADATA}"))
-            .and_then(Value::as_str);
+        // A mixed batch's line is named by the job id; a one-run batch's by its metadata.
+        let wanted = line.or_else(|| {
+            batch
+                .pointer(&format!("/metadata/{KEY_METADATA}"))
+                .and_then(Value::as_str)
+        });
         let mut lines = Vec::new();
         for member in ["output_file_id", "error_file_id"] {
             if let Some(file) = file_id(batch, member)? {
@@ -424,6 +645,16 @@ impl ResponsesClient {
     ) -> Result<(), ModelError> {
         if !wire::valid_id(batch) {
             return Err(ModelError::not_found(format!("`{job}` is not a batch id")));
+        }
+        if let Some(line) = line_of(job)? {
+            // A mixed batch is the other runs' too: this run abandons its line, and the batch is
+            // cancelled only when this process knows every line of it is cancelled.
+            let every = self.mixing.as_ref().is_some_and(|m| {
+                m.collector.cancel_line(batch, &line) == crate::mixed::CancelRule::Batch
+            });
+            if !every {
+                return Ok(());
+            }
         }
         let ctx = Ctx::scoped(scope);
         match self

@@ -50,6 +50,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Configuration | [Release artifacts](reference/release-artifacts.md) | the image, chart, binaries and notes of a release, and their names |
 | Configuration | [Parity of the surfaces](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) | every setting and feature by surface (coder, folder agent, embedded engine, orchestrator, platform), and the gaps |
 | Errors | [Errors](reference/errors.md) | error classes, the variant-to-class tree, A2A codes and exit codes |
+| Mixed batches | [Mixed batches](reference/mixed-batches.md) | what a gateway checks of an upload that carries several runs' batch lines |
 | Rust API | [Rustdoc of the library crates](rust/adam/index.html){target="_self"} | the generated API of every library crate (published with the site); [the crate map](architecture/05-building-block-view.md#the-crate-map) says which crate does what, and each crate's README is its guide |
 | Behaviour | [The coder agent](reference/coder-agent.md) | its flow and states, the rules its tools enforce, how a run ends |
 | Behaviour | [Child runs and remote tasks](reference/child-runs.md) | how a subagent waits, and every failure interleaving |

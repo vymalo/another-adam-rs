@@ -99,6 +99,12 @@ The A2A side of this (`referenceTaskIds`) is in
 [`adam-a2a-runtime`](../adam-a2a-runtime/README.md), and the decision in
 [ADR 0003](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0003-a-new-task-continues-the-task-it-references.md).
 
+## Usage events carry the urgency of the call
+
+`UsageEvent::urgency` is `Option<CallUrgency>` (`asked`, `mechanism`, `note`; built with `UsageEvent::with_urgency`),
+`None` for an interactive call, and left out of the JSON then, so a stored or notified event of an older build reads as none.
+`UsageEvent` is `#[non_exhaustive]`: no caller breaks.
+
 ## Metrics (ANR-1449)
 
 One family, emitted at the commit: **`adam.runs`**, a counter of committed transitions, whose only label is
