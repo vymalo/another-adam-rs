@@ -1,7 +1,7 @@
 // How adam's four shared sections are put into OpenCode's words.
 //
 // The sections are adam's, and they name adam's own tools and a pull request flow. OpenCode V2 has `shell`, `read`, `write` and
-// `edit` (*verified 2026-11-17* at 2.3.0, README "OpenCode V2": `edit glob grep question read shell skill subagent write execute`; there is
+// `edit` (*verified 2026-11-17* at 2.3.0, bench/docs/opencode-v2.md: `edit glob grep question read shell skill subagent write execute`; there is
 // no `patch`), no tool that checks out a repository, checks, commits, opens a pull request or asks the person, and in this benchmark
 // nobody answers a question and the harness collects the working tree. So:
 //   * a TOOL NAME that OpenCode has is renamed (`NAMES`);
@@ -117,7 +117,7 @@ export function applyMap(template, spans = SPANS) {
 }
 
 /**
- * The `work` profile (bench/README.md, "Agent variants") also gives OpenCode the "Helpers" section: adam's two subagents are, for OpenCode,
+ * The `work` profile (bench/docs/agent-variants.md) also gives OpenCode the "Helpers" section: adam's two subagents are, for OpenCode,
  * its one `subagent` tool, so the section's body is rewritten to say the same advice about it.
  */
 export const HELPERS_SPAN = Object.freeze({

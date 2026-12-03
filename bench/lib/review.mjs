@@ -1,4 +1,4 @@
-// The blind quality review of the patches (bench/README.md, "Quality review"; decided by the owner 2026-11-20).
+// The blind quality review of the patches (bench/docs/agent-variants.md, "Quality review"; decided by the owner 2026-11-20).
 //
 // Pass or fail says whether the hidden tests passed; this says how good the change is. Every Done run's patch is read by one
 // reviewer (the configured model at reasoning `low`, three times, the median of each score kept; one rubric for every cell), which sees the task statement and the patch and

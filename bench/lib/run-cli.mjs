@@ -1,4 +1,4 @@
-// `bench pilot | confirm | run | regrade`. See bench/README.md, "Pilot and run".
+// `bench pilot | confirm | run | regrade`. See bench/docs/the-runner-pilot-and-run.md, "Pilot and run".
 //
 // The pilot is the first blocks of the plan, run with the configuration's per-run budget (its runs have the prefix `pilot.` and
 // the phase `pilot`). Its finished runs give a budget for each arm and a projection, written to `$BENCH_HOME/pilot-budget.json`;
