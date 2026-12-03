@@ -101,9 +101,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)] // a test kit asserts by unwrapping
 
 pub mod doubles;
+mod load;
 mod pass;
 mod promotion;
 mod reviewer;
+pub use load::Load;
 #[cfg(feature = "stronger")]
 pub mod stronger;
 
@@ -787,10 +789,21 @@ pub mod cases {
     ///
     /// When a writer fails or a problem is lost.
     pub async fn sixteen_writers_share_one_scope(store: DynSiMemory, _plan: Plan) {
-        let scope = std::sync::Arc::new(scope("writers"));
+        let load = crate::Load::smoke(16);
+        for round in 0..load.rounds {
+            sixteen_writers_share_one_scope_round(&store, load.workers, round).await;
+        }
+    }
+
+    async fn sixteen_writers_share_one_scope_round(
+        store: &DynSiMemory,
+        workers: usize,
+        round: usize,
+    ) {
+        let scope = std::sync::Arc::new(scope(&format!("writers-{round}")));
         let mut writers = Vec::new();
-        for i in 0..16 {
-            let store = std::sync::Arc::clone(&store);
+        for i in 0..workers {
+            let store = std::sync::Arc::clone(store);
             let scope = std::sync::Arc::clone(&scope);
             writers.push(tokio::spawn(async move {
                 store
@@ -807,7 +820,7 @@ pub mod cases {
         }
         assert_eq!(
             store.recall(&scope).await.unwrap().len(),
-            16,
+            workers,
             "every writer's problem is there"
         );
     }
@@ -1363,10 +1376,21 @@ pub mod lesson_cases {
     ///
     /// When a writer fails or a lesson is lost.
     pub async fn sixteen_writers_share_one_audience(memory: DynMemory, _plan: LessonPlan) {
-        let audience = std::sync::Arc::new(audience("writers"));
+        let load = crate::Load::smoke(16);
+        for round in 0..load.rounds {
+            sixteen_writers_share_one_audience_round(&memory, load.workers, round).await;
+        }
+    }
+
+    async fn sixteen_writers_share_one_audience_round(
+        memory: &DynMemory,
+        workers: usize,
+        round: usize,
+    ) {
+        let audience = std::sync::Arc::new(audience(&format!("writers-{round}")));
         let mut writers = Vec::new();
-        for i in 0..16 {
-            let memory = std::sync::Arc::clone(&memory);
+        for i in 0..workers {
+            let memory = std::sync::Arc::clone(memory);
             let audience = std::sync::Arc::clone(&audience);
             writers.push(tokio::spawn(async move {
                 memory
@@ -1380,7 +1404,7 @@ pub mod lesson_cases {
         }
         assert_eq!(
             memory.recall(&audience).await.unwrap().len(),
-            16,
+            workers,
             "every writer's lesson is there"
         );
     }
@@ -2378,10 +2402,14 @@ pub mod evidence_cases {
     /// # Panics
     ///
     /// When a writer fails or a record is lost.
-    pub async fn sixteen_writers_share_one_scope(evidence: DynEvidence, _plan: EvidencePlan) {
+    pub async fn sixteen_writers_share_one_scope(evidence: DynEvidence, plan: EvidencePlan) {
+        // The workers scale; the rounds do not: a store holds one scope, which the plan bounds, so a second round
+        // would meet `EvidenceFull` (the races of `evidence_races!` hold that bound under writers).
+        let bound = plan.settings.limits.records_per_scope;
+        let workers = crate::Load::smoke(16).workers.min(bound);
         let audience = std::sync::Arc::new(audience("writers"));
         let mut writers = Vec::new();
-        for i in 0..16 {
+        for i in 0..workers {
             let evidence = std::sync::Arc::clone(&evidence);
             let audience = std::sync::Arc::clone(&audience);
             writers.push(tokio::spawn(async move {
@@ -2400,7 +2428,7 @@ pub mod evidence_cases {
         }
         assert_eq!(
             evidence.gather(at(0)).await.unwrap().len(),
-            16,
+            workers,
             "every writer's record is there"
         );
     }

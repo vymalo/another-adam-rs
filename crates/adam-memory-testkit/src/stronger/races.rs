@@ -77,38 +77,7 @@ impl<T: Clone> Pair<T> {
     }
 }
 
-/// How hard a case pushes.
-#[derive(Clone, Copy, Debug)]
-pub struct Load {
-    /// Tasks started together in a round. More than a pool's connections on purpose.
-    pub workers: usize,
-    /// Rounds of a case.
-    pub rounds: usize,
-}
-
-impl Load {
-    /// The default load: 32 workers, 20 rounds.
-    pub const DEFAULT: Load = Load {
-        workers: 32,
-        rounds: 20,
-    };
-
-    /// The load of the environment (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`).
-    #[must_use]
-    pub fn from_env() -> Self {
-        fn read(name: &str, default: usize) -> usize {
-            std::env::var(name)
-                .ok()
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .filter(|n| *n > 0)
-                .unwrap_or(default)
-        }
-        Self {
-            workers: read("ADAM_TEST_RACE_WORKERS", Self::DEFAULT.workers).max(2),
-            rounds: read("ADAM_TEST_RACE_ROUNDS", Self::DEFAULT.rounds),
-        }
-    }
-}
+pub use crate::load::Load;
 
 /// Always available: the hook of a suite that needs no server.
 #[must_use]
