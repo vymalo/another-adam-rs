@@ -230,8 +230,7 @@ fn a_default_in_the_table_is_what_the_parser_assumes() {
 // ---- the reference page ----
 
 fn reference() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/reference/environment.md");
-    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    testkit::reference_page(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
 }
 
 /// Every upper-case name in backticks in the page.

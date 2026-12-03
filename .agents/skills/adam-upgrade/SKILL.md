@@ -185,4 +185,4 @@ https://github.com/vymalo/another-adam-rs/blob/main/.agents/docs/README.md (ADR 
 
 * `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/README.md` (every behaviour decision in one line, each with a dated status), `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md`.
 * `adam-store-adapter`, `adam-embed`, `adam-coder-deploy`, `adam-a2a-extensions`.
-* https://github.com/vymalo/another-adam-rs/tree/main/docs/decisions
+* https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions

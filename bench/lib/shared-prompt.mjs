@@ -6,7 +6,7 @@
 // their order. Only the two numbers a section reads from the file's own front matter (`{{max_check_cycles}}` and
 // `{{scratch_check_cycles}}`) are filled in, with the defaults the file itself gives, as adam does.
 //
-// Which sections are shared is a table (`SECTIONS`), decided by a person and recorded in bench/README.md and ADR 0048. A section the
+// Which sections are shared is a table (`SECTIONS`), decided by a person and recorded in bench/docs/the-shared-system-prompt.md and ADR 0048. A section the
 // table does not know is an error: a new revision of the pin that adds or renames a section must be decided before it is run.
 import { localGit } from './grade.mjs';
 import { HELPERS_SPAN, SPANS, applyMap } from './prompt-map.mjs';

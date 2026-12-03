@@ -15,6 +15,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -273,6 +274,33 @@ pub fn defaults_equal_the_parsers(
 }
 
 // ---- Slice C3: the schema, its golden and the examples ----
+
+/// The reference page of the variables as one text: `docs/reference/environment.md` under `repo`, then each
+/// page of `docs/reference/environment/`, in file-name order, which is the order of its sections.
+///
+/// # Panics
+///
+/// When a page cannot be read.
+pub fn reference_page(repo: &Path) -> String {
+    let read = |path: &Path| {
+        std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+    };
+    let dir = repo.join("docs/reference/environment");
+    let mut pages: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.extension().is_some_and(|x| x == "md"))
+                .collect()
+        })
+        .unwrap_or_default();
+    pages.sort();
+    std::iter::once(repo.join("docs/reference/environment.md"))
+        .chain(pages)
+        .map(|p| read(&p))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
 
 /// The one-sentence meaning of each variable on the reference page, from `## Both binaries` to
 /// `## The run signer` (the tables of the two agents; the first row that names a variable wins):

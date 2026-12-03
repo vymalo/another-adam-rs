@@ -5,7 +5,7 @@
 //
 //   cd <clone> && opencode run --standalone --format json --model bench/bench-model --auto --title <run> < instruction.md
 //
-// Verified 2026-11-17 against the pinned 2.3.0 binary and a local OpenAI-compatible stub (bench/README.md, "OpenCode
+// Verified 2026-11-17 against the pinned 2.3.0 binary and a local OpenAI-compatible stub (bench/docs/opencode-v2.md, "OpenCode
 // V2"): `run` has no `--dir` and `--standalone` makes it use a private server; the statement on stdin reaches the model
 // byte for byte; `--title` removes the extra title-generation call; `step_finish` carries `tokens` {input, output,
 // reasoning, cache: {read, write}} and `cost`; the export is `opencode session export <session>`; `run` waits for the
