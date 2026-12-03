@@ -85,11 +85,11 @@ and `dev/p2-measure.sh` quotes the disk side. The before/after numbers are in
 
 ## Adding a backend
 
-Implement `Store` and add one line: `adam_store_testkit::store_conformance!(make_store);` (and
-`adam_store_testkit::blob_conformance!(make_store);` when it keeps blobs,
-`adam_store_testkit::body_conformance!(make_store);` when it keeps bodies, and
-`adam_store_testkit::worker_leases_conformance!(make_store);` when it implements
-`release_worker_leases`, which defaults to a no-op). A new `Notifier` runs
+Implement `Store` and add one line: `adam_store_testkit::store_conformance!(make_store);`. Add
+`adam_store_testkit::blob_conformance!(make_store);` when it keeps blobs, and
+`adam_store_testkit::body_conformance!(make_store);` when it keeps bodies. Add
+`adam_store_testkit::worker_leases_conformance!(make_store);` when it implements `release_worker_leases`, which
+defaults to a no-op. A new `Notifier` runs
 `adam_notify_testkit::notifier_conformance!(make_pair);` (the Postgres one needs `ADAM_TEST_POSTGRES_URL`, a
 superuser, for its reconnect test). See [Store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend).
 

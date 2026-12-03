@@ -137,5 +137,5 @@ The result, *to be filled from the owner's runs*:
 ## Where the epics' own figures are
 
 [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) compares surfaces, not speed. The speed claims live in the epic (sys#345)
-and in adam ADR 0048 (the bench); this page is the place their numbers are meant to be reproduced
-from, so a change to a figure is a change here first.
+and in adam ADR 0048 (the bench). This page is where their numbers are meant to be reproduced
+from. A change to a figure is a change here first.
