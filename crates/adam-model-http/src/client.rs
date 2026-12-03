@@ -221,6 +221,23 @@ impl HttpEndpoint {
         self.request(Method::Post, "", post).await
     }
 
+    /// [`post`](Self::post) for a call made on a cheaper service tier (flex, spot, ADR 0098
+    /// slice D7): an answer that says the tier has **no capacity** is
+    /// [`ModelError::NoCapacity`] and not [`ModelError::RateLimited`]. That is a `503`, or a `429`
+    /// whose body speaks of capacity ([`no_capacity`](errors::no_capacity)), and only when the
+    /// refusal carries no problem type of the gateway's own (a gateway's refusal is its own, and
+    /// parks or fails as [`post`](Self::post) says). Any other status is mapped as `post` maps it,
+    /// so an ordinary rate limit stays one.
+    ///
+    /// # Errors
+    ///
+    /// A classed [`ModelError`].
+    pub async fn post_tier(&self, post: Post<'_>) -> Result<reqwest::Response, ModelError> {
+        let url = self.url.clone();
+        self.send_to(url, Method::Post, "application/json", post, true)
+            .await
+    }
+
     /// [`post`](Self::post) for another call on the same endpoint: `method` on the endpoint's URL
     /// followed by `suffix` (`/resp_1`, `/resp_1/cancel`, `/resp_1?stream=true&starting_after=7`),
     /// with the same credentials, signing, `401` retry and status mapping. The caller makes sure
@@ -237,7 +254,8 @@ impl HttpEndpoint {
         post: Post<'_>,
     ) -> Result<reqwest::Response, ModelError> {
         let url = format!("{}{suffix}", self.url);
-        self.send_to(url, method, "application/json", post).await
+        self.send_to(url, method, "application/json", post, false)
+            .await
     }
 
     /// [`request`](Self::request) for another resource of the same API: `method` on the base URL
@@ -257,7 +275,7 @@ impl HttpEndpoint {
         post: Post<'_>,
     ) -> Result<reqwest::Response, ModelError> {
         let url = format!("{}{path}", self.base);
-        self.send_to(url, method, content_type, post).await
+        self.send_to(url, method, content_type, post, false).await
     }
 
     async fn send_to(
@@ -266,6 +284,7 @@ impl HttpEndpoint {
         method: Method,
         content_type: &str,
         post: Post<'_>,
+        tier: bool,
     ) -> Result<reqwest::Response, ModelError> {
         let body = match method {
             Method::Get => Bytes::new(),
@@ -350,6 +369,9 @@ impl HttpEndpoint {
             let refusal = Refusal::new(status.as_u16())
                 .with_problem(errors::problem_type(content_type.as_deref(), &text))
                 .with_retry_after(retry_after);
+            if tier && refusal.slug().is_none() && errors::no_capacity(status.as_u16(), &text) {
+                return Err(ModelError::NoCapacity { retry_after });
+            }
             let park = self.credentials.parks(&refusal);
             // A `402` is the person's usage limit reached for the model the call named, whatever the
             // gateway called it (`over_limit`, `model_locked`, or no problem document): a run with

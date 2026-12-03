@@ -79,6 +79,7 @@ function report(argv, env) {
     const config = loadConfig({ env });
     opts.modelLabel = config.modelLabel;
     opts.capMicro = config.capMicro;
+    opts.mechanismPrices = config.mechanismPrices;
     if (opts.showModelId) opts.modelId = config.modelId;
   } else if (opts.showModelId) {
     throw new ConfigError('--show-model-id', 'needs the configuration, which holds the model id');

@@ -70,6 +70,7 @@ pub struct MockModel {
     endpoint: Option<String>,
     jobs: Option<Arc<crate::MockJobs>>,
     batches: bool,
+    tier: bool,
 }
 
 impl std::fmt::Debug for MockModel {
@@ -164,6 +165,16 @@ impl MockModel {
         self
     }
 
+    /// Serve [`Urgency::Deferred`](crate::Urgency::Deferred) by a service tier
+    /// ([`Mechanism::Tier`](crate::Mechanism::Tier)): one request through `complete` or `stream`,
+    /// no job. The request carries the urgency; a scripted response may carry the note of its own
+    /// fallback.
+    #[must_use]
+    pub fn serving_tier(mut self) -> Self {
+        self.tier = true;
+        self
+    }
+
     /// Wrap into a [`DynModel`].
     pub fn into_dyn(self) -> DynModel {
         Arc::new(self)
@@ -245,7 +256,10 @@ impl ModelClient for MockModel {
     }
 
     fn serves(&self, _model: &str) -> crate::Serves {
-        let serves = crate::Serves::interactive_only();
+        let mut serves = crate::Serves::interactive_only();
+        if self.tier {
+            serves = serves.and(crate::MechanismSupport::new(crate::Mechanism::Tier));
+        }
         let Some(jobs) = &self.jobs else {
             return serves;
         };

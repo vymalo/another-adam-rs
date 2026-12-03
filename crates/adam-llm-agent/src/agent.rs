@@ -1512,8 +1512,14 @@ impl From<ModelError> for ModelFailure {
 }
 
 /// How a turn's call is made: the job it parks on, if any; the note its usage report carries; the
-/// peak hours it waits out before calling, if it is served off-peak (slice D8).
-type CallPlan = (Option<JobPlan>, Option<UrgencyNote>, Option<PeakHours>);
+/// urgency the request carries to the client (a tier's, slice D7); the peak hours it waits out
+/// before calling, if it is served off-peak (slice D8).
+type CallPlan = (
+    Option<JobPlan>,
+    Option<UrgencyNote>,
+    Urgency,
+    Option<PeakHours>,
+);
 
 /// How the model call of one turn is made as a provider job ([`crate::model_job`]).
 struct JobPlan {
@@ -1689,6 +1695,19 @@ impl JobPlan {
             seen,
             poll_after_ms: None,
         }))
+    }
+}
+
+/// The note a call's usage report carries: the client's own (a tier that had no capacity and made
+/// the call again without it) wins over the resolution's, which only says what was chosen before
+/// the call; when both speak, the client's note keeps what the call first asked for.
+fn noted(client: Option<UrgencyNote>, resolved: Option<UrgencyNote>) -> Option<UrgencyNote> {
+    match (client, resolved) {
+        (Some(mut client), Some(resolved)) => {
+            client.asked = resolved.asked;
+            Some(client)
+        }
+        (client, resolved) => client.or(resolved),
     }
 }
 
@@ -3913,24 +3932,37 @@ impl LlmAgent {
                     policy: self.urgency_policy,
                 }),
                 None,
+                Urgency::Interactive,
                 None,
             ));
         }
         let asked = self.urgency_of(ctx, state);
         if asked == Urgency::Interactive {
-            return Ok((None, None, None));
+            return Ok((None, None, Urgency::Interactive, None));
         }
         let serves = self.model.serves(alias);
         let resolution = adam_model::resolve(asked, &serves, &self.urgency_policy)?;
         resolution.log();
         let note = resolution.note();
         if resolution.mechanism() == Mechanism::Stream {
-            return Ok((None, note, None));
+            return Ok((None, note, Urgency::Interactive, None));
+        }
+        // A tier is one request through `complete` or `stream`, so no job and no park: the request
+        // carries the urgency and the client does the rest (it retries no capacity within its
+        // budget and falls back by itself, with its own note; ADR 0098 slice D7).
+        if resolution.mechanism() == Mechanism::Tier {
+            return Ok((None, note, resolution.served, None));
         }
         // Off-peak (ADR 0098, slice D8): an ordinary call, made once the peak hours are over; the
-        // caller parks the run until then when `now` is inside them.
+        // caller parks the run until then when `now` is inside them. The call itself is made as an
+        // interactive one: waiting is the mechanism, so no tier is asked of the client as well.
         if resolution.mechanism() == Mechanism::OffPeak {
-            return Ok((None, note, resolution.support.peak_hours));
+            return Ok((
+                None,
+                note,
+                Urgency::Interactive,
+                resolution.support.peak_hours,
+            ));
         }
         if self.model.jobs().is_none() {
             return Err(ModelError::unsupported(format!(
@@ -3948,6 +3980,7 @@ impl LlmAgent {
                 policy: self.urgency_policy,
             }),
             note,
+            Urgency::Interactive,
             None,
         ))
     }
@@ -4437,16 +4470,17 @@ impl LlmAgent {
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
         // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
-        let (job_plan, urgency_note, peak_hours) = match self.job_plan(ctx, state, &live_alias) {
-            Ok(plan) => plan,
-            Err(error) => {
-                return Ok((
-                    Flow::Fail(format!("model call failed: {error}")),
-                    None,
-                    None,
-                ));
-            }
-        };
+        let (job_plan, urgency_note, served_urgency, peak_hours) =
+            match self.job_plan(ctx, state, &live_alias) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    return Ok((
+                        Flow::Fail(format!("model call failed: {error}")),
+                        None,
+                        None,
+                    ));
+                }
+            };
         // A deferred call served by waiting for off-peak hours (slice D8): inside the peak hours the
         // run does not call. It parks with the start of the next off-peak time as its wake time,
         // which is the run's due time (ADR 0060). `now` is the journaled clock, so a replay
@@ -4652,6 +4686,10 @@ impl LlmAgent {
                 // that fails records nothing and never fails the call. No image is recorded: the
                 // images are in the messages, never in the system prompt or the tools.
                 let pending = crate::request::Pending::of(&blob_writer, turn, &request);
+                // A call served by a tier says so to the client; any other call is as it was built.
+                if job_plan.is_none() {
+                    request.urgency = served_urgency;
+                }
                 let recording = async {
                     match pending {
                         Some(pending) => pending.store(&blob_writer, known_request.as_ref()).await,
@@ -4682,7 +4720,7 @@ impl LlmAgent {
                         Ok((answer, answered_seen)) => (answer, answered_seen),
                         Err(failure) => return Err(failure),
                     };
-                    answer.usage.urgency = urgency_note;
+                    answer.usage.urgency = noted(answer.usage.urgency, urgency_note);
                     span.record("input_tokens", answer.usage.input_tokens);
                     span.record("output_tokens", answer.usage.output_tokens);
                     crate::metrics::record_model_call(
@@ -4748,7 +4786,8 @@ impl LlmAgent {
                 // started are the turn's to settle (their steps are written only after it).
                 *slot.lock().await = Some(early);
                 let mut streamed = streamed.map_err(ModelFailure::from)?;
-                streamed.response.usage.urgency = urgency_note;
+                streamed.response.usage.urgency =
+                    noted(streamed.response.usage.urgency, urgency_note);
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
                     &alias,
