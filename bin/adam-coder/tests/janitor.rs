@@ -59,7 +59,7 @@ fn workspace_dir(fx: &Fixture, run: &str) -> std::path::PathBuf {
 }
 
 /// A finished run whose workspace holds unpushed work keeps it: a scratch project has no remote, so
-/// every commit in it is unpushed, and the sweep never removes it ([ADR 0065](../../docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+/// every commit in it is unpushed, and the sweep never removes it ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 /// decision 7, "it never removes a workspace that holds unpushed work"). The repository beside the
 /// project stays too: the workspace is kept whole. A finished run with nothing unpushed still goes,
 /// so this test cannot pass by the sweep doing nothing.
