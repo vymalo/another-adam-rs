@@ -85,23 +85,20 @@ impl MixOptions {
     }
 }
 
-/// The signature headers a run's credentials gave for its own line: what a verifier checks as it
+/// The person's pair a run's credentials gave for its own line: what a verifier checks as it
 /// checks the headers of a direct `POST` of that body.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proof {
-    /// `Turn-Signature`: a detached `COSE_Sign1` over the run, `POST`, the endpoint, the SHA-256 of the
-    /// line's body and the prompt's nonce.
-    pub turn_signature: String,
-    /// `Prompt-Statement`, when the run has one.
-    pub prompt_statement: Option<String>,
-    /// `Prompt-User-Signature`, when the run has one.
-    pub prompt_user_signature: Option<String>,
+    /// `Prompt-User-Signature`: the person's envelope.
+    pub prompt_user_signature: String,
+    /// `Prompt-Binding`: the base64url CBOR preimage of the envelope's payload.
+    pub prompt_binding: String,
 }
 
 impl Proof {
     /// The proof in `headers` (the output of
     /// [`HttpEndpoint::signature_headers_at`](adam_model_http::HttpEndpoint::signature_headers_at)),
-    /// or `None` when none is a `Turn-Signature`: a run with no signer.
+    /// or `None` when it lacks either header: a run with no pair.
     pub(crate) fn of(headers: &[(String, String)]) -> Option<Self> {
         let find = |name: &str| {
             headers
@@ -110,21 +107,16 @@ impl Proof {
                 .map(|(_, v)| v.clone())
         };
         Some(Self {
-            turn_signature: find(adam_model::TURN_SIGNATURE_HEADER)?,
-            prompt_statement: find(adam_model::PROMPT_STATEMENT_HEADER),
-            prompt_user_signature: find(adam_model::PROMPT_USER_SIGNATURE_HEADER),
+            prompt_user_signature: find(adam_model::PROMPT_USER_SIGNATURE_HEADER)?,
+            prompt_binding: find(adam_model::PROMPT_BINDING_HEADER)?,
         })
     }
 
     fn to_json(&self) -> Value {
-        let mut proof = json!({ "turn_signature": self.turn_signature });
-        if let Some(statement) = &self.prompt_statement {
-            proof["prompt_statement"] = json!(statement);
-        }
-        if let Some(user) = &self.prompt_user_signature {
-            proof["prompt_user_signature"] = json!(user);
-        }
-        proof
+        json!({
+            "prompt_user_signature": self.prompt_user_signature,
+            "prompt_binding": self.prompt_binding,
+        })
     }
 }
 
@@ -350,15 +342,13 @@ fn parse_manifest(bytes: &[u8]) -> Result<Manifest, ManifestError> {
         .ok_or_else(|| bad("`lines`"))?
     {
         let proof = entry.get("proof").ok_or_else(|| bad("`proof`"))?;
-        let optional = |member: &str| proof.get(member).and_then(Value::as_str).map(str::to_owned);
         lines.push(ManifestLine {
             custom_id: text(entry, "custom_id")?,
             run: text(entry, "run")?,
             body_sha256: text(entry, "body_sha256")?,
             proof: Proof {
-                turn_signature: text(proof, "turn_signature")?,
-                prompt_statement: optional("prompt_statement"),
-                prompt_user_signature: optional("prompt_user_signature"),
+                prompt_user_signature: text(proof, "prompt_user_signature")?,
+                prompt_binding: text(proof, "prompt_binding")?,
             },
         });
     }
@@ -629,9 +619,8 @@ mod tests {
             body: body.as_bytes().to_vec(),
             body_sha256: sha256_hex(body.as_bytes()),
             proof: Proof {
-                turn_signature: format!("sig-{run}"),
-                prompt_statement: None,
-                prompt_user_signature: None,
+                prompt_user_signature: format!("sig-{run}"),
+                prompt_binding: format!("bind-{run}"),
             },
             ctx: Ctx::of(&ModelRequest::new("m")),
             waiters: Vec::new(),

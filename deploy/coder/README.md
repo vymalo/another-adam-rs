@@ -5,8 +5,8 @@ default) or as a front Deployment plus a worker StatefulSet (`topology: split`),
 own CloudNativePG database or an existing one (see [Database](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#database)), for the `netcup-k8s`
 cluster.
 
-The image (`docker/coder/Dockerfile`) carries seven static binaries — `adam-coder`, `adam-agent`, `adam-kube-exec`,
-`adam-egress`, `adam-git-sandbox`, `adam-git` and `run-signer` — built for `x86_64-unknown-linux-musl` with `mimalloc` as the
+The image (`docker/coder/Dockerfile`) carries six static binaries — `adam-coder`, `adam-agent`, `adam-kube-exec`,
+`adam-egress`, `adam-git-sandbox` and `adam-git` — built for `x86_64-unknown-linux-musl` with `mimalloc` as the
 allocator ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 11), so they start in any x86-64 Linux image whatever its C library. The runtime base is still the
 `workspace` image, and the paths are unchanged (`/usr/local/bin`).
@@ -46,18 +46,14 @@ are release-please's, and move with the crates' version
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
-## Signing: the plain image and the signed image
+## Signing is the person's, not the chart's
 
-Model-call signing is a **build**, not a switch. The default `image.repository` (`.../coder`) does not sign and exits 78
-on any `TURN_SIGNING_*` or `RUN_CERT_*` setting; `image.signedRepository` (`.../coder-signed`, the same release, built with
-`--features signing`) signs every model call in process and exits 78 unless exactly one signing source is set. The chart
-renders **the signed repository, with the same `image.tag`,** in every container of the coder's own image when the
-deployment signs: `externalSecrets.properties.turnSigningKey` or `turnSigning.generate.enabled` (the turn key), or a
-`TURN_SIGNING_*`, `TURN_VERIFY_*` or `RUN_CERT_*` variable in `config.extraEnv` (a certificate for each run has no chart
-value of its own). It does this by itself rather than refusing, because the only image that can start with those settings
-is the signed one; it refuses to render two sources (the turn key and a `RUN_CERT_*` variable) and an empty
-`image.signedRepository` beside a signing setting. A deployment that signs nothing renders the plain image, byte for byte as
-before. A deployment that mirrors the image sets both repositories.
+adam signs no model call (the owner's decision of 2026-12-03), so the chart has no signing value. The image is one:
+`image.repository` and `image.tag`. The chart **refuses to render** the values that used to turn signing on:
+`turnSigning.*`, `externalSecrets.properties.turnSigningKey`, `externalSecrets.properties.turnVerifyKeys`,
+`image.signedRepository`, and a `TURN_SIGNING_*`, `TURN_VERIFY_*` or `RUN_CERT_*` variable in `config.extraEnv`. A
+deployment that set none of them renders the same manifests as before. The person's signature reaches the model
+gateway as two headers, taken from the message (see [the model calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#model-calls-carry-the-persons-signature-not-adams)).
 
 ## Where a run's commands run
 
@@ -80,8 +76,6 @@ removed the container engine this chart never turned on; a deployment that still
 | `A2A_BEARER_TOKENS` | `adam_coder_a2a_bearer_tokens` (comma-separated) | roles that serve A2A (`all`, `control-plane`): the front with `topology: split`, not the worker |
 | `SEARCH_MCP_TOKEN` | `search_mcp_token` (`externalSecrets.properties.searchMcpToken`) | roles that run workers, only with `mcp.websearch.url` set, see [Extra MCP servers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#extra-mcp-servers-web-search-and-context7) |
 | `CONTEXT7_API_KEY` | `context7_api_key` (`externalSecrets.properties.context7ApiKey`) | roles that run workers, only with `mcp.context7.enabled`, same section |
-| `TURN_SIGNING_KEY_FILE` | `turn_signing_key` (`externalSecrets.properties.turnSigningKey`) | **every role**: the key is mounted as a file, not a variable, see [The turn key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-turn-key) |
-| `TURN_VERIFY_KEYS_FILE` | `turn_verify_keys` (`externalSecrets.properties.turnVerifyKeys`) | every role, only with the turn key and a verify set, same section |
 
 `MODEL_BASE_URL` is a secret only by choice: the default is a literal from `config.modelBaseUrl`. With `config.role=control-plane` the chart renders neither `MODEL_API_KEY` nor `GITHUB_TOKEN`,
 in the pod or in the `ExternalSecret`, and `externalSecrets.properties.modelApiKey` and
@@ -96,7 +90,6 @@ environment variable it reads it from).
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md):
 
 - [Settings are a file](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#settings-are-a-file)
-- [The turn key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-turn-key)
 - [The model gateway's URL from the secret](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-model-gateways-url-from-the-secret)
 - [Model authentication](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#model-authentication)
 - [The model's reasoning](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-models-reasoning)

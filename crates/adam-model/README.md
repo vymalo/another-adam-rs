@@ -113,9 +113,19 @@ reached whatever the slug:
 |---|---|
 | `unauthenticated`, `run_not_bound`, `lease_expired` | `OnTimer(FIRST_PARK)` |
 | any `402` (`over_limit`, `model_locked`, or no problem document) | `UntilWoken` |
+| `prompt_expired` | `UntilWoken`: the run waits for the person's next signed message |
+| `prompt_signature_invalid`, `prompt_signature_required` | `No` |
 | `rate_limited`, `unavailable` | `OnTimer` of `Retry-After`, clamped to `FIRST_PARK ..= MAX_PARK` |
 | none (`ProblemType::Absent`), on a `401` or `403` | `OnTimer(FIRST_PARK)`, as `unauthenticated` (*unverified* that an edge's denial has no problem body) |
 | `model_locked` on another status, another slug, a `type` that cannot be read (`ProblemType::Unreadable`), none on another status | `No` |
+
+## The person's signature
+
+adam signs no model call (the owner's decision of 2026-12-03). `PromptStatement { user, binding }` is the person's COSE
+envelope and the base64url CBOR preimage of its payload, as the message brought them (`PromptStatement::new`; its
+`Debug` hides both). `InjectedRun` sends them byte for byte on every call of the run as `Prompt-User-Signature` (at most
+8 KiB) and `Prompt-Binding` (at most 1 KiB), beside `X-Run-Id`; a newer message's pair replaces the old one. The
+gateway verifies; this crate checks only shape and size (`NotAPromptStatement` names the member, never its value).
 
 ## Features and environment
 

@@ -84,6 +84,14 @@ wire with no change here. An interactive call has no member and its report is th
 (the extension URI stays `usage/v1`; a reader that names the members it knows ignores it). Tests: `src/usage.rs`
 (`an_interactive_call_has_no_urgency_member_*`, `a_downgraded_call_says_the_note_*`, `the_event_round_trips_*`).
 
+## The prompt statement (`prompt-statement/v1`)
+
+A message that activated the extension may carry `{"user": "<envelope>", "binding": "<preimage>"}` in its metadata (both
+required; the old shape with a `statement` member is refused, ADR 0104). The run keeps the pair, a steer or a new message
+of the task that brings one replaces it, and every model call of the run sends it as `Prompt-User-Signature` and
+`Prompt-Binding`. Tests: `tests/prompt_statement.rs`. The entry and its refusals:
+[Extensions](../../docs/reference/extensions.md#the-prompt-statement-entry).
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md):

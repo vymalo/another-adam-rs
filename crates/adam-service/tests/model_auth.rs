@@ -1,9 +1,6 @@
 //! `MODEL_AUTH=injector` and `MODEL_CA_FILE` (ADR 0067), from the variable to the wire:
 //! `ModelConfig::parse`, then `client()`, then a request to a local server that keeps the head it
 //! was sent, or a TLS server whose certificate a test CA signed.
-// A build with the `signing` feature signs every call, so a call must name its run and a worker needs a
-// signing source: these tests are about the unsigned wire, and the signed one is `tests/signing.rs`.
-#![cfg(not(feature = "signing"))]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::collections::HashMap;

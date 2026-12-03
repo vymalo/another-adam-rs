@@ -44,8 +44,7 @@ commands and the evidence. Checked at `257175c` on 2026-11-26. The skill for a r
 | Claim on the page for people | Where it is true |
 |---|---|
 | the image is pushed after the smoke tests, then `image.tag` is bumped | `.github/workflows/coder.yml`; `docs/how-to/deploy-the-coder.md` "How a change reaches the chart" |
-| the chart only knows `image.tag` | `deploy/coder/values.yaml:15-19` (and `image.signedRepository`, `:13`) |
-| a deployment that signs moves to `coder-signed` | `deploy/coder/templates/_helpers.tpl` (`coder.signing`, `coder.image`), `_validate.tpl` (two sources, an empty `image.signedRepository`), `deploy/coder/tests/render-check.sh` ("Model-call signing is a build"); the build rule is `crates/adam-service/src/config.rs` (`check_signing_settings`), proved by `an_unsigned_build_refuses_every_signing_setting` and `a_signed_build_takes_exactly_one_signing_source` |
+| the chart only knows `image.tag` | `deploy/coder/values.yaml` (`image.repository`, `image.tag`); a retired signing value is refused by `_validate.tpl`, shown by `deploy/coder/tests/render-check.sh` ("signing is gone") |
 | every role migrates at start, after a connection check | `crates/adam-service/src/serve.rs:103-115` (`ChosenStore::ready`) and `:889-891` (its call); SQLite and MongoDB migrate when chosen, `:678` and `:705` |
 | a failed migration exits by its class (69 for an unreachable store) | `crates/adam-service/src/exit.rs:91-92` (`Connect` and `Migrate` add no code; the cause next in the chain decides, by class), test at `:187` |
 | PostgreSQL schema version 6, MongoDB 5, SQLite 1 | `crates/adam-store-postgres/src/lib.rs:89`, `crates/adam-store-mongodb/src/lib.rs:113`, `crates/adam-store-sqlite/src/lib.rs:69` |

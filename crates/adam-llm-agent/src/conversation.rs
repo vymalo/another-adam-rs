@@ -59,20 +59,31 @@ pub(crate) fn parse_model_run(payload: &Value) -> Option<RunId> {
     serde_json::from_value(payload.get(MODEL_RUN_KEY)?.clone()).ok()
 }
 
-/// The key of an inbound payload that carries the prompt statement and the person's envelope
-/// (`prompt-statement/v1`, [ADR 0077]): `{"statement": "<JWS>", "user"?: "<JWS>"}`. The A2A front
+/// The key of an inbound payload that carries the person's envelope and its binding
+/// (`prompt-statement/v1`, ADR 0104): `{"user": "<envelope>", "binding": "<binding>"}`. The A2A front
 /// writes it from a message whose request activated the extension (and removes it otherwise), and
 /// [`ToolCtx::start_child`](crate::ToolCtx::start_child) and the session tools write the run's own
 /// into a child's or a round's first message. The run keeps it in
 /// [`Conversation::prompt_statement`], never in its context.
-///
-/// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
 pub const PROMPT_STATEMENT_KEY: &str = "prompt_statement";
 
 /// The values named by [`PROMPT_STATEMENT_KEY`] in an inbound payload, when they are there and
 /// valid ([`PromptStatement`](adam_model::PromptStatement) checks them again).
 pub(crate) fn parse_prompt_statement(payload: &Value) -> Option<adam_model::PromptStatement> {
     serde_json::from_value(payload.get(PROMPT_STATEMENT_KEY)?.clone()).ok()
+}
+
+/// The pair a stored state holds, or `None` when it holds one of the first shape (a `statement`
+/// member, ADR 0077): such a state still loads, and the run sends no pair until the person's next
+/// signed message brings one (the gateway refuses the calls in between).
+fn lenient_prompt_statement<'de, D>(
+    deserializer: D,
+) -> Result<Option<adam_model::PromptStatement>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<Value> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 /// The key of the payload of a child's first message that names the step of the **root** run the
@@ -1019,17 +1030,21 @@ pub struct Conversation {
     /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_run: Option<RunId>,
-    /// The prompt statement and the person's envelope every model call of this run carries
-    /// ([`ModelRequest::prompt_statement`](adam_model::ModelRequest::prompt_statement), [ADR 0077]):
+    /// The person's envelope and its binding, which every model call of this run carries
+    /// ([`ModelRequest::prompt_statement`](adam_model::ModelRequest::prompt_statement), ADR 0104):
     /// set by the message the run starts with, **replaced** by a later message of the task that
     /// brings new ones and **kept** by one that brings none. A child run and a session's round start
     /// with their parent's. Not in [`context`](Self::context), so no tool reads it; its `Debug`
     /// holds no value. Part of the durable state, so a restart or another worker sends the same; a
     /// run that continues another (a later task) does not inherit it. Absent from state written
-    /// before it existed, and not written while it is `None`.
-    ///
-    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// before it existed, and not written while it is `None`. State written with the first shape
+    /// (a `statement` member, ADR 0077) reads as absent: the gateway then refuses the call and the
+    /// run waits for the person's next signed message.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_prompt_statement"
+    )]
     pub prompt_statement: Option<adam_model::PromptStatement>,
     /// The step of the [`root_run`](Self::root_run) this child run works under: the root's call that
     /// started the child (`tool:<call id>`), put in the child's first message by the tool that started it
@@ -2254,6 +2269,21 @@ mod tests {
             note: format!("what {loader} is for"),
             note_is_server: false,
         }
+    }
+
+    /// A state stored with the first shape of the person's pair (a `statement` member) still loads,
+    /// with no pair; one of the current shape keeps it (ADR 0104).
+    #[test]
+    fn a_stored_pair_of_the_first_shape_loads_as_none() {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        let mut state = serde_json::to_value(Conversation::default()).unwrap();
+        state["prompt_statement"] = json!({"statement": "a.b.c", "user": user});
+        let old: Conversation = serde_json::from_value(state.clone()).unwrap();
+        assert_eq!(old.prompt_statement, None);
+        state["prompt_statement"] = json!({"user": user, "binding": "hGFhYWJj"});
+        let current: Conversation = serde_json::from_value(state).unwrap();
+        let pair = current.prompt_statement.expect("kept");
+        assert_eq!((pair.user(), pair.binding()), (user.as_str(), "hGFhYWJj"));
     }
 
     /// A recorded request is appended only when its prompt or tools differ from the last entry's,

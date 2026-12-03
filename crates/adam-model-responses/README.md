@@ -108,8 +108,7 @@ A request with `urgency: Deferred` is then served so; `Bulk` is refused with cla
 `failed` is classed by its error `code` as in a stream; `cancelled` is `Transient`; `incomplete` is a
 finish reason. The id the provider gives is checked (`[A-Za-z0-9_-]`) before it goes in a path. `background`
 and `background_options` join the members an extra body may not set. Every call (create, poll, resume,
-cancel) goes through `HttpEndpoint::request`, so credentials and request signing apply to each; a signer
-must accept `GET` and the `/cancel` path.
+cancel) goes through `HttpEndpoint::request`, so the credentials apply to each (the person's pair, when the run has one).
 
 For a caller that stays, the wait is **in process**: a crash loses the poll, and a drop cancels the job.
 
@@ -141,9 +140,9 @@ by the request's `urgency` (`Bulk` a batch, `Deferred` background); one for a me
 **Expiry.** `JobPoll::Expired` is not an error: the run submits again one level more immediate
 ([`adam-llm-agent`](../adam-llm-agent/README.md)). A line that ran in time is still its answer.
 
-**Signature.** Every request above is `HttpEndpoint::request_at`: the credential provider sees each one's real method, URL
-and exact body (multipart bytes), bound to the run in `JobScope`, so `SignedRequests` signs the upload, the create,
-each poll, the download and the cancel, and refuses one with no run. `tests/batch.rs` verifies each signature.
+**The person's pair.** Every request above is `HttpEndpoint::request_at`: the credential provider sees each one's method and
+URL, bound to the run in `JobScope`, so `InjectedRun` sends `X-Run-Id`, `Prompt-User-Signature` and `Prompt-Binding` with the
+upload, the create, each poll, the download and the cancel. adam signs nothing. `tests/batch.rs` checks that each request names the run.
 
 *Verified 2026-12-03* against the [batch guide](https://developers.openai.com/api/docs/guides/batch), the
 [batches](https://developers.openai.com/api/reference/resources/batches) and
@@ -160,7 +159,7 @@ gateway returning `metadata`; `store` and `include` in a batch line.
 
 `.with_mixed_batches(MixOptions::new(window, max_lines))` (**off by default**, with `.with_batch`) puts the `Bulk` calls of
 several runs in one upload with a manifest; each run keeps its own job id `batch:<id>#<base64url key>`. A call with no
-run, no signer, or a signer that refuses its line takes the one-run path (never dropped). One run's `cancel` abandons its
+run, or no pair, takes the one-run path (never dropped). One run's `cancel` abandons its
 line; the batch is cancelled only when every line is. The gateway's contract:
 [Mixed batches](../../docs/reference/mixed-batches.md); the rules and tests: [agent page](../../.agents/docs/reference/mixed-batches.md).
 

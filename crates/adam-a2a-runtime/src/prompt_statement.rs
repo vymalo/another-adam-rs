@@ -1,6 +1,6 @@
-//! `prompt-statement/v1` on the run (adam ADR 0077): the prompt statement and the person's envelope
-//! a message carries become the inbound payload's [`PAYLOAD_PROMPT_STATEMENT`], which the loop keeps
-//! with the run and sends on every model call. The payload never holds one a request did not
+//! `prompt-statement/v1` on the run (adam ADR 0104): the person's envelope and its binding that a
+//! message carries become the inbound payload's [`PAYLOAD_PROMPT_STATEMENT`], which the loop keeps
+//! with the run and sends on every model call; a newer message's pair replaces the old one. The payload never holds one a request did not
 //! activate, whatever the inbound function wrote.
 
 use a2a::Message;
@@ -8,7 +8,7 @@ use adam_a2a::Caller;
 use adam_runtime::Inbound;
 use serde_json::{Value, json};
 
-/// The key of the inbound payload that carries the values: `{"statement", "user"?}`. It is
+/// The key of the inbound payload that carries the values: `{"user", "binding"}`. It is
 /// `adam_llm_agent::PROMPT_STATEMENT_KEY` (a test keeps the two equal); this crate does not depend
 /// on the loop.
 pub const PAYLOAD_PROMPT_STATEMENT: &str = "prompt_statement";
@@ -50,7 +50,11 @@ mod tests {
     use adam_a2a::PROMPT_STATEMENT_EXTENSION;
     use std::collections::HashMap;
 
-    const S: &str = "eyJhbGciOiJFZERTQSJ9.eyJwIjoiMSJ9.c3RhdGVtZW50";
+    const B: &str = "hGFhYWJj";
+
+    fn entry() -> Value {
+        json!({"user": adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p")), "binding": B})
+    }
 
     #[test]
     fn the_key_is_the_loops() {
@@ -73,27 +77,27 @@ mod tests {
     fn only_an_activated_request_writes_it_and_nothing_else_can() {
         let on = Caller::new("t").with_extensions([PROMPT_STATEMENT_EXTENSION]);
         let mut inbound = Inbound::new("message", json!("hi"));
-        put(&on, &message(json!({"statement": S})), &mut inbound).unwrap();
+        put(&on, &message(entry()), &mut inbound).unwrap();
         assert_eq!(
             inbound.payload,
-            json!({"text": "hi", "prompt_statement": {"statement": S}})
+            json!({"text": "hi", "prompt_statement": entry()})
         );
 
         // An inbound function that wrote the key itself: not activated, so it is taken out.
         let mut forged = Inbound::new(
             "message",
-            json!({"text": "hi", "prompt_statement": {"statement": S}}),
+            json!({"text": "hi", "prompt_statement": entry()}),
         );
-        put(
-            &Caller::new("t"),
-            &message(json!({"statement": S})),
-            &mut forged,
-        )
-        .unwrap();
+        put(&Caller::new("t"), &message(entry()), &mut forged).unwrap();
         assert_eq!(forged.payload, json!({"text": "hi"}));
 
         let mut bad = Inbound::new("message", json!({"text": "hi"}));
         let err = put(&on, &message(json!({"statement": "nope"})), &mut bad).unwrap_err();
         assert!(!err.contains("nope"), "{err}");
+        // The old shape (a statement and an envelope) is refused, nothing is written.
+        let mut old = Inbound::new("message", json!({"text": "hi"}));
+        let old_entry = json!({"statement": "a.b.c", "user": entry()["user"]});
+        assert!(put(&on, &message(old_entry), &mut old).is_err());
+        assert_eq!(old.payload, json!({"text": "hi"}));
     }
 }

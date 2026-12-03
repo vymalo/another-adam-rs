@@ -11,14 +11,33 @@
 
 use adam_config::{Key, Kind};
 
-/// Deprecated aliases of a variable in [`KEYS`]. They have no key, so a file never sets one, and
-/// [`lookup`](crate::settings::lookup) reads them from the process environment, where they work as
-/// they always did (a warning at startup names the new variable).
+/// Deprecated aliases of a variable in [`KEYS`], and the retired signing variables
+/// ([`RETIRED_PREFIXES`]). They have no key, so a file never sets one, and
+/// [`lookup`](crate::settings::lookup) reads them from the process environment. An alias works as
+/// it always did (a warning at startup names the new variable); a retired variable is refused at
+/// startup, naming it (ADR 0104).
 pub const DEPRECATED_ALIASES: &[&str] = &[
     "MODEL_CONTEXT_WINDOW",
     "ADAM_PG_POOL_SIZE",
     "ADAM_PG_STATEMENT_TIMEOUT_MS",
+    "TURN_SIGNING_KEY_FILE",
+    "TURN_SIGNING_KEY_ID",
+    "TURN_VERIFY_KEYS_FILE",
+    "RUN_CERT_ISSUER",
+    "RUN_CERT_OPENBAO_MOUNT",
+    "RUN_CERT_OPENBAO_ROLE",
+    "RUN_CERT_OPENBAO_AUTH_MOUNT",
+    "RUN_CERT_OPENBAO_AUTH_ROLE",
+    "RUN_CERT_ISSUER_URL",
+    "RUN_CERT_TOKEN_FILE",
+    "RUN_CERT_CA_FILE",
+    "RUN_CERT_RENEW_FRACTION",
 ];
+
+/// The name prefixes of the retired model-call signing variables in [`DEPRECATED_ALIASES`]: the
+/// owner's decision of 2026-12-03 retired adam's own signature of a model call, and a deployment
+/// that still sets one must hear it.
+pub const RETIRED_PREFIXES: &[&str] = &["TURN_", "RUN_CERT_"];
 
 const fn k(key: &'static str, var: &'static str, kind: Kind) -> Key {
     Key::new(key, var, kind)
@@ -309,49 +328,6 @@ pub const KEYS: &[Key] = &[
         Kind::Int,
     ),
     k("locale.default", "DEFAULT_LOCALE", Kind::String),
-    // Turn signing and run certificates. The key files are paths, not secrets.
-    k(
-        "signing.turn.key_file",
-        "TURN_SIGNING_KEY_FILE",
-        Kind::String,
-    ),
-    k("signing.turn.key_id", "TURN_SIGNING_KEY_ID", Kind::String),
-    k(
-        "signing.turn.verify_keys_file",
-        "TURN_VERIFY_KEYS_FILE",
-        Kind::String,
-    ),
-    k("run_cert.issuer", "RUN_CERT_ISSUER", Kind::String),
-    k(
-        "run_cert.openbao.mount",
-        "RUN_CERT_OPENBAO_MOUNT",
-        Kind::String,
-    ),
-    k(
-        "run_cert.openbao.role",
-        "RUN_CERT_OPENBAO_ROLE",
-        Kind::String,
-    ),
-    k(
-        "run_cert.openbao.auth_mount",
-        "RUN_CERT_OPENBAO_AUTH_MOUNT",
-        Kind::String,
-    ),
-    k(
-        "run_cert.openbao.auth_role",
-        "RUN_CERT_OPENBAO_AUTH_ROLE",
-        Kind::String,
-    ),
-    k("run_cert.issuer_url", "RUN_CERT_ISSUER_URL", Kind::String),
-    k("run_cert.token_file", "RUN_CERT_TOKEN_FILE", Kind::String),
-    k("run_cert.ca_file", "RUN_CERT_CA_FILE", Kind::String),
-    // A fraction (`2/3`): a string. No default: setting any `RUN_CERT_*` variable turns the run
-    // certificates on and requires the others.
-    k(
-        "run_cert.renew_fraction",
-        "RUN_CERT_RENEW_FRACTION",
-        Kind::String,
-    ),
     // The agent folder, the memory and the export, read by both binaries.
     k("agent.dir", "ADAM_AGENT_DIR", Kind::String),
     k("agent.extra_mcp_file", "ADAM_EXTRA_MCP_FILE", Kind::String),

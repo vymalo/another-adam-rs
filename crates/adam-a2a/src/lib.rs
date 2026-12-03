@@ -160,7 +160,7 @@ pub use memory::{InMemoryBackend, InMemoryConfig};
 pub use model_pick::{MODEL_NOT_OFFERED, MODEL_PICK_MEMBER, ModelChoices};
 pub use modes::{AgentModes, AgentModesError, MODE_MEMBER, MODE_NOT_OFFERED};
 pub use prompt_statement::{
-    PROMPT_STATEMENT_MEMBER, PROMPT_USER_MEMBER, statement_of, statement_of_request,
+    PROMPT_BINDING_MEMBER, PROMPT_USER_MEMBER, statement_of, statement_of_request,
 };
 // The values `prompt-statement/v1` reads, re-exported so a reader of the extension names the type
 // from this crate.

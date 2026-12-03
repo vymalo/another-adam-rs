@@ -42,16 +42,11 @@ cleanup() {
   fi
   docker rm -f "$name" "$mcp_name" >/dev/null 2>&1 || true
   if [ -n "$model_pid" ]; then kill "$model_pid" 2>/dev/null || true; fi
-  signing_cleanup 2>/dev/null || true
 }
 trap cleanup EXIT
 
 ok() { echo "ok   $1"; }
 bad() { echo "FAIL $1"; fail=1; }
-
-# shellcheck source=/dev/null
-. "$here/signing.sh"
-signing_prepare "$image"
 
 python3 "$here/fake-model.py" "$model_port" &
 model_pid=$!
@@ -66,8 +61,7 @@ until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$mcp_port/"; do
   if [ "$waited" -ge 30 ]; then echo "the GitHub MCP server does not listen on $mcp_port"; docker logs "$mcp_name" 2>&1 | tail -n 20; exit 1; fi
   sleep 1
 done
-# shellcheck disable=SC2086,SC2154 # signing_args (from signing.sh) is word-split on purpose; empty for the plain image
-docker run -d --name "$name" --network host $signing_args \
+docker run -d --name "$name" --network host \
   -e DATABASE_URL="$database_url" \
   -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
   -e MODEL_API_KEY=smoke-key \
@@ -99,7 +93,7 @@ else
 fi
 # ADR 0052: the image carries no devcontainer CLI and no container engine's client, and nothing
 # needs them: the coder runs a repository's commands in this container or in a run pod.
-for binary in adam-coder adam-agent adam-kube-exec adam-egress run-signer adam-git-sandbox adam-git github-mcp-server; do
+for binary in adam-coder adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git github-mcp-server; do
   if docker exec "$name" test -x "/usr/local/bin/$binary"; then
     ok "$binary is in /usr/local/bin"
   else

@@ -88,11 +88,6 @@ spec:
               mountPath: {{ include "coder.a2aCardSigningDir" . }}
               readOnly: true
             {{- end }}
-            {{- if include "coder.turnSigning" . }}
-            - name: turn-signing
-              mountPath: {{ include "coder.turnSigningDir" . }}
-              readOnly: true
-            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -108,21 +103,6 @@ spec:
             items:
               - key: private-key.pem
                 path: private-key.pem
-        {{- end }}
-        {{- if include "coder.turnSigning" . }}
-        - name: turn-signing
-          secret:
-            # The generated Secret, or the ExternalSecret's: the chart copies the key from AWS and never
-            # carries it. Generated, a one-shot Job wrote it and a PushSecret pushes it back to AWS.
-            secretName: {{ include "coder.turnKeySecretName" . }}
-            defaultMode: 0440
-            items:
-              - key: {{ include "coder.turnKeyItemKey" . }}
-                path: private-key.pem
-              {{- if include "coder.turnVerifyKeys" . }}
-              - key: TURN_VERIFY_KEYS.json
-                path: verify-keys.json
-              {{- end }}
         {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

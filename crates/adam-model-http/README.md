@@ -28,7 +28,7 @@ flowchart LR
 | `HttpEndpoint::post(Post)` | one call: asks the provider for headers, sends the **exact bytes** of `Post::body`, retries once after a `401` the provider asks to retry (`ModelCredentials::rejected`), and maps a status of 400 or above: a `402` the provider parks is `Refused { over_limit }`, the slug `model_locked` is `ModelLocked`, a park is `Refused` (status, slug and wait only, never a body or a header), anything else is `from_http`. `Post { body, streaming, model, run, prompt_statement, headers }` |
 | `HttpEndpoint::post_tier(Post)` | `post` for a call on a cheaper service tier (ADR 0098 D7): an answer of no capacity (`503`, or `429` whose body says `capacity`, `errors::no_capacity`; never one with a gateway problem type) is `ModelError::NoCapacity`, class `Transient`; every other status maps as in `post` |
 | `HttpEndpoint::request_at(Method, path, content_type, Post)` | `request` for another resource of the same API: `path` follows the **base URL** (`/files`, `/batches/batch_1/cancel`, not the endpoint's own path) and the body is sent as `content_type` (a multipart upload), with the same credentials (the provider sees this method, this URL and these exact bytes), signing, `401` retry and status mapping. Added for OpenAI Batch (ADR 0098 D4) |
-| `HttpEndpoint::signature_headers_at(Method, target, Post)` | the signature headers (`Turn-Signature`, `Prompt-Statement`, `Prompt-User-Signature`) the credential provider would add to a call that is **not sent**, for `target` on the base URL's origin: a run's proof of a line that travels in a file (a mixed batch, ADR 0098 D11). Never returns a token; an empty list is a provider that signs nothing |
+| `HttpEndpoint::signature_headers_at(Method, target, Post)` | the person's headers (`Prompt-User-Signature`, `Prompt-Binding`) the credential provider would add to a call that is **not sent**, for `target` on the base URL's origin: a run's proof of a line that travels in a file (a mixed batch, ADR 0098 D11). Never returns a token; an empty list is a provider with no pair for the run |
 | `HttpEndpoint::request(Method, suffix, Post)` | `post` for another call on the same endpoint: `Method::Get` or `Post` on the URL plus `suffix` (`/resp_1`, `/resp_1/cancel`, `/resp_1?stream=true&starting_after=7`), with the same credentials, signing, `401` retry and status mapping; a `Get` sends no body. The caller checks any id it puts in `suffix` |
 | `HttpEndpoint::{url, endpoint, timeout, with_credentials, with_extra_roots}` | the URL as sent (and signed), the stable endpoint id, the provider that replaces the first one, the CA roots trusted beside the defaults |
 | `endpoint_id(prefix, base)`, `endpoint_for_logs(url)` | the id of an endpoint is `{prefix}:` and 16 hex digits of the SHA-256 of the base URL. **Each wire passes a prefix of its own** (`openai` for chat completions, which journals already hold), so two wires on one URL never share a `ProviderTurn` binding; `endpoint_for_logs` is the scheme, host and port only |
@@ -44,9 +44,8 @@ completions use `StaticBearer` (`Authorization: Bearer`); a wire that reads anot
 `adam_model::StaticKeyHeader::new("x-api-key", key).with_header("anthropic-version", "2023-06-01")`.
 A provider may not set the headers that frame the request (`content-type`, `content-length`,
 `accept`, `host`, `transfer-encoding`), and `extra_headers` may not name `authorization` or
-`proxy-authorization`. Request signing ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md))
-is a provider too (`adam_model::SignedRequests`): it signs the target of `HttpEndpoint::url()` and
-the exact bytes of `Post::body`, so a new path or body signs correctly with no change here.
+`proxy-authorization`. The person's signature is a provider too (`adam_model::InjectedRun`): it sends the pair of the call's `prompt_statement`
+byte for byte, so a new path or body needs no change here. adam signs no call (the owner's decision of 2026-12-03).
 
 No retries, no backoff: failures are returned classed, and the runtime decides.
 

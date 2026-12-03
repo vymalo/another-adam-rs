@@ -1,18 +1,15 @@
-//! `prompt-statement/v1` from the A2A message to the wire (ADR 0077): a real `LlmAgent` on a real
+//! `prompt-statement/v1` from the A2A message to the wire (ADR 0104): a real `LlmAgent` on a real
 //! `Runtime`, its model calls made by `adam-model-responses` with `InjectedRun` (what
 //! `MODEL_AUTH=injector` gives) to a WireMock server, which keeps the head of every call.
 //!
 //! * A message that activated the extension: every model call of its run carries
-//!   `Prompt-Statement` and `Prompt-User-Signature`, the root's, a local subagent's and a session
-//!   round's, beside `X-Run-Id`.
-//! * A steer that brings new values replaces them for every later call (the session opened after
-//!   it included); one that brings none keeps them; a malformed entry is refused and writes nothing.
+//!   `Prompt-User-Signature` and `Prompt-Binding`, the root's, a local subagent's and a session
+//!   round's, beside `X-Run-Id`, and never `Prompt-Statement`.
+//! * A steer that brings a new pair replaces it for every later call (the session opened after it
+//!   included); one that brings none keeps it; a malformed entry, or one of the old shape (a
+//!   `statement` member, no `binding`), is refused and writes nothing.
 //! * A message whose request did not activate it, or that forges the payload key, sends neither.
 //! * Neither value is in any log line of the run, at any level, nor in an error's text.
-//! * With `SignedRequests` (ADR 0068, amended 2026-12-01) every call of the run, the root's, a local
-//!   subagent's and a session round's, carries a `Turn-Signature`, a detached `COSE_Sign1` that
-//!   verifies over the request the mock received and binds the 8-byte nonce of the COSE statement
-//!   (or of a device's COSE envelope); no signature is in any log line.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use adam_cell::Cell;
@@ -26,12 +23,11 @@ use adam_a2a::{
     BackendError, Caller, PROMPT_STATEMENT_EXTENSION, STEER_EXTENSION, TaskBackend as _,
 };
 use adam_a2a_runtime::{RuntimeTaskBackend, task_id_for};
-use adam_core::turn::{DynTurnKeys, KeySet, ModelCall, TurnKeys, verify_request};
 use adam_core::{DynStore, MemoryStore, RunId};
 use adam_llm_agent::{
     Conversation, LlmAgent, SessionAgent, SessionTools, Tool, ToolCtx, ToolError, ToolOutput,
 };
-use adam_model::{DynModel, InjectedRun, SignedRequests, ToolSpec};
+use adam_model::{DynModel, InjectedRun, ToolSpec};
 use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use adam_runtime::{BroadcastSink, Runtime, child_run_id};
 use async_trait::async_trait;
@@ -41,11 +37,22 @@ use tokio::sync::{Notify, oneshot};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
-/// The values of the first message: a statement and the person's envelope.
-const STATEMENT_A: &str = "eyJhbGciOiJFZERTQSJ9.eyJwcm9tcHQiOiJhIn0.c3RhdGVtZW50LWE";
-const USER_A: &str = "eyJhbGciOiJFUzI1NiJ9.eyJ1c2VyIjoiYSJ9.ZW52ZWxvcGUtYQ";
-/// The values a steer brings: a statement and no envelope.
-const STATEMENT_B: &str = "eyJhbGciOiJFZERTQSJ9.eyJwcm9tcHQiOiJiIn0.c3RhdGVtZW50LWI";
+/// A pair: an envelope-shaped value (not signed) whose nonce is `n`, and a binding.
+fn pair(n: u8) -> (String, String) {
+    use base64::Engine as _;
+    let user = adam_core::turn::testkit::prompt_signature([n; 8], Some(b"p"));
+    let binding = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([n; 12]);
+    (user, binding)
+}
+
+/// The pair of the first message, and the pair a steer brings.
+fn pair_a() -> (String, String) {
+    pair(0xa1)
+}
+
+fn pair_b() -> (String, String) {
+    pair(0xb2)
+}
 
 // ---------------------------------------------------------------------------
 // Logs: one global subscriber for this binary, so no callsite caches "nobody listens".
@@ -91,10 +98,9 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 fn assert_no_value_logged() {
     let text = String::from_utf8_lossy(&logs().get()).into_owned();
     assert!(!text.is_empty(), "the capture saw the run");
-    for value in [STATEMENT_A, USER_A, STATEMENT_B] {
-        // The signature segment alone is enough to recognise a value.
-        let tail = value.rsplit('.').next().unwrap();
-        assert!(!text.contains(tail), "a value is in the logs");
+    for (user, binding) in [pair_a(), pair_b()] {
+        assert!(!text.contains(&user), "an envelope is in the logs");
+        assert!(!text.contains(&binding), "a binding is in the logs");
     }
 }
 
@@ -137,19 +143,13 @@ async fn script(server: &MockServer, prefix: &str, answers: Vec<Value>) {
         .await;
 }
 
-fn model(server: &MockServer, prefix: &str, keys: Option<&DynTurnKeys>) -> DynModel {
+fn model(server: &MockServer, prefix: &str) -> DynModel {
     let mut config = ResponsesConfig::new(
         format!("{}/{prefix}/v1", server.uri()),
         SecretString::from(""),
     );
     config.timeout = Duration::from_secs(20);
-    let credentials: adam_model::DynCredentials = match keys {
-        None => Arc::new(InjectedRun::new()),
-        Some(keys) => Arc::new(SignedRequests::new(
-            Arc::new(InjectedRun::new()),
-            keys.clone(),
-        )),
-    };
+    let credentials: adam_model::DynCredentials = Arc::new(InjectedRun::new());
     Arc::new(
         ResponsesClient::new(config)
             .expect("client")
@@ -157,7 +157,7 @@ fn model(server: &MockServer, prefix: &str, keys: Option<&DynTurnKeys>) -> DynMo
     )
 }
 
-/// `(Prompt-Statement, Prompt-User-Signature, X-Run-Id)` of each call to `prefix`, in order.
+/// `(Prompt-User-Signature, Prompt-Binding, X-Run-Id)` of each call to `prefix`, in order.
 async fn heads(
     server: &MockServer,
     prefix: &str,
@@ -171,9 +171,17 @@ async fn heads(
         .iter()
         .filter(|r| r.url.path().starts_with(&format!("/{prefix}/")))
         .map(|r| {
+            assert!(
+                r.headers.get("prompt-statement").is_none(),
+                "no Prompt-Statement is sent"
+            );
+            assert!(
+                r.headers.get("turn-signature").is_none(),
+                "adam signs no model call"
+            );
             (
-                header(r, "prompt-statement"),
                 header(r, "prompt-user-signature"),
+                header(r, "prompt-binding"),
                 header(r, "x-run-id"),
             )
         })
@@ -239,11 +247,6 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
-        Self::with_keys(None).await
-    }
-
-    async fn with_keys(keys: Option<DynTurnKeys>) -> Self {
-        let keys = keys.as_ref();
         let _ = logs();
         let server = MockServer::start().await;
         let root = format!("root-{}", RunId::new());
@@ -259,7 +262,7 @@ impl Rig {
             bounds: adam_runtime::SessionBounds::default(),
             session: adam_llm_agent::SessionDefaults::default(),
         }]);
-        let mut builder = LlmAgent::builder(&root, model(&server, "root", keys), "m")
+        let mut builder = LlmAgent::builder(&root, model(&server, "root"), "m")
             .stream_text(false)
             .session_agents([helper.clone()])
             .tool(Spawn {
@@ -270,7 +273,7 @@ impl Rig {
             builder = builder.dyn_tool(tool);
         }
         let agent = |name: &str, prefix: &str| {
-            LlmAgent::builder(name, model(&server, prefix, keys), "m")
+            LlmAgent::builder(name, model(&server, prefix), "m")
                 .stream_text(false)
                 .build()
         };
@@ -340,11 +343,13 @@ fn message(words: &str, id: &str, entry: Option<Value>) -> Message {
 }
 
 fn a() -> Option<Value> {
-    Some(json!({"statement": STATEMENT_A, "user": USER_A}))
+    let (user, binding) = pair_a();
+    Some(json!({"user": user, "binding": binding}))
 }
 
 fn b() -> Option<Value> {
-    Some(json!({"statement": STATEMENT_B}))
+    let (user, binding) = pair_b();
+    Some(json!({"user": user, "binding": binding}))
 }
 
 // ---------------------------------------------------------------------------
@@ -411,12 +416,10 @@ async fn every_model_call_of_the_run_carries_the_values_and_a_steer_replaces_the
     worker.await.ok();
 
     let run = Some(root_run.to_string());
-    let with_a = (
-        Some(STATEMENT_A.to_owned()),
-        Some(USER_A.to_owned()),
-        run.clone(),
-    );
-    let with_b = (Some(STATEMENT_B.to_owned()), None, run.clone());
+    let (user_a, binding_a) = pair_a();
+    let (user_b, binding_b) = pair_b();
+    let with_a = (Some(user_a.clone()), Some(binding_a.clone()), run.clone());
+    let with_b = (Some(user_b.clone()), Some(binding_b.clone()), run.clone());
     assert_eq!(
         heads(&rig.server, "root").await,
         vec![
@@ -441,13 +444,20 @@ async fn every_model_call_of_the_run_carries_the_values_and_a_steer_replaces_the
     // The run keeps the values in its state, never in its context.
     let state = rig.state(root_run).await;
     let kept = state.prompt_statement.expect("kept");
-    assert_eq!((kept.statement(), kept.user()), (Some(STATEMENT_B), None));
+    assert_eq!(
+        (kept.user(), kept.binding()),
+        (user_b.as_str(), binding_b.as_str())
+    );
     let context = serde_json::to_string(&state.context).unwrap();
-    assert!(!context.contains(STATEMENT_B), "{context}");
+    assert!(
+        !context.contains(&user_b) && !context.contains(&binding_b),
+        "{context}"
+    );
     // No body carries them.
     for r in rig.server.received_requests().await.unwrap() {
         let body = String::from_utf8_lossy(&r.body);
-        assert!(!body.contains(STATEMENT_A) && !body.contains(STATEMENT_B));
+        assert!(!body.contains(&user_a) && !body.contains(&user_b));
+        assert!(!body.contains(&binding_a) && !body.contains(&binding_b));
     }
     assert_no_value_logged();
 }
@@ -475,11 +485,15 @@ async fn a_steer_without_values_keeps_them_and_a_malformed_one_is_refused() {
         .await
         .expect("the gate is reached");
 
-    let forged = format!("{STATEMENT_B}.extra");
+    let (user_b, binding_b) = pair_b();
     for entry in [
-        json!({"statement": forged}),
-        json!({"statement": STATEMENT_B, "user": "not a jws"}),
-        json!({"statement": null}),
+        // The old shape: a statement and an envelope, no binding.
+        json!({"statement": "aGVhZA.cGF5.c2ln", "user": user_b}),
+        // The envelope alone has no binding.
+        json!({"user": user_b}),
+        json!({"user": "not a cose", "binding": binding_b}),
+        json!({"user": user_b, "binding": "leaky value!"}),
+        json!({"user": null, "binding": null}),
     ] {
         let err = rig
             .backend
@@ -497,7 +511,10 @@ async fn a_steer_without_values_keeps_them_and_a_malformed_one_is_refused() {
             "{entry}: {said}"
         );
         assert!(
-            !said.contains("c3RhdGVtZW50LWI") && !said.contains("not a jws"),
+            !said.contains(&user_b)
+                && !said.contains(&binding_b)
+                && !said.contains("not a cose")
+                && !said.contains("leaky value"),
             "{said}"
         );
     }
@@ -515,15 +532,12 @@ async fn a_steer_without_values_keeps_them_and_a_malformed_one_is_refused() {
     stop.send(()).ok();
     worker.await.ok();
 
-    let with_a = (
-        Some(STATEMENT_A.to_owned()),
-        Some(USER_A.to_owned()),
-        Some(task.id.clone()),
-    );
+    let (user_a, binding_a) = pair_a();
+    let with_a = (Some(user_a), Some(binding_a), Some(task.id.clone()));
     assert_eq!(
         heads(&rig.server, "root").await,
         vec![with_a.clone(), with_a],
-        "the steer without values kept the first ones"
+        "the steer without a pair kept the first one"
     );
     assert_no_value_logged();
 }
@@ -550,7 +564,7 @@ async fn without_the_activation_no_call_carries_either_header() {
         Role::User,
         vec![
             Part::text("go"),
-            Part::data(json!({"prompt_statement": {"statement": STATEMENT_A, "user": USER_A}})),
+            Part::data(json!({"prompt_statement": a().unwrap()})),
         ],
     );
     forged.message_id = "m-2".into();
@@ -565,8 +579,8 @@ async fn without_the_activation_no_call_carries_either_header() {
 
     let seen = heads(&rig.server, "root").await;
     assert_eq!(seen.len(), 2);
-    for (statement, user, run) in seen {
-        assert_eq!((statement, user), (None, None));
+    for (user, binding, run) in seen {
+        assert_eq!((user, binding), (None, None));
         assert!(run.is_some(), "the injector still names the run");
     }
     assert_eq!(
@@ -576,157 +590,4 @@ async fn without_the_activation_no_call_carries_either_header() {
         None
     );
     assert_no_value_logged();
-}
-
-// ---------------------------------------------------------------------------
-// The request signature
-// ---------------------------------------------------------------------------
-
-/// A COSE statement, or a device's COSE envelope, whose protected header carries `nonce`. Shapes
-/// only: not signed.
-fn cose_prompt(nonce: [u8; 8]) -> String {
-    adam_core::turn::testkit::prompt_signature(nonce, Some(b"facts"))
-}
-
-/// The `Turn-Signature` of each call to `prefix`, verified over the request the mock received:
-/// its `X-Run-Id`, method, path, query and exact body, and the prompt's nonce. The signatures, in
-/// order.
-async fn signed_calls(
-    server: &MockServer,
-    prefix: &str,
-    set: &KeySet,
-    run: &str,
-    prompt_nonce: [u8; 8],
-) -> Vec<String> {
-    let now = jiff::Timestamp::now().as_second();
-    server
-        .received_requests()
-        .await
-        .unwrap()
-        .iter()
-        .filter(|r| r.url.path().starts_with(&format!("/{prefix}/")))
-        .map(|r| {
-            let text = |n: &str| r.headers.get(n).map(|v| v.to_str().unwrap().to_owned());
-            assert_eq!(text("x-run-id").as_deref(), Some(run), "{prefix}");
-            let jws = text("turn-signature").expect("every call is signed");
-            verify_request(
-                set,
-                &jws,
-                &ModelCall {
-                    run,
-                    method: r.method.as_str(),
-                    path: r.url.path(),
-                    query: r.url.query(),
-                    body: &r.body,
-                    prompt_nonce: Some(prompt_nonce),
-                },
-                now,
-            )
-            .unwrap_or_else(|e| panic!("{prefix}: {e}"));
-            jws
-        })
-        .collect()
-}
-
-fn assert_no_signature_logged(signatures: &[String]) {
-    let text = String::from_utf8_lossy(&logs().get()).into_owned();
-    for signature in signatures {
-        assert!(
-            !text.contains(signature.as_str()),
-            "a turn signature is in the logs"
-        );
-    }
-    assert!(!text.contains("PRIVATE KEY"));
-}
-
-/// The root's calls, the local subagent's and the session round's each carry a signature of that
-/// request, bound to the run and to the statement's nonce.
-#[tokio::test]
-async fn every_model_call_of_the_run_is_signed() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
-    let set = keys.key_set().await.unwrap();
-    let rig = Rig::with_keys(Some(keys)).await;
-    let token = format!("token-{}", RunId::new());
-    let root_run = task_id_for(&rig.root, &token, None, "m-1");
-    let session = child_run_id(root_run, "c1");
-    script(
-        &rig.server,
-        "root",
-        vec![
-            calls("p1", "spawn", json!({})),
-            calls(
-                "c1",
-                "subagent_start",
-                json!({"agent": "helper", "description": "look", "prompt": "do the work",
-                       "keep_open": true}),
-            ),
-            calls(
-                "r1",
-                "subagent_read",
-                json!({"session": session.to_string(), "wait": true}),
-            ),
-            text("root done"),
-        ],
-    )
-    .await;
-    script(&rig.server, "child", vec![text("child done")]).await;
-    script(&rig.server, "helper", vec![text("helper done")]).await;
-
-    let who = signing(&token);
-    let entry = json!({"statement": cose_prompt([0x51; 8]), "user": cose_prompt([0x52; 8])});
-    let task = rig
-        .backend
-        .submit(who.clone(), message("go", "m-1", Some(entry)), None, None)
-        .await
-        .unwrap();
-    let (stop, worker) = rig.worker();
-    rig.wait(&who, &task.id, TaskState::Completed).await;
-    stop.send(()).ok();
-    worker.await.ok();
-
-    let run = root_run.to_string();
-    let root = signed_calls(&rig.server, "root", &set, &run, [0x51; 8]).await;
-    let child = signed_calls(&rig.server, "child", &set, &run, [0x51; 8]).await;
-    let helper = signed_calls(&rig.server, "helper", &set, &run, [0x51; 8]).await;
-    assert_eq!((root.len(), child.len(), helper.len()), (4, 1, 1));
-    let mut all: Vec<String> = root.into_iter().chain(child).chain(helper).collect();
-    assert_no_signature_logged(&all);
-    all.sort();
-    all.dedup();
-    assert_eq!(all.len(), 6, "each call has its own signature");
-}
-
-/// A device's envelope alone: every call carries it, no statement, and the signature binds the
-/// envelope's nonce.
-#[tokio::test]
-async fn a_device_envelope_alone_is_sent_and_its_nonce_is_signed() {
-    let keys = <dyn TurnKeys>::ephemeral().unwrap();
-    let set = keys.key_set().await.unwrap();
-    let rig = Rig::with_keys(Some(keys)).await;
-    script(&rig.server, "root", vec![text("done")]).await;
-    let token = format!("token-{}", RunId::new());
-    let who = signing(&token);
-    let envelope = cose_prompt([0xde; 8]);
-    let task = rig
-        .backend
-        .submit(
-            who.clone(),
-            message("go", "m-1", Some(json!({"user": envelope}))),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let (stop, worker) = rig.worker();
-    rig.wait(&who, &task.id, TaskState::Completed).await;
-    stop.send(()).ok();
-    worker.await.ok();
-
-    assert_eq!(
-        heads(&rig.server, "root").await,
-        vec![(None, Some(envelope), Some(task.id.clone()))]
-    );
-    let signatures = signed_calls(&rig.server, "root", &set, &task.id, [0xde; 8]).await;
-    assert_eq!(signatures.len(), 1);
-    assert_no_signature_logged(&signatures);
 }

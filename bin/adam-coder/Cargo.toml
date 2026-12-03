@@ -24,13 +24,6 @@ path = "src/bin/adam-lsp-script.rs"
 test = false
 doc = false
 
-[features]
-# Model-call signing (ADR 0068, ADR 0086): off by default, so the plain build is the unsigned one and
-# refuses any `TURN_SIGNING_*` / `RUN_CERT_*` setting (exit 78). `--features signing` is the build of
-# the `coder-signed` image: it signs every model call, in process, and refuses to start with no
-# signing source (docs/reference/environment.md).
-signing = ["adam-service/signing"]
-
 [dependencies]
 # `set_dumpable_behavior`: the process stops its same-user children from reading its environment
 # (`/proc/<pid>/environ`) with a safe call, so `forbid(unsafe_code)` holds. Already in the tree.

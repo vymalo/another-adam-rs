@@ -72,14 +72,13 @@ sequenceDiagram
 
 With `MODEL_INPUT_MODALITIES=text,image` (off by default) `read_file` of a PNG, JPEG, GIF or WebP answers `` `shot.png` is an image (image/png, 120.0 KiB, 800×600), shown to you after this result `` and the picture follows in the history; an SVG is text and a file that is not one of the four is read as before. An image over a limit, or a source (`workspace`) the deployment does not send, is a line (or the binary notice) and never an error. The bytes are `<WORKSPACE_ROOT>/images/<scope>/<sha256>.<ext>` per conversation (`FileImages`, `src/images.rs`: private, no link followed, 64 MiB a scope, **the hash checked on the first read of a file in a process**: a file changed after that is not re-read, the checked bytes are sent), never in the journal or the state after the first step; keeping an image replaces a file planted under its name that would be refused at load (the check and the write are made one at a time in a process, so two worker processes on one volume may each overshoot a scope by one image, as for kept output); the run that keeps images in a scope notes itself in it (`owner`), and the janitor sweeps scopes on their own: one whose conversation has an open run stays whatever `SCRATCH_IDLE_DAYS` is (`0` included), an idle one goes with or without a workspace, and one nobody can place goes after 30 days (`IMAGE_SCOPE_BACKSTOP`). `without_untrusted` drops the lines the system adds about a picture, a file or a link (`is_system_line`), so they name no repository and answer no form. `Sweep` gains the field `images`. **An image is not scrubbed** ([Secrets](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#secrets)). Tests: `read_file_of_a_png_is_an_image_for_a_seeing_model`, `a_rewritten_image_file_is_refused_by_its_hash`, `file_images_conformance`, `images_go_with_an_idle_conversation`.
 
-## Signing is a build
+## The person signs, not the binary
 
-`cargo build -p adam-coder` does **not** sign model calls, and the binary exits 78 on any `TURN_SIGNING_*`, `TURN_VERIFY_*` or
-`RUN_CERT_*` setting, naming it and the signed image. `--features signing` (forwarded to `adam-service/signing`) compiles signing in:
-every model call is signed in process by the turn key or by a certificate for each run, and the binary exits 78 on a role that
-calls a model unless exactly one of the two is set. The image `ghcr.io/vymalo/another-adam-rs/coder-signed` is built that way
-([the rule and its settings](https://github.com/vymalo/another-adam-rs/blob/main/docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md)).
-`tests/config_table.rs` proves both directions (the unsigned refusal and the signed one-source rule) in the build that applies.
+`adam-coder` signs no model call. The binary exits 78 on any `TURN_*` or `RUN_CERT_*` setting (env, or `signing.turn.*` and
+`run_cert.*` in the file), naming it. With `MODEL_AUTH=injector`, every model call carries the person's
+`Prompt-User-Signature` and `Prompt-Binding` from the message's `prompt-statement/v1` entry
+([the calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#model-calls-carry-the-persons-signature-not-adams)).
+`tests/config_table.rs` proves the refusal on every role (`a_retired_signing_setting_is_refused_on_every_role`).
 
 ## Errors
 

@@ -83,14 +83,13 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
 * A **control plane** serves the card and starts runs, which needs no tools, so it connects no server and
   validates no MCP variable; only `all` and `worker` do.
 
-## Signing is a build
+## The person signs, not the binary
 
-`cargo build -p adam-agent` does **not** sign model calls, and the binary exits 78 on any `TURN_SIGNING_*`, `TURN_VERIFY_*` or
-`RUN_CERT_*` setting, naming it and the signed image. `--features signing` (forwarded to `adam-service/signing`) compiles signing in:
-every model call is signed in process by the turn key or by a certificate for each run, and the binary exits 78 on a role that
-calls a model unless exactly one of the two is set. The image `ghcr.io/vymalo/another-adam-rs/coder-signed` is built that way
-([the rule and its settings](https://github.com/vymalo/another-adam-rs/blob/main/docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md)).
-`tests/config_table.rs` proves both directions (the unsigned refusal and the signed one-source rule) in the build that applies.
+`adam-agent` signs no model call. The binary exits 78 on any `TURN_*` or `RUN_CERT_*` setting (env, or `signing.turn.*` and
+`run_cert.*` in the file), naming it. With `MODEL_AUTH=injector`, every model call carries the person's
+`Prompt-User-Signature` and `Prompt-Binding` from the message's `prompt-statement/v1` entry
+([the calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#model-calls-carry-the-persons-signature-not-adams)).
+`tests/config_table.rs` proves the refusal on every role (`a_retired_signing_setting_is_refused_on_every_role`).
 
 ## The process
 

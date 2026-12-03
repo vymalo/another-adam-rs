@@ -37,7 +37,6 @@ cleanup() {
   fi
   docker rm -f "$name" >/dev/null 2>&1 || true
   if [ -n "$model_pid" ]; then kill "$model_pid" 2>/dev/null || true; fi
-  signing_cleanup 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -58,16 +57,11 @@ case "$out" in
   *) bad "its failure does not say that ADAM_AGENT_DIR is required: $out" ;;
 esac
 
-# shellcheck source=/dev/null
-. "$here/signing.sh"
-signing_prepare "$image"
-
 python3 "$here/fake-model.py" "$model_port" &
 model_pid=$!
 
 docker rm -f "$name" >/dev/null 2>&1 || true
-# shellcheck disable=SC2086,SC2154 # signing_args (from signing.sh) is word-split on purpose; empty for the plain image
-docker run -d --name "$name" --network host --entrypoint tini $signing_args \
+docker run -d --name "$name" --network host --entrypoint tini \
   -v "$folder:/etc/adam/agent:ro" \
   -e ADAM_AGENT_DIR=/etc/adam/agent \
   -e DATABASE_URL="$database_url" \

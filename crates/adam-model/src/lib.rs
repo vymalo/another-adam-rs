@@ -95,7 +95,6 @@ mod mock_jobs;
 mod peak;
 mod profiles;
 mod prompt;
-mod signed;
 mod switch;
 mod types;
 mod urgency;
@@ -118,10 +117,9 @@ pub use profiles::{
     resolve_context_window,
 };
 pub use prompt::{
-    MAX_PROMPT_SIGNATURE_BYTES, NoPerson, NoPromptId, NotAPromptStatement, PROMPT_STATEMENT_HEADER,
-    PROMPT_USER_SIGNATURE_HEADER, PromptStatement,
+    MAX_PROMPT_BINDING_BYTES, MAX_PROMPT_SIGNATURE_BYTES, NotAPromptStatement,
+    PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement,
 };
-pub use signed::{KeySource, SignedRequests, TURN_SIGNATURE_HEADER, request_target, split_target};
 pub use switch::SwitchConfirm;
 pub use types::{
     ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,

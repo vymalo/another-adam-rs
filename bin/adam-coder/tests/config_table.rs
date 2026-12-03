@@ -41,15 +41,11 @@ fn base(dir: &Path) -> Env {
         ("PUBLIC_URL", "http://coder.svc:8080/"),
     ]);
     vars.insert("ADAM_TEST_DIR".into(), dir.display().to_string());
-    // In a build with `signing` a worker needs a source: the base carries a turn key. An unsigned
-    // build refuses the setting, so there the base carries none.
-    #[cfg(feature = "signing")]
-    vars.insert("TURN_SIGNING_KEY_FILE".into(), turn_key(dir));
     vars
 }
 
 /// The environments the parser is read in: each role, and the settings that make it read more
-/// (the run certificates, the model's sign-in, the cluster, the GitHub App, the promotion pass).
+/// (the model's sign-in, the cluster, the GitHub App, the promotion pass).
 fn scenarios(dir: &Path) -> Vec<Env> {
     let template = dir.join("pod.yaml");
     std::fs::write(&template, "kind: Pod\n").unwrap();
@@ -64,8 +60,6 @@ fn scenarios(dir: &Path) -> Vec<Env> {
         vec![],
         vec![("ROLE", "control-plane")],
         vec![("ROLE", "worker")],
-        vec![("RUN_CERT_ISSUER", "openbao")],
-        vec![("RUN_CERT_ISSUER", "broker")],
         vec![("MODEL_AUTH", "device")],
         vec![("MODEL_AUTH", "injector")],
         vec![("MODEL_WIRE", "chat")],
@@ -205,7 +199,6 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("RUN_RETENTION_DAYS", "30"),
         ("COMMAND_MEMORY_MAX", "2GB"),
         ("COMMAND_CPU_MAX", "500m"),
-        ("RUN_CERT_RENEW_FRACTION", "1/2"),
         ("MEMORY_PROMOTION", "off"),
         ("SI_MEMORY", "off"),
         ("LANGUAGE_SERVERS", "off"),
@@ -360,15 +353,6 @@ fn an_unknown_key_is_78_and_a_key_in_the_file_reaches_the_parser() {
     assert!(log.contains("role"), "{log}");
 }
 
-/// A key for the turn signing a build with the `signing` feature needs (RFC 8032 section 7.1,
-/// test 1's seed, as `openssl genpkey -algorithm ed25519` writes it).
-#[cfg(feature = "signing")]
-fn turn_key(dir: &Path) -> String {
-    let path = dir.join("turn.pem");
-    std::fs::write(&path, "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n").unwrap();
-    path.display().to_string()
-}
-
 fn problems(vars: &Env) -> Vec<String> {
     match Config::from_lookup(|n| vars.get(n).cloned()) {
         Ok(_) => Vec::new(),
@@ -376,70 +360,32 @@ fn problems(vars: &Env) -> Vec<String> {
     }
 }
 
-/// A build without `signing` refuses any signing setting on every role, naming it and saying where
-/// to go (Rule 4: never ignored silently). Row by row, so a new signing key is covered.
-#[cfg(not(feature = "signing"))]
+/// A retired signing setting is refused on every role, naming it (Rule 4: never ignored silently).
 #[test]
-fn an_unsigned_build_refuses_each_signing_setting() {
+fn a_retired_signing_setting_is_refused_on_every_role() {
     let dir = tempfile::tempdir().unwrap();
-    for key in keys()
-        .iter()
-        .filter(|k| k.key.starts_with("signing.turn.") || k.key.starts_with("run_cert."))
-    {
+    for var in [
+        "TURN_SIGNING_KEY_FILE",
+        "TURN_SIGNING_KEY_ID",
+        "TURN_VERIFY_KEYS_FILE",
+        "RUN_CERT_ISSUER",
+        "RUN_CERT_ISSUER_URL",
+        "RUN_CERT_TOKEN_FILE",
+        "RUN_CERT_CA_FILE",
+        "RUN_CERT_RENEW_FRACTION",
+    ] {
         for role in ["all", "control-plane", "worker"] {
             let mut vars = base(dir.path());
             vars.insert("ROLE".into(), role.into());
             assert!(problems(&vars).is_empty(), "{role}: the base is valid");
-            vars.insert(key.var.into(), "x".into());
+            vars.insert(var.into(), "x".into());
             let found = problems(&vars);
             assert!(
-                found.iter().any(|p| p.starts_with(key.var)
-                    && p.contains("this build does not sign model calls")
-                    && p.contains("coder-signed")),
-                "{role} {}: {found:?}",
-                key.var
+                found
+                    .iter()
+                    .any(|p| p.starts_with(var) && p.contains("no longer signs model calls")),
+                "{role} {var}: {found:?}"
             );
         }
     }
-}
-
-/// A build with `signing` starts only with exactly one source, on the roles that call a model.
-#[cfg(feature = "signing")]
-#[test]
-fn a_signed_build_needs_exactly_one_signing_source() {
-    let dir = tempfile::tempdir().unwrap();
-    let key = turn_key(dir.path());
-    let plain = |role: &str| {
-        let mut vars = base(dir.path());
-        vars.insert("ROLE".into(), role.into());
-        // The base carries a source in a signed build: these cases start with none.
-        vars.remove("TURN_SIGNING_KEY_FILE");
-        vars
-    };
-    for role in ["all", "worker"] {
-        let found = problems(&plain(role));
-        assert!(
-            found
-                .iter()
-                .any(|p| p.starts_with("no signing source is configured")),
-            "{role}: {found:?}"
-        );
-        let mut vars = plain(role);
-        vars.insert("TURN_SIGNING_KEY_FILE".into(), key.clone());
-        assert!(problems(&vars).is_empty(), "{role}: {:?}", problems(&vars));
-        vars.insert("RUN_CERT_ISSUER".into(), "broker".into());
-        let found = problems(&vars);
-        assert!(
-            found.iter().any(|p| p.contains("are both set")
-                && p.contains("TURN_SIGNING_KEY_FILE")
-                && p.contains("RUN_CERT_ISSUER")),
-            "{role}: {found:?}"
-        );
-    }
-    // A control plane calls no model: no source needed, two still refused.
-    let mut vars = plain("control-plane");
-    assert!(problems(&vars).is_empty(), "{:?}", problems(&vars));
-    vars.insert("TURN_SIGNING_KEY_FILE".into(), key);
-    vars.insert("RUN_CERT_ISSUER".into(), "broker".into());
-    assert!(problems(&vars).iter().any(|p| p.contains("are both set")));
 }

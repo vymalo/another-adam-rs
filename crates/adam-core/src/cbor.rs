@@ -31,6 +31,7 @@ pub(crate) enum Item {
 
 impl Item {
     /// The integer `value`, signed.
+    #[cfg(test)]
     pub(crate) fn int(value: i64) -> Self {
         match u64::try_from(value) {
             Ok(n) => Self::Uint(n),
@@ -40,6 +41,7 @@ impl Item {
     }
 
     /// The text `value`.
+    #[cfg(test)]
     pub(crate) fn text(value: &str) -> Self {
         Self::Text(value.to_owned())
     }

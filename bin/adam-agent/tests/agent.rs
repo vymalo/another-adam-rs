@@ -1663,10 +1663,6 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         device_grant: None,
         injected_run: false,
         ca_roots: None,
-        #[cfg(feature = "signing")]
-        turn_keys: None,
-        #[cfg(feature = "signing")]
-        run_cert: None,
         park_limit: std::time::Duration::from_secs(24 * 60 * 60),
         switch_confirm: adam_model::SwitchConfirm::default(),
         urgency: adam_model::UrgencyPolicy::default(),

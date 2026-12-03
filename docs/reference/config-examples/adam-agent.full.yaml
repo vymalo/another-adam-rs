@@ -238,28 +238,6 @@ retention:
 # `all`, `control-plane` or `worker`
 role: "all"
 
-run_cert:
-  # a PEM bundle trusted for the broker beside the system roots; a file that cannot be read or holds no certificate is exit 78.
-  ca_file: "example"
-  # which adapter issues the chain: `broker` (the internal contract v1), or `openbao` (the PKI mount directly, A6); anything else is exit 78.
-  issuer: "example"
-  # the broker's base URL; adam posts to `{URL}/internal/runs/{run}/certificate` (a path prefix on the URL is kept)
-  issuer_url: "example"
-
-  openbao:
-    # the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...
-    auth_mount: "example"
-    # the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...
-    auth_role: "example"
-    # the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...
-    mount: "example"
-    # the OpenBao adapter's own settings, read only when `RUN_CERT_ISSUER=openbao`: the PKI mount (`pki`) and the role that signs a run's request (**required**), the auth mount (`kubernetes`) and the Kubernetes-auth role the pod logs in as (**...
-    role: "example"
-  # when the run's key is replaced: `n/d`, strictly between 0 and 1.
-  renew_fraction: "0.5"
-  # the projected service-account token, **re-read on every call**, never from the environment's value; never in a log, `Debug` or an error.
-  token_file: "example"
-
 session:
   # days a kept-open session may sit idle (its latest round ended, nobody wrote to it) before it **reads closed**: it takes no message and frees its place under `SESSION_MAX_OPEN`; a round that works never expires.
   idle_days: 7
@@ -269,16 +247,6 @@ session:
   max_rounds: 20
   # the most rounds of one conversation working at once, 1 to 32 and at most `SESSION_MAX_OPEN` (when it is not set, the default is cut down to `SESSION_MAX_OPEN`, so a small `SESSION_MAX_OPEN` alone is fine; set both and conflicting is exit...
   max_working: 60
-
-signing:
-
-  turn:
-    # a PKCS#8 PEM Ed25519 private key (`-----BEGIN PRIVATE KEY-----`, `openssl genpkey -algorithm ed25519`), mounted from a Secret.
-    key_file: "example"
-    # the `kid` of its signatures: the vault reference `vault:<name>#v<n>`, or the id a registry knows the key by (printable ASCII, at most 256 bytes); without the key file: exit 78.
-    key_id: "example"
-    # a JWKS of the public keys of earlier versions, each with its `kid` (`kty` `OKP`, `crv` `Ed25519`; a private member `d` is refused), and `revoked`, a list of the ids no longer accepted; not secret (a ConfigMap)
-    verify_keys_file: "example"
 
 store:
   # **Postgres only**: `direct` (the commit and the journal append call the database function from the caller) or `queue` (they are pgmq messages that a consumer applies by calling the same function, ADR 0094)

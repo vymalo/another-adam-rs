@@ -74,7 +74,7 @@ pub struct Post<'a> {
     pub model: &'a str,
     /// The run the call belongs to, for the credential provider.
     pub run: Option<&'a str>,
-    /// The prompt statement of the call, for the credential provider.
+    /// The person's pair of the call, for the credential provider.
     pub prompt_statement: Option<&'a PromptStatement>,
     /// The headers one call asks for ([`adam_model::ModelRequest::headers`]); none may look like a
     /// credential or frame the request.
@@ -281,15 +281,13 @@ impl HttpEndpoint {
     /// The headers a verifier in front of the model checks a call by, for a call that is **not
     /// sent**: what the credential provider would add to `method` on `target` (a path and query,
     /// `/v1/responses`, on the origin of the base URL) with `post`'s exact body, run and prompt
-    /// statement. Only the signature headers are returned (`Turn-Signature`, `Prompt-Statement`,
-    /// `Prompt-User-Signature`), never a key or a token. An empty list is a provider that signs
-    /// nothing. A mixed batch (ADR 0098 D11) uses it to carry each run's own proof of its own line.
+    /// pair. Only the prompt headers are returned (`Prompt-User-Signature`, `Prompt-Binding`),
+    /// never a key or a token. An empty list is a provider that sends no pair. A mixed batch (ADR 0098 D11) uses it to carry each run's own proof of its own line.
     ///
     /// # Errors
     ///
-    /// What the provider refuses with: a signer refuses a call that names no run
-    /// ([`ModelError::InvalidRequest`]), keys it cannot reach (`Transient`) or that refuse
-    /// ([`ModelError::Auth`]).
+    /// What the provider refuses with: the injector refuses a call that names no run
+    /// ([`ModelError::InvalidRequest`]).
     pub async fn signature_headers_at(
         &self,
         method: Method,
@@ -314,9 +312,8 @@ impl HttpEndpoint {
             .iter()
             .filter(|(name, _)| {
                 [
-                    adam_model::TURN_SIGNATURE_HEADER,
-                    adam_model::PROMPT_STATEMENT_HEADER,
                     adam_model::PROMPT_USER_SIGNATURE_HEADER,
+                    adam_model::PROMPT_BINDING_HEADER,
                 ]
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(name))

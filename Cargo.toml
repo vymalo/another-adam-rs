@@ -66,7 +66,6 @@ adam-otel = { path = "crates/adam-otel", version = "0.13.0", default-features = 
 adam-plugin = { path = "crates/adam-plugin", version = "0.13.0" } # x-release-please-version
 adam-plugin-testkit = { path = "crates/adam-plugin-testkit", version = "0.13.0" } # x-release-please-version
 adam-postgres = { path = "crates/adam-postgres", version = "0.13.0" } # x-release-please-version
-adam-run-cert-broker = { path = "crates/adam-run-cert-broker", version = "0.13.0" } # x-release-please-version
 adam-runtime = { path = "crates/adam-runtime", version = "0.13.0" } # x-release-please-version
 adam-schedule = { path = "crates/adam-schedule", version = "0.13.0" } # x-release-please-version
 adam-service = { path = "crates/adam-service", version = "0.13.0" } # x-release-please-version
@@ -98,7 +97,7 @@ clap = { version = "4", default-features = false, features = ["std", "derive"] }
 # The turn signature of ADR 0068 (adam-core): pure Rust, so the engine's tree, which may hold no C crypto
 # (`aws-lc-rs` and `ring` are forbidden there, tools/embedded-deps/check.sh), signs and verifies too.
 # `fast`: the precomputed tables; `zeroize`: the private key is wiped on drop; `alloc` and `pkcs8`:
-# the SPKI of a run key's CSR (ADR 0086), which x509-cert reads through the same `spki` 0.8 types.
+# the PKCS#8 PEM of a turn key.
 deadpool-postgres = "0.14"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize", "pkcs8", "alloc"] }
 futures = "0.3"
@@ -195,12 +194,6 @@ utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = [
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
 webpki-roots = "1"
 wiremock = "0.6"
-# The run's certificate (ADR 0086, adam-core): a PKCS#10 CSR built and a leaf certificate read as DER,
-# signed with the `ed25519-dalek` the workspace already carries. Pure Rust (RFC 5280's types over
-# `der`/`spki`), so the engine's tree keeps holding neither `aws-lc-rs` nor `ring`
-# (tools/embedded-deps/check.sh); it signs through `signature`'s traits, which `ed25519-dalek`
-# implements, so no second crypto provider arrives.
-x509-cert = { version = "0.3", default-features = false, features = ["std", "builder"] }
 
 # A development build carries line tables for this workspace and no debug info for a dependency: a
 # backtrace keeps its file and line in adam's own frames, and `target/` — the largest thing a build

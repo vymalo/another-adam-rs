@@ -83,7 +83,7 @@ impl Ed25519TurnKeys {
     }
 
     /// The key of the PEM file `key` and, when given, the verify set of the JWKS file `verify`:
-    /// the files `TURN_SIGNING_KEY_FILE` and `TURN_VERIFY_KEYS_FILE` name ([ADR 0068] decision 7).
+    /// the two files a host mounts: the key and the verify set ([ADR 0068] decision 7).
     ///
     /// # Errors
     ///
