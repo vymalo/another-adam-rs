@@ -239,6 +239,8 @@ pub const KEYS: &[Key] = &[
     k("model.job_max_wait", "MODEL_JOB_MAX_WAIT", Kind::String),
     // ADR 0098, slice D8: `<days> <hh:mm-hh:mm,...> UTC`; no default (unset declares no off-peak mechanism).
     k("model.peak_hours", "MODEL_PEAK_HOURS", Kind::String),
+    // ADR 0098, slice D6: `deepinfra`, `openrouter` or `together`; unset holds the client to nothing.
+    k("model.provider", "MODEL_PROVIDER", Kind::String),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

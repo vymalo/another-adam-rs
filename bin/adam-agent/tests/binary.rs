@@ -1550,6 +1550,39 @@ async fn an_unbuilt_or_unknown_model_wire_exits_78_before_anything_starts() {
     );
 }
 
+/// `MODEL_PROVIDER` (ADR 0098, slice D6): a word that is no provider, and a provider held to a wire
+/// or a mechanism it does not offer (DeepInfra on the default Responses wire), exit 78 naming the
+/// variable, before anything starts.
+#[tokio::test]
+async fn an_unknown_provider_or_one_that_lacks_the_wire_exits_78() {
+    let agent = assistant();
+    for (extra, says) in [
+        (vec![("MODEL_PROVIDER", "openai")], "must be"),
+        (
+            vec![("MODEL_PROVIDER", "deepinfra")],
+            "declared to speak the `chat` wire, not `responses`",
+        ),
+        (
+            vec![("MODEL_PROVIDER", "deepinfra"), ("MODEL_WIRE", "responses")],
+            "declared to speak the `chat` wire, not `responses`",
+        ),
+        (
+            vec![("MODEL_PROVIDER", "openrouter"), ("MODEL_BATCH", "true")],
+            "its own API",
+        ),
+    ] {
+        let mut env = valid_env("postgres://u:p@127.0.0.1:1/x", agent.path());
+        env.retain(|(k, _)| k != "MODEL_WIRE");
+        env.extend(extra.iter().map(|(k, v)| pair(k, *v)));
+        let err = refused(&env, 78).await;
+        assert!(
+            err.contains("MODEL_PROVIDER") && err.contains(says),
+            "{extra:?}: {err}"
+        );
+        assert!(!err.contains("connecting to Postgres"), "{err}");
+    }
+}
+
 /// The process starts on each wire, and with none set (which is `responses`).
 #[tokio::test]
 async fn the_process_starts_on_each_model_wire_and_on_none() {

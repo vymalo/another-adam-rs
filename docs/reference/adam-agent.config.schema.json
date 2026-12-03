@@ -792,6 +792,11 @@
           "type": "string",
           "x-adam-env": "MODEL_PROMPT_CACHE_KEY"
         },
+        "provider": {
+          "description": "which provider's own terms the endpoint is held to (ADR 0098, slice D6): `deepinfra`, `openrouter` or `together`",
+          "type": "string",
+          "x-adam-env": "MODEL_PROVIDER"
+        },
         "service_tier": {
           "description": "a cheaper service tier that may wait for capacity, for a `deferred` call (ADR 0098, slice D7): `flex` (DeepInfra) or `spot` (Fireworks), sent as `service_tier`",
           "type": "string",

@@ -122,6 +122,7 @@ MODEL_OUTPUT_MODALITIES model.output_modalities l
 MODEL_PARK_LIMIT model.park_limit s
 MODEL_PEAK_HOURS model.peak_hours s
 MODEL_PROMPT_CACHE_KEY model.prompt_cache_key s
+MODEL_PROVIDER model.provider s
 MODEL_SERVICE_TIER model.service_tier s
 MODEL_SWITCH_CONFIRM model.switch_confirm s
 MODEL_TIER_BUDGET_BACKOFF model.tier_budget.backoff s

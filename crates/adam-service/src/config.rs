@@ -44,6 +44,7 @@
 //! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
 //! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_DEFERRED_ORDER`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_DEFERRED_ORDER` is which of the service tier and off-peak hours a deferred call tries first when both are on, `tier-first` or `off-peak-first`; `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `tier-first`, `nearest`, `allow` |
 //! | `MODEL_BACKGROUND_WINDOW` | whether a deferred model call is served as an OpenAI **background response** and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the default: the client serves the stream only, so nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a note in its usage report), `soonest`, `2h` or `8h`. Only on `MODEL_WIRE=responses`; OpenAI keeps a background response for a while even with `store: false`, which `MODEL_URGENCY_RETENTION=forbid` refuses. Any other word is a startup error ([`ModelConfig::background_window`]) | `off` |
+//! | `MODEL_PROVIDER` | which provider's own terms the endpoint is held to (ADR 0098, slice D6): `deepinfra`, `openrouter` or `together` (a table of what each offers, with its source and the day it was read, is in `adam_model`'s `provider` module). Set, the client serves **no more than the provider offers**: a wire the provider is not declared to speak (DeepInfra with `MODEL_WIRE=responses`: its batch endpoints exclude it and its Responses support is *unverified*), a `MODEL_BATCH`, `MODEL_BACKGROUND_WINDOW` or `MODEL_SERVICE_TIER` it does not offer in the shape the client sends (OpenRouter's and Together's batch are their own APIs; only DeepInfra has `flex`) is a startup error, never a 404 at the provider. Any other word is a startup error ([`ModelConfig::provider`]) | unset: nothing narrows the client |
 //! | `MODEL_PEAK_HOURS` | the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098, slice D8): `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`, days `*`, `Mon` or `Mon-Fri` (may wrap the week), a window ending before it starts spans midnight, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`. UTC only, no holiday calendar, nothing built in; hours that cover the whole week, another zone or any other form is a startup error ([`ModelConfig::peak_hours`]). Set, the client declares the off-peak mechanism, and a run whose deferred call picks it parks until the hours end | unset (no off-peak mechanism) |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
@@ -1348,6 +1349,12 @@ pub struct ModelConfig {
     /// tries before it is made again without the tier. `Some` only with a
     /// [`service_tier`](Self::service_tier); setting a budget without one is a startup problem.
     pub tier_budget: Option<adam_model_openai::TierBudget>,
+    /// `MODEL_PROVIDER`: which provider's own terms the endpoint is held to (ADR 0098, slice D6):
+    /// `deepinfra`, `openrouter` or `together`. Set, [`client`](Self::client) wraps the client in an
+    /// [`adam_model::ProviderClient`], so what it serves is only what the provider offers, and a wire
+    /// or a mechanism the provider lacks is a startup problem. `None` (unset, the default) is today's
+    /// behaviour: the client declares what it can do and nothing narrows it.
+    pub provider: Option<adam_model::Provider>,
     /// `MODEL_PEAK_HOURS`: the upstream's peak hours (ADR 0098, slice D8). Set, [`client`](Self::client)
     /// wraps the client in an [`adam_model::OffPeakClient`], which declares the off-peak mechanism
     /// beside what the client serves. `None` (unset) declares nothing.
@@ -1433,6 +1440,7 @@ impl std::fmt::Debug for ModelConfig {
             .field("batch", &self.batch)
             .field("service_tier", &self.service_tier)
             .field("tier_budget", &self.tier_budget)
+            .field("provider", &self.provider)
             .field("peak_hours", &self.peak_hours)
             // The members, not their values.
             .field(
@@ -1539,6 +1547,12 @@ impl ModelConfig {
         let batch = parse_batch(&get, wire, problems);
         let service_tier = parse_service_tier(&get, wire, problems);
         let tier_budget = parse_tier_budget(&get, service_tier, urgency.fallback, problems);
+        let provider = parse_provider(
+            &get("MODEL_PROVIDER"),
+            wire,
+            (batch, background_window.is_some(), service_tier),
+            problems,
+        );
         urgency.job_max_wait = parse_job_max_wait(
             &get("MODEL_JOB_MAX_WAIT"),
             batch || background_window.is_some(),
@@ -1566,6 +1580,7 @@ impl ModelConfig {
             batch,
             service_tier,
             tier_budget,
+            provider,
             peak_hours: parse_peak_hours(&get("MODEL_PEAK_HOURS"), problems),
             alias,
             model_aliases_file,
@@ -1585,7 +1600,11 @@ impl ModelConfig {
     /// [`OpenAiConfigError`] for a `MODEL_BASE_URL` that is not an absolute http(s) URL or a key
     /// that cannot be a header value.
     pub fn client(&self) -> Result<DynModel, OpenAiConfigError> {
-        let client = self.wire_client()?;
+        let mut client = self.wire_client()?;
+        if let Some(provider) = self.provider {
+            // Inside the off-peak wrapper: the peak hours are the deployment's, not the provider's.
+            client = adam_model::ProviderClient::shared(client, provider);
+        }
         Ok(match &self.peak_hours {
             Some(hours) => adam_model::OffPeakClient::shared(client, hours.clone()),
             None => client,
@@ -2397,6 +2416,60 @@ fn parse_batch(
         return false;
     }
     on
+}
+
+/// `MODEL_PROVIDER` (ADR 0098, slice D6): `deepinfra`, `openrouter` or `together`, unset for none.
+/// Any other word, a wire the provider does not speak, and a setting that turns on a mechanism the
+/// provider does not offer in a shape the client sends (`wanted`: batch, background, the tier) are
+/// startup problems, so the refusal is here and not a 404 at the provider.
+fn parse_provider(
+    raw: &Option<String>,
+    wire: Wire,
+    wanted: (bool, bool, Option<adam_model_openai::ServiceTier>),
+    problems: &mut Vec<String>,
+) -> Option<adam_model::Provider> {
+    use adam_model::{Mechanism, Provider};
+    let raw = raw.as_deref()?;
+    let Some(provider) = Provider::parse(raw) else {
+        problems.push("MODEL_PROVIDER must be `deepinfra`, `openrouter` or `together`".into());
+        return None;
+    };
+    let offers = provider.offers();
+    let speaks = offers.wires();
+    if !speaks.contains(&wire) {
+        let list = speaks
+            .iter()
+            .map(|w| format!("`{w}`"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        problems.push(format!(
+            "MODEL_PROVIDER={provider} is declared to speak the {list} wire, not `{wire}` (its endpoints, as its documentation lists them): set MODEL_WIRE accordingly or unset MODEL_PROVIDER"
+        ));
+        return Some(provider);
+    }
+    let (batch, background, tier) = wanted;
+    for (on, setting, mechanism) in [
+        (batch, "MODEL_BATCH", Mechanism::Batch),
+        (background, "MODEL_BACKGROUND_WINDOW", Mechanism::Background),
+        (tier.is_some(), "MODEL_SERVICE_TIER", Mechanism::Tier),
+    ] {
+        if !on {
+            continue;
+        }
+        if let Some(why) = offers.refusal(mechanism, wire) {
+            problems.push(format!("MODEL_PROVIDER with {setting}: {why}"));
+        }
+    }
+    if let Some(tier) = tier
+        && offers.refusal(Mechanism::Tier, wire).is_none()
+        && !offers.accepts_tier(wire, tier.word())
+    {
+        problems.push(format!(
+            "MODEL_PROVIDER={provider} does not accept the service tier `{}`",
+            tier.word()
+        ));
+    }
+    Some(provider)
 }
 
 /// `MODEL_SERVICE_TIER` (ADR 0098, slice D7): `flex` or `spot`, unset for none; the tier is a
@@ -4754,6 +4827,125 @@ mod tests {
         let (_, problems) = model_problems(&vars);
         assert!(
             mentions(&problems, "MODEL_BATCH must be true or false"),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D6: no provider by default (the client is held to nothing); each word names a
+    /// provider whose offers narrow `serves`; a wire it does not speak, a mechanism it does not
+    /// offer and any other word are startup problems.
+    #[test]
+    fn the_provider_setting_holds_the_client_to_what_the_provider_offers() {
+        use adam_model::{Mechanism, ModelClient as _, Provider, Urgency};
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(
+            problems.is_empty() && model.provider.is_none(),
+            "{problems:?}"
+        );
+        vars.insert("MODEL_PROVIDER", "  ");
+        assert!(model_problems(&vars).0.provider.is_none(), "blank is unset");
+
+        for (word, provider) in [
+            ("deepinfra", Provider::DeepInfra),
+            ("OpenRouter", Provider::OpenRouter),
+            ("together", Provider::Together),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", word);
+            vars.insert("MODEL_WIRE", "chat");
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.provider, Some(provider));
+            let serves = model.client().expect("a client").serves("large");
+            assert!(serves.serves(Urgency::Interactive), "{word}");
+        }
+
+        // DeepInfra's flex is on its chat wire, and `spot` is not its tier.
+        let mut vars = model_vars();
+        vars.insert("MODEL_PROVIDER", "deepinfra");
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_SERVICE_TIER", "flex");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        let serves = model.client().expect("a client").serves("large");
+        let tiers: Vec<Mechanism> = serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+        assert_eq!(tiers, [Mechanism::Tier]);
+        vars.insert("MODEL_SERVICE_TIER", "spot");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_PROVIDER=deepinfra does not accept the service tier `spot`"
+            ),
+            "{problems:?}"
+        );
+        // The others declare no tier at all.
+        vars.insert("MODEL_PROVIDER", "openrouter");
+        vars.insert("MODEL_SERVICE_TIER", "flex");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_PROVIDER with MODEL_SERVICE_TIER: openrouter declares no `tier`"
+            ),
+            "{problems:?}"
+        );
+
+        // A combination refused: DeepInfra with the default (responses) wire, and with it set.
+        for wire in [None, Some("responses")] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", "deepinfra");
+            if let Some(wire) = wire {
+                vars.insert("MODEL_WIRE", wire);
+            }
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(
+                    &problems,
+                    "MODEL_PROVIDER=deepinfra is declared to speak the `chat` wire, not `responses`"
+                ),
+                "{wire:?}: {problems:?}"
+            );
+        }
+        // The Messages wire is declared for none of them.
+        let mut vars = model_vars();
+        vars.insert("MODEL_PROVIDER", "together");
+        vars.insert("MODEL_WIRE", "anthropic");
+        assert!(mentions(
+            &model_problems(&vars).1,
+            "MODEL_PROVIDER=together is declared"
+        ));
+
+        // OpenRouter and Together batch in their own APIs: no client speaks them, so it is refused.
+        for word in ["openrouter", "together"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", word);
+            vars.insert("MODEL_BATCH", "true");
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_PROVIDER with MODEL_BATCH:")
+                    && problems.iter().any(|p| p.contains("its own API")),
+                "{word}: {problems:?}"
+            );
+            // Background mode is OpenAI's: none of the three declares it.
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", word);
+            vars.insert("MODEL_BACKGROUND_WINDOW", "2h");
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_PROVIDER with MODEL_BACKGROUND_WINDOW:"),
+                "{word}: {problems:?}"
+            );
+        }
+
+        // Any other word.
+        let mut vars = model_vars();
+        vars.insert("MODEL_PROVIDER", "openai");
+        let (model, problems) = model_problems(&vars);
+        assert!(model.provider.is_none());
+        assert!(
+            mentions(&problems, "MODEL_PROVIDER must be"),
             "{problems:?}"
         );
     }

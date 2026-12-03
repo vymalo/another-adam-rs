@@ -1670,6 +1670,7 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         batch: false,
         service_tier: None,
         tier_budget: None,
+        provider: None,
         peak_hours: None,
         alias: "m".into(),
         model_aliases_file: None,
