@@ -62,6 +62,7 @@ const sidebar = [
       // target "_self" makes it a full page load, since the client router skips links with a target.
       { text: "Rust API", link: "/rust/adam/index.html", target: "_self" },
       ...pages("reference"),
+      { text: "Environment variables, by part", collapsed: true, items: pages("reference/environment") },
     ],
   },
   {
