@@ -40,12 +40,11 @@
 //! # The document is bounded
 //!
 //! A served lesson is bounded by the limit (128 by default) and refused beyond it, never evicted. A
-//! **retired** lesson is kept, but not forever: the document holds at most **twice the limit** in
-//! all, and a write that would pass it drops the oldest-written retired lesson first (a retired
-//! lesson is history; nothing serves it). Lessons are a few KiB each at the default bounds (the
-//! field bound is 1 KiB, an anchor and a source 16 each), so 256 stay far under the 16 MiB document
-//! limit; a deployment that raises the bounds a lot and passes it gets MongoDB's own error, which
-//! is a `Backend` error, never a silent loss.
+//! **retired** lesson is kept, as the [`Memory`] port says and the other adapters do: none is ever
+//! dropped (owner decision, 2026-12-03). Lessons are a few KiB each at the default bounds (the
+//! field bound is 1 KiB, an anchor and a source 16 each), so a few thousand stay under the 16 MiB
+//! document limit; a deployment that passes it gets MongoDB's own error, which is a `Backend`
+//! error, never a silent loss.
 //!
 //! # Lessons of the earlier layout
 //!
@@ -174,7 +173,6 @@ impl MongoMemory {
     /// The pipeline of one `record`: decide, then write (see the module's page).
     fn record_pipeline(&self, lesson: &Lesson, token: &str) -> MemoryResult<Vec<Document>> {
         let limit = i64::try_from(self.settings.limits.lessons_per_audience).unwrap_or(i64::MAX);
-        let cap = limit.saturating_mul(2);
         let mut stored = to_document(lesson).map_err(|error| self.corrupt(&error))?;
         let created = stored.remove("created").unwrap_or(Bson::Null);
         let root_cause = lesson.root_cause.as_str();
@@ -193,8 +191,8 @@ impl MongoMemory {
             { "$gt": [ { "$size": mine(Bson::Document(served(current.clone()))) }, 0 ] },
             { "$lt": [ { "$size": served(current) }, limit ] },
         ] };
-        // Stage two: the lesson replaces its root cause's, keeping `created`; past the cap the
-        // oldest-written retired lesson goes first.
+        // Stage two: the lesson replaces its root cause's, keeping `created`; a retired lesson is
+        // never dropped.
         let new_lesson = doc! { "$mergeObjects": [
             { "$literal": stored },
             { "created": { "$ifNull": [
@@ -203,24 +201,6 @@ impl MongoMemory {
                 { "$literal": created },
             ] } },
         ] };
-        let kept = doc! { "$let": {
-            "vars": { "others": others },
-            "in": { "$let": {
-                "vars": { "oldest": { "$indexOfArray": [ "$$others.state", "retired" ] } },
-                "in": { "$let": {
-                    "vars": { "victim": { "$cond": [
-                        { "$and": [
-                            { "$gte": [ { "$size": "$$others" }, cap ] },
-                            { "$gte": [ "$$oldest", 0 ] },
-                        ] },
-                        { "$arrayElemAt": [ "$$others.root_cause", "$$oldest" ] },
-                        Bson::Null,
-                    ] } },
-                    "in": { "$filter": { "input": "$$others", "cond": {
-                        "$ne": [ "$$this.root_cause", "$$victim" ] } } },
-                } },
-            } },
-        } };
         Ok(vec![
             doc! { "$set": {
                 "scope": { "$literal": self.scope.as_str() },
@@ -230,7 +210,7 @@ impl MongoMemory {
             } },
             doc! { "$set": { "lessons": { "$cond": [
                 { "$eq": [ "$wrote", token ] },
-                { "$concatArrays": [ kept, [ new_lesson ] ] },
+                { "$concatArrays": [ others, [ new_lesson ] ] },
                 "$lessons",
             ] } } },
         ])

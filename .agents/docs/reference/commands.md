@@ -73,7 +73,7 @@ coder workflow bumps it.
   `evidence_properties!`, `memory_races!`, `si_memory_races!`, `evidence_races!`, `stronger::mutants`), `adam-memory` (the folder),
   `adam-store-postgres` and `adam-store-mongodb` (their `stronger` feature now enables `memory`, target `stronger_memory`) and `adam-memory-redis` (`stronger_memory`).
   `--only memory` runs `adam-store-testkit`, `adam-memory-testkit` and `adam-memory`; `--only redis` needs `ADAM_TEST_REDIS_URL`, a service of the `stronger` job. The
-  models keep the cause pool under twice the bound (MongoDB drops the oldest retired lesson past that, by design). Check: `stronger_mutations` must fail on `AfterTheWrite` and `CheckThenWrite`.
+  the cause pool is larger than twice the bound (every adapter keeps every retired lesson). Check: `stronger_mutations` must fail on `AfterTheWrite` and `CheckThenWrite`.
 * `--only faults` (ADR 0095, T3b) is the wire faults and the kills: `-E 'binary(=stronger_proxy_faults) | binary(=stronger_kills)'` on the PostgreSQL and MongoDB crates, with
   `ADAM_TEST_REQUIRE_TOXIPROXY=1`. Every other selection adds `& !(...)` so the default run never touches a proxy or kills a container. It needs
   `ADAM_TEST_TOXIPROXY_URL`, `ADAM_TEST_POSTGRES_CONTAINER`, `ADAM_TEST_MONGODB_CONTAINER` and, when toxiproxy does not see the databases at the address the tests use,
