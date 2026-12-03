@@ -115,6 +115,9 @@ pub struct WorkerParts<'a> {
     /// Whether a run asks before it switches model, gateway or wire (`MODEL_SWITCH_CONFIRM`, ADR
     /// 0097).
     pub switch_confirm: adam_model::SwitchConfirm,
+    /// What every agent's model calls may wait for (`MODEL_URGENCY_*`, ADR 0098): the ceiling, the
+    /// fallback and the retention policy.
+    pub urgency: adam_model::UrgencyPolicy,
 }
 
 /// Assemble the agent of `def` for a role that runs workers: connect the MCP servers of its
@@ -208,6 +211,7 @@ pub async fn assemble_limited_with_profiles(
         profiles,
         ModelParking::default(),
         adam_model::SwitchConfirm::default(),
+        adam_model::UrgencyPolicy::default(),
         // A host that passes no hooks: the binaries pass the deployment's (`WorkerParts::hooks`).
         HookSet::new(),
     )
@@ -228,6 +232,7 @@ async fn assemble_parked(
     profiles: ModelProfiles,
     parking: ModelParking,
     switch_confirm: adam_model::SwitchConfirm,
+    urgency: adam_model::UrgencyPolicy,
     hooks: HookSet,
 ) -> Result<Assembly, AgentError> {
     // The servers are connected now, at startup, before the agent is bound: a server that is down,
@@ -248,6 +253,7 @@ async fn assemble_parked(
         .max_parallel(max_parallel)
         .model_parking(parking)
         .model_switch_confirm(switch_confirm)
+        .urgency_policy(urgency)
         .step_io(step_io);
     // The deployment's hook programs run first, before the plugins a file names, for the root and
     // every subagent (ADR 0050, slice P2b). An empty set adds nothing: a deployment without
@@ -318,6 +324,7 @@ pub async fn agents(
                 profiles.clone(),
                 parts.parking,
                 parts.switch_confirm,
+                parts.urgency,
                 parts.hooks,
             )
             .await?;

@@ -391,6 +391,8 @@ impl CoderAgent {
             .model_parking(env.settings.model_parking)
             // Whether a run asks before it switches model, gateway or wire (ADR 0097).
             .model_switch_confirm(env.settings.model_switch_confirm)
+            // What a call may wait for (ADR 0098): the ceiling, the fallback and the retention.
+            .urgency_policy(env.settings.model_urgency)
             // The access tier of the message: tools above it are not shown and not run.
             .tool_source(crate::tier::TierSource::new(
                 env.notes.clone(),

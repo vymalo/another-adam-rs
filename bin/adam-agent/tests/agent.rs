@@ -73,6 +73,7 @@ fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
         max_parallel: 10,
         parking: adam_llm_agent::ModelParking::default(),
         switch_confirm: adam_model::SwitchConfirm::default(),
+        urgency: adam_model::UrgencyPolicy::default(),
     }
 }
 
@@ -1667,6 +1668,7 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         park_limit: std::time::Duration::from_secs(24 * 60 * 60),
         switch_confirm: adam_model::SwitchConfirm::default(),
         urgency: adam_model::UrgencyPolicy::default(),
+        background_window: None,
         alias: "m".into(),
         model_aliases_file: None,
         profiles: Default::default(),

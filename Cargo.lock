@@ -286,6 +286,7 @@ version = "0.12.0"
 dependencies = [
  "adam-budget",
  "adam-error",
+ "adam-model",
  "jiff",
  "proptest",
  "serde",

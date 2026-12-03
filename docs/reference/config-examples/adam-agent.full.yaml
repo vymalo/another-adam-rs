@@ -151,6 +151,8 @@ model:
   api_key: "${MODEL_API_KEY}"
   # `key` (send `MODEL_API_KEY`) or `device`: sign in to an OAuth 2.0 issuer with the device grant and renew the token (ADR 0058, `adam-model-oauth`)
   auth: "key"
+  # whether a deferred model call is served as an OpenAI background response, and how long the provider may take (ADR 0098): `off` (the stream only, so nothing is deferred), `soonest`, `2h` or `8h`; on `MODEL_WIRE=responses` only
+  background_window: "off"
   # OpenAI-compatible gateway (with `/v1`) and key.
   base_url: "https://gateway.example.com/v1"
   # a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78.
