@@ -93,7 +93,7 @@ use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{
     CollectionOptions, IndexOptions, ReadPreference, ReturnDocument, SelectionCriteria,
-    UpdateModifications,
+    UpdateModifications, WriteConcern,
 };
 use mongodb::{Client, Collection, Database, IndexModel};
 use serde_json::Value;
@@ -124,6 +124,14 @@ const OPEN_CONVERSATION_INDEX: &str = "adam_open_conversation";
 /// Purge deletes in batches of this many runs.
 const PURGE_BATCH: i64 = 500;
 
+/// The write concern of every collection: the database handle's (the URI's `w`, `wtimeoutMS`, `journal`), with `j: true`
+/// added, never removed.
+fn journaled(inherited: Option<&WriteConcern>) -> WriteConcern {
+    let mut concern = inherited.cloned().unwrap_or_default();
+    concern.journal = Some(true);
+    concern
+}
+
 /// A test-only hook that runs after a commit's rows and refs are written and before its CAS, so a
 /// test can force a real lost race (another commit lands in the gap).
 #[cfg(test)]
@@ -145,13 +153,13 @@ impl std::fmt::Debug for BeforeCas {
 #[derive(Clone, Debug)]
 pub struct MongoStore {
     db: Database,
-    prefix: String,
     runs: Collection<Document>,
     journal: Collection<Document>,
     push: Collection<Document>,
     blobs: Collection<Document>,
     run_blobs: Collection<Document>,
     body: Collection<Document>,
+    meta: Collection<Document>,
     /// A test-only hook, shared by clones, run after the rows/refs and before the CAS.
     #[cfg(test)]
     before_cas: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
@@ -196,24 +204,32 @@ impl MongoStore {
         // Every read must see this store's own preceding writes (claim
         // read-back, journal winner lookup), so pin reads to the primary even
         // if the connection string prefers secondaries.
+        //
+        // Every write is acknowledged **from the journal** (`j: true`): the contract is that an
+        // acknowledged write survives a crash, and a standalone `mongod` on its default (`w: 1`, no
+        // `j`) acknowledges before the journal is flushed, so a SIGKILL loses it. The write concern
+        // of the database handle (the URI's `w`, `wtimeoutMS`, `journal`) is kept as it is; only
+        // `j` is raised to true, so what the URI asks is never weakened.
         let primary = CollectionOptions::builder()
             .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
+            .write_concern(journaled(db.write_concern()))
             .build();
         let runs = db.collection_with_options(&format!("{prefix}runs"), primary.clone());
         let journal = db.collection_with_options(&format!("{prefix}journal"), primary.clone());
         let push = db.collection_with_options(&format!("{prefix}push"), primary.clone());
         let blobs = db.collection_with_options(&format!("{prefix}blob"), primary.clone());
         let run_blobs = db.collection_with_options(&format!("{prefix}run_blob"), primary.clone());
-        let body = db.collection_with_options(&format!("{prefix}body"), primary);
+        let body = db.collection_with_options(&format!("{prefix}body"), primary.clone());
+        let meta = db.collection_with_options(&format!("{prefix}meta"), primary);
         Self {
             db,
-            prefix,
             runs,
             journal,
             push,
             blobs,
             run_blobs,
             body,
+            meta,
             #[cfg(test)]
             before_cas: std::sync::Arc::new(adam_cell::Cell::new(None)),
             #[cfg(test)]
@@ -911,8 +927,7 @@ impl Store for MongoStore {
         // The earlier S2a shape indexed `commit_id`; `ensure_indexes` matches by name, so drop it
         // if it is there. A fresh database has no such index and the error is ignored.
         let _ = self.body.drop_index("adam_body_run").await;
-        self.db
-            .collection::<Document>(&format!("{}meta", self.prefix))
+        self.meta
             .update_one(
                 doc! { "_id": "schema_version" },
                 doc! { "$setOnInsert": { "value": SCHEMA_VERSION } },
@@ -921,8 +936,7 @@ impl Store for MongoStore {
             .await
             .map_err(classify)?;
         // Raise an older version; never lower a newer one.
-        self.db
-            .collection::<Document>(&format!("{}meta", self.prefix))
+        self.meta
             .update_one(
                 doc! { "_id": "schema_version", "value": { "$lt": SCHEMA_VERSION } },
                 doc! { "$set": { "value": SCHEMA_VERSION } },
@@ -2542,6 +2556,38 @@ mod time_tests {
             panic!("a timestamp is stored as a BSON date");
         };
         assert_eq!(stored.timestamp_millis(), -1);
+    }
+}
+
+#[cfg(test)]
+mod write_concern_tests {
+    use mongodb::options::Acknowledgment;
+
+    use super::*;
+
+    /// A store acknowledges from the journal, and what the URI asked for stays.
+    #[test]
+    fn the_journal_is_added_and_the_uris_own_concern_is_kept() {
+        let none = journaled(None);
+        assert_eq!(none.journal, Some(true));
+        assert_eq!(
+            none.w, None,
+            "no `w` is invented: the server's default applies"
+        );
+
+        let uri = WriteConcern::builder()
+            .w(Acknowledgment::Majority)
+            .w_timeout(Duration::from_secs(5))
+            .journal(false)
+            .build();
+        let kept = journaled(Some(&uri));
+        assert_eq!(kept.w, Some(Acknowledgment::Majority));
+        assert_eq!(kept.w_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(
+            kept.journal,
+            Some(true),
+            "`journal=false` is raised, never kept"
+        );
     }
 }
 

@@ -125,6 +125,25 @@ the rest of the commit context: a commit whose key equals it, at `version = expe
 the document's record and writes nothing. No migration: a document without the member reads as no
 key. **A break for code that destructures `RunUpdate`** (it must name the field).
 
+## Durability
+
+Every write is acknowledged from the journal. The store gives its collections the write concern of the `Database`
+handle (a connection string's `w=`, `wtimeoutMS=`, `journal=`) **with `j: true` added**. The contract of `Store` is
+that an acknowledged write survives a crash. A standalone `mongod` on its default (`w: 1`, no `j`) acknowledges
+before the journal is flushed, so a `SIGKILL` lost an acknowledged commit (`acknowledged_writes_survive_a_server_kill`
+lost one in 5 of 8 runs on MongoDB 8.0).
+
+| Deployment | What an acknowledged write survives |
+|---|---|
+| standalone, any URI | a crash or `SIGKILL` of the server: the write is in the journal |
+| replica set, URI with `w=majority` (or the server's default) | the above, and the loss of a minority of members |
+| replica set, `w=1` in the URI | a crash of the primary only if it recovers; use `w=majority` for failover |
+
+Precedence: the adapter never weakens what the URI asks. `w` and `wtimeoutMS` are kept as given, and `j` is only ever
+raised (`journal=false` in a URI is overridden, because it would break the contract). A `Database` handle you pass to
+`MongoStore::new` is read the same way. The cost is a journal flush per acknowledged write; on a local MongoDB 8.0 the
+conformance, property, race and fault suites took about 15 to 50 percent longer (noisy, same machine).
+
 ## Tests: wire faults and kills (ADR 0095, T3b)
 
 `tests/stronger_proxy_faults.rs` (a toxiproxy between the store and the database; the proxied client runs with `retryReads=false` and a 3 s server selection, so a
