@@ -41,11 +41,14 @@
 //!   has [`with_tool_search`](AnthropicClient::with_tool_search), which keeps the cache (a deferred
 //!   tool is not in the prefix); without it the tool is appended to the array and the cache after
 //!   the tools is lost once.
+//! * **Message Batches** (opt-in, [`AnthropicClient::with_message_batches`]): a `Bulk` call is one request in one batch, a
+//!   [`ModelJobs`](adam_model::ModelJobs); see the crate README.
 //! * **Errors** are those of the shared HTTP layer (`adam-model-http`); an `error` event is classed
 //!   from its `type`. No retries are made here.
 
 #![warn(missing_docs)]
 
+mod batch;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -211,6 +214,7 @@ pub struct AnthropicClient {
     cache: Option<CacheTtl>,
     tool_search: Option<ToolSearch>,
     default_max_tokens: u32,
+    batches: bool,
     context_windows: BTreeMap<String, u64>,
     input_modalities: BTreeMap<String, InputModalities>,
     profiles: Arc<ModelProfiles>,
@@ -233,6 +237,7 @@ impl fmt::Debug for AnthropicClient {
             .field("cache", &self.cache)
             .field("tool_search", &self.tool_search)
             .field("default_max_tokens", &self.default_max_tokens)
+            .field("batches", &self.batches)
             .field("context_windows", &self.context_windows)
             .field("input_modalities", &self.input_modalities)
             .field(
@@ -294,6 +299,7 @@ impl AnthropicClient {
             cache: Some(CacheTtl::FiveMinutes),
             tool_search: None,
             default_max_tokens: DEFAULT_MAX_TOKENS,
+            batches: false,
             context_windows: BTreeMap::new(),
             input_modalities: BTreeMap::new(),
             profiles: Arc::default(),
@@ -383,6 +389,16 @@ impl AnthropicClient {
     #[must_use]
     pub fn with_default_max_tokens(mut self, max_tokens: u32) -> Self {
         self.default_max_tokens = max_tokens.max(1);
+        self
+    }
+
+    /// Serve [`Urgency::Bulk`](adam_model::Urgency::Bulk) with the Message Batches API: one request per batch, submitted,
+    /// polled and cancelled as [`ModelJobs`](adam_model::ModelJobs) (ADR 0098, slice D5). **Off by
+    /// default**: a batch keeps the request and its answer at Anthropic for up to 29 days
+    /// ([`Retention::Days`](adam_model::Retention::Days)), so it is a choice made for a deployment.
+    #[must_use]
+    pub fn with_message_batches(mut self) -> Self {
+        self.batches = true;
         self
     }
 
@@ -498,6 +514,19 @@ impl ModelClient for AnthropicClient {
 
     fn profile(&self, model: &str) -> Option<&ModelProfile> {
         self.profiles.profile(model)
+    }
+
+    /// The stream; and, only after [`AnthropicClient::with_message_batches`], the Message Batches
+    /// API for a [`Bulk`](adam_model::Urgency::Bulk) call, on the Messages wire, within 24 hours,
+    /// keeping the request and its answer at the provider for 29 days.
+    fn serves(&self, model: &str) -> adam_model::Serves {
+        let _ = model;
+        self.serves_for()
+    }
+
+    /// The jobs of the Message Batches API, once [`AnthropicClient::with_message_batches`] turned it on.
+    fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
+        self.batches.then_some(self as &dyn adam_model::ModelJobs)
     }
 
     #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, wire = "anthropic", url = %self.http.url()))]
