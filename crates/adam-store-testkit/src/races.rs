@@ -78,41 +78,7 @@ impl Stores {
     }
 }
 
-/// How hard a case pushes.
-#[derive(Clone, Copy, Debug)]
-pub struct Load {
-    /// Tasks started together in a round. More than the pool's connections on purpose.
-    pub workers: usize,
-    /// Rounds of a case (the heavy ones take a quarter, never fewer than 3).
-    pub rounds: usize,
-}
-
-impl Load {
-    /// The default load: 32 workers, 20 rounds.
-    pub const DEFAULT: Load = Load {
-        workers: 32,
-        rounds: 20,
-    };
-
-    /// The load of the environment (`ADAM_TEST_RACE_WORKERS`, `ADAM_TEST_RACE_ROUNDS`).
-    pub fn from_env() -> Self {
-        fn read(name: &str, default: usize) -> usize {
-            std::env::var(name)
-                .ok()
-                .and_then(|v| v.trim().parse::<usize>().ok())
-                .filter(|n| *n > 0)
-                .unwrap_or(default)
-        }
-        Self {
-            workers: read("ADAM_TEST_RACE_WORKERS", Self::DEFAULT.workers).max(2),
-            rounds: read("ADAM_TEST_RACE_ROUNDS", Self::DEFAULT.rounds),
-        }
-    }
-
-    fn heavy(self) -> usize {
-        (self.rounds / 4).max(3)
-    }
-}
+pub use crate::load::Load;
 
 /// Run `f(0..n)` as `n` tasks that start together, and return their outputs in order. A round that
 /// takes longer than [`ROUND_LIMIT`] fails: a deadlock is a failure, not a hang.

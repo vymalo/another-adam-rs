@@ -32,7 +32,8 @@
 #   ADAM_TEST_SEED       the seed of the run. Unset: this script picks one and prints it. A failure is replayed with
 #                        `ADAM_TEST_SEED=<seed> sh tools/stronger-tests.sh` (and the case's own line, printed by the test).
 #   ADAM_TEST_CASES      sequences per property        ADAM_TEST_MAX_OPS     operations per sequence
-#   ADAM_TEST_RACE_ROUNDS, ADAM_TEST_RACE_WORKERS   the race load (the suite's defaults: 20 rounds, 32 workers)
+#   ADAM_TEST_RACE_ROUNDS, ADAM_TEST_RACE_WORKERS   the race load (the suite's defaults: 20 rounds, 32 workers); the race cases of the
+#                        conformance suites run here too and take the same load (ADR 0095, T7)
 #   ADAM_TEST_BUDGETS    `statements` (the --quick default) or `all` (--full): what the budgets gate; ADAM_B1_N the timed calls
 #   CARGO_TOOLCHAIN      a `+toolchain` for cargo, e.g. CARGO_TOOLCHAIN=+1.100.1 (default: the repository's rustup choice)
 #
@@ -98,7 +99,10 @@ fi
 
 pkgs=""
 features=""
-filter='binary(~stronger_)'
+# Beside the `stronger_` targets, the conformance races (ADR 0095, T7: the six race cases of `store_conformance!` and the
+# `sixteen_writers_*` cases of the memory ports): they take the same `ADAM_TEST_RACE_*` load, so the mode scales them too.
+conformance_races='concurrent_commits_single_winner|journal_concurrent_writers_agree|claim_is_exclusive_under_concurrency|pinned_claims_are_exclusive_and_stable_under_concurrency|conversation_race_single_winner|push_claim_is_exclusive_under_concurrency|sixteen_writers_share_one'
+filter="(binary(~stronger_) | test(/$conformance_races/))"
 for a in $only; do
   case "$a" in
     memory) crates="adam-store-testkit adam-memory-testkit adam-memory" ;;

@@ -41,6 +41,20 @@ The script needs `cargo-nextest` and, for each adapter you select, its database 
 It picks a seed, prints it first, and prints the line that replays the run. `ADAM_TEST_SEED`, `ADAM_TEST_CASES`,
 `ADAM_TEST_MAX_OPS`, `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` override the mode.
 
+### Which suite owns which invariant
+
+The same invariant is held twice on purpose, at two sizes, and never a third time (ADR 0095, slice T7).
+
+| Suite | Runs | Holds |
+|---|---|---|
+| `store_conformance!` (and the memory, evidence conformance macros) | every pull request, every adapter you write | the contract, one example per rule, with a small race for each concurrent rule (16 writers, or 8 or 4 workers, one round) |
+| `store_races!`, `memory_races!`, `si_memory_races!`, `evidence_races!` | `stronger`: `main`, `fix/tests/**`, your machine | the same rules at `ADAM_TEST_RACE_WORKERS` workers (32) over `ADAM_TEST_RACE_ROUNDS` rounds, on two handles with fewer connections than workers |
+| an adapter's own test (`tests/concurrency.rs` of PostgreSQL) | every pull request | what only that adapter has: its locks and its SQL |
+
+The conformance races take the same knob as the stronger ones: `ADAM_TEST_RACE_WORKERS` replaces their worker count and
+`ADAM_TEST_RACE_ROUNDS` repeats them, so `--quick`, `--full` and `--deep` scale them too. Unset, they cost what they always did.
+A race that a `stronger` case already holds at a larger size is not written again as an adapter's own test.
+
 ### The memory ports
 
 The three memory ports (`Memory`, `SiMemory`, `Evidence`) have the same two suites (ADR 0095, slice T6). A **model** of each port,

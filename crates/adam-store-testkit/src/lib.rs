@@ -33,6 +33,9 @@ pub mod proxy;
 #[cfg(feature = "stronger")]
 pub mod races;
 
+mod load;
+pub use load::Load;
+
 pub use adam_core::testing::skipped;
 
 use std::collections::HashSet;
@@ -2258,12 +2261,21 @@ pub mod cases {
         assert!(matches!(err, StoreError::NotFound(x) if x == id), "{err:?}");
     }
 
+    /// 16 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn concurrent_commits_single_winner(store: DynStore) {
+        let load = Load::smoke(16);
+        for _ in 0..load.rounds {
+            concurrent_commits_single_winner_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn concurrent_commits_single_winner_round(store: DynStore, workers: usize) {
         let run = store
             .create_run(NewRun::new(agent(), json!({})))
             .await
             .unwrap();
-        let attempts = (0..16).map(|i| {
+        let attempts = (0..workers).map(|i| {
             let store = store.clone();
             tokio::spawn(async move {
                 store
@@ -2445,12 +2457,21 @@ pub mod cases {
         assert_eq!(store.journal_get(run.id, 0).await.unwrap(), Some(first));
     }
 
+    /// 16 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn journal_concurrent_writers_agree(store: DynStore) {
+        let load = Load::smoke(16);
+        for _ in 0..load.rounds {
+            journal_concurrent_writers_agree_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn journal_concurrent_writers_agree_round(store: DynStore, workers: usize) {
         let run = store
             .create_run(NewRun::new(agent(), json!({})))
             .await
             .unwrap();
-        let writers = (0..16).map(|i| {
+        let writers = (0..workers).map(|i| {
             let store = store.clone();
             tokio::spawn(async move {
                 store
@@ -2722,7 +2743,16 @@ pub mod cases {
         }
     }
 
+    /// 8 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn claim_is_exclusive_under_concurrency(store: DynStore) {
+        let load = Load::smoke(8);
+        for _ in 0..load.rounds {
+            claim_is_exclusive_under_concurrency_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn claim_is_exclusive_under_concurrency_round(store: DynStore, workers: usize) {
         let agent = agent();
         let total = 60;
         for i in 0..total {
@@ -2732,7 +2762,7 @@ pub mod cases {
                 .unwrap();
         }
         let now = now() + jiff::SignedDuration::from_secs(1);
-        let workers = (0..8).map(|w| {
+        let workers = (0..workers).map(|w| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -3334,7 +3364,23 @@ pub mod cases {
 
     /// Workers racing on pinned claims split the runs exactly once, and each worker then gets
     /// back exactly the runs it first took.
+    /// 4 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn pinned_claims_are_exclusive_and_stable_under_concurrency(store: DynStore) {
+        let load = Load::smoke(4);
+        for _ in 0..load.rounds {
+            pinned_claims_are_exclusive_and_stable_under_concurrency_round(
+                store.clone(),
+                load.workers,
+            )
+            .await;
+        }
+    }
+
+    async fn pinned_claims_are_exclusive_and_stable_under_concurrency_round(
+        store: DynStore,
+        workers: usize,
+    ) {
         let agent = agent();
         let total = 48;
         for i in 0..total {
@@ -3345,7 +3391,7 @@ pub mod cases {
         }
         let t = now() + jiff::SignedDuration::from_secs(1);
         let ttl = Duration::from_secs(60);
-        let workers = (0..4).map(|w| {
+        let workers = (0..workers).map(|w| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -3501,9 +3547,18 @@ pub mod cases {
         );
     }
 
+    /// 16 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn conversation_race_single_winner(store: DynStore) {
+        let load = Load::smoke(16);
+        for _ in 0..load.rounds {
+            conversation_race_single_winner_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn conversation_race_single_winner_round(store: DynStore, workers: usize) {
         let agent = agent();
-        let attempts = (0..16).map(|i| {
+        let attempts = (0..workers).map(|i| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -3887,7 +3942,16 @@ pub mod cases {
         assert_eq!(theirs[0].id, "x");
     }
 
+    /// 8 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn push_claim_is_exclusive_under_concurrency(store: DynStore) {
+        let load = Load::smoke(8);
+        for _ in 0..load.rounds {
+            push_claim_is_exclusive_under_concurrency_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn push_claim_is_exclusive_under_concurrency_round(store: DynStore, workers: usize) {
         let agent = agent();
         let run = store
             .create_run(NewRun::new(&agent, json!({})))
@@ -3901,7 +3965,7 @@ pub mod cases {
                 .unwrap();
         }
         let at = now() + jiff::SignedDuration::from_secs(1);
-        let workers = (0..8).map(|w| {
+        let workers = (0..workers).map(|w| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {

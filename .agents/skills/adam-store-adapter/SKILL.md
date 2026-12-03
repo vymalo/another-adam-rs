@@ -79,7 +79,11 @@ trait at your rev: its doc comments are the contract.
    ```
 
    `store_conformance!` generates one `#[tokio::test]` per case (50 at the time of writing) and
-   calls `migrate` first. One of them, `a_message_canonicalizes_as_it_was_written` (and the body
+   calls `migrate` first.
+   Six of the cases are small races (16, 8 or 4 workers, one round); they read `ADAM_TEST_RACE_WORKERS` and
+   `ADAM_TEST_RACE_ROUNDS` (`adam_store_testkit::Load::smoke`), so the stronger runs scale them. The same rules at 32
+   workers on two handles are `store_races!` (feature `stronger`): do not copy a race into your adapter's own tests;
+   `docs/how-to/testing.md`, "Which suite owns which invariant". One of them, `a_message_canonicalizes_as_it_was_written` (and the body
    case `body_a_row_canonicalizes_as_it_was_written`), holds what a turn signature needs (adam ADR
    0068): a state, a journal payload and a body row read back canonicalize (RFC 8785,
    `adam_core::canonicalize`) to the bytes written, numbers and non-ASCII names included.
