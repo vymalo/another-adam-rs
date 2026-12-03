@@ -92,6 +92,7 @@ mod error;
 mod jobs;
 mod mock;
 mod mock_jobs;
+mod peak;
 mod profiles;
 mod prompt;
 mod signed;
@@ -110,6 +111,7 @@ pub use error::ModelError;
 pub use jobs::{JobId, JobKey, JobPoll, JobScope, ModelJobs};
 pub use mock::{MockModel, RecordedCall};
 pub use mock_jobs::MockJobs;
+pub use peak::{OffPeakClient, PeakHours, PeakHoursError};
 pub use profiles::{
     DEFAULT_MAX_OUTPUT_TOKENS, MAX_CONTEXT_WINDOW, ModelProfile, ModelProfiles, NotAWire,
     NotAnEffort, Preset, RESERVED_EXTRA_BODY_KEYS, ReasoningEffort, ReasoningWire,

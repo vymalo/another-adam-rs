@@ -119,6 +119,7 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("MODEL_URGENCY_FALLBACK", "fail"),
         ("MODEL_URGENCY_RETENTION", "forbid"),
         ("MODEL_BACKGROUND_WINDOW", "2h"),
+        ("MODEL_PEAK_HOURS", "Mon-Fri 01:00-04:00 UTC"),
         ("RUN_RETENTION_DAYS", "30"),
         ("COMMAND_MEMORY_MAX", "2GB"),
         ("COMMAND_CPU_MAX", "500m"),

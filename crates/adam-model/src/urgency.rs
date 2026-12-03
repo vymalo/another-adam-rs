@@ -168,6 +168,10 @@ pub struct MechanismSupport {
     /// Whether a job can be found again by the key the client gave it (a lost answer to the
     /// submit is then not a duplicate job).
     pub lookup_by_key: bool,
+    /// For [`Mechanism::OffPeak`]: the peak hours the call waits out (ADR 0098, slice D8). `None`
+    /// for every other mechanism, and for an off-peak declaration with no hours, which waits for
+    /// nothing.
+    pub peak_hours: Option<crate::PeakHours>,
 }
 
 impl MechanismSupport {
@@ -182,7 +186,15 @@ impl MechanismSupport {
             wires: Vec::new(),
             retention: Retention::None,
             lookup_by_key: false,
+            peak_hours: None,
         }
+    }
+
+    /// With the peak hours an off-peak call waits out.
+    #[must_use]
+    pub fn with_peak_hours(mut self, hours: crate::PeakHours) -> Self {
+        self.peak_hours = Some(hours);
+        self
     }
 
     /// With the provider's completion window.
