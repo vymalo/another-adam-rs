@@ -377,6 +377,14 @@ the values.
 - name: DEFAULT_MODEL_CONTEXT_WINDOW
   value: {{ . | quote }}
 {{- end }}
+{{- /* The urgency settings (ADR 0098): each rendered only when set. */}}
+{{- range $line := splitList "\n" (include "coder.urgencyKeys" .) }}
+{{- $p := splitList " " $line }}
+{{- with include "coder.urgencyText" (get $.Values.config (index $p 0)) }}
+- name: {{ index $p 1 }}
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
 {{- if include "coder.modelProfiles" . }}
 {{- /* config.modelProfiles: the per-model profiles file (ADR 0063, ADR 0064). */}}
 - name: MODEL_ALIASES_FILE
