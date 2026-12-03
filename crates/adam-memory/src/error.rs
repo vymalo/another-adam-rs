@@ -128,6 +128,18 @@ pub enum MemoryError {
         /// What is wrong with it.
         reason: String,
     },
+    /// The folder is already open by another process. An agent is a single main process (it may
+    /// have subprocesses, never a second main process), so a folder memory is held by one process
+    /// at a time. Nothing was opened.
+    #[error(
+        "the memory folder {path} is already open by another process: an agent is a single \
+         process (subprocesses are fine, a second main process is not), so one folder memory \
+         belongs to one process; give each process its own folder"
+    )]
+    Locked {
+        /// The folder.
+        path: String,
+    },
     /// The folder could not be read or written. An adapter chooses the class; a local file system
     /// failure is transient at run time (ADR 0081 decision 12).
     #[error("memory storage failed")]
@@ -161,7 +173,8 @@ impl Classify for MemoryError {
             | Self::TooManyAnchors { .. }
             | Self::TooManySources { .. }
             | Self::TooManyOutcomes { .. }
-            | Self::InconsistentEvidence { .. } => ErrorClass::Invalid,
+            | Self::InconsistentEvidence { .. }
+            | Self::Locked { .. } => ErrorClass::Invalid,
             Self::ScopeFull { .. }
             | Self::ProblemFull { .. }
             | Self::AudienceFull { .. }

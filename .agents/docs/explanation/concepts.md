@@ -25,6 +25,16 @@ Checked 2026-11-28 against `main` at `024ba0f5` plus this branch, by reading the
 | TaskBackend | `trait TaskBackend` | `crates/adam-a2a/src/backend.rs:276` |
 | Extension | `ExtensionConfig`; the URIs are constants in `extensions.rs` | `crates/adam-a2a/src/card.rs:190` |
 
+**One agent, one main process** (owner decision, 2026-12-03). Enforced where local state is a folder or a file:
+`FolderSiMemory::open` takes `try_lock` on `<root>/.lock` and holds it for the memory's life (`crates/adam-memory/src/folder.rs`, `open`); a second
+open is `MemoryError::Locked` (class `Invalid`, so exit 78 in `adam-coder` and `adam-agent`: `with_si_memory` in `bin/adam-coder/src/si_memory.rs`,
+`for_workers` in `bin/adam-agent/src/serve.rs`, both `exit.rs`). Every other open failure of the folder stays a warning (the run goes on without
+L1, ADR 0081 decision 12). The SQLite store does the same on `<path>.lock` (`lock_file`, `crates/adam-store-sqlite/src/lib.rs`).
+The workspace takes its own `flock` per operation (`crates/adam-workspace/src/workspace.rs`), so sharing a root is safe by design. Subprocesses
+(a run's commands, MCP servers) never open the memory: only `FolderSiMemory::open` in the two binaries does. Tests: `a_second_open_of_one_folder_is_refused_until_the_first_is_dropped`
+(`crates/adam-memory/tests/folder.rs`). The chart refuses `replicaCount > 1` with `config.siMemoryClaim` (`_validate.tpl`, `render-check.sh`). Invariant to check: no new
+folder-backed state without a lock or a documented reason.
+
 Two terms name no ADR of their own: the lease and `#[tool]`. Their glossary rows link the page that specifies them
 ([`docs/architecture.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md), `docs/reference/agent-files.md`) rather than borrow an ADR that does not decide them. The line
 numbers drift: re-check with `grep -n` before relying on one.

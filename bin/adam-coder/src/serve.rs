@@ -198,7 +198,7 @@ async fn build_agent(
         worker.si_memory_dir.as_deref(),
         &redactor,
         settings.memory.as_ref(),
-    );
+    )?;
     let protected = crate::mcp_secrets::protect(&def.mcp_env_references(), &redactor, |name| {
         std::env::var(name).ok()
     });

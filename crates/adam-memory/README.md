@@ -65,7 +65,7 @@ so the two cannot drift.
 `MemoryError` implements `adam_error::Classify`; a caller decides from the class, never from the
 variant. A refused text, a bound, an empty field, an address, or contradictory evidence is `Invalid`; a
 full scope, problem, audience or evidence scope is `Rejected`; an unknown problem, attempt or lesson is `NotFound`; a file that does not
-parse is `Corrupt`; a storage failure is `Transient` (ADR 0081 decision 12: an unreachable memory is
+parse is `Corrupt`; a folder another process holds (`Locked`) is `Invalid`; a storage failure is `Transient` (ADR 0081 decision 12: an unreachable memory is
 a transient tool error). `MemoryError::backend` is public **for adapters**: a driver failure maps to
 `Backend`, whose class is `Transient`.
 
@@ -82,6 +82,7 @@ variable.
 
 * `a_restart_on_the_same_folder_reads_what_was_written`, and `a_fresh_folder_reads_nothing`;
 * `the_folder_holds_plain_json_files`;
+* `a_second_open_of_one_folder_is_refused_until_the_first_is_dropped` (`MemoryError::Locked`, then the open succeeds once the first memory is dropped);
 * `two_scopes_share_a_folder_and_a_restart_keeps_them_apart`;
 * `a_corrupt_file_is_reported_not_served`.
 
@@ -114,8 +115,10 @@ The unit tests cover the class table, the promotion id (normalisation, the audie
 
 Feature `stronger`: `tests/stronger_properties.rs` plays random sequences of `FolderSiMemory` against the reference model of `SiMemory`, and
 `tests/stronger_races.rs` starts 32 writers on one folder (the scope limit, the attempt limit, a retried record, one observation, two scopes).
-**A folder belongs to one process**: its gate is the adapter's own, so two `FolderSiMemory` over one directory (two processes) can exceed `problems_per_scope`
-and lose one writer's attempt to another's; the races use one adapter. `sh tools/stronger-tests.sh --only memory` runs them.
+**A folder belongs to one process** (an agent is a single main process): its gate is the adapter's own, so two `FolderSiMemory` over one directory could
+exceed `problems_per_scope` (9 problems against 8) and lose one writer's attempt to another's. `FolderSiMemory::open` therefore takes an exclusive advisory
+lock on `<root>/.lock` and holds it until the memory is dropped; a second open, in another process or this one, fails with `MemoryError::Locked` (class
+`Invalid`; the binaries exit 78). The races use one adapter. `sh tools/stronger-tests.sh --only memory` runs them.
 
 ## More
 

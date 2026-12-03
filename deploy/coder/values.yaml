@@ -225,7 +225,8 @@ config:
   # the claim `siMemoryClaim` names, else an emptyDir, which lives as long as the pod does. Empty: no L1.
   siMemoryDir: ""
   # An existing PersistentVolumeClaim for `siMemoryDir`, to keep the memory across pods. The volume is read and
-  # written by every replica: with more than one, the claim must allow ReadWriteMany. Empty: an emptyDir.
+  # written by the one pod that mounts it: an agent is a single main process and locks its memory folder, so the
+  # chart refuses a claim with replicaCount > 1. Empty: an emptyDir (one per pod).
   siMemoryClaim: ""
   memory:
     # MEMORY_URL, the deployment's L2 store, from a Secret you made (never a literal: the URL may carry a

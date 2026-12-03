@@ -52,6 +52,11 @@ pub enum AgentError {
     /// the program.
     #[error("starting a hook program ADAM_HOOKS_FILE names")]
     Hooks(#[source] adam_hook_exec::Error),
+    /// The self-improvement memory's folder (`SI_MEMORY_DIR`) is held by another process. An agent
+    /// is a single main process, so this one stops (exit 78, fail closed); the reason names the
+    /// folder.
+    #[error("opening the self-improvement memory's folder (SI_MEMORY_DIR)")]
+    Memory(#[source] adam_memory::MemoryError),
     /// The deployment asked for the promotion pass (`MEMORY_PROMOTION`, ADR 0096) and this build has
     /// no adapter to run it yet. The deployment's mistake, not a silent no-op: exit 78.
     #[error("starting the promotion pass MEMORY_PROMOTION asks for")]
@@ -71,7 +76,7 @@ impl AgentError {
             // `HookExec::start` reports only the classes a restart does not fix (spawn, hello,
             // protocol, malformed, config): all `Invalid`, so exit 78.
             Self::Hooks(_) => Some(ErrorClass::Invalid),
-            Self::Promotion(_) => Some(ErrorClass::Invalid),
+            Self::Promotion(_) | Self::Memory(_) => Some(ErrorClass::Invalid),
             Self::Model(_) | Self::Serve(_) => None,
         }
     }

@@ -31,8 +31,8 @@ pub const AUDIENCE_LIMIT: usize = 3;
 
 /// The plan the properties write with: the suite's scrubber and a bound of [`AUDIENCE_LIMIT`] lessons per audience.
 ///
-/// The cause pool of a sequence holds five keys, fewer than twice the bound, because an adapter may drop its oldest
-/// *retired* lesson past twice the bound (MongoDB does, and says so); below it every adapter keeps what the port says.
+/// The cause pool of a sequence holds eight keys, more than twice the bound, so a sequence can retire past it: every
+/// adapter keeps every retired lesson, as the port says.
 #[must_use]
 pub fn plan() -> LessonPlan {
     let mut limits = LessonLimits::default();
@@ -208,13 +208,13 @@ pub enum Fault {
 /// One step of a sequence. Scopes, audiences and causes are indexes, so a shrunk sequence stays meaningful.
 #[derive(Clone, Debug)]
 pub enum Op {
-    /// `record` a lesson of cause `cause` (a spelling of one of five keys) to audience `aud` of scope `scope`.
+    /// `record` a lesson of cause `cause` (a spelling of one of eight keys) to audience `aud` of scope `scope`.
     Record {
         /// Which configured scope's adapter (0 or 1).
         scope: u8,
         /// Which audience (0 or 1).
         aud: u8,
-        /// Which spelling of the cause pool (0 to 5; 5 spells key 0 with a token the scrub removes).
+        /// Which spelling of the cause pool (0 to 8; 5 spells key 0 with a token the scrub removes).
         cause: u8,
         /// Which body of the lesson (0 to 3).
         body: u8,
@@ -228,7 +228,7 @@ pub enum Op {
         /// Which audience.
         aud: u8,
     },
-    /// `retire` a cause: 0 to 4 are the stored keys, 5 the unscrubbed spelling of key 0 (not found), 6 a cause never written.
+    /// `retire` a cause: 0 to 4 and 6 to 8 are the stored keys, 5 the unscrubbed spelling of key 0 (not found), 9 a cause never written.
     Retire {
         /// Which scope.
         scope: u8,
@@ -259,20 +259,26 @@ fn fault() -> impl Strategy<Value = Fault> {
     ]
 }
 
+/// The audience of a write or a retire: the first three times in four, so a sequence of twenty steps fills one audience
+/// past twice its bound with retired lessons now and then (the cause pool is eight keys).
+fn audience() -> impl Strategy<Value = u8> {
+    prop_oneof![3 => Just(0u8), 1 => Just(1u8)]
+}
+
 /// The generator of one step.
 pub fn op_strategy() -> BoxedStrategy<Op> {
     prop_oneof![
-        12 => (0u8..2, 0u8..2, 0u8..6, 0u8..4, fault())
+        12 => (0u8..2, audience(), 0u8..9, 0u8..4, fault())
             .prop_map(|(scope, aud, cause, body, fault)| Op::Record { scope, aud, cause, body, fault }),
         4 => (0u8..2, 0u8..2).prop_map(|(scope, aud)| Op::Recall { scope, aud }),
-        5 => (0u8..2, 0u8..2, 0u8..7).prop_map(|(scope, aud, cause)| Op::Retire { scope, aud, cause }),
+        5 => (0u8..2, audience(), 0u8..10).prop_map(|(scope, aud, cause)| Op::Retire { scope, aud, cause }),
         1 => Just(Op::RecallBlank),
         1 => Just(Op::RetireBlank),
     ]
     .boxed()
 }
 
-/// The five keys of the pool, then the spelling the scrub folds into the first.
+/// The eight keys of the pool (index 5 aside), then the spelling the scrub folds into the first.
 fn cause_raw(index: u8) -> String {
     match index {
         0 => "cause 0".to_owned(),
@@ -280,6 +286,7 @@ fn cause_raw(index: u8) -> String {
         2 => "cause 2".to_owned(),
         3 => "cause 3 ".to_owned(),
         4 => "cause é".to_owned(),
+        6..=8 => format!("cause {index}"),
         _ => format!("cause {TOKEN}0"),
     }
 }
@@ -287,7 +294,7 @@ fn cause_raw(index: u8) -> String {
 /// What `retire` is given for a cause index.
 fn retire_target(index: u8) -> String {
     match index {
-        0..=5 => cause_raw(index),
+        0..=8 => cause_raw(index),
         _ => "cause that was never written".to_owned(),
     }
 }

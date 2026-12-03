@@ -27,25 +27,30 @@ use crate::tools::LessonMemory;
 ///
 /// Fail closed on the side of the run (ADR 0081 decision 12): no folder, or a ceiling of `off`,
 /// leaves the definition without a handle, so the tool list is what it was; a folder that cannot be
-/// opened is a warning and the run goes on without a memory. A bad `SI_MEMORY` never gets here: it
+/// opened is a warning and the run goes on without a memory, except a folder another process holds
+/// ([`adam_memory::MemoryError::Locked`]): an agent is a single main process, so that is an error
+/// (class `Invalid`, exit 78) and the process does not start. A bad `SI_MEMORY` never gets here: it
 /// is exit 78 when the configuration is read.
-#[must_use]
+///
+/// # Errors
+///
+/// [`adam_memory::MemoryError::Locked`] when another process holds the folder.
 pub fn with_si_memory(
     def: AgentDef,
     ceiling: SiMemoryCeiling,
     dir: Option<&Path>,
     redactor: &Redactor,
     l2: Option<&LessonMemory>,
-) -> AgentDef {
+) -> Result<AgentDef, adam_memory::MemoryError> {
     let def = def.si_memory_ceiling(ceiling);
     if !def.si_memory().is_on() {
-        return def;
+        return Ok(def);
     }
     let Some(dir) = dir else {
         tracing::info!(
             "SI_MEMORY_DIR is unset: the self-improvement memory (L1) is absent and runs go on without it"
         );
-        return def;
+        return Ok(def);
     };
     let scrub = {
         let redactor = redactor.clone();
@@ -53,9 +58,10 @@ pub fn with_si_memory(
     };
     let memory = match adam_memory::FolderSiMemory::open(dir, adam_memory::Settings::new(scrub)) {
         Ok(memory) => Arc::new(memory),
+        Err(error @ adam_memory::MemoryError::Locked { .. }) => return Err(error),
         Err(error) => {
             tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
-            return def;
+            return Ok(def);
         }
     };
     // The outcome observer (ADR 0081 decision 7): `run_checks` reports each check it runs, and the
@@ -76,5 +82,5 @@ pub fn with_si_memory(
         handle = handle.with_l2(l2.memory(), adam_memory::Audience::new(AGENT_NAME));
     }
     tracing::info!(dir = %dir.display(), l2 = l2.is_some(), "the self-improvement memory (L1) is on");
-    def.si_memory_handle(handle)
+    Ok(def.si_memory_handle(handle))
 }

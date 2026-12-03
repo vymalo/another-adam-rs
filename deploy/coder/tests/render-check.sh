@@ -552,6 +552,16 @@ check "split with replicaCount=2 fails to render without a workspace.placement" 
   fails helm template coder "$chart" --namespace coder-ns --set topology=split --set replicaCount=2
 check "combined with replicaCount=2 fails to render without a workspace.placement" \
   fails helm template coder "$chart" --namespace coder-ns --set replicaCount=2
+mem="--set config.siMemoryDir=/memory --set workspace.placement=isolated --set workspace.sharedVolume.storageClass=longhorn-rwx"
+# shellcheck disable=SC2086
+check "a memory claim with replicaCount=2 is refused (an agent is a single main process)" \
+  fails helm template coder "$chart" --namespace coder-ns $mem --set config.siMemoryClaim=memory --set replicaCount=2
+# shellcheck disable=SC2086
+check "a memory claim with replicaCount=1 renders" \
+  helm template coder "$chart" --namespace coder-ns $mem --set config.siMemoryClaim=memory
+# shellcheck disable=SC2086
+check "a per-pod memory (no claim) with replicaCount=2 renders" \
+  helm template coder "$chart" --namespace coder-ns $mem --set replicaCount=2
 check "split needs the worker secrets" \
   fails helm template coder "$chart" --namespace coder-ns --set topology=split --set externalSecrets.properties.githubToken=null
 
