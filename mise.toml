@@ -1,0 +1,31 @@
+# The local toolchain: `mise install` installs the tools CI uses, at CI's versions.
+# tools/check-workflow-pins.sh fails when a pin here differs from the workflow that names the same tool.
+# Every tool is a prebuilt binary; nothing compiles.
+[tools]
+# The first Rust is the one cargo runs (mise sets RUSTUP_TOOLCHAIN to it). CI's fmt, clippy and test
+# jobs use `dtolnay/rust-toolchain@stable`, which floats, so this is the stable of the day
+# (1.100.1, verified 2026-12-03 in static.rust-lang.org/dist/channel-rust-stable.toml): move it when
+# stable moves. llvm-tools is for cargo-llvm-cov (the coverage job).
+# The second is the MSRV toolchain: `rust-version` in Cargo.toml, the `msrv` and `ui` jobs
+# (`dtolnay/rust-toolchain@1.98`), docs-site.yml (`toolchain: 1.98.1`) and the release builds.
+# Run it with `cargo +1.98.1 ...` (the `#[tool]` UI tests: `ADAM_TRYBUILD=1 cargo +1.98.1 test -p adam --test ui`).
+rust = [
+  { version = "1.100.1", profile = "minimal", components = "rustfmt,clippy,llvm-tools" },
+  { version = "1.98.1", profile = "minimal", components = "rustfmt,clippy" },
+]
+# CI installs these with `taiki-e/install-action@v2` and no version, which is install-action's
+# latest manifest entry (v2.90.12 on 2026-12-03: cargo-nextest 0.9.152, cargo-llvm-cov 0.9.2).
+"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+"github:taiki-e/cargo-llvm-cov" = "0.9.2"
+# `EmbarkStudios/cargo-deny-action@v2` runs cargo-deny 0.22.2 (its Dockerfile at the v2 tag, verified 2026-12-03).
+"aqua:EmbarkStudios/cargo-deny" = "0.22.2"
+# ci.yml's actionlint job downloads 1.7.7.
+"aqua:rhysd/actionlint" = "1.7.7"
+# `hadolint/hadolint-action@v3.1.0` (agent.yml, coder.yml) runs the hadolint:v2.12.0-debian image
+# (its Dockerfile, verified 2026-12-03).
+"aqua:hadolint/hadolint" = "2.12.0"
+# coder.yml and release.yml: HELM_VERSION and KUBECONFORM_VERSION.
+"aqua:helm/helm" = "4.3.2"
+"aqua:yannh/kubeconform" = "0.7.0"
+# actions/setup-node names only the major (`node-version: 24`), so this does too.
+node = "24"
