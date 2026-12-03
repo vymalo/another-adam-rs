@@ -67,6 +67,12 @@ pub struct ModelRequest {
     /// a call never carries it.
     #[serde(skip)]
     pub prompt_statement: Option<crate::PromptStatement>,
+    /// The thread's token the run was given (`thread-tools/v1`), for a provider that sends it beside
+    /// the run ([`InjectedRun`](crate::InjectedRun), as [`THREAD_TOKEN_HEADER`](crate::THREAD_TOKEN_HEADER)):
+    /// the injector in front of the model, or the gateway behind a signer, resolves the run's lease
+    /// only together with it, so the run id alone opens nothing. Not serialized: no journal holds it.
+    #[serde(skip)]
+    pub thread_token: Option<ThreadToken>,
     /// The bytes of the images that `messages` name ([`ImageRef::sha256`]), for a client that can
     /// send them. The agent loop fills it inside the step that calls the model and never journals
     /// it: it is not serialized, so neither a journal nor a stored history ever holds a byte of an
@@ -81,6 +87,32 @@ pub struct ModelRequest {
     /// first and asks for what was resolved.
     #[serde(default, skip_serializing_if = "is_interactive")]
     pub urgency: crate::Urgency,
+}
+
+/// The token of the thread a run works on, as the orchestration layer gave it (`thread-tools/v1`).
+/// A credential: its `Debug` is `[redacted]`, and it is sent as a header only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ThreadToken(String);
+
+impl ThreadToken {
+    /// Wraps `token`; `None` when it is empty.
+    #[must_use]
+    pub fn new(token: impl Into<String>) -> Option<Self> {
+        let token = token.into();
+        (!token.is_empty()).then_some(Self(token))
+    }
+
+    /// The token, for the one header that carries it.
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ThreadToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ThreadToken([redacted])")
+    }
 }
 
 fn is_interactive(urgency: &crate::Urgency) -> bool {

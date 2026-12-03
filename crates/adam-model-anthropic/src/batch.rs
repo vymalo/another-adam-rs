@@ -144,6 +144,7 @@ impl AnthropicClient {
                     model: &scope.model,
                     run: scope.run.as_deref(),
                     prompt_statement: None,
+                    thread_token: None,
                     headers,
                 },
             )
@@ -189,6 +190,7 @@ impl ModelJobs for AnthropicClient {
                     model: &req.model,
                     run: req.run.as_deref(),
                     prompt_statement: req.prompt_statement.as_ref(),
+                    thread_token: req.thread_token.as_ref(),
                     headers: &req.headers,
                 },
             )

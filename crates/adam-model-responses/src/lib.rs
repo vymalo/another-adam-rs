@@ -356,6 +356,7 @@ impl ResponsesClient {
                 model: &req.model,
                 run: req.run.as_deref(),
                 prompt_statement: req.prompt_statement.as_ref(),
+                thread_token: req.thread_token.as_ref(),
                 headers: &req.headers,
             })
             .await

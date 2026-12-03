@@ -198,8 +198,9 @@ pub use agent::{
     BuildError, CLOSING_TURN, DEFAULT_MAX_HISTORY_TOKENS, DEFAULT_MAX_PARALLEL, DEFAULT_WAIT_POLL,
     Limits, LlmAgent, LlmAgentBuilder, LlmStarter, MAX_INTERFACE_LANGUAGE_BYTES,
     MAX_PARALLEL_LIMIT, MAX_THINKING_CUTS, ModelBinding, NOT_APPROVABLE, NOT_ASKABLE,
-    THINKING_CUT_TURN, UNATTENDED, UNATTENDED_URGENCY, approval_step, approves, interface_language,
-    interface_language_turn, is_unattended, tool_retry_key,
+    THINKING_CUT_TURN, THREAD_TOOLS_CONTEXT_KEY, UNATTENDED, UNATTENDED_URGENCY, approval_step,
+    approves, interface_language, interface_language_turn, is_unattended, thread_token,
+    tool_retry_key,
 };
 /// The skills section of an agent's system prompt ([ADR 0054], slice 7): what a
 /// [`SkillCatalog`] answers and the one function that composes the prompt.

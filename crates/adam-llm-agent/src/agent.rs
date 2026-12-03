@@ -1165,6 +1165,31 @@ pub fn interface_language(context: &Map<String, Value>) -> Option<&str> {
         })
 }
 
+/// The key of the run's inbound context that holds the thread's tools grant (`thread-tools/v1`,
+/// `{url, token, expiresAt}`), as `adam-a2a-runtime` writes it (`CONTEXT_THREAD_TOOLS`).
+pub const THREAD_TOOLS_CONTEXT_KEY: &str = "vymalo.threadTools";
+
+/// The thread's token of the run's grant, when the context holds one that has not expired at `now`:
+/// what a model call carries beside the run id, so the injector (or the gateway behind a signer)
+/// resolves the run's lease only for the thread the run was given. A grant that is absent, malformed
+/// or expired gives none, and the call goes without one (the injector refuses it and the run parks
+/// until a message brings a new grant). Never logged.
+pub fn thread_token(
+    context: &Map<String, Value>,
+    now: Timestamp,
+) -> Option<adam_model::ThreadToken> {
+    let grant = context.get(THREAD_TOOLS_CONTEXT_KEY)?;
+    let expires_at = grant
+        .get("expiresAt")
+        .and_then(Value::as_str)?
+        .parse::<Timestamp>()
+        .ok()?;
+    if expires_at <= now {
+        return None;
+    }
+    adam_model::ThreadToken::new(grant.get("token").and_then(Value::as_str)?)
+}
+
 /// What the model is told after a turn that reached the output limit while it was still thinking:
 /// no words and no call, only reasoning. Kept in the history after that turn, except when the
 /// next turn is the closing turn.
@@ -4422,6 +4447,7 @@ impl LlmAgent {
         request.prompt_cache_key = ctx.conversation_id().map(prompt_cache_key);
         request.run = Some(model_run(state, ctx).to_string());
         request.prompt_statement = state.prompt_statement.clone();
+        request.thread_token = thread_token(&state.context, Timestamp::now());
         if closing {
             // The tools stay, so the prefix of the request is the one the provider has cached and
             // the calls in the history still have their tools; only the choice changes.
@@ -5521,6 +5547,7 @@ impl LlmAgent {
         request.prompt_cache_key = ctx.conversation_id().map(prompt_cache_key);
         request.run = Some(model_run(state, ctx).to_string());
         request.prompt_statement = state.prompt_statement.clone();
+        request.thread_token = thread_token(&state.context, Timestamp::now());
         request.max_output_tokens = Some(compaction::summary_output_tokens(live.max_output_tokens));
         // A summary is not a reasoning choice: it asks for no level, whatever the run or the agent
         // set (ADR 0063, decision 6).

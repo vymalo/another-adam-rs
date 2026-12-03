@@ -235,6 +235,7 @@ mod tests {
             attempt: 0,
             run: Some("run-root-1"),
             prompt_statement: prompt,
+            thread_token: None,
             body,
         }
     }

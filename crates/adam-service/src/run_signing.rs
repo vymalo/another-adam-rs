@@ -272,6 +272,7 @@ mod tests {
                 attempt: 0,
                 run: Some(run),
                 prompt_statement: prompt,
+                thread_token: None,
                 body: b"{}",
             })
             .await

@@ -529,16 +529,7 @@ impl OpenAiCompatible {
         streaming: bool,
     ) -> Result<(reqwest::Response, Option<UrgencyNote>), ModelError> {
         let tier = self.tier.filter(|_| req.urgency == Urgency::Deferred);
-        let plain = |body| {
-            self.send(
-                body,
-                streaming,
-                &req.model,
-                req.run.as_deref(),
-                req.prompt_statement.as_ref(),
-                &req.headers,
-            )
-        };
+        let plain = |body| self.send(body, streaming, req);
         let Some(tier) = tier else {
             let body = wire::build_request(req, streaming, self.options(None))?;
             return Ok((plain(body).await?, None));
@@ -554,6 +545,7 @@ impl OpenAiCompatible {
                 model: &req.model,
                 run: req.run.as_deref(),
                 prompt_statement: req.prompt_statement.as_ref(),
+                thread_token: req.thread_token.as_ref(),
                 headers: &req.headers,
             };
             let asked = match self.http.post_tier(post).await {
@@ -590,25 +582,23 @@ impl OpenAiCompatible {
         }
     }
 
-    /// Send the request of the run `run` for the model `model` and return the response if it is a
-    /// success.
+    /// Send `body`, built from `req`, with what `req` says besides its body (its model, run, prompt
+    /// statement, thread token and headers), and return the response if it is a success.
     async fn send(
         &self,
         body: Vec<u8>,
         streaming: bool,
-        model: &str,
-        run: Option<&str>,
-        prompt_statement: Option<&adam_model::PromptStatement>,
-        call_headers: &BTreeMap<String, String>,
+        req: &ModelRequest,
     ) -> Result<reqwest::Response, ModelError> {
         self.http
             .post(Post {
                 body: &body,
                 streaming,
-                model,
-                run,
-                prompt_statement,
-                headers: call_headers,
+                model: &req.model,
+                run: req.run.as_deref(),
+                prompt_statement: req.prompt_statement.as_ref(),
+                thread_token: req.thread_token.as_ref(),
+                headers: &req.headers,
             })
             .await
     }

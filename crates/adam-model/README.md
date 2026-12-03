@@ -106,12 +106,17 @@ with the slug `over_limit` whatever the gateway's problem document called it, so
 tries another model once and parks until it is woken when none is left (ADR 0067 decision 3, amended
 2026-11-25). Nothing parks a run in this crate: the LLM agent's park is its own slice.
 
+**The thread's token.** `ModelRequest::thread_token` (a `ThreadToken`, never serialized, `Debug` redacted) is the
+`thread-tools/v1` token of the run's thread. `InjectedRun` sends it as `X-Thread-Token` (`THREAD_TOKEN_HEADER`) beside
+`X-Run-Id`. The injector, or the gateway behind a signer, resolves the run's lease only with it, so the run id alone
+opens nothing. A run with no live grant sends none, and the injector refuses the call (`thread_token_required`).
+
 `InjectedRun` answers by the slug, whatever the status, and a `402` says the person's usage limit is
 reached whatever the slug:
 
 | Answer | Park |
 |---|---|
-| `unauthenticated`, `run_not_bound`, `lease_expired` | `OnTimer(FIRST_PARK)` |
+| `unauthenticated`, `run_not_bound`, `lease_expired`, `thread_token_required`, `thread_token_invalid`, `thread_mismatch` | `OnTimer(FIRST_PARK)` |
 | any `402` (`over_limit`, `model_locked`, or no problem document) | `UntilWoken` |
 | `rate_limited`, `unavailable` | `OnTimer` of `Retry-After`, clamped to `FIRST_PARK ..= MAX_PARK` |
 | none (`ProblemType::Absent`), on a `401` or `403` | `OnTimer(FIRST_PARK)`, as `unauthenticated` (*unverified* that an edge's denial has no problem body) |

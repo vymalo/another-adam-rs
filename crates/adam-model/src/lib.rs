@@ -105,7 +105,7 @@ pub use client::{DynModel, ModelClient};
 pub use credentials::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, FIRST_PARK, InjectedRun,
     MAX_PARK, MODEL_LOCKED_SLUG, ModelCredentials, OVER_LIMIT_SLUG, Park, ProblemType, RUN_HEADER,
-    Refusal, Rejection, RenewingCredentials, StaticBearer, StaticKeyHeader,
+    Refusal, Rejection, RenewingCredentials, StaticBearer, StaticKeyHeader, THREAD_TOKEN_HEADER,
 };
 pub use error::ModelError;
 pub use jobs::{JobId, JobKey, JobPoll, JobScope, ModelJobs};
@@ -126,8 +126,8 @@ pub use switch::SwitchConfirm;
 pub use types::{
     ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,
     ImageOrigin, ImageRef, InputModalities, Message, ModelDelta, ModelRequest, ModelResponse,
-    ProviderTurn, RESERVED_BODY_KEYS, ToolCall, ToolChoice, ToolSpec, Usage, Wire, human_bytes,
-    is_credential_header, stored_tools, strip_adam_member, type_word,
+    ProviderTurn, RESERVED_BODY_KEYS, ThreadToken, ToolCall, ToolChoice, ToolSpec, Usage, Wire,
+    human_bytes, is_credential_header, stored_tools, strip_adam_member, type_word,
 };
 pub use urgency::{
     DeferredOrder, Downgrade, Fallback, Mechanism, MechanismSupport, Resolution, Retention,

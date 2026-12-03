@@ -280,3 +280,26 @@ async fn a_run_with_a_prompt_statement_sends_it_on_every_call() {
         }
     }
 }
+
+/// A run that holds its thread's token sends it beside the run id on every call (the injector, or the
+/// gateway behind a signer, resolves the lease only with it), and never in the body.
+#[tokio::test]
+async fn a_call_carries_the_thread_token_beside_the_run() {
+    let server = MockServer::start().await;
+    serve(&server, answer()).await;
+    let client = client(&server);
+    let mut req = request(Some(ROOT));
+    req.thread_token = adam_model::ThreadToken::new("eyJ.thread.token");
+    client.complete(req).await.unwrap();
+    client.complete(request(Some(ROOT))).await.unwrap();
+
+    let requests = server.received_requests().await.unwrap();
+    let token = |r: &wiremock::Request| {
+        r.headers
+            .get("x-thread-token")
+            .map(|v| v.to_str().unwrap().to_owned())
+    };
+    assert_eq!(token(&requests[0]).as_deref(), Some("eyJ.thread.token"));
+    assert_eq!(token(&requests[1]), None, "a run with no grant sends none");
+    assert!(!String::from_utf8_lossy(&requests[0].body).contains("eyJ.thread.token"));
+}

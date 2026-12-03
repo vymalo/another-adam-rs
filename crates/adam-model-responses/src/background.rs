@@ -118,6 +118,8 @@ pub(crate) struct Ctx {
     pub(crate) model: String,
     pub(crate) run: Option<String>,
     prompt_statement: Option<PromptStatement>,
+    /// The thread's token of the call (never journaled); a poll or a cancel has none.
+    thread_token: Option<adam_model::ThreadToken>,
     headers: BTreeMap<String, String>,
 }
 
@@ -127,6 +129,7 @@ impl Ctx {
             model: req.model.clone(),
             run: req.run.clone(),
             prompt_statement: req.prompt_statement.clone(),
+            thread_token: req.thread_token.clone(),
             headers: req.headers.clone(),
         }
     }
@@ -137,6 +140,7 @@ impl Ctx {
             model: scope.model.clone(),
             run: scope.run.clone(),
             prompt_statement: None,
+            thread_token: None,
             headers: BTreeMap::new(),
         }
     }
@@ -153,6 +157,7 @@ impl Ctx {
             model: &self.model,
             run: self.run.as_deref(),
             prompt_statement: self.prompt_statement.as_ref(),
+            thread_token: self.thread_token.as_ref(),
             headers: &self.headers,
         }
     }

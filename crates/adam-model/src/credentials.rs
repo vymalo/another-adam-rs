@@ -39,6 +39,9 @@ pub struct CredentialRequest<'a> {
     ///
     /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
     pub prompt_statement: Option<&'a PromptStatement>,
+    /// The thread's token of the call's run ([`ModelRequest::thread_token`](crate::ModelRequest::thread_token)),
+    /// when it has one: what [`InjectedRun`] sends beside the run. Its `Debug` holds no value.
+    pub thread_token: Option<&'a crate::ThreadToken>,
     /// The exact bytes of the call's body, as they are sent: what a request signature hashes
     /// ([`SignedRequests`](crate::SignedRequests)). Empty for a call with no body.
     pub body: &'a [u8],
@@ -52,6 +55,7 @@ impl fmt::Debug for CredentialRequest<'_> {
             .field("attempt", &self.attempt)
             .field("run", &self.run)
             .field("prompt_statement", &self.prompt_statement)
+            .field("thread_token", &self.thread_token.map(|_| "[set]"))
             .field("body_len", &self.body.len())
             .finish()
     }
@@ -415,6 +419,10 @@ pub(crate) fn with_prompt(
 /// The name of the header [`InjectedRun`] sends.
 pub const RUN_HEADER: &str = "X-Run-Id";
 
+/// The header [`InjectedRun`] sends the thread's token in, beside [`RUN_HEADER`]: the injector, or
+/// the gateway behind a signer, resolves the run's lease only with the token of the run's thread.
+pub const THREAD_TOKEN_HEADER: &str = "X-Thread-Token";
+
 /// No key, the run's id instead: what `MODEL_AUTH=injector` gives ([ADR 0067]). Every call carries
 /// `X-Run-Id: <root run id>` and no `Authorization`; an injector in front of the model finds the
 /// credential the run was leased and adds it upstream. The run id is an opaque capability, not a
@@ -463,6 +471,14 @@ impl ModelCredentials for InjectedRun {
             Some(run) if !run.is_empty() => {
                 let mut headers =
                     CredentialHeaders::none().with(RUN_HEADER, SecretString::from(run.to_owned()));
+                // Without it the injector refuses the lease (`thread_token_required`), and the run
+                // parks: the next message brings a new grant.
+                if let Some(token) = call.thread_token {
+                    headers = headers.with(
+                        THREAD_TOKEN_HEADER,
+                        SecretString::from(token.expose().to_owned()),
+                    );
+                }
                 if let Some(prompt) = call.prompt_statement {
                     headers = with_prompt(headers, prompt);
                 }
@@ -489,7 +505,12 @@ impl ModelCredentials for InjectedRun {
             ProblemType::Unreadable => Park::No,
             _ if refusal.status == 402 => Park::UntilWoken,
             ProblemType::Slug(slug) => match slug.as_str() {
-                "unauthenticated" | "run_not_bound" | "lease_expired" => Park::OnTimer(FIRST_PARK),
+                "unauthenticated"
+                | "run_not_bound"
+                | "lease_expired"
+                | "thread_token_required"
+                | "thread_token_invalid"
+                | "thread_mismatch" => Park::OnTimer(FIRST_PARK),
                 "over_limit" => Park::UntilWoken,
                 "rate_limited" | "unavailable" => after_retry_after(),
                 // `model_locked` is no park (the client makes it `ModelLocked`), nor a slug it does
@@ -570,6 +591,7 @@ mod tests {
             attempt: 0,
             run: None,
             prompt_statement: None,
+            thread_token: None,
             body: b"",
         }
     }
@@ -602,6 +624,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_injector_sends_the_thread_token_beside_the_run_when_the_run_has_one() {
+        let token = crate::ThreadToken::new("eyJ.thread.token").unwrap();
+        let call_with = CredentialRequest {
+            run: Some("run-root-1"),
+            thread_token: Some(&token),
+            ..call()
+        };
+        assert!(
+            !format!("{call_with:?}").contains("eyJ.thread.token"),
+            "the request's Debug never shows the token"
+        );
+        let headers = InjectedRun::new().headers(call_with).await.unwrap();
+        assert_eq!(
+            header_pairs(&headers),
+            vec![
+                ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
+                ("X-Thread-Token".to_owned(), "eyJ.thread.token".to_owned()),
+            ],
+            "the run and its thread's token, and no authorization"
+        );
+        assert_eq!(THREAD_TOKEN_HEADER, "X-Thread-Token");
+        assert!(
+            crate::ThreadToken::new("").is_none(),
+            "an empty token is none"
+        );
+        assert_eq!(format!("{token:?}"), "ThreadToken([redacted])");
+    }
+
+    #[tokio::test]
     async fn the_injector_sends_the_prompt_statement_and_the_envelope_when_the_run_has_them() {
         let (statement, user) = ("aGVhZA.cGF5.c2ln", "dXNlcg.ZW52.c2ln");
         let both = PromptStatement::new(statement, Some(user.to_owned())).unwrap();
@@ -609,6 +660,7 @@ mod tests {
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
                 prompt_statement: Some(&both),
+                thread_token: None,
                 ..call()
             })
             .await
@@ -627,6 +679,7 @@ mod tests {
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
                 prompt_statement: Some(&only),
+                thread_token: None,
                 ..call()
             })
             .await
@@ -644,6 +697,7 @@ mod tests {
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
                 prompt_statement: Some(&both),
+                thread_token: None,
                 ..call()
             })
             .await
@@ -704,6 +758,10 @@ mod tests {
             (refusal(401, Some("unauthenticated"), None), timer(30)),
             (refusal(403, Some("run_not_bound"), None), timer(30)),
             (refusal(403, Some("lease_expired"), None), timer(30)),
+            // The thread token the lease is resolved with: missing, invalid, or another thread's.
+            (refusal(401, Some("thread_token_required"), None), timer(30)),
+            (refusal(401, Some("thread_token_invalid"), None), timer(30)),
+            (refusal(403, Some("thread_mismatch"), None), timer(30)),
             // A known slug decides, whatever the status or a Retry-After with it.
             (refusal(403, Some("run_not_bound"), Some(600)), timer(30)),
             (refusal(402, Some("over_limit"), None), Park::UntilWoken),

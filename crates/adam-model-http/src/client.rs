@@ -76,6 +76,8 @@ pub struct Post<'a> {
     pub run: Option<&'a str>,
     /// The prompt statement of the call, for the credential provider.
     pub prompt_statement: Option<&'a PromptStatement>,
+    /// The thread's token of the call's run, for the credential provider.
+    pub thread_token: Option<&'a adam_model::ThreadToken>,
     /// The headers one call asks for ([`adam_model::ModelRequest::headers`]); none may look like a
     /// credential or frame the request.
     pub headers: &'a BTreeMap<String, String>,
@@ -307,6 +309,7 @@ impl HttpEndpoint {
             attempt: 0,
             run: post.run,
             prompt_statement: post.prompt_statement,
+            thread_token: post.thread_token,
             body: post.body,
         };
         let headers = self.credentials.headers(call).await?;
@@ -346,6 +349,7 @@ impl HttpEndpoint {
                 attempt,
                 run: post.run,
                 prompt_statement: post.prompt_statement,
+                thread_token: post.thread_token,
                 body: &body,
             };
             let credentials = self.credentials.headers(call).await?;

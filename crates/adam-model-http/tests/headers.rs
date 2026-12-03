@@ -41,6 +41,7 @@ async fn post(endpoint: &HttpEndpoint) -> Result<reqwest::Response, adam_model::
             model: "m",
             run: None,
             prompt_statement: None,
+            thread_token: None,
             headers: &headers,
         })
         .await

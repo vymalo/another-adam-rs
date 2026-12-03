@@ -37,6 +37,7 @@ fn call() -> CredentialRequest<'static> {
         attempt: 0,
         run: None,
         prompt_statement: None,
+        thread_token: None,
         body: b"",
     }
 }

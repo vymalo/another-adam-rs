@@ -12,9 +12,9 @@ use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{
     ACCESS_TIER_CONTEXT_KEY, CALLER_CONTEXT_KEY, Conversation, LOCALE_CONTEXT_KEY, LlmAgent,
     LlmAgentBuilder, MAX_CONTEXT_BYTES, MAX_INTERFACE_LANGUAGE_BYTES, MAX_PROTECTED_VALUE_BYTES,
-    MAX_SOURCE_TOOLS, PendingQuestion, PendingWait, REASONING_EFFORT_CONTEXT_KEY, SourceCtx, Tool,
-    ToolAccess, ToolCtx, ToolError, ToolOutput, ToolSource, interface_language,
-    interface_language_turn, user_message,
+    MAX_SOURCE_TOOLS, PendingQuestion, PendingWait, REASONING_EFFORT_CONTEXT_KEY, SourceCtx,
+    THREAD_TOOLS_CONTEXT_KEY, Tool, ToolAccess, ToolCtx, ToolError, ToolOutput, ToolSource,
+    interface_language, interface_language_turn, thread_token, user_message,
 };
 use adam_model::{DynModel, Message, MockModel, ReasoningEffort, ToolCall, ToolSpec};
 use adam_runtime::{Inbound, ManualClock, RetryPolicy, RunView, Runtime};
@@ -1465,4 +1465,63 @@ fn a_language_tag_is_ascii_letters_digits_and_hyphens_of_a_bounded_length() {
         of(json!("x".repeat(MAX_INTERFACE_LANGUAGE_BYTES))),
         Some("x".repeat(MAX_INTERFACE_LANGUAGE_BYTES))
     );
+}
+
+/// The thread's token a model call carries beside the run id (the injector, or the gateway behind a
+/// signer, resolves the run's lease only with it): the grant's token while it has not expired, and
+/// none for a grant that is absent, malformed or expired.
+#[test]
+fn the_thread_token_is_the_grants_while_it_lives() {
+    let obj = |v: Value| v.as_object().cloned().unwrap();
+    let now: adam_core::time::Timestamp = "2026-12-03T10:00:00Z".parse().unwrap();
+    let grant = |expires: &str| {
+        obj(json!({THREAD_TOOLS_CONTEXT_KEY: {
+            "url": "http://orch:8082/thread-tools/t/mcp", "token": "eyJ.t.s", "expiresAt": expires
+        }}))
+    };
+    let token = thread_token(&grant("2026-12-03T11:00:00Z"), now).expect("a live grant");
+    assert_eq!(token.expose(), "eyJ.t.s");
+    assert!(
+        thread_token(&grant("2026-12-03T10:00:00Z"), now).is_none(),
+        "expired"
+    );
+    assert!(thread_token(&grant("tomorrow"), now).is_none(), "malformed");
+    assert!(thread_token(&obj(json!({})), now).is_none(), "absent");
+    let empty =
+        obj(json!({THREAD_TOOLS_CONTEXT_KEY: {"token": "", "expiresAt": "2026-12-03T11:00:00Z"}}));
+    assert!(
+        thread_token(&empty, now).is_none(),
+        "an empty token is none"
+    );
+    assert_eq!(THREAD_TOOLS_CONTEXT_KEY, "vymalo.threadTools");
+}
+
+/// A run whose message brought a thread-tools grant asks the model with the grant's token, and the
+/// token is no part of what is journaled (the request does not serialize it).
+#[tokio::test]
+async fn a_model_call_carries_the_thread_token_of_the_runs_grant() {
+    let h = Harness::new();
+    let agent = h.agent().build();
+    h.mock.push_text("done");
+    let rt = h.runtime(&agent);
+    let context = json!({THREAD_TOOLS_CONTEXT_KEY: {
+        "url": "http://orch:8082/thread-tools/t/mcp", "token": "eyJ.thread.token",
+        "expiresAt": "2999-01-01T00:00:00Z"
+    }});
+    let run = rt
+        .start("llm", message_with("hi", context), None)
+        .await
+        .expect("start");
+    let worker = spawn_worker(&rt);
+    wait_done(&rt, run).await;
+    worker.stop().await;
+    let calls = h.mock.calls();
+    assert_eq!(calls.len(), 1);
+    let request = &calls[0].request;
+    assert_eq!(
+        request.thread_token.as_ref().map(|t| t.expose().to_owned()),
+        Some("eyJ.thread.token".to_owned())
+    );
+    let journaled = serde_json::to_string(request).unwrap();
+    assert!(!journaled.contains("eyJ.thread.token"), "{journaled}");
 }

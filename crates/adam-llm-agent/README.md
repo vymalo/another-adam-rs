@@ -150,6 +150,14 @@ hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy:
 
 ## Parallel tool calls
 
+## The thread's token on a model call
+
+Every model call carries the run's thread token, a compaction's included. It comes from a live `thread-tools/v1` grant
+in the run's inbound context (`THREAD_TOOLS_CONTEXT_KEY`, `vymalo.threadTools`). `thread_token(context, now)` reads it,
+and `ModelRequest::thread_token` holds it. `adam-model`'s `InjectedRun` sends it as `X-Thread-Token`. It is read from the
+context at each call and never journaled. Tests: `context_and_sources` (`the_thread_token_is_the_grants_while_it_lives`,
+`a_model_call_carries_the_thread_token_of_the_runs_grant`).
+
 ## Features and environment
 
 | Feature | Default | What |
