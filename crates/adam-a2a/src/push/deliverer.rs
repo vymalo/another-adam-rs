@@ -1,7 +1,7 @@
 //! The loop that delivers notifications: it claims the configs that are due from the
 //! [`PushStore`], tells each webhook what it has not heard, and records how far it got.
 //!
-//! The sequence is in `docs/architecture.md` ("Push notification delivery"). In short, per
+//! The sequence is in `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md` ("Push notification delivery"). In short, per
 //! config, per round:
 //!
 //! 1. `claim_due` leases the config (a lease is a latency-and-duplicates optimisation; the
