@@ -8,6 +8,8 @@
 #
 #   sh tools/check-workflow-pins.sh
 #
+# It also checks mise.toml, the local toolchain: each pin there equals the version the workflows use.
+#
 # **What a floor is.** Each line of the table is the major this repository's
 # workflows use today, which makes it an anti-regression floor and nothing more:
 # it is not a claim that the action runs on node24 at that major
@@ -304,5 +306,52 @@ if [ -d .github/actions ]; then
 fi
 
 saw_refs "$refs_seen" || fail "no uses: was read at all: the scan no longer matches the workflows"
+
+# mise.toml, the local toolchain: each version it names is the one the workflows use. Where a
+# workflow floats (`rust-toolchain@stable`, install-action with no version, cargo-deny-action@v2),
+# mise.toml must still name an exact version, never a range or "latest".
+mise_pin() { # mise_pin <key>: the version of `key = "x"` or `key = { version = "x", ... }`
+  sed -nE "s#^\"?$1\"? = (\"([^\"]*)\"|\\{ version = \"([^\"]*)\".*)\$#\\2\\3#p" mise.toml | head -1
+}
+mise_expect() { # mise_expect <key> <wanted> <where the wanted version comes from>
+  got=$(mise_pin "$1")
+  [ "$got" = "$2" ] || fail "mise.toml: $1 is '${got:-missing}', $3 says ${2:-nothing}"
+}
+mise_exact() { # mise_exact <key>
+  got=$(mise_pin "$1")
+  printf '%s\n' "$got" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || fail "mise.toml: $1 is '${got:-missing}', not an exact version"
+}
+wf_value() { # wf_value <VAR> <workflow>: `VAR: v1.2.3` -> 1.2.3
+  sed -nE "s/^ *$1: *\"?v?([0-9.]+)\"?\$/\\1/p" ".github/workflows/$2" | head -1
+}
+if [ ! -f mise.toml ]; then
+  fail "mise.toml is missing"
+else
+  # The rust array: the first entry is the stable cargo runs, the second the MSRV toolchain.
+  rust_versions=$(awk '/^rust = \[/ { f = 1; next } f && /^\]/ { exit } f' mise.toml | sed -nE 's/^ *\{ version = "([^"]+)".*/\1/p')
+  rust_stable=$(printf '%s\n' "$rust_versions" | sed -n 1p)
+  rust_msrv=$(printf '%s\n' "$rust_versions" | sed -n 2p)
+  printf '%s\n' "$rust_stable" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || fail "mise.toml: the first rust is '${rust_stable:-missing}', not an exact version"
+  docs_rust=$(sed -nE 's/^ *toolchain: *"?([0-9.]+)"?$/\1/p' .github/workflows/docs-site.yml | head -1)
+  [ "$rust_msrv" = "$docs_rust" ] || fail "mise.toml: the second rust is '${rust_msrv:-missing}', docs-site.yml says ${docs_rust:-nothing}"
+  msrv=$(sed -nE 's/^rust-version = "([0-9.]+)"$/\1/p' Cargo.toml | head -1)
+  case $rust_msrv in "$msrv" | "$msrv".*) ;; *) fail "mise.toml: the second rust is '$rust_msrv', Cargo.toml's rust-version is ${msrv:-missing}" ;; esac
+  grep -q "dtolnay/rust-toolchain@$msrv\$" .github/workflows/ci.yml || fail "ci.yml: no job uses dtolnay/rust-toolchain@$msrv, Cargo.toml's rust-version"
+  mise_expect aqua:helm/helm "$(wf_value HELM_VERSION coder.yml)" "coder.yml (HELM_VERSION)"
+  mise_expect aqua:helm/helm "$(wf_value HELM_VERSION release.yml)" "release.yml (HELM_VERSION)"
+  mise_expect aqua:yannh/kubeconform "$(wf_value KUBECONFORM_VERSION coder.yml)" "coder.yml (KUBECONFORM_VERSION)"
+  mise_expect aqua:rhysd/actionlint "$(sed -nE 's#.*actionlint/v([0-9.]+)/scripts/download-actionlint.bash.*#\1#p' .github/workflows/ci.yml | head -1)" "ci.yml (the actionlint job)"
+  # hadolint-action v3.1.0 runs hadolint 2.12.0 (its Dockerfile); a new action version moves both.
+  hadolint_refs=$(sed -nE 's/.*uses: *hadolint\/hadolint-action@([^ ]+).*/\1/p' .github/workflows/*.yml | sort -u)
+  [ "$hadolint_refs" = v3.1.0 ] || fail "the workflows use hadolint-action '$(echo $hadolint_refs)', mise.toml's hadolint pin is for v3.1.0"
+  mise_expect aqua:hadolint/hadolint 2.12.0 "hadolint-action v3.1.0"
+  for wf in ci.yml docs-site.yml; do
+    mise_expect node "$(sed -nE 's/^ *node-version: *"?([0-9]+)"?$/\1/p' ".github/workflows/$wf" | sort -u | head -1)" "$wf (node-version)"
+  done
+  mise_exact aqua:nextest-rs/nextest/cargo-nextest
+  mise_exact github:taiki-e/cargo-llvm-cov
+  mise_exact aqua:EmbarkStudios/cargo-deny
+fi
+
 if [ "$failed" -ne 0 ]; then exit 1; fi
-echo "every workflow action pin is at or above its recorded major (tools/workflow-pins.txt): $refs_seen uses: read"
+echo "every workflow action pin is at or above its recorded major (tools/workflow-pins.txt): $refs_seen uses: read; mise.toml agrees with the workflows"
