@@ -237,6 +237,8 @@ model:
   background_window: "off"
   # OpenAI-compatible gateway (with `/v1`) and key.
   base_url: "https://gateway.example.com/v1"
+  # whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4 and D5): OpenAI Batch on `MODEL_WIRE=responses`, the Message Batches API on `anthropic`; off by default, and on `chat` it is exit 78
+  batch: false
   # a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78.
   ca_file: "example"
   # the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), **used only when that model's profile in `MODEL_ALIASES_FILE` names no `contextWindow`**: a profile's window wins, alias by alias (ADR 0088)
@@ -257,6 +259,8 @@ model:
     sources: ["example"]
   # `text` or `text,image`: what the model `MODEL` names can read.
   input_modalities: ["text"]
+  # the most a run waits on one provider job (ADR 0098, slice D4), measured from the job's journaled first park; past it the job is cancelled and the call is made again one level more immediate; unset is the mechanism's own window (24h for a batch); needs `batch` or `background_window`
+  job_max_wait: "24h"
 
   oauth:
     # with `device`: the public client the issuer knows the process as, and the scope asked for.
@@ -271,8 +275,17 @@ model:
   park_limit: "24h"
   # `off` or `conversation`: with `conversation` every request carries `prompt_cache_key`, the first 32 hex digits of the SHA-256 of the conversation id (never the id; an unsalted hash, so whoever can guess an id can confirm it, and it goes ...
   prompt_cache_key: "off"
+  # a cheaper service tier that may wait for capacity, for a `deferred` call (ADR 0098, slice D7): `flex` or `spot`; `MODEL_WIRE=chat` only, unset sends none
+  service_tier: "flex"
   # whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29)
   switch_confirm: "on"
+  tier_budget:
+    # with `service_tier`: the wait before the first retry (`500ms`, `2s`, `1m`), doubling each retry, 1ms to 5m
+    backoff: "2s"
+    # with `service_tier`: the most one wait, and all waits together, may take, 1ms to 10m
+    max_wait: "30s"
+    # with `service_tier`: how many times a tier call is tried again when the provider answers "no capacity", 0 to 10
+    retries: 2
   # the model's tokens per minute, 1 to 100000000; anything else is exit 78.
   tokens_per_minute: 60
   # the laziest urgency a model call may have (ADR 0098): `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling)

@@ -626,6 +626,19 @@
           "type": "string",
           "x-adam-env": "MODEL_BASE_URL"
         },
+        "batch": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4 and D5): OpenAI Batch on `MODEL_WIRE=responses`, the Message Batches API on `anthropic`",
+          "x-adam-env": "MODEL_BATCH"
+        },
         "ca_file": {
           "description": "a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78.",
           "type": "string",
@@ -721,6 +734,11 @@
           "type": "array",
           "x-adam-env": "MODEL_INPUT_MODALITIES"
         },
+        "job_max_wait": {
+          "description": "the most a run waits on one provider job (ADR 0098, slice D4), whole seconds or a number with `s`, `m`, `h` or `d`, from 60s to 30d, measured from the job's journaled first park, so a restart does not reset it.",
+          "type": "string",
+          "x-adam-env": "MODEL_JOB_MAX_WAIT"
+        },
         "oauth": {
           "additionalProperties": false,
           "properties": {
@@ -769,11 +787,44 @@
           "type": "string",
           "x-adam-env": "MODEL_PROMPT_CACHE_KEY"
         },
+        "service_tier": {
+          "description": "a cheaper service tier that may wait for capacity, for a `deferred` call (ADR 0098, slice D7): `flex` (DeepInfra) or `spot` (Fireworks), sent as `service_tier`",
+          "type": "string",
+          "x-adam-env": "MODEL_SERVICE_TIER"
+        },
         "switch_confirm": {
           "default": "on",
           "description": "whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29)",
           "type": "string",
           "x-adam-env": "MODEL_SWITCH_CONFIRM"
+        },
+        "tier_budget": {
+          "additionalProperties": false,
+          "properties": {
+            "backoff": {
+              "description": "with `MODEL_SERVICE_TIER`: the wait before the first retry, a time such as `500ms`, `2s` or `1m` (whole seconds without a unit), doubling each retry, 1ms to 5m.",
+              "type": "string",
+              "x-adam-env": "MODEL_TIER_BUDGET_BACKOFF"
+            },
+            "max_wait": {
+              "description": "with `MODEL_SERVICE_TIER`: the most one wait, and all waits together, may take (a `Retry-After` the provider sent is honoured up to it), 1ms to 10m.",
+              "type": "string",
+              "x-adam-env": "MODEL_TIER_BUDGET_MAX_WAIT"
+            },
+            "retries": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "description": "with `MODEL_SERVICE_TIER`: how many times a tier call is tried again when the provider answers \"no capacity\", 0 to 10.",
+              "x-adam-env": "MODEL_TIER_BUDGET_RETRIES"
+            }
+          },
+          "type": "object"
         },
         "tokens_per_minute": {
           "anyOf": [

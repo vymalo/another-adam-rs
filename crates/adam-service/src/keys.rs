@@ -187,6 +187,30 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     )
     .default_value("off"),
+    // ADR 0098, slices D4, D5 and D7: the mechanisms the deployment turns on, all off by default. A
+    // default would make the refusals below (a batch on the chat wire, a tier budget without a
+    // tier) fire on every deployment, so only `batch`, which is off, has one.
+    k("model.batch", "MODEL_BATCH", Kind::Bool).default_value("false"),
+    k("model.service_tier", "MODEL_SERVICE_TIER", Kind::String),
+    k(
+        "model.tier_budget.retries",
+        "MODEL_TIER_BUDGET_RETRIES",
+        Kind::Int,
+    ),
+    // A time (`500ms`, `2s`, `1m`): a string.
+    k(
+        "model.tier_budget.backoff",
+        "MODEL_TIER_BUDGET_BACKOFF",
+        Kind::String,
+    ),
+    k(
+        "model.tier_budget.max_wait",
+        "MODEL_TIER_BUDGET_MAX_WAIT",
+        Kind::String,
+    ),
+    // Whole seconds, or a number with `s`, `m`, `h` or `d`: a string. No default: unset is the
+    // mechanism's own window (24h for a batch).
+    k("model.job_max_wait", "MODEL_JOB_MAX_WAIT", Kind::String),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

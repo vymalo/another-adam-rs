@@ -374,6 +374,11 @@ pub struct UrgencyPolicy {
     pub fallback: Fallback,
     /// Whether a mechanism that keeps data may be chosen (`MODEL_URGENCY_RETENTION`).
     pub retention: RetentionPolicy,
+    /// The most a run waits on one provider job (`MODEL_JOB_MAX_WAIT`), measured from the job's
+    /// journaled first park. Past it the job is cancelled and the call is made again one level more
+    /// immediate. `None`, the default, is the mechanism's own window
+    /// ([`MechanismSupport::window`]): 24 hours for a batch.
+    pub job_max_wait: Option<Duration>,
 }
 
 impl Default for UrgencyPolicy {
@@ -382,7 +387,17 @@ impl Default for UrgencyPolicy {
             ceiling: Urgency::Bulk,
             fallback: Fallback::Nearest,
             retention: RetentionPolicy::Allow,
+            job_max_wait: None,
         }
+    }
+}
+
+impl UrgencyPolicy {
+    /// The most a run waits on a job of a mechanism whose window is `window`: the setting
+    /// ([`job_max_wait`](Self::job_max_wait)) when there is one, else the window, else no cap.
+    #[must_use]
+    pub fn job_cap(&self, window: Option<Duration>) -> Option<Duration> {
+        self.job_max_wait.or(window)
     }
 }
 
@@ -759,6 +774,7 @@ mod tests {
                 ceiling: Urgency::ALL[ceiling],
                 fallback: if fail { Fallback::Fail } else { Fallback::Nearest },
                 retention: if forbid { RetentionPolicy::Forbid } else { RetentionPolicy::Allow },
+                job_max_wait: None,
             };
             let asked = Urgency::ALL[asked];
             match resolve(asked, &serves, &policy) {
@@ -870,5 +886,20 @@ mod tests {
         .unwrap();
         assert_eq!(logged(&as_asked), "");
         assert_eq!(as_asked.note(), None);
+    }
+
+    #[test]
+    fn the_cap_on_a_jobs_wait_is_the_setting_else_the_window_else_none() {
+        let hour = Duration::from_secs(3600);
+        let day = Duration::from_secs(86_400);
+        let default = UrgencyPolicy::default();
+        assert_eq!(default.job_cap(Some(day)), Some(day));
+        assert_eq!(default.job_cap(None), None);
+        let capped = UrgencyPolicy {
+            job_max_wait: Some(hour),
+            ..default
+        };
+        assert_eq!(capped.job_cap(Some(day)), Some(hour));
+        assert_eq!(capped.job_cap(None), Some(hour));
     }
 }

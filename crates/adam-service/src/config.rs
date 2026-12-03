@@ -1635,6 +1635,24 @@ pub struct ModelConfig {
     /// even with `store: false`, so a deployment that forbids that sets `MODEL_URGENCY_RETENTION`.
     /// [`client`](Self::client) turns it on (`ResponsesClient::with_background_window`).
     pub background_window: Option<adam_model_responses::BackgroundWindow>,
+    /// `MODEL_BATCH`: whether the client serves a [`Bulk`](adam_model::Urgency::Bulk) call by the
+    /// provider's batch API (ADR 0098, slices D4 and D5): OpenAI Batch on `MODEL_WIRE=responses`,
+    /// the Message Batches API on `anthropic`. `false` (the default) leaves the stream alone, so a
+    /// bulk call runs one level more immediate under [`urgency`](Self::urgency). A batch keeps its
+    /// request and answer at the provider for days, which `MODEL_URGENCY_RETENTION=forbid` refuses.
+    /// A wire without a batch API (`chat`) with it is a startup problem.
+    /// [`client`](Self::client) turns it on.
+    pub batch: bool,
+    /// `MODEL_SERVICE_TIER`: the cheaper service tier a [`Deferred`](adam_model::Urgency::Deferred)
+    /// call is sent on (`flex` or `spot`; ADR 0098, slice D7). `None` (unset, the default) sends
+    /// none. `MODEL_WIRE=chat` only. [`client`](Self::client) turns it on with
+    /// [`tier_budget`](Self::tier_budget).
+    pub service_tier: Option<adam_model_openai::ServiceTier>,
+    /// `MODEL_TIER_BUDGET_RETRIES`, `_BACKOFF` and `_MAX_WAIT`, and `fall_back` from
+    /// `MODEL_URGENCY_FALLBACK` (`nearest` falls back, `fail` does not): how hard a tier call
+    /// tries before it is made again without the tier. `Some` only with a
+    /// [`service_tier`](Self::service_tier); setting a budget without one is a startup problem.
+    pub tier_budget: Option<adam_model_openai::TierBudget>,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1713,6 +1731,9 @@ impl std::fmt::Debug for ModelConfig {
             .field("switch_confirm", &self.switch_confirm)
             .field("urgency", &self.urgency)
             .field("background_window", &self.background_window)
+            .field("batch", &self.batch)
+            .field("service_tier", &self.service_tier)
+            .field("tier_budget", &self.tier_budget)
             // The members, not their values.
             .field(
                 "extra_body",
@@ -1810,6 +1831,17 @@ impl ModelConfig {
                  clamped to the context window when one is known (ADR 0064)"
             );
         }
+        let mut urgency = parse_urgency_policy(&get, problems);
+        let background_window =
+            parse_background_window(&get("MODEL_BACKGROUND_WINDOW"), wire, problems);
+        let batch = parse_batch(&get, wire, problems);
+        let service_tier = parse_service_tier(&get, wire, problems);
+        let tier_budget = parse_tier_budget(&get, service_tier, urgency.fallback, problems);
+        urgency.job_max_wait = parse_job_max_wait(
+            &get("MODEL_JOB_MAX_WAIT"),
+            batch || background_window.is_some(),
+            problems,
+        );
         let echo_reasoning = parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems);
         if wire != Wire::Chat && echo_reasoning.is_some() {
             problems.push(format!(
@@ -1829,12 +1861,11 @@ impl ModelConfig {
             run_cert: RunCertSettings::parse(lookup, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
             switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
-            urgency: parse_urgency_policy(&get, problems),
-            background_window: parse_background_window(
-                &get("MODEL_BACKGROUND_WINDOW"),
-                wire,
-                problems,
-            ),
+            urgency,
+            background_window,
+            batch,
+            service_tier,
+            tier_budget,
             alias,
             model_aliases_file,
             profiles,
@@ -1870,6 +1901,12 @@ impl ModelConfig {
                 let mut client = client
                     .with_echo_reasoning(self.echo_reasoning)
                     .with_prompt_cache_key(cache_key);
+                if let Some(tier) = self.service_tier {
+                    client = client.with_service_tier(tier);
+                    if let Some(budget) = self.tier_budget {
+                        client = client.with_tier_budget(budget);
+                    }
+                }
                 if let Some(window) = self.context_window {
                     client = client.with_context_window(self.alias.clone(), window);
                 }
@@ -1900,6 +1937,9 @@ impl ModelConfig {
                 if let Some(window) = self.background_window {
                     client = client.with_background_window(window);
                 }
+                if self.batch {
+                    client = client.with_batch(adam_model_responses::BatchOptions::default());
+                }
                 if let Some(window) = self.context_window {
                     client = client.with_context_window(self.alias.clone(), window);
                 }
@@ -1920,6 +1960,9 @@ impl ModelConfig {
                 config.auth = self.anthropic_auth;
                 config.version.clone_from(&self.anthropic_version);
                 let mut client = AnthropicClient::new(config)?;
+                if self.batch {
+                    client = client.with_message_batches();
+                }
                 if let Some(credentials) = credentials {
                     client = client.with_credentials(credentials);
                 }
@@ -2625,6 +2668,147 @@ fn parse_background_window(
         return None;
     }
     Some(window)
+}
+
+/// `MODEL_BATCH` (ADR 0098, slices D4 and D5): a boolean, off when unset; on a wire with no batch API
+/// it is a startup problem, never a silently ignored setting.
+fn parse_batch(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> bool {
+    let on = parse_flag(get, "MODEL_BATCH", problems);
+    if on && wire == Wire::Chat {
+        problems.push(
+            "MODEL_BATCH only fits MODEL_WIRE=responses (OpenAI Batch) or anthropic (Message Batches): the chat wire has no batch API here"
+                .into(),
+        );
+        return false;
+    }
+    on
+}
+
+/// `MODEL_SERVICE_TIER` (ADR 0098, slice D7): `flex` or `spot`, unset for none; the tier is a
+/// parameter of the chat wire only.
+fn parse_service_tier(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> Option<adam_model_openai::ServiceTier> {
+    let raw = get("MODEL_SERVICE_TIER")?;
+    let Some(tier) = adam_model_openai::ServiceTier::parse(&raw) else {
+        problems.push("MODEL_SERVICE_TIER must be `flex` or `spot`".into());
+        return None;
+    };
+    if wire != Wire::Chat {
+        problems.push(
+            "MODEL_SERVICE_TIER only fits MODEL_WIRE=chat (a service tier is a parameter of the chat completions API)"
+                .into(),
+        );
+        return None;
+    }
+    Some(tier)
+}
+
+/// `MODEL_TIER_BUDGET_RETRIES`, `_BACKOFF` and `_MAX_WAIT`: how hard a tier call tries, over
+/// [`adam_model_openai::TierBudget::default`]. `fall_back` is what `MODEL_URGENCY_FALLBACK` says.
+/// `None` without a tier; a budget set without one is a startup problem.
+fn parse_tier_budget(
+    get: &impl Fn(&str) -> Option<String>,
+    tier: Option<adam_model_openai::ServiceTier>,
+    fallback: adam_model::Fallback,
+    problems: &mut Vec<String>,
+) -> Option<adam_model_openai::TierBudget> {
+    const NAMES: [&str; 3] = [
+        "MODEL_TIER_BUDGET_RETRIES",
+        "MODEL_TIER_BUDGET_BACKOFF",
+        "MODEL_TIER_BUDGET_MAX_WAIT",
+    ];
+    if tier.is_none() {
+        for name in NAMES {
+            if get(name).is_some() {
+                problems.push(format!(
+                    "{name} is for MODEL_SERVICE_TIER: set a tier (on MODEL_WIRE=chat) or unset it"
+                ));
+            }
+        }
+        return None;
+    }
+    let mut budget = adam_model_openai::TierBudget {
+        fall_back: fallback == adam_model::Fallback::Nearest,
+        ..adam_model_openai::TierBudget::default()
+    };
+    if let Some(raw) = get(NAMES[0]) {
+        match raw.trim().parse::<u32>() {
+            Ok(n) if n <= 10 => budget.retries = n,
+            _ => problems.push(format!("{} must be a whole number from 0 to 10", NAMES[0])),
+        }
+    }
+    let span = |name: &str, max: Duration, problems: &mut Vec<String>| {
+        let raw = get(name)?;
+        let found = parse_span(&raw).filter(|d| (Duration::from_millis(1)..=max).contains(d));
+        if found.is_none() {
+            problems.push(format!(
+                "{name} must be a time such as `500ms`, `2s` or `1m` (whole seconds without a unit), from 1ms to {}s",
+                max.as_secs()
+            ));
+        }
+        found
+    };
+    if let Some(d) = span(NAMES[1], Duration::from_secs(300), problems) {
+        budget.backoff = d;
+    }
+    if let Some(d) = span(NAMES[2], Duration::from_secs(600), problems) {
+        budget.max_wait = d;
+    }
+    Some(budget)
+}
+
+/// `MODEL_JOB_MAX_WAIT` (ADR 0098, slice D4): the most a run waits on one provider job, within
+/// [`MODEL_PARK_LIMIT_RANGE`]; unset is the mechanism's own window. It means nothing without a
+/// mechanism that makes jobs (`MODEL_BATCH`, `MODEL_BACKGROUND_WINDOW`), so there it is a problem.
+fn parse_job_max_wait(
+    raw: &Option<String>,
+    has_jobs: bool,
+    problems: &mut Vec<String>,
+) -> Option<Duration> {
+    let raw = raw.as_deref()?;
+    let Some(cap) = parse_span(raw).filter(|d| MODEL_PARK_LIMIT_RANGE.contains(d)) else {
+        problems.push(
+            "MODEL_JOB_MAX_WAIT must be whole seconds or a whole number with `s`, `m`, `h` or `d`, from 60s to 30d, like 24h".into(),
+        );
+        return None;
+    };
+    if !has_jobs {
+        problems.push(
+            "MODEL_JOB_MAX_WAIT is for provider jobs: set MODEL_BATCH=true or MODEL_BACKGROUND_WINDOW (on MODEL_WIRE=responses), or unset it"
+                .into(),
+        );
+        return None;
+    }
+    Some(cap)
+}
+
+/// A time: whole seconds, or a whole number with `ms`, `s`, `m`, `h` or `d`.
+fn parse_span(raw: &str) -> Option<Duration> {
+    let raw = raw.trim();
+    let (digits, unit) = match raw.find(|c: char| !c.is_ascii_digit()) {
+        Some(at) => raw.split_at(at),
+        None => (raw, "s"),
+    };
+    let millis = match unit {
+        "ms" => 1,
+        "s" => 1_000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return None,
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(millis))
+        .map(Duration::from_millis)
 }
 
 /// `MODEL_PARK_LIMIT`: whole seconds, or a whole number with `s`, `m`, `h` or `d`, within
@@ -4793,6 +4977,189 @@ mod tests {
         assert!(model_problems(&vars).1.is_empty());
     }
 
+    /// ADR 0098 slices D4 and D5: a batch is off by default; the setting turns it on for the wires
+    /// that have one (`serves` then lists the mechanism) and refuses the chat wire.
+    #[test]
+    fn the_batch_setting_is_off_by_default_and_turns_the_providers_batch_on() {
+        use adam_model::{Mechanism, ModelClient as _, Urgency};
+        for wire in ["responses", "anthropic"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", wire);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{wire}: {problems:?}");
+            assert!(!model.batch);
+            let serves = model.client().expect("a client").serves("large");
+            assert!(!serves.serves(Urgency::Bulk), "{wire}: off");
+
+            for on in ["true", "1", "TRUE"] {
+                vars.insert("MODEL_BATCH", on);
+                let (model, problems) = model_problems(&vars);
+                assert!(problems.is_empty(), "{wire} {on}: {problems:?}");
+                assert!(model.batch);
+                let serves = model.client().expect("a client").serves("large");
+                let mechanisms: Vec<Mechanism> =
+                    serves.at(Urgency::Bulk).map(|s| s.mechanism).collect();
+                assert_eq!(mechanisms, [Mechanism::Batch], "{wire} {on}");
+            }
+            vars.insert("MODEL_BATCH", "false");
+            assert!(!model_problems(&vars).0.batch);
+        }
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_BATCH", "true");
+        let (_, problems) = model_problems(&vars);
+        assert!(mentions(&problems, "MODEL_BATCH only fits"), "{problems:?}");
+        vars.insert("MODEL_BATCH", "false");
+        assert!(model_problems(&vars).1.is_empty(), "off is fine on chat");
+        vars.insert("MODEL_BATCH", "maybe");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(&problems, "MODEL_BATCH must be true or false"),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D7: no tier by default; `flex` and `spot` reach the client (`serves` lists the
+    /// tier), the budget is read over the default and `fall_back` follows the urgency fallback; a
+    /// tier or a budget on another wire, or a budget without a tier, is a startup problem.
+    #[test]
+    fn the_service_tier_and_its_budget_reach_the_chat_client_and_are_refused_elsewhere() {
+        use adam_model::{Fallback, Mechanism, ModelClient as _, Urgency};
+        use adam_model_openai::{ServiceTier, TierBudget};
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((model.service_tier, model.tier_budget), (None, None));
+        assert!(
+            !model
+                .client()
+                .expect("a client")
+                .serves("large")
+                .serves(Urgency::Deferred)
+        );
+
+        for (word, tier) in [("flex", ServiceTier::Flex), (" SPOT ", ServiceTier::Spot)] {
+            vars.insert("MODEL_SERVICE_TIER", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.service_tier, Some(tier));
+            assert_eq!(model.tier_budget, Some(TierBudget::default()));
+            let serves = model.client().expect("a client").serves("large");
+            let mechanisms: Vec<Mechanism> =
+                serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+            assert_eq!(mechanisms, [Mechanism::Tier], "{word}");
+        }
+
+        vars.insert("MODEL_TIER_BUDGET_RETRIES", "0");
+        vars.insert("MODEL_TIER_BUDGET_BACKOFF", "500ms");
+        vars.insert("MODEL_TIER_BUDGET_MAX_WAIT", "1m");
+        vars.insert("MODEL_URGENCY_FALLBACK", "fail");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            model.tier_budget,
+            Some(TierBudget {
+                retries: 0,
+                backoff: Duration::from_millis(500),
+                max_wait: Duration::from_secs(60),
+                fall_back: false,
+            })
+        );
+        assert_eq!(model.urgency.fallback, Fallback::Fail);
+
+        for (name, bad) in [
+            ("MODEL_SERVICE_TIER", "standard"),
+            ("MODEL_TIER_BUDGET_RETRIES", "11"),
+            ("MODEL_TIER_BUDGET_RETRIES", "-1"),
+            ("MODEL_TIER_BUDGET_BACKOFF", "0ms"),
+            ("MODEL_TIER_BUDGET_BACKOFF", "2 weeks"),
+            ("MODEL_TIER_BUDGET_MAX_WAIT", "1h"),
+        ] {
+            let mut vars = vars.clone();
+            vars.insert(name, bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, &format!("{name} must be")),
+                "{name}={bad}: {problems:?}"
+            );
+        }
+
+        // A tier is a parameter of the chat wire only.
+        for wire in ["responses", "anthropic"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", wire);
+            vars.insert("MODEL_SERVICE_TIER", "flex");
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_SERVICE_TIER only fits MODEL_WIRE=chat"),
+                "{wire}: {problems:?}"
+            );
+        }
+        // A budget needs its tier.
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_TIER_BUDGET_RETRIES", "1");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_TIER_BUDGET_RETRIES is for MODEL_SERVICE_TIER"
+            ),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D4: the cap on a job's wait is unset by default (the mechanism's window), reads
+    /// its time into the urgency policy, and is refused without a mechanism that makes jobs.
+    #[test]
+    fn the_job_cap_is_read_into_the_urgency_policy_and_needs_a_job_mechanism() {
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.urgency.job_max_wait, None);
+        vars.insert("MODEL_BATCH", "true");
+        for (word, secs) in [
+            ("6h", 6 * 3600),
+            ("3600", 3600),
+            (" 2d ", 2 * 86_400),
+            ("60s", 60),
+        ] {
+            vars.insert("MODEL_JOB_MAX_WAIT", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(
+                model.urgency.job_max_wait,
+                Some(Duration::from_secs(secs)),
+                "{word}"
+            );
+        }
+        // Background mode makes jobs too.
+        let mut vars = model_vars();
+        vars.insert("MODEL_BACKGROUND_WINDOW", "2h");
+        vars.insert("MODEL_JOB_MAX_WAIT", "1h");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.urgency.job_max_wait, Some(Duration::from_secs(3600)));
+
+        for bad in ["59s", "31d", "soon", "1.5h", "-1"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_BATCH", "true");
+            vars.insert("MODEL_JOB_MAX_WAIT", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_JOB_MAX_WAIT must be"),
+                "{bad}: {problems:?}"
+            );
+        }
+        // No job mechanism: the cap would mean nothing.
+        let mut vars = model_vars();
+        vars.insert("MODEL_JOB_MAX_WAIT", "1h");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(&problems, "MODEL_JOB_MAX_WAIT is for provider jobs"),
+            "{problems:?}"
+        );
+    }
+
     /// ADR 0098 slice D1: the three urgency settings default to no ceiling, the nearest level and
     /// any retention; they take their words in any case; any other word is a startup problem.
     #[test]
@@ -4812,6 +5179,7 @@ mod tests {
                 ceiling: Urgency::Interactive,
                 fallback: Fallback::Fail,
                 retention: RetentionPolicy::Forbid,
+                job_max_wait: None,
             }
         );
         for (name, expect) in [
