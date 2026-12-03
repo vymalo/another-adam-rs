@@ -257,7 +257,7 @@ impl CoseSign1 {
 /// map, a byte string or `null` as the payload, a 64-byte signature, deterministic CBOR, no tag.
 /// Nothing is verified: no key is looked up and no signature checked.
 ///
-/// adam reads a prompt signature's nonce with it ([`ModelCall::prompt_nonce`](super::ModelCall)).
+/// adam checks the shape of the person's envelope with it before it keeps one (ADR 0104).
 ///
 /// # Errors
 ///

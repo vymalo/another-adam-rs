@@ -1,6 +1,5 @@
 //! The form of a history signature: a compact JWS, its payload detached (RFC 7515 appendix F,
-//! `BASE64URL(header)..BASE64URL(signature)`). A model request is signed in another form, a
-//! detached `COSE_Sign1` ([`sign_request`](super::sign_request)).
+//! `BASE64URL(header)..BASE64URL(signature)`). adam signs no model request (ADR 0104).
 
 use adam_error::{Classify, ErrorClass};
 use base64::Engine as _;
@@ -29,9 +28,8 @@ pub enum SignatureType {
     /// A journal entry (`adam-step/v1`, [`step_payload`](super::step_payload)).
     Step,
     /// One model request as adam sends it (`adam-request/v1`): kept for adam's bookkeeping, not
-    /// the wire. A request is signed as a detached `COSE_Sign1` ([`sign_request`](super::sign_request),
-    /// [ADR 0068], *Amended 2026-12-01 (the request signature as COSE)*), and a history signature
-    /// made as this type is never a request signature.
+    /// the wire. adam signs no model request (ADR 0104), so a history signature made as this type
+    /// is never a request signature.
     Request,
 }
 
