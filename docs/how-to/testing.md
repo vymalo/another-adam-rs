@@ -31,6 +31,7 @@ export ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_t
 export ADAM_TEST_MONGODB_URI=mongodb://127.0.0.1:27017
 sh tools/stronger-tests.sh            # --quick, the default: 256 sequences, 20 race rounds
 sh tools/stronger-tests.sh --full     # the counts `main` runs: 4096 sequences, 200 rounds
+sh tools/stronger-tests.sh --deep     # the nightly run: 8192 sequences, 600 rounds, 32 fault scripts
 sh tools/stronger-tests.sh --only postgres
 ```
 
