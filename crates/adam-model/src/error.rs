@@ -64,7 +64,7 @@ pub enum ModelError {
     /// `retry_after`), `503` [`Transient`](ErrorClass::Transient), any other
     /// [`Rejected`](ErrorClass::Rejected).
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[error("the model endpoint refused the call: HTTP {status}{}", .slug.as_deref().map(|s| format!(" {s}")).unwrap_or_default())]
     Refused {
         /// The status code.
@@ -79,7 +79,7 @@ pub enum ModelError {
     /// The endpoint does not allow this model at all (the problem type `model_locked`, for every
     /// provider, [ADR 0067] decision 7): waiting cures nothing.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[error("the model endpoint does not allow the model `{model}`")]
     ModelLocked {
         /// The model the request named (its alias, [`ModelRequest::model`](crate::ModelRequest::model)).

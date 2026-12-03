@@ -1,4 +1,4 @@
-//! B1 of [ADR 0094](../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
+//! B1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
 //! the measurement of the PostgreSQL store. For every `Store` operation of a fixed workload it
 //! prints the statements the server executes per call (round trips: the client sends each call's
 //! statement in one pipelined message) and the latency, p50 and p99, over a fixed count.

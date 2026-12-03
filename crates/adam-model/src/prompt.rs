@@ -10,8 +10,8 @@
 //! COSE signature has one ([ADR 0068], *Amended 2026-12-01*). Neither value is ever printed: `Debug`
 //! says only whether a value is there, and no error quotes one.
 //!
-//! [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::fmt;
 

@@ -8,7 +8,7 @@
 //!
 //! A tool call's step can also carry what the tool was given ([`StepEvent::input`]) and what it
 //! answered ([`StepOutput`]), cut to the contract's bounds: see
-//! [ADR 0011](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md).
+//! [ADR 0011](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0011-a-tool-calls-step-carries-its-input-and-output.md).
 //!
 //! Like every [`RunEvent`](crate::RunEvent) a step is best effort and not durable.
 

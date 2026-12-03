@@ -159,7 +159,7 @@ pub struct Artifact {
     /// being added after it, so a thing that changes while a run works (a plan, a surface) is one
     /// artifact, not one per change. `None` (artifacts journaled before ids existed, and every
     /// artifact that is only ever made once) is not replaced by anything. **Files have no id**: a
-    /// file artifact is content-addressed ([ADR 0012](../../../docs/decisions/0012-files-as-a2a-artifacts.md)),
+    /// file artifact is content-addressed ([ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)),
     /// so [`with_id`](Self::with_id) leaves a file without one, and the run never replaces a file nor
     /// replaces anything with a file (an id on a file is dropped, both are kept).
     #[serde(default, skip_serializing_if = "Option::is_none")]

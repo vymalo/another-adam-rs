@@ -33,7 +33,7 @@ enum Pin {
     /// repository of its own — and it is always available through [`GitAt::directory`], which is the
     /// person's own directory ([ADR 0047], slice 7): no pin of a run exists there to honour.
     ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     Plain,
     Pinned(GitPin),
     Refused,
@@ -64,7 +64,7 @@ impl GitAt {
     ///
     /// The directory cannot be opened: it does not exist, is not a directory, or is not readable.
     ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     pub fn directory(dir: &Path) -> std::io::Result<Self> {
         Ok(Self {
             root: Arc::new(SlotDir::open(dir)?),

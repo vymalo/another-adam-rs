@@ -470,7 +470,7 @@ fn compaction_call_id(run: RunId, n: usize) -> String {
 /// ([ADR 0067] decision 5): derived from both, so a step that runs again writes the same id, and a
 /// child that receives the copy drops it (its `read_ids`) and makes no call.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 fn forwarded_resume_id(waking: &str, child: RunId) -> String {
     format!("{}:{waking}:{child}", crate::MODEL_RESUME_KIND)
 }
@@ -1875,7 +1875,7 @@ impl LlmAgentBuilder {
     /// `skills` when it has one (ADR 0054, slice 7): the catalog of the skills left to load, and
     /// the bodies of the preloaded ones.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn skill_catalog(mut self, catalog: impl SkillCatalog + 'static) -> Self {
         self.catalog = Some(Arc::new(catalog));
         self
@@ -1891,7 +1891,7 @@ impl LlmAgentBuilder {
     /// tools' guide, when the agent has them. It never varies, so the prefix ADR 0044's cache
     /// relies on holds.
     ///
-    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
+    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
     pub fn prompt_tail(mut self, text: impl Into<String>) -> Self {
         self.tail = Some(text.into());
         self
@@ -1982,7 +1982,7 @@ impl LlmAgentBuilder {
     /// [`SessionTools::tools`](crate::SessionTools::tools) registered, or the wait has nothing to
     /// read the report with and is skipped. The default is none, which waits for nothing.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[must_use]
     pub fn session_agents(mut self, agents: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.session_agents = agents.into_iter().map(Into::into).collect();
@@ -1996,7 +1996,7 @@ impl LlmAgentBuilder {
     /// from the call's arguments; a subagent not listed here is `one_shot` there. The default is
     /// none.
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     #[must_use]
     pub fn session_default_modes(
         mut self,
@@ -2021,7 +2021,7 @@ impl LlmAgentBuilder {
     /// [`Tool::access`] allows (a tool that declares nothing runs alone), the ones over the limit wait
     /// in a queue and start in call order, and the results go back to the model in call order. `1`
     /// runs the calls one after another. It is not a field of [`Limits`]: those are built by literals.
-    /// See [ADR 0049](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md).
+    /// See [ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md).
     #[must_use]
     pub fn max_parallel(mut self, n: usize) -> Self {
         self.max_parallel = n.clamp(1, MAX_PARALLEL_LIMIT);
@@ -2034,7 +2034,7 @@ impl LlmAgentBuilder {
     /// is the only way to give it one. The failures count under the key `tool:<name>`
     /// ([`tool_retry_key`]). A policy for a name the agent never calls is never used.
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     #[must_use]
     pub fn tool_retry(mut self, name: impl Into<String>, policy: RetryPolicy) -> Self {
         self.tool_retry.insert(name.into(), policy);
@@ -2051,9 +2051,9 @@ impl LlmAgentBuilder {
     /// * A tool call waits up to `TOOL_ADMISSION_WAIT` and then runs anyway, with a warning: a
     ///   run never fails because a slot was busy (ADR 0065 decision 4).
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
@@ -2076,7 +2076,7 @@ impl LlmAgentBuilder {
     /// call that takes no step (arguments that are not JSON, a tool nobody has) runs no hook: a
     /// decision is recorded in the step it would have changed, and there is none.
     ///
-    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
     #[must_use]
     pub fn hooks(mut self, hooks: HookSet) -> Self {
         self.hooks = hooks;
@@ -2099,7 +2099,7 @@ impl LlmAgentBuilder {
     /// Nothing is verified here (re-entry is slice T3a-3), and the signature is never sent to a
     /// model.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[must_use]
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
@@ -2162,7 +2162,7 @@ impl LlmAgentBuilder {
     /// parks on a timer in a row may last (24 hours by default), and whether an unreachable
     /// endpoint parks at all (no, by default). See "A run parked on the model" on [`LlmAgent`].
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = parking;
@@ -2175,7 +2175,7 @@ impl LlmAgentBuilder {
     /// nobody chose (the locked-model fallback) and a run nobody can answer never wait. See
     /// [`crate::switch`].
     ///
-    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
     #[must_use]
     pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
         self.switch_confirm = confirm;
@@ -2505,7 +2505,7 @@ impl LlmAgentBuilder {
 /// The journal, the run's error and what a front shows hold the reason, the status and the slug,
 /// never a header, a body or a credential.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 ///
 /// # Failure handling
 ///
@@ -3254,7 +3254,7 @@ impl LlmAgent {
     /// What this run's session asked for ([ADR 0054]): the `config` of the header of the round, an
     /// empty one for a run that is no round of a session.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn session_config<'a>(
         &self,
         state: &'a Conversation,
@@ -3271,7 +3271,7 @@ impl LlmAgent {
     ///
     /// A run that is no round of a session ignores it: it has no header to change.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn apply_edit(state: &mut Conversation, request: &SessionEditRequest) {
         let current = state.config().cloned().unwrap_or_default();
         let Some(header) = &mut state.session else {
@@ -3289,7 +3289,7 @@ impl LlmAgent {
     /// is no round of a session or a session that set none. Read at every model call, so a budget
     /// an edit raises applies from the next call.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn token_budget_of(&self, state: &Conversation) -> Option<u64> {
         self.session_config(state)
             .and_then(|config| config.token_budget)
@@ -3300,7 +3300,7 @@ impl LlmAgent {
     /// ([`Conversation::spent`]), which the header carries so that a listing and a send read it
     /// from the committed record ([ADR 0054], decision 6).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn count_tokens(state: &mut Conversation, usage: adam_model::Usage) {
         state.usage = state.usage.saturating_add(usage);
         // A run that is nobody's round has no session to spend for: it keeps `0`, so its state is
@@ -3317,7 +3317,7 @@ impl LlmAgent {
     /// turn and goes on ([`MAX_REPORT_CORRECTIONS`] times, each a model call counted in
     /// `max_turns`); otherwise the round fails with [`REPORT_MISMATCH`].
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn report_gate(&self, state: &mut Conversation, answer: &str, retry: bool) -> Option<Flow> {
         let schema = self.session_config(state)?.report_schema.clone()?;
         let problems = match check_report(&schema, answer) {
@@ -3609,7 +3609,7 @@ impl LlmAgent {
     /// schedule's firing) fails on a park until woken. What is recorded is the reason, the status
     /// and the slug, never anything else of the answer.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     async fn parked_on_model(
         &self,
         ctx: &mut Ctx,
@@ -3844,7 +3844,7 @@ impl LlmAgent {
         // The session's tokens, the earlier rounds' and this one's, reached its budget ([ADR 0054],
         // decision 6): this model call is the closing turn and the round ends with it.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if state.limit.is_none()
             && self
                 .token_budget_of(state)
@@ -8505,7 +8505,7 @@ fn continue_conversation(
     // A round that only edits its session has no message either: it carries the header, which
     // already says what the session runs with, and nothing else ([ADR 0054], decision 11).
     //
-    // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     if asks_to_edit(&input.payload) {
         let session = parse_session(&input.payload).or_else(|| prior.session.clone());
         return Ok(Conversation {
@@ -9427,7 +9427,7 @@ impl LlmAgent {
         // decision 11). It is decided **before** a message that arrived can reopen the run: it
         // would read nothing, and asking for the reopen again on every commit would not end.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if state.session.as_ref().is_some_and(|h| h.editing) {
             let output = json!({ "text": "", "artifacts": [], "edited": true });
             self.forget_chars(ctx.run_id());
@@ -9668,7 +9668,7 @@ impl LlmAgent {
         // the next round. A round that ended before reading one leaves it in its inbox, where a
         // reader of the session finds it.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         let (edits, inbox): (Vec<_>, Vec<_>) =
             inbox.into_iter().partition(|i| i.kind == SESSION_EDIT_KIND);
         for edit in &edits {
@@ -10990,8 +10990,8 @@ mod session_instructions_tests {
     /// root names no selection, so its prompt is the whole folder's; a narrowed session changes
     /// only the catalog, and the folder's part stays first (ADR 0044's prefix).
     ///
-    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_sessions_skills_narrow_the_catalog_and_the_text_follows_it() {
         let model: DynModel = Arc::new(adam_model::MockModel::new());

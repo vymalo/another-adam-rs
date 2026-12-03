@@ -105,7 +105,7 @@
 //! is an error at [`AgentDef::bind`]. The tools need no runtime handle: [`Assembly::register`]
 //! registers every agent, and that is all they need.
 //!
-//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 //!
 //! # Remote subagents
 //!

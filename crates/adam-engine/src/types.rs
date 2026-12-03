@@ -167,7 +167,7 @@ pub enum RunState {
     /// read as a yes only when it is a clear one (`yes`, `ok`, ...), so a host shows a yes and a no
     /// rather than a text box.
     ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     AwaitingApproval,
     /// It finished with its answer ([`RunInfo::output`]).
     Done,

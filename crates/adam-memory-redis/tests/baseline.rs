@@ -1,4 +1,4 @@
-//! B1 of [ADR 0094](../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+//! B1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 //! for the Redis memory: the commands the server runs per `Memory` operation (the delta of
 //! `INFO commandstats`, `info` itself excluded), the latency (p50, p99, min) and the bytes a
 //! stored lesson takes (`used_memory`).

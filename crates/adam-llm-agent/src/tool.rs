@@ -155,7 +155,7 @@ pub trait Tool: Send + Sync + 'static {
     /// [`ToolSet::wrap`](crate::ToolSet::wrap)) must forward it, as it forwards
     /// [`time_limit`](Self::time_limit).
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     fn retry_policy(&self) -> Option<RetryPolicy> {
         None
     }
@@ -500,7 +500,7 @@ pub struct ToolOutput {
     /// them, so a call of a segment of several that reports rounds is answered with an error that
     /// tells the model to call the tool alone.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reported: Vec<adam_core::RunId>,
     /// The result is **pinned**: a compaction that drops it from the history copies it into the
@@ -733,7 +733,7 @@ impl ToolOutput {
 }
 
 /// One decision a hook set made about a call, as the call's step records it
-/// ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+/// ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
 /// decision 2).
 ///
 /// The point and the verdict are words, not closed enums, because the journal is read by whatever
@@ -943,7 +943,7 @@ pub enum ToolError {
     /// `transient`. A build older than the one that wrote it cannot read the journal entry: roll a
     /// deployment forward, not back.
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     #[error("retryable tool error: {message}")]
     Retryable {
         /// What happened.
@@ -1012,7 +1012,7 @@ pub enum ToolError {
     /// session stands with [`Tool::poll_remote`], the session id as the `task`, in a journaled step,
     /// until the tool answers [`RemotePoll::Ready`] with the report.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[error("tool awaits session {session}")]
     AwaitSession {
         /// The session whose round is awaited: the run id of its first round.
@@ -1490,7 +1490,7 @@ impl ToolCtx {
     /// the folder's whole selection stands: a skills tool refuses a skill outside this list, so a
     /// session sees the catalog it asked for and nothing more.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn skills(&self) -> Option<&[String]> {
         self.skills.as_deref()
     }
@@ -1867,7 +1867,7 @@ impl ToolCtx {
     ///
     /// As [`start_child`](Self::start_child).
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub async fn start_one_shot_session(
         &self,
         agent: &str,

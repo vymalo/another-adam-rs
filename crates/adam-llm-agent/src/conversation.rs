@@ -51,7 +51,7 @@ pub(crate) fn parse_root_run(payload: &Value) -> Option<RunId> {
 /// ([`ToolCtx::start_child`](crate::ToolCtx::start_child) and the session tools), like
 /// [`ROOT_RUN_KEY`].
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub(crate) const MODEL_RUN_KEY: &str = "model_run";
 
 /// The run named by [`MODEL_RUN_KEY`] in an inbound payload, if it is there and is a run id.
@@ -66,7 +66,7 @@ pub(crate) fn parse_model_run(payload: &Value) -> Option<RunId> {
 /// into a child's or a round's first message. The run keeps it in
 /// [`Conversation::prompt_statement`], never in its context.
 ///
-/// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
+/// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
 pub const PROMPT_STATEMENT_KEY: &str = "prompt_statement";
 
 /// The values named by [`PROMPT_STATEMENT_KEY`] in an inbound payload, when they are there and
@@ -110,7 +110,7 @@ pub(crate) fn asks_to_close(payload: &Value) -> bool {
 /// decision 11): it calls no model and has no report either, so it carries the header and no
 /// message.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn asks_to_edit(payload: &Value) -> bool {
     payload
         .get(adam_runtime::SESSION_EDIT_ROUND_KEY)
@@ -324,7 +324,7 @@ pub struct PendingRun {
     /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
     /// `PendingRun` built with a struct literal outside the workspace names it.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(
         default,
         deserialize_with = "crate::model_wait::lenient",
@@ -363,7 +363,7 @@ pub struct PendingRemote {
 /// journaled step `poll:<call id>`, until the tool answers with the report. The timer is the
 /// guarantee, as for a child run.
 ///
-/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingSession {
     /// The tool call the report will be returned for.
@@ -381,7 +381,7 @@ pub struct PendingSession {
     /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
     /// `PendingSession` built with a struct literal outside the workspace names it.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(
         default,
         deserialize_with = "crate::model_wait::lenient",
@@ -457,7 +457,7 @@ pub enum LimitKind {
     /// The session spent its `token_budget` ([ADR 0054], decision 6): the next model call was its
     /// closing turn.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     TokenBudget,
 }
 
@@ -780,7 +780,7 @@ pub struct Conversation {
     /// read. `0` for a run that is no round of a session, and what state written before it existed
     /// reads; not written while `0`.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub spent: u64,
     /// The tokens of every model call of the task, one entry per provider and model: this run's own
@@ -868,7 +868,7 @@ pub struct Conversation {
     /// it at `/model_wait`. Not carried to a later task; absent from state written before it
     /// existed, and not written while `None`.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     ///
     /// A wait this build cannot read (a kind of park a later build added) reads as `None`, and the
     /// rest of the state still loads.
@@ -1001,7 +1001,7 @@ pub struct Conversation {
     /// from state written before it existed, and not written while it is `None`; a run that
     /// continues another does not inherit it.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_run: Option<RunId>,
     /// The prompt statement and the person's envelope every model call of this run carries
@@ -1013,7 +1013,7 @@ pub struct Conversation {
     /// run that continues another (a later task) does not inherit it. Absent from state written
     /// before it existed, and not written while it is `None`.
     ///
-    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
+    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_statement: Option<adam_model::PromptStatement>,
     /// The step of the [`root_run`](Self::root_run) this child run works under: the root's call that
@@ -1029,7 +1029,7 @@ pub struct Conversation {
     /// **The truth about a session is its latest round's header.** Absent from state written before
     /// it existed, and not written while it is `None`.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionHeader>,
     /// The config **this round** runs with, when an edit changed it after the round started
@@ -1038,7 +1038,7 @@ pub struct Conversation {
     /// `None` when the round read no edit, and what state written before it existed reads: the
     /// round then runs with [`session`](Self::session)'s config.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_config: Option<adam_runtime::SessionConfig>,
     /// The call ids of the `subagent_start` and `subagent_send` calls of **this task** whose round's
@@ -1050,7 +1050,7 @@ pub struct Conversation {
     /// the list uncounted. Not carried to a later task, which counts afresh. Absent from state
     /// written before it existed, and not written while empty.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds_started: Vec<String>,
     /// The ids (`Inbound::id`, an A2A `messageId`) of the messages the run has read after its first,
@@ -1144,7 +1144,7 @@ pub struct Conversation {
     /// does not repeat a report. Absent from state written before it existed, and not written
     /// while empty.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reported_rounds: Vec<RunId>,
     /// Whether a round of a session of this conversation may still end and be reported: the last
@@ -1523,7 +1523,7 @@ impl Conversation {
     /// The config this round runs with ([ADR 0054], decision 11): [`round_config`](Self::round_config)
     /// when an edit changed it, else the header's. A run that is no round of a session has none.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn config(&self) -> Option<&adam_runtime::SessionConfig> {
         self.round_config

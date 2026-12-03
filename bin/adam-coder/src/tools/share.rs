@@ -3,7 +3,7 @@
 //! The coder writes things a person wants to look at or keep: a chart, an export, a report. A reply
 //! cannot hold them (text, cards and diagrams only), and pasting a file's contents into a reply is
 //! worse than useless for an image. This tool reads **one file of the workspace** and returns it as
-//! a *file artifact* ([`Artifact::file`], [ADR 0012](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0012-files-as-a2a-artifacts.md)):
+//! a *file artifact* ([`Artifact::file`], [ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)):
 //! the A2A server serves it as a `raw` part with the media type and the filename, and the
 //! orchestration layer keeps it and shows it.
 //!

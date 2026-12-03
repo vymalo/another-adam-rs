@@ -1,6 +1,6 @@
 //! The sweep of the workspaces of finished runs.
 //!
-//! A run's workspace (slots of worktrees and scratch projects, [ADR 0008](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0008-a-workspace-holds-several-repositories.md))
+//! A run's workspace (slots of worktrees and scratch projects, [ADR 0008](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0008-a-workspace-holds-several-repositories.md))
 //! lives as long as the run: a run is an A2A task, it lives while it is parked on a question, and it
 //! ends at a pull request, a failure or a cancel. Nothing removed a worktree before; the janitor does.
 //!
@@ -20,7 +20,7 @@
 //!   ([`Environment::release`](adam_workspace::Environment::release); nothing, for the coder's own
 //!   container), **then** its workspace is removed, every slot of it, unless it holds unpushed work
 //!   ([`RunWorkspace::remove_if_pushed`](adam_workspace::RunWorkspace::remove_if_pushed)):
-//!   [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//!   [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //!   decision 7, "it never removes a workspace that holds unpushed work", whatever the budget says.
 //!   A workspace with uncommitted changes, with commits no `origin` ref has, or with **any scratch
 //!   project** (a project has no remote, so all of its work is unpushed) is kept whole, and the

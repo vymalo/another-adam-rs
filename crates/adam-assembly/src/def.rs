@@ -202,7 +202,7 @@ pub struct AgentDef {
     /// them. Empty until [`model_aliases`](Self::model_aliases) says otherwise, and then every
     /// pick is refused.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     aliases: Vec<String>,
     /// The values and the source of the secrets the files name.
     secrets: Secrets,
@@ -558,7 +558,7 @@ impl AgentDef {
     /// [`BoundDef::model_aliases`](crate::BoundDef::model_aliases) so both roles admit the same
     /// configs.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn model_aliases<I, S>(mut self, aliases: I) -> Self
     where
@@ -591,7 +591,7 @@ impl AgentDef {
     /// a fact of the model, which neither role knows here: `context_window` is `None`, `admit`
     /// applies only its floor and the run takes the minimum with the model's window.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> Vec<(String, adam_runtime::SessionBounds)> {
         let max_rounds = self.effective_session_limits().max_rounds();
         session_targets(&self.manifest, &self.manifest.name, &self.remote)
@@ -618,7 +618,7 @@ impl AgentDef {
     /// file has no block is [`SessionDefaults::default`]. The same list the session tools are made
     /// with, and made without binding, as [`session_bounds`](Self::session_bounds) is.
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub fn session_defaults(&self) -> Vec<(String, SessionDefaults)> {
         session_targets(&self.manifest, &self.manifest.name, &self.remote)
             .into_iter()
@@ -870,7 +870,7 @@ impl AgentDef {
     ///
     /// Nothing is built yet: the model and the state come next ([`BoundDef`]).
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     ///
     /// # Errors
     ///
@@ -1041,7 +1041,7 @@ pub(crate) struct Node {
 /// The same list makes the helpers of `child-sessions/v1` ([`AgentDef::child_sessions`]), so the
 /// card, the A2A front and the session tools cannot disagree about who a session may run on.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 /// [`SessionBounds`]: adam_runtime::SessionBounds
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SessionTarget {
@@ -1509,7 +1509,7 @@ struct AgentSkills {
 /// The catalog is **not** appended to the prompt here: the run renders it, with the session's
 /// selection when it has one (ADR 0054, slice 7).
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn add_skills(
     origin: &Origin,
     manifest: &AgentManifest,

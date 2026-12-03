@@ -38,7 +38,7 @@
 //! path refuses the same thing after `journal_put`: a signed entry that comes back unsigned lost it
 //! in the store.
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use adam_cell::OnceCell;
 use std::sync::atomic::{AtomicBool, Ordering};

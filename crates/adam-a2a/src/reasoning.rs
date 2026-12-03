@@ -101,7 +101,7 @@ impl ReasoningEfforts {
     }
 
     /// The set of an assembly's agents, from `(agent, model alias, default)` triples and the
-    /// deployment's `MODEL_ALIASES_FILE` profiles ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md),
+    /// deployment's `MODEL_ALIASES_FILE` profiles ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md),
     /// decision 5): `agent`'s levels are the `reasoningEfforts` of the profile of the model `alias`
     /// names, lowest first, and `default` is the level the folder, its `model_preset` or the profile
     /// resolved for it ([`Self::with_agent`] drops one the model does not take). An alias with no

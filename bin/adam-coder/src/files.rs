@@ -5,7 +5,7 @@
 //! `mcp.json` of the agent (`agent/instructions.md` and its neighbours). The tools, the
 //! completion policy and the redaction stay in Rust, so a folder changes what the agent says and
 //! offers, not what its tools do. A folder is read once, at startup, by every role, and a change
-//! on disk applies at the next start ([ADR 0004](../../../docs/decisions/0004-agent-folders-at-run-time.md)).
+//! on disk applies at the next start ([ADR 0004](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md)).
 //!
 //! ```
 //! use adam_coder::AgentFiles;

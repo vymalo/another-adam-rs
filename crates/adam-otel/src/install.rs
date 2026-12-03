@@ -5,7 +5,7 @@
 //! behaviour — off unless an endpoint is set, a refused setting is a warning and never an exit —
 //! has one implementation and one pair of tests.
 //!
-//! [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
+//! [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
 
 use tracing::Subscriber;
 use tracing_subscriber::EnvFilter;

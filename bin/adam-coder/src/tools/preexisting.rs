@@ -1,4 +1,4 @@
-//! Does a failing check also fail on the base? ([ADR 0026](../../../../docs/decisions/0026-a-failure-the-base-has-too-is-not-the-runs.md))
+//! Does a failing check also fail on the base? ([ADR 0026](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0026-a-failure-the-base-has-too-is-not-the-runs.md))
 //!
 //! The first time a command fails in a repository's worktree, it is run once on `origin/<base>`
 //! (a [`BaseCheckout`](adam_workspace::BaseCheckout)) in the run's environment session. The result

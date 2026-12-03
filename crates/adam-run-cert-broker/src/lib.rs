@@ -31,7 +31,7 @@
 //! [`RunCertError::Internal`]. Real chains are 2 or 3; raising the port's bound is a later change,
 //! not a silent truncation.
 //!
-//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]

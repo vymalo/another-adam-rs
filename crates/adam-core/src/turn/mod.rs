@@ -30,8 +30,8 @@
 //! ([`sign_step`], [`verify_step`]). Every model request is signed when the host gives keys
 //! (`adam_model::SignedRequests`).
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
-//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 
 mod chain;
 mod cose;
@@ -87,7 +87,7 @@ pub use step::{sign_step, step_payload, verify_step};
 ///
 /// `Debug` of a `dyn TurnKeys`, and of what holds one, shows [`kind`](Self::kind) only.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[async_trait]
 pub trait TurnKeys: Send + Sync + 'static {
     /// The key that signs now: how it is named, and whether it is being renewed.
@@ -136,7 +136,7 @@ impl dyn TurnKeys {
     ///
     /// [`TurnKeyConfigError::NoRandomness`] when the system has no random numbers to give.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn ephemeral() -> Result<DynTurnKeys, TurnKeyConfigError> {
         Ok(Arc::new(Ed25519TurnKeys::ephemeral()?))
     }

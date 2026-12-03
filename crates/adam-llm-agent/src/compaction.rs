@@ -223,7 +223,7 @@ fn is_true(b: &bool) -> bool {
 /// [`SessionBounds::admit`](adam_runtime::SessionBounds::admit) refuses. A model whose own window is
 /// smaller than that floor keeps its own.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn effective_window(
     model: Option<u64>,
     session: Option<u32>,

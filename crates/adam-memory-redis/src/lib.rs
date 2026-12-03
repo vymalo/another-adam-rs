@@ -5,7 +5,7 @@
 //! never `SiMemory`. The lessons that held across L1 scopes are shared across sessions, keyed
 //! within the adapter's configured [`MemoryScope`] by audience (decision 4).
 //!
-//! [ADR 0081]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md
+//! [ADR 0081]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md
 //!
 //! # Keys
 //!
@@ -45,7 +45,7 @@
 //! One connection is shared by every call (a multiplexed async connection opened by the first call),
 //! and dropped after a connection error so the next call opens another.
 //!
-//! [ADR 0094]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md
+//! [ADR 0094]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md
 //!
 //! # Durability
 //!

@@ -257,7 +257,7 @@ pub(crate) fn resolve(
 /// role that binds no agent (a control plane's [`SessionBounds`](adam_runtime::SessionBounds))
 /// still knows what a session's `skills` may name ([ADR 0054], slice 7).
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn selected_names(manifest: &AgentManifest) -> Vec<String> {
     match &manifest.frontmatter.skills {
         Some(SkillSelection::Named(names)) => {
@@ -346,7 +346,7 @@ impl SkillSet {
     /// stay whatever it says**: their bodies are the folder's own instructions, and a session
     /// never removes them.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub(crate) fn prompt_section(&self, run: bool, selected: Option<&[String]>) -> String {
         let loadable: Vec<&Entry> = self
             .loadable()
@@ -729,7 +729,7 @@ pub enum SkillError {
     /// The skill is not one this session lists ([ADR 0054], slice 7): the parent narrowed the
     /// catalog, and a skill outside it is not there to load.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[error("no skill `{skill}` is available to you in this session; this session offers: {}", list(.available))]
     NotInSession {
         /// The name as given.
@@ -941,7 +941,7 @@ fn is_skill_name_of(qualified: &str) -> bool {
 /// It answers [`SkillSet::prompt_section`], the one function that renders the text, so a narrowed
 /// session and its root cannot say different things about a skill.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) struct PromptCatalog {
     pub(crate) set: Arc<SkillSet>,
     /// Whether the agent has [`RunSkills`], which the section's last sentence says.
@@ -959,7 +959,7 @@ impl adam_llm_agent::SkillCatalog for PromptCatalog {
 /// — a preloaded skill's body is in the prompt whatever the selection says, so its bundled files are
 /// read from it (ADR 0054, slice 7).
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 fn in_session(ctx: &ToolCtx, set: &SkillSet, skill: &str) -> bool {
     ctx.skills()
         .is_none_or(|names| names.iter().any(|name| name == skill))
@@ -1159,7 +1159,7 @@ mod tests {
     /// A session's `skills` narrows the catalog ([ADR 0054], slice 7): a skill it does not list is
     /// not rendered, and one it does is.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_sessions_selection_leaves_an_unlisted_skill_out_of_the_catalog() {
         let pair = set(vec![entry("alpha", false, &[]), entry("beta", false, &[])]);
@@ -1179,7 +1179,7 @@ mod tests {
     /// The sentence about `read_skill_file` follows the catalog it sits in: a session narrowed to
     /// skills that bundle no file is not told to read one ([ADR 0054], slice 7).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_narrowed_catalog_names_the_read_tool_only_for_a_skill_that_bundles_a_file() {
         let pair = set(vec![
@@ -1196,7 +1196,7 @@ mod tests {
     /// A preloaded skill stays in the prompt whatever a session's selection says: its body is the
     /// folder's own instructions ([ADR 0054], slice 7).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_sessions_selection_keeps_a_preloaded_skill_in_the_prompt() {
         let set = set(vec![
@@ -1221,7 +1221,7 @@ mod tests {
     /// `load_skill` refuses a skill the session does not list, as a result the model can correct
     /// ([ADR 0054], slice 7); a root that names no selection keeps the folder's own.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn load_skill_refuses_a_skill_the_session_does_not_list() {
         futures::executor::block_on(async {
@@ -1281,7 +1281,7 @@ mod tests {
     /// whatever the selection says, and the prompt tells the model to read them ([ADR 0054],
     /// slice 7). Loading it answers that it is already there.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[test]
     fn a_narrowed_session_reads_a_preloaded_skills_files() {
         futures::executor::block_on(async {

@@ -1,6 +1,6 @@
 //! The device-state port: what the host's machine can tell adam about itself.
 //!
-//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! decision 8: the host pushes four readings — its **power**, its **thermal** state, whether its
 //! **network** is metered and its **memory pressure** — and the engine lowers its live budget by a
 //! fixed rule table. A server has no device state; a host that does not push one gets

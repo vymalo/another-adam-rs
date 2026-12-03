@@ -294,7 +294,7 @@ pub struct BodyWrite {
     pub writer: Uuid,
 }
 
-/// The idempotency key of one commit ([ADR 0094](../../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+/// The idempotency key of one commit ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
 /// K1): the caller's name for the **intended** commit, fixed across its retries.
 ///
 /// A commit that landed and whose acknowledgement was lost is retried at the old version. Without a
@@ -449,7 +449,7 @@ pub struct StoreActivity {
     /// reads as permission to retire the old workload. A store that can answer gives `Some`, an
     /// empty map included when nothing is open.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub open_runs: Option<BTreeMap<u32, u64>>,
 }
 
@@ -548,7 +548,7 @@ pub fn claimed(status: RunStatus, lease_until: Option<Timestamp>, now: Timestamp
 ///
 /// A run has an *owner*: the worker that first claimed it with [`ClaimScope::Pinned`]. The
 /// owner is store-side scheduling data, not part of the run's state, and the pure state machine
-/// never sees it. See ADR 0002 (`docs/decisions/0002-workspace-placement.md`).
+/// never sees it. See ADR 0002 (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ClaimScope {
     /// Any due run, whoever owns it. The owner is neither read nor written. This is how claiming
@@ -586,7 +586,7 @@ pub struct JournalEntry {
     /// ([`step_payload`](crate::turn::step_payload)); the store keeps the string byte for byte and
     /// never signs or checks it. `recorded_at` is not covered.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub signature: Option<String>,
 }
 
@@ -1064,7 +1064,7 @@ pub trait Store: Send + Sync + 'static {
     /// dies with the process signs with an ephemeral key, as the history does. An adapter that
     /// forgets this method is treated as durable, so the mistake fails closed.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     fn outlives_the_process(&self) -> bool {
         true
     }
@@ -1223,7 +1223,7 @@ pub fn set_head_body(head: &mut Value, generation: Uuid, len: u32) -> StoreResul
 /// refused it would make a run's bytes depend on the store behind it. Every adapter applies this
 /// one rule before it writes a state, a journal payload or a push configuration, and returns what
 /// it stored, so a tool that printed a NUL (a command's output, an MCP result) neither fails the
-/// run nor replays differently ([ADR 0051](../../../../docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
+/// run nor replays differently ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
 /// Borrowed when there is nothing to replace, so the common path copies nothing.
 pub fn storable(value: &Value) -> Cow<'_, Value> {
     if !holds_a_nul(value) {

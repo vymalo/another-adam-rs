@@ -52,7 +52,7 @@ pub enum EngineEvent {
     /// the stream.
     Ended(RunInfo),
     /// What the process's pools hold and what the host's device says
-    /// ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+    /// ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
     /// decision 9), while the run works: at most every two seconds. A host that shows the report
     /// on request reads [`Engine::resources`](crate::Engine::resources) instead.
     Resources(crate::ResourceReport),

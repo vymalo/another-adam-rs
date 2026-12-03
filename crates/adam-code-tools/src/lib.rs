@@ -1,4 +1,4 @@
-//! The file and command tools of an adam agent, as a library ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7).
+//! The file and command tools of an adam agent, as a library ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7).
 //!
 //! They move here from `adam-coder` in steps, behind a `CodeWorkspace` port that the coder
 //! implements over its worktrees and a host can implement over a person's own directory. This first

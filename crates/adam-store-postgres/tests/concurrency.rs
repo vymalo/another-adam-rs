@@ -1,4 +1,4 @@
-//! L1 of [ADR 0094](../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
+//! L1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
 //! the cases that hold the database's own serialisation: a version compare-and-swap with one
 //! winner, a lease with one owner, a claim that never waits for a row another claimer holds, the
 //! run row locked *before* anything is written, and the lock mode each write function takes.

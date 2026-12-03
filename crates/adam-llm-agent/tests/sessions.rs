@@ -1803,7 +1803,7 @@ mod cases {
     /// round reads it at the step after the tool call it made, and journals it there, so it makes
     /// no round of its own.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_of_a_working_round_changes_its_next_model_call(store: DynStore) {
         let (rig, _ran) = Rig::new().holding(0).with_child_tools();
         rig.child_mock
@@ -1868,7 +1868,7 @@ mod cases {
     /// decision 11): it counts toward `max_rounds`, and a read still gives the last round that
     /// worked. The next round runs with the new options.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_of_an_idle_session_is_a_round_that_calls_no_model(store: DynStore) {
         let rig = Rig::new();
         rig.child_mock.push_text("kept answer").push_text("went on");
@@ -1933,7 +1933,7 @@ mod cases {
     /// An edit past a bound is refused in words, as a start is, and the session is left as it was
     /// ([ADR 0054], decision 11).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_past_a_bound_is_refused_and_changes_nothing(store: DynStore) {
         let rig = Rig::new();
         rig.child_mock.push_text("kept answer");
@@ -1987,7 +1987,7 @@ mod cases {
     /// A retried edit finds the round it started: one round, one entry in the history, and the
     /// child asked once ([ADR 0054], decision 11).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn a_retried_edit_applies_once(store: DynStore) {
         let rig = Rig::new();
         rig.child_mock.push_text("kept answer");
@@ -2052,7 +2052,7 @@ mod cases {
     /// exists for. The edit is delivered as the inbound itself, because `instructions` is not one of
     /// the tool's options until its own slice lists it (ADR 0054, slice 7).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_of_instructions_applies_from_the_next_round(store: DynStore) {
         let (rig, _ran) = Rig::new().holding(0).with_child_tools();
         rig.child_mock
@@ -4605,7 +4605,7 @@ mod cases {
     /// slice 7). A name the folder does not select, and any selection on a remote subagent, are
     /// refused by name and nothing starts.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn a_start_with_skills_narrows_the_sessions_catalog(store: DynStore) {
         let rig = Rig::new().with_helper_skills(&["alpha", "beta"]);
         rig.child_mock.push_text("the child answer");

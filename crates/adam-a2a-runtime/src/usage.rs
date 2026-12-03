@@ -1,4 +1,4 @@
-//! A run's model calls as `usage/v1` ([ADR 0032](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0032-usage-per-model-call.md)).
+//! A run's model calls as `usage/v1` ([ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md)).
 //!
 //! A completed model call ([`RunEvent::Usage`](adam_runtime::RunEvent::Usage)) is reported, **to a
 //! client whose request activated the extension** (`Caller::extensions`), as a `working` status update

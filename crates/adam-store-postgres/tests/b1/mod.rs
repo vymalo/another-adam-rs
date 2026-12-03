@@ -1,4 +1,4 @@
-//! The B1 workload of [ADR 0094](../../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+//! The B1 workload of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
 //! shared by two test targets: `baseline.rs` (the table, by hand) and `stronger_budgets.rs` (the gate of ADR 0095, T4).
 //! [`run`] measures every `Store` operation of a fixed workload once: the statements the server runs for one call
 //! (read from `pg_stat_statements`) and the latency over `n` calls. Counting is described in `baseline.rs`.
