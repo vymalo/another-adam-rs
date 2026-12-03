@@ -8,128 +8,6 @@ the slice E1 and E2 change. Updated the same day for slice E5 (per-turn samples)
 and adapters on `6a859c0`. Updated on 2026-11-28 for slice E4 (the outcome contract) on `27afaae`. Line numbers move, so
 the function names are the anchors.
 
-## Invariants to check on a change
-
-1. **No secret and no person's data beyond the messages.** `record_with` (`crates/adam-export/src/convert.rs:174`,
-   through `head_of` at `:228`) reads only these fields of a `Conversation`:
-   * `messages` (`:182-192`, and `facets_of` at `:255`), `turns`, `tool_calls`, `usage` (`:250-252`);
-   * `artifacts` by `name` and `mime_type` (`:259-266`);
-   * through `is_compacted` (`:277`): `compactions`, `shortenings`, `omitted_turns`, `summary`;
-   * through `models_of` (`:285`): each assistant message's `provider.model` and `model_switch` (`:297`).
-
-   `samples_of`
-   (`crates/adam-export/src/sample.rs:204`) also reads `compactions`, `continued_from`, `omitted_turns`, `request`, `limit` and
-   `shortenings` to place and mark the samples. It reads `context` **only** through `interface_language` (`:228`), to mark
-   a sample not exact. No value of `context` is written. It never reads `context` otherwise
-   (`crates/adam-llm-agent/src/conversation.rs:821`; the caller is the `vymalo.caller` key in it, `CALLER_CONTEXT_KEY`
-   at `:167`), `prompt_statement` (`:851`) or `session` (`:867`). `RuntimeSource` reads `messages` only to skip an empty
-   state (`crates/adam-export/src/runtime_source.rs:146`), and `request` and `requests` to load their blobs
-   (`recorded_requests`, `runtime_source.rs:165`). Beside the state it reads the run's view (`view_from_record`,
-   `runtime_source.rs:150`). It takes the view's `error` and its JSON artifacts with their data (`RunMeta::artifacts`). A
-   file artifact is dropped at `:156`, and its bytes are never read. A change that reads another field must say why in the pull
-   request and update both pages.
-2. **Every string is cleaned.** Each `String` a record carries from the run passes `ExportOptions::clean`
-   (`convert.rs:104`). That is the deployment's `Scrub`, then `scrub_known_shapes` (`crates/adam-export/src/scrub.rs:62`;
-   the shapes at `:41`, the URL password at `:57`). Today that covers the system prompt (a per-turn sample's too) and every message's text. It also covers a tool
-   call's `arguments`, the reasoning, a tool result, a tool's `description`, the error and an artifact's name. Not
-   cleaned: a tool's `parameters` schema (copied from the agent's `ToolSpec`), a tool call's id and name, the agent's
-   name, `mime_type`. A new string field goes through `clean`.
-3. **Ids are pseudonyms.** The run, its parent and its conversation go through `Pseudonyms::of`
-   (`convert.rs:236-243`; `crates/adam-export/src/pseudonym.rs:50`), HMAC-SHA256 checked against RFC 4231. No
-   `RunId` or conversation id is written anywhere else in a record. `Pseudonyms`' `Debug` hides the key
-   (`pseudonym.rs:73`), and so does `ExportOptions`' (`convert.rs:113`).
-4. **Images stay out.** An image part becomes `IMAGE_PLACEHOLDER` (`convert.rs:20`, `:344`, `:360`); no image bytes or
-   image references are written.
-5. **Reasoning only when asked.** `reasoning_content` is set only under `include_reasoning` (`convert.rs:332`).
-6. **Facets never read what a person wrote**: `facets_of` skips `Message::User`
-   (`crates/adam-export/src/facets.rs:147`), and a facet is a name, never a value from the text.
-7. **An export is a command.** An `Exporter` is run (directly, or through `export_runs`) only by the `export`
-   subcommand of `adam-agent` and `adam-coder` (`crates/adam-service/src/export.rs:419-424`). No worker component,
-   route or schedule runs one. Check with `grep -rn "Exporter::new\|export_runs" crates bin --include=*.rs`.
-8. **Which runs are reached.** `RuntimeSource::page` lists with `ConversationScope::Prefix(String::new())`
-   (`crates/adam-export/src/runtime_source.rs:85`), and `ConversationScope::contains` is `false` for a run with no conversation id
-   (`crates/adam-core/src/store/query.rs:23-29`). Since ADR 0089 slice C4 a subagent is started only with
-   `subagent_start`. C1 had made its own tool start a one-shot session (`ToolCtx::start_one_shot_session`). Every
-   subagent run therefore has a session's conversation id and is exported, linked by `parent`
-   (`crates/adam-export/tests/export.rs` `a_subagents_run_is_a_record_of_its_own_linked_to_its_parent`). Still not
-   reached: a child a host starts with `Runtime::start_child` (no conversation) and a subagent run from before C1.
-   Listing those needs a query by parent, which `RunQuery` does not have. That is a `Store` change (Rule 2), not an
-   exporter change. A source lists per agent name (`RunSource::agents`), and the `export` subcommand defaults to every registered agent
-   (`agents_to_export`, `crates/adam-service/src/export.rs`), the subagents included.
-9. **The schema is stable.** `SCHEMA` is `adam.export/v1` (`crates/adam-export/src/record.rs:11`). A new optional field
-   is fine; a changed meaning is a new schema and an *Amended* note on ADR 0087. Slice E5 added `train_on` (default
-   `assistant`, so an older record reads the same) and `sample` (absent from a run record).
-10. **A per-turn sample is never invented** (slice E5). `samples_of` (`sample.rs:204`) makes samples only for the
-    answers of the calls since the run's own last compaction (`last_compaction`, `:59`, skips a continuation's
-    `carried` record). The turns before are counted (`turns_lost_to_compaction`, `:54`) and never rebuilt. Answers are
-    placed from the newest back (`targets`, `:153`):
-    * one per call;
-    * the loop's reports message is not an answer (`is_answer`, `:108`);
-    * a thinking-cut turn whose message was popped counts by its instruction (`is_thinking_cut`, `:129`);
-    * a run from nothing must have no answer left over (`:177-180`).
-
-    The prefix is `history[..at]` and the target is the answer. `CLOSING_TURN` is put back before the closing answer
-    only (`closing_answers`, `:294`). The loop sends it and does not keep it (`crates/adam-llm-agent/src/agent.rs:3056`). Nothing else is added to or taken
-    from a prefix.
-11. **`exact` is conservative** (`sample.rs:251`). It is `false` unless all of these hold:
-    * the placement adds up (`:216`);
-    * the tools are the recorded entry at or before the turn (`request_for`, `:189`);
-    * no shortening is at a later turn;
-    * the run's context names no interface language (the request had a turn for it, `agent.rs:3043`);
-    * the loop added no read (`added_wait`, `:136`);
-    * no answer is a possible closing one;
-    * the last call recorded a request, or the sample is not after the last entry.
-
-     A new case where the history differs from the request must clear `exact`, never guess.
-12. **The recorded list is derived, bounded and replayed.** `Conversation::note_request`
-    (`crates/adam-llm-agent/src/conversation.rs:1031`) sets `request` and appends to `requests` (`:993`) when the
-    `(system, tools)` ids differ from the last entry's. It keeps the newest `MAX_RECORDED_REQUESTS` (64, `:998`). The
-    turn calls it with the journaled answer's request (`agent.rs:3431`), so a replay writes the same list. The
-    blobs were referenced by the commits that added them. A run-mode record keeps E3's rule: the last call's request,
-    none when that call recorded none (`export.rs:189`).
-13. **The budget never cuts.** `max_tokens` drops a whole record whose `estimated_tokens` is over it, and counts it (`over_budget`, `export.rs:209`,
-    `:223`). The estimate (`sample.rs:72`) is characters of messages and tools / 4, rounded up, the rule of
-    `adam-llm-agent`'s `compaction::estimate`. In turn mode the filter keeps compacted runs (`record_filter`,
-    `export.rs:98-104`).
-14. **Ports and adapters** (ADR 0087, *Amended* 2026-11-27). The pipeline (`Exporter`, `crates/adam-export/src/export.rs:88`)
-    names no store and no file: it reads `&dyn RunSource` (`crates/adam-export/src/source.rs:34`) and writes
-    `&mut dyn RecordSink` (`crates/adam-export/src/sink.rs:27`), both `#[async_trait]` like `Store`. Neither error names a
-    backend type (Rule 2). `SourceError::Backend` and `SinkError::Backend` box it with a class:
-    * a runtime's error keeps its class (`source.rs:245`);
-    * a write is `Transient` and a put after `finish` is `Internal` (`sink.rs:89`);
-    * a foreign cursor is `Invalid` (`source.rs:251`).
-
-    A source counts what it lists and cannot yield in `Skipped` (`source.rs:195`): outside the query, not a
-    conversation, unreadable. The pipeline adds them to the `Summary` (`count_listed`, `export.rs:45`), so the counts are
-    those of the driver before the ports.
-
-    `RuntimeSource::page` (`runtime_source.rs:78`) is the old listing, unchanged. It makes one `list_runs` of
-    `SourceQuery::limit` (100, `export.rs:17`), pushes statuses and `since`, checks `until` (`runtime_source.rs:105`),
-    and sets the cursor to the last run's `(updated_at, id)` (`:122`). A new port method breaks
-    every adapter: say so in the pull request and in both READMEs.
-15. **One unnamed source writes the lines of before.** `Record::source` (`crates/adam-export/src/record.rs:30`) is
-    skipped when `None`; `head_of` leaves it `None` (`convert.rs:245`) and the pipeline sets it from the source's label
-    only (`export.rs:215`). The `export` subcommand runs one unnamed `RuntimeSource` (`crates/adam-service/src/export.rs:419`),
-    so its output is byte-identical (`convert.rs` `a_record_without_a_source_is_the_line_it_was`, a line captured before
-    the change; `tests/export.rs` `export_runs_is_the_exporter_over_one_unnamed_runtime_source`). Several sources must
-    each have a label of their own, or nothing is read (`check_labels`, `export.rs:231`). The pseudonym key is the
-    export's, so ids link across sources. A label is the operator's word and is not scrubbed: never put a host or a URL
-    in one.
-16. **The outcome contract is the exporter's and adds no free text** (slice E4). `pull_requests_of` and `checks_of`
-    (`crates/adam-export/src/outcome.rs:83`, `:116`) read only artifacts named `pull_request` and `checks` with a JSON
-    media type (`contract_data`, `:64`). Of them they read only `number`, `repository`, `verified` and `passed`.
-
-    A record writes a pull request's `number` (a `u64`), `verified` (a `bool`) and its repository **only** as
-    `Pseudonyms::of("repository", ..)`. It never writes its URL, its repository's address or its commit. Each names an
-    owner and a host, and scrubbing removes secrets, not names. So nothing the contract adds needs `clean`.
-
-    `adam-export` depends on no agent. The coder matches the contract (`PULL_REQUEST_ARTIFACT` in
-    `bin/adam-coder/src/tools/publish.rs:25`, `"verified": verified` at `:640`, `CHECKS_ARTIFACT` in `checks.rs`), and its
-    tests read its artifacts through the
-    exporter's functions. A run with neither artifact writes the line it wrote before (`Outcome::pull_requests` and
-    `checks` are skipped when empty, `record.rs`). `Filter::verified_only` (`filter.rs:94`) requires `Outcome::verified`
-    (`record.rs:216`): at least one pull request, every one verified.
-
 ## The gates
 
 ```sh
@@ -219,3 +97,9 @@ Each is rare and fail-open by design (E3).
 * The benchmark harness drops and recreates its slot's database before each run (`bench/postgres-init.sql`'s comment,
   `resetDatabase` in `bench/lib/stack.mjs`). Its runs therefore cannot be exported after the fact. This is *verified*
   by reading them on 2026-11-27, not by running the harness.
+
+## More
+
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/how-to/export-runs-for-training.md):
+
+- [Invariants to check on a change](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/how-to/export-runs-for-training.md#invariants-to-check-on-a-change)

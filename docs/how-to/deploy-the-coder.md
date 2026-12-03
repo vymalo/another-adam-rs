@@ -69,54 +69,6 @@ flowchart LR
     worker -->|"git, pull requests"| remote
 ```
 
-## The image
-
-`docker/coder/Dockerfile`, built from the **repository root**, has three stages.
-
-**Stage 1 compiles the binaries.** It builds `adam-coder`, `adam-agent`, `adam-kube-exec`, `adam-egress`, `run-signer`
-and the two binaries of `adam-git-sandbox` for `x86_64-unknown-linux-musl`. The base is a pinned `rust:1.98-trixie` (tag
-and digest, plus `musl-tools` for the C sources). Each binary is statically linked with `mimalloc` as its allocator. It
-starts in any x86-64 Linux image whatever its C library
-([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md) decision 11). The image's
-smoke test runs each in `debian:bookworm-slim` and Alpine, as uid 10001, and expects its configuration error, never a
-loader error.
-
-`run-signer`, the one binary that serves, is also started on loopback with a run-certificate configuration and stopped
-with SIGTERM there. The image therefore proves its bind and clean stop, and not only its exit 78.
-
-What each binary is:
-
-* `adam-egress` is the HTTPS-only proxy for run pods, [`bin/adam-egress`](../../bin/adam-egress/README.md). It is
-  smoke-tested in the image and run by the chart with run pods.
-* `run-signer` is the loopback sidecar that signs a run's model requests with the run's own certificate,
-  [`bin/run-signer`](../../bin/run-signer/README.md). It is smoke-tested in the image. The deployment that runs it beside
-  an agent is a later change.
-* `adam-git-sandbox` is the server that runs the coder's git where no secret is readable, and `adam-git` is the relay
-  that stands in for git ([`crates/adam-git-sandbox`](../../crates/adam-git-sandbox/README.md)). It is smoke-tested in
-  the image. With run pods the chart runs it as a container of the coder's pod that mounts the same work volume and holds
-  no secret. A deployment without run pods that sets `GIT_SANDBOX_SOCKET` runs the server itself.
-
-**The next stages add the rest.** The image takes the official `github-mcp-server` binary (pinned by tag and digest). The
-runtime is the `workspace` image of `vymalo/another-agentic-images`, pinned by an immutable tag, with those binaries
-added. It holds Rust, Flutter/Dart, Node, git, tini and the obscura headless browser.
-
-The image runs as uid 10001, listens on `0.0.0.0:8080` and keeps its files in `/work`. Its entrypoint is
-`tini -- adam-coder` (`tini` forwards SIGTERM and reaps children). Tags are `sha-<7>` of the commit. CI smoke-tests the
-binaries (`docker/coder/test/`).
-
-Static linking brings no certificates. The binaries that speak HTTPS (`adam-coder`, `adam-agent`, `adam-kube-exec`)
-still read the system's CA bundle (the `workspace` base has one). An image that runs the coder without one cannot reach
-the model gateway, GitHub or a git remote.
-
-The served card lists `child-sessions/v1` (`explorer` and `reviewer`, which a person can open as sessions; `maxOpen` is
-`SESSION_MAX_OPEN`). The chart does not change. With a split deployment, roll the workers before the control plane.
-
-The build argument `ADAM_BUILD_REVISION` (CI passes the commit) is baked into the binaries. The agent card then says
-which build answers. `version` is `<crate version>+<first 7>`, and the `build/v1` extension carries the whole revision
-and a digest of the agent's files ([ADR 0028](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0028-the-card-says-which-build-answers.md), contract in
-[A2A server](../reference/a2a-server.md)). A build without the argument says `unknown`. The smoke tests check the card
-against `EXPECT_REVISION`, which CI sets to the commit.
-
 ## Before you start
 
 | You need | Why |
@@ -190,48 +142,6 @@ Render-time guards stop a bad combination at `helm template`, not at rollout (`t
 
 ::: in-depth Why the contract release is a one-time window
 
-## The contract release: a one-time window
-
-ADR 0055 shipped in two releases.
-
-* The **expand** release (S0–S2b) writes the whole v4 `state` beside the head. A v4 process and a v5 one can both step
-  a run.
-* The **contract** release (S3) writes `state = null` (the tombstone), the head and the body. Every read serves the head.
-
-A v4 process that touches a converted run **fails it**. Its `Envelope::decode` refuses a head, so it commits the run
-`Failed` with `state = null`, no head and the version bumped. The run is **terminal** and stays so: `sched_at` is `None`
-for a failed run, so no worker claims it. The contract's reads serve its head, and `start_continuing` (or
-`start_with_id_continuing`) can carry it into a new run. Nothing resumes it in place. There is no fence inside a v4
-binary that would make it refuse first.
-
-So the rollout from an expand-release image to a contract-release image is a **deploy boundary**, not
-an ordinary `helm upgrade`:
-
-1. Confirm no process still runs an expand-release image against this database: the front and every worker.
-   * With the default chart (one StatefulSet, one replica) `RollingUpdate` deletes the pod before it creates the next.
-     The old image is gone before the new one starts.
-   * With `topology: split` the front is a **Deployment**. Its default `maxSurge: 1` starts the v5 pod and waits for it
-     to be Ready **before** it terminates the v4 one. Scale it out of the way first:
-     `kubectl -n another-agentic-system scale deploy <fullname>-front --replicas=0`. The chart names it
-     `<fullname>-front`, so `coder-front` for a release named `coder`.
-   * The `helm upgrade` in step 2 re-applies `front.replicas` and brings the front back on the new image. There is
-     nothing to scale up by hand: the manual scale is only the "before" half.
-   * A deployment that ran more than one worker, or a pinned old image somewhere else, must be scaled to zero the same
-     way.
-2. Roll the new image (`helm upgrade --install …`). The store's `migrate()` runs first and is
-   idempotent; PostgreSQL's schema is version 6.
-3. Do not roll back to the expand release after a run has committed under the contract. Its `state`
-   is `null` and only a v5 binary reads it. A rollback is safe only for runs the contract has not
-   converted.
-
-Do **not** merge the contract and roll it in one step when your deployment renders this chart from
-`main`. The merge bumps `image.tag`, so the roll would follow the merge by itself.
-
-Pin `image.tag` (and digest) in your own values **before** merging. Merge, then move the pin by hand after the old
-processes are gone. The chart's bump is a convenience for a deployment that does not need the boundary.
-
-:::
-
 ## Verify
 
 * The pods are `Ready` (probes hit `/healthz`; the GitHub MCP sidecar starts first).
@@ -248,99 +158,6 @@ processes are gone. The chart's bump is a convenience for a deployment that does
 
 Graceful shutdown gets 120 seconds. On SIGTERM the workers finish the steps they are in. A step cut short by
 SIGKILL is taken over once its lease expires.
-
-## Read and change the settings
-
-The chart renders the settings into an `adam.yaml` ConfigMap, `<release>-config`, and mounts it at `/etc/adam/adam.yaml`.
-The pod's environment keeps only the secrets, `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID` and `RUN_POD_NAMESPACE`, and
-`config.extraEnv` ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
-Your values do not change: `config.workers` is still `config.workers`, and it lands in the file as `workers`.
-
-| You want to | Do |
-|---|---|
-| See what the pod runs with | `kubectl exec <pod> -- adam-coder config print --sources` (each secret is `<redacted>`, each value says if it came from the file or the environment) |
-| Read the file | `kubectl get configmap <release>-config -o jsonpath='{.data.adam\.yaml}'` |
-| Change a setting | change the value and `helm upgrade`: the pod template carries `checksum/config`, so the pods roll. The file is read at start only |
-| Fix one setting at once, without a rollout of the chart | `kubectl set env statefulset/<release>-coder WORKERS=2`: the environment wins over the file. Put it in `config.extraEnv` afterwards, or the next `helm upgrade` removes it |
-| Check a values file before you apply it | `helm template ... | ` the `adam.yaml` of the ConfigMap, then `adam-coder config check --config <file>` with the secrets' variables set |
-
-A pod that exits **78** after an upgrade names the key or the variable at fault on standard error, before logging starts. A file
-that the chart rendered and the binary refuses is a bug of the chart: `render-check.sh` and the image job of `coder.yml` check
-each rendered file with `adam-coder config check`.
-
-## The database behind a pooler
-
-Run PgBouncer (or a CloudNativePG `Pooler`) in **transaction mode** in front of the database and the coder works
-through it, with two conditions:
-
-| Condition | Why |
-|---|---|
-| `max_prepared_statements` above 0 (PgBouncer 1.21 or later) | the store prepares statements and reuses them across transactions; the pooler must track them. |
-| `database.directUrlSecret` names the database itself | the migration's session advisory lock and the notification listener's `LISTEN` need one server connection for their lifetime. |
-
-`DATABASE_URL` is the pooled URL. The statement timeout is set per transaction, so the pooler keeps it. Size the
-pool with `database.pool.*`; the values and their bounds are in the [chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#database).
-The facts about PgBouncer are in [ADR 0092](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0092-the-database-pool-is-the-hosts-setting-and-a-pooler-is-supported.md).
-Without a pooler leave all of it unset.
-
-## Run pods
-
-`runPods.enabled: true` ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)) runs each active
-run's checks and commands in **a pod of its own**. A build is then bounded by a pod's memory (2Gi) and not the coder's
-(about 1Gi). It is off by default, and then invisible. It needs the chart's floor, Kubernetes 1.37 or later.
-
-It renders these objects:
-
-* the pod template (a ConfigMap);
-* a `PriorityClass` and a `ResourceQuota` scoped to it;
-* a ServiceAccount with a Role for `pods` and `pods/exec`;
-* a `ValidatingAdmissionPolicy` that refuses any pod of that ServiceAccount but the intended one;
-* a `NetworkPolicy` that is **deny by default**
-  ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)).
-
-A run pod reaches DNS, the **egress proxy** the chart runs beside it (`adam-egress`, from the coder's own image) and
-`runPods.networkPolicy.extraEgress`, and nothing else. The proxy lets a run pod reach the package registries and git
-hosts of its allow-list. It allows HTTPS only (`CONNECT` to port 443, public IPv4 addresses only). It refuses every other host. The
-pod's `HTTPS_PROXY` names it. Add a host with `runPods.egressProxy.extraAllow`. There is no switch for open egress.
-Details: [chart README, "The egress proxy"](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-egress-proxy).
-
-A run pod mounts only its own run's directory. It mounts each slot's directory on its own, so the pod cannot rename it.
-It mounts the mirror of each of its repositories **read-only**, and each worktree's own directory in it. It mounts no
-Secret a container can read. The pod gets no model key, and its pull secrets are the chart's own (ADR 0038;
-[ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md), proposed). `git commit` and anything else that writes
-the mirror fails in the pod, and the coder commits. The template must mount the work claim once, whole, at
-`WORKSPACE_ROOT`. The chart's does. A hand-written one that does not stops the coder (exit 78).
-
-**A repository's own image, if you allow its registry.** `runPods.repositoryImages.allowedPrefixes` is empty by default.
-The run pods use the template's image, and the coder never offers `use_repository_environment`
-([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)).
-
-Name one or more prefixes. Each ends with `/` for a registry path (`ghcr.io/acme/`) or `:` for a tag
-(`ghcr.io/acme/tool:`). A repository whose `devcontainer.json` names such an image may then move its run pod to it. The
-chart renders `RUN_POD_REPOSITORY_IMAGES` and admits a prefixed image **for the `run` container alone**. The init
-containers keep the exact list. The pod's user, mounts, resources, network and runtime class do not move. A
-configuration that only builds (a Dockerfile, features) or uses Compose is refused in words. A bare host is refused,
-because `ghcr.io` would admit `ghcr.io.evil.com`. So are `*` and `${...}`.
-
-**The coder's own git runs in a sandbox container.** `git` runs the programs a repository's configuration names (a clean
-filter, an fsmonitor), and some repositories are a run's own. With run pods the chart therefore adds a second container
-to the coder pod, `git-sandbox`. The `git status`, `git add`, `git diff` and `git commit` of the coder run in it
-([ADR 0041](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md), open decision 6; issue
-[#118](https://github.com/vymalo/another-adam-rs/issues/118)).
-
-It has the work volume and the coder's user and nothing secret. It has no Secret volume or variable, and no
-service-account token (the token is a projected volume of the coder container alone). It has a process namespace of its
-own and a read-only root file system. `fetch`, `push` and `ls-remote`, which need the token, stay in the coder. There
-is nothing to configure but its memory (`runPods.gitSandbox.resources`, 1Gi), and no switch turns it off. The coder rolls
-once on the upgrade.
-
-**Without run pods git runs in the coder's container, next to the secrets, and is not protected.** What the sandbox
-does not cover and how it is checked: [chart README, "The git sandbox"](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-git-sandbox).
-The first limit is that a program in the sandbox still reads and writes the whole work volume.
-
-Details and what is unverified on the owner's cluster:
-[chart README, "Run pods"](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#run-pods). A repository's own environment is an image its run
-pod runs, never a build ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)).
 
 ## Upgrading an App deployment
 
@@ -388,80 +205,17 @@ Things to know:
 
 ::: in-depth Upgrading from the devcontainer variables
 
-## Upgrading from the devcontainer variables
+## More
 
-[ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md) removed the
-repository's devcontainer on a container service, with no switch. A deployment that still sets
-`DEVCONTAINER_RUNTIME=podman` in `config.extraEnv` **stops the coder** (exit 78, naming the variable and the decision).
-Remove it and `CONTAINER_HOST` before moving `image.tag`. Every other removed variable (`DEVCONTAINER_*`) is ignored,
-with one warning at startup that names it. A repository that needs its own tools names an image its run pod runs
-(`runPods.repositoryImages.allowedPrefixes` and `use_repository_environment`, [Run pods](#run-pods)).
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md):
 
-:::
-
-## A package cache per run, admitted by the platform
-
-The chart mounts no cache. The image keeps npm, pnpm and cargo's caches under `/cache`, and `/cache` is a directory of
-each container's own file system, lost with the pod. A deployment that wants them to survive a pod gives each run its
-own claim through the platform (`AgentConfig.environment.cache.existingClaim`). The operator admits it only when its
-`cache.allowedClaims` lists it ([ADR 0040](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md), amended 2026-11-26).
-The coder chart's `cache.allowedClaims` (empty by default) is the same list for the run pods this chart's admission
-policy admits. It admits the work claim and those names, and no other. A claim is one trust domain, cargo takes no lock on NFS,
-and its root must be writable by uid 10001:
-[chart README, "The package cache"](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-package-cache).
-
-## A folder agent instead of the coder
-
-The same image carries `adam-agent`. The chart deploys the coder only. For a folder agent, run the image with
-the entrypoint `tini -- adam-agent`. Mount the folder read-only at `ADAM_AGENT_DIR`, readable by uid 10001. Write your
-own manifest, using the chart's StatefulSet as a model for the variables
-([Write an agent](write-an-agent.md), [`bin/adam-agent`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-agent/README.md#image-and-compose)).
-Or let an operator make it from an `AgentService`: the operator lives in
-[vymalo/another-agentic-platform](https://github.com/vymalo/another-agentic-platform/blob/main/deploy/operator/README.md).
-
-## How a change reaches the chart
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Dev as Pull request
-    participant CI as coder.yml
-    participant GH as ghcr.io
-    participant Chart as deploy/coder/values.yaml
-
-    Dev->>CI: helm lint and template, kubeconform, hadolint, shellcheck
-    Dev->>CI: build the image and run the container smoke test
-    CI-->>Dev: green
-    Dev->>CI: merge to main
-    CI->>CI: build the image and smoke-test it again
-    CI->>GH: push ghcr.io/vymalo/another-adam-rs/coder, tag sha-XXXXXXX
-    CI->>Chart: set image.tag, commit "chore(deploy): bump coder to sha-XXXXXXX"
-```
-
-Pin a consumer to an image by tag **and** digest (`adam-upgrade`). The build context is the repository root.
-A new GHCR package is private until its owner makes it public: check an anonymous pull before pointing a
-deployment at it.
-
-`sha-<7>` is for development. Production deploys a **release**. That is the image `X.Y.Z`, built, smoke-tested and signed on
-the tag `vX.Y.Z`, and the chart `oci://ghcr.io/vymalo/another-adam-rs/charts/coder` at the same version. The chart's
-`image.tag` is already `X.Y.Z`. `values.yaml` on `main` never holds a release. How one is cut, which tag to pin and how
-to check it: [Releases](releases.md).
-
-## Known risks
-
-* **No database backups.** Losing the CNPG volume loses the run ledger, not the pushed branches or pull requests.
-* **A pinned run whose worker never returns is stranded** (`affinity`, `isolated`): keep worker ids stable, do not
-  scale in, keep the volumes.
-* **`flock` on network volumes is unverified** for `shared` on NFS and Longhorn RWX.
-* **The chart has not been applied with more than one worker**; the renders are checked, a live rollout is not.
-* The `NetworkPolicy` is inert unless the cluster's CNI enforces policies. With run pods, the egress proxy is there, but
-  nothing forces a run pod through it. kind's kindnet enforces policies. The `run-pods` CI job fails where they are not
-  enforced.
-* **Run pods reach only the hosts of `runPods.egressProxy.allow`** (HTTPS). A tool that ignores `HTTPS_PROXY`, or
-  fetches over plain HTTP or from a host that is not listed, fails. An allowed host still accepts what a run sends it
-  with its own credential, and domain fronting is not seen
-  ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)).
-* The model gateway's URL is not a credential: kept out of git, it is still in the pod (in `adam.yaml`, or in the
-  environment when it comes from a Secret) and the startup log.
-
-Full list and the verified/unverified facts: [chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#known-risks).
+- [The image](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#the-image)
+- [The contract release: a one-time window](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#the-contract-release-a-one-time-window)
+- [Read and change the settings](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#read-and-change-the-settings)
+- [The database behind a pooler](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#the-database-behind-a-pooler)
+- [Run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods)
+- [Upgrading from the devcontainer variables](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#upgrading-from-the-devcontainer-variables)
+- [A package cache per run, admitted by the platform](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#a-package-cache-per-run-admitted-by-the-platform)
+- [A folder agent instead of the coder](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#a-folder-agent-instead-of-the-coder)
+- [How a change reaches the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#how-a-change-reaches-the-chart)
+- [Known risks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#known-risks)
