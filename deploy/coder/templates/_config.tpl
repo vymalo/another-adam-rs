@@ -129,6 +129,7 @@ MODEL_TIER_BUDGET_MAX_WAIT model.tier_budget.max_wait s
 MODEL_TIER_BUDGET_RETRIES model.tier_budget.retries i
 MODEL_TOKENS_PER_MINUTE model.tokens_per_minute i
 MODEL_URGENCY_CEILING model.urgency.ceiling s
+MODEL_URGENCY_DEFERRED_ORDER model.urgency.deferred_order s
 MODEL_URGENCY_FALLBACK model.urgency.fallback s
 MODEL_URGENCY_RETENTION model.urgency.retention s
 MODEL_WIRE model.wire s

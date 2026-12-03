@@ -42,7 +42,7 @@
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
 //! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
-//! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `nearest`, `allow` |
+//! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_DEFERRED_ORDER`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_DEFERRED_ORDER` is which of the service tier and off-peak hours a deferred call tries first when both are on, `tier-first` or `off-peak-first`; `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `tier-first`, `nearest`, `allow` |
 //! | `MODEL_BACKGROUND_WINDOW` | whether a deferred model call is served as an OpenAI **background response** and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the default: the client serves the stream only, so nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a note in its usage report), `soonest`, `2h` or `8h`. Only on `MODEL_WIRE=responses`; OpenAI keeps a background response for a while even with `store: false`, which `MODEL_URGENCY_RETENTION=forbid` refuses. Any other word is a startup error ([`ModelConfig::background_window`]) | `off` |
 //! | `MODEL_PEAK_HOURS` | the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098, slice D8): `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`, days `*`, `Mon` or `Mon-Fri` (may wrap the week), a window ending before it starts spans midnight, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`. UTC only, no holiday calendar, nothing built in; hours that cover the whole week, another zone or any other form is a startup error ([`ModelConfig::peak_hours`]). Set, the client declares the off-peak mechanism, and a run whose deferred call picks it parks until the hours end | unset (no off-peak mechanism) |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
@@ -2633,7 +2633,7 @@ fn parse_urgency_policy(
     get: &impl Fn(&str) -> Option<String>,
     problems: &mut Vec<String>,
 ) -> adam_model::UrgencyPolicy {
-    use adam_model::{Fallback, RetentionPolicy, Urgency};
+    use adam_model::{DeferredOrder, Fallback, RetentionPolicy, Urgency};
     let mut policy = adam_model::UrgencyPolicy::default();
     if let Some(raw) = get("MODEL_URGENCY_CEILING") {
         match Urgency::parse(&raw) {
@@ -2646,6 +2646,14 @@ fn parse_urgency_policy(
         match Fallback::parse(&raw) {
             Some(fallback) => policy.fallback = fallback,
             None => problems.push("MODEL_URGENCY_FALLBACK must be `nearest` or `fail`".into()),
+        }
+    }
+    if let Some(raw) = get("MODEL_URGENCY_DEFERRED_ORDER") {
+        match DeferredOrder::parse(&raw) {
+            Some(order) => policy.deferred_order = order,
+            None => problems.push(
+                "MODEL_URGENCY_DEFERRED_ORDER must be `tier-first` or `off-peak-first`".into(),
+            ),
         }
     }
     if let Some(raw) = get("MODEL_URGENCY_RETENTION") {
@@ -5240,13 +5248,14 @@ mod tests {
     /// any retention; they take their words in any case; any other word is a startup problem.
     #[test]
     fn the_urgency_settings_default_take_their_words_and_refuse_the_rest() {
-        use adam_model::{Fallback, RetentionPolicy, Urgency, UrgencyPolicy};
+        use adam_model::{DeferredOrder, Fallback, RetentionPolicy, Urgency, UrgencyPolicy};
         let mut vars = model_vars();
         assert_eq!(model_problems(&vars).0.urgency, UrgencyPolicy::default());
         assert_eq!(UrgencyPolicy::default().ceiling, Urgency::Bulk);
         vars.insert("MODEL_URGENCY_CEILING", " Interactive ");
         vars.insert("MODEL_URGENCY_FALLBACK", "FAIL");
         vars.insert("MODEL_URGENCY_RETENTION", "forbid");
+        vars.insert("MODEL_URGENCY_DEFERRED_ORDER", " Off-Peak-First ");
         let (model, problems) = model_problems(&vars);
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(
@@ -5256,14 +5265,19 @@ mod tests {
                 fallback: Fallback::Fail,
                 retention: RetentionPolicy::Forbid,
                 job_max_wait: None,
+                deferred_order: DeferredOrder::OffPeakFirst,
             }
         );
         for (name, expect) in [
             ("MODEL_URGENCY_CEILING", "MODEL_URGENCY_CEILING must be"),
             ("MODEL_URGENCY_FALLBACK", "MODEL_URGENCY_FALLBACK must be"),
             ("MODEL_URGENCY_RETENTION", "MODEL_URGENCY_RETENTION must be"),
+            (
+                "MODEL_URGENCY_DEFERRED_ORDER",
+                "MODEL_URGENCY_DEFERRED_ORDER must be",
+            ),
         ] {
-            for bad in ["", "warn", "batch", "1"] {
+            for bad in ["", "warn", "batch", "1", "tier", "off-peak"] {
                 let mut vars = model_vars();
                 vars.insert(name, bad);
                 let (_, problems) = model_problems(&vars);

@@ -5,6 +5,7 @@
 //! * the wake time is the run's due time (`a_deferred_call_in_the_peak_parks_until_the_window_ends`);
 //! * the hours are the deployment's setting, never built in (`without_hours_nothing_is_declared_and_nothing_waits`);
 //! * an interactive call never waits, and a ceiling caps the wait.
+//! * a deployment that turns on a tier too chooses which is tried first (`off_peak_first_parks_for_the_hours_though_a_tier_is_served`, `the_default_order_makes_one_tier_call_and_never_parks`).
 //!
 //! The clock of the runtime is the wall clock plus an offset, so each test builds hours around the
 //! real now (minute-aligned, an hour and a half before and after it).
@@ -17,7 +18,8 @@ use adam_core::time::Timestamp;
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
 use adam_llm_agent::{Conversation, LlmAgent, user_message};
 use adam_model::{
-    DynModel, Fallback, MockModel, ModelClient, OffPeakClient, PeakHours, Urgency, UrgencyPolicy,
+    DeferredOrder, DynModel, Fallback, MockModel, ModelClient, OffPeakClient, PeakHours, Urgency,
+    UrgencyPolicy,
 };
 use adam_runtime::{CollectingSink, ManualClock, RunEvent, RunView, Runtime};
 use serde_json::Value;
@@ -380,5 +382,78 @@ async fn without_hours_nothing_is_declared_and_nothing_waits() {
         (view.status == RunStatus::Failed).then_some(())
     })
     .await;
+    worker.stop().await;
+}
+
+/// A client that serves both a tier and the off-peak hours (the mock serves the tier, the hours
+/// wrap it): `MODEL_URGENCY_DEFERRED_ORDER=off-peak-first` parks the run for the hours, as without
+/// a tier; the tier is not asked for, so the mock sees no call until the window ends.
+#[tokio::test]
+async fn off_peak_first_parks_for_the_hours_though_a_tier_is_served() {
+    let (hours, ends) = peak_around_now();
+    let mock = Arc::new(MockModel::new().serving_tier());
+    mock.push_text("off-peak answer");
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let (clock, sink) = (ManualClock::new(), CollectingSink::new());
+    let policy = UrgencyPolicy {
+        deferred_order: DeferredOrder::OffPeakFirst,
+        ..UrgencyPolicy::default()
+    };
+    let rt = runtime(
+        &store,
+        agent(&mock, Some(hours), Urgency::Deferred, policy),
+        "w",
+        &clock,
+        &sink,
+    );
+    let worker = Worker::spawn(&rt);
+    let run = rt.start("llm", user_message("go"), None).await.unwrap();
+    assert_eq!(parked(&rt, run).await.wake_at, Some(ends));
+    assert!(mock.requests().is_empty(), "no tier call during the peak");
+
+    clock.advance(Duration::from_secs(4 * 3600));
+    let view = done(&rt, run).await;
+    assert_eq!(text_of(&view).as_deref(), Some("off-peak answer"));
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "one call, after the wait");
+    assert_eq!(
+        requests[0].urgency,
+        Urgency::Interactive,
+        "waiting was the mechanism: no tier is asked of the client as well"
+    );
+    worker.stop().await;
+}
+
+/// The default order is today's: with the same client, inside the peak hours, the call is one tier
+/// request at once and the run never parks.
+#[tokio::test]
+async fn the_default_order_makes_one_tier_call_and_never_parks() {
+    let (hours, _) = peak_around_now();
+    assert!(hours.is_peak(Timestamp::now()));
+    let mock = Arc::new(MockModel::new().serving_tier());
+    mock.push_text("tier answer");
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let (clock, sink) = (ManualClock::new(), CollectingSink::new());
+    let rt = runtime(
+        &store,
+        agent(
+            &mock,
+            Some(hours),
+            Urgency::Deferred,
+            UrgencyPolicy::default(),
+        ),
+        "w",
+        &clock,
+        &sink,
+    );
+    let worker = Worker::spawn(&rt);
+    let run = rt.start("llm", user_message("go"), None).await.unwrap();
+    assert_eq!(
+        text_of(&done(&rt, run).await).as_deref(),
+        Some("tier answer")
+    );
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "one call, no wait");
+    assert_eq!(requests[0].urgency, Urgency::Deferred, "the tier's request");
     worker.stop().await;
 }

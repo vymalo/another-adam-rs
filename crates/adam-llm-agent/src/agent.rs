@@ -1696,6 +1696,7 @@ impl JobPlan {
             fallback: adam_model::Fallback::Nearest,
             retention: self.policy.retention,
             job_max_wait: self.policy.job_max_wait,
+            deferred_order: self.policy.deferred_order,
         };
         let resolution = adam_model::resolve(level, &model.serves(&request.model), &policy)
             .map_err(|_| spent())?;

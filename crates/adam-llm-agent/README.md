@@ -146,7 +146,7 @@ store (ADR 0060), and the step event `off-peak:<turn>` says why. The conversatio
 calls as any call does (and parks again if it woke inside a peak). Off-peak already, it calls at once. The clock is the journaled one, so
 a replay computes the same wake. An `Interactive` call never waits (the floor), and a ceiling below `Deferred` makes the call stream
 at once with the usage note. A job that expired and is asked again one level more immediate is made now, never held for off-peak
-hours. Tests: `tests/off_peak.rs`.
+hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy::deferred_order` (`MODEL_URGENCY_DEFERRED_ORDER`) says which a deferred call takes: `TierFirst` (default) makes one tier request and never parks, `OffPeakFirst` parks for the hours. Tests: `tests/off_peak.rs`.
 
 ## Parallel tool calls
 

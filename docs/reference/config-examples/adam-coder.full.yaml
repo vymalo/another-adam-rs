@@ -293,6 +293,8 @@ model:
   # the laziest urgency a model call may have (ADR 0098): `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling)
   urgency:
     ceiling: "bulk"
+    # which a `deferred` model call tries first when both a service tier and off-peak hours are on (ADR 0098): `tier-first` (one request on the tier, no wait) or `off-peak-first` (a call inside the peak hours parks until they end)
+    deferred_order: "tier-first"
     # what a call does when its client cannot serve the urgency it asked for: `nearest` (the nearest more immediate level, logged and noted in the usage report) or `fail` (refused as unsupported)
     fallback: "nearest"
     # `allow`, or `forbid` to never choose a mechanism that keeps data at the provider

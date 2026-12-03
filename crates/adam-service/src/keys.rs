@@ -174,6 +174,13 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     )
     .default_value("nearest"),
+    // ADR 0098: which of the tier and off-peak hours a deferred call tries first when both are on.
+    k(
+        "model.urgency.deferred_order",
+        "MODEL_URGENCY_DEFERRED_ORDER",
+        Kind::String,
+    )
+    .default_value("tier-first"),
     k(
         "model.urgency.retention",
         "MODEL_URGENCY_RETENTION",

@@ -1214,6 +1214,12 @@
               "type": "string",
               "x-adam-env": "MODEL_URGENCY_CEILING"
             },
+            "deferred_order": {
+              "default": "tier-first",
+              "description": "which a `deferred` model call tries first when the deployment turns on both a service tier (`MODEL_SERVICE_TIER`) and off-peak hours (`MODEL_PEAK_HOURS`) (ADR 0098, slices D7 and D8): `tier-first` (one request on the cheaper tier; the ru...",
+              "type": "string",
+              "x-adam-env": "MODEL_URGENCY_DEFERRED_ORDER"
+            },
             "fallback": {
               "default": "nearest",
               "description": "what a model call does when its client cannot serve the urgency it asked for: `nearest` runs it at the nearest more *immediate* level that is served (never a lazier one), writes a log line and puts a note in the usage report that says wh...",
