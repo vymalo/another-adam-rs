@@ -136,6 +136,17 @@ promotion reviewer, memory refinement and labelling have no model call in this r
 [environment](../../docs/reference/environment/02-the-model-gateway.md)). Tests: `tests/urgency_defaults.rs` (the default of a
 firing, a folder that overrides it, the floor, the ceiling, a client that cannot defer, the `fail` fallback).
 
+### Off-peak hours (ADR 0098, slice D8)
+
+When a call resolves to `Mechanism::OffPeak` (the client was given the deployment's `MODEL_PEAK_HOURS`, `adam_model::OffPeakClient`),
+the turn reads the journaled clock (`Ctx::now_journaled`) before it calls. Inside the peak hours it makes **no call** and parks
+(`Flow::Sleep`) with the end of the peak window, `PeakHours::next_off_peak(now)`, as its wake time: that is the run's due time in the
+store (ADR 0060), and the step event `off-peak:<turn>` says why. The conversation is as it was, so the wake runs the same turn, which
+calls as any call does (and parks again if it woke inside a peak). Off-peak already, it calls at once. The clock is the journaled one, so
+a replay computes the same wake. An `Interactive` call never waits (the floor), and a ceiling below `Deferred` makes the call stream
+at once with the usage note. A job that expired and is asked again one level more immediate is made now, never held for off-peak
+hours. Tests: `tests/off_peak.rs`.
+
 ## Parallel tool calls
 
 ## Features and environment

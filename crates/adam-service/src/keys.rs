@@ -187,6 +187,8 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     )
     .default_value("off"),
+    // ADR 0098, slice D8: `<days> <hh:mm-hh:mm,...> UTC`; no default (unset declares no off-peak mechanism).
+    k("model.peak_hours", "MODEL_PEAK_HOURS", Kind::String),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

@@ -14,8 +14,8 @@ use adam_core::{RunId, RunStatus};
 use adam_error::report;
 use adam_model::{
     Classify, DynModel, FinishReason, JobKey, JobPoll, JobScope, Mechanism, Message, ModelError,
-    ModelRequest, ModelResponse, PromptStatement, ReasoningEffort, ToolCall, ToolChoice, ToolSpec,
-    Urgency, UrgencyNote, UrgencyPolicy,
+    ModelRequest, ModelResponse, PeakHours, PromptStatement, ReasoningEffort, ToolCall, ToolChoice,
+    ToolSpec, Urgency, UrgencyNote, UrgencyPolicy,
 };
 use adam_plugin::{
     Decision, DeclarationError, EventSpec, HookSet, HookedCall, HookedCompaction, HookedEnd,
@@ -1514,12 +1514,14 @@ impl From<ModelError> for ModelFailure {
 
 /// What [`LlmAgent::job_plan`] decides: the job to park on (none for a stream), the downgrade note
 /// the call's usage carries, the urgency the request carries to the client (a tier's, slice D7),
-/// and what the `usage/v1` report says of the call's urgency.
+/// what the `usage/v1` report says of the call's urgency, and the peak hours the call waits out
+/// before it is made, if it is served off-peak (slice D8).
 type Planned = (
     Option<JobPlan>,
     Option<UrgencyNote>,
     Urgency,
     Option<CallUrgency>,
+    Option<PeakHours>,
 );
 
 /// How the model call of one turn is made as a provider job ([`crate::model_job`]).
@@ -1665,7 +1667,10 @@ impl JobPlan {
             "the provider's job expired: the call is made again one level more immediate"
         );
         request.urgency = resolution.served;
-        if resolution.mechanism() == Mechanism::Stream {
+        if matches!(
+            resolution.mechanism(),
+            Mechanism::Stream | Mechanism::OffPeak
+        ) {
             return tokio::select! {
                 biased;
                 () = cancel.cancelled() => Err(ModelFailure::cancelled()),
@@ -3946,11 +3951,12 @@ impl LlmAgent {
                 None,
                 Urgency::Interactive,
                 Some(urgency),
+                None,
             ));
         }
         let asked = self.urgency_of(ctx, state);
         if asked == Urgency::Interactive {
-            return Ok((None, None, Urgency::Interactive, None));
+            return Ok((None, None, Urgency::Interactive, None, None));
         }
         let serves = self.model.serves(alias);
         let resolution = adam_model::resolve(asked, &serves, &self.urgency_policy)?;
@@ -3962,13 +3968,25 @@ impl LlmAgent {
             note,
         };
         if resolution.mechanism() == Mechanism::Stream {
-            return Ok((None, note, Urgency::Interactive, Some(urgency)));
+            return Ok((None, note, Urgency::Interactive, Some(urgency), None));
         }
         // A tier is one request through `complete` or `stream`, so no job and no park: the request
         // carries the urgency and the client does the rest (it retries no capacity within its
         // budget and falls back by itself, with its own note; ADR 0098 slice D7).
         if resolution.mechanism() == Mechanism::Tier {
-            return Ok((None, note, resolution.served, Some(urgency)));
+            return Ok((None, note, resolution.served, Some(urgency), None));
+        }
+        // Off-peak (ADR 0098, slice D8): an ordinary call, made once the peak hours are over; the
+        // caller parks the run until then when `now` is inside them. The call itself is made as an
+        // interactive one: waiting is the mechanism, so no tier is asked of the client as well.
+        if resolution.mechanism() == Mechanism::OffPeak {
+            return Ok((
+                None,
+                note,
+                Urgency::Interactive,
+                Some(urgency),
+                resolution.support.peak_hours,
+            ));
         }
         if self.model.jobs().is_none() {
             return Err(ModelError::unsupported(format!(
@@ -3988,6 +4006,7 @@ impl LlmAgent {
             note,
             Urgency::Interactive,
             Some(urgency),
+            None,
         ))
     }
 
@@ -4476,7 +4495,7 @@ impl LlmAgent {
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
         // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
-        let (job_plan, urgency_note, served_urgency, call_urgency) =
+        let (job_plan, urgency_note, served_urgency, call_urgency, peak_hours) =
             match self.job_plan(ctx, state, &live_alias) {
                 Ok(plan) => plan,
                 Err(error) => {
@@ -4487,6 +4506,36 @@ impl LlmAgent {
                     ));
                 }
             };
+        // A deferred call served by waiting for off-peak hours (slice D8): inside the peak hours the
+        // run does not call. It parks with the start of the next off-peak time as its wake time,
+        // which is the run's due time (ADR 0060). `now` is the journaled clock, so a replay
+        // computes the same instant; the conversation is as it was before the call, so the same
+        // call is made when the run wakes (and parks again if it woke inside the peak).
+        if let Some(hours) = peak_hours {
+            let now = ctx.now_journaled().await?;
+            if let Some(wake_at) = hours.next_off_peak(now) {
+                tracing::info!(
+                    run = %ctx.run_id(),
+                    peak_hours = %hours,
+                    %wake_at,
+                    "the model call is deferred to off-peak hours: the run waits for them"
+                );
+                ctx.emit(RunEvent::Step(
+                    StepEvent::new(
+                        format!("off-peak:{turn}"),
+                        StepKind::Tool,
+                        "Waiting for off-peak hours",
+                        StepState::Waiting,
+                    )
+                    .with_icon(StepIcon::Think)
+                    .with_detail(format!(
+                        "The model's peak hours are {hours}; the run calls it when they end"
+                    )),
+                ))
+                .await;
+                return Ok((Flow::Sleep(wake_at), None, None));
+            }
+        }
         let recorded: Result<Recorded, ModelFailure> = ctx
             .step(&format!("model:{turn}"), move || async move {
                 if !named.is_empty() {
