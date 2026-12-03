@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.13.0](https://github.com/vymalo/another-adam-rs/compare/v0.12.0...v0.13.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **model-responses:** OpenAI Batch as a ModelJobs, one run per batch (ADR 0098 D4) ([#756](https://github.com/vymalo/another-adam-rs/issues/756))
+* **model:** the urgency reaches its users: a firing defers, a folder says, a deployment caps (ADR 0098 D10) ([#754](https://github.com/vymalo/another-adam-rs/issues/754))
+* **model:** model calls as provider jobs a run parks on (ADR 0098 D3) ([#752](https://github.com/vymalo/another-adam-rs/issues/752))
+* **model:** OpenAI background mode on the Responses wire (ADR 0098 D2) ([#750](https://github.com/vymalo/another-adam-rs/issues/750))
+
+### Features
+
+* **model-anthropic:** Anthropic Message Batches as a ModelJobs adapter (ADR 0098 D5) ([#755](https://github.com/vymalo/another-adam-rs/issues/755)) ([5d2580d](https://github.com/vymalo/another-adam-rs/commit/5d2580ddd1e64f6a0d418ad8ce456328d29937dd))
+* **model-responses:** OpenAI Batch as a ModelJobs, one run per batch (ADR 0098 D4) ([#756](https://github.com/vymalo/another-adam-rs/issues/756)) ([1393a20](https://github.com/vymalo/another-adam-rs/commit/1393a2059bf3dcca5572259e22b6f8c24b15460c))
+* **model:** model calls as provider jobs a run parks on (ADR 0098 D3) ([#752](https://github.com/vymalo/another-adam-rs/issues/752)) ([a9ff200](https://github.com/vymalo/another-adam-rs/commit/a9ff200cc63711bdb6ecd3371f3f73389f87dbfa))
+* **model:** OpenAI background mode on the Responses wire (ADR 0098 D2) ([#750](https://github.com/vymalo/another-adam-rs/issues/750)) ([a1a094e](https://github.com/vymalo/another-adam-rs/commit/a1a094e73b4f901588862f445dc3209cad3d8613))
+* **model:** the urgency reaches its users: a firing defers, a folder says, a deployment caps (ADR 0098 D10) ([#754](https://github.com/vymalo/another-adam-rs/issues/754)) ([0c2c7de](https://github.com/vymalo/another-adam-rs/commit/0c2c7dea4c4696a5a1b44ad95e802614d3369d51))
+
+
+### Bug Fixes
+
+* **a2a:** point the catalogue router doc link at A2aServer::router ([#739](https://github.com/vymalo/another-adam-rs/issues/739)) ([5a96d37](https://github.com/vymalo/another-adam-rs/commit/5a96d373bbf46959509c925944617e0d8060406e))
+
+
+### Documentation
+
+* an arc42 in docs/architecture, and the long docs pages split (revamp part 3) ([#746](https://github.com/vymalo/another-adam-rs/issues/746)) ([5bdcf6c](https://github.com/vymalo/another-adam-rs/commit/5bdcf6c61371909a94882bdfcf6fddf3b87bf542))
+* keep the first sections of 29 long READMEs (revamp part 2) ([#744](https://github.com/vymalo/another-adam-rs/issues/744)) ([22746f5](https://github.com/vymalo/another-adam-rs/commit/22746f5b600bfbea3c07c1fa0b312ec4d2c4ac8c))
+* move the ADRs and the dated review to the context repository (revamp part 1) ([#743](https://github.com/vymalo/another-adam-rs/issues/743)) ([d825e79](https://github.com/vymalo/another-adam-rs/commit/d825e79f5c4d0424a51da044d2bb9313adff8765))
+* split the pages tests read, move ADR 0048, and change the tests with them (revamp part 5) ([#751](https://github.com/vymalo/another-adam-rs/issues/751)) ([50e9d0b](https://github.com/vymalo/another-adam-rs/commit/50e9d0beb302e0dc53148047647b59689bbe3a64))
+* this repository's roadmap, with the items the family roadmap named ([#747](https://github.com/vymalo/another-adam-rs/issues/747)) ([7b6788b](https://github.com/vymalo/another-adam-rs/commit/7b6788b17bec7c5a1ee7fe74c61fe193500abfe2))
+
+
+### Tests
+
+* **model:** a live probe of the Anthropic, Chat Completions and Responses wires ([#749](https://github.com/vymalo/another-adam-rs/issues/749)) ([cf728a4](https://github.com/vymalo/another-adam-rs/commit/cf728a466e2239d5c981faa13b3f487aa1b37583))
+* **store:** faults on the wire and kills, and the two MongoDB bugs they found (ADR 0095 T3b) ([#753](https://github.com/vymalo/another-adam-rs/issues/753)) ([d3a07b5](https://github.com/vymalo/another-adam-rs/commit/d3a07b5747844e8f1cfc4b18e33c982714eb9a15))
+
+
+### Build System
+
+* pin the local toolchain in mise.toml ([#745](https://github.com/vymalo/another-adam-rs/issues/745)) ([78bd4ce](https://github.com/vymalo/another-adam-rs/commit/78bd4cec4c64534826b264ded8e4b013c1f15fce))
+* **store-sqlite:** accept rusqlite 0.38 to 0.41 ([#741](https://github.com/vymalo/another-adam-rs/issues/741)) ([415e7b9](https://github.com/vymalo/another-adam-rs/commit/415e7b92fd9864c1dada9938ba28e8b1f64473db))
+
+
+### Continuous Integration
+
+* **tests:** a nightly deep run of the stronger tests, and MongoDB 8.0 in compose ([#748](https://github.com/vymalo/another-adam-rs/issues/748)) ([c619aba](https://github.com/vymalo/another-adam-rs/commit/c619aba05496df4080cfda8de8c895329fa2b60c))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-415e7b9 ([1b32453](https://github.com/vymalo/another-adam-rs/commit/1b32453f42d2c7533e081e600c58c1461055b2d3))
+* **deploy:** bump coder to sha-5a96d37 ([ba9a49e](https://github.com/vymalo/another-adam-rs/commit/ba9a49ed90d77f687be887f4e980167ffa31747c))
+* **deploy:** bump coder to sha-5bdcf6c ([4c46f77](https://github.com/vymalo/another-adam-rs/commit/4c46f77ebe24b915f62a6d249ddfb978a16f66b6))
+* **deploy:** bump coder to sha-78bd4ce ([2b44fa2](https://github.com/vymalo/another-adam-rs/commit/2b44fa28fa3df246d419b16facded4ffa4d17085))
+* **deploy:** bump coder to sha-8081aa7 ([fd33cdc](https://github.com/vymalo/another-adam-rs/commit/fd33cdcd78de3516514bc347d027d86ef2ef2ae2))
+* **deploy:** bump coder to sha-a9ff200 ([22b5f92](https://github.com/vymalo/another-adam-rs/commit/22b5f92ac4e6684c6520b055f5b957f35c2679a3))
+* **deploy:** bump coder to sha-c20f27f ([081fe55](https://github.com/vymalo/another-adam-rs/commit/081fe553a3dbf3c9ce00adc5f733725ab9dca370))
+* **deploy:** bump coder to sha-cf728a4 ([b4c1673](https://github.com/vymalo/another-adam-rs/commit/b4c1673d9bb1a85e076fbde218fcaae341033de3))
+* **deploy:** bump coder to sha-d825e79 ([4b02a14](https://github.com/vymalo/another-adam-rs/commit/4b02a149149b7de5fcc818efe934c7b32548edee))
+
 ## [0.12.0](https://github.com/vymalo/another-adam-rs/compare/v0.11.0...v0.12.0) (2026-12-01)
 
 
