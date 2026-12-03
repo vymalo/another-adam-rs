@@ -30,7 +30,7 @@ Rules of this repository that override the skills:
    No secrets in files or logs.
 5. A notification is never the truth: the store decides.
 6. Errors carry a class (`adam_error::Classify`): callers decide from the class, never from the variant.
-7. Decisions are ADRs in another-context `adr/another-adam-rs/`, headed `# NNNN. Title`, then
+7. Decisions are ADRs, kept privately by the maintainers, headed `# NNNN. Title`, then
    `Status: **Accepted** (date)`. Change a past one with a dated *Amended* note.
 8. Mark facts about third parties *verified* (date and source) or *unverified*.
 9. A change that alters behaviour updates its page in the same PR ([which page](.agents/docs/how-to/write-these-docs.md)).

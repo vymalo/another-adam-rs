@@ -11,7 +11,7 @@ the short version for people is [Writing these docs](../../../docs/README.md#wri
 | `.agents/docs/` | coding agents, and anyone who wants the evidence. Not published | procedures, invariants to verify, the evidence (`path:line`, tests, commits, dates), how to run the gates | opinions or decisions the page for people does not state |
 | `CLAUDE.md` (`AGENTS.md` links to it) | agents | what this is, how we work, the rules a tool does not enforce, the main commands, pointers. At most 400 words (`aa-context-budget`) | the layout ([repository layout](../../../docs/reference/repository-layout.md)), the skills table ([skills](install-the-adam-skills.md#which-skill-when)), the commands ([commands](../reference/commands.md)) and anything longer: it links to a page |
 | `.agents/skills/adam-*` | agents in other repositories | installable instructions | relative links (a skill is copied elsewhere) |
-| `docs/decisions/` (ADR 0048 only; the other ADRs are in another-context, `adr/another-adam-rs/`) | people | dated records: they keep their evidence as written | silent edits: a change is a dated *Amended* note |
+| `docs/decisions/` (ADR 0048 only; the maintainers keep the other ADRs privately) | people | dated records: they keep their evidence as written | silent edits: a change is a dated *Amended* note |
 
 * **A pair shares its relative path**: `docs/<p>.md` and `.agents/docs/<p>.md`. The page for people links to its agent
   page where the evidence would have been; the agent page opens with `For people: [...]`.
