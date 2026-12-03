@@ -24,6 +24,12 @@ mcp = ["dep:adam-mcp", "dep:adam-agent-fs"]
 # `export`: the `export` command of a binary (ADR 0087): its arguments, `EXPORT_PSEUDONYM_KEY` and
 # the run over `adam-export`.
 export = ["dep:adam-export"]
+# `signing`: model-call signing, compiled in or not (ADR 0068 and 0086; the owner's decision of
+# 2026-12: signing is a build, not a switch). With it, `TURN_SIGNING_KEY_*` (one process key) or
+# `RUN_CERT_*` (a certificate for each run, issued in process by the broker or OpenBao) sign every
+# model call, and exactly one of the two must be configured. Without it none of that is compiled and
+# any such setting is a startup error (exit 78). The image `coder-signed` is built with it.
+signing = ["dep:adam-run-cert-broker", "dep:uuid"]
 
 [dependencies]
 a2a-lf.workspace = true
@@ -50,7 +56,7 @@ adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-notify-postgres = { workspace = true, optional = true }
 adam-plugin.workspace = true
 adam-postgres = { workspace = true, optional = true }
-adam-run-cert-broker = { workspace = true, features = ["aws-lc"] }
+adam-run-cert-broker = { workspace = true, optional = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 adam-store-mongodb = { workspace = true, optional = true }
 adam-store-postgres = { workspace = true, optional = true }
@@ -67,8 +73,11 @@ tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The prompt statements the in-process signer's tests build.
+base64.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 a2a-client-lf.workspace = true
 # `generate_signing_key_pem`, for the tests of the card-signing settings.

@@ -2452,6 +2452,41 @@ check "a key id without a key is refused" \
 check "a verify set without a key is refused" \
   fails helm template coder "$chart" --set image.tag=sha-abc1234 --set externalSecrets.properties.turnVerifyKeys=k
 
+# Model-call signing is a build (adam ADR 0068 and 0086): the plain image does not sign and exits 78 on any signing
+# setting, the `coder-signed` image signs and exits 78 without a source. So a deployment that signs renders the signed
+# image (`image.signedRepository`, the same `image.tag`) in every container of the coder's own image, and a default
+# render stays the plain image byte for byte.
+plain_image='image: "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"'
+signed_image='image: "ghcr.io/vymalo/another-adam-rs/coder-signed:sha-abc1234"'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 > "$out"
+check "by default no container runs the signed image" lacks 'coder-signed'
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
+check "a turn key: the StatefulSet runs the signed image, with the same tag" dhas StatefulSet "$signed_image"
+check "... and none of its containers the plain one" dlacks StatefulSet "$plain_image"
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set topology=split \
+  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
+check "split with a turn key: the front runs the signed image" dhas Deployment "$signed_image"
+check "... and so does the worker" dhas StatefulSet "$signed_image"
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set config.extraEnv.RUN_CERT_ISSUER=broker > "$out"
+check "a RUN_CERT_* variable in extraEnv: the signed image too" dhas StatefulSet "$signed_image"
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set runPods.enabled=true \
+  --set externalSecrets.properties.turnSigningKey=turn_signing_key > "$out"
+check "run pods with a turn key: the egress proxy and the init containers use the same signed image" \
+  dhas Deployment "$signed_image"
+helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 \
+  --set externalSecrets.properties.turnSigningKey=turn_signing_key \
+  --set image.signedRepository=registry.example/mirror/coder-signed > "$out"
+check "image.signedRepository names the signed image (a mirror)" \
+  dhas StatefulSet 'image: "registry.example/mirror/coder-signed:sha-abc1234"'
+check "a turn key and a RUN_CERT_* variable are two sources: refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 \
+    --set externalSecrets.properties.turnSigningKey=turn_signing_key --set config.extraEnv.RUN_CERT_ISSUER=broker
+check "signing with an empty image.signedRepository is refused" \
+  fails helm template coder "$chart" --set image.tag=sha-abc1234 \
+    --set externalSecrets.properties.turnSigningKey=turn_signing_key --set image.signedRepository=
+
 # GET /internal/activity on a port of its own, with tokens of its own (activity.*, adam ADR 0083). Off by
 # default and then invisible (the goldens, byte for byte); on, on the pods the Service selects, the tokens from
 # the Secret that was named and never a value, and the NetworkPolicy lets its caller reach that port only.

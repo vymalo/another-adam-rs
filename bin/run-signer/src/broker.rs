@@ -3,7 +3,7 @@
 //!
 //! The run certificate is **required** here, unlike for an agent: a signer with no issuer cannot sign
 //! at all. Every `RUN_CERT_*` unset is therefore this binary's own problem, and a half-set
-//! configuration is refused with the problems `adam-service` reports — beside the sidecar's own, so
+//! configuration is refused with the problems `adam-run-cert-broker` reports — beside the sidecar's own, so
 //! one start reports everything that is wrong rather than the first half.
 //!
 //! `RUN_CERT_CA_FILE` is also the upstream client's default trust anchor: the broker and the gateway
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use adam_core::RunId;
 use adam_core::turn::run_cert::{DynRunCertIssuer, RenewFraction};
 use adam_error::BoxError;
-use adam_service::config::RunCertSettings;
+use adam_run_cert_broker::RunCertSettings;
 
 use crate::config::{ConfigError, SignerConfig, read_ca_file};
 use crate::error::SignerError;

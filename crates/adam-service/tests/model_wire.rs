@@ -2,6 +2,9 @@
 //! `ModelConfig::parse`, then `client()`, then a request to a local server that keeps what it was
 //! sent. The server answers a chat completion, so the tests that read chat bytes pin
 //! `MODEL_WIRE=chat`; the Responses tests at the end read a response.
+// A build with the `signing` feature signs every call, so a call must name its run and a worker needs a
+// signing source: these tests are about the unsigned wire, and the signed one is `tests/signing.rs`.
+#![cfg(not(feature = "signing"))]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 use std::collections::HashMap;

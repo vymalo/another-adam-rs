@@ -219,6 +219,37 @@ Push notifications are on when the allow-list is not empty; the card signature w
 {{- define "coder.a2aCardSigningDir" -}}/var/run/secrets/card-signing{{- end -}}
 
 {{/*
+Whether the deployment signs model calls: the turn key is on (`externalSecrets.properties.turnSigningKey` or
+`turnSigning.generate`), or `config.extraEnv` names a TURN_SIGNING_*, TURN_VERIFY_* or RUN_CERT_* variable (a
+certificate for each run has no chart value of its own). The plain image does not sign and refuses every such
+setting (exit 78), so a signing deployment runs the signed image: see `coder.image`. "true" or nothing.
+*/}}
+{{- define "coder.signing" -}}
+{{- $on := false -}}
+{{- if include "coder.turnSigning" . -}}{{- $on = true -}}{{- end -}}
+{{- range $name, $_ := (.Values.config.extraEnv | default dict) -}}
+{{- if or (hasPrefix "RUN_CERT_" $name) (hasPrefix "TURN_SIGNING_" $name) (hasPrefix "TURN_VERIFY_" $name) -}}{{- $on = true -}}{{- end -}}
+{{- end -}}
+{{- if $on -}}true{{- end -}}
+{{- end -}}
+{{/* Whether `config.extraEnv` names a RUN_CERT_* variable (a certificate for each run). "true" or nothing. */}}
+{{- define "coder.runCertEnv" -}}
+{{- $on := false -}}
+{{- range $name, $_ := (.Values.config.extraEnv | default dict) -}}
+{{- if hasPrefix "RUN_CERT_" $name -}}{{- $on = true -}}{{- end -}}
+{{- end -}}
+{{- if $on -}}true{{- end -}}
+{{- end -}}
+{{/*
+The image of every container that runs the coder's own binaries: `image.repository`, or, when the deployment signs
+(`coder.signing`), `image.signedRepository` (the `coder-signed` package: the same release, built with the `signing`
+feature). Same `image.tag` either way. A default render, which signs nothing, is the plain image as it always was.
+*/}}
+{{- define "coder.image" -}}
+{{- if include "coder.signing" . -}}{{ .Values.image.signedRepository }}{{- else -}}{{ .Values.image.repository }}{{- end -}}:{{ .Values.image.tag }}
+{{- end -}}
+
+{{/*
 The turn key (values `externalSecrets.properties.turnSigningKey`, adam ADR 0068). Every role reads
 it, so it is not under coder.runsWorkers. On when the ExternalSecret is enabled and names the
 property; the chart never carries the key itself.

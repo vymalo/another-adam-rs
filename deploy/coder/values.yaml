@@ -4,6 +4,13 @@
 
 image:
   repository: ghcr.io/vymalo/another-adam-rs/coder
+  # The same release built with the `signing` cargo feature (ADR 0068 and 0086): it signs every model call, in
+  # process, and refuses to start with no signing source. The chart renders THIS repository, with the same
+  # `tag`, instead of `repository` when the deployment signs: `externalSecrets.properties.turnSigningKey`,
+  # `turnSigning.generate.enabled`, or a TURN_SIGNING_*, TURN_VERIFY_* or RUN_CERT_* variable in
+  # `config.extraEnv`. The plain image does not sign and exits 78 on any of those settings. A deployment
+  # that mirrors the image sets both repositories.
+  signedRepository: ghcr.io/vymalo/another-adam-rs/coder-signed
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.

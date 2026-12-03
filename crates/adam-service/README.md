@@ -123,6 +123,7 @@ from a worker not a 69.
 |---|---|---|
 | `mcp` | no | `McpSettings` (brings `adam-mcp` for `McpPolicy`) |
 | `export` | no | the `export` module (brings `adam-export`) |
+| `signing` | no | model-call signing: `TURN_SIGNING_*` (`ModelConfig::turn_keys`) and `RUN_CERT_*` (`ModelConfig::run_cert`; issued in process, the run's key signs each call with the person of its prompt statement, no sidecar). Brings `adam-run-cert-broker`. **Without it none of that is compiled and any `TURN_SIGNING_*`, `TURN_VERIFY_*` or `RUN_CERT_*` setting (environment or file) is a startup problem naming the setting and the signed image (exit 78)**; with it a role that calls a model needs exactly one source (none or two is exit 78, two on every role). `ModelConfig` has the two fields only with it, so a literal of `ModelConfig` is cfg-gated. The image `coder-signed` is built with it |
 | `pgmq` | no | `ADAM_STORE_WRITE_PATH=queue` (turns on `adam-store-postgres/pgmq`); the shipped binaries and the image do not enable it |
 
 ## The shared table and the start (ADR 0099)
