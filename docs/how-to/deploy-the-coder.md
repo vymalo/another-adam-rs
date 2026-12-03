@@ -135,12 +135,10 @@ The values you will actually set:
 | `config.modelContextWindow` | the model's context window in tokens (`DEFAULT_MODEL_CONTEXT_WINDOW`; it rendered `MODEL_CONTEXT_WINDOW`, now a deprecated alias, before ADR 0088), so a screen shows how full the context is, and the output cap's window: each call asks no more than the window less 20,000 and the history the agent keeps (ADR 0064). A model profile's `contextWindow` in `config.modelProfiles` wins over it, alias by alias (ADR 0088; [the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-models-context-window)) |
 | `config.modelProfiles` | the per-model profiles (ADR 0063, ADR 0064): per model id, the reasoning levels it takes and how they are sent, its output cap, its extra body and its preset, as one JSON file (`MODEL_ALIASES_FILE`). Empty by default; a bad file stops the coder at startup (exit 78). [The chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#model-profiles) |
 | pictures for the model | no chart key: `config.extraEnv` carries `MODEL_INPUT_MODALITIES=text,image` and the `MODEL_IMAGE_*` limits ([environment](../reference/environment.md)); off by default, and the chart renders what it always did. The coder keeps the pictures on its volume per conversation ([the coder](../reference/coder-agent.md#images)) |
-| `runPods.enabled` | [below](#run-pods). Production runs the commands of a run in run pods; [an example of the values](../../deploy/coder/examples/production.values.yaml) |
+| `runPods.enabled` | [below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods). Production runs the commands of a run in run pods; [an example of the values](../../deploy/coder/examples/production.values.yaml) |
 | `runPods.allowCommandsNextToSecrets` | `false` (default). `true` accepts that, with an App and no run pods, a command can read the App's key file; only for an upgrade you cannot finish yet: [upgrading](#upgrading-an-app-deployment) |
 
 Render-time guards stop a bad combination at `helm template`, not at rollout (`templates/_validate.tpl`).
-
-::: in-depth Why the contract release is a one-time window
 
 ## Verify
 
@@ -177,7 +175,7 @@ now **refuses to start** (exit 78), and the chart **refuses to render**.
 Choose one, in the same change that moves `image.tag` (the chart's bump):
 
 1. **Turn on run pods** (the safe one): `runPods.enabled: true`. It needs the chart's floor, Kubernetes 1.37 or later. It also needs the right to make the cluster-scoped objects the
-   chart renders (a `PriorityClass`, a `ValidatingAdmissionPolicy` and its binding). [Run pods](#run-pods) and the
+   chart renders (a `PriorityClass`, a `ValidatingAdmissionPolicy` and its binding). [Run pods](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#run-pods) and the
    [chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#run-pods) have the rest.
    [`deploy/coder/examples/production.values.yaml`](../../deploy/coder/examples/production.values.yaml) is a complete
    set of values (an App by owners, the key a file, run pods on) that the render checks assert.
@@ -202,8 +200,6 @@ Things to know:
 * A key given **inline** (`GITHUB_APP_PRIVATE_KEY`) is not a file and is not refused. The chart never uses it.
 * To see whether a release is affected, run `helm template` with its values: it fails if it is. A pod that is already failing
   says `refusing to start with the GitHub App's private key in a file` in its log.
-
-::: in-depth Upgrading from the devcontainer variables
 
 ## More
 

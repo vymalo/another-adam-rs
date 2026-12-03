@@ -37,7 +37,7 @@ ordinary issue or pull request.
   [ADR 0041, "Known limits, not built"](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md#known-limits-not-built).
 - The hardening work on the [product roadmap](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md):
   the tickets labelled `security`.
-- Known gaps recorded in [`docs/reference/roadmap.md`](docs/reference/roadmap.md).
+- Known gaps recorded in [`docs/reference/roadmap.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/roadmap.md).
 
 ## Supported versions
 

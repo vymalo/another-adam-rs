@@ -1,7 +1,7 @@
 # Repository layout
 
 What each folder of the repository holds. The ideas behind it are in [Concepts](../explanation/concepts.md) and the
-crates are mapped in [the architecture](../architecture.md#the-crate-map). For agents, how to check a change to any of
+crates are mapped in [the architecture](../architecture/05-building-block-view.md#the-crate-map). For agents, how to check a change to any of
 these folders: [commands and checks](../../.agents/docs/reference/commands.md).
 
 | Path | What |

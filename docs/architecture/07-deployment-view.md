@@ -5,7 +5,7 @@
 The coder keeps a **workspace** per run: `<root>/workspaces/<run>/`, a directory of slots, each a
 repository's worktree, a scratch project or a **reference** (a repository read beside the one the run works on and never
 written: a detached checkout that a run pod mounts read-only,
-[References](../reference/workspace-and-environments.md#references)). Its commands run through the `Environment` port: in the
+[References](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md#references)). Its commands run through the `Environment` port: in the
 coder's own container (`Local`) or in a Kubernetes pod of the run's own (`KubeEnvironment`); ADR 0052 removed
 the third environment, a repository's devcontainer on a container service.
 
@@ -82,14 +82,14 @@ state (base64, within the 4 MiB it shares with kept outputs) **and** in the jour
 kept output is, within a run's 6 MiB of journaled image bytes. Whether they are sent at all is the deployment's word
 (`MODEL_INPUT_MODALITIES`): an image is admitted or replaced by a line once, when it enters the history, and what a
 request sends about it follows the settings now, so the prompt a request starts with only grows while the settings stay.
-See [Images in](../reference/a2a-server.md#images-in) and [the coder](../reference/coder-agent.md#images).
+See [Images in](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#images-in) and [the coder](../reference/coder-agent.md#images).
 
 A **command that keeps running** (`start_command`, a development server) writes into the same file as it prints, line by line,
 after the secrets are scrubbed, and has a record `<id>.cmd` beside it. The coder holds the process (the worker that started it is its
 owner and writes a beat into the record at every sweep); the other workers see it through the record, and stop it by writing a stop
 request that the owner's sweep carries out. A process group is killed whatever ended the leader; what a run starts ends with the run
 (a process that leaves its group with `setsid` is the exception). Who stops it, and the lifecycle, are in
-[The coder agent](../reference/coder-agent.md#commands-that-keep-running).
+[The coder agent](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#commands-that-keep-running).
 
 ```mermaid
 sequenceDiagram
@@ -137,7 +137,7 @@ frames, and stops it where it stops a command that keeps running (the registry i
 the agent's step, the sweep, the janitor and `use_repository_environment` reach it with no new wiring). There is no record on the volume
 and no beat: a run that another worker takes up starts a server there (placement `shared`; `affinity` and `isolated` keep a run where
 it is), and the first worker's server stops by itself when it is idle or its run is over. The tools, the limits and the lifecycle:
-[The coder agent](../reference/coder-agent.md#language-servers).
+[The coder agent](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#language-servers).
 
 ```mermaid
 sequenceDiagram

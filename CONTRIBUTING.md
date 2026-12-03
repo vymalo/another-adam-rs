@@ -4,7 +4,7 @@ Thank you for helping. adam-rs is a Rust framework for **durable AI agents** and
 that takes a coding task to a verified pull request. It is one of four repositories. The product roadmap, with every
 open piece of work as a GitHub issue, is in
 [`ROADMAP.md` of another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md).
-This repository's own library roadmap is [`docs/reference/roadmap.md`](docs/reference/roadmap.md).
+This repository's own library roadmap is [`docs/reference/roadmap.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/roadmap.md).
 
 ## Find something to work on
 
@@ -14,7 +14,7 @@ This repository's own library roadmap is [`docs/reference/roadmap.md`](docs/refe
 3. On a large or security ticket, **agree the approach in the issue** before you write code.
 
 Read the ten rules in [`CLAUDE.md`](CLAUDE.md) first. Among them: every infrastructure boundary is a trait with a
-conformance testkit, closed enums stay closed, and the coder fails closed. [`docs/architecture.md`](docs/architecture.md)
+conformance testkit, closed enums stay closed, and the coder fails closed. [`docs/architecture/`](docs/architecture/README.md)
 is the map.
 
 ## Set up, build and test

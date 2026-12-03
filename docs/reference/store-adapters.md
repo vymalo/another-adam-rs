@@ -8,8 +8,8 @@ PostgreSQL one runs on `tokio-postgres`, pooled by `deadpool-postgres`, with `ru
 `sqlx` left the workspace with
 [ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 1, and the schema and statements did not change. The model they implement is in
-[Architecture](../architecture.md#the-mental-model); the schema is in
-[Data: the run store](../architecture.md#data-the-run-store).
+[Architecture](../architecture/01-introduction-and-goals.md#the-mental-model); the schema is in
+[Data: the run store](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#data-the-run-store).
 
 ## Using a store
 

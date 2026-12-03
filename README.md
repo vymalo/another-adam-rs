@@ -13,7 +13,7 @@ OpenAI-compatible model. Every piece of infrastructure (database, model, code ho
 | **Adam** ([`adam-coder`](bin/adam-coder/README.md)) | a general agent that also takes a coding task to a checked pull request: worktree, edits, the project's own checks, push, pull request | `dev/chat.sh http://127.0.0.1:8080` |
 | **Your agent** | [`adam-agent`](bin/adam-agent/README.md) serves **any** agent folder (instructions, skills, subagents, MCP tools) with no build; the Painter in [`dev/agents/painter`](dev/agents/painter/agent/instructions.md) is one with tools | [write an agent](docs/how-to/write-an-agent.md) |
 | [`adam-egress`](bin/adam-egress/README.md) | an HTTPS-only forward proxy with an allow-list, for the sandboxes that run an agent's commands | its README |
-| The library | [`crates/`](docs/architecture.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/how-to/embed-adam.md) |
+| The library | [`crates/`](docs/architecture/05-building-block-view.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/how-to/embed-adam.md) |
 
 Two images, one per class of binary ([ADR 0102](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0102-one-image-per-class-of-binary-a-slim-agent-image-for-folder-agents.md)):
 
@@ -102,7 +102,7 @@ no credential. The optional key `a2a.catalog` sets what it lists. See [the refer
 | Get started | [try the agents](docs/tutorials/try-the-agents.md), [run locally](docs/how-to/run-locally.md) |
 | Guides | [write an agent](docs/how-to/write-an-agent.md), [deploy the coder](docs/how-to/deploy-the-coder.md), [embed adam](docs/how-to/embed-adam.md), [embed in an application](docs/how-to/embed-in-an-app.md) |
 | Reference | [the A2A server](docs/reference/a2a-server.md), [environment variables](docs/reference/environment.md), [agent files](docs/reference/agent-files.md), [errors](docs/reference/errors.md), [the local stack](docs/reference/dev-stack.md) |
-| [Architecture](docs/architecture.md) | how it works inside |
+| [Architecture](docs/architecture/README.md) | how it works inside |
 | [Decisions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/README.md) | ADRs: why it is the way it is |
 | [Benchmark](bench/README.md) | adam-coder against OpenCode on the same tasks and model |
 
@@ -110,9 +110,9 @@ no credential. The optional key `a2a.catalog` sets what it lists. See [the refer
 
 - **Roadmap:** the product roadmap to launch, with every open piece of work as an issue, is
   [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md).
-  The library's own roadmap, with what is missing, incomplete and long, is [`docs/reference/roadmap.md`](docs/reference/roadmap.md).
+  The library's own roadmap, with what is missing, incomplete and long, is [`docs/reference/roadmap.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/roadmap.md).
 - **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md). Work on a branch and open a pull request against `main`;
-  commits are Conventional Commits; the checks CI runs are in [Testing](docs/how-to/testing.md#the-commands-ci-runs).
+  commits are Conventional Commits; the checks CI runs are in [Testing](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md#the-commands-ci-runs).
   Update the matching guide, reference or crate README in the same change as any change to behaviour.
 - **Security:** report a vulnerability privately, as [`SECURITY.md`](SECURITY.md) says.
 - **AI assistants:** `docs/` is written for people. A coding agent starts at [`CLAUDE.md`](CLAUDE.md) (`AGENTS.md`

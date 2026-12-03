@@ -41,7 +41,7 @@ all reach a client as the same sentence, and all exit 69 at boot. The log is how
 | Exit | Meaning | Look at |
 |---|---|---|
 | 0 | clean shutdown after SIGTERM | nothing |
-| 78 | configuration: a bad value, an agent folder that does not load, a store `DATABASE_URL` the process cannot serve | the log line: it names the variable. The store's reasons are in [the exit-78 table](../reference/errors.md#the-stores-exit-78-reasons) |
+| 78 | configuration: a bad value, an agent folder that does not load, a store `DATABASE_URL` the process cannot serve | the log line: it names the variable. The store's reasons are in [the exit-78 table](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#the-stores-exit-78-reasons) |
 | 69 | a dependency was unreachable at boot (Postgres, MongoDB, SQLite) | the database pod and the network policy |
 | 71 | the OS refused: a port that cannot bind, a directory that cannot be made | the pod's `LISTEN_ADDR` and its volumes |
 | 70 | a half of the process stopped, a panic or an internal error | the log line `adam-coder failed` |

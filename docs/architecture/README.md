@@ -16,7 +16,7 @@ nothing true to say yet has no file.
 
 ## When each section was checked
 
-Sections 1, 5, 6, 7 and 8 hold the text of the former `docs/architecture.md`, moved on 2026-12-03 without a change.
+Sections 1, 5, 6, 7 and 8 hold the text of the former [`docs/architecture.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md), moved on 2026-12-03 without a change.
 That page said: Everything here describes the code as built; third-party claims are marked *verified* or
 *unverified*. The move did not check them again. Section 3 was written on 2026-12-03 from the pages it links.
 The glossary was last changed before the move.

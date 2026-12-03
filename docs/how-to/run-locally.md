@@ -67,7 +67,7 @@ real model, add `-f dev/compose.real-model.yaml`: [Try the agents](../tutorials/
 
 Say "hi" to either agent and it greets you from its own instructions. The other scenarios (a scratch project,
 a second repository, a repository created on request, a GitHub App) are scripts:
-[Testing](testing.md#end-to-end-scenarios). A run's commands run in the coder's own container; on
+[Testing](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md#end-to-end-scenarios). A run's commands run in the coder's own container; on
 Kubernetes a repository's own environment is a run pod of its image ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md)).
 
 ## Change what an agent says
@@ -104,7 +104,7 @@ halves. All variables: [Environment](../reference/environment.md). Against a rea
 live smoke test in the [coder README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#live-smoke-test-manual-not-run-in-ci).
 
 With no database server at all, use `export DATABASE_URL=sqlite:///tmp/adam.sqlite` and `ROLE=all`: the
-file holds one process, and a second one is refused ([store adapters](../reference/store-adapters.md#sqlite)).
+file holds one process, and a second one is refused ([store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#sqlite)).
 The model and GitHub variables are still needed by a role that runs workers.
 
 How a *live* model behaves with these instructions is *unverified*: the mocks prove what the model is sent, not
@@ -117,4 +117,4 @@ what it says.
 | the container exits 78 | a configuration or agent-folder problem; the log names the variable or `path:line` |
 | the container exits 69 | Postgres is not reachable yet or at all |
 | `401` on every call | a missing or wrong `Authorization: Bearer dev-token` (no token means no server, by design) |
-| the model mock answers `404 off_script` | a request left the scripted model's script, on purpose, so a run that wanders fails loudly; see [scripted models](../reference/dev-stack.md#scripted-models) |
+| the model mock answers `404 off_script` | a request left the scripted model's script, on purpose, so a run that wanders fails loudly; see [scripted models](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/dev-stack.md#scripted-models) |

@@ -37,4 +37,4 @@ name? None of `bin/` does today (*verified 2026-11-27*: no `Plugin`, `HookSet` o
 `bin/`), so a folder served by `adam-agent` or `adam-coder` exits 78 on any entry, and the only
 in-tree plugin type, `adam-plugin`'s `Audit`, is registered by a host. When a binary starts registering
 one, this page, `docs/reference/agent-files.md`, `docs/how-to/write-an-agent.md`, the
-`adam-agent-folder` skill and `docs/reference/parity.md` row 28 all change together.
+`adam-agent-folder` skill and [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) row 28 all change together.

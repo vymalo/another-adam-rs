@@ -26,7 +26,7 @@ afterwards, byte-identical to the first write (vymalo/another-adam-rs#441, squas
 
 ## `start.config` of `child-sessions/v1` (ADR 0054)
 
-For people: [the `start.config` paragraph](../../../docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
+For people: [the `start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
 page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the nine members (seven numbers, and
 `tools` and `denyTools` as lists of non-blank strings) and calls the one `SessionBounds::admit` the model's tool calls;
 `put_header` writes `vymalo.session.tools` into every round a person starts, **over** the message's own context, and the loop
@@ -53,7 +53,7 @@ reads the lists from the round's session header first (`crates/adam-llm-agent/sr
 
 ## A session's `skills` (ADR 0054 decision 4, slice 7, `skills` half)
 
-For people: the same [`start.config` paragraph](../../../docs/reference/a2a-server.md#child-sessions-child-sessionsv1) — it
+For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) — it
 says `skills` is an option of the model's tools and not of `start.config` yet, and that `instructions` is taken by neither
 the front nor the tools.
 
@@ -90,7 +90,7 @@ the front nor the tools.
 
 ## `edit` of `child-sessions/v1` (ADR 0054 decision 11, slice 4)
 
-For people: [the `edit` paragraph](../../../docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the page
+For people: [the `edit` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the page
 above. `parse_edit` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads `metadata[URI].edit {config}` — one member,
 `config`, an object of the same camelCase options `start.config` takes, where `null` is a **reset** — and refuses a message
 that asks two of `start`, `close` and `edit`. `asked` answers `Asked::Edit {patch}`, `submit_child` passes it to
