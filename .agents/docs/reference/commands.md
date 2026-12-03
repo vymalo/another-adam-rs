@@ -64,11 +64,16 @@ coder workflow bumps it.
 
 ## The stronger tests (ADR 0095, T5)
 
-* `sh tools/stronger-tests.sh [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
+* `sh tools/stronger-tests.sh [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|redis|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
   --features <crate>/stronger -E 'binary(~stronger_)'`. It sets `ADAM_TEST_REQUIRE_DB=1`, one `ADAM_TEST_SEED` for every adapter (printed with the counts
   and the replay line before the run), and the counts of the mode (quick: 256 sequences of 20 operations, 20 race rounds; full: 4096, 80, 200; deep: 8192, 120, 600, and it
   raises the fault sweep's and the skew profiles' own caps: `ADAM_TEST_FAULT_SCRIPTS=32`, `ADAM_TEST_FAULT_MAX_OPS=60`, `ADAM_TEST_SKEW_CASES=2048`).
   `CARGO_TOOLCHAIN=+x.y.z` selects a toolchain. Profile `stronger` in `.config/nextest.toml`: `retries = 0`, `fail-fast = false`, the sweep group.
+* Memory ports (ADR 0095, T6): feature `stronger` of `adam-memory-testkit` (models, generators, `memory_properties!`, `si_memory_properties!`,
+  `evidence_properties!`, `memory_races!`, `si_memory_races!`, `evidence_races!`, `stronger::mutants`), `adam-memory` (the folder),
+  `adam-store-postgres` and `adam-store-mongodb` (their `stronger` feature now enables `memory`, target `stronger_memory`) and `adam-memory-redis` (`stronger_memory`).
+  `--only memory` runs `adam-store-testkit`, `adam-memory-testkit` and `adam-memory`; `--only redis` needs `ADAM_TEST_REDIS_URL`, a service of the `stronger` job. The
+  models keep the cause pool under twice the bound (MongoDB drops the oldest retired lesson past that, by design). Check: `stronger_mutations` must fail on `AfterTheWrite` and `CheckThenWrite`.
 * `--only faults` (ADR 0095, T3b) is the wire faults and the kills: `-E 'binary(=stronger_proxy_faults) | binary(=stronger_kills)'` on the PostgreSQL and MongoDB crates, with
   `ADAM_TEST_REQUIRE_TOXIPROXY=1`. Every other selection adds `& !(...)` so the default run never touches a proxy or kills a container. It needs
   `ADAM_TEST_TOXIPROXY_URL`, `ADAM_TEST_POSTGRES_CONTAINER`, `ADAM_TEST_MONGODB_CONTAINER` and, when toxiproxy does not see the databases at the address the tests use,

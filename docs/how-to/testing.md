@@ -29,15 +29,29 @@ testkit or the runtime's commit and lease paths:
 docker compose up -d --wait
 export ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_test
 export ADAM_TEST_MONGODB_URI=mongodb://127.0.0.1:27017
+export ADAM_TEST_REDIS_URL=redis://127.0.0.1:6379
 sh tools/stronger-tests.sh            # --quick, the default: 256 sequences, 20 race rounds
 sh tools/stronger-tests.sh --full     # the counts `main` runs: 4096 sequences, 200 rounds
 sh tools/stronger-tests.sh --deep     # the nightly run: 8192 sequences, 600 rounds, 32 fault scripts
 sh tools/stronger-tests.sh --only postgres
+sh tools/stronger-tests.sh --only redis
 ```
 
 The script needs `cargo-nextest` and, for each adapter you select, its database variable (a missing one fails, it does not skip).
 It picks a seed, prints it first, and prints the line that replays the run. `ADAM_TEST_SEED`, `ADAM_TEST_CASES`,
 `ADAM_TEST_MAX_OPS`, `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` override the mode.
+
+### The memory ports
+
+The three memory ports (`Memory`, `SiMemory`, `Evidence`) have the same two suites (ADR 0095, slice T6). A **model** of each port,
+written from its contract, is played against the adapter on random sequences (three lessons per audience, three problems per
+scope, four evidence records per scope, so a sequence meets every limit), and a **race** case per invariant starts 32 writers
+on two handles of one store, with fewer connections than workers. The one that matters most: **an audience never serves more lessons
+than its limit**, and the writers told they won are exactly the lessons served, on the in-process reference, PostgreSQL, MongoDB
+and Redis. `--only memory` runs the in-process references and the in-folder L1; `--only postgres`, `--only mongodb` and
+`--only redis` add their adapter's `Memory`. The testkit's own tests run the suites against adapters that check a limit after the write
+or in a step of their own, and assert they fail. One folder belongs to one process: two `FolderSiMemory` over one directory can
+exceed their limits.
 
 ### The performance budgets
 

@@ -106,6 +106,12 @@ Every test process writes under its own key prefix, so a run never reads a previ
 by `recall` and `retire` before any connection (that case needs no Redis and runs with no URL
 configured).
 
+## Tests: the memory model and races (ADR 0095, T6)
+
+`tests/stronger_memory.rs` (feature `stronger`, needs `ADAM_TEST_REDIS_URL`; a missing one fails under `ADAM_TEST_REQUIRE_DB=1`) plays random sequences of
+`RedisMemory` against the reference model of `Memory` and starts 32 writers on two adapters (the audience limit, the last free slot, a retried record, a record
+against a retire, concurrent retirements, two scopes). `sh tools/stronger-tests.sh --only redis` runs it.
+
 ## A new required method
 
 `Memory` is a port: a new required method breaks every implementer. Say so in the pull request and

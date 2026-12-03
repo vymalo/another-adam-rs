@@ -880,6 +880,7 @@ dependencies = [
  "adam-error",
  "adam-memory",
  "async-trait",
+ "proptest",
  "tokio",
 ]
 

@@ -206,6 +206,48 @@ milliseconds after the epoch, and `evidence_draft(&audience, l1_scope, root_caus
 from five runs and three conversations, three successful last outcomes, observed between `at(1_000)` and
 `at(2_000)`, with a remedy).
 
+## The stronger tests (feature `stronger`)
+
+Behind the cargo feature `stronger` (off by default: a pull request builds none of it) the testkit holds the property and
+race suites of ADR 0095, slice T6, for the three ports. They are in `adam_memory_testkit::stronger`; the commands are
+`sh tools/stronger-tests.sh --only memory` (and `redis`, `postgres`, `mongodb`, which add their adapters' memory suites).
+
+| Port | Model | Property macro | Race macro |
+|---|---|---|---|
+| `Memory` (L2) | `stronger::lessons::Model` | `memory_properties!(make[, available])` | `memory_races!(make[, available])` |
+| `SiMemory` (L1) | `stronger::problems::Model` | `si_memory_properties!(make[, available])` | `si_memory_races!(make[, available])` |
+| `Evidence` | `stronger::evidence::Model` | `evidence_properties!(make[, available])` | `evidence_races!(make[, available])` |
+
+`make` is the function the conformance macro of the same port takes. The model is a few hundred lines of plain Rust written
+from the port's contract, **not** from an in-process adapter. A property plays `ADAM_TEST_CASES` random sequences
+(`ADAM_TEST_MAX_OPS` operations each) against the adapter and the model, compares every answer, and compares the whole state at
+the end; a failing sequence is shrunk and printed with its seed and replay line (`ADAM_TEST_SEED=<seed> ADAM_TEST_CASES=1`).
+The properties write with small bounds (three lessons per audience, three problems per scope, three attempts per problem, four
+evidence records per scope) so a sequence meets every limit, and with refused texts, retries, revivals, observations, sweeps and
+two scopes on one store. A time the adapter chooses is not predicted: the runner checks that it is stable and ordered, and a
+sweep cuts at a recording time it has learned.
+
+A race case starts `ADAM_TEST_RACE_WORKERS` writers (32) behind a barrier, on two handles of one store, for
+`ADAM_TEST_RACE_ROUNDS` rounds (20); build each handle with fewer connections than workers. The cases, one per invariant:
+
+| Port | Case | Invariant |
+|---|---|---|
+| `Memory` | `the_audience_limit_holds_under_writers` | exactly the bound's worth of writers win, the rest are `AudienceFull`, the audience serves the winners' lessons |
+| `Memory` | `the_last_slot_goes_to_one_writer_when_a_new_lesson_and_a_revival_race` | a revival and a new lesson share one free slot |
+| `Memory` | `a_retried_record_lands_once_under_writers` | one key is one lesson with one creation time |
+| `Memory` | `a_record_and_a_retire_leave_one_lesson_in_one_state` | the lesson survives whole and is retired by the next retire |
+| `Memory` | `concurrent_retirements_answer_one_record` | a retirement is stamped once |
+| `Memory`, `SiMemory`, `Evidence` | `two_scopes_racing_never_cross` | each configured scope holds its own bound |
+| `SiMemory` | `the_scope_limit_holds_under_writers`, `the_attempt_limit_holds_under_writers` | problems per scope and attempts per problem |
+| `SiMemory` | `a_retried_record_lands_once_under_writers`, `the_first_observation_is_the_record_under_writers` | an attempt id is one attempt, observed once |
+| `Evidence` | `the_scope_limit_holds_under_writers`, `a_resubmission_replaces_whole_under_writers` | records per scope; a record is one writer's evidence, never a mix |
+
+`stronger::mutants` holds the adapters the suites must reject (`MutantMemory`, `MutantSiMemory`, `MutantEvidence`, each over
+an in-process reference with no bound of its own): `Mutation::AfterTheWrite` writes, then counts, and a write that went over
+stays written; `Mutation::CheckThenWrite` counts, pauses, then writes. `tests/stronger_mutations.rs` runs the properties and
+the races against them and asserts they fail (the properties catch the first; only the races catch the second).
+`tests/stronger_properties.rs` and `tests/stronger_races.rs` run the suites against the in-process references.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory-testkit/README.md):

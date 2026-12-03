@@ -10,7 +10,7 @@ rust-version.workspace = true
 
 [features]
 # ADR 0095, T1 and T3: the property, concurrency and fault suites against the reference model (`tests/stronger_*.rs`). Off by default.
-stronger = ["adam-store-testkit/stronger"]
+stronger = ["adam-store-testkit/stronger", "memory", "adam-memory-testkit/stronger"]
 # The L2 memory adapter (`PgMemory`, ADR 0081): the `Memory` port over this database.
 memory = ["dep:adam-memory"]
 # The pgmq write path (ADR 0094 decision 3, slice Q1): the commit and the journal append as
@@ -52,6 +52,10 @@ uuid.workspace = true
 # failing (`clippy --all-targets` builds every test target, whatever the features).
 [[test]]
 name = "stronger_properties"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_memory"
 required-features = ["stronger"]
 
 [[test]]

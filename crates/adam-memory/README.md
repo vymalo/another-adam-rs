@@ -110,6 +110,13 @@ in-process L1, evidence and lessons).
 
 The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound and `WilsonLowerBound` against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
 
+## Tests: the stronger suites (ADR 0095, T6)
+
+Feature `stronger`: `tests/stronger_properties.rs` plays random sequences of `FolderSiMemory` against the reference model of `SiMemory`, and
+`tests/stronger_races.rs` starts 32 writers on one folder (the scope limit, the attempt limit, a retried record, one observation, two scopes).
+**A folder belongs to one process**: its gate is the adapter's own, so two `FolderSiMemory` over one directory (two processes) can exceed `problems_per_scope`
+and lose one writer's attempt to another's; the races use one adapter. `sh tools/stronger-tests.sh --only memory` runs them.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md):

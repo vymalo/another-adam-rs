@@ -104,6 +104,8 @@ pub mod doubles;
 mod pass;
 mod promotion;
 mod reviewer;
+#[cfg(feature = "stronger")]
+pub mod stronger;
 
 /// Re-exported for `promotion_pass_conformance!`, which names the deferral a judge's "not now" is.
 pub use adam_memory::Deferral;
