@@ -14,6 +14,7 @@ Part of the [bench guide](../README.md).
 | `bench/lib/scripted-model.mjs` | an OpenAI-compatible server for the tests |
 | `bench/lib/stats.mjs` | Wilson intervals, the exact McNemar test, a seeded bootstrap |
 | `bench/lib/report.mjs` | the report |
+| `bench/lib/urgency.mjs` | urgency and mechanism of a call, and the report's table per mechanism |
 | `bench/lib/numbers.mjs` | the figures from the ledger (`bench numbers`): the three the faster-coder epic rests on, `read_output` calls and input tokens per task, the comparison of two ledgers on the tasks both finished (`--against`, ADR 0090 decision 5), and what the ledger cannot answer ([NUMBERS.md](../NUMBERS.md)) |
 | `bench/lib/toml.mjs` | the TOML subset of `task.toml` |
 | `bench/lib/task.mjs` | the task format and its validator |

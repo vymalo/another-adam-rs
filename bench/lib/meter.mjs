@@ -26,6 +26,7 @@ import https from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
 import { readKey } from './config.mjs';
 import { estimateInputTokens, settleCall, worstCase } from './cost.mjs';
+import { servedBy } from './urgency.mjs';
 
 export const MAX_OUTPUT_TOKENS = 8192;
 const PATH = /^\/r\/([A-Za-z0-9_-]{16,128})\/v1\/chat\/completions$/;
@@ -320,7 +321,8 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
       // What was sent, for the report: the effective reasoning setting (the arm's fragment wins over the agent's own, which is kept
       // too), the size of the request and how many tools it offered.
       const sent = { effort: prepared.body.reasoning_effort ?? null, askedEffort: parsed.reasoning_effort ?? null, bytes: payload.length, tools: Array.isArray(prepared.body.tools) ? prepared.body.tools.length : 0, prompt: promptId(prepared.body) };
-      ledger.append({ ...base, phase: 'pending', worstMicro, stream: prepared.stream, ...sent });
+      const served = servedBy(config.urgency, prepared.stream);
+      ledger.append({ ...base, phase: 'pending', worstMicro, stream: prepared.stream, ...sent, urgency: served.urgency, mechanism: served.mechanism, ...(served.note ? { note: served.note } : {}) });
     } catch {
       book.endCall(run.id, worstMicro, 0);
       return sendJson(res, 500, { error: { message: 'ledger unavailable' } });
