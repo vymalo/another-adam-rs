@@ -1,7 +1,8 @@
 # Architecture decisions
 
 The decisions behind adam-rs are ADRs, one per decision. The maintainers keep them in their private context
-repository. ADR 0048 is the exception: it stays in this repository, in `docs/decisions/`.
+repository. The bench's tests read the statements of ADR 0048 that they check from
+[`bench/decision-0048.json`](../../bench/decision-0048.json).
 
 This page lists each ADR by number and title. The text of each ADR up to 2026-12-03 is in this repository's history,
 at commit `1b32453f`, in [`docs/decisions/`](https://github.com/vymalo/another-adam-rs/tree/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions).
@@ -51,7 +52,7 @@ at commit `1b32453f`, in [`docs/decisions/`](https://github.com/vymalo/another-a
 | 0045 | A subagent can run in the background as a session the parent and the person talk to again |
 | 0046 | The operator lives in the platform repository |
 | 0047 | adam-rs can be embedded in an application |
-| 0048 | [A benchmark harness for adam-coder and OpenCode](../decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md) |
+| 0048 | A benchmark harness for adam-coder and OpenCode |
 | 0049 | The tool calls of a turn run at the same time |
 | 0050 | Hooks around the agent loop, compiled first and programs second |
 | 0051 | A NUL is stored as the replacement character |

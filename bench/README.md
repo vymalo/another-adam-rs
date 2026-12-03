@@ -2,7 +2,7 @@
 
 Runs the same tasks through two agents, `adam-coder` and OpenCode, on one model in two arms, grades the results
 in a pristine image and reports pass rates with intervals and what they cost. Decision and shape:
-[ADR 0048](../docs/decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md).
+[ADR 0048](https://github.com/vymalo/another-adam-rs/blob/d825e79f5c4d0424a51da044d2bb9313adff8765/docs/decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md).
 
 **Built (pull requests 1 to 4 of 4):** the meter, the cost and the cap, the ledger, the configuration and its
 guards, the statistics and the report; the task sources (public and own), the statement lint, selection, the
