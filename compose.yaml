@@ -45,7 +45,7 @@ services:
 
   mongodb:
     # Standalone mongod is enough: the store uses no multi-document transactions.
-    image: mongo:7
+    image: mongo:8.0
     ports: ["127.0.0.1:${MONGODB_PORT:-27017}:27017"]
     volumes:
       - mongodb-data:/data/db

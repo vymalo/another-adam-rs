@@ -24,10 +24,29 @@ A message names an image by reference and never holds its bytes (ADR 0044).
 | `ContentPart::Image(ImageRef)` | an image in a user or assistant message. `ImageRef { sha256, media_type, bytes, width, height, name?, origin }`; `ContentPart::as_text` of one is `""` |
 | `ImageOrigin` | `Person`, `Workspace`, `Mcp`: **closed** on purpose, so a new origin fails to compile wherever a deployment's allowed sources are checked |
 | `Message::Tool { images }` | the images a tool returned (default empty, not serialized while empty: a history with no image is the same bytes as before, and an older journal decodes). `Message::images()`, `tool_result_with_images`, `user_with_images` |
+| `ModelRequest::urgency` (`Urgency`, default `Interactive`, left out of the JSON then) | how long the call may wait (ADR 0098): a client that serves a lazier level answers it by its mechanism (the Responses client's background mode for `Deferred`), any other refuses it with class `Unsupported`; resolve it with `resolve` first |
 | `ModelRequest::image_data` (`ImageData`) | the bytes of the images `messages` name, by SHA-256, **never serialized**: the agent loop fills it inside the step that calls the model. `Debug` says how many, never the bytes. A reference with no entry is sent as `ImageRef::missing_line()` |
 | `ModelClient::input_modalities(model) -> InputModalities` | what the deployment declared the model of that alias can read: text only by default, never guessed from a name (`InputModalities::images: Option<ImageLimits { max_bytes, max_count, max_side, sources }>`, `#[non_exhaustive]`). `Arc<T>` forwards it. `MockModel::seeing_images(limits)` |
 
 **Breaking** for code that builds or matches these types: `ContentPart` gains a variant, `Message::Tool` a field and `ModelRequest` fields (`..Default::default()` or `..` fixes a literal or a pattern); `ModelRequest::messages` is an `Arc<Vec<Message>>` where it was a `Vec<Message>` (reads are unchanged through `Deref`, an append is `Arc::make_mut`, and a literal needs `.into()`), which is a breaking change to a public field; `ModelClient` gains a provided method, so no implementer breaks.
+
+## Jobs (ADR 0098, slice D3)
+
+A call that may take minutes to a day is a **job** a run parks on, not a future it holds open.
+
+| Item | What |
+|---|---|
+| `ModelClient::jobs() -> Option<&dyn ModelJobs>` | provided, `None` by default (no implementer breaks); `Arc<T>` forwards it, and so must every wrapper (as `serves`). A client whose `serves` lists a mechanism other than the stream should return `Some` |
+| `ModelJobs::submit(&JobKey, ModelRequest) -> JobId` | hand the request to the provider and return its id as soon as it is accepted; the key is derived from the call (`JobKey::for_call(run, turn)`), so a provider that honours it makes no second job |
+| `ModelJobs::find(&JobKey, &JobScope) -> Option<JobId>` | provided, `None`: the job a submit under that key made, for a provider that can look it up (`MechanismSupport::lookup_by_key`) |
+| `ModelJobs::poll(&JobId, &JobScope) -> JobPoll` | **one** look: `Pending { poll_after }`, `Done(ModelResponse)` (the answer a synchronous call returns) or `Cancelled` (closed on purpose: no `_` arm). A job that ended in failure is `Err`, classed as the same failure of a call; an unknown id is `ModelError::NotFound` (class `NotFound`) |
+| `ModelJobs::cancel(&JobId, &JobScope)` | idempotent; an unknown id is `NotFound` |
+| `JobScope { model, run }` | what a poll or a cancel says to the endpoint beside the id: they are requests to the same gateway, bound to the same run and signed like a call, so the run cannot be left out (a deviation from the ADR's sketch, which gave the id alone) |
+| `MockJobs`, `MockModel::with_jobs(Arc<MockJobs>)` | an in-memory provider: `finish_text`, `fail`, `hang_after_accept_once` (a submit the provider accepted and nobody heard of), `idempotent_submit`, `found_by_key`, and the counts `submits`, `created`, `finds`, `polls`, `cancels` |
+
+Nothing in a job waits and dropping a future never cancels one: the caller owns the wait (the agent loop's journaled
+park, [`adam-llm-agent`](../adam-llm-agent/README.md)). `ModelError` gains `NotFound` (it is `#[non_exhaustive]`).
+The suite every adapter passes is `model_jobs_conformance!` in [`adam-model-testkit`](../adam-model-testkit/README.md).
 
 ## Per-model profiles
 

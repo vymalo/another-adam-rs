@@ -18,8 +18,8 @@
 //      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page, and
 //   8. CLAUDE.md is within the context budget (ADR 0100): the aa-context-budget skill's script, `--strict`.
 //   9. every Markdown page is at most 2,400 words (`wc -w`), a ten-minute read (the owner, 2026-12-03). Not counted:
-//      changelogs, licences, an agent's own files (a folder named `agent/`), the bench's task statements and the
-//      fixtures of tests; and the pages listed in LONG_PAGES, which a test reads whole and a later change splits.
+//      changelogs, licences, the bench's task statements, the fixtures of tests, and the files named in NOT_PAGES,
+//      each with its reason.
 // Usage (from the repo root):  npm --prefix tools/docs-check ci && node tools/docs-check/check-docs.mjs
 // Exits 1 on any failure, listing file:line for each.
 import { spawnSync } from 'node:child_process';
@@ -320,22 +320,23 @@ if (!fs.existsSync(path.join(root, budgetScript))) {
   if (budget.status !== 0) failures.push(`context budget:\n${(budget.stdout + budget.stderr).trim()}`);
 }
 
-// Rule 9: a page is a ten-minute read at most. The pages a test reads whole wait for a change that moves the test too.
+// Rule 9: a page is a ten-minute read at most. A file listed in NOT_PAGES is Markdown that no person reads as a page.
 const MAX_WORDS = 2400;
-const LONG_PAGES = new Set([
-  'bench/README.md', // bench/test/docs*.test.mjs
-  'docs/decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md', // the same tests
-  'docs/reference/environment.md', // bin/*/tests/config_schema.rs, bin/adam-coder/tests/config_table.rs
+const NOT_PAGES = new Map([
+  [
+    'bin/adam-coder/agent/instructions.md',
+    "the coder's runtime system prompt (its agent folder's instructions): the binary and bench/lib/shared-prompt.mjs read it, no person reads it as a page",
+  ],
 ]);
 const notAPage = (rel) =>
+  NOT_PAGES.has(rel) ||
   /(^|\/)(CHANGELOG|LICEN[CS]E)[^/]*$/.test(rel) ||
-  /(^|\/)agent\//.test(rel) ||
   /^bench\/tasks\//.test(rel) ||
   /(^|\/)(fixtures?|golden|seed)\//.test(rel);
 let pagesCounted = 0;
 for (const file of markdownFiles(root)) {
   const rel = path.relative(root, file).split(path.sep).join('/');
-  if (notAPage(rel) || LONG_PAGES.has(rel)) continue;
+  if (notAPage(rel)) continue;
   pagesCounted++;
   const count = fs.readFileSync(file, 'utf8').split(/\s+/).filter(Boolean).length;
   if (count > MAX_WORDS) failures.push(`${rel}: ${count} words, over ${MAX_WORDS}: split it, or move the long form out (.agents/docs/how-to/write-these-docs.md)`);

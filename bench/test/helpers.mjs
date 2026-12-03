@@ -34,3 +34,18 @@ export function fakeRepo(t) {
   fs.mkdirSync(path.join(dir, '.git'));
   return dir;
 }
+
+const BENCH = path.join(path.dirname(new URL(import.meta.url).pathname), '..');
+
+/** The bench's guide as one text: `bench/README.md`, then its pages in `bench/docs/`, by file name. */
+export function benchDocs() {
+  const dir = path.join(BENCH, 'docs');
+  const pages = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.md')).sort() : [];
+  return [path.join(BENCH, 'README.md'), ...pages.map((f) => path.join(dir, f))].map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+}
+
+/** The statements of ADR 0048 that the tests check, as one text: every string of `bench/decision-0048.json`. */
+export function decision0048() {
+  const strings = (v) => (typeof v === 'string' ? [v] : Object.values(v ?? {}).flatMap(strings));
+  return strings(JSON.parse(fs.readFileSync(path.join(BENCH, 'decision-0048.json'), 'utf8'))).join('\n');
+}

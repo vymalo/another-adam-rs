@@ -22,6 +22,34 @@ git config core.hooksPath .githooks       # once per clone: the local hooks (Con
 Tests that need a database skip when their variable is unset and fail under `ADAM_TEST_REQUIRE_DB=1`; CI sets it. MSRV is `rust-version` in `Cargo.toml` (CI job `msrv`). Database suites need `ADAM_TEST_POSTGRES_URL` and
 `ADAM_TEST_MONGODB_URI`. The CI jobs are the reference: `.github/workflows/ci.yml` and `coder.yml`.
 
+## The live probe
+
+For people: [Testing](../../../docs/how-to/testing.md#live-probe).
+
+```sh
+cargo build -p adam-agent && dev/live-probe.sh     # targets from PROBE_* variables; none set = skipped, exit 0
+```
+
+* **What drives what.** `dev/live-probe.sh` starts `adam-agent` (`ADAM_AGENT_BIN`, else `PATH`, else `target/{release,debug}`)
+  once per target and model, on `dev/agents/probe/agent`, with `DATABASE_URL=sqlite://` in a temp dir, `MODEL_WIRE` set to
+  `anthropic`, `chat` or `responses`, and `MODEL_INPUT_MODALITIES=text,image` only for the image turn's model. It sends
+  `SendStreamingMessage` with `usage/v1` activated; the image is an A2A `raw` part (a 111-byte red PNG).
+* **Evidence read from the stream.** The final state `TASK_STATE_COMPLETED`; a non-empty answer; the `usage/v1` reports
+  (`call`, `inputTokens`, `outputTokens`) with a tool turn needing at least two; the step line `Write the plan: done` for
+  `plan_work` (`crates/adam-ui/src/plan.rs`). If adam renames that step title, the tool check fails: change both.
+* **Secrets.** The key reaches the child only through `export` inside a subshell that first unsets every `PROBE_*` variable;
+  `adam-agent` is non-dumpable. Nothing is written to disk. `GITHUB_STEP_SUMMARY` gets a table with no keys.
+* **Mocks.** `dev/wiremock/mock-openai/mappings/probe.json` scripts all three wires (streamed only: the agent streams): the
+  `plan_work` call (keyed on the probe's prompt text "Call the plan_work tool"), the answer after a tool result, an image
+  turn (keyed on an image part in the request) and, for Chat Completions, a text answer. It was run green on 2026-12-03.
+* **Workflow.** `.github/workflows/live-probe.yml`: weekly cron and `workflow_dispatch`, job guarded by
+  `github.ref == 'refs/heads/main'`, `contents: read`, builds `adam-agent` then runs the script; no target configured is a
+  green skip. actionlint 1.7.7 passes with no ignore.
+* **Third-party facts.** Model id `claude-haiku-5-5` as the default is *unverified* (taken from the owner's request, 2026-12-03;
+  not checked against Anthropic's model list). That llama.cpp's server speaks `POST /v1/chat/completions` with tool calls and
+  image parts for a vision model is *unverified*; whether it also serves `/v1/responses` is *unverified*, which is why the
+  default wire is `chat` and `responses` is opt-in.
+
 ## Commits and pull requests
 
 Use Conventional Commits (`feat(scope): ...`, `fix`, `docs`, `test`). The coder workflow writes
@@ -36,17 +64,20 @@ coder workflow bumps it.
 
 ## The stronger tests (ADR 0095, T5)
 
-* `sh tools/stronger-tests.sh [--quick|--full] [--only memory|sqlite|postgres|mongodb|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
+* `sh tools/stronger-tests.sh [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
   --features <crate>/stronger -E 'binary(~stronger_)'`. It sets `ADAM_TEST_REQUIRE_DB=1`, one `ADAM_TEST_SEED` for every adapter (printed with the counts
-  and the replay line before the run), and the counts of the mode (quick: 256 sequences of 20 operations, 20 race rounds; full: 4096, 80, 200).
+  and the replay line before the run), and the counts of the mode (quick: 256 sequences of 20 operations, 20 race rounds; full: 4096, 80, 200; deep: 8192, 120, 600, and it
+  raises the fault sweep's and the skew profiles' own caps: `ADAM_TEST_FAULT_SCRIPTS=32`, `ADAM_TEST_FAULT_MAX_OPS=60`, `ADAM_TEST_SKEW_CASES=2048`).
   `CARGO_TOOLCHAIN=+x.y.z` selects a toolchain. Profile `stronger` in `.config/nextest.toml`: `retries = 0`, `fail-fast = false`, the sweep group.
 * `--only faults` (ADR 0095, T3b) is the wire faults and the kills: `-E 'binary(=stronger_proxy_faults) | binary(=stronger_kills)'` on the PostgreSQL and MongoDB crates, with
   `ADAM_TEST_REQUIRE_TOXIPROXY=1`. Every other selection adds `& !(...)` so the default run never touches a proxy or kills a container. It needs
   `ADAM_TEST_TOXIPROXY_URL`, `ADAM_TEST_POSTGRES_CONTAINER`, `ADAM_TEST_MONGODB_CONTAINER` and, when toxiproxy does not see the databases at the address the tests use,
   `ADAM_TEST_POSTGRES_UPSTREAM` / `ADAM_TEST_MONGODB_UPSTREAM`; the nextest groups `store-faults-postgres` and `store-faults-mongodb` run one test of a database at a time.
-* `.github/workflows/stronger.yml`: triggers `push` to `main` and `fix/tests/**` (`paths-ignore` docs and `*.md`) and `workflow_dispatch`
-  (input `issue`). Jobs: `seed` (one seed for the run), `stronger` (matrix: all adapters on MongoDB 8.0; the MongoDB adapter on 5.0; PostgreSQL 18.7 by digest as
-  `ci.yml`), `budgets`, `faults` (its own PostgreSQL, MongoDB 8.0 and toxiproxy 2.13.0 by `docker run`, host network for toxiproxy, 40 minutes), `issue`. Group `stronger-<ref>`: `fix/tests/**` cancels the superseded run, `main` does not (GitHub still replaces a *pending* run, ADR 0084).
+* `.github/workflows/stronger.yml`: triggers `push` to `main` and `fix/tests/**` (`paths-ignore` docs and `*.md`), `workflow_dispatch`
+  (input `issue`), and `schedule` (`17 2 * * *`, `main`): the nightly run is `--deep`, its `stronger` legs may take 180 minutes (45 for a push), its group
+  is `stronger-deep` (a push never replaces it), and it reports to an issue of its own, `the deep stronger tests are red on main`, whose last-green link
+  looks only at earlier nightly runs. Jobs: `seed` (one seed for the run), `stronger` (matrix: all adapters on MongoDB 8.0; the MongoDB adapter on 5.0; PostgreSQL 18.7 by digest as
+  `ci.yml`), `budgets`, `faults` (its own PostgreSQL, MongoDB 8.0 and toxiproxy 2.13.0 by `docker run`, host network for toxiproxy; 40 minutes for a push, 120 for the nightly `--deep` run, which also takes `ADAM_TEST_PROXY_SCRIPTS=8`), `issue`. Group `stronger-<ref>`: `fix/tests/**` cancels the superseded run, `main` does not (GitHub still replaces a *pending* run, ADR 0084).
 * The `issue` job runs on `main` (and on a dispatch with `issue: true`, a dry run on any ref) when `stronger` is `success` or `failure`, never `cancelled`; a `fix/tests/**`
   push never opens or closes an issue. Title `the stronger tests are red on <ref>`, found by its exact title; a red run opens it or comments on it with the run, the seed
   and a compare link from the last green run of the workflow on that ref; a green run closes it. No group of its own: the workflow's `stronger-<ref>` group runs one run of a ref at a time, so two reports never interleave; `issues: write` on that job only.

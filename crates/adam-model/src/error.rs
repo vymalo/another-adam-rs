@@ -93,6 +93,13 @@ pub enum ModelError {
         /// What was asked and what is missing.
         message: String,
     },
+    /// A job the provider does not know (an id that was never issued, or that expired): polling it
+    /// again never helps ([`ModelJobs`](crate::ModelJobs)).
+    #[error("unknown model job: {message}")]
+    NotFound {
+        /// What was looked for.
+        message: String,
+    },
     /// No connection to the endpoint could be made (refused, no route, a name that does not
     /// resolve): not a timeout, not a stream cut off. Retryable, so a short drop costs seconds.
     #[error("the model endpoint could not be reached")]
@@ -128,6 +135,13 @@ impl ModelError {
     /// A call no mechanism can serve ([`Unsupported`](Self::Unsupported)).
     pub fn unsupported(message: impl Into<String>) -> Self {
         Self::Unsupported {
+            message: message.into(),
+        }
+    }
+
+    /// A job the provider does not know ([`NotFound`](Self::NotFound)).
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::NotFound {
             message: message.into(),
         }
     }
@@ -179,6 +193,7 @@ impl Classify for ModelError {
             },
             Self::ModelLocked { .. } => ErrorClass::Rejected,
             Self::Unsupported { .. } => ErrorClass::Unsupported,
+            Self::NotFound { .. } => ErrorClass::NotFound,
         }
     }
 
@@ -221,6 +236,7 @@ mod tests {
             ModelError::ModelLocked { .. } => (ErrorClass::Rejected, false),
             ModelError::Unreachable { .. } => (ErrorClass::Transient, true),
             ModelError::Unsupported { .. } => (ErrorClass::Unsupported, false),
+            ModelError::NotFound { .. } => (ErrorClass::NotFound, false),
         }
     }
 
@@ -255,6 +271,7 @@ mod tests {
             },
             ModelError::unreachable(),
             ModelError::unsupported("no mechanism serves bulk"),
+            ModelError::not_found("job j1"),
         ]
     }
 

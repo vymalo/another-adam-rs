@@ -73,6 +73,18 @@ pub struct ModelRequest {
     /// image. A reference with no entry here is sent as its stand-in text.
     #[serde(skip)]
     pub image_data: ImageData,
+    /// How long this call may wait for its answer (ADR 0098). [`Urgency::Interactive`](crate::Urgency::Interactive) (the
+    /// default) streams or completes as before. A client that serves a lazier level
+    /// ([`ModelClient::serves`](crate::ModelClient::serves)) answers it by its mechanism: the
+    /// Responses client's background mode for [`Urgency::Deferred`](crate::Urgency::Deferred). A client that does not serve
+    /// the level refuses the call with class `Unsupported`; the caller [`resolve`](crate::resolve)s
+    /// first and asks for what was resolved.
+    #[serde(default, skip_serializing_if = "is_interactive")]
+    pub urgency: crate::Urgency,
+}
+
+fn is_interactive(urgency: &crate::Urgency) -> bool {
+    *urgency == crate::Urgency::Interactive
 }
 
 /// The body members a client owns: no extra body may set them.

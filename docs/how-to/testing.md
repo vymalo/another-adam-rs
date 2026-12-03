@@ -31,6 +31,7 @@ export ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_t
 export ADAM_TEST_MONGODB_URI=mongodb://127.0.0.1:27017
 sh tools/stronger-tests.sh            # --quick, the default: 256 sequences, 20 race rounds
 sh tools/stronger-tests.sh --full     # the counts `main` runs: 4096 sequences, 200 rounds
+sh tools/stronger-tests.sh --deep     # the nightly run: 8192 sequences, 600 rounds, 32 fault scripts
 sh tools/stronger-tests.sh --only postgres
 ```
 
@@ -125,6 +126,42 @@ defaults to a no-op. A new `Notifier` runs
 superuser, for its reconnect test). See [Store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend).
 
 :::
+
+## Live probe
+
+`dev/live-probe.sh` checks that each model wire still works end to end against a real model. It starts `adam-agent` on
+`dev/agents/probe/agent` for each target and asks it over A2A for three turns:
+
+| Turn | Passes when |
+|---|---|
+| text | the task completes with a non-empty answer |
+| tool | the model calls `plan_work`, adam runs it, and the model answers (two model calls) |
+| image | a small PNG goes in and the task completes (only for a target that can see) |
+
+On every turn adam's usage report (`usage/v1`) must be present with non-zero tokens. The probe checks the format, not the
+model: whether a model names the colour is a note, not a failure. Anthropic's endpoint is a request format, so a model behind
+an Anthropic-format proxy is a target too.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `PROBE_ANTHROPIC_KEY` | the key; unset skips the target | none |
+| `PROBE_ANTHROPIC_URL`, `PROBE_ANTHROPIC_MODEL` | the endpoint and model | `https://api.anthropic.com`, `claude-haiku-5-5` |
+| `PROBE_OPENAI_URL`, `PROBE_OPENAI_MODEL` | an OpenAI-compatible server (llama.cpp), with its `/v1`; either unset skips the target | none |
+| `PROBE_OPENAI_KEY` | its `--api-key`, if it has one | none |
+| `PROBE_OPENAI_VISION_MODEL` | the model for the image turn; unset skips that turn | none |
+| `PROBE_OPENAI_WIRE` | `chat`, `responses` or both, comma-separated: each is its own run | `chat` |
+
+Unverified (2026-12-03): the default Anthropic model id, and that llama.cpp serves tool calls, images and `/v1/responses` as the probe sends them (which is why `chat` is the default wire); the first real run settles it.
+
+Keys stay in the environment: the script never prints them or writes them to a file, and the agent it starts gets them in its
+own environment only. Each run is four model calls a target with all three turns (text 1, tool 2, image 1; three without the image turn) with a few hundred tokens each, so a run costs cents.
+
+Offline, point it at the compose mock (`docker compose up -d --wait mock-openai`, then
+`PROBE_ANTHROPIC_URL=http://127.0.0.1:8081 PROBE_ANTHROPIC_KEY=mock PROBE_OPENAI_URL=http://127.0.0.1:8081/v1 PROBE_OPENAI_WIRE=chat,responses`
+and `mock-probe` for every model variable); it is green with no key and no network. The workflow `live-probe.yml` runs it
+weekly and by hand, on `main` only, from the repository secrets `ADAM_PROBE_ANTHROPIC_KEY` and `ADAM_PROBE_OPENAI_KEY` and the
+variables `ADAM_PROBE_OPENAI_URL`, `ADAM_PROBE_OPENAI_MODEL` and `ADAM_PROBE_OPENAI_VISION_MODEL`; a target without them is
+skipped and the step summary says so. Agent page: [commands](../../.agents/docs/reference/commands.md#the-live-probe).
 
 ## Other checks
 

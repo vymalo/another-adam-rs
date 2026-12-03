@@ -11,6 +11,9 @@ on:
       - "docs/**"
       - ".agents/docs/**"
       - "**/*.md"
+  # The nightly deep run (owner's decision, 2026-12-03): larger counts than a push's --full, on `main` only.
+  schedule:
+    - cron: "17 2 * * *"
   workflow_dispatch:
     inputs:
       issue:
@@ -22,7 +25,8 @@ concurrency:
   # One group per ref. A branch's next push supersedes its running run (the cheap behaviour). `main` is never cancelled
   # while running; GitHub still replaces a *pending* run of `main` when a newer push joins the group (ADR 0084), so the
   # run that completes tests the newest commit and the issue names the commits since the last green one.
-  group: stronger-${{ github.ref }}
+  # The nightly deep run has a group of its own, so a push to `main` never replaces it while it waits.
+  group: stronger-${{ github.event_name == 'schedule' && 'deep' || github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/heads/fix/tests/') }}
 
 permissions:
@@ -45,7 +49,8 @@ jobs:
   stronger:
     needs: seed
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A push's --full fits 45 minutes; the nightly --deep runs about three times the cases.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 180 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +92,7 @@ jobs:
       - name: The stronger tests (seed ${{ needs.seed.outputs.seed }})
         run: |
           set -o pipefail
-          sh tools/stronger-tests.sh --full ${{ matrix.only }} 2>&1 | tee stronger.log
+          sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} ${{ matrix.only }} 2>&1 | tee stronger.log
       - name: Name the failing cases and the seed
         if: failure()
         run: |
@@ -173,7 +178,9 @@ jobs:
   faults:
     needs: seed
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # A push's --full fits 40 minutes. The nightly --deep runs four times the generated wire scripts (8, not 2) and the deep counts of
+    # the properties of the same suite files: 120 minutes.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 40 }}
     env:
       ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/adam_test
       ADAM_TEST_MONGODB_URI: mongodb://127.0.0.1:27017
@@ -182,6 +189,8 @@ jobs:
       ADAM_TEST_MONGODB_CONTAINER: faults-mongodb
       ADAM_TEST_CONTAINER_CLI: docker
       ADAM_TEST_SEED: ${{ needs.seed.outputs.seed }}
+      # The wire sweeps cut every call of each script (twice): the nightly run takes 8 generated scripts, a push the default 2.
+      ADAM_TEST_PROXY_SCRIPTS: ${{ github.event_name == 'schedule' && '8' || '2' }}
       # Line tables only, as in the other jobs: the test binaries fit the runner's disk.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -220,14 +229,14 @@ jobs:
       - name: The wire faults and the kills (seed ${{ needs.seed.outputs.seed }})
         run: |
           set -o pipefail
-          sh tools/stronger-tests.sh --full --only faults 2>&1 | tee faults.log
+          sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults 2>&1 | tee faults.log
       - name: Name the failing cases and the seed
         if: failure()
         run: |
           {
             echo "### faults: red, seed ${ADAM_TEST_SEED}"
             echo
-            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' sh tools/stronger-tests.sh --full --only faults` (the failing case prints its own replay line).'
+            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults` (the failing case prints its own replay line).'
             echo
             echo '```'
             grep -E '^\s+(FAIL|SIGABRT|SIGSEGV|TIMEOUT|LEAK)\b|replay' faults.log | sort -u | head -n 40 || true
@@ -264,15 +273,20 @@ jobs:
       REF_NAME: ${{ github.ref_name }}
       SHA: ${{ github.sha }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # The nightly deep run reports to an issue of its own: a green push run (smaller counts) never closes it.
+      DEEP: ${{ github.event_name == 'schedule' && '1' || '' }}
     steps:
       - name: Open or update the issue when red, close it when green
         run: |
           set -eu
           TITLE="the stronger tests are red on ${REF_NAME}"
+          MODE=--full
+          EVENT=push
+          if [ -n "$DEEP" ]; then TITLE="the deep stronger tests are red on ${REF_NAME}"; MODE=--deep; EVENT=schedule; fi
           existing=$(gh issue list --state open --limit 100 --json number,title \
             --jq "[.[] | select(.title == \"${TITLE}\")] | .[0].number // empty")
           if [ "$RESULT" = "failure" ]; then
-            last=$(gh run list --workflow stronger.yml --branch "$REF_NAME" --status success --limit 1 \
+            last=$(gh run list --workflow stronger.yml --branch "$REF_NAME" --event "$EVENT" --status success --limit 1 \
               --json headSha --jq '.[0].headSha // empty')
             if [ -n "$last" ]; then
               since="Commits since the last green run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/${last}...${SHA}"
@@ -281,7 +295,7 @@ jobs:
             fi
             body="The stronger tests failed on ${REF_NAME} at ${SHA}: ${RUN_URL}
 
-          Seed: ${SEED}. Replay: ADAM_TEST_SEED=${SEED} sh tools/stronger-tests.sh --full (the failing case prints its own replay line; the run's summary names the failing cases).
+          Seed: ${SEED}. Replay: ADAM_TEST_SEED=${SEED} sh tools/stronger-tests.sh ${MODE} (the failing case prints its own replay line; the run's summary names the failing cases).
           ${since}
 
           Fix it on a branch named fix/tests/<name>; every push to it runs the whole suite (ADR 0095). Never skip or retry a case."

@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 
 use crate::{
-    InputModalities, ModelDelta, ModelError, ModelProfile, ModelRequest, ModelResponse, Serves,
-    Wire,
+    InputModalities, ModelDelta, ModelError, ModelJobs, ModelProfile, ModelRequest, ModelResponse,
+    Serves, Wire,
 };
 
 /// A language model behind some API.
@@ -101,6 +101,16 @@ pub trait ModelClient: Send + Sync + 'static {
         let _ = model;
         Serves::default()
     }
+
+    /// The client's jobs, when it can serve a call as one that outlives the process
+    /// ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// decision 3): submit, poll once, cancel ([`ModelJobs`]). `None` (the default) for a client that
+    /// serves the stream only, so no implementer breaks. A client whose [`serves`](Self::serves)
+    /// lists a mechanism other than the stream **should** return `Some`, or a run cannot park on it;
+    /// a wrapper must forward it.
+    fn jobs(&self) -> Option<&dyn ModelJobs> {
+        None
+    }
 }
 
 /// A shared, type-erased [`ModelClient`].
@@ -145,6 +155,10 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
 
     fn serves(&self, model: &str) -> Serves {
         (**self).serves(model)
+    }
+
+    fn jobs(&self) -> Option<&dyn ModelJobs> {
+        (**self).jobs()
     }
 }
 

@@ -1,4 +1,4 @@
-# The benchmark stack (bench/README.md, "The stack"): the pieces of the dev stack that a headless adam-coder
+# The benchmark stack (bench/docs/the-stack.md): the pieces of the dev stack that a headless adam-coder
 # needs, one git sandbox and one meter relay for each slot, and the relays the host reaches. The arms and the
 # grading are host containers of the task image, started by the harness on the host's Docker (lib/containers.mjs,
 # lib/stack.mjs): they are not services of this file. Each image is in the host's store once.

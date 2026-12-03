@@ -1014,6 +1014,7 @@ version = "0.12.0"
 dependencies = [
  "adam-cell",
  "adam-model",
+ "async-trait",
  "futures",
  "serde_json",
  "tokio",

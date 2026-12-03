@@ -15,7 +15,7 @@ fn repo() -> PathBuf {
 }
 
 fn generated() -> Value {
-    let page = std::fs::read_to_string(repo().join("docs/reference/environment.md")).unwrap();
+    let page = testkit::reference_page(&repo());
     let meanings = testkit::reference_meanings(&page);
     schema::generate(
         keys(),
