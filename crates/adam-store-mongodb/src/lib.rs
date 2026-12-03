@@ -1347,6 +1347,18 @@ impl Store for MongoStore {
             signature,
         };
         let id = journal_id(run, entry.seq);
+        // The run is checked **before** the write, so a call for a run that is gone writes nothing,
+        // and any entry found under its id is an orphan (a write that raced a purge, or one whose
+        // check below was cut by a lost reply): it goes, and the answer is `NotFound`. A run is never
+        // revived (its id is a v4 UUID), so an orphan never becomes legitimate, and the replay branch
+        // below can trust the entry it finds: the run existed when this call looked.
+        if !self.run_exists(run).await? {
+            self.journal
+                .delete_one(doc! { "_id": &id })
+                .await
+                .map_err(classify)?;
+            return Err(StoreError::NotFound(run));
+        }
         let doc = doc! {
             "_id": &id,
             "run_id": uuid(run),
@@ -1391,12 +1403,14 @@ impl Store for MongoStore {
             }
         }
         if let Some(existing) = before {
-            // A replay: the run was checked when the entry was written.
+            // A replay: the run was checked above, before the write was looked for.
             return check_same_step(run, entry_from_doc(&existing)?, entry);
         }
         // The write and this check are not atomic, and the order is what makes them safe: a purge
         // tombstones the run before it deletes the journal, so either the check sees the tombstone
         // (and this call removes its own entry) or the purge's delete comes after the write.
+        // A reply cut after the write leaves the entry of a live run, or the orphan of a purge, which
+        // the check before the write of the retry removes.
         if !self.run_exists(run).await? {
             self.journal
                 .delete_one(doc! { "_id": &id })
