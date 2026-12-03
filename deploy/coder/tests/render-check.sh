@@ -2749,7 +2749,8 @@ check "urgency: a retries of 11 is refused" \
 check "urgency: a backoff of 6m is refused" \
   fails helm_urg --set config.modelTierBudgetBackoff=6m --set config.modelServiceTier=flex --set config.modelWire=chat
 check "urgency: a service tier on the responses wire is refused" fails helm_urg --set config.modelServiceTier=flex
-check "urgency: a batch on the chat wire is refused" fails helm_urg --set config.modelBatch=true --set config.modelWire=chat
+helm_urg --set config.modelBatch=true --set config.modelWire=chat > "$out"
+check "urgency: a batch on the chat wire is accepted (ADR 0098 D12)" setting_is worker MODEL_BATCH true
 check "urgency: a job wait without a batch or a background window is refused" fails helm_urg --set config.modelJobMaxWait=6h
 check "urgency: the same variable in extraEnv is refused" \
   fails helm_urg --set config.modelUrgencyCeiling=bulk --set-string config.extraEnv.MODEL_URGENCY_CEILING=bulk

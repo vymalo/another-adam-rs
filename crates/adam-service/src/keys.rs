@@ -214,7 +214,7 @@ pub const KEYS: &[Key] = &[
     )
     .default_value("off"),
     // ADR 0098, slices D4, D5 and D7: the mechanisms the deployment turns on, all off by default. A
-    // default would make the refusals below (a batch on the chat wire, a tier budget without a
+    // default would make the refusals below (a tier budget without a
     // tier) fire on every deployment, so only `batch`, which is off, has one.
     k("model.batch", "MODEL_BATCH", Kind::Bool).default_value("false"),
     k("model.service_tier", "MODEL_SERVICE_TIER", Kind::String),

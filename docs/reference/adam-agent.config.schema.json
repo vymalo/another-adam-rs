@@ -636,7 +636,7 @@
             }
           ],
           "default": false,
-          "description": "whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4 and D5): OpenAI Batch on `MODEL_WIRE=responses`, the Message Batches API on `anthropic`",
+          "description": "whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4, D5 and D12): OpenAI Batch on `MODEL_WIRE=responses` and on `chat` (`/v1/chat/completions` lines; DeepInfra's batch too; mixed batches stay on `re...",
           "x-adam-env": "MODEL_BATCH"
         },
         "ca_file": {

@@ -283,8 +283,9 @@ const MB: u64 = 1_000_000;
 ///   per file, 100 concurrent batches ([introduction](https://docs.deepinfra.com/batch/introduction));
 ///   output and error files expire 30 days after creation unless `output_expires_after` says
 ///   otherwise ([endpoints](https://docs.deepinfra.com/batch/batch-endpoints)). Its endpoints are
-///   chat completions, completions and embeddings, so **no Responses wire**. No client of adam
-///   speaks that flow on the chat wire yet.
+///   chat completions, completions and embeddings, so **no Responses wire**. `OpenAiCompatible::with_batch` speaks that flow on the chat
+///   wire (slice D12): `/v1/chat/completions` lines, `endpoint` the same; the upload at `/files` is
+///   *unverified* (the endpoints page documents `POST /v1/openai/batches` only).
 pub static DEEPINFRA: ProviderOffers = ProviderOffers {
     provider: Provider::DeepInfra,
     offers: &[

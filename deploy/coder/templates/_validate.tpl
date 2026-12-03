@@ -408,9 +408,6 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (hasKey $set "modelServiceTier") (ne $wire "chat") -}}
 {{- fail (printf "config.modelServiceTier needs the chat wire (config.modelWire: chat), the wire is %s" $wire) -}}
 {{- end -}}
-{{- if and (eq (get $set "modelBatch") "true") (eq $wire "chat") -}}
-{{- fail "config.modelBatch is not served on the chat wire (exit 78): use the responses or anthropic wire" -}}
-{{- end -}}
 {{- if and (hasKey $set "modelBackgroundWindow") (ne (get $set "modelBackgroundWindow") "off") (ne $wire "responses") -}}
 {{- fail (printf "config.modelBackgroundWindow needs the responses wire, the wire is %s" $wire) -}}
 {{- end -}}
