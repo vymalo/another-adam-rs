@@ -85,6 +85,14 @@ without them fails (`githubToken` only with `github.auth: token`; see [GitHub](h
 The orchestrator holds one of the bearer tokens (its agent list names the
 environment variable it reads it from).
 
+## One main process per memory folder
+
+An agent is a single main process: it may have subprocesses, never a second main process over its local state. The
+folder of the self-improvement memory (`config.siMemoryDir`) is locked by the process that opens it, and a second
+process on the same folder stops at startup (exit 78). The coder pod is that one process, so a memory claim
+(`config.siMemoryClaim`) belongs to one pod; the chart refuses it with `replicaCount` above 1. Without a claim each
+pod has its own `emptyDir`, which is safe. The default render does not change.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md):

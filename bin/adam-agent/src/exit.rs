@@ -43,4 +43,13 @@ mod tests {
         });
         assert_eq!(exit_code(&e), EX_CONFIG);
     }
+
+    /// An agent is a single main process: a memory folder another process holds stops this one (78).
+    #[test]
+    fn a_memory_folder_another_process_holds_is_78() {
+        let e = AgentError::Memory(adam_memory::MemoryError::Locked {
+            path: "/memory".into(),
+        });
+        assert_eq!(exit_code(&e), EX_CONFIG);
+    }
 }

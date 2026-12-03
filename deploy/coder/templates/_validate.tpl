@@ -56,6 +56,10 @@ from service.yaml, which every render contains, so they always run.
 {{- if and .Values.config.siMemoryClaim (not .Values.config.siMemoryDir) -}}
 {{- fail "config.siMemoryClaim is set but config.siMemoryDir is empty: name the folder the claim is mounted at" -}}
 {{- end -}}
+{{- /* An agent is a single main process: a memory folder is locked by the process that opens it, so one claim cannot be mounted by several replicas (each would stop at startup, exit 78). Without a claim each pod has its own emptyDir. */ -}}
+{{- if and (gt (int .Values.replicaCount) 1) .Values.config.siMemoryClaim (include "coder.siMemoryDir" .) -}}
+{{- fail "config.siMemoryClaim with replicaCount > 1 would mount one memory folder in several pods: an agent is a single main process and the second pod stops at startup (exit 78). Leave config.siMemoryClaim empty (an emptyDir per pod), or keep replicaCount at 1 (see deploy/coder/README.md, One main process per memory folder)" -}}
+{{- end -}}
 {{- $memUrl := default dict (default dict .Values.config.memory).urlSecret -}}
 {{- if or (and $memUrl.name (not $memUrl.key)) (and $memUrl.key (not $memUrl.name)) -}}
 {{- fail "config.memory.urlSecret needs both name and key (the Secret and the key that hold MEMORY_URL), or neither" -}}

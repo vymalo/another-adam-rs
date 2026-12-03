@@ -21,6 +21,13 @@ time. The lease only avoids wasted work: correctness is the version check on eve
 expired cannot overwrite newer state. Specified in [the mental model](../architecture/01-introduction-and-goals.md#the-mental-model),
 [the worker](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md#the-worker-claim-step-journal-commit) and [the run lifecycle](../architecture/06-runtime-view.md#the-run-lifecycle).
 
+**One agent, one main process.** An agent is a single main process. It may have subprocesses (a run's commands, an MCP
+server), never a second main process over the same local state. The state of one agent that lives in a folder or a file,
+the self-improvement memory's folder (`SI_MEMORY_DIR`) and a SQLite store's file, is held by an exclusive lock: a second
+process that opens the same folder stops at startup (exit 78) and names the folder. More capacity is more agents, each
+with its own folder, over the one shared run store; it is never two processes on one folder. The chart follows the rule:
+a memory claim cannot be shared by several replicas ([chart README](../../deploy/coder/README.md#one-main-process-per-memory-folder)).
+
 **Store and notifier.** Everything durable goes through the `Store` trait: runs, journal, leases, push configs. There are
 PostgreSQL, MongoDB, SQLite and in-memory stores, and `adam-store-testkit` holds the conformance suite every store must
 pass. A `Notifier` carries hints between processes ("a run is due"); it is never the truth, polling and the store decide,

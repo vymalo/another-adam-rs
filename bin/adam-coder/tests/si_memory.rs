@@ -35,7 +35,8 @@ async fn run(
         .def()
         .expect("the files make a definition")
         .mcp_tools(AGENT_NAME, adam_llm_agent::ToolSet::new());
-    let def = with_si_memory(def, ceiling, dir, &Redactor::new(["hunter2"]), None);
+    let def = with_si_memory(def, ceiling, dir, &Redactor::new(["hunter2"]), None)
+        .expect("the folder opens");
     let agent = CoderAgent::try_from_def(
         def,
         model,

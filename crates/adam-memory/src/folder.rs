@@ -37,8 +37,11 @@ struct StoredProblem {
 /// the writers of one instance. The file work is blocking, so every call of the port runs it on a
 /// blocking thread (`tokio::task::spawn_blocking`) and a call needs a Tokio runtime to run in
 /// (ADR 0093 decision 1). The ADR's topology is one folder per worker (two workers with two
-/// folders are two L1s), so two processes are not expected to share a folder; a second process that
-/// does would race at the rename and last-writer-wins.
+/// folders are two L1s), and **an agent is a single main process** (owner decision, 2026-12-03): `open`
+/// takes an exclusive advisory lock on `<root>/.lock` and holds it until the memory is dropped, so a
+/// second process opening the folder fails with [`MemoryError::Locked`] (class `Invalid`) instead
+/// of racing at the rename, where a scope could exceed its limit. A subprocess of the main process
+/// does not open the memory, so it is unaffected.
 pub struct FolderSiMemory {
     inner: Arc<Folder>,
 }
@@ -48,6 +51,8 @@ struct Folder {
     root: PathBuf,
     settings: Settings,
     gate: Cell<()>,
+    /// Held for the life of the memory: the advisory lock of the directory, released on drop.
+    _lock: fs::File,
 }
 
 impl FolderSiMemory {
@@ -55,15 +60,33 @@ impl FolderSiMemory {
     ///
     /// # Errors
     ///
-    /// [`MemoryError::Backend`] when the directory cannot be created.
+    /// [`MemoryError::Backend`] when the directory or its lock file cannot be created;
+    /// [`MemoryError::Locked`] when another process (or another memory of this one) holds the
+    /// folder.
     pub fn open(root: impl Into<PathBuf>, settings: Settings) -> MemoryResult<Self> {
         let root = root.into();
         fs::create_dir_all(&root).map_err(MemoryError::backend)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join(".lock"))
+            .map_err(MemoryError::backend)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(MemoryError::Locked {
+                    path: root.display().to_string(),
+                });
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(MemoryError::backend(error)),
+        }
         Ok(Self {
             inner: Arc::new(Folder {
                 root,
                 settings,
                 gate: Cell::new(()),
+                _lock: lock,
             }),
         })
     }

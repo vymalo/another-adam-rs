@@ -87,7 +87,9 @@ pub async fn serve(
         );
     }
     if config.worker.is_some() {
-        folder.def = for_workers(folder.def, &config).await;
+        folder.def = for_workers(folder.def, &config)
+            .await
+            .map_err(AgentError::Memory)?;
     }
     let named_vars = folder.def.mcp_env_references();
 
@@ -152,9 +154,9 @@ fn hooks_of(config: &Config, agent: &str) -> Result<HookSet, AgentError> {
 /// The definition the workers bind: what the deployment decides of the folder's remote subagents
 /// applied, which is whether one may be at plain `http` on another machine (a service of the same
 /// cluster: `A2A_ALLOW_INSECURE_REMOTES`).
-async fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
+async fn for_workers(def: AgentDef, config: &Config) -> Result<AgentDef, adam_memory::MemoryError> {
     let Some(worker) = &config.worker else {
-        return def;
+        return Ok(def);
     };
     let def = def
         .allow_insecure_remotes(worker.allow_insecure_remotes)
@@ -163,10 +165,10 @@ async fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
     // it set, and the folder's own `si_memory:` key. No folder, or a ceiling of `off`, means the
     // run holds none and is offered neither tool.
     let Some(dir) = &worker.si_memory_dir else {
-        return def;
+        return Ok(def);
     };
     if !def.si_memory().is_on() {
-        return def;
+        return Ok(def);
     }
     let secrets = crate::redact::secret_values(config, crate::redact::process_vars());
     let scrub = {
@@ -175,11 +177,13 @@ async fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
     };
     let memory = match adam_memory::FolderSiMemory::open(dir, adam_memory::Settings::new(scrub)) {
         Ok(memory) => std::sync::Arc::new(memory),
+        // An agent is a single main process: a folder another process holds stops this one (78).
+        Err(error @ adam_memory::MemoryError::Locked { .. }) => return Err(error),
         Err(error) => {
             // A folder that cannot be opened is not a reason to refuse to serve: the run goes on
             // without a memory (ADR 0081 decision 12), and the operator reads why.
             tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
-            return def;
+            return Ok(def);
         }
     };
     // The folder is the deployment's L1, so its key is the agent it serves; two agents of one
@@ -269,7 +273,7 @@ async fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
             }
         }
     };
-    def.si_memory_handle(handle)
+    Ok(def.si_memory_handle(handle))
 }
 
 /// The Redis L2 `MEMORY_URL` names, scoped to the agent's name. `RedisMemory::open` only parses
@@ -377,7 +381,13 @@ mod tests {
             let config = config(flag);
             assert!(config.worker.is_some(), "the role runs workers");
             let def = crate::folder::load(tmp.path()).expect("the folder").def;
-            async move { for_workers(def, &config).await.bind(ToolSet::new()).is_ok() }
+            async move {
+                for_workers(def, &config)
+                    .await
+                    .expect("the folder opens")
+                    .bind(ToolSet::new())
+                    .is_ok()
+            }
         };
         assert!(!bind(None).await, "off by default");
         assert!(!bind(Some("false")).await);
