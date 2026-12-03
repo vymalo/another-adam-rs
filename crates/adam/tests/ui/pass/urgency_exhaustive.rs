@@ -32,6 +32,7 @@ fn policies(f: Fallback, r: RetentionPolicy, d: Downgrade, k: Retention) -> u8 {
         Downgrade::Ceiling => 0,
         Downgrade::NotServed => 1,
         Downgrade::Retention => 2,
+        Downgrade::NoCapacity => 3,
     };
     let e = match k {
         Retention::None => 0,

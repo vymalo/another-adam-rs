@@ -379,3 +379,50 @@ async fn the_fail_fallback_never_touches_a_chat_turn() {
     assert_eq!(mock.requests()[0].urgency, Urgency::Interactive);
     h.stop().await;
 }
+
+/// A client that serves a tier (ADR 0098 slice D7): the firing makes one ordinary call, no job, and
+/// the request carries the `Deferred` the client's tier reads.
+#[tokio::test]
+async fn a_tier_is_one_ordinary_call_that_carries_the_urgency() {
+    let mock = Arc::new(MockModel::new().serving_tier());
+    mock.push_text("done");
+    let h = Harness::start(builder(&mock).build());
+    let run =
+        h.rt.start("llm", firing(), Some(FIRING_CONVERSATION))
+            .await
+            .unwrap();
+    h.finished(run).await;
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1, "no job, no second call");
+    assert_eq!(requests[0].urgency, Urgency::Deferred);
+    assert_eq!(h.notes(run), vec![None], "served as asked: no note");
+    h.stop().await;
+}
+
+/// The note of a tier that had no capacity and made the call again (the client's own) reaches the
+/// report, and keeps what the call first asked for.
+#[tokio::test]
+async fn a_tier_that_fell_back_reports_its_note() {
+    let mock = Arc::new(MockModel::new().serving_tier());
+    let mut answer = adam_model::ModelResponse::text("done");
+    answer.usage.urgency = Some(UrgencyNote {
+        asked: Urgency::Deferred,
+        served: Urgency::Interactive,
+        mechanism: adam_model::Mechanism::Stream,
+        cause: Downgrade::NoCapacity,
+    });
+    mock.push_response(answer);
+    let h = Harness::start(builder(&mock).build());
+    let run =
+        h.rt.start("llm", firing(), Some(FIRING_CONVERSATION))
+            .await
+            .unwrap();
+    h.finished(run).await;
+    let notes = h.notes(run);
+    assert_eq!(notes.len(), 1);
+    let note = notes[0].expect("the client's note");
+    assert_eq!(note.cause, Downgrade::NoCapacity);
+    assert_eq!(note.asked, Urgency::Deferred);
+    assert_eq!(note.served, Urgency::Interactive);
+    h.stop().await;
+}

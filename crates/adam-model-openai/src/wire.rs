@@ -31,6 +31,9 @@ pub(crate) struct RequestOptions<'a> {
     pub(crate) echo_reasoning: Option<ReasoningField>,
     /// Send [`ModelRequest::prompt_cache_key`] as the body's `prompt_cache_key` (when the request has one).
     pub(crate) prompt_cache_key: bool,
+    /// The service tier this call is made on (`service_tier`, ADR 0098 slice D7); `None` sends no
+    /// member. A member of [`extra_body`](Self::extra_body) of the same name wins.
+    pub(crate) service_tier: Option<&'a str>,
     /// The client's stable id of the endpoint it speaks to. A provider's opaque members go back
     /// only to the endpoint (and model alias) that produced them.
     pub(crate) endpoint: &'a str,
@@ -66,6 +69,8 @@ struct WireRequest<'a> {
     metadata: Option<&'a BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_cache_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -219,6 +224,7 @@ pub(crate) fn build_request(
             .prompt_cache_key
             .as_deref()
             .filter(|key| options.prompt_cache_key && !key.is_empty()),
+        service_tier: options.service_tier,
     };
     let not_serializable =
         |e| ModelError::invalid_request("request is not serializable").with_source(e);
