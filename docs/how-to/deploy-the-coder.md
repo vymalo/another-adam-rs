@@ -128,6 +128,7 @@ The values you will actually set:
 | `database.*` | CloudNativePG `Cluster` (default) or `existingSecret` |
 | `mcp.websearch.url`, `mcp.context7.enabled` | optional extra MCP servers, off by default |
 | `a2a.push.allowedUrls`, `a2a.cardSigning.secretName` | optional A2A push notifications (the webhooks they may reach) and a signed agent card (a Secret with the key), both off by default ([the chart](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#push-notifications-and-the-cards-signature-a2a)) |
+| `externalSecrets.properties.turnSigningKey`, `turnSigning.*`, `image.signedRepository` | model-call signing, off by default. The default image does not sign; when a turn key (or a `RUN_CERT_*` variable in `config.extraEnv`) is set the chart runs the **signed image** (`.../coder-signed`, the same `image.tag`) by itself, which signs in process and needs exactly one source ([the chart](../../deploy/coder/README.md#signing-the-plain-image-and-the-signed-image)) |
 | `config.modelExtraBody`, `config.modelEchoReasoning` | to make a model emit its reasoning |
 | `config.maxParallelToolCalls` | how many tool calls of one model turn run at the same time, 1 to 32 (`MAX_PARALLEL_TOOL_CALLS`; unset: 10) |
 | `config.maxProcesses`, `config.maxGitProcesses` | the processes of a worker at once, 1 to 256 (`MAX_PROCESSES`: commands, background commands and language servers; unset: 4), and its git processes, 1 to 64 (`MAX_GIT_PROCESSES`; unset: 2) |

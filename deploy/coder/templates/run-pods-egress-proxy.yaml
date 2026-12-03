@@ -56,7 +56,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: egress
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "coder.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["tini", "--", "adam-egress"]
           securityContext:

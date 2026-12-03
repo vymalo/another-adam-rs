@@ -46,6 +46,19 @@ are release-please's, and move with the crates' version
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
+## Signing: the plain image and the signed image
+
+Model-call signing is a **build**, not a switch. The default `image.repository` (`.../coder`) does not sign and exits 78
+on any `TURN_SIGNING_*` or `RUN_CERT_*` setting; `image.signedRepository` (`.../coder-signed`, the same release, built with
+`--features signing`) signs every model call in process and exits 78 unless exactly one signing source is set. The chart
+renders **the signed repository, with the same `image.tag`,** in every container of the coder's own image when the
+deployment signs: `externalSecrets.properties.turnSigningKey` or `turnSigning.generate.enabled` (the turn key), or a
+`TURN_SIGNING_*`, `TURN_VERIFY_*` or `RUN_CERT_*` variable in `config.extraEnv` (a certificate for each run has no chart
+value of its own). It does this by itself rather than refusing, because the only image that can start with those settings
+is the signed one; it refuses to render two sources (the turn key and a `RUN_CERT_*` variable) and an empty
+`image.signedRepository` beside a signing setting. A deployment that signs nothing renders the plain image, byte for byte as
+before. A deployment that mirrors the image sets both repositories.
+
 ## Where a run's commands run
 
 The chart's default keeps every command in the coder's own pod (`RUN_ENVIRONMENT=local`). With

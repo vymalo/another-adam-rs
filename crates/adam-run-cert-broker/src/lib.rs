@@ -37,8 +37,10 @@
 #![warn(missing_docs)]
 
 mod openbao;
+mod settings;
 
 pub use openbao::{OpenBaoConfig, OpenBaoIssuer};
+pub use settings::{OpenBaoSettings, RunCertIssuerKind, RunCertSettings};
 
 use std::fmt;
 use std::path::{Path, PathBuf};

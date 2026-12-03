@@ -21,9 +21,21 @@ problem (exit 78). [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b3
 | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file) holding `base_url`, `apis`, `catalogs` and `max_age_secs`; without it the A2A endpoint is listed at the origin of `PUBLIC_URL` | unset |
 | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` (or `0`) turns them off | `true` |
 
+### Signing is a build
+
+Model-call signing is compiled in or not, never a switch. **The default build does not sign**: it is the image
+`ghcr.io/vymalo/another-adam-rs/coder`, and given any `TURN_SIGNING_*` or `RUN_CERT_*` setting, from the environment or
+from `adam.yaml` (`signing.turn.*`, `run_cert.*`), on any role, it exits 78 with a line that names the setting and says
+that this build does not sign and to use the signed image. It never ignores one. **The signed build** (`--features
+signing`, the image `ghcr.io/vymalo/another-adam-rs/coder-signed`, the same tags) signs every model call, in process, and
+takes **exactly one signing source**: the turn key below, or the run certificates after it. On a role that calls a model
+(`all`, `worker`) no source is exit 78 (`no signing source is configured ...`), so a signed deployment can never run
+unsigned; two sources are exit 78 on every role (`TURN_SIGNING_KEY_FILE and RUN_CERT_ISSUER are both set ...`). A control
+plane calls no model, so it needs no source. The card's key (`A2A_CARD_SIGNING_*`) is not part of this: any build reads it.
+
 ### Turn signing
 
-adam signs **every model request** with the turn key when one is given: each call carries `Turn-Signature`, adam's
+In the signed build, adam signs **every model request** with the turn key when one is given: each call carries `Turn-Signature`, adam's
 signature of that request, a detached `COSE_Sign1` over its run, method, path, query, the SHA-256 of its exact body
 and the prompt's 8-byte nonce, with the time and a nonce in its header, beside `X-Run-Id` and the run's prompt headers
 ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request signature as COSE)*).
@@ -34,18 +46,19 @@ the key required. The turn key is not the card's key.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `TURN_SIGNING_KEY_FILE` | a PKCS#8 PEM Ed25519 private key (`-----BEGIN PRIVATE KEY-----`, `openssl genpkey -algorithm ed25519`), mounted from a Secret. Set: every model call is signed. A file that cannot be read, a public key or a key that is not Ed25519: exit 78 | unset: no call is signed |
+| `TURN_SIGNING_KEY_FILE` | a PKCS#8 PEM Ed25519 private key (`-----BEGIN PRIVATE KEY-----`, `openssl genpkey -algorithm ed25519`), mounted from a Secret. Set: every model call is signed (signed build only; the plain build exits 78). A file that cannot be read, a public key or a key that is not Ed25519: exit 78 | unset: this source is off (the signed build then needs `RUN_CERT_*`) |
 | `TURN_SIGNING_KEY_ID` | the `kid` of its signatures: the vault reference `vault:<name>#v<n>`, or the id a registry knows the key by (printable ASCII, at most 256 bytes); without the key file: exit 78 | the key's RFC 7638 thumbprint |
 | `TURN_VERIFY_KEYS_FILE` | a JWKS of the public keys of earlier versions, each with its `kid` (`kty` `OKP`, `crv` `Ed25519`; a private member `d` is refused), and `revoked`, a list of the ids no longer accepted; not secret (a ConfigMap). Read and checked with the key; used to verify a history (T3); without the key file: exit 78 | the signing key's own public key only |
 
 ## Run certificates (`adam-service`)
 
-A run can sign its model requests with a certificate of its own instead of the process turn key
+In the signed build a run can sign its model requests with a certificate of its own instead of the process turn key
 ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md) decision 6, A3). The
 variables are read with the model's configuration (`ModelConfig::run_cert`, `RunCertSettings`), so by the roles
-that call a model (`all`, `worker`). **Nothing is on unless every required variable is set**: all unset is off,
-and a half-set configuration is exit 78 naming the variable, because a half-set run certificate would silently
-sign with the process turn key.
+that call a model (`all`, `worker`). **Nothing is on unless every required variable is set**: a half-set
+configuration is exit 78 naming the variable, and so is one set beside `TURN_SIGNING_KEY_FILE` (one source only). All
+unset is a run-certificate source that is off: the signed build then needs the turn key, and the plain build needs
+none (it refuses any of these variables).
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -56,8 +69,13 @@ sign with the process turn key.
 | `RUN_CERT_CA_FILE` | a PEM bundle trusted for the broker beside the system roots; a file that cannot be read or holds no certificate is exit 78 | unset: the system roots |
 | `RUN_CERT_RENEW_FRACTION` | when the run's key is replaced: `n/d`, strictly between 0 and 1 | `2/3` |
 
-The adapter and its configuration are built; the request path does not choose a run key from them yet (R3), so a
-run's calls are still signed by the process turn key. The broker's contract is v1: `{"v":1,"csr":"<base64 DER>"}`
+The signed build signs in process: a run's first model call makes the run's key and asks the issuer for its
+certificate, every later call is signed with that key, and it is replaced at `RUN_CERT_RENEW_FRACTION` of the leaf's life.
+The leaf names the person and the run, and the person is the `sub` of the run's prompt statement, so a call with no
+statement, a COSE statement (which carries no person) or a `sub` a certificate cannot name is refused before it is sent,
+and a run keeps its person (a second person on the same run is refused, never re-keyed). No sidecar is needed: the
+[`run-signer`](07-the-run-signer-egress-git-sandbox-and-local-stack.md) sidecar remains for an agent that holds no key.
+The broker's contract is v1: `{"v":1,"csr":"<base64 DER>"}`
 in, `{"v":1,"chain":["<base64 DER>", …]}` out, and the refusals `400` (`Invalid`), `401`/`403`
 (`Unauthenticated`), `429`/`5xx` (`Transient`). Source: [`adam-run-cert-broker`](../../../crates/adam-run-cert-broker/README.md).
 

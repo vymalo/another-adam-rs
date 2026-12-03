@@ -73,6 +73,7 @@ sequenceDiagram
 | Your release | Do before you move `image.tag` |
 |---|---|
 | `github.auth: app` without `runPods.enabled` | turn run pods on, or accept the risk for now: [Upgrading an App deployment](deploy-the-coder.md#upgrading-an-app-deployment). The render fails, and the running pods stay |
+| a deployment that signs model calls (a turn key, or `RUN_CERT_*`) | the default image no longer signs and exits 78 on those settings: signing is the image `coder-signed` (same tag). The chart renders it by itself when the turn key or such a variable is set (`image.signedRepository`); check that your registry or mirror can pull the new package ([Signing](../../deploy/coder/README.md#signing-the-plain-image-and-the-signed-image)). Set exactly one source: a turn key and `RUN_CERT_*` together are refused |
 | `DEVCONTAINER_RUNTIME=podman` in `config.extraEnv` | remove it and `CONTAINER_HOST`: the coder exits 78 otherwise ([the devcontainer variables](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#upgrading-from-the-devcontainer-variables)) |
 | run pods on | the coder rolls once. Run pods made before the egress proxy have no way out until the idle sweep replaces them: [The egress proxy](egress-and-run-pod-network.md#upgrading) |
 | run pods on, from a chart that gave run pods the model key | move the pod template and the coder pin together ([the git sandbox](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#the-git-sandbox)) |

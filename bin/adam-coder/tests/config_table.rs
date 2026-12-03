@@ -41,6 +41,10 @@ fn base(dir: &Path) -> Env {
         ("PUBLIC_URL", "http://coder.svc:8080/"),
     ]);
     vars.insert("ADAM_TEST_DIR".into(), dir.display().to_string());
+    // In a build with `signing` a worker needs a source: the base carries a turn key. An unsigned
+    // build refuses the setting, so there the base carries none.
+    #[cfg(feature = "signing")]
+    vars.insert("TURN_SIGNING_KEY_FILE".into(), turn_key(dir));
     vars
 }
 
@@ -347,4 +351,88 @@ fn an_unknown_key_is_78_and_a_key_in_the_file_reaches_the_parser() {
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
     assert!(log.contains("configuration file read"), "{log}");
     assert!(log.contains("role"), "{log}");
+}
+
+/// A key for the turn signing a build with the `signing` feature needs (RFC 8032 section 7.1,
+/// test 1's seed, as `openssl genpkey -algorithm ed25519` writes it).
+#[cfg(feature = "signing")]
+fn turn_key(dir: &Path) -> String {
+    let path = dir.join("turn.pem");
+    std::fs::write(&path, "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n").unwrap();
+    path.display().to_string()
+}
+
+fn problems(vars: &Env) -> Vec<String> {
+    match Config::from_lookup(|n| vars.get(n).cloned()) {
+        Ok(_) => Vec::new(),
+        Err(e) => e.problems,
+    }
+}
+
+/// A build without `signing` refuses any signing setting on every role, naming it and saying where
+/// to go (Rule 4: never ignored silently). Row by row, so a new signing key is covered.
+#[cfg(not(feature = "signing"))]
+#[test]
+fn an_unsigned_build_refuses_each_signing_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    for key in keys()
+        .iter()
+        .filter(|k| k.key.starts_with("signing.turn.") || k.key.starts_with("run_cert."))
+    {
+        for role in ["all", "control-plane", "worker"] {
+            let mut vars = base(dir.path());
+            vars.insert("ROLE".into(), role.into());
+            assert!(problems(&vars).is_empty(), "{role}: the base is valid");
+            vars.insert(key.var.into(), "x".into());
+            let found = problems(&vars);
+            assert!(
+                found.iter().any(|p| p.starts_with(key.var)
+                    && p.contains("this build does not sign model calls")
+                    && p.contains("coder-signed")),
+                "{role} {}: {found:?}",
+                key.var
+            );
+        }
+    }
+}
+
+/// A build with `signing` starts only with exactly one source, on the roles that call a model.
+#[cfg(feature = "signing")]
+#[test]
+fn a_signed_build_needs_exactly_one_signing_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = turn_key(dir.path());
+    let plain = |role: &str| {
+        let mut vars = base(dir.path());
+        vars.insert("ROLE".into(), role.into());
+        // The base carries a source in a signed build: these cases start with none.
+        vars.remove("TURN_SIGNING_KEY_FILE");
+        vars
+    };
+    for role in ["all", "worker"] {
+        let found = problems(&plain(role));
+        assert!(
+            found
+                .iter()
+                .any(|p| p.starts_with("no signing source is configured")),
+            "{role}: {found:?}"
+        );
+        let mut vars = plain(role);
+        vars.insert("TURN_SIGNING_KEY_FILE".into(), key.clone());
+        assert!(problems(&vars).is_empty(), "{role}: {:?}", problems(&vars));
+        vars.insert("RUN_CERT_ISSUER".into(), "broker".into());
+        let found = problems(&vars);
+        assert!(
+            found.iter().any(|p| p.contains("are both set")
+                && p.contains("TURN_SIGNING_KEY_FILE")
+                && p.contains("RUN_CERT_ISSUER")),
+            "{role}: {found:?}"
+        );
+    }
+    // A control plane calls no model: no source needed, two still refused.
+    let mut vars = plain("control-plane");
+    assert!(problems(&vars).is_empty(), "{:?}", problems(&vars));
+    vars.insert("TURN_SIGNING_KEY_FILE".into(), key);
+    vars.insert("RUN_CERT_ISSUER".into(), "broker".into());
+    assert!(problems(&vars).iter().any(|p| p.contains("are both set")));
 }

@@ -7,7 +7,7 @@
 //!
 //! Configuration is read from the environment, see [`adam_run_signer::config`] and
 //! [`adam_run_signer::from_process_env`]. Two halves, both required: the sidecar's own
-//! (`RUN_SIGNER_*`) and the run certificate's (`RUN_CERT_*`, read by `adam-service` exactly as the
+//! (`RUN_SIGNER_*`) and the run certificate's (`RUN_CERT_*`, read by `adam-run-cert-broker` exactly as the
 //! agents read them). SIGTERM (and Ctrl-C) stop accepting connections and let the calls in flight
 //! finish, for up to the shutdown grace.
 

@@ -57,7 +57,7 @@ release.
 {{/* The init container's image: the coder's own unless runPods.toolsImage says another. */}}
 {{- define "coder.runPodToolsImage" -}}
 {{- $t := .Values.runPods.toolsImage -}}
-{{- if and $t.repository $t.tag -}}{{ printf "%s:%s" $t.repository (toString $t.tag) }}{{- else -}}{{ printf "%s:%s" .Values.image.repository (toString .Values.image.tag) }}{{- end -}}
+{{- if and $t.repository $t.tag -}}{{ printf "%s:%s" $t.repository (toString $t.tag) }}{{- else -}}{{ include "coder.image" . }}{{- end -}}
 {{- end -}}
 
 {{/*
