@@ -104,6 +104,7 @@ When `adam_model::resolve` picks a mechanism other than the stream and the clien
 | park | `Conversation::model_job` (`turn`, `key`, `id`, `scope`, `polls`, `parked_since`, `wake_at`), in the head at `/model_job`; the run sleeps until the journaled clock (`ctx.now`) plus the poll interval, or what the provider suggested when longer. The conversation is as before the call |
 | wake | the same step runs again and **polls once**: pending parks again, done is the call's answer (nothing after knows how it was made), a failure is the call's failure, `Cancelled` fails the run, `Expired` escalates (next row) |
 | expired | `JobPoll::Expired` (a batch past its window) is **not a failure of the request**: in the same step the call is made again one level more immediate (`Urgency::more_immediate`), as `adam_model::resolve` serves that level under the deployment's policy with the nearest fallback. A job mechanism is submitted under the key `<old key>/up:<level>` and the run parks on the new job (`model_job` holds it, `polls` restarts); the stream is awaited in the step. Logged as a warning of target `adam_llm_agent::model_job`. With no level left it fails as a transient error. An expired job is never cancelled |
+| too long | `UrgencyPolicy::job_max_wait` (else the mechanism's declared window) caps a run's wait on one job, measured from `model_job.parked_since`, which is journaled and so survives a restart. A wake that polls a job still pending past the cap **cancels it** (best effort, a failure is a warning) and escalates exactly as an expired job does; a job already finished is taken. The warning `reason` says so; no note is added to the usage report. The new job's cap starts at its own first park |
 | cancel | `Agent::on_cancelled` cancels the job in `model_job` (best effort, once per cancel commit) |
 
 A crash between the provider accepting a job and the step being journaled replays the submit with the same key: a provider
@@ -145,7 +146,7 @@ store (ADR 0060), and the step event `off-peak:<turn>` says why. The conversatio
 calls as any call does (and parks again if it woke inside a peak). Off-peak already, it calls at once. The clock is the journaled one, so
 a replay computes the same wake. An `Interactive` call never waits (the floor), and a ceiling below `Deferred` makes the call stream
 at once with the usage note. A job that expired and is asked again one level more immediate is made now, never held for off-peak
-hours. Tests: `tests/off_peak.rs`.
+hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy::deferred_order` (`MODEL_URGENCY_DEFERRED_ORDER`) says which a deferred call takes: `TierFirst` (default) makes one tier request and never parks, `OffPeakFirst` parks for the hours. Tests: `tests/off_peak.rs`.
 
 ## Parallel tool calls
 

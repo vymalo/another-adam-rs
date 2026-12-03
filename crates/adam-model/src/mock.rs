@@ -71,6 +71,7 @@ pub struct MockModel {
     jobs: Option<Arc<crate::MockJobs>>,
     batches: bool,
     tier: bool,
+    job_window: Option<std::time::Duration>,
 }
 
 impl std::fmt::Debug for MockModel {
@@ -162,6 +163,15 @@ impl MockModel {
     #[must_use]
     pub fn serving_batches(mut self) -> Self {
         self.batches = true;
+        self
+    }
+
+    /// Declare `window` as the completion window of the job mechanisms this mock serves
+    /// ([`with_jobs`](Self::with_jobs), [`serving_batches`](Self::serving_batches)), as a
+    /// provider's own (24 h for a batch) is: the cap on a run's wait defaults to it.
+    #[must_use]
+    pub fn with_job_window(mut self, window: std::time::Duration) -> Self {
+        self.job_window = Some(window);
         self
     }
 
@@ -267,11 +277,17 @@ impl ModelClient for MockModel {
         if jobs.finds_by_key() {
             support = support.found_by_key();
         }
+        if let Some(window) = self.job_window {
+            support = support.with_window(window);
+        }
         let serves = serves.and(support);
         if self.batches {
             let mut batch = crate::MechanismSupport::new(crate::Mechanism::Batch);
             if jobs.finds_by_key() {
                 batch = batch.found_by_key();
+            }
+            if let Some(window) = self.job_window {
+                batch = batch.with_window(window);
             }
             return serves.and(batch);
         }

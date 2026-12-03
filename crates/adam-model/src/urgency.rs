@@ -335,6 +335,58 @@ impl Fallback {
     }
 }
 
+/// Which of the two mechanisms that serve a [`Deferred`](Urgency::Deferred) call by waiting is
+/// tried first when a client declares both (`MODEL_URGENCY_DEFERRED_ORDER`; ADR 0098): a service
+/// tier ([`Mechanism::Tier`], one cheaper request) or off-peak hours ([`Mechanism::OffPeak`], the
+/// run parks until they end). Only that pair is ordered; every other mechanism keeps the client's
+/// own order. Closed on purpose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum DeferredOrder {
+    /// The tier is tried before off-peak hours, so the run never parks while the tier serves it.
+    /// The default.
+    #[default]
+    TierFirst,
+    /// Off-peak hours are tried before the tier: a call inside the peak hours parks for them.
+    OffPeakFirst,
+}
+
+impl DeferredOrder {
+    /// The word a setting spells it with: `tier-first` or `off-peak-first`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::TierFirst => "tier-first",
+            Self::OffPeakFirst => "off-peak-first",
+        }
+    }
+
+    /// Read a word of `MODEL_URGENCY_DEFERRED_ORDER`, in any letter case.
+    #[must_use]
+    pub fn parse(word: &str) -> Option<Self> {
+        match word.trim().to_ascii_lowercase().as_str() {
+            "tier-first" => Some(Self::TierFirst),
+            "off-peak-first" => Some(Self::OffPeakFirst),
+            _ => None,
+        }
+    }
+
+    /// The mechanism of the pair that goes first.
+    const fn first(self) -> Mechanism {
+        match self {
+            Self::TierFirst => Mechanism::Tier,
+            Self::OffPeakFirst => Mechanism::OffPeak,
+        }
+    }
+
+    /// The mechanism of the pair that goes second.
+    const fn second(self) -> Mechanism {
+        match self {
+            Self::TierFirst => Mechanism::OffPeak,
+            Self::OffPeakFirst => Mechanism::Tier,
+        }
+    }
+}
+
 /// Whether a mechanism that keeps data at the provider may be chosen (`MODEL_URGENCY_RETENTION`).
 /// Closed on purpose.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -386,6 +438,15 @@ pub struct UrgencyPolicy {
     pub fallback: Fallback,
     /// Whether a mechanism that keeps data may be chosen (`MODEL_URGENCY_RETENTION`).
     pub retention: RetentionPolicy,
+    /// The most a run waits on one provider job (`MODEL_JOB_MAX_WAIT`), measured from the job's
+    /// journaled first park. Past it the job is cancelled and the call is made again one level more
+    /// immediate. `None`, the default, is the mechanism's own window
+    /// ([`MechanismSupport::window`]): 24 hours for a batch.
+    pub job_max_wait: Option<Duration>,
+    /// Which of the tier and off-peak hours a deferred call tries first when the client serves both
+    /// (`MODEL_URGENCY_DEFERRED_ORDER`). [`DeferredOrder::TierFirst`], the default, is the order
+    /// the clients declare today.
+    pub deferred_order: DeferredOrder,
 }
 
 impl Default for UrgencyPolicy {
@@ -394,7 +455,18 @@ impl Default for UrgencyPolicy {
             ceiling: Urgency::Bulk,
             fallback: Fallback::Nearest,
             retention: RetentionPolicy::Allow,
+            job_max_wait: None,
+            deferred_order: DeferredOrder::TierFirst,
         }
+    }
+}
+
+impl UrgencyPolicy {
+    /// The most a run waits on a job of a mechanism whose window is `window`: the setting
+    /// ([`job_max_wait`](Self::job_max_wait)) when there is one, else the window, else no cap.
+    #[must_use]
+    pub fn job_cap(&self, window: Option<Duration>) -> Option<Duration> {
+        self.job_max_wait.or(window)
     }
 }
 
@@ -499,11 +571,26 @@ impl Resolution {
     }
 }
 
+/// The first of `allowed` in the client's order, except that the tier and off-peak hours are
+/// ordered by `order`: when both are there, the one `order` puts first is taken.
+fn pick<'a>(
+    allowed: &[&'a MechanismSupport],
+    order: DeferredOrder,
+) -> Option<&'a MechanismSupport> {
+    let first = allowed.first().copied()?;
+    if first.mechanism == order.second()
+        && let Some(better) = allowed.iter().find(|s| s.mechanism == order.first())
+    {
+        return Some(better);
+    }
+    Some(first)
+}
+
 /// Choose how a call of urgency `asked` is served by a client that `serves`, under `policy`.
 ///
 /// Pure. The level is `asked` capped by the policy's ceiling. If the client serves it (by a
 /// mechanism the retention policy allows), the first such mechanism in the client's order is
-/// chosen. Otherwise, with [`Fallback::Nearest`], the call runs at the nearest more immediate level
+/// chosen (the tier and off-peak hours, when both are served, by [`UrgencyPolicy::deferred_order`]). Otherwise, with [`Fallback::Nearest`], the call runs at the nearest more immediate level
 /// that is served: **never at a lazier level than asked**. With [`Fallback::Fail`], or when no
 /// level is served, the call is refused with class
 /// [`ErrorClass::Unsupported`](crate::ErrorClass::Unsupported).
@@ -525,7 +612,10 @@ pub fn resolve(
     loop {
         let mut here = serves.at(level).peekable();
         let had_any = here.peek().is_some();
-        if let Some(support) = here.find(|s| policy.retention.allows(s.retention)) {
+        let allowed: Vec<&MechanismSupport> = here
+            .filter(|s| policy.retention.allows(s.retention))
+            .collect();
+        if let Some(support) = pick(&allowed, policy.deferred_order) {
             let cause = if level < target {
                 Some(if blocked_by_retention {
                     Downgrade::Retention
@@ -711,6 +801,98 @@ mod tests {
         assert_eq!(got.cause, Some(Downgrade::NotServed));
     }
 
+    fn off_peak() -> MechanismSupport {
+        MechanismSupport::new(Mechanism::OffPeak)
+            .with_peak_hours(crate::PeakHours::parse("* 01:00-04:00 UTC").unwrap())
+    }
+
+    fn deferred_with(order: DeferredOrder, serves: &Serves) -> Mechanism {
+        let policy = UrgencyPolicy {
+            deferred_order: order,
+            ..UrgencyPolicy::default()
+        };
+        resolve(Urgency::Deferred, serves, &policy)
+            .unwrap()
+            .mechanism()
+    }
+
+    /// The order of the two waiting mechanisms is the deployment's: the default is today's (the
+    /// tier, which the client declares before off-peak hours), and `OffPeakFirst` puts the hours
+    /// first, whichever order the client declared them in.
+    #[test]
+    fn the_deployment_orders_the_tier_and_off_peak_hours() {
+        let tier_declared_first = Serves::default().and(tier()).and(off_peak());
+        let off_peak_declared_first = Serves::default().and(off_peak()).and(tier());
+        for serves in [&tier_declared_first, &off_peak_declared_first] {
+            assert_eq!(
+                deferred_with(DeferredOrder::TierFirst, serves),
+                Mechanism::Tier
+            );
+            assert_eq!(
+                deferred_with(DeferredOrder::OffPeakFirst, serves),
+                Mechanism::OffPeak
+            );
+        }
+        assert_eq!(DeferredOrder::default(), DeferredOrder::TierFirst);
+        assert_eq!(
+            UrgencyPolicy::default().deferred_order,
+            DeferredOrder::TierFirst
+        );
+        // The support that is chosen carries its hours.
+        let policy = UrgencyPolicy {
+            deferred_order: DeferredOrder::OffPeakFirst,
+            ..UrgencyPolicy::default()
+        };
+        let got = resolve(Urgency::Deferred, &tier_declared_first, &policy).unwrap();
+        assert!(got.support.peak_hours.is_some());
+        assert_eq!(got.cause, None);
+    }
+
+    /// With only one of the two served the order is irrelevant; neither is invented.
+    #[test]
+    fn the_order_changes_nothing_when_only_one_of_the_two_is_served() {
+        for order in [DeferredOrder::TierFirst, DeferredOrder::OffPeakFirst] {
+            assert_eq!(
+                deferred_with(order, &Serves::default().and(tier())),
+                Mechanism::Tier
+            );
+            assert_eq!(
+                deferred_with(order, &Serves::default().and(off_peak())),
+                Mechanism::OffPeak
+            );
+            assert_eq!(
+                deferred_with(order, &Serves::default().and(background()).and(tier())),
+                Mechanism::Background,
+                "the others keep the client's order"
+            );
+            // Neither served: the call runs at the nearest level, as before.
+            let got = resolve(
+                Urgency::Deferred,
+                &Serves::default(),
+                &UrgencyPolicy {
+                    deferred_order: order,
+                    ..UrgencyPolicy::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(got.mechanism(), Mechanism::Stream);
+        }
+    }
+
+    #[test]
+    fn the_order_words_are_the_two_and_nothing_else() {
+        for order in [DeferredOrder::TierFirst, DeferredOrder::OffPeakFirst] {
+            assert_eq!(DeferredOrder::parse(order.as_str()), Some(order));
+            assert_eq!(
+                DeferredOrder::parse(&format!(" {} ", order.as_str().to_uppercase())),
+                Some(order)
+            );
+        }
+        for bad in ["", "tier", "off-peak", "offpeak-first", "first"] {
+            assert_eq!(DeferredOrder::parse(bad), None, "{bad:?}");
+        }
+    }
+
     #[test]
     fn forbidding_retention_skips_the_mechanisms_that_keep_data() {
         let policy = UrgencyPolicy {
@@ -771,6 +953,8 @@ mod tests {
                 ceiling: Urgency::ALL[ceiling],
                 fallback: if fail { Fallback::Fail } else { Fallback::Nearest },
                 retention: if forbid { RetentionPolicy::Forbid } else { RetentionPolicy::Allow },
+                job_max_wait: None,
+                deferred_order: DeferredOrder::default(),
             };
             let asked = Urgency::ALL[asked];
             match resolve(asked, &serves, &policy) {
@@ -882,5 +1066,20 @@ mod tests {
         .unwrap();
         assert_eq!(logged(&as_asked), "");
         assert_eq!(as_asked.note(), None);
+    }
+
+    #[test]
+    fn the_cap_on_a_jobs_wait_is_the_setting_else_the_window_else_none() {
+        let hour = Duration::from_secs(3600);
+        let day = Duration::from_secs(86_400);
+        let default = UrgencyPolicy::default();
+        assert_eq!(default.job_cap(Some(day)), Some(day));
+        assert_eq!(default.job_cap(None), None);
+        let capped = UrgencyPolicy {
+            job_max_wait: Some(hour),
+            ..default
+        };
+        assert_eq!(capped.job_cap(Some(day)), Some(hour));
+        assert_eq!(capped.job_cap(None), Some(hour));
     }
 }

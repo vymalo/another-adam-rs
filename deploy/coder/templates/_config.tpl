@@ -105,6 +105,7 @@ MODEL_API_KEY model.api_key s
 MODEL_AUTH model.auth s
 MODEL_BACKGROUND_WINDOW model.background_window s
 MODEL_BASE_URL model.base_url s
+MODEL_BATCH model.batch b
 MODEL_CA_FILE model.ca_file s
 MODEL_ECHO_REASONING model.echo_reasoning s
 MODEL_EXTRA_BODY model.extra_body j
@@ -113,6 +114,7 @@ MODEL_IMAGE_MAX_COUNT model.image.max_count i
 MODEL_IMAGE_MAX_SIDE model.image.max_side i
 MODEL_IMAGE_SOURCES model.image.sources l
 MODEL_INPUT_MODALITIES model.input_modalities l
+MODEL_JOB_MAX_WAIT model.job_max_wait s
 MODEL_OAUTH_CLIENT_ID model.oauth.client_id s
 MODEL_OAUTH_ISSUER model.oauth.issuer s
 MODEL_OAUTH_SCOPE model.oauth.scope s
@@ -120,9 +122,14 @@ MODEL_OUTPUT_MODALITIES model.output_modalities l
 MODEL_PARK_LIMIT model.park_limit s
 MODEL_PEAK_HOURS model.peak_hours s
 MODEL_PROMPT_CACHE_KEY model.prompt_cache_key s
+MODEL_SERVICE_TIER model.service_tier s
 MODEL_SWITCH_CONFIRM model.switch_confirm s
+MODEL_TIER_BUDGET_BACKOFF model.tier_budget.backoff s
+MODEL_TIER_BUDGET_MAX_WAIT model.tier_budget.max_wait s
+MODEL_TIER_BUDGET_RETRIES model.tier_budget.retries i
 MODEL_TOKENS_PER_MINUTE model.tokens_per_minute i
 MODEL_URGENCY_CEILING model.urgency.ceiling s
+MODEL_URGENCY_DEFERRED_ORDER model.urgency.deferred_order s
 MODEL_URGENCY_FALLBACK model.urgency.fallback s
 MODEL_URGENCY_RETENTION model.urgency.retention s
 MODEL_WIRE model.wire s

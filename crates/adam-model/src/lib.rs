@@ -130,6 +130,6 @@ pub use types::{
     is_credential_header, stored_tools, strip_adam_member, type_word,
 };
 pub use urgency::{
-    Downgrade, Fallback, Mechanism, MechanismSupport, Resolution, Retention, RetentionPolicy,
-    Serves, Urgency, UrgencyNote, UrgencyPolicy, resolve,
+    DeferredOrder, Downgrade, Fallback, Mechanism, MechanismSupport, Resolution, Retention,
+    RetentionPolicy, Serves, Urgency, UrgencyNote, UrgencyPolicy, resolve,
 };

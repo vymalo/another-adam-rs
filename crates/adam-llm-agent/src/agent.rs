@@ -1540,6 +1540,11 @@ struct JobPlan {
     /// What the deployment allows of an urgency: an expired job is submitted again under it, one
     /// level more immediate.
     policy: UrgencyPolicy,
+    /// The job the run waits on has waited longer than the cap on a job's wait
+    /// ([`UrgencyPolicy::job_max_wait`], else the mechanism's window), measured from the journaled
+    /// first park, which a restart keeps. A job that is not finished by now is cancelled and the
+    /// call escalates; one that is finished is still taken.
+    overdue: bool,
 }
 
 impl JobPlan {
@@ -1564,6 +1569,28 @@ impl JobPlan {
                 .await
                 .map_err(ModelFailure::from)?
             {
+                JobPoll::Pending { .. } if self.overdue => {
+                    // Past the cap: nobody should pay for an answer the run has stopped waiting
+                    // for. Best effort, as a cancelled run's: a failure is logged and the call
+                    // goes on, one level more immediate.
+                    if let Err(error) = jobs.cancel(&job.id, &job.scope).await {
+                        tracing::warn!(
+                            target: "adam_llm_agent::model_job",
+                            id = %job.id,
+                            %error,
+                            "cancelling the provider job that waited too long failed"
+                        );
+                    }
+                    self.escalate(
+                        model,
+                        request,
+                        seen,
+                        job,
+                        cancel,
+                        "the provider's job waited longer than the cap and was cancelled",
+                    )
+                    .await
+                }
                 JobPoll::Pending { poll_after } => Err(ModelFailure::pending_on(RecordedJob {
                     key: job.key.clone(),
                     id: job.id.clone(),
@@ -1579,7 +1606,17 @@ impl JobPlan {
                     "the provider's job {} was cancelled; it will not answer",
                     job.id
                 ))),
-                JobPoll::Expired => self.escalate(model, jobs, request, seen, job, cancel).await,
+                JobPoll::Expired => {
+                    self.escalate(
+                        model,
+                        request,
+                        seen,
+                        job,
+                        cancel,
+                        "the provider's job expired",
+                    )
+                    .await
+                }
             };
         }
         request.urgency = self.mechanism.urgency();
@@ -1635,26 +1672,31 @@ impl JobPlan {
     async fn escalate(
         &self,
         model: &DynModel,
-        jobs: &dyn adam_model::ModelJobs,
         mut request: ModelRequest,
         seen: usize,
         job: &ModelJob,
         cancel: &CancelToken,
+        why: &'static str,
     ) -> Result<(ModelResponse, usize), ModelFailure> {
         let from = job.mechanism.urgency();
         let spent = || {
             ModelFailure::from(ModelError::transient(format!(
-                "the provider's {} job {} expired and no more immediate level serves the call",
+                "the provider's {} job {} ended ({why}) and no more immediate level serves the call",
                 job.mechanism, job.id
             )))
         };
         let Some(level) = from.more_immediate() else {
             return Err(spent());
         };
+        let Some(jobs) = model.jobs() else {
+            return Err(spent());
+        };
         let policy = UrgencyPolicy {
             ceiling: level,
             fallback: adam_model::Fallback::Nearest,
             retention: self.policy.retention,
+            job_max_wait: self.policy.job_max_wait,
+            deferred_order: self.policy.deferred_order,
         };
         let resolution = adam_model::resolve(level, &model.serves(&request.model), &policy)
             .map_err(|_| spent())?;
@@ -1664,7 +1706,8 @@ impl JobPlan {
             from = %from,
             to = %resolution.served,
             mechanism = %resolution.mechanism(),
-            "the provider's job expired: the call is made again one level more immediate"
+            reason = why,
+            "the provider's job ended without an answer: the call is made again one level more immediate"
         );
         request.urgency = resolution.served;
         if matches!(
@@ -3925,6 +3968,20 @@ impl LlmAgent {
                     job.id
                 )));
             }
+            // The cap on the wait: the setting, else the mechanism's own window. The clock is the
+            // run's own, and the start is the job's journaled first park, so a restart neither
+            // resets nor shortens it.
+            let window = self
+                .model
+                .serves(alias)
+                .all()
+                .iter()
+                .find(|s| s.mechanism == job.mechanism)
+                .and_then(|s| s.window);
+            let overdue = self
+                .urgency_policy
+                .job_cap(window)
+                .is_some_and(|cap| ctx.now() - job.parked_since >= adam_core::time::span_of(cap));
             // The job was submitted by an earlier transition: what it asked for is what this run
             // asks for now, and the note is the one `resolve` gives again when it picks the
             // mechanism the job was submitted by (it is pure). A job submitted again one level more
@@ -3947,6 +4004,7 @@ impl LlmAgent {
                     existing: Some(job),
                     attempt: ctx.attempt(),
                     policy: self.urgency_policy,
+                    overdue,
                 }),
                 None,
                 Urgency::Interactive,
@@ -4002,6 +4060,7 @@ impl LlmAgent {
                 existing: None,
                 attempt: ctx.attempt(),
                 policy: self.urgency_policy,
+                overdue: false,
             }),
             note,
             Urgency::Interactive,

@@ -34,6 +34,10 @@ an agent does.
 `MODEL_PEAK_HOURS` (`model.peak_hours`; unset by default; ADR 0098 slice D8, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`) becomes `ModelConfig::peak_hours` (a new public field: struct literals break), parsed by `adam_model::PeakHours::parse` (UTC only, no holiday calendar, nothing built in); any other form is a startup problem (exit 78). `ModelConfig::client` then wraps the client of any wire in `adam_model::OffPeakClient`, so it declares `Mechanism::OffPeak`; the hours attach to the one gateway the deployment configures. Unset, nothing is declared and nothing changes.
 
 
+The other mechanisms of ADR 0098 are settings too, all off by default. `MODEL_BATCH` (default `false`) becomes `ModelConfig::batch`: `ModelConfig::client` calls `ResponsesClient::with_batch` or `AnthropicClient::with_message_batches`, so a `bulk` call is served by the provider's batch; on `MODEL_WIRE=chat` it is a startup problem. `MODEL_SERVICE_TIER` (`flex` or `spot`) becomes `ModelConfig::service_tier` and `MODEL_TIER_BUDGET_RETRIES`, `_BACKOFF`, `_MAX_WAIT` become `ModelConfig::tier_budget` (`fall_back` is `MODEL_URGENCY_FALLBACK=nearest`); `client` calls `OpenAiCompatible::with_service_tier` and `with_tier_budget`. A tier, or a budget without a tier, on a wire other than `chat` is a startup problem. `MODEL_JOB_MAX_WAIT` becomes `ModelConfig::urgency.job_max_wait` (`UrgencyPolicy::job_max_wait`): the most a run waits on one provider job, which `LlmAgent` enforces (the job is cancelled and the call escalates). `ModelConfig` gains the public fields `batch`, `service_tier` and `tier_budget`, and `adam_model::UrgencyPolicy` gains `job_max_wait`: a literal of either needs them.
+
+`MODEL_URGENCY_DEFERRED_ORDER` (`tier-first`, the default, or `off-peak-first`) becomes `ModelConfig::urgency.deferred_order`: which of the service tier and `MODEL_PEAK_HOURS` a deferred call tries first when both are on (with `off-peak-first` a call inside the peak hours parks instead of making the tier request). Any other word is a startup problem. `adam_model::UrgencyPolicy` gains `deferred_order`: a literal needs it.
+
 ## The process
 
 ## The process
