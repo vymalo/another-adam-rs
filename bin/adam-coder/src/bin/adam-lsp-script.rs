@@ -21,6 +21,7 @@
 //! | `status_delay_ms` | the "not quiescent" is sent that long after `initialized`, the quiescent `status_ms` after it |
 //! | `diagnostics` | `[{severity, message, line, character}]` for every opened file |
 //! | `echo` | each diagnostic message ends with ` \| held: ` and the text it holds for the file |
+//! | `real_diagnostics_after_ms`, `empty_diagnostics_after_ms` | `diagnostics` are not published when a file is opened or changed: an empty set is, `empty_diagnostics_after_ms` after it (0 by default; as rust-analyzer and gopls do before they have looked at the file), and the `diagnostics` `real_diagnostics_after_ms` after it |
 //! | `silent_when_clean` | publishes nothing for a file with no diagnostics |
 //! | `results` | the result of a method, by name; `$FILE` and `$ROOT` in a string are the document's and the root's URI |
 //! | `references_count`, `references_uri` | `textDocument/references` answers this many locations, in the document or in `references_uri` |
@@ -459,11 +460,24 @@ fn publish(script: &Script, out: &Out, uri: &str, text: &str) {
     } else {
         uri.to_owned()
     };
-    send(
-        out,
-        &json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
-                "params": {"uri": uri, "diagnostics": items}}),
-    );
+    let message = |items: &Vec<Value>| {
+        json!({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+               "params": {"uri": uri, "diagnostics": items}})
+    };
+    if let Some(ms) = script.u64("real_diagnostics_after_ms") {
+        let later = message(&items);
+        let empty = message(&Vec::new());
+        let first = script.u64("empty_diagnostics_after_ms").unwrap_or(0);
+        let out = out.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(first));
+            send(&out, &empty);
+            std::thread::sleep(Duration::from_millis(ms.saturating_sub(first)));
+            send(&out, &later);
+        });
+        return;
+    }
+    send(out, &message(&items));
 }
 
 fn answer(
