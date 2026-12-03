@@ -36,12 +36,15 @@ coder workflow bumps it.
 
 ## The stronger tests (ADR 0095, T5)
 
-* `sh tools/stronger-tests.sh [--quick|--full] [--only memory|sqlite|postgres|mongodb]`: one `cargo nextest run --profile stronger --locked -p <crates>
+* `sh tools/stronger-tests.sh [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|budgets]`: one `cargo nextest run --profile stronger --locked -p <crates>
   --features <crate>/stronger -E 'binary(~stronger_)'`. It sets `ADAM_TEST_REQUIRE_DB=1`, one `ADAM_TEST_SEED` for every adapter (printed with the counts
-  and the replay line before the run), and the counts of the mode (quick: 256 sequences of 20 operations, 20 race rounds; full: 4096, 80, 200).
+  and the replay line before the run), and the counts of the mode (quick: 256 sequences of 20 operations, 20 race rounds; full: 4096, 80, 200; deep: 8192, 120, 600, and it
+  raises the fault sweep's and the skew profiles' own caps: `ADAM_TEST_FAULT_SCRIPTS=32`, `ADAM_TEST_FAULT_MAX_OPS=60`, `ADAM_TEST_SKEW_CASES=2048`).
   `CARGO_TOOLCHAIN=+x.y.z` selects a toolchain. Profile `stronger` in `.config/nextest.toml`: `retries = 0`, `fail-fast = false`, the sweep group.
-* `.github/workflows/stronger.yml`: triggers `push` to `main` and `fix/tests/**` (`paths-ignore` docs and `*.md`) and `workflow_dispatch`
-  (input `issue`). Jobs: `seed` (one seed for the run), `stronger` (matrix: all adapters on MongoDB 8.0; the MongoDB adapter on 5.0; PostgreSQL 18.7 by digest as
+* `.github/workflows/stronger.yml`: triggers `push` to `main` and `fix/tests/**` (`paths-ignore` docs and `*.md`), `workflow_dispatch`
+  (input `issue`), and `schedule` (`17 2 * * *`, `main`): the nightly run is `--deep`, its `stronger` legs may take 180 minutes (45 for a push), its group
+  is `stronger-deep` (a push never replaces it), and it reports to an issue of its own, `the deep stronger tests are red on main`, whose last-green link
+  looks only at earlier nightly runs. Jobs: `seed` (one seed for the run), `stronger` (matrix: all adapters on MongoDB 8.0; the MongoDB adapter on 5.0; PostgreSQL 18.7 by digest as
   `ci.yml`), `issue`. Group `stronger-<ref>`: `fix/tests/**` cancels the superseded run, `main` does not (GitHub still replaces a *pending* run, ADR 0084).
 * The `issue` job runs on `main` (and on a dispatch with `issue: true`, a dry run on any ref) when `stronger` is `success` or `failure`, never `cancelled`; a `fix/tests/**`
   push never opens or closes an issue. Title `the stronger tests are red on <ref>`, found by its exact title; a red run opens it or comments on it with the run, the seed

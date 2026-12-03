@@ -6,6 +6,8 @@
 #
 #   --quick   (default) 256 sequences of up to 20 operations, 20 race rounds: the local run before a pull request
 #   --full    the counts `main` runs: 4096 sequences of up to 80 operations, 200 race rounds
+#   --deep    the nightly run: 8192 sequences of up to 120 operations, 600 race rounds, 32 fault scripts of up to 60
+#             operations, 2048 cases per skew profile
 #   --only    run one adapter (repeatable); the default is all four and the budgets. `budgets` is the performance gate
 #             of the PostgreSQL store (ADR 0095, T4): `--quick` gates statements only, `--full` statements and latency
 #
@@ -34,6 +36,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --quick) mode=quick ;;
     --full) mode=full ;;
+    --deep) mode=deep ;;
     --only)
       [ "$#" -ge 2 ] || { echo "stronger-tests: --only needs an adapter" >&2; exit 2; }
       case "$2" in
@@ -42,7 +45,7 @@ while [ "$#" -gt 0 ]; do
       esac
       shift
       ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "stronger-tests: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift
@@ -55,6 +58,13 @@ case "$only" in *budgets*) require_pg_stat=1 ;; esac
 case "$mode" in
   quick) cases=256; max_ops=20; rounds=20; budgets=statements ;;
   full) cases=4096; max_ops=80; rounds=200; budgets=all ;;
+  # The nightly run: about three times --full. The fault sweep and the skew profiles are capped by their own variables
+  # (each script costs two runs per store call; six skew profiles), so --deep raises those caps too.
+  deep) cases=8192; max_ops=120; rounds=600; budgets=all
+    ADAM_TEST_FAULT_SCRIPTS="${ADAM_TEST_FAULT_SCRIPTS:-32}"
+    ADAM_TEST_FAULT_MAX_OPS="${ADAM_TEST_FAULT_MAX_OPS:-60}"
+    ADAM_TEST_SKEW_CASES="${ADAM_TEST_SKEW_CASES:-2048}"
+    export ADAM_TEST_FAULT_SCRIPTS ADAM_TEST_FAULT_MAX_OPS ADAM_TEST_SKEW_CASES ;;
 esac
 ADAM_TEST_BUDGETS="${ADAM_TEST_BUDGETS:-$budgets}"
 ADAM_TEST_CASES="${ADAM_TEST_CASES:-$cases}"
