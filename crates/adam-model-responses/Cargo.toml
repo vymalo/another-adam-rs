@@ -28,7 +28,9 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+adam-core.workspace = true
 adam-model-testkit.workspace = true
+jiff.workspace = true
 wiremock.workspace = true
 
 [lints]

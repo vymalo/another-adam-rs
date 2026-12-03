@@ -285,7 +285,7 @@ async fn an_errored_line_has_the_class_of_its_error_type() {
 }
 
 #[tokio::test]
-async fn a_canceled_line_is_cancelled_and_an_expired_one_is_a_transient_failure() {
+async fn a_canceled_line_is_cancelled_and_an_expired_one_is_the_escalation_outcome() {
     let server = MockServer::start().await;
     status(&server, "ended").await;
     results(&server, &line(&json!({"type": "canceled"}))).await;
@@ -294,9 +294,7 @@ async fn a_canceled_line_is_cancelled_and_an_expired_one_is_a_transient_failure(
     let server = MockServer::start().await;
     status(&server, "ended").await;
     results(&server, &line(&json!({"type": "expired"}))).await;
-    let error = polled(&server).await.expect_err("expired");
-    assert_eq!(error.class(), ErrorClass::Transient);
-    assert!(error.to_string().contains("expired"), "{error}");
+    assert_eq!(polled(&server).await.unwrap(), JobPoll::Expired);
 }
 
 #[tokio::test]

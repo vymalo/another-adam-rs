@@ -237,8 +237,8 @@ impl ModelJobs for AnthropicClient {
             Some("errored") => Err(wire::batch_error(result.get("error"))),
             Some("canceled") => Ok(JobPoll::Cancelled),
             // The batch's 24 hours passed before the request ran: not billed, and it will not
-            // run. Transient, with its own words, so that the urgency ladder can tell it.
-            Some("expired") => Err(ModelError::transient(EXPIRED)),
+            // run. Not a failure of the request: the park submits it again one level up.
+            Some("expired") => Ok(JobPoll::Expired),
             other => Err(ModelError::protocol(format!(
                 "a batch result has an unknown type {other:?}"
             ))),
@@ -268,10 +268,6 @@ impl ModelJobs for AnthropicClient {
         }
     }
 }
-
-/// The message of the error of a request that expired inside its batch.
-pub(crate) const EXPIRED: &str =
-    "the message batch expired before the request ran (24 hour window)";
 
 /// The one line of the results of a one-request batch.
 fn only_line(bytes: &[u8]) -> Result<Value, ModelError> {

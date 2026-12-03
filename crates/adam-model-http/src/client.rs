@@ -42,6 +42,9 @@ pub struct HttpEndpoint {
     default_headers: HeaderMap,
     user_agent: String,
     url: String,
+    /// The base URL as given (version prefix included, no trailing slash): what
+    /// [`request_at`](Self::request_at) appends a path to.
+    base: String,
     /// The stable id of the endpoint ([`endpoint_id`]).
     endpoint: String,
     credentials: DynCredentials,
@@ -143,6 +146,7 @@ impl HttpEndpoint {
             http,
             default_headers: headers,
             user_agent: settings.user_agent.to_owned(),
+            base: base.to_owned(),
             // As the URL parser writes it, so the request target a signature names
             // (`adam_model::request_target`) is the one sent.
             url: reqwest::Url::parse(&format!("{base}{}", settings.path))
@@ -233,6 +237,36 @@ impl HttpEndpoint {
         post: Post<'_>,
     ) -> Result<reqwest::Response, ModelError> {
         let url = format!("{}{suffix}", self.url);
+        self.send_to(url, method, "application/json", post).await
+    }
+
+    /// [`request`](Self::request) for another resource of the same API: `method` on the base URL
+    /// (`https://api.openai.com/v1`) followed by `path` (`/files`, `/batches/batch_1/cancel`), with
+    /// a body of `content_type` (a multipart upload is not JSON). The same credentials, signing,
+    /// `401` retry and status mapping: the credential provider sees this method, this URL and
+    /// these exact bytes. The caller makes sure `path` holds nothing a provider gave it unchecked.
+    ///
+    /// # Errors
+    ///
+    /// A classed [`ModelError`].
+    pub async fn request_at(
+        &self,
+        method: Method,
+        path: &str,
+        content_type: &str,
+        post: Post<'_>,
+    ) -> Result<reqwest::Response, ModelError> {
+        let url = format!("{}{path}", self.base);
+        self.send_to(url, method, content_type, post).await
+    }
+
+    async fn send_to(
+        &self,
+        url: String,
+        method: Method,
+        content_type: &str,
+        post: Post<'_>,
+    ) -> Result<reqwest::Response, ModelError> {
         let body = match method {
             Method::Get => Bytes::new(),
             Method::Post => Bytes::copy_from_slice(post.body),
@@ -262,7 +296,7 @@ impl HttpEndpoint {
                 .headers(credential_headers(&credentials)?);
             if method == Method::Post {
                 request = request
-                    .header(CONTENT_TYPE, "application/json")
+                    .header(CONTENT_TYPE, content_type)
                     .body(body.clone());
             }
             if post.streaming {

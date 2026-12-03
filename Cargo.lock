@@ -996,12 +996,14 @@ name = "adam-model-responses"
 version = "0.12.0"
 dependencies = [
  "adam-cell",
+ "adam-core",
  "adam-model",
  "adam-model-http",
  "adam-model-testkit",
  "async-trait",
  "base64 0.22.1",
  "futures",
+ "jiff",
  "reqwest",
  "secrecy",
  "serde_json",

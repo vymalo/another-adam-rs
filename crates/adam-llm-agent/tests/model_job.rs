@@ -498,5 +498,83 @@ async fn an_interactive_call_streams_even_when_the_client_has_jobs() {
     worker.stop().await;
 }
 
+/// A bulk call whose batch expired is not a failure: the run submits it again one level more
+/// immediate (a background job under a new key), parks on that, and its answer is the call's.
+#[tokio::test]
+async fn an_expired_bulk_job_is_submitted_again_one_level_up() {
+    let jobs = Arc::new(MockJobs::new());
+    let mock = Arc::new(MockModel::new().with_jobs(jobs.clone()).serving_batches());
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let clock = ManualClock::new();
+    let rt = runtime(
+        &store,
+        agent(&mock, Urgency::Bulk, POLL),
+        "w",
+        Some(clock.clone()),
+    );
+    let worker = Worker::spawn(&rt);
+    let run = rt.start("llm", user_message("go"), None).await.unwrap();
+    let (_, first) = parked_on_job(&rt, run, 0).await;
+    let batch = first.model_job.unwrap();
+    assert_eq!(batch.mechanism, adam_model::Mechanism::Batch);
+    assert_eq!(jobs.submits()[0].1.urgency, Urgency::Bulk);
+
+    jobs.expire(&batch.id);
+    clock.advance(POLL + Duration::from_secs(1));
+    let (_, second) = until("a park on the new job", async || {
+        let state = state(&rt, run).await;
+        let job = state.model_job.clone()?;
+        (job.id != batch.id).then_some(((), state))
+    })
+    .await;
+    let up = second.model_job.unwrap();
+    assert_eq!(
+        up.mechanism,
+        adam_model::Mechanism::Background,
+        "one level up"
+    );
+    assert_eq!(up.key, JobKey::new(format!("{}/up:deferred", batch.key)));
+    assert_eq!(jobs.submits().len(), 2, "one submit more, never a replay");
+    assert_eq!(jobs.submits()[1].1.urgency, Urgency::Deferred);
+    assert_eq!(
+        jobs.cancels(),
+        Vec::<JobId>::new(),
+        "an expired job needs no cancel"
+    );
+
+    jobs.finish_text(&up.id, "late but here");
+    clock.advance(POLL + Duration::from_secs(1));
+    let view = done(&rt, run).await;
+    assert_eq!(text_of(&view).as_deref(), Some("late but here"));
+    worker.stop().await;
+}
+
+/// An expired deferred job goes to the stream, the last level, and the run goes on with its answer.
+#[tokio::test]
+async fn an_expired_deferred_job_is_asked_of_the_stream() {
+    let jobs = Arc::new(MockJobs::new());
+    let mock = Arc::new(MockModel::new().with_jobs(jobs.clone()));
+    mock.push_text("now");
+    let store: DynStore = Arc::new(MemoryStore::new());
+    let clock = ManualClock::new();
+    let rt = runtime(
+        &store,
+        agent(&mock, Urgency::Deferred, POLL),
+        "w",
+        Some(clock.clone()),
+    );
+    let worker = Worker::spawn(&rt);
+    let run = rt.start("llm", user_message("go"), None).await.unwrap();
+    let (_, first) = parked_on_job(&rt, run, 0).await;
+    jobs.expire(&first.model_job.unwrap().id);
+    clock.advance(POLL + Duration::from_secs(1));
+    let view = done(&rt, run).await;
+    assert_eq!(text_of(&view).as_deref(), Some("now"));
+    assert_eq!(jobs.submits().len(), 1, "no second job");
+    assert_eq!(mock.requests().len(), 1);
+    assert_eq!(mock.requests()[0].urgency, Urgency::Interactive);
+    worker.stop().await;
+}
+
 #[allow(dead_code)]
 fn _uses(_: &dyn ModelClient) {}
