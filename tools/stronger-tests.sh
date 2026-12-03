@@ -2,19 +2,21 @@
 # ADR 0095, T5: run the stronger tests (property and race suites, behind the `stronger` cargo feature) of every
 # store crate that has them, against the databases named by the ADAM_TEST_* variables.
 #
-#   sh tools/stronger-tests.sh [--quick | --full] [--only memory|sqlite|postgres|mongodb|budgets|faults]...
+#   sh tools/stronger-tests.sh [--quick | --full] [--only memory|sqlite|postgres|mongodb|redis|budgets|faults]...
 #
 #   --quick   (default) 256 sequences of up to 20 operations, 20 race rounds: the local run before a pull request
 #   --full    the counts `main` runs: 4096 sequences of up to 80 operations, 200 race rounds
 #   --deep    the nightly run: 8192 sequences of up to 120 operations, 600 race rounds, 32 fault scripts of up to 60
 #             operations, 2048 cases per skew profile
-#   --only    run one adapter (repeatable); the default is all four and the budgets. `budgets` is the performance gate
+#   --only    run one adapter (repeatable); the default is all five and the budgets. `memory` is the in-process stores and
+#             references, with the in-folder L1 (the memory ports' models and races, ADR 0095 T6); `postgres`, `mongodb` and
+#             `redis` run their L2 `Memory` adapter's model and 32-writer races too. `budgets` is the performance gate
 #             of the PostgreSQL store (ADR 0095, T4): `--quick` gates statements only, `--full` statements and latency.
 #             `faults` is the wire faults and kills (ADR 0095, T3b): a toxiproxy between the stores and their databases, and
 #             the databases' containers killed and started; never in the default selection (below)
 #
 # Needs: cargo and cargo-nextest, and the databases of docs/how-to/testing.md (`docker compose up -d --wait`):
-#   ADAM_TEST_POSTGRES_URL  ADAM_TEST_MONGODB_URI   (sqlite and the memory store need nothing)
+#   ADAM_TEST_POSTGRES_URL  ADAM_TEST_MONGODB_URI  ADAM_TEST_REDIS_URL   (sqlite and the memory store need nothing)
 #   `budgets` also needs the PostgreSQL started with `-c shared_preload_libraries=pg_stat_statements` (the compose
 #   stack's server has no such module; docs/how-to/testing.md has the one-line `docker run`).
 #   `faults` also needs toxiproxy and the databases' own containers, which the tests kill and start (never a shared
@@ -47,12 +49,12 @@ while [ "$#" -gt 0 ]; do
     --only)
       [ "$#" -ge 2 ] || { echo "stronger-tests: --only needs an adapter" >&2; exit 2; }
       case "$2" in
-        memory|sqlite|postgres|mongodb|budgets|faults) only="$only $2" ;;
-        *) echo "stronger-tests: unknown adapter '$2' (memory, sqlite, postgres, mongodb, budgets, faults)" >&2; exit 2 ;;
+        memory|sqlite|postgres|mongodb|redis|budgets|faults) only="$only $2" ;;
+        *) echo "stronger-tests: unknown adapter '$2' (memory, sqlite, postgres, mongodb, redis, budgets, faults)" >&2; exit 2 ;;
       esac
       shift
       ;;
-    -h|--help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "stronger-tests: unknown argument '$1'" >&2; exit 2 ;;
   esac
   shift
@@ -60,7 +62,7 @@ done
 # `budgets` named on the command line must run; in the default selection it may skip.
 require_pg_stat=0
 case "$only" in *budgets*) require_pg_stat=1 ;; esac
-[ -n "$only" ] || only="memory sqlite postgres mongodb budgets"
+[ -n "$only" ] || only="memory sqlite postgres mongodb redis budgets"
 
 case "$mode" in
   quick) cases=256; max_ops=20; rounds=20; budgets=statements ;;
@@ -99,7 +101,8 @@ features=""
 filter='binary(~stronger_)'
 for a in $only; do
   case "$a" in
-    memory) crates=adam-store-testkit ;;
+    memory) crates="adam-store-testkit adam-memory-testkit adam-memory" ;;
+    redis) crates=adam-memory-redis ;;
     budgets) crates=adam-store-postgres ;;
     faults) crates="adam-store-postgres adam-store-mongodb" ;;
     *) crates="adam-store-$a" ;;

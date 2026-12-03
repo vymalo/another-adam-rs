@@ -58,7 +58,7 @@ jobs:
         # decision 11). The oldest MongoDB leg runs the MongoDB adapter only: the others do not depend on it.
         include:
           # Named, not the default: the default selection includes the budgets, which need the `budgets` job's PostgreSQL.
-          - { name: "all adapters, MongoDB 8.0", mongodb: "8.0", only: "--only memory --only sqlite --only postgres --only mongodb" }
+          - { name: "all adapters, MongoDB 8.0", mongodb: "8.0", only: "--only memory --only sqlite --only postgres --only mongodb --only redis" }
           - { name: "MongoDB 5.0", mongodb: "5.0", only: "--only mongodb" }
     name: stronger (${{ matrix.name }})
     services:
@@ -74,7 +74,14 @@ jobs:
       mongodb:
         image: mongo:${{ matrix.mongodb }}
         ports: ["27017:27017"]
+      redis:
+        # The pinned Redis of CI (see `ci.yml`: keep ci.yml, stronger.yml and compose.yaml in step): the L2 memory adapter's suites.
+        image: redis:8.2@sha256:bb302517211721bf85ae3152b663c848a7cb36e79b02d69239ce20b5ddce95be
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 2s --health-retries 30
     env:
+      ADAM_TEST_REDIS_URL: redis://localhost:6379
       ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@localhost:5432/adam_test
       ADAM_TEST_MONGODB_URI: mongodb://localhost:27017
       ADAM_TEST_SEED: ${{ needs.seed.outputs.seed }}
