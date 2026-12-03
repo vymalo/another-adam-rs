@@ -5,6 +5,11 @@ name: release
 #   ghcr.io/vymalo/another-adam-rs/agent:X.Y.Z and :X.Y     the slim adam-agent image (ADR 0102), the same way
 #   ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z and :X.Y     the image, with buildx provenance (mode=max) and
 #                                                          an SBOM in its index, signed with cosign, keyless
+#   ghcr.io/vymalo/another-adam-rs/coder-signed:X.Y.Z and :X.Y  the same Dockerfile built with SIGNING=true
+#                                                          (`--features signing`: it signs every model call
+#                                                          in process, and refuses to start with no signing
+#                                                          source), the same way. The plain image does not
+#                                                          sign and refuses any signing setting.
 #   oci://ghcr.io/vymalo/another-adam-rs/charts/coder      the chart deploy/coder at version X.Y.Z, whose
 #                                                          image.tag is X.Y.Z, signed the same way
 #
@@ -62,6 +67,7 @@ permissions:
 env:
   IMAGE: ghcr.io/vymalo/another-adam-rs/coder
   AGENT_IMAGE: ghcr.io/vymalo/another-adam-rs/agent
+  SIGNED_IMAGE: ghcr.io/vymalo/another-adam-rs/coder-signed
   CHART: ghcr.io/vymalo/another-adam-rs/charts/coder
   CHART_REPO: oci://ghcr.io/vymalo/another-adam-rs/charts
   HELM_VERSION: v4.3.2
@@ -454,6 +460,134 @@ jobs:
             fi
           done
           echo "$AGENT_IMAGE:$VERSION@$DIGEST (also :$MINOR)" >> "$GITHUB_STEP_SUMMARY"
+
+  # The signed variant of the coder image: the same Dockerfile with SIGNING=true (`--features signing`), built
+  # from the tag's commit with provenance and an SBOM, pushed by digest only, smoke-tested on that digest (a
+  # throwaway turn key; the signing rule of the build), signed, and only then named X.Y.Z and X.Y. Like the
+  # agent image it needs `gate` and nothing from the coder's jobs, so a failure here never unpublishes the
+  # coder (re-run the failed jobs). The chart's `image.signedRepository` names this package and `image.tag`
+  # is the same X.Y.Z.
+  signed-image-build:
+    name: build and smoke-test the release signed image
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/coder/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            ADAM_BUILD_REVISION=${{ github.sha }}
+            SIGNING=true
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          outputs: type=image,name=${{ env.SIGNED_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=signed
+      - name: Pull the pushed digest for the smoke tests
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -eu
+          docker pull "$SIGNED_IMAGE@$DIGEST"
+          docker tag "$SIGNED_IMAGE@$DIGEST" coder-signed:release
+      - name: The seven binaries are static and start in a foreign image
+        run: sh docker/coder/test/static-smoke.sh coder-signed:release
+      - name: The signed image refuses to start unsigned
+        run: sh docker/coder/test/signing-smoke.sh coder-signed:release
+      - name: Container smoke test
+        env:
+          EXPECT_REVISION: ${{ github.sha }}
+        run: sh docker/coder/test/container-smoke.sh coder-signed:release
+      - name: Container smoke test of adam-agent
+        env:
+          EXPECT_REVISION: ${{ github.sha }}
+        run: sh docker/coder/test/agent-smoke.sh coder-signed:release
+
+  signed-image-publish:
+    name: sign and tag the release signed image
+    needs: [gate, signed-image-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      MINOR: ${{ needs.gate.outputs.minor }}
+      DIGEST: ${{ needs.signed-image-build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # The same keyless identity as the coder's: this file at this tag.
+      - name: Sign the image
+        run: |
+          set -eu
+          case "$DIGEST" in sha256:*) ;; *) echo "::error::no digest from the build job"; exit 1 ;; esac
+          cosign sign --yes "$SIGNED_IMAGE@$DIGEST"
+      # A published X.Y.Z is never moved, as for the coder: the same digest is a re-run, another one stops the release.
+      - name: Name the signed digest X.Y.Z and X.Y
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          rc=0
+          current=$(sh tools/release/registry-digest.sh "$SIGNED_IMAGE" "$VERSION") || rc=$?
+          if [ "$rc" -eq 0 ] && [ "$current" != "$DIGEST" ]; then
+            echo "::error::$SIGNED_IMAGE:$VERSION is already published at $current; this run built $DIGEST. A released tag is never moved."
+            exit 1
+          elif [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+            echo "::error::could not tell whether $SIGNED_IMAGE:$VERSION is published; not tagging past that"
+            exit 1
+          fi
+          docker buildx imagetools create --prefer-index=false \
+            -t "$SIGNED_IMAGE:$VERSION" -t "$SIGNED_IMAGE:$MINOR" "$SIGNED_IMAGE@$DIGEST"
+          for tag in "$VERSION" "$MINOR"; do
+            got=$(sh tools/release/registry-digest.sh "$SIGNED_IMAGE" "$tag")
+            if [ "$got" != "$DIGEST" ]; then
+              echo "::error::$SIGNED_IMAGE:$tag is $got, not the signed $DIGEST"
+              exit 1
+            fi
+          done
+          echo "$SIGNED_IMAGE:$VERSION@$DIGEST (also :$MINOR)" >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------------------------------------
   # adam-agent through Homebrew (ANR-1203). Nothing below touches the image or the chart: it needs `gate` and

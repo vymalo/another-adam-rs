@@ -8,7 +8,9 @@ The sidecar that signs a run's model requests with the run's own certificate
 ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md)): an agent points
 `MODEL_BASE_URL` at it with `MODEL_AUTH=injector`, and it forwards each call to the model gateway with a
 `Turn-Signature` added ([ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md), *Amended 2026-12-01 (the request
-signature as COSE)*; the sidecar's known gap is in its README). Source: `bin/run-signer/src/config.rs`. Problems are reported all at once (exit 78).
+signature as COSE)*; the sidecar's known gap is in its README). The signed build of an agent (the image `coder-signed`)
+signs with the run's certificate itself, in process, and needs no sidecar; the sidecar is for an agent that holds no
+key. Source: `bin/run-signer/src/config.rs`. Problems are reported all at once (exit 78).
 
 | Variable | Meaning | Default |
 |---|---|---|

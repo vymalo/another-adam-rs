@@ -80,7 +80,7 @@ spec:
           SIGTERM still find it.
         */}}
         - name: git-sandbox
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "coder.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           restartPolicy: Always
           securityContext:
@@ -130,7 +130,7 @@ spec:
           allow-list assumes. ADR 0017, D4.
         */}}
         - name: github-mcp
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "coder.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           restartPolicy: Always
           securityContext:
@@ -163,7 +163,7 @@ spec:
       {{- end }}
       containers:
         - name: coder
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "coder.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}

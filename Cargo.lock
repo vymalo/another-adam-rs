@@ -1156,7 +1156,6 @@ dependencies = [
  "adam-error",
  "adam-model",
  "adam-run-cert-broker",
- "adam-service",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -1266,6 +1265,7 @@ dependencies = [
  "adam-store-sqlite",
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "jiff",
  "opentelemetry",
  "opentelemetry_sdk",
@@ -1281,6 +1281,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
 ]
 
 [[package]]

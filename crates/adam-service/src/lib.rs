@@ -17,10 +17,14 @@ pub mod metrics;
 #[cfg(feature = "mcp")]
 mod prompt_commands;
 pub mod retention;
+#[cfg(feature = "signing")]
+mod run_signing;
 mod serve;
 mod service;
 pub mod settings;
 pub mod store_busy;
+#[cfg(feature = "signing")]
+mod turn_key;
 
 pub use adam_model_anthropic::{AuthStyle as AnthropicAuth, DEFAULT_VERSION as ANTHROPIC_VERSION};
 pub use adam_model_openai::{OpenAiConfigError, endpoint_for_logs};
