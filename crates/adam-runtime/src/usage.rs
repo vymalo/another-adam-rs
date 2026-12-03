@@ -65,6 +65,27 @@ pub struct UsageEvent {
     /// asked for none, which is not the same as `none` (a level of its own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<adam_model::ReasoningEffort>,
+    /// The urgency the call asked for and the mechanism that served it (ADR 0098), when it asked
+    /// for more than an interactive stream. Absent for an interactive call, which is then reported
+    /// as it always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<CallUrgency>,
+}
+
+/// What a model call asked of the provider's speed and how it was served (ADR 0098), as the
+/// `urgency` member of a `usage/v1` call report.
+///
+/// `asked` and `mechanism` are always said; [`note`](Self::note) is adam's own downgrade note and
+/// is there only when the call ran more immediately, so dearer, than it asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallUrgency {
+    /// What the call asked for.
+    pub asked: adam_model::Urgency,
+    /// How it was served.
+    pub mechanism: adam_model::Mechanism,
+    /// Why it ran more immediately than asked; `None` when it ran as asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<adam_model::UrgencyNote>,
 }
 
 impl UsageEvent {
@@ -78,6 +99,7 @@ impl UsageEvent {
             usage,
             context_window: None,
             effort: None,
+            urgency: None,
         }
     }
 
@@ -106,6 +128,13 @@ impl UsageEvent {
     #[must_use]
     pub fn with_effort(mut self, effort: adam_model::ReasoningEffort) -> Self {
         self.effort = Some(effort);
+        self
+    }
+
+    /// With the urgency the call asked for and how it was served.
+    #[must_use]
+    pub fn with_urgency(mut self, urgency: CallUrgency) -> Self {
+        self.urgency = Some(urgency);
         self
     }
 }
