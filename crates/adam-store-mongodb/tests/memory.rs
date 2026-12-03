@@ -351,10 +351,10 @@ async fn records_retirements_and_revivals_race_within_the_limit() {
     }
 }
 
-/// A retired lesson is history, bounded: past twice the limit the oldest-written retired lesson
-/// goes, a served lesson never does, and the document does not grow without bound.
+/// A retired lesson is kept, as the port says (owner decision, 2026-12-03): past twice the limit
+/// none is dropped, and a served lesson is never evicted.
 #[tokio::test(flavor = "multi_thread")]
-async fn retired_lessons_are_bounded_and_served_ones_are_never_evicted() {
+async fn every_retired_lesson_is_kept_past_twice_the_limit() {
     let Some((memory, documents)) = limited("bounded", 2).await else {
         return;
     };
@@ -376,19 +376,18 @@ async fn retired_lessons_are_bounded_and_served_ones_are_never_evicted() {
         .await
         .unwrap()
         .expect("the audience document");
-    assert!(
-        held.get_array("lessons").unwrap().len() <= 4,
-        "twice the limit"
+    assert_eq!(
+        held.get_array("lessons").unwrap().len(),
+        11,
+        "the keeper and all ten retired lessons"
     );
     let served = memory.recall(&audience).await.unwrap();
     assert_eq!(served.len(), 1);
     assert_eq!(served[0].root_cause, "keeper");
-    // The newest retired lesson is still there; the oldest was dropped.
-    memory.retire(&audience, "old 9").await.unwrap();
-    assert!(matches!(
-        memory.retire(&audience, "old 0").await,
-        Err(MemoryError::LessonNotFound(_))
-    ));
+    // Every retired lesson is still there, the oldest included.
+    for i in 0..10 {
+        memory.retire(&audience, &format!("old {i}")).await.unwrap();
+    }
 }
 
 /// A refused write changes nothing: the document after an `AudienceFull` is the one before it.

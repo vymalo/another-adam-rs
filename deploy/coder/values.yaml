@@ -114,6 +114,39 @@ config:
   # Each call's usage report says it, so a screen shows how full the context is. null (default): reports
   # carry the profile's window, or none. Roles that run workers only.
   modelContextWindow: null
+  # The urgency settings (ADR 0098): what a model call may wait for, and the provider mechanisms that make it
+  # cheaper. ALL are empty (null) by default and then nothing is rendered: the binary's own defaults apply and the
+  # default render does not change. Each is rendered as its MODEL_* key of adam.yaml only when set; the chart refuses
+  # what the binary would refuse (exit 78: an unknown word, a time out of range, a tier budget without a tier, a batch
+  # on the chat wire) and refuses the same variable in config.extraEnv. Roles that run workers only.
+  # MODEL_URGENCY_CEILING: the laziest urgency a call may have: `interactive`, `deferred` or `bulk` (binary: bulk).
+  modelUrgencyCeiling: ""
+  # MODEL_URGENCY_FALLBACK: `nearest` (default) or `fail`, when the client cannot serve the urgency asked for.
+  modelUrgencyFallback: ""
+  # MODEL_URGENCY_DEFERRED_ORDER: `tier-first` (default) or `off-peak-first`, with both a tier and peak hours on.
+  modelUrgencyDeferredOrder: ""
+  # MODEL_URGENCY_RETENTION: `allow` (default) or `forbid` (never use a mechanism that keeps data at the provider).
+  modelUrgencyRetention: ""
+  # MODEL_BACKGROUND_WINDOW: `off` (default), `soonest`, `2h` or `8h`: background responses, on the responses wire.
+  modelBackgroundWindow: ""
+  # MODEL_BATCH: true serves `bulk` calls by the provider's batch API (responses or anthropic wire; the data stays at
+  # the provider for days). null (default): nothing rendered, the binary's false. false is rendered as false.
+  modelBatch: null
+  # MODEL_SERVICE_TIER: `flex` (DeepInfra) or `spot` (Fireworks), for deferred calls; the chat wire only.
+  modelServiceTier: ""
+  # MODEL_TIER_BUDGET_RETRIES (0 to 10), _BACKOFF (1ms to 5m, e.g. 2s) and _MAX_WAIT (1ms to 10m, e.g. 30s): the
+  # budget of a tier call; each needs modelServiceTier (or MODEL_SERVICE_TIER in extraEnv).
+  modelTierBudgetRetries: null
+  modelTierBudgetBackoff: ""
+  modelTierBudgetMaxWait: ""
+  # MODEL_JOB_MAX_WAIT: the most a run waits on one provider job: whole seconds or a number with s, m, h or d, from
+  # 60s to 30d. Needs modelBatch or modelBackgroundWindow.
+  modelJobMaxWait: ""
+  # MODEL_PEAK_HOURS: `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`, e.g.
+  # `Mon-Fri 01:00-04:00,06:00-10:00 UTC`. A deferred call waits for the peak to end. Empty: no off-peak mechanism.
+  modelPeakHours: ""
+  # MODEL_PROVIDER: `deepinfra`, `openrouter` or `together`: holds the client to what that provider offers.
+  modelProvider: ""
   # The per-model profiles (ADR 0063 and ADR 0064), one JSON file the workers read at startup
   # (MODEL_ALIASES_FILE): per model id, the reasoning levels it takes and how they are sent
   # (`reasoningEfforts`, `reasoningWire`, `reasoningBudgets`, `reasoningEffort`), its output cap
@@ -192,7 +225,8 @@ config:
   # the claim `siMemoryClaim` names, else an emptyDir, which lives as long as the pod does. Empty: no L1.
   siMemoryDir: ""
   # An existing PersistentVolumeClaim for `siMemoryDir`, to keep the memory across pods. The volume is read and
-  # written by every replica: with more than one, the claim must allow ReadWriteMany. Empty: an emptyDir.
+  # written by the one pod that mounts it: an agent is a single main process and locks its memory folder, so the
+  # chart refuses a claim with replicaCount > 1. Empty: an emptyDir (one per pod).
   siMemoryClaim: ""
   memory:
     # MEMORY_URL, the deployment's L2 store, from a Secret you made (never a literal: the URL may carry a

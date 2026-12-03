@@ -61,6 +61,10 @@ fn class_of(cause: &(dyn Error + 'static)) -> Option<ErrorClass> {
     if let Some(e) = cause.downcast_ref::<adam_hook_exec::Error>() {
         return Some(e.class());
     }
+    // A memory folder another process holds (an agent is a single main process): `Invalid`, 78.
+    if let Some(e) = cause.downcast_ref::<adam_memory::MemoryError>() {
+        return Some(e.class());
+    }
     cause.downcast_ref::<AssemblyError>().map(Classify::class)
 }
 

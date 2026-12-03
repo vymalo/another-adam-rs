@@ -552,6 +552,16 @@ check "split with replicaCount=2 fails to render without a workspace.placement" 
   fails helm template coder "$chart" --namespace coder-ns --set topology=split --set replicaCount=2
 check "combined with replicaCount=2 fails to render without a workspace.placement" \
   fails helm template coder "$chart" --namespace coder-ns --set replicaCount=2
+mem="--set config.siMemoryDir=/memory --set workspace.placement=isolated --set workspace.sharedVolume.storageClass=longhorn-rwx"
+# shellcheck disable=SC2086
+check "a memory claim with replicaCount=2 is refused (an agent is a single main process)" \
+  fails helm template coder "$chart" --namespace coder-ns $mem --set config.siMemoryClaim=memory --set replicaCount=2
+# shellcheck disable=SC2086
+check "a memory claim with replicaCount=1 renders" \
+  helm template coder "$chart" --namespace coder-ns $mem --set config.siMemoryClaim=memory
+# shellcheck disable=SC2086
+check "a per-pod memory (no claim) with replicaCount=2 renders" \
+  helm template coder "$chart" --namespace coder-ns $mem --set replicaCount=2
 check "split needs the worker secrets" \
   fails helm template coder "$chart" --namespace coder-ns --set topology=split --set externalSecrets.properties.githubToken=null
 
@@ -2695,5 +2705,55 @@ done
 cp "$chart/tests/golden/a2a-split.yaml" "$out"
 check "golden a2a-split: the front's file too, and only ROLE in the front's env" keys_in_schema front
 check "golden a2a-split: ... only ROLE" plain_env_is Deployment "ROLE "
+
+# The urgency settings (ADR 0098): all empty by default, so the default render (the golden) does not move; each
+# value set renders its key of adam.yaml on the workers; what the binary would refuse (exit 78) the chart refuses.
+helm_urg() { helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 "$@"; }
+helm_urg > "$out"
+check "urgency unset: the render equals the golden" cmp -s "$out" "$golden"
+check "urgency unset: no urgency key is rendered" lacks 'MODEL_(URGENCY|BATCH|SERVICE_TIER|TIER_BUDGET|JOB_MAX_WAIT|PEAK_HOURS|PROVIDER|BACKGROUND)'
+urg_case() { # urg_case <VARIABLE> <key=value> <expected text> [more helm args]
+  var=$1; setarg=$2; want=$3; shift 3
+  helm_urg --set-string "$setarg" "$@" > "$out"
+  check "urgency $setarg: the worker's file has $var=$want" setting_is worker "$var" "$want"
+}
+setting_is() { [ "$(setting "$1" "$2")" = "$3" ]; }
+urg_case MODEL_URGENCY_CEILING config.modelUrgencyCeiling=deferred deferred
+urg_case MODEL_URGENCY_FALLBACK config.modelUrgencyFallback=fail fail
+urg_case MODEL_URGENCY_DEFERRED_ORDER config.modelUrgencyDeferredOrder=off-peak-first off-peak-first
+urg_case MODEL_URGENCY_RETENTION config.modelUrgencyRetention=forbid forbid
+urg_case MODEL_BACKGROUND_WINDOW config.modelBackgroundWindow=2h 2h
+urg_case MODEL_SERVICE_TIER config.modelServiceTier=flex flex --set config.modelWire=chat
+urg_case MODEL_PROVIDER config.modelProvider=deepinfra deepinfra
+urg_case MODEL_PEAK_HOURS 'config.modelPeakHours=Mon-Fri 01:00-04:00\,06:00-10:00 UTC' 'Mon-Fri 01:00-04:00,06:00-10:00 UTC'
+urg_case MODEL_TIER_BUDGET_BACKOFF config.modelTierBudgetBackoff=2s 2s --set config.modelServiceTier=flex --set config.modelWire=chat
+urg_case MODEL_TIER_BUDGET_MAX_WAIT config.modelTierBudgetMaxWait=30s 30s --set config.modelServiceTier=flex --set config.modelWire=chat
+urg_case MODEL_JOB_MAX_WAIT config.modelJobMaxWait=6h 6h --set config.modelBatch=true
+helm_urg --set config.modelTierBudgetRetries=0 --set config.modelServiceTier=flex --set config.modelWire=chat > "$out"
+check "urgency: a retries of 0 is rendered, as 0" setting_is worker MODEL_TIER_BUDGET_RETRIES 0
+helm_urg --set config.modelBatch=true > "$out"
+check "urgency: modelBatch=true is MODEL_BATCH=true" setting_is worker MODEL_BATCH true
+helm_urg --set config.modelBatch=false > "$out"
+check "urgency: modelBatch=false is rendered as false" setting_is worker MODEL_BATCH false
+helm_urg --set config.modelBatch=true --set config.role=control-plane > "$out"
+check "urgency: a control plane runs no model: nothing rendered" lacks 'MODEL_BATCH'
+for bad in config.modelUrgencyCeiling=lazy config.modelUrgencyFallback=nope config.modelUrgencyDeferredOrder=x \
+  config.modelUrgencyRetention=x config.modelBackgroundWindow=4h config.modelProvider=openai config.modelBatch=maybe \
+  config.modelPeakHours=Mon-Fri 'config.modelPeakHours=Mon-Fri 01:00-04:00 PST' config.modelJobMaxWait=30s \
+  config.modelJobMaxWait=31d config.modelUrgencyCeiling=Bulk; do
+  check "urgency: $bad is refused" fails helm_urg --set-string "$bad" --set config.modelBatch=true
+done
+check "urgency: a tier budget without a tier is refused" fails helm_urg --set config.modelTierBudgetRetries=2
+check "urgency: a retries of 11 is refused" \
+  fails helm_urg --set config.modelTierBudgetRetries=11 --set config.modelServiceTier=flex --set config.modelWire=chat
+check "urgency: a backoff of 6m is refused" \
+  fails helm_urg --set config.modelTierBudgetBackoff=6m --set config.modelServiceTier=flex --set config.modelWire=chat
+check "urgency: a service tier on the responses wire is refused" fails helm_urg --set config.modelServiceTier=flex
+check "urgency: a batch on the chat wire is refused" fails helm_urg --set config.modelBatch=true --set config.modelWire=chat
+check "urgency: a job wait without a batch or a background window is refused" fails helm_urg --set config.modelJobMaxWait=6h
+check "urgency: the same variable in extraEnv is refused" \
+  fails helm_urg --set config.modelUrgencyCeiling=bulk --set-string config.extraEnv.MODEL_URGENCY_CEILING=bulk
+message=$(helm_urg --set-string config.modelUrgencyCeiling=lazy 2>&1 || true)
+check "urgency: the error names the value and the variable" auth_says "$message" 'modelUrgencyCeiling.*MODEL_URGENCY_CEILING'
 
 if [ "$fail" -eq 0 ]; then echo "render checks passed"; else echo "render checks FAILED"; exit 1; fi

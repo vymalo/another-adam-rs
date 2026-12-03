@@ -148,6 +148,18 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      `config.modelAnthropicAuth` (`x-api-key` or `bearer`) and `config.modelAnthropicVersion`, rendered only when set and
      refused without `modelWire: anthropic`. Refused beside `config.extraEnv.MODEL_WIRE`. Workers only. **Image dependency**: an image older than
      the slice ignores the variable and speaks chat (`render-check.sh`, "The model wire").
+   * The urgency settings of ADR 0098, each empty/null by default and then not rendered (the default render, and so
+     the goldens another-agentic-platform reads, do not move): `config.modelUrgencyCeiling` (`interactive|deferred|bulk`),
+     `modelUrgencyFallback` (`nearest|fail`), `modelUrgencyDeferredOrder` (`tier-first|off-peak-first`),
+     `modelUrgencyRetention` (`allow|forbid`), `modelBackgroundWindow` (`off|soonest|2h|8h`), `modelBatch` (bool; `false`
+     is rendered), `modelServiceTier` (`flex|spot`), `modelTierBudgetRetries` (0 to 10), `modelTierBudgetBackoff`
+     (1ms to 5m), `modelTierBudgetMaxWait` (1ms to 10m), `modelJobMaxWait` (60s to 30d), `modelPeakHours`
+     (`Mon-Fri 01:00-04:00 UTC`, rules joined by `;`), `modelProvider` (`deepinfra|openrouter|together`). Each renders its
+     `model.*` key of adam.yaml (workers only) and is refused beside the same variable in `config.extraEnv`;
+     `_validate.tpl` refuses what the binary exits 78 on: a bad word or time, a tier budget without a tier, a tier off
+     the `chat` wire, a batch on it, a background window off the `responses` wire, a job wait without a batch or window.
+     The effective wire is `modelWire`, else `extraEnv.MODEL_WIRE`, else `responses`. Tests: `render-check.sh`, "The
+     urgency settings". Chart only: an image without ADR 0098 refuses the unknown keys (exit 78).
    * `config.modelContextWindow` (null): `DEFAULT_MODEL_CONTEXT_WINDOW` (ADR 0088; it rendered `MODEL_CONTEXT_WINDOW`,
      now the binary's deprecated alias, before 2026-11-28), the model's window in tokens when its profile names no
      `contextWindow`, said by each usage report, and the output cap's window: the cap is clamped to the window less

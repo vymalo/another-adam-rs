@@ -156,7 +156,7 @@ between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB
 
 `tests/stronger_memory.rs` (feature `stronger`, which now also enables `memory`) plays random sequences of `MongoMemory` against the reference model of `Memory`
 and starts 32 writers on two clients of four connections each (the audience limit, the last free slot, a retried record, a record against a retire, concurrent retirements,
-two scopes). The model keeps its causes under twice the bound: the adapter drops the oldest retired lesson past that, by design.
+two scopes). The model's cause pool is larger than twice the bound: the adapter keeps every retired lesson, like the others.
 `sh tools/stronger-tests.sh --only mongodb` runs it.
 
 ## See also

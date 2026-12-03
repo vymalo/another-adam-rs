@@ -351,6 +351,8 @@ export function foldRecords(records) {
           ...(Number.isInteger(rec.bytes) ? { bytes: rec.bytes } : {}),
           ...(rec.effort !== undefined ? { effort: rec.effort } : {}),
           ...(typeof rec.mechanism === 'string' ? { mechanism: rec.mechanism } : {}),
+          // The wire (chat, responses, anthropic) the call spoke; a ledger from before ADR 0097 W7 has none: `not recorded` in the report.
+          ...(typeof rec.wire === 'string' ? { wire: rec.wire } : {}),
           ...(typeof rec.urgency === 'string' ? { urgency: rec.urgency } : {}),
           ...(rec.note && typeof rec.note === 'object' ? { note: rec.note } : {}),
         });

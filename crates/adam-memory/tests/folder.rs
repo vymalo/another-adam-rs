@@ -181,3 +181,24 @@ fn json_files(root: &Path) -> Vec<PathBuf> {
     files.sort();
     files
 }
+
+/// An agent is a single main process: a second memory over one folder is refused, and the folder
+/// is free again once the first is dropped.
+#[tokio::test]
+async fn a_second_open_of_one_folder_is_refused_until_the_first_is_dropped() {
+    use adam_error::{Classify, ErrorClass};
+    let dir = TempDir::new().unwrap();
+    let first = FolderSiMemory::open(dir.path(), settings()).unwrap();
+    let Err(refused) = FolderSiMemory::open(dir.path(), settings()) else {
+        panic!("a second open of a held folder succeeded");
+    };
+    assert!(matches!(refused, MemoryError::Locked { .. }), "{refused}");
+    assert_eq!(refused.class(), ErrorClass::Invalid);
+    let message = refused.to_string();
+    assert!(
+        message.contains(&dir.path().display().to_string()) && message.contains("single process"),
+        "{message}"
+    );
+    drop(first);
+    FolderSiMemory::open(dir.path(), settings()).unwrap();
+}
