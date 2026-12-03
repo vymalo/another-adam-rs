@@ -180,6 +180,13 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     )
     .default_value("allow"),
+    // ADR 0098, slice D10: `off`, `soonest`, `2h` or `8h`; background mode on the Responses wire.
+    k(
+        "model.background_window",
+        "MODEL_BACKGROUND_WINDOW",
+        Kind::String,
+    )
+    .default_value("off"),
     k("model.oauth.issuer", "MODEL_OAUTH_ISSUER", Kind::String),
     k(
         "model.oauth.client_id",

@@ -615,6 +615,12 @@
           "type": "string",
           "x-adam-env": "MODEL_AUTH"
         },
+        "background_window": {
+          "default": "off",
+          "description": "whether a deferred model call is served as an OpenAI **background response**, and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the client serves the stream only, so nothing is deferred and a firing of a schedule r...",
+          "type": "string",
+          "x-adam-env": "MODEL_BACKGROUND_WINDOW"
+        },
         "base_url": {
           "description": "OpenAI-compatible gateway (with `/v1`) and key.",
           "type": "string",
@@ -786,7 +792,7 @@
           "properties": {
             "ceiling": {
               "default": "bulk",
-              "description": "the laziest urgency a model call may have (ADR 0098, slice D1; no call is sent at another urgency than `interactive` yet, so the three `MODEL_URGENCY_*` settings are read and checked and nothing more): `interactive` (no waiting anywhere)...",
+              "description": "the laziest urgency a model call may have (ADR 0098, slices D1 and D10; what asks for a lazier urgency is a firing of a schedule, which asks for `deferred` unless its agent folder's `urgency:` says another, and a person's turn is always ...",
               "type": "string",
               "x-adam-env": "MODEL_URGENCY_CEILING"
             },

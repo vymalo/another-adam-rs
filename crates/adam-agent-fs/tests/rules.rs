@@ -1641,6 +1641,42 @@ fn the_reasoning_keys_are_read_and_the_effort_key_stays_ignored() {
     assert_eq!(front.model_preset.as_deref(), Some("quick"));
 }
 
+/// ADR 0098 slice D10: `urgency:` takes `interactive`, `deferred` or `bulk` in any letter case;
+/// another word is refused at load, naming the key and the word.
+#[test]
+fn urgency_is_read_and_a_word_that_is_not_one_is_refused() {
+    for word in ["interactive", "Deferred", " bulk "] {
+        let dir = write(&[(
+            "agent/instructions.md",
+            &format!("---\nname: root\nurgency: \"{word}\"\n---\nHi.\n"),
+        )]);
+        let report = load(dir.path());
+        assert!(report.is_ok(), "{word}: {:?}", report.diagnostics);
+        assert_eq!(
+            report.package.agents[0].frontmatter.urgency.as_deref(),
+            Some(word)
+        );
+    }
+    let none = write(&[("agent/instructions.md", ROOT)]);
+    assert_eq!(
+        load(none.path()).package.agents[0].frontmatter.urgency,
+        None
+    );
+
+    let bad = write(&[(
+        "agent/instructions.md",
+        "---\nname: root\nurgency: whenever\n---\nHi.\n",
+    )]);
+    let report = load(bad.path());
+    assert!(!report.is_ok());
+    let errors: Vec<String> = report.errors().map(ToString::to_string).collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].contains("`urgency` is one of") && errors[0].contains("`whenever`"),
+        "{errors:?}"
+    );
+}
+
 #[test]
 fn tools_loading_reads_eager_and_defaults_to_lazy() {
     let eager = write(&[(

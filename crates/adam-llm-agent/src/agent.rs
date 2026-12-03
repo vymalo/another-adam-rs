@@ -15,7 +15,7 @@ use adam_error::report;
 use adam_model::{
     Classify, DynModel, FinishReason, JobKey, JobPoll, JobScope, Mechanism, Message, ModelError,
     ModelRequest, ModelResponse, PromptStatement, ReasoningEffort, ToolCall, ToolChoice, ToolSpec,
-    Urgency, UrgencyPolicy,
+    Urgency, UrgencyNote, UrgencyPolicy,
 };
 use adam_plugin::{
     Decision, DeclarationError, EventSpec, HookSet, HookedCall, HookedCompaction, HookedEnd,
@@ -573,6 +573,13 @@ pub const DEFAULT_MAX_PARALLEL: usize = 10;
 
 /// The most [`LlmAgentBuilder::max_parallel`] accepts: a larger value is this.
 pub const MAX_PARALLEL_LIMIT: usize = 32;
+
+/// The urgency of a model call of a run nobody waits on (a firing of a schedule, [`is_unattended`])
+/// when neither the code ([`LlmAgentBuilder::urgency`]) nor the agent's folder
+/// ([`LlmAgentBuilder::folder_urgency`]) says (ADR 0098 decision 10). A client that cannot serve it
+/// runs the call as a person's turn would, with a log line and a note in the usage report, unless
+/// the deployment's fallback is `fail`.
+pub const UNATTENDED_URGENCY: Urgency = Urgency::Deferred;
 
 /// What the model is told when a tool that asks the person, or waits for a child run or a remote
 /// task, was called beside other calls: it has nowhere to park there.
@@ -1922,7 +1929,8 @@ pub struct LlmAgentBuilder {
     tool_retry: BTreeMap<String, RetryPolicy>,
     reasoning_effort: Option<ReasoningEffort>,
     model_parking: ModelParking,
-    urgency: Urgency,
+    urgency: Option<Urgency>,
+    folder_urgency: Option<Urgency>,
     urgency_policy: UrgencyPolicy,
     job_poll: Duration,
     switch_confirm: adam_model::SwitchConfirm,
@@ -2294,18 +2302,36 @@ impl LlmAgentBuilder {
         self
     }
 
-    /// The urgency of this agent's model calls ([ADR 0098], slice D3): [`Urgency::Interactive`]
-    /// (the default) streams as always; a lazier one is served as a **job** the run parks on, when
-    /// the client can ([`ModelClient::jobs`](adam_model::ModelClient::jobs)). What the client cannot
-    /// serve runs more immediately, with a log line ([`adam_model::resolve`]), or fails with class
-    /// `Unsupported` under [`urgency_policy`](Self::urgency_policy). Which work asks for which
-    /// urgency (memory, the reviewer, a schedule's firing) is slice D10; an interactive,
-    /// person-facing turn is never to be given a lazier one by the caller.
+    /// The urgency the **code** that builds this agent asks for, for every run of it, a person's turn
+    /// too ([ADR 0098], slices D3 and D10): [`Urgency::Interactive`] streams as always; a lazier one is
+    /// served as a **job** the run parks on, when the client can
+    /// ([`ModelClient::jobs`](adam_model::ModelClient::jobs)). What the client cannot serve runs more
+    /// immediately, with a log line and a note in the usage report ([`adam_model::resolve`]), or fails
+    /// with class `Unsupported` under [`urgency_policy`](Self::urgency_policy).
+    ///
+    /// This is the most specific setting there is, so it is for a host whose code knows nobody waits
+    /// (a batch worker). An **agent folder** says its urgency with
+    /// [`folder_urgency`](Self::folder_urgency), which never defers a person's turn. Without either, a
+    /// person's turn is [`Urgency::Interactive`] and a firing of a schedule is
+    /// [`UNATTENDED_URGENCY`].
     ///
     /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
     #[must_use]
     pub fn urgency(mut self, urgency: Urgency) -> Self {
-        self.urgency = urgency;
+        self.urgency = Some(urgency);
+        self
+    }
+
+    /// The urgency the agent's **folder** asks for (`urgency:` of its file, [ADR 0098] decision 2): it
+    /// applies to a run nobody waits on (a firing of a schedule and its children,
+    /// [`is_unattended`]) and replaces [`UNATTENDED_URGENCY`] there. **It never applies to a person's
+    /// turn**: that is the floor, a turn is deferred only by the code that builds the agent
+    /// ([`urgency`](Self::urgency)), never by a folder. `None` (the default) leaves the default.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[must_use]
+    pub fn folder_urgency(mut self, urgency: Option<Urgency>) -> Self {
+        self.folder_urgency = urgency;
         self
     }
 
@@ -2495,6 +2521,7 @@ impl LlmAgentBuilder {
             reasoning_effort: self.reasoning_effort,
             model_parking: self.model_parking,
             urgency: self.urgency,
+            folder_urgency: self.folder_urgency,
             urgency_policy: self.urgency_policy,
             job_poll: self.job_poll,
             switch_confirm: self.switch_confirm,
@@ -2732,8 +2759,11 @@ pub struct LlmAgent {
     reasoning_effort: Option<ReasoningEffort>,
     /// How a run waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     model_parking: ModelParking,
-    /// The urgency of this agent's model calls ([`LlmAgentBuilder::urgency`]).
-    urgency: Urgency,
+    /// The urgency the code that built the agent asks for, for every run ([`LlmAgentBuilder::urgency`]).
+    urgency: Option<Urgency>,
+    /// The urgency the agent's folder asks for, for a run nobody waits on
+    /// ([`LlmAgentBuilder::folder_urgency`]).
+    folder_urgency: Option<Urgency>,
     /// What the deployment allows of an urgency ([`LlmAgentBuilder::urgency_policy`]).
     urgency_policy: UrgencyPolicy,
     /// The floor between two polls of a job ([`LlmAgentBuilder::job_poll`]).
@@ -2886,7 +2916,8 @@ impl LlmAgent {
             tool_retry: BTreeMap::new(),
             reasoning_effort: None,
             model_parking: ModelParking::default(),
-            urgency: Urgency::Interactive,
+            urgency: None,
+            folder_urgency: None,
             urgency_policy: UrgencyPolicy::default(),
             job_poll: DEFAULT_JOB_POLL,
             switch_confirm: adam_model::SwitchConfirm::default(),
@@ -3774,7 +3805,7 @@ impl LlmAgent {
         ctx: &Ctx,
         state: &mut Conversation,
         alias: &str,
-    ) -> Result<Option<JobPlan>, ModelError> {
+    ) -> Result<(Option<JobPlan>, Option<UrgencyNote>), ModelError> {
         let existing = state.model_job.clone().filter(|j| j.turn == state.turns);
         if existing.is_none() {
             state.model_job = None;
@@ -3786,22 +3817,27 @@ impl LlmAgent {
                     job.id
                 )));
             }
-            return Ok(Some(JobPlan {
-                key: job.key.clone(),
-                mechanism: job.mechanism,
-                lookup: false,
-                existing: Some(job),
-                attempt: ctx.attempt(),
-            }));
+            return Ok((
+                Some(JobPlan {
+                    key: job.key.clone(),
+                    mechanism: job.mechanism,
+                    lookup: false,
+                    existing: Some(job),
+                    attempt: ctx.attempt(),
+                }),
+                None,
+            ));
         }
-        if self.urgency == Urgency::Interactive {
-            return Ok(None);
+        let asked = self.urgency_of(ctx, state);
+        if asked == Urgency::Interactive {
+            return Ok((None, None));
         }
         let serves = self.model.serves(alias);
-        let resolution = adam_model::resolve(self.urgency, &serves, &self.urgency_policy)?;
+        let resolution = adam_model::resolve(asked, &serves, &self.urgency_policy)?;
         resolution.log();
+        let note = resolution.note();
         if resolution.mechanism() == Mechanism::Stream {
-            return Ok(None);
+            return Ok((None, note));
         }
         if self.model.jobs().is_none() {
             return Err(ModelError::unsupported(format!(
@@ -3809,13 +3845,32 @@ impl LlmAgent {
                 resolution.mechanism()
             )));
         }
-        Ok(Some(JobPlan {
-            key: JobKey::for_call(ctx.run_id(), state.turns),
-            mechanism: resolution.mechanism(),
-            lookup: resolution.support.lookup_by_key,
-            existing: None,
-            attempt: ctx.attempt(),
-        }))
+        Ok((
+            Some(JobPlan {
+                key: JobKey::for_call(ctx.run_id(), state.turns),
+                mechanism: resolution.mechanism(),
+                lookup: resolution.support.lookup_by_key,
+                existing: None,
+                attempt: ctx.attempt(),
+            }),
+            note,
+        ))
+    }
+
+    /// The urgency this run's model calls ask for (ADR 0098 decision 2): what the code that built
+    /// the agent says, else, for a run nobody waits on, what the folder says or
+    /// [`UNATTENDED_URGENCY`], else [`Urgency::Interactive`]. **The floor**: a person's turn is
+    /// never given the folder's urgency, so a folder cannot defer it. The deployment's ceiling is
+    /// applied by [`adam_model::resolve`].
+    fn urgency_of(&self, ctx: &Ctx, state: &Conversation) -> Urgency {
+        if let Some(urgency) = self.urgency {
+            return urgency;
+        }
+        if is_unattended(ctx.conversation_id(), Some(&state.context)) {
+            self.folder_urgency.unwrap_or(UNATTENDED_URGENCY)
+        } else {
+            Urgency::Interactive
+        }
     }
 
     /// The call is a job the provider has not finished: keep it in the state and park until the
@@ -4287,7 +4342,7 @@ impl LlmAgent {
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
         // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
-        let job_plan = match self.job_plan(ctx, state, &live_alias) {
+        let (job_plan, urgency_note) = match self.job_plan(ctx, state, &live_alias) {
             Ok(plan) => plan,
             Err(error) => {
                 return Ok((
@@ -4503,7 +4558,8 @@ impl LlmAgent {
                         };
                         (answer, started.elapsed())
                     });
-                    let answer = answer?;
+                    let mut answer = answer?;
+                    answer.usage.urgency = urgency_note;
                     span.record("input_tokens", answer.usage.input_tokens);
                     span.record("output_tokens", answer.usage.output_tokens);
                     crate::metrics::record_model_call(
@@ -4568,7 +4624,8 @@ impl LlmAgent {
                 // The batch goes back to the turn, whatever the stream did with it: the calls that
                 // started are the turn's to settle (their steps are written only after it).
                 *slot.lock().await = Some(early);
-                let streamed = streamed.map_err(ModelFailure::from)?;
+                let mut streamed = streamed.map_err(ModelFailure::from)?;
+                streamed.response.usage.urgency = urgency_note;
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
                     &alias,

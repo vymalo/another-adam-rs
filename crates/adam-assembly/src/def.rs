@@ -975,6 +975,9 @@ pub(crate) struct Node {
     pub(crate) reasoning_effort: Option<String>,
     /// `model_preset` of the agent's file (ADR 0064): the named preset its model calls start from.
     pub(crate) model_preset: Option<String>,
+    /// `urgency` of the agent's file (ADR 0098), as written, or its parent's when it says none: how
+    /// long its model calls may wait when nobody waits for the run. The assembly checks the word.
+    pub(crate) urgency: Option<String>,
     /// `model_fallback` of the agent's file (ADR 0064, amended 2026-11-23): the alias its run
     /// continues on, once, when its model is locked.
     pub(crate) model_fallback: Option<String>,
@@ -1377,6 +1380,11 @@ impl Walk<'_> {
                 .clone()
                 .or_else(|| parent.is_none().then(|| self.root_effort.clone()).flatten()),
             model_preset: manifest.frontmatter.model_preset.clone(),
+            urgency: manifest.frontmatter.urgency.clone().or_else(|| {
+                parent
+                    .and_then(|p| self.nodes.get(p))
+                    .and_then(|p| p.urgency.clone())
+            }),
             model_fallback: manifest.frontmatter.model_fallback.clone(),
             prompt: base,
             catalog,

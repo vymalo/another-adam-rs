@@ -103,6 +103,7 @@ MODEL_ANTHROPIC_AUTH model.anthropic.auth s
 MODEL_ANTHROPIC_VERSION model.anthropic.version s
 MODEL_API_KEY model.api_key s
 MODEL_AUTH model.auth s
+MODEL_BACKGROUND_WINDOW model.background_window s
 MODEL_BASE_URL model.base_url s
 MODEL_CA_FILE model.ca_file s
 MODEL_ECHO_REASONING model.echo_reasoning s

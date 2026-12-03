@@ -10,7 +10,9 @@ use adam_llm_agent::{
     DynTool, DynToolSource, Limits, LlmAgent, LlmAgentBuilder, ModelBinding, ModelParking,
     SESSION_TOOLS, SessionAgent, SessionTools, StepIo, ToolSource, WINDOW_MARGIN_TOKENS,
 };
-use adam_model::{DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ModelProfiles, Preset, ReasoningEffort};
+use adam_model::{
+    DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ModelProfiles, Preset, ReasoningEffort, Urgency,
+};
 use adam_runtime::{RuntimeBuilder, SessionBounds, SessionLimits};
 
 use crate::bounds::parallel_limit;
@@ -43,6 +45,7 @@ pub struct BoundDef {
     max_parallel: Option<usize>,
     model_parking: Option<ModelParking>,
     switch_confirm: Option<adam_model::SwitchConfirm>,
+    urgency_policy: Option<adam_model::UrgencyPolicy>,
     admission: Option<DynAdmission>,
     session_limits: SessionLimits,
     #[cfg(feature = "sessions")]
@@ -83,6 +86,7 @@ struct Built<'a> {
     effort: Option<ReasoningEffort>,
     cap: u32,
     sessions: Option<&'a SessionTools>,
+    urgency: Option<Urgency>,
 }
 
 impl BoundDef {
@@ -119,6 +123,7 @@ impl BoundDef {
             max_parallel: None,
             model_parking: None,
             switch_confirm: None,
+            urgency_policy: None,
             admission: None,
             session_limits,
             #[cfg(feature = "sessions")]
@@ -250,6 +255,17 @@ impl BoundDef {
     #[must_use]
     pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
         self.switch_confirm = Some(confirm);
+        self
+    }
+
+    /// What the deployment allows of a model call's urgency ([`LlmAgentBuilder::urgency_policy`],
+    /// [ADR 0098]): its `MODEL_URGENCY_CEILING`, `_FALLBACK` and `_RETENTION`, given to every agent
+    /// built here. Without it the policy that asks nothing ([`adam_model::UrgencyPolicy::default`]).
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[must_use]
+    pub fn urgency_policy(mut self, policy: adam_model::UrgencyPolicy) -> Self {
+        self.urgency_policy = Some(policy);
         self
     }
 
@@ -389,6 +405,7 @@ impl BoundDef {
             };
             self.check_alias(&origin, &alias)?;
             let effort = self.default_effort(node, &origin, &alias)?;
+            let urgency = Self::folder_urgency(node, &origin)?;
             let cap = self.output_cap(node, &origin, &alias, &model, false)?;
             let fallback = self.fallback_of(node, &origin, &alias, &model)?;
             let choices = self.choices_of(node, &origin, &alias, &model);
@@ -405,6 +422,7 @@ impl BoundDef {
                     effort,
                     cap,
                     sessions: sessions.as_ref(),
+                    urgency,
                 },
                 fallback,
                 choices,
@@ -421,6 +439,7 @@ impl BoundDef {
                 model_fallback,
                 model_choices,
                 reasoning_effort: effort,
+                urgency,
                 prompt: adam_llm_agent::system_prompt(
                     Some(&node.prompt),
                     node.catalog
@@ -684,6 +703,20 @@ impl BoundDef {
             });
         }
         Ok(Some(effort))
+    }
+
+    /// The urgency the agent's file asks for (ADR 0098), parsed. The loader refuses an unknown word
+    /// already; a definition made in code is refused here.
+    fn folder_urgency(node: &Node, origin: &Origin) -> Result<Option<Urgency>, Error> {
+        node.urgency
+            .as_deref()
+            .map(|word| {
+                Urgency::parse(word).ok_or_else(|| Error::InvalidUrgency {
+                    origin: origin.clone(),
+                    word: word.to_owned(),
+                })
+            })
+            .transpose()
     }
 
     /// The preset the agent's `model_preset` names, when it names one (ADR 0064). An undeclared
@@ -950,6 +983,7 @@ impl BoundDef {
             effort,
             cap,
             sessions,
+            urgency,
         }: Built<'_>,
         fallback: Option<ModelBinding>,
         choices: Vec<ModelBinding>,
@@ -983,6 +1017,12 @@ impl BoundDef {
         }
         if let Some(confirm) = self.switch_confirm {
             builder = builder.model_switch_confirm(confirm);
+        }
+        // The folder's urgency never reaches a person's turn: `LlmAgent` applies it to a run
+        // nobody waits on only (ADR 0098 decision 2).
+        builder = builder.folder_urgency(urgency);
+        if let Some(policy) = self.urgency_policy {
+            builder = builder.urgency_policy(policy);
         }
         if let Some(admission) = &self.admission {
             builder = builder.admission(Arc::clone(admission));
@@ -1073,6 +1113,9 @@ pub struct AgentInfo {
     /// `model_preset`, the model profile and the profile's preset (ADR 0063 decision 4), or `None`
     /// when none of them sets one.
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// The urgency its folder asks for (`urgency:`, its parent's when it says none), which applies
+    /// to a run nobody waits on and never to a person's turn (ADR 0098), or `None`.
+    pub urgency: Option<Urgency>,
     /// The system prompt the model sees: the instructions with the vars substituted, then the
     /// instructions of its **eager** MCP servers, then the skills catalog and the preloaded skills.
     /// A server with a `when` adds its section to a run, when the run loads it.
