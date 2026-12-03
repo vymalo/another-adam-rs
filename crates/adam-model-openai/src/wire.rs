@@ -993,6 +993,35 @@ struct DeltaToolCall {
 /// cannot collide with an assistant message's fields and replaying it is harmless.
 const STREAM_MESSAGE_MODELLED_KEYS: [&str; 9] = MESSAGE_MODELLED_KEYS;
 
+/// Fold one streamed opaque member into the ones seen so far. Two objects merge member-wise
+/// (`extra_content` may arrive in pieces: `{"google": {...}}` on one delta, a sibling on another),
+/// recursively; anything else is replaced by the later value. A string is never concatenated: no
+/// provider we know streams a signature as fragments (*unverified* for Google's streamed chunks,
+/// whose shape its docs do not show, checked 2026-12-03).
+fn merge_member(members: &mut BTreeMap<String, Value>, key: String, value: Value) {
+    fn merge(into: &mut Value, value: Value) {
+        match (into, value) {
+            (Value::Object(into), Value::Object(value)) => {
+                for (key, value) in value {
+                    match into.get_mut(&key) {
+                        Some(slot) => merge(slot, value),
+                        None => {
+                            into.insert(key, value);
+                        }
+                    }
+                }
+            }
+            (slot, value) => *slot = value,
+        }
+    }
+    match members.get_mut(&key) {
+        Some(slot) => merge(slot, value),
+        None => {
+            members.insert(key, value);
+        }
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct DeltaFunction {
     name: Option<String>,
@@ -1113,7 +1142,7 @@ impl Assembler {
                 // `message`.
                 for (key, value) in delta.opaque {
                     if !STREAM_MESSAGE_MODELLED_KEYS.contains(&key.as_str()) {
-                        self.message_members.insert(key, value);
+                        merge_member(&mut self.message_members, key, value);
                     }
                 }
             }
@@ -1122,7 +1151,7 @@ impl Assembler {
             if let Some(message) = choice.message {
                 for (key, value) in message.opaque {
                     if !STREAM_MESSAGE_MODELLED_KEYS.contains(&key.as_str()) {
-                        self.message_members.insert(key, value);
+                        merge_member(&mut self.message_members, key, value);
                     }
                 }
                 if let Some(raw) = raw_reasoning(&[
@@ -1156,9 +1185,10 @@ impl Assembler {
                 call.arguments.push_str(&args);
             }
         }
-        // Last value wins per key; a member seen once is kept.
+        // A member seen once is kept; objects merge member-wise across deltas, a scalar's last
+        // value wins.
         for (key, value) in delta.opaque {
-            call.opaque.insert(key, value);
+            merge_member(&mut call.opaque, key, value);
         }
         if !call.started && !call.name.is_empty() {
             call.started = true;
