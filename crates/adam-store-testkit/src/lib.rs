@@ -23,9 +23,13 @@
 pub mod counting;
 pub mod fault;
 #[cfg(feature = "stronger")]
+pub mod kill;
+#[cfg(feature = "stronger")]
 pub mod model;
 #[cfg(feature = "stronger")]
 pub mod properties;
+#[cfg(feature = "stronger")]
+pub mod proxy;
 #[cfg(feature = "stronger")]
 pub mod races;
 

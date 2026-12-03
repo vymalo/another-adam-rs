@@ -169,14 +169,92 @@ jobs:
           path: b1.json
           if-no-files-found: ignore
 
+  # ADR 0095, T3b: faults on the wire and kills. A toxiproxy between the stores and their databases (a request cut, a reply cut, a
+  # stall), and the databases themselves killed and started again (a backend terminated, the server killed after acknowledged
+  # commits). A service container cannot be killed and started by a test, and toxiproxy is not one of its images' options: this
+  # job starts its own PostgreSQL, MongoDB and toxiproxy with `docker run`, which the tests then cut and restart. Its own job:
+  # nothing else may use these databases while they do. Toxiproxy shares the host's network, so it reaches the databases at the
+  # address the tests use.
+  faults:
+    needs: seed
+    runs-on: ubuntu-latest
+    # A push's --full fits 40 minutes. The nightly --deep runs four times the generated wire scripts (8, not 2) and the deep counts of
+    # the properties of the same suite files: 120 minutes.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 120 || 40 }}
+    env:
+      ADAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/adam_test
+      ADAM_TEST_MONGODB_URI: mongodb://127.0.0.1:27017
+      ADAM_TEST_TOXIPROXY_URL: http://127.0.0.1:8474
+      ADAM_TEST_POSTGRES_CONTAINER: faults-postgres
+      ADAM_TEST_MONGODB_CONTAINER: faults-mongodb
+      ADAM_TEST_CONTAINER_CLI: docker
+      ADAM_TEST_SEED: ${{ needs.seed.outputs.seed }}
+      # The wire sweeps cut every call of each script (twice): the nightly run takes 8 generated scripts, a push the default 2.
+      ADAM_TEST_PROXY_SCRIPTS: ${{ github.event_name == 'schedule' && '8' || '2' }}
+      # Line tables only, as in the other jobs: the test binaries fit the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7
+      - name: PostgreSQL, MongoDB and toxiproxy
+        run: |
+          set -eu
+          # The images of the service containers and of compose.yaml (keep ci.yml, coder.yml, stronger.yml and compose.yaml in step).
+          docker run -d --name faults-postgres -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=adam_test \
+            postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+          docker run -d --name faults-mongodb -p 127.0.0.1:27017:27017 mongo:8.0
+          docker run -d --name faults-toxiproxy --network host \
+            ghcr.io/shopify/toxiproxy:2.13.0@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa \
+            -host=127.0.0.1 -port=8474
+          for _ in $(seq 1 60); do
+            docker exec faults-postgres pg_isready -U postgres -h 127.0.0.1 -d adam_test && break
+            sleep 2
+          done
+          docker exec faults-postgres pg_isready -U postgres -h 127.0.0.1 -d adam_test
+          for _ in $(seq 1 60); do
+            docker exec faults-mongodb mongosh --quiet --eval 'db.runCommand({ ping: 1 })' && break
+            sleep 2
+          done
+          docker exec faults-mongodb mongosh --quiet --eval 'db.runCommand({ ping: 1 })'
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8474/version && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8474/version
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+      - name: The wire faults and the kills (seed ${{ needs.seed.outputs.seed }})
+        run: |
+          set -o pipefail
+          sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults 2>&1 | tee faults.log
+      - name: Name the failing cases and the seed
+        if: failure()
+        run: |
+          {
+            echo "### faults: red, seed ${ADAM_TEST_SEED}"
+            echo
+            echo 'Replay: `ADAM_TEST_SEED='"${ADAM_TEST_SEED}"' sh tools/stronger-tests.sh ${{ github.event_name == 'schedule' && '--deep' || '--full' }} --only faults` (the failing case prints its own replay line).'
+            echo
+            echo '```'
+            grep -E '^\s+(FAIL|SIGABRT|SIGSEGV|TIMEOUT|LEAK)\b|replay' faults.log | sort -u | head -n 40 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Stop the containers
+        if: always()
+        run: docker rm -f faults-postgres faults-mongodb faults-toxiproxy || true
+
   # Nothing else follows up a red `main`: one open issue per ref (found by its exact title), with the run's link, the
   # seed and the commits since the last green run; a green run closes it. A `fix/tests/**` push never opens or closes
   # an issue (its run is the pull request's evidence); a manual run does, when asked, so the loop can be tried on a branch.
   issue:
-    needs: [seed, stronger, budgets]
+    needs: [seed, stronger, budgets, faults]
     if: >-
       always() && contains(fromJSON('["success", "failure"]'), needs.stronger.result) &&
       contains(fromJSON('["success", "failure"]'), needs.budgets.result) &&
+      contains(fromJSON('["success", "failure"]'), needs.faults.result) &&
       (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && inputs.issue))
     # Two runs' reports never interleave (an older run finishing after a newer one would close the issue of a red
     # `main`, or open one for a green `main`): the workflow's own group, `stronger-<ref>`, runs one run of a ref at a
@@ -190,7 +268,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      RESULT: ${{ (needs.stronger.result == 'failure' || needs.budgets.result == 'failure') && 'failure' || 'success' }}
+      RESULT: ${{ (needs.stronger.result == 'failure' || needs.budgets.result == 'failure' || needs.faults.result == 'failure') && 'failure' || 'success' }}
       SEED: ${{ needs.seed.outputs.seed }}
       REF_NAME: ${{ github.ref_name }}
       SHA: ${{ github.sha }}

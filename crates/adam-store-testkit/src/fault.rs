@@ -27,6 +27,7 @@
 use adam_cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -35,6 +36,7 @@ use adam_core::{
     PushRecord, RunId, RunQuery, RunRecord, RunUpdate, Store, StoreActivity, StoreError,
     StoreResult,
 };
+use adam_error::Classify;
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -115,6 +117,32 @@ pub enum Mode {
     /// connection dropped after the write but before the acknowledgement. The
     /// nastiest case for a caller, which cannot know whether it happened.
     After,
+    /// The fault is on the **wire**, between the store and its server (a [`Cut`], ADR 0095, T3b), and
+    /// nobody knows whether the call was performed: the server may or may not have received the
+    /// request. A sweep reads the state back to find out which of the two states it is, and fails on
+    /// a third. Never scripted with [`FaultyStore::fail_nth`]; [`FaultyStore::cut_nth`] sets it.
+    Wire,
+}
+
+/// A fault on the wire between a store and its server (ADR 0095, T3b, layer 2): a proxy that cuts the
+/// connection, or holds the reply, for the length of one call. [`FaultyStore::cut_nth`] arms it before
+/// the n-th call and disarms it when the call has come back.
+#[async_trait]
+pub trait Cut: Send + Sync {
+    /// Put the fault on the wire. Returns when it is in place.
+    async fn arm(&self);
+    /// Take the fault off the wire, so the next call (a retry, a read of the state) goes through.
+    async fn disarm(&self);
+    /// What the cut guarantees about the call: `Some(Mode::Before)` when the request can never reach
+    /// the server (the call was **not** performed), `None` when it may have (the reply was cut).
+    fn lands(&self) -> Option<Mode> {
+        None
+    }
+    /// How long the call may take while the cut is armed: a stall is a call that does not come back,
+    /// and the store has no deadline of its own, so the caller's is this one. `None`: no deadline.
+    fn deadline(&self) -> Option<Duration> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +168,8 @@ struct Plan {
     total: u64,
     /// The one call, by its index in `total`, that fails and how (see `FaultyStore::fail_nth`).
     nth: Option<(u64, Mode)>,
+    /// The wire fault of the `nth` call, when it is one (see `FaultyStore::cut_nth`).
+    cut: Option<Arc<dyn Cut>>,
     /// What the last `fail_nth` fault struck.
     struck: Option<Strike>,
 }
@@ -159,13 +189,18 @@ pub struct Strike {
 }
 
 /// The error a fault produces: the source of a transient [`StoreError::Backend`], with the
-/// message `injected store fault in <method>`.
+/// message `injected store fault in <method>`, and for a wire fault the error the store really
+/// returned.
 #[derive(Debug)]
-struct Injected(Method);
+struct Injected(Method, Option<String>);
 
 impl fmt::Display for Injected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "injected store fault in {:?}", self.0)
+        write!(f, "injected store fault in {:?}", self.0)?;
+        if let Some(real) = &self.1 {
+            write!(f, " (on the wire: {real})")?;
+        }
+        Ok(())
     }
 }
 
@@ -220,9 +255,30 @@ impl FaultyStore {
     /// struck. The fault sweep of ADR 0095 walks `n` over every call of a scripted run.
     ///
     /// `migrate` is not a call: it is neither counted nor failed.
+    ///
+    /// # Panics
+    ///
+    /// On [`Mode::Wire`]: a wire fault needs its [`Cut`], see [`cut_nth`](Self::cut_nth).
     pub fn fail_nth(&self, n: u64, mode: Mode) {
+        assert_ne!(mode, Mode::Wire, "a wire fault is armed with cut_nth");
         self.plan.with(|plan| {
             plan.nth = Some((plan.total + n.max(1), mode));
+            plan.cut = None;
+            plan.struck = None;
+        });
+    }
+
+    /// Put `cut` on the wire for the `n`-th call from now (1 is the next call), whatever its method,
+    /// once: armed before the call, disarmed when it has come back (ADR 0095, T3b). The wrapped store
+    /// is the one that talks to the server **through** the cut. A call that fails with a retryable
+    /// error is reported as an injected fault ([`is_injected`]), with [`Mode::Before`] when the cut
+    /// guarantees the request was lost ([`Cut::lands`]) and [`Mode::Wire`] when it may have landed. A call
+    /// that comes back **Ok** under the cut, or with an error that is not retryable, was not
+    /// cut: [`struck`](Self::struck) is `None` and the caller sees what the store answered.
+    pub fn cut_nth(&self, n: u64, cut: Arc<dyn Cut>) {
+        self.plan.with(|plan| {
+            plan.nth = Some((plan.total + n.max(1), cut.lands().unwrap_or(Mode::Wire)));
+            plan.cut = Some(cut);
             plan.struck = None;
         });
     }
@@ -314,7 +370,7 @@ impl FaultyStore {
 
     /// Count the call and decide whether it fails, and how. A call about a run meets the rule
     /// scoped to that run first, and the rule of the method after it.
-    fn strike(&self, method: Method, run: Option<RunId>) -> Option<Mode> {
+    fn strike(&self, method: Method, run: Option<RunId>) -> Option<Fired> {
         self.plan.with(|plan| {
             plan.total += 1;
             *plan.calls.entry(method).or_default() += 1;
@@ -332,13 +388,16 @@ impl FaultyStore {
                     run,
                 });
                 *plan.injected.entry(method).or_default() += 1;
-                return Some(mode);
+                return Some(match plan.cut.take() {
+                    Some(cut) => Fired::Cut(cut),
+                    None => Fired::Mode(mode),
+                });
             }
             let mode = run
                 .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
                 .or_else(|| Self::spend(&mut plan.rules, method))?;
             *plan.injected.entry(method).or_default() += 1;
-            Some(mode)
+            Some(Fired::Mode(mode))
         })
     }
 
@@ -367,13 +426,46 @@ impl FaultyStore {
     ) -> StoreResult<T> {
         match self.strike(method, run) {
             None => op.await,
-            Some(Mode::Before) => Err(StoreError::unavailable(Injected(method))),
-            Some(Mode::After) => {
+            Some(Fired::Mode(Mode::Before | Mode::Wire)) => {
+                Err(StoreError::unavailable(Injected(method, None)))
+            }
+            Some(Fired::Mode(Mode::After)) => {
                 let _ = op.await;
-                Err(StoreError::unavailable(Injected(method)))
+                Err(StoreError::unavailable(Injected(method, None)))
+            }
+            Some(Fired::Cut(cut)) => {
+                cut.arm().await;
+                let result = match cut.deadline() {
+                    Some(limit) => match tokio::time::timeout(limit, op).await {
+                        Ok(result) => result,
+                        Err(_) => Err(StoreError::unavailable(Injected(
+                            method,
+                            Some(format!("no answer within {limit:?}")),
+                        ))),
+                    },
+                    None => op.await,
+                };
+                cut.disarm().await;
+                match result {
+                    Err(real) if real.is_retryable() => Err(StoreError::unavailable(Injected(
+                        method,
+                        Some(real.to_string()),
+                    ))),
+                    // The call came back whole, or with an answer a cut cannot give: it was not cut.
+                    other => {
+                        self.plan.with(|plan| plan.struck = None);
+                        other
+                    }
+                }
             }
         }
     }
+}
+
+/// What a call met: a scripted mode, or a wire fault to arm.
+enum Fired {
+    Mode(Mode),
+    Cut(Arc<dyn Cut>),
 }
 
 impl fmt::Debug for FaultyStore {

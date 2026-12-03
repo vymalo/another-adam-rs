@@ -63,6 +63,14 @@ name = "stronger_faults"
 required-features = ["stronger"]
 
 [[test]]
+name = "stronger_proxy_faults"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_kills"
+required-features = ["stronger"]
+
+[[test]]
 name = "stronger_budgets"
 required-features = ["stronger"]
 

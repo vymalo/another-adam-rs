@@ -359,6 +359,8 @@ struct Exec {
     store: DynStore,
     /// The wrapper around `store` that a fault sweep arms (ADR 0095, T3); `None` for the property.
     fault: Option<Arc<FaultyStore>>,
+    /// What the calls cut on the wire turned out to be (ADR 0095, T3b): `(not performed, performed)`.
+    landed: (u32, u32),
     /// The clocks of the three workers (ADR 0095, T3): equal by default.
     skew: Skew,
     /// Operations run so far, for a skew that changes at a step.
@@ -402,6 +404,7 @@ impl Exec {
         let mut exec = Self {
             store,
             fault: None,
+            landed: (0, 0),
             skew: Skew::none(),
             step_no: 0,
             cut,
@@ -955,18 +958,111 @@ impl Exec {
         // The call failed on purpose. Before: it was not performed, the model is as it was.
         // After: it was performed, and the model has applied it.
         let strike = self.strike()?;
-        if strike.mode == FaultMode::Before {
-            self.model = before;
+        if strike.mode == FaultMode::Wire {
+            // Cut on the wire: the call may or may not have landed. The state says which, and it must be
+            // one of the two.
+            self.which_side(before, strike).await?;
+        } else {
+            if strike.mode == FaultMode::Before {
+                self.model = before;
+            }
+            self.check_runs()
+                .await
+                .map_err(|e| format!("right after {strike:?}, before any retry: {e}"))?;
         }
-        self.check_runs()
-            .await
-            .map_err(|e| format!("right after {strike:?}, before any retry: {e}"))?;
         // The next call works: the same call again answers what the model says (for a commit with
         // a write key that is the recorded record, and nothing changes: K1).
         let expected = self.model.apply(call);
         let actual = self.real(call).await;
         self.judge(call, expected, actual)
             .map_err(|e| format!("the retry after {strike:?}: {e}"))
+    }
+
+    /// A call cut on the wire was either performed or not (ADR 0095, T3b): read the state back and find
+    /// which of the two states the model allows it is. `before` is the model as it was; the model now
+    /// holds the call applied. The state must match one of them, whole (every run, every body generation,
+    /// every blob): a third is a torn state. The model is left as the state found it.
+    async fn which_side(
+        &mut self,
+        before: Model,
+        strike: crate::fault::Strike,
+    ) -> Result<(), String> {
+        let after = std::mem::replace(&mut self.model, before);
+        // What the call would add and the model before does not know (a run, a blob) must be absent: a check of
+        // what the model knows cannot see a run it has not heard of.
+        let not_before = match self.check_state().await {
+            Ok(()) => match self.nothing_new_of(&after).await {
+                Ok(()) => {
+                    self.landed.0 += 1;
+                    return Ok(());
+                }
+                Err(e) => e,
+            },
+            Err(e) => e,
+        };
+        self.model = after;
+        self.violations.clear();
+        match self.check_state().await {
+            Ok(()) => {
+                self.landed.1 += 1;
+                Ok(())
+            }
+            Err(not_after) => Err(format!(
+                "right after {strike:?}, before any retry: the state is neither the one before the call nor the one after\n  \
+                 read as the state before: {not_before}\n  read as the state after: {not_after}"
+            )),
+        }
+    }
+
+    /// Every run and blob the model `after` knows and this one does not must be absent from the store.
+    async fn nothing_new_of(&self, after: &Model) -> Result<(), String> {
+        let known: Vec<RunId> = self.model.runs().map(|r| r.id).collect();
+        for run in after.runs() {
+            if known.contains(&run.id) {
+                continue;
+            }
+            if self
+                .store
+                .load_run(run.id)
+                .await
+                .map_err(|e| format!("reading run {}: {e}", run.id))?
+                .is_some()
+            {
+                return Err(format!(
+                    "run {} is in the store, and the model before the call has not heard of it",
+                    run.id
+                ));
+            }
+        }
+        if self.model.caps.blobs {
+            let known = self.model.blob_ids();
+            for id in after.blob_ids() {
+                if !known.contains(&id)
+                    && self
+                        .store
+                        .get_blob(&id)
+                        .await
+                        .map_err(|e| format!("reading blob {id:?}: {e}"))?
+                        .is_some()
+                {
+                    return Err(format!(
+                        "blob {id:?} is in the store, and the model before the call has not heard of it"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// [`check_runs`](Self::check_runs) and, for a store that keeps blobs, every blob the model knows.
+    async fn check_state(&mut self) -> Result<(), String> {
+        self.check_runs().await?;
+        if self.model.caps.blobs {
+            for id in self.model.blob_ids() {
+                self.compare_raw(&Call::GetBlob(id)).await?;
+            }
+        }
+        Ok(())
     }
 
     /// The call a [`FaultyStore`] fault has just struck.
@@ -1110,7 +1206,7 @@ impl Exec {
         cands: &[(RunId, crate::model::SchedKey)],
     ) -> Result<(), String> {
         let strike = self.strike()?;
-        if strike.mode == FaultMode::After {
+        if strike.mode != FaultMode::Before {
             let until = now + i64::try_from(ttl_s).unwrap_or(0) * 1000;
             let mut taken = Vec::new();
             for id in self.model.order.clone() {
@@ -1127,13 +1223,33 @@ impl Exec {
                 }
             }
             let want = limit.min(cands.len());
-            if taken.len() != want || taken.iter().any(|t| !cands.iter().any(|(c, _)| c == t)) {
+            // A claim cut on the wire may not have been performed at all: no run leased is then the
+            // state before.
+            let not_performed = strike.mode == FaultMode::Wire && taken.is_empty();
+            // A claim cut on the wire may also have leased only some of the runs it would have taken: a store whose claim is
+            // one command per run (MongoDB) is cut between two of them. Each run is leased or not, never half-written, and
+            // the lease of one the caller never heard of runs out; so a part of the claim is a state the model allows.
+            let wrong_count = if strike.mode == FaultMode::Wire {
+                taken.len() > want
+            } else {
+                taken.len() != want
+            };
+            if !not_performed
+                && (wrong_count || taken.iter().any(|t| !cands.iter().any(|(c, _)| c == t)))
+            {
                 return Err(format!(
                     "{strike:?}: the claim whose acknowledgement was lost leased {taken:?}; \
                      it may take {want} of the candidates {cands:?}"
                 ));
             }
-            self.model.claim_take(&taken, worker, scope, now, ttl_s);
+            if not_performed {
+                self.landed.0 += 1;
+            } else {
+                if strike.mode == FaultMode::Wire {
+                    self.landed.1 += 1;
+                }
+                self.model.claim_take(&taken, worker, scope, now, ttl_s);
+            }
         }
         self.check_runs()
             .await
@@ -1158,7 +1274,7 @@ impl Exec {
             Err(e) if is_injected(&e) => {
                 let strike = self.strike()?;
                 let mut now = now;
-                if strike.mode == FaultMode::After {
+                if strike.mode != FaultMode::Before {
                     // The lease of a push configuration cannot be read back, so the model cannot
                     // be told which were leased. The clock of the case moves past the longest
                     // ttl instead: whatever was leased has run out, for the store and the model.

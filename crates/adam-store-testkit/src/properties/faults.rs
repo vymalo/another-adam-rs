@@ -32,13 +32,33 @@
 //! `ADAM_TEST_FAULT_CALL` and `ADAM_TEST_FAULT_MODE` (`before` or `after`) replay one fault.
 
 use super::*;
+use crate::fault::Cut;
 
 /// What one run of a script found.
 struct Outcome {
     /// Store calls the operations made (the final comparison is not counted), faults and retries included.
     calls: u64,
     struck: Option<crate::fault::Strike>,
+    /// Calls cut on the wire that turned out not performed, and performed (see [`Exec::which_side`]).
+    landed: (u32, u32),
     result: Result<(), Failure>,
+}
+
+/// What a sweep puts at the call it strikes: a scripted mode (ADR 0095, T3a), or a wire fault (T3b).
+#[derive(Clone)]
+enum Fault {
+    Mode(FaultMode),
+    Cut(Arc<dyn Cut>),
+}
+
+impl Fault {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Mode(FaultMode::Before) => "before (a request lost)",
+            Self::Mode(FaultMode::After) => "after (an acknowledgement lost)",
+            Self::Mode(FaultMode::Wire) | Self::Cut(_) => "cut on the wire",
+        }
+    }
 }
 
 /// The script every adapter runs: one of each call, and the paths that need a state to exist (a
@@ -181,7 +201,7 @@ async fn once(
     mode: Mode,
     seed: u64,
     ops: &[Op],
-    fault: Option<(u64, FaultMode)>,
+    fault: Option<(u64, Fault)>,
 ) -> Outcome {
     let faulty = Arc::new(FaultyStore::new(store.clone()));
     let wrapped: DynStore = faulty.clone();
@@ -193,6 +213,7 @@ async fn once(
             return Outcome {
                 calls: 0,
                 struck: None,
+                landed: (0, 0),
                 result: Err(Failure {
                     step: 0,
                     message: format!("the initial sweep failed: {e}"),
@@ -200,14 +221,17 @@ async fn once(
             };
         }
     }
-    if let Some((n, fault_mode)) = fault {
-        faulty.fail_nth(n, fault_mode);
+    match fault {
+        Some((n, Fault::Mode(fault_mode))) => faulty.fail_nth(n, fault_mode),
+        Some((n, Fault::Cut(cut))) => faulty.cut_nth(n, cut),
+        None => {}
     }
     for (i, op) in ops.iter().enumerate() {
         if let Err(message) = exec.step(op).await {
             return Outcome {
                 calls: faulty.total_calls(),
                 struck: faulty.struck(),
+                landed: exec.landed,
                 result: Err(Failure {
                     step: i,
                     message: format!("step {i} {op:?}: {message}"),
@@ -223,14 +247,8 @@ async fn once(
     Outcome {
         calls,
         struck: faulty.struck(),
+        landed: exec.landed,
         result,
-    }
-}
-
-fn mode_name(mode: FaultMode) -> &'static str {
-    match mode {
-        FaultMode::Before => "before (a request lost)",
-        FaultMode::After => "after (an acknowledgement lost)",
     }
 }
 
@@ -247,9 +265,163 @@ struct Script {
 ///
 /// When the store holds a state the model does not allow after a fault, or the next call fails.
 pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
-    store.migrate().await.expect("migrate");
+    let only_mode = match std::env::var("ADAM_TEST_FAULT_MODE").ok().as_deref() {
+        Some("before") => Some(FaultMode::Before),
+        Some("after") => Some(FaultMode::After),
+        _ => None,
+    };
+    let faults: Vec<Fault> = [FaultMode::Before, FaultMode::After]
+        .into_iter()
+        .filter(|m| only_mode.is_none_or(|o| o == *m))
+        .map(Fault::Mode)
+        .collect();
     let cases = env_u64("ADAM_TEST_CASES").unwrap_or(32);
     let scripts = env_u64("ADAM_TEST_FAULT_SCRIPTS").unwrap_or_else(|| cases.min(8));
+    sweep(store, caps, mode, test_name, &faults, scripts).await;
+}
+
+/// What a wire sweep (see [`run_cut`]) found: how many calls it cut, and how many of them turned out
+/// performed (the acknowledgement was lost) and not performed (the request was).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CutReport {
+    /// Calls cut.
+    pub cuts: u64,
+    /// Cut calls whose state was the one before.
+    pub not_performed: u64,
+    /// Cut calls whose state was the one after.
+    pub performed: u64,
+}
+
+/// The fault sweep of ADR 0095, T3b, layer 2: a [`Cut`] on the wire between the store and its server at
+/// **every call index** of the scripts. The store must be the one that talks to the server through the
+/// cut. After each cut the state must be the one before or the one after the call (the model allows no
+/// third), a retry must answer what the model says, and the script goes on (so the pool has recovered).
+/// `ADAM_TEST_PROXY_SCRIPTS` (default 2) generated scripts follow the canonical one; the replay variables
+/// of [`run`] work, without the mode.
+///
+/// # Panics
+///
+/// When the store holds a state the model does not allow after a cut, when the next call fails, or when
+/// a cut never struck.
+pub async fn run_cut(
+    store: DynStore,
+    caps: Caps,
+    mode: Mode,
+    test_name: &str,
+    cut: Arc<dyn Cut>,
+) -> CutReport {
+    let scripts = env_u64("ADAM_TEST_PROXY_SCRIPTS").unwrap_or(2);
+    sweep(store, caps, mode, test_name, &[Fault::Cut(cut)], scripts).await
+}
+
+/// What [`run_cut_last`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutLanded {
+    /// The call came back whole: the cut did not reach it (the answer was shorter than the cut's offset).
+    NotCut,
+    /// The call failed, and the state read back was the one before it.
+    NotPerformed,
+    /// The call failed, and the state read back was the one after it (the acknowledgement was lost).
+    Performed,
+}
+
+/// The script of [`run_cut_last`]: a run, two blobs, a commit of a head, its first body and a blob, then a
+/// compaction (a new generation: the whole transcript again) that adds the second blob. The last call is the
+/// compaction's commit, which a store may write as several commands (MongoDB: the rows, the references,
+/// then the head).
+fn commit_script(caps: Caps) -> Vec<Op> {
+    let body = |compact| caps.bodies.then_some((compact, 1));
+    let commit = |state, blob: u8, compact| Op::Commit {
+        run: 0,
+        ver: 0,
+        status: 0,
+        wake: None,
+        state,
+        keyed: true,
+        blobs: if caps.blobs { vec![blob] } else { vec![] },
+        body: body(compact),
+    };
+    let mut ops = vec![Op::Create {
+        reuse: None,
+        agent: 0,
+        conv: Some(0),
+        status: 0,
+        wake: None,
+        parent: None,
+        state: 1,
+    }];
+    if caps.blobs {
+        ops.extend([Op::PutBlob(0), Op::PutBlob(1)]);
+    }
+    ops.extend([commit(2, 0, false), commit(3, 1, true)]);
+    ops
+}
+
+/// Cut the wire during the **last call** of a short script that ends in a commit with a body and a blob, and
+/// compare the state with the model as [`run_cut`] does (ADR 0095, T3b). The caller sweeps the cut's offset
+/// ([`Wire::Replies`](crate::proxy::Wire::Replies)) to land it between the commands of the commit.
+///
+/// # Panics
+///
+/// When the state after the cut is neither the one before nor the one after, or the retry disagrees with the model.
+pub async fn run_cut_last(
+    store: &DynStore,
+    caps: Caps,
+    test_name: &str,
+    cut: Arc<dyn Cut>,
+) -> CutLanded {
+    store.migrate().await.expect("migrate");
+    let ops = commit_script(caps);
+    let seed = env_u64("ADAM_TEST_SEED").unwrap_or(1);
+    let clean = once(store, caps, Mode::Sweep, seed, &ops, None).await;
+    if let Err(f) = &clean.result {
+        panic!(
+            "{test_name}: the script disagrees with the model before any fault\n{}",
+            f.message
+        );
+    }
+    let out = once(
+        store,
+        caps,
+        Mode::Sweep,
+        seed,
+        &ops,
+        Some((clean.calls, Fault::Cut(cut))),
+    )
+    .await;
+    if let Err(f) = &out.result {
+        panic!(
+            "{test_name}: the state after the cut is not allowed\n{}",
+            f.message
+        );
+    }
+    match (out.struck, out.landed) {
+        (None, _) => CutLanded::NotCut,
+        (Some(s), (before, after)) => {
+            assert_eq!(
+                s.method,
+                crate::fault::Method::CommitRun,
+                "{test_name}: the last call of the script is the commit"
+            );
+            assert_eq!(before + after, 1, "{test_name}: one cut, one landing");
+            if after == 1 {
+                CutLanded::Performed
+            } else {
+                CutLanded::NotPerformed
+            }
+        }
+    }
+}
+
+async fn sweep(
+    store: DynStore,
+    caps: Caps,
+    mode: Mode,
+    test_name: &str,
+    faults: &[Fault],
+    scripts: u64,
+) -> CutReport {
+    store.migrate().await.expect("migrate");
     let max_ops = env_u64("ADAM_TEST_MAX_OPS").unwrap_or(20);
     let max_ops = usize::try_from(env_u64("ADAM_TEST_FAULT_MAX_OPS").unwrap_or(max_ops.min(30)))
         .unwrap_or(30)
@@ -262,11 +434,6 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
     };
     let only_script = std::env::var("ADAM_TEST_FAULT_SCRIPT").ok();
     let only_call = env_u64("ADAM_TEST_FAULT_CALL");
-    let only_mode = match std::env::var("ADAM_TEST_FAULT_MODE").ok().as_deref() {
-        Some("before") => Some(FaultMode::Before),
-        Some("after") => Some(FaultMode::After),
-        _ => None,
-    };
     eprintln!(
         "store_faults {test_name}: seed={base} generated_scripts={scripts} max_ops={max_ops} mode={mode:?} caps={caps:?}"
     );
@@ -287,6 +454,7 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
 
     let started = std::time::Instant::now();
     let (mut total_calls, mut total_faults) = (0_u64, 0_u64);
+    let mut report = CutReport::default();
     for (index, script) in all.iter().enumerate() {
         let id = if index == 0 {
             "canonical".to_owned()
@@ -306,25 +474,29 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
             );
         }
         let calls = clean.calls;
-        let mut faults = 0_u64;
+        let mut faulted = 0_u64;
         for n in 1..=calls {
             if only_call.is_some_and(|c| c != n) {
                 continue;
             }
-            for fault_mode in [FaultMode::Before, FaultMode::After] {
-                if only_mode.is_some_and(|m| m != fault_mode) {
-                    continue;
-                }
-                faults += 1;
+            for fault in faults {
+                faulted += 1;
                 let out = once(
                     &store,
                     caps,
                     mode,
                     script.seed,
                     &script.ops,
-                    Some((n, fault_mode)),
+                    Some((n, fault.clone())),
                 )
                 .await;
+                if matches!(fault, Fault::Cut(_)) && out.struck.is_some() {
+                    report.cuts += 1;
+                    // A request cut is guaranteed not performed (`Cut::lands`); a reply cut is read from the state.
+                    report.not_performed += u64::from(out.landed.0)
+                        + u64::from(out.struck.is_some_and(|s| s.mode == FaultMode::Before));
+                    report.performed += u64::from(out.landed.1);
+                }
                 let found = match (&out.result, out.struck) {
                     (Err(f), _) => Some(f.message.clone()),
                     (Ok(()), None) => Some(format!(
@@ -344,9 +516,10 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
                             )
                         },
                     );
-                    let mode_text = match fault_mode {
-                        FaultMode::Before => "before",
-                        FaultMode::After => "after",
+                    let mode_text = match fault {
+                        Fault::Mode(FaultMode::Before) => "before",
+                        Fault::Mode(FaultMode::After) => "after",
+                        Fault::Mode(FaultMode::Wire) | Fault::Cut(_) => "wire",
                     };
                     let step = out.result.as_ref().err().map_or_else(
                         || "none".to_owned(),
@@ -370,17 +543,18 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
                         script.label,
                         script.seed,
                         script.ops.len(),
-                        mode_name(fault_mode),
+                        fault.name(),
                     );
                 }
             }
         }
         total_calls += calls;
-        total_faults += faults;
+        total_faults += faulted;
         eprintln!(
-            "store_faults {test_name}: script {}: {} operations, {calls} store calls x 2 modes = {faults} faults, every state allowed and every next call worked, {:.1?}",
+            "store_faults {test_name}: script {}: {} operations, {calls} store calls x {} faults = {faulted} faults, every state allowed and every next call worked, {:.1?}",
             script.label,
             script.ops.len(),
+            faults.len(),
             script_started.elapsed()
         );
     }
@@ -389,4 +563,11 @@ pub async fn run(store: DynStore, caps: Caps, mode: Mode, test_name: &str) {
         all.len(),
         started.elapsed()
     );
+    if report.cuts > 0 {
+        eprintln!(
+            "store_faults {test_name}: {} calls cut on the wire: {} not performed, {} performed",
+            report.cuts, report.not_performed, report.performed
+        );
+    }
+    report
 }
