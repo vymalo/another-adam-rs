@@ -258,7 +258,7 @@ pub(crate) fn line_bytes(
 }
 
 /// The check a verifier makes of an upload before it looks at one signature: the file is the manifest's
-/// (hash), has one line per entry in order, each line is the shape [`line_bytes`] writes for its entry
+/// (hash), has one line per entry in order, each line is the shape `line_bytes` writes for its entry
 /// (a `custom_id` that is the entry's, `POST`, the manifest's endpoint, a body), and **each body hashes
 /// to its entry**. One failure refuses the whole upload.
 ///
