@@ -42,6 +42,7 @@
 #![warn(missing_docs)]
 
 mod background;
+mod batch;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -57,6 +58,7 @@ pub use adam_model_http::{ExtraRoots, MAX_CA_FILE_BYTES, endpoint_for_logs};
 use adam_model_http::{HttpConfigError, HttpEndpoint, Post, Settings, read_body};
 use async_trait::async_trait;
 pub use background::{BackgroundWindow, IDEMPOTENCY_HEADER, Polling};
+pub use batch::BatchOptions;
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
@@ -147,6 +149,7 @@ pub struct ResponsesClient {
     input_modalities: BTreeMap<String, InputModalities>,
     profiles: Arc<ModelProfiles>,
     background: Option<BackgroundWindow>,
+    batch: Option<BatchOptions>,
     polling: Polling,
 }
 
@@ -166,6 +169,7 @@ impl fmt::Debug for ResponsesClient {
             .field("prompt_cache_key", &self.prompt_cache_key)
             .field("reasoning_summary", &self.reasoning_summary)
             .field("background", &self.background)
+            .field("batch", &self.batch)
             .field("context_windows", &self.context_windows)
             .field("input_modalities", &self.input_modalities)
             .field(
@@ -213,6 +217,7 @@ impl ResponsesClient {
             input_modalities: BTreeMap::new(),
             profiles: Arc::default(),
             background: None,
+            batch: None,
             polling: Polling::default(),
         })
     }
@@ -417,8 +422,7 @@ impl ModelClient for ResponsesClient {
 
     /// The jobs of background mode, once [`ResponsesClient::with_background_window`] turned it on.
     fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
-        self.background
-            .is_some()
+        (self.background.is_some() || self.batch.is_some())
             .then_some(self as &dyn adam_model::ModelJobs)
     }
 

@@ -135,6 +135,11 @@ pub enum JobPoll {
     Done(Box<ModelResponse>),
     /// The job was cancelled (by [`ModelJobs::cancel`], or at the provider) and will never answer.
     Cancelled,
+    /// The provider's window passed before it ran the request (an OpenAI batch past its 24 h): it
+    /// will never answer, and it is **not a failure of the request**. The caller submits the call
+    /// again one level more immediate ([`Urgency::more_immediate`](crate::Urgency::more_immediate)),
+    /// and only when no level is left does it fail, as a transient error.
+    Expired,
 }
 
 /// Model calls as jobs: submit, poll, cancel.

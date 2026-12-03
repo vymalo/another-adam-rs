@@ -114,15 +114,15 @@ impl Polling {
 
 /// What a call says to the endpoint besides its body, owned so a cancel can outlive the call.
 #[derive(Clone)]
-struct Ctx {
-    model: String,
-    run: Option<String>,
+pub(crate) struct Ctx {
+    pub(crate) model: String,
+    pub(crate) run: Option<String>,
     prompt_statement: Option<PromptStatement>,
     headers: BTreeMap<String, String>,
 }
 
 impl Ctx {
-    fn of(req: &ModelRequest) -> Self {
+    pub(crate) fn of(req: &ModelRequest) -> Self {
         Self {
             model: req.model.clone(),
             run: req.run.clone(),
@@ -132,7 +132,7 @@ impl Ctx {
     }
 
     /// What a poll or a cancel says: the model and run of the job, and no headers of the call.
-    fn scoped(scope: &JobScope) -> Self {
+    pub(crate) fn scoped(scope: &JobScope) -> Self {
         Self {
             model: scope.model.clone(),
             run: scope.run.clone(),
@@ -141,9 +141,14 @@ impl Ctx {
         }
     }
 
-    fn post(&self, streaming: bool) -> Post<'_> {
+    pub(crate) fn post(&self, streaming: bool) -> Post<'_> {
+        self.post_body(&[], streaming)
+    }
+
+    /// The call with `body` (what a credential provider signs).
+    pub(crate) fn post_body<'a>(&'a self, body: &'a [u8], streaming: bool) -> Post<'a> {
         Post {
-            body: &[],
+            body,
             streaming,
             model: &self.model,
             run: self.run.as_deref(),
@@ -282,17 +287,20 @@ impl ResponsesClient {
 
     /// What the client serves: the stream, and background mode once [`with_background_window`](Self::with_background_window) turned it on.
     pub(crate) fn serves_for(&self) -> Serves {
-        let serves = Serves::interactive_only();
-        let Some(window) = self.background else {
-            return serves;
-        };
-        let mut support = adam_model::MechanismSupport::new(adam_model::Mechanism::Background)
-            .on_wires([Wire::Responses])
-            .retaining(Retention::Temporary);
-        if let Some(duration) = window.duration() {
-            support = support.with_window(duration);
+        let mut serves = Serves::interactive_only();
+        if let Some(window) = self.background {
+            let mut support = adam_model::MechanismSupport::new(adam_model::Mechanism::Background)
+                .on_wires([Wire::Responses])
+                .retaining(Retention::Temporary);
+            if let Some(duration) = window.duration() {
+                support = support.with_window(duration);
+            }
+            serves = serves.and(support);
         }
-        serves.and(support)
+        if self.batch.is_some() {
+            serves = serves.and(crate::batch::support());
+        }
+        serves
     }
 
     fn window_for(&self, req: &ModelRequest) -> Result<BackgroundWindow, ModelError> {
@@ -519,7 +527,7 @@ impl Resumable {
 pub const IDEMPOTENCY_HEADER: &str = "Idempotency-Key";
 
 /// A provider's 404 on a job is an id it does not know, which polling never cures.
-fn unknown_job(error: ModelError, id: &JobId) -> ModelError {
+pub(crate) fn unknown_job(error: ModelError, id: &JobId) -> ModelError {
     match error {
         ModelError::InvalidRequest { message, .. } if message.starts_with("HTTP 404") => {
             ModelError::not_found(format!("the provider does not know the job {id}"))
@@ -533,6 +541,9 @@ impl ModelJobs for ResponsesClient {
     /// `POST /responses` with `background: true` and the window, and the key as
     /// [`IDEMPOTENCY_HEADER`]. Returns the response's id; never polls.
     async fn submit(&self, key: &JobKey, mut req: ModelRequest) -> Result<JobId, ModelError> {
+        if req.urgency == adam_model::Urgency::Bulk {
+            return self.submit_batch(key, req).await;
+        }
         let window = self.window_for(&req)?;
         req.headers
             .insert(IDEMPOTENCY_HEADER.to_owned(), key.as_str().to_owned());
@@ -544,6 +555,9 @@ impl ModelJobs for ResponsesClient {
 
     /// One `GET /responses/{id}`: pending while `queued` or `in_progress`, else the answer.
     async fn poll(&self, id: &JobId, scope: &JobScope) -> Result<JobPoll, ModelError> {
+        if let Some(batch) = crate::batch::batch_id(id) {
+            return self.poll_batch(id, batch, scope).await;
+        }
         if !wire::valid_id(id.as_str()) {
             return Err(ModelError::not_found(format!(
                 "`{id}` is not a response id"
@@ -569,6 +583,9 @@ impl ModelJobs for ResponsesClient {
     /// One `POST /responses/{id}/cancel`. Cancelling a response that ended is answered by the
     /// provider as it likes; only a transport failure or an unknown id is an error here.
     async fn cancel(&self, id: &JobId, scope: &JobScope) -> Result<(), ModelError> {
+        if let Some(batch) = crate::batch::batch_id(id) {
+            return self.cancel_batch(id, batch, scope).await;
+        }
         if !wire::valid_id(id.as_str()) {
             return Err(ModelError::not_found(format!(
                 "`{id}` is not a response id"

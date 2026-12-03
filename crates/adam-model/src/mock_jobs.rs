@@ -16,6 +16,7 @@ enum Phase {
     Done(Box<ModelResponse>),
     Failed { retryable: bool, message: String },
     Cancelled,
+    Expired,
 }
 
 struct Job {
@@ -97,6 +98,12 @@ impl MockJobs {
     /// End `id` with a text answer.
     pub fn finish_text(&self, id: &JobId, text: &str) {
         self.finish(id, ModelResponse::text(text));
+    }
+
+    /// End `id` as an expired job: its window passed before the provider ran it. A poll then
+    /// answers [`JobPoll::Expired`]. Nothing happens to a job that is not pending.
+    pub fn expire(&self, id: &JobId) {
+        self.settle(id, Phase::Expired);
     }
 
     /// End `id` in failure: a poll then returns a transient error (`retryable`) or an invalid
@@ -206,6 +213,7 @@ impl ModelJobs for MockJobs {
                     ModelError::invalid_request(message.clone())
                 }),
                 Phase::Cancelled => Ok(JobPoll::Cancelled),
+                Phase::Expired => Ok(JobPoll::Expired),
             }
         })
     }

@@ -520,6 +520,18 @@ pub trait JobsFixture: Send + Sync {
         "conformance-model"
     }
 
+    /// The urgency the cases submit at: the one the mechanism under test serves
+    /// ([`Urgency::Deferred`](adam_model::Urgency::Deferred) by default, `Bulk` for a batch).
+    fn urgency(&self) -> adam_model::Urgency {
+        adam_model::Urgency::Deferred
+    }
+
+    /// An id of the shape the provider's jobs have, that it never issued: the unknown id the
+    /// `NotFound` case polls and cancels.
+    fn unknown_id(&self) -> adam_model::JobId {
+        adam_model::JobId::new("resp_nobody")
+    }
+
     /// Make the provider end the job `id` with `text` as the model's answer.
     async fn finish(&self, id: &adam_model::JobId, text: &str);
 }
@@ -566,7 +578,7 @@ pub mod job_cases {
 
     fn request(fixture: &dyn JobsFixture) -> ModelRequest {
         let mut req = ModelRequest::new(fixture.model());
-        req.urgency = adam_model::Urgency::Deferred;
+        req.urgency = fixture.urgency();
         req.run = Some("run-conformance".to_owned());
         Arc::make_mut(&mut req.messages).push(Message::user_text("take your time"));
         req
@@ -633,7 +645,7 @@ pub mod job_cases {
         let client = fixture.client().await;
         let jobs = client.jobs().expect("the client serves jobs");
         let scope = scope(fixture);
-        let nobody = JobId::new("resp_nobody");
+        let nobody = fixture.unknown_id();
         let poll = jobs.poll(&nobody, &scope).await.expect_err("an unknown id");
         assert_eq!(poll.class(), ErrorClass::NotFound, "{poll}");
         let cancel = jobs

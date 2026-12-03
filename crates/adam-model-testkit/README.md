@@ -56,7 +56,7 @@ adam_model_testkit::model_client_conformance!(chat);
 
 `model_jobs_conformance!(make)` generates one `#[tokio::test]` per case for an adapter of `adam_model::ModelJobs`. `make` is a
 path to a `fn() -> impl JobsFixture`: `client() -> DynModel` (async; its `jobs()` must be `Some`, over a mock of the
-provider), `model()` and `finish(&JobId, text)` (make the provider end a job, which only its side can do).
+provider), `model()`, `finish(&JobId, text)` (make the provider end a job, which only its side can do), and, provided, `urgency()` (the urgency the cases submit at: `Deferred`, `Bulk` for a batch) and `unknown_id()` (an id of the provider's shape it never issued: `resp_nobody`).
 
 | Case | What it pins down |
 |---|---|

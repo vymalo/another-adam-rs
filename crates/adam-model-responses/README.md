@@ -31,6 +31,7 @@ that embeds adam can use it directly.
 | `.with_reasoning_summary(Option<ReasoningSummary>)` | ask for `reasoning.summary` (`auto`, `concise`, `detailed`): what a person reads of the reasoning; off by default |
 | `.with_profiles(ModelProfiles)`, `.with_context_window(alias, n)`, `.with_input_modalities(alias, m)` | what `ModelClient::profile`, `context_window` and `input_modalities` answer (ADR 0063, 0088) |
 | `.with_extra_roots(&ExtraRoots)` | `MODEL_CA_FILE` roots, beside the defaults |
+| `.with_batch(BatchOptions)`, `.batch_options()` | OpenAI Batch for a `ModelRequest::urgency` of `Bulk` (below), **off until called**; `BatchOptions::default()` posts to `/v1/responses` |
 | `.with_background_window(BackgroundWindow)`, `.with_polling(Polling)` | background mode for a `ModelRequest::urgency` of `Deferred` (below), **off until the window is given** (`Soonest`, `TwoHours`, `EightHours`), and the poll backoff, deadline and retries. `.background_window()` reads it |
 | `PROVIDER` | `"openai"`: the vendor, as the chat client says it |
 | `ResponsesConfigError` | `= adam_model_http::HttpConfigError` |
@@ -120,6 +121,43 @@ by key (`find` finds nothing), so a submit whose answer was lost may make one du
 `POST /responses` honours `Idempotency-Key` is *unverified* (2026-12-03). The run's side is in
 [`adam-llm-agent`](../adam-llm-agent/README.md).
 
+## Batch, one run per batch (ADR 0098, slice D4)
+
+`.with_batch(BatchOptions::default())` turns on OpenAI Batch: `ModelClient::serves` then lists `Batch` (window 24 h,
+`/v1/responses` only, at most 50,000 requests and 200 MB, `Retention::Days(30)`, **no lookup by key**) and `jobs()` is
+`Some`. A job port only: `complete` and `stream` of a `Bulk` call stay `Unsupported`. The job id is `batch:<batch id>`. A submit goes
+by the request's `urgency` (`Bulk` a batch, `Deferred` background); one for a mechanism that is off is `Unsupported`.
+
+**Why here, and only `/v1/responses`.** The line's body is the Responses body this crate builds and its answer is read by
+this crate's parser. A `/v1/chat/completions` line needs the chat crate's body and parser: a follow-up.
+
+| Call | Request |
+|---|---|
+| `submit` | `POST /files`, `multipart/form-data`, `purpose=batch`, one line `{"custom_id": <job key>, "method": "POST", "url": "/v1/responses", "body": <the request>}`; then `POST /batches` with `input_file_id`, `endpoint`, `completion_window: "24h"` and `metadata.adam_custom_id` (the key, when it fits 512 characters). Never polls |
+| `poll` | `GET /batches/{id}`. `validating`, `in_progress`, `finalizing`: `Pending`. `cancelling`, `cancelled`: `Cancelled`. `failed`: the batch refused, class `Invalid` (a code with `limit` in it: `RateLimited`). `completed`, `expired`: `GET /files/{output_file_id}/content`, then the error file, and the line of this batch (by `custom_id`) is read |
+| the line | `status_code` 200: the response body, as a synchronous call's `ModelResponse` (`Done`). Another status: the class that status has for any call (429 `RateLimited`, 5xx `Transient`, 400 `Invalid`, 401 `Unauthenticated`). An `error` object: classed as an error inside a body is (`rate_limit` `RateLimited`, `invalid_request` `Invalid`, else `Transient`). Code `batch_expired`, or an `expired` batch with no line: **`JobPoll::Expired`** |
+| `cancel` | `POST /batches/{id}/cancel`; a `409` (the batch already ended) is `Ok`; a `404` is `NotFound` |
+
+**Expiry.** `JobPoll::Expired` is not an error: the run submits again one level more immediate
+([`adam-llm-agent`](../adam-llm-agent/README.md)). A line that ran in time is still its answer.
+
+**Signature.** Every request above is `HttpEndpoint::request_at`: the credential provider sees each one's real method, URL
+and exact body (the multipart bytes), bound to the run in `JobScope`, so `SignedRequests` signs the upload, the create,
+each poll, the download and the cancel, and refuses one with no run. `tests/batch.rs` verifies every `Turn-Signature`.
+A mixed-run batch is slice D11.
+
+*Verified 2026-12-03* against the [batch guide](https://developers.openai.com/api/docs/guides/batch), the
+[batches](https://developers.openai.com/api/reference/resources/batches) and
+[files](https://developers.openai.com/api/reference/resources/files) references: the eight statuses above; the line and
+output line shapes, `custom_id` unique, output in no promised order; an unrun request at expiry is a line with
+`response: null` and `error.code` `batch_expired`, completed ones stay in the output file; `24h` is the only window;
+`metadata` 16 pairs, values to 512 characters; 50,000 requests and 200 MB; output and error files kept 30 days;
+`multipart/form-data` with `purpose=batch`; `GET /files/{id}/content`; a cancel leaves the batch `cancelling` up to ten
+minutes; `GET /batches` takes `after` and `limit`, with no documented metadata filter or order (so no `find`: a lost
+answer to a submit may make one duplicate batch). *Unverified*: that `custom_id` may hold `/` and `:`; the codes of a
+`failed` batch; that cancelling an ended batch answers `409`; that a gateway returns `metadata`; that a batch line
+accepts `store` and `include` as a synchronous call does.
+
 ## Facts about the API
 
 *Verified 2026-12-03* against the [background guide](https://developers.openai.com/api/docs/guides/background):
@@ -133,8 +171,6 @@ events strictly after that number (the guide's wording is "resume"); that the di
 Standard service tier (ADR 0098's reading; the client sends no `service_tier`); that `cancel` takes an empty
 body (the guide's `curl` sends none); the exact status of a cancelled response and the `code`s of a failed
 one; that a gateway passes `background` and these paths through.
-
-Earlier facts follow.
 
 Verified 2026-11-29 against OpenAI's reference and guides, with the sources, on the
 [evidence page of ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md#slice-w2-the-facts-the-parser-was-written-from).
@@ -152,7 +188,7 @@ about 0.8 KiB.
 ## Tests
 
 `cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock: the status
-sequence, the bodies, the resume, the cancel on a deadline and on a drop, failures, `serves`), `tests/conformance.rs` (the shared suite), `tests/jobs_conformance.rs` (`model_jobs_conformance!` against a stateful mock of the provider), `tests/wire.rs`
+sequence, the bodies, the resume, the cancel on a deadline and on a drop, failures, `serves`), `tests/conformance.rs` (the shared suite), `tests/jobs_conformance.rs` (`model_jobs_conformance!` against a stateful mock of the provider), `tests/batch.rs` (OpenAI Batch: the upload and create, the status walk, failed and error-file lines by class, expiry, cancel, the id checks, `serves`, and the request signature over every request) and `tests/batch_conformance.rs` (the same suite against a stateful mock of files and batches), `tests/wire.rs`
 (stateless request, an encrypted item replayed byte for byte, items never reaching another model,
 wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
 journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`

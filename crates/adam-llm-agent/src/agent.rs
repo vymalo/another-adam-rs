@@ -1517,6 +1517,9 @@ struct JobPlan {
     existing: Option<ModelJob>,
     /// The transition's retry attempt, to say that a submit may repeat one.
     attempt: u32,
+    /// What the deployment allows of an urgency: an expired job is submitted again under it, one
+    /// level more immediate.
+    policy: UrgencyPolicy,
 }
 
 impl JobPlan {
@@ -1528,7 +1531,8 @@ impl JobPlan {
         model: &DynModel,
         mut request: ModelRequest,
         seen: usize,
-    ) -> Result<ModelResponse, ModelFailure> {
+        cancel: &CancelToken,
+    ) -> Result<(ModelResponse, usize), ModelFailure> {
         let Some(jobs) = model.jobs() else {
             return Err(ModelFailure::from(ModelError::unsupported(
                 "the model client offers no jobs",
@@ -1549,11 +1553,13 @@ impl JobPlan {
                     poll_after_ms: poll_after
                         .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                 })),
-                JobPoll::Done(response) => Ok(*response),
+                // The answer read the history the job was submitted with.
+                JobPoll::Done(response) => Ok((*response, job.seen)),
                 JobPoll::Cancelled => Err(ModelFailure::job_ended(format!(
                     "the provider's job {} was cancelled; it will not answer",
                     job.id
                 ))),
+                JobPoll::Expired => self.escalate(model, jobs, request, seen, job, cancel).await,
             };
         }
         request.urgency = self.mechanism.urgency();
@@ -1593,6 +1599,79 @@ impl JobPlan {
             id,
             scope,
             mechanism: self.mechanism,
+            seen,
+            poll_after_ms: None,
+        }))
+    }
+
+    /// The job the run waited on expired (its window passed before the provider ran it): not a
+    /// failure of the request. The call is made again **one level more immediate** than the job's
+    /// mechanism ([`adam_model::Urgency::more_immediate`]), as [`adam_model::resolve`] serves that
+    /// level under the deployment's policy (with the nearest-level fallback, so it never refuses
+    /// the level the ladder lands on): a job mechanism is submitted under a new key and the run
+    /// parks on it again, the stream is awaited here. With no level left, the call fails as a
+    /// transient error. The step is recorded, so the resubmission is journaled like any submit, and
+    /// the log line says that it happened.
+    async fn escalate(
+        &self,
+        model: &DynModel,
+        jobs: &dyn adam_model::ModelJobs,
+        mut request: ModelRequest,
+        seen: usize,
+        job: &ModelJob,
+        cancel: &CancelToken,
+    ) -> Result<(ModelResponse, usize), ModelFailure> {
+        let from = job.mechanism.urgency();
+        let spent = || {
+            ModelFailure::from(ModelError::transient(format!(
+                "the provider's {} job {} expired and no more immediate level serves the call",
+                job.mechanism, job.id
+            )))
+        };
+        let Some(level) = from.more_immediate() else {
+            return Err(spent());
+        };
+        let policy = UrgencyPolicy {
+            ceiling: level,
+            fallback: adam_model::Fallback::Nearest,
+            retention: self.policy.retention,
+        };
+        let resolution = adam_model::resolve(level, &model.serves(&request.model), &policy)
+            .map_err(|_| spent())?;
+        tracing::warn!(
+            target: "adam_llm_agent::model_job",
+            id = %job.id,
+            from = %from,
+            to = %resolution.served,
+            mechanism = %resolution.mechanism(),
+            "the provider's job expired: the call is made again one level more immediate"
+        );
+        request.urgency = resolution.served;
+        if resolution.mechanism() == Mechanism::Stream {
+            return tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(ModelFailure::cancelled()),
+                answer = model.complete(request) => answer.map(|r| (r, seen)).map_err(ModelFailure::from),
+            };
+        }
+        let key = JobKey::new(format!("{}/up:{}", job.key, resolution.served));
+        let scope = JobScope::of(&request);
+        let id = match if resolution.support.lookup_by_key {
+            jobs.find(&key, &scope).await.map_err(ModelFailure::from)?
+        } else {
+            None
+        } {
+            Some(id) => id,
+            None => jobs
+                .submit(&key, request)
+                .await
+                .map_err(ModelFailure::from)?,
+        };
+        Err(ModelFailure::pending_on(RecordedJob {
+            key,
+            id,
+            scope,
+            mechanism: resolution.mechanism(),
             seen,
             poll_after_ms: None,
         }))
@@ -3792,6 +3871,7 @@ impl LlmAgent {
                 lookup: false,
                 existing: Some(job),
                 attempt: ctx.attempt(),
+                policy: self.urgency_policy,
             }));
         }
         if self.urgency == Urgency::Interactive {
@@ -3815,6 +3895,7 @@ impl LlmAgent {
             lookup: resolution.support.lookup_by_key,
             existing: None,
             attempt: ctx.attempt(),
+            policy: self.urgency_policy,
         }))
     }
 
@@ -4297,11 +4378,6 @@ impl LlmAgent {
                 ));
             }
         };
-        // What a job's answer read: the history as it was when the request was submitted.
-        let recorded_seen = job_plan
-            .as_ref()
-            .and_then(|p| p.existing.as_ref())
-            .map_or(seen, |j| j.seen);
         let recorded: Result<Recorded, ModelFailure> = ctx
             .step(&format!("model:{turn}"), move || async move {
                 if !named.is_empty() {
@@ -4494,16 +4570,19 @@ impl LlmAgent {
                     let (recorded_request, (answer, elapsed)) = tokio::join!(recording, async {
                         let started = std::time::Instant::now();
                         let answer = match &job_plan {
-                            Some(plan) => plan.call(&model, request, seen).instrument(span.clone()).await,
+                            Some(plan) => plan.call(&model, request, seen, &cancel).instrument(span.clone()).await,
                             None => tokio::select! {
                                 biased;
                                 () = cancel.cancelled() => Err(ModelFailure::cancelled()),
-                                answer = model.complete(request).instrument(span.clone()) => answer.map_err(ModelFailure::from),
+                                answer = model.complete(request).instrument(span.clone()) => answer.map(|a| (a, seen)).map_err(ModelFailure::from),
                             },
                         };
                         (answer, started.elapsed())
                     });
-                    let answer = answer?;
+                    let (answer, answered_seen) = match answer {
+                        Ok((answer, answered_seen)) => (answer, answered_seen),
+                        Err(failure) => return Err(failure),
+                    };
                     span.record("input_tokens", answer.usage.input_tokens);
                     span.record("output_tokens", answer.usage.output_tokens);
                     crate::metrics::record_model_call(
@@ -4517,7 +4596,7 @@ impl LlmAgent {
                         response: unthought(&emitter, run, turn, false, answer).await,
                         stream: None,
                         notes,
-                        seen: Some(recorded_seen),
+                        seen: Some(answered_seen),
                         call: Some(call_id(run, turn)),
                         own_order,
                         reports,

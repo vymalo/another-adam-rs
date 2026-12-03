@@ -69,6 +69,7 @@ pub struct MockModel {
     wire: crate::Wire,
     endpoint: Option<String>,
     jobs: Option<Arc<crate::MockJobs>>,
+    batches: bool,
 }
 
 impl std::fmt::Debug for MockModel {
@@ -151,6 +152,15 @@ impl MockModel {
     #[must_use]
     pub fn with_jobs(mut self, jobs: Arc<crate::MockJobs>) -> Self {
         self.jobs = Some(jobs);
+        self
+    }
+
+    /// Serve [`Urgency::Bulk`](crate::Urgency::Bulk) as jobs on the same provider
+    /// ([`Mechanism::Batch`](crate::Mechanism::Batch)), beside the background mode
+    /// [`with_jobs`](Self::with_jobs) lists: a `Bulk` call that expires has a level to go to.
+    #[must_use]
+    pub fn serving_batches(mut self) -> Self {
+        self.batches = true;
         self
     }
 
@@ -243,7 +253,15 @@ impl ModelClient for MockModel {
         if jobs.finds_by_key() {
             support = support.found_by_key();
         }
-        serves.and(support)
+        let serves = serves.and(support);
+        if self.batches {
+            let mut batch = crate::MechanismSupport::new(crate::Mechanism::Batch);
+            if jobs.finds_by_key() {
+                batch = batch.found_by_key();
+            }
+            return serves.and(batch);
+        }
+        serves
     }
 
     fn jobs(&self) -> Option<&dyn crate::ModelJobs> {
