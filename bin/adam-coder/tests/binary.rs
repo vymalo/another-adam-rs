@@ -801,6 +801,94 @@ async fn max_parallel_tool_calls_reaches_the_coders_agent() {
     db.finish().await;
 }
 
+/// The stack, in bytes, a worker thread of the coder is given in the test below: 1.625 MiB, under
+/// the 2 MiB default. In a **debug** build every `await` of an `async fn` has a slot of the callee's
+/// whole future in the caller's frame, and a run's callers nest (the step, the turn, the journaled
+/// call, the model's client): a round needed 1.8 to 1.9 MiB before it had made its first model call
+/// (measured 2026-12-03 with `RUST_MIN_STACK`), and the CI job that runs the real GitHub MCP server,
+/// whose round is longer, aborted with `has overflowed its stack`. The turn's and the step's work
+/// after the call are their own functions and the long futures are boxed, which takes about 400 KiB
+/// off the chain (1.4 to 1.5 MiB). The budget is that, with 128 KiB to spare.
+const WORKER_STACK_BUDGET: usize = 1664 * 1024;
+
+/// A round that calls the tool of an MCP server twice, then answers, runs on worker threads of
+/// [`WORKER_STACK_BUDGET`] bytes of stack and completes: the call chain of a run does not outgrow
+/// it. The server is the testkit's `echo`; the real GitHub MCP server needs a binary this test
+/// does not have ([`the_embedded_agent_connects_the_real_github_mcp_server`]).
+#[tokio::test]
+async fn a_round_that_calls_an_mcp_tool_fits_a_small_worker_stack() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let server = adam_mcp_testkit::TestHttpServer::start(Some("mcp-secret-token")).await;
+    let agent = folder();
+    write_mcp_json(&agent, &server.url());
+    let model = MockServer::start().await;
+    let asked = Arc::new(Cell::new(Vec::new()));
+    Mock::given(method("POST"))
+        .and(path("/responses"))
+        .respond_with(Script {
+            replies: vec![
+                tool_reply("e1", "test__echo", json!({"text": "one"})),
+                tool_reply("e2", "test__echo", json!({"text": "two"})),
+                text_reply("Echoed twice."),
+            ],
+            asked,
+        })
+        .mount(&model)
+        .await;
+    let mut env = valid_env(&db.url(), tmp.path());
+    env.retain(|(k, _)| k != "MODEL_BASE_URL" && k != "ADAM_AGENT_DIR");
+    env.extend([
+        (
+            "ADAM_AGENT_DIR".to_owned(),
+            agent.path().to_string_lossy().into_owned(),
+        ),
+        ("MODEL_BASE_URL".to_owned(), model.uri()),
+        ("TEST_MCP_TOKEN".to_owned(), "mcp-secret-token".to_owned()),
+        // Rust's std reads it for the threads it spawns, tokio's workers among them.
+        ("RUST_MIN_STACK".to_owned(), WORKER_STACK_BUDGET.to_string()),
+    ]);
+    let mut p = Proc::spawn(&env);
+    let addr = p.ready().await;
+    let client = common::a2a_client(addr, A2A_TOKEN).await;
+    let mut stream = client
+        .send_streaming_message(&SendMessageRequest {
+            message: Message::new(Role::User, vec![Part::text("Echo twice.")]),
+            configuration: None,
+            metadata: None,
+            tenant: None,
+        })
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    loop {
+        let state = match tokio::time::timeout_at(deadline, stream.next()).await {
+            Ok(Some(Ok(StreamResponse::Task(task)))) => task.status.state,
+            Ok(Some(Ok(StreamResponse::StatusUpdate(u)))) => u.status.state,
+            Ok(Some(Ok(_))) => continue,
+            other => panic!(
+                "the stream ended before the task did: {other:?}\n{}",
+                p.logs()
+            ),
+        };
+        if state.is_terminal() {
+            assert_eq!(state, TaskState::Completed, "{}", p.logs());
+            break;
+        }
+    }
+    assert!(
+        !p.logs().contains("overflowed its stack"),
+        "a worker overflowed its stack:\n{}",
+        p.logs()
+    );
+    p.sigterm().await;
+    let status = p.exit_within(Duration::from_secs(15)).await;
+    assert_eq!(status.code(), Some(0), "{}", p.logs());
+    db.finish().await;
+}
+
 /// A person's round of the coder's `explorer`, started on a control plane and worked by a worker in
 /// another process: the front registers only the helpers' starters, the worker has the model. The
 /// round has no workspace (slice 7 of ADR 0045 binds it to the parent's), so the model answers in

@@ -1512,6 +1512,26 @@ impl From<ModelError> for ModelFailure {
     }
 }
 
+/// What [`LlmAgent::model_turn`] returns: the flow, the calls that started while the model wrote, and
+/// the action a hook asked for.
+type TurnResult<'s> =
+    Result<(Flow, Option<Early<'s>>, Option<adam_plugin::HookAction>), AgentError>;
+
+/// What [`LlmAgent::model_turn`] holds when the model has answered, for [`LlmAgent::model_turn_after`].
+struct Answered<'s> {
+    recorded: Result<Recorded, ModelFailure>,
+    early: Option<Early<'s>>,
+    run: RunId,
+    turn: u32,
+    live_alias: String,
+    call_effort: Option<ReasoningEffort>,
+    call_urgency: Option<CallUrgency>,
+    call_binding: CallBinding,
+    closing: bool,
+    carried: Vec<String>,
+    sent: Vec<String>,
+}
+
 /// What [`LlmAgent::job_plan`] decides: the job to park on (none for a stream), the downgrade note
 /// the call's usage carries, the urgency the request carries to the client (a tier's, slice D7),
 /// what the `usage/v1` report says of the call's urgency, and the peak hours the call waits out
@@ -4349,6 +4369,46 @@ impl LlmAgent {
         }
     }
 
+    /// [`LlmAgent::model_turn`] on the heap. A debug build gives an `await` of an `async fn` a stack
+    /// slot of the callee's whole future in the caller's frame, and the callers nest: a plain
+    /// round's chain reached 1.5 MiB of the 2 MiB of a worker thread before it called the model.
+    /// Building the future here keeps it out of the caller's frame, which holds a pointer.
+    fn model_turn_boxed<'s, 'c>(
+        &'s self,
+        ctx: &'c mut Ctx,
+        state: &'c mut Conversation,
+        context: Option<&'c Arc<Map<String, Value>>>,
+    ) -> BoxFuture<'c, TurnResult<'s>>
+    where
+        's: 'c,
+    {
+        Box::pin(self.model_turn(ctx, state, context))
+    }
+
+    /// [`LlmAgent::run_pending`] on the heap, for the reason of [`LlmAgent::model_turn_boxed`].
+    fn run_pending_boxed<'s, 'c>(
+        &'s self,
+        ctx: &'c mut Ctx,
+        state: &'c mut Conversation,
+        notices: &'c [(RunId, ChildStatus)],
+        context: Option<&'c Arc<Map<String, Value>>>,
+        early: &'c mut Option<Early<'s>>,
+    ) -> BoxFuture<'c, Result<Flow, AgentError>>
+    where
+        's: 'c,
+    {
+        Box::pin(self.run_pending(ctx, state, notices, context, early))
+    }
+
+    /// [`LlmAgent::step_unsigned`] on the heap, for the reason of [`LlmAgent::model_turn_boxed`].
+    fn step_unsigned_boxed<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        state: Conversation,
+    ) -> BoxFuture<'a, Result<Transition<Conversation>, AgentError>> {
+        Box::pin(self.step_unsigned(ctx, state))
+    }
+
     /// One journaled model call, then the assistant message into the state.
     #[tracing::instrument(skip_all, fields(run = %ctx.run_id(), turn = state.turns))]
     async fn model_turn(
@@ -4903,6 +4963,49 @@ impl LlmAgent {
             })
             .await?;
         let early = early_slot.lock().await.take();
+        self.model_turn_after(
+            ctx,
+            state,
+            Answered {
+                recorded,
+                early,
+                run,
+                turn,
+                live_alias,
+                call_effort,
+                call_urgency,
+                call_binding,
+                closing,
+                carried,
+                sent,
+            },
+        )
+        .await
+    }
+
+    /// What follows the model's answer in [`LlmAgent::model_turn`]: the usage report, the parks and
+    /// switches a refusal asks for, the message into the state and the calls it asked for. It is
+    /// its own function so that the frame of `model_turn`, which the model call is made under,
+    /// holds the stack slots of what comes before the call only (see [`LlmAgent::model_turn_boxed`]).
+    async fn model_turn_after<'s>(
+        &'s self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        answered: Answered<'s>,
+    ) -> Result<(Flow, Option<Early<'s>>, Option<adam_plugin::HookAction>), AgentError> {
+        let Answered {
+            recorded,
+            early,
+            run,
+            turn,
+            live_alias,
+            call_effort,
+            call_urgency,
+            call_binding,
+            closing,
+            carried,
+            sent,
+        } = answered;
         // The call completed (the provider answered): it is reported, every time this step is
         // passed, under the id its record holds, so a replay says the same report again. A
         // cancelled turn's call is reported too: it was made, though the turn is not kept.
@@ -10594,7 +10697,9 @@ impl LlmAgent {
         let mut turn_action: Option<adam_plugin::HookAction> = None;
         if state.pending_calls.is_empty() {
             Arc::make_mut(&mut state.messages).append(&mut state.deferred);
-            let (next, batch, action) = self.model_turn(ctx, &mut state, context.as_ref()).await?;
+            let (next, batch, action) = self
+                .model_turn_boxed(ctx, &mut state, context.as_ref())
+                .await?;
             flow = next;
             early = batch;
             turn_action = action;
@@ -10617,9 +10722,24 @@ impl LlmAgent {
         }
         if matches!(flow, Flow::Next) {
             flow = self
-                .run_pending(ctx, &mut state, &notices, context.as_ref(), &mut early)
+                .run_pending_boxed(ctx, &mut state, &notices, context.as_ref(), &mut early)
                 .await?;
         }
+        self.step_closed(ctx, state, flow, early, turn_action).await
+    }
+
+    /// What ends a step after its turn and its calls: the action a hook asked for, the calls that
+    /// went unused, the answer a tool handed over, and the transition the turn's flow decides. It is
+    /// its own function so that the frame of [`LlmAgent::step_unsigned`], which the model is called
+    /// under, holds no stack slot of what comes after (see [`LlmAgent::model_turn_boxed`]).
+    async fn step_closed<'s>(
+        &'s self,
+        ctx: &mut Ctx,
+        mut state: Conversation,
+        flow: Flow,
+        early: Option<Early<'s>>,
+        mut turn_action: Option<adam_plugin::HookAction>,
+    ) -> Result<Transition<Conversation>, AgentError> {
         // A deciding hook asked for an action during the model's turn or a tool call (ADR 0050,
         // decision 11, slice H1d): the loop performs it as its own journaled step after this one.
         // `Compact` becomes the next transition's `compact:<n>:<turn>` (within ADR 0044's bound),
@@ -10766,7 +10886,7 @@ impl Agent for LlmAgent {
         ctx: &mut Ctx,
         state: Conversation,
     ) -> Result<Transition<Conversation>, AgentError> {
-        let transition = self.step_unsigned(ctx, state).await?;
+        let transition = self.step_unsigned_boxed(ctx, state).await?;
         self.sign_transition(ctx, transition).await
     }
 }
