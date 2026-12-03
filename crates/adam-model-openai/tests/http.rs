@@ -594,6 +594,64 @@ async fn a_message_shaped_chunk_keeps_its_opaque_members() {
     );
 }
 
+/// `extra_content` may arrive on a later delta of a call, and in pieces: the objects merge
+/// member-wise, a second call with none stays without. The assembled turn goes through serde (the
+/// journal) and the next request carries the members byte for byte (adam-rs#322).
+#[tokio::test]
+async fn a_streamed_extra_content_split_across_deltas_is_merged_and_survives_a_journal_round_trip()
+{
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            r#"{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"weather","arguments":"{\"city\":"}},{"index":1,"id":"c1","type":"function","function":{"name":"weather","arguments":"{\"city\":\"Oslo\"}"}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"extra_content":{"google":{"thought_signature":"sig-0"}},"function":{"arguments":"\"Paris\"}"}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"extra_content":{"google":{"other":1}}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+            "[DONE]",
+        ]))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    mount(
+        &server,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]
+        })),
+    )
+    .await;
+
+    let client = client(&server);
+    let mut req = request();
+    let stream = client.stream(req.clone()).await.unwrap();
+    let deltas: Vec<ModelDelta> = collect(stream)
+        .await
+        .into_iter()
+        .map(|item| item.unwrap())
+        .collect();
+    let Some(ModelDelta::Finished(response)) = deltas.last() else {
+        panic!("{deltas:?}")
+    };
+    let journaled: Message =
+        serde_json::from_str(&serde_json::to_string(&response.message).unwrap()).unwrap();
+    assert_eq!(journaled, response.message, "serde keeps the turn whole");
+
+    Arc::make_mut(&mut req.messages).push(journaled);
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("c0", "9C"));
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("c1", "3C"));
+    client.complete(req).await.unwrap();
+
+    let requests = server.received_requests().await.expect("recording");
+    let body: Value = requests[1].body_json().expect("json body");
+    let calls = &body["messages"][2]["tool_calls"];
+    assert_eq!(
+        calls[0]["extra_content"],
+        json!({"google": {"thought_signature": "sig-0", "other": 1}}),
+        "{body}"
+    );
+    assert!(calls[1].get("extra_content").is_none(), "{body}");
+}
+
 /// A delta can carry a message-level member: it is kept and sent back, like a `message`-shaped
 /// chunk's.
 #[tokio::test]
