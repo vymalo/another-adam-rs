@@ -1685,6 +1685,19 @@ impl JobPlan {
     }
 }
 
+/// The note a call's usage report carries: the client's own (a tier that had no capacity and made
+/// the call again without it) wins over the resolution's, which only says what was chosen before
+/// the call; when both speak, the client's note keeps what the call first asked for.
+fn noted(client: Option<UrgencyNote>, resolved: Option<UrgencyNote>) -> Option<UrgencyNote> {
+    match (client, resolved) {
+        (Some(mut client), Some(resolved)) => {
+            client.asked = resolved.asked;
+            Some(client)
+        }
+        (client, resolved) => client.or(resolved),
+    }
+}
+
 /// A model call as the journal records it: the response, and the stream its words were sent as, if
 /// they were (see [`LlmAgentBuilder::stream_text`]).
 ///
@@ -3884,7 +3897,7 @@ impl LlmAgent {
         ctx: &Ctx,
         state: &mut Conversation,
         alias: &str,
-    ) -> Result<(Option<JobPlan>, Option<UrgencyNote>), ModelError> {
+    ) -> Result<(Option<JobPlan>, Option<UrgencyNote>, Urgency), ModelError> {
         let existing = state.model_job.clone().filter(|j| j.turn == state.turns);
         if existing.is_none() {
             state.model_job = None;
@@ -3906,18 +3919,25 @@ impl LlmAgent {
                     policy: self.urgency_policy,
                 }),
                 None,
+                Urgency::Interactive,
             ));
         }
         let asked = self.urgency_of(ctx, state);
         if asked == Urgency::Interactive {
-            return Ok((None, None));
+            return Ok((None, None, Urgency::Interactive));
         }
         let serves = self.model.serves(alias);
         let resolution = adam_model::resolve(asked, &serves, &self.urgency_policy)?;
         resolution.log();
         let note = resolution.note();
         if resolution.mechanism() == Mechanism::Stream {
-            return Ok((None, note));
+            return Ok((None, note, Urgency::Interactive));
+        }
+        // A tier is one request through `complete` or `stream`, so no job and no park: the request
+        // carries the urgency and the client does the rest (it retries no capacity within its
+        // budget and falls back by itself, with its own note; ADR 0098 slice D7).
+        if resolution.mechanism() == Mechanism::Tier {
+            return Ok((None, note, resolution.served));
         }
         if self.model.jobs().is_none() {
             return Err(ModelError::unsupported(format!(
@@ -3935,6 +3955,7 @@ impl LlmAgent {
                 policy: self.urgency_policy,
             }),
             note,
+            Urgency::Interactive,
         ))
     }
 
@@ -4423,7 +4444,7 @@ impl LlmAgent {
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
         // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
-        let (job_plan, urgency_note) = match self.job_plan(ctx, state, &live_alias) {
+        let (job_plan, urgency_note, call_urgency) = match self.job_plan(ctx, state, &live_alias) {
             Ok(plan) => plan,
             Err(error) => {
                 return Ok((
@@ -4608,6 +4629,10 @@ impl LlmAgent {
                 // that fails records nothing and never fails the call. No image is recorded: the
                 // images are in the messages, never in the system prompt or the tools.
                 let pending = crate::request::Pending::of(&blob_writer, turn, &request);
+                // A call served by a tier says so to the client; any other call is as it was built.
+                if job_plan.is_none() {
+                    request.urgency = call_urgency;
+                }
                 let recording = async {
                     match pending {
                         Some(pending) => pending.store(&blob_writer, known_request.as_ref()).await,
@@ -4638,7 +4663,7 @@ impl LlmAgent {
                         Ok((answer, answered_seen)) => (answer, answered_seen),
                         Err(failure) => return Err(failure),
                     };
-                    answer.usage.urgency = urgency_note;
+                    answer.usage.urgency = noted(answer.usage.urgency, urgency_note);
                     span.record("input_tokens", answer.usage.input_tokens);
                     span.record("output_tokens", answer.usage.output_tokens);
                     crate::metrics::record_model_call(
@@ -4704,7 +4729,8 @@ impl LlmAgent {
                 // started are the turn's to settle (their steps are written only after it).
                 *slot.lock().await = Some(early);
                 let mut streamed = streamed.map_err(ModelFailure::from)?;
-                streamed.response.usage.urgency = urgency_note;
+                streamed.response.usage.urgency =
+                    noted(streamed.response.usage.urgency, urgency_note);
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
                     &alias,

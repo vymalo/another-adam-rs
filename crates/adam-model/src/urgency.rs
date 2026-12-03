@@ -397,6 +397,10 @@ pub enum Downgrade {
     /// The client serves the level only by a mechanism that keeps data, and the deployment
     /// forbids that.
     Retention,
+    /// The client serves the level by a service tier (flex, spot) that had no capacity within its
+    /// retry budget, so the call was made again without the tier (ADR 0098 slice D7). Said by the
+    /// client that made the call, never by [`resolve`], which is pure.
+    NoCapacity,
 }
 
 impl Downgrade {
@@ -407,6 +411,7 @@ impl Downgrade {
             Self::Ceiling => "ceiling",
             Self::NotServed => "not_served",
             Self::Retention => "retention",
+            Self::NoCapacity => "no_capacity",
         }
     }
 }
@@ -423,6 +428,22 @@ pub struct UrgencyNote {
     pub mechanism: Mechanism,
     /// Why it was not served as asked.
     pub cause: Downgrade,
+}
+
+impl UrgencyNote {
+    /// Write the log line of a call that ran dearer than it asked (a `warn` of target
+    /// `adam_model::urgency`). [`Resolution::log`] writes it for a resolution; a client that falls
+    /// back by itself (a tier with no capacity) writes it for its own note.
+    pub fn log(&self) {
+        tracing::warn!(
+            target: "adam_model::urgency",
+            asked = %self.asked,
+            served = %self.served,
+            mechanism = %self.mechanism,
+            cause = self.cause.as_str(),
+            "model call runs more immediately, so dearer, than asked"
+        );
+    }
 }
 
 /// The mechanism [`resolve`] chose.
@@ -461,14 +482,7 @@ impl Resolution {
     /// that acts on a resolution calls this once.
     pub fn log(&self) {
         if let Some(note) = self.note() {
-            tracing::warn!(
-                target: "adam_model::urgency",
-                asked = %note.asked,
-                served = %note.served,
-                mechanism = %note.mechanism,
-                cause = note.cause.as_str(),
-                "model call runs more immediately, so dearer, than asked"
-            );
+            note.log();
         }
     }
 }

@@ -27,7 +27,7 @@ client in `tests/conformance.rs` ([`adam-model-testkit`](../adam-model-testkit/R
 |---|---|
 | `OpenAiConfig` | `base_url`, `api_key: SecretString`, `timeout`, `extra_headers`; `OpenAiConfig::new(base_url, api_key)` |
 | `OpenAiCompatible::with_credentials(DynCredentials)` | the headers of every call come from this provider instead of `api_key` ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)); see *Credentials* below |
-| `OpenAiCompatible` | the client: `OpenAiCompatible::new(config)`, `.with_max_tokens_field(field)`, `.with_extra_body(map)` (members merged into every request), `.with_echo_reasoning(Some(field))` (send reasoning back), `.with_prompt_cache_key(true)` (send `ModelRequest::prompt_cache_key` as the body's `prompt_cache_key`; off by default; a `with_extra_body` member of the same name wins; whether every gateway accepts it is *unverified*; OpenAI's reference page could not be fetched on 2026-11-15, so the field name is *unverified* against a primary source too), `.with_context_window(alias, tokens)` (what `ModelClient::context_window` answers for that alias when its profile names no `contextWindow`; nothing is sent) |
+| `OpenAiCompatible` | the client: `OpenAiCompatible::new(config)`, `.with_max_tokens_field(field)`, `.with_extra_body(map)` (members merged into every request), `.with_echo_reasoning(Some(field))` (send reasoning back), `.with_prompt_cache_key(true)` (send `ModelRequest::prompt_cache_key` as the body's `prompt_cache_key`; off by default; a `with_extra_body` member of the same name wins; whether every gateway accepts it is *unverified*; OpenAI's reference page could not be fetched on 2026-11-15, so the field name is *unverified* against a primary source too), `.with_service_tier(ServiceTier::Flex | Spot)` and `.with_tier_budget(TierBudget)` (a cheaper service tier for `Deferred` calls, **off by default**; see *Service tiers* below), `.with_context_window(alias, tokens)` (what `ModelClient::context_window` answers for that alias when its profile names no `contextWindow`; nothing is sent) |
 | `OpenAiCompatible::with_profiles(ModelProfiles)` | the deployment's per-model profiles (`MODEL_ALIASES_FILE`): `ModelClient::profile` answers them, a request's `reasoning_effort` goes out through the model's `reasoningWire`, after the extra body (*Reasoning effort*), and a profile's `contextWindow` is what `ModelClient::context_window` answers for its alias, over `with_context_window` (`adam_model::resolve_context_window`, ADR 0088) |
 | `PROVIDER` | `"openai"`: what `ModelClient::provider` says for this client, whatever gateway is behind it |
 | `ReasoningField` | `ReasoningContent` (`reasoning_content`) or `Reasoning` (`reasoning`): the member that carries reasoning when a client echoes it |
@@ -111,3 +111,38 @@ These sections left this page on 2026-12-03 to keep it short. Read them in [the 
 - [Credentials](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#credentials)
 - [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#features-and-environment)
 - [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#tests)
+
+## Service tiers (ADR 0098, slice D7)
+
+`with_service_tier` makes a `Deferred` call on a cheaper tier: the body carries `service_tier`, and `serves` lists
+`Mechanism::Tier` (chat wire, nothing kept at the provider; DeepInfra's flex declares its 10 minute window). An
+`Interactive` or `Bulk` call never sends a tier. A `service_tier` member of `with_extra_body` wins over it (it is not a
+reserved key, so a deployment that already sets it by hand keeps working).
+
+| Tier | Word | Provider | What the provider says | Source |
+|---|---|---|---|---|
+| `ServiceTier::Flex` | `service_tier: "flex"` | DeepInfra | 20% below standard; waits up to 10 minutes for capacity, then runs or answers `429`, **not billed**; a model without flex is served at the standard tier and price | *verified 2026-12-03*, <https://deepinfra.com/blog/flex-service-tier> |
+| `ServiceTier::Spot` | `service_tier: "spot"` | Fireworks | 50% of standard; "under high load, requests can return `429` or `503`, so retry or fall back to Standard". Whether the member goes in the body is not stated: *unverified* | *verified 2026-12-03* (the word), <https://docs.fireworks.ai/guides/large-workloads> |
+| OpenAI flex | n/a | OpenAI | being wound down; no tier is built for it | *verified 2026-11-29*, <https://developers.openai.com/api/docs/guides/flex-processing> |
+
+Fireworks' flex is a model id and not a parameter, so it is not a `ServiceTier`.
+
+**No capacity** (`ModelError::NoCapacity`, class `Transient`) is told from an ordinary rate limit by the status and
+the words of the body, and only on a tier call: a `503`, or a `429` whose body contains `capacity` (any case).
+Neither provider documents the body of those answers (*unverified* 2026-12-03), so the `429` rule reads words, not a
+field; a `429` with any other body stays `RateLimited`. An answer that carries a problem type of the gateway's own is
+the gateway's refusal and is never read as no capacity.
+
+**The retry loop is inside the client** (`complete` and the start of `stream`), not in the run: it needs the body of
+the answer, it must not spend a run's retry or its park (ADR 0067) on a provider blip, and nothing of it is journaled
+because nothing was billed. `TierBudget { retries: 2, backoff: 2 s (doubling), max_wait: 30 s, fall_back: true }` is
+the default: the first attempt, two retries, never more than 30 s of waiting in all, a `Retry-After` honoured up to
+that cap. When it is spent the call is made again **without the tier**: a `warn` line of target `adam_model::urgency`
+(`asked=deferred served=interactive mechanism=stream cause="no_capacity"`) and the same note on the response's usage
+(`UrgencyNote`, `Downgrade::NoCapacity`). With `fall_back: false` (for a deployment that refuses a dearer call than it
+asked for) the call ends with `NoCapacity` instead.
+
+**Billing.** An answer of no capacity is an error: it has no response, so no tokens and no cost reach the usage a
+call reports; only the attempt that ran does (`tests/tier.rs`, whose `429` body holds a usage that must never appear).
+
+Tests: `tests/tier.rs` (wiremock). No deployment setting turns the tier on yet: a host calls `with_service_tier`.

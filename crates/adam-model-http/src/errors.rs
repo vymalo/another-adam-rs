@@ -35,6 +35,26 @@ pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) 
     }
 }
 
+/// Whether an answer of `status` with `body` says that a cheaper service tier has **no capacity**
+/// (ADR 0098 slice D7), as against an ordinary rate limit.
+///
+/// * `503`: yes. Fireworks says spot "can return `429` or `503`" under high load (*verified
+///   2026-12-03*, <https://docs.fireworks.ai/guides/large-workloads>).
+/// * `429`: yes when the body speaks of capacity (the word `capacity`, in any letter case). Neither
+///   DeepInfra nor Fireworks documents the body of that answer (*unverified* 2026-12-03:
+///   <https://deepinfra.com/blog/flex-service-tier> says only that flex "waits up to 10 minutes for
+///   available capacity" and then fails with a `429`), so this is a reading of the words and not of
+///   a field. A `429` with any other body is an ordinary rate limit.
+/// * Any other status: no.
+#[must_use]
+pub fn no_capacity(status: u16, body: &str) -> bool {
+    match status {
+        503 => true,
+        429 => body.to_ascii_lowercase().contains("capacity"),
+        _ => false,
+    }
+}
+
 /// The longest slug a problem type is read as: a word of the gateway's vocabulary, not a sentence.
 const MAX_SLUG: usize = 64;
 
@@ -170,6 +190,23 @@ mod tests {
 
     fn map(status: u16, body: &str) -> ModelError {
         from_http(StatusCode::from_u16(status).unwrap(), None, body)
+    }
+
+    #[test]
+    fn a_tier_has_no_capacity_on_a_503_or_a_429_that_says_so() {
+        assert!(no_capacity(503, ""));
+        assert!(no_capacity(
+            429,
+            r#"{"error":{"message":"No capacity available for this model"}}"#
+        ));
+        assert!(no_capacity(429, "NO CAPACITY"));
+        assert!(!no_capacity(
+            429,
+            r#"{"error":{"message":"Rate limit exceeded: 60 requests per minute"}}"#
+        ));
+        assert!(!no_capacity(429, ""));
+        assert!(!no_capacity(500, "capacity"));
+        assert!(!no_capacity(400, "capacity"));
     }
 
     #[test]

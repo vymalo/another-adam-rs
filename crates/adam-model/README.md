@@ -40,13 +40,16 @@ A call that may take minutes to a day is a **job** a run parks on, not a future 
 | `ModelJobs::submit(&JobKey, ModelRequest) -> JobId` | hand the request to the provider and return its id as soon as it is accepted; the key is derived from the call (`JobKey::for_call(run, turn)`), so a provider that honours it makes no second job |
 | `ModelJobs::find(&JobKey, &JobScope) -> Option<JobId>` | provided, `None`: the job a submit under that key made, for a provider that can look it up (`MechanismSupport::lookup_by_key`) |
 | `ModelJobs::poll(&JobId, &JobScope) -> JobPoll` | **one** look: `Pending { poll_after }`, `Done(ModelResponse)` (the answer a synchronous call returns), `Cancelled`, or `Expired` (the provider's window passed before it ran the request: not a failure, the caller submits again one level more immediate) (closed on purpose: no `_` arm; **`Expired` is new in D4: a `match` over `JobPoll` must handle it**). A job that ended in failure is `Err`, classed as the same failure of a call; an unknown id is `ModelError::NotFound` (class `NotFound`) |
-| `MockJobs::expire(&JobId)`, `MockModel::serving_batches()` | test doubles: end a job as expired (a poll answers `Expired`); list `Mechanism::Batch` beside `Background` so a `Bulk` call has a level to fall to |
+| `MockJobs::expire(&JobId)`, `MockModel::serving_batches()`, `MockModel::serving_tier()` | test doubles: end a job as expired (a poll answers `Expired`); list `Mechanism::Batch` beside `Background` so a `Bulk` call has a level to fall to; list `Mechanism::Tier` (one ordinary call, no job: the request carries `Deferred`) |
 | `ModelJobs::cancel(&JobId, &JobScope)` | idempotent; an unknown id is `NotFound` |
 | `JobScope { model, run }` | what a poll or a cancel says to the endpoint beside the id: they are requests to the same gateway, bound to the same run and signed like a call, so the run cannot be left out (a deviation from the ADR's sketch, which gave the id alone) |
 | `MockJobs`, `MockModel::with_jobs(Arc<MockJobs>)` | an in-memory provider: `finish_text`, `fail`, `hang_after_accept_once` (a submit the provider accepted and nobody heard of), `idempotent_submit`, `found_by_key`, and the counts `submits`, `created`, `finds`, `polls`, `cancels` |
 
 Nothing in a job waits and dropping a future never cancels one: the caller owns the wait (the agent loop's journaled
 park, [`adam-llm-agent`](../adam-llm-agent/README.md)). `ModelError` gains `NotFound` (it is `#[non_exhaustive]`).
+
+ADR 0098 D7 (flex and spot tiers): `ModelError::NoCapacity { retry_after }`, `Downgrade::NoCapacity` and `UrgencyNote::log()` are new. A service tier (flex, spot) had no capacity: class `Transient` (retryable), **never billed** and never carrying usage. The client that made a tier call retries it within its budget and makes it again without the tier; the note says `cause: no_capacity` (`served: interactive`, `mechanism: stream`) and `UrgencyNote::log` writes the `warn` line of target `adam_model::urgency` (`Resolution::log` writes it through the same function). `ModelError` is `#[non_exhaustive]`; **`Downgrade` is closed**, so a host that matches it without `_` gains a compile error and must add the arm
+
 The suite every adapter passes is `model_jobs_conformance!` in [`adam-model-testkit`](../adam-model-testkit/README.md).
 
 ## Per-model profiles
