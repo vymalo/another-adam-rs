@@ -10,7 +10,7 @@ large-error-threshold = 256
 # `adam_cell::Cell` (a `tokio::sync::watch` channel used as a cell), an atomic, or owned by a task and reached by a
 # channel; state held by async code is a `tokio::sync::Mutex`; a one-time static is a `tokio::sync::OnceCell`
 # (`adam_cell::get_or_init` where there is no await, `adam_cell::Lazy` for a lazy static); a pure crate keeps a
-# `thread_local!`. See docs/decisions/0101-only-tokio-sync-no-std-locks.md.
+# `thread_local!`. See https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md.
 disallowed-types = [
     { path = "std::sync::Mutex", reason = "ADR 0101: use tokio::sync::Mutex, or an adam_cell::Cell in synchronous code" },
     { path = "std::sync::MutexGuard", reason = "ADR 0101: use tokio::sync::Mutex, or an adam_cell::Cell" },

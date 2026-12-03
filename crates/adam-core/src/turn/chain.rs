@@ -1,7 +1,7 @@
 //! What a turn signature binds a message to ([ADR 0068] decision 3): its run, its conversation, its
 //! position and every message before it.
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::fmt;
 
@@ -163,7 +163,7 @@ fn without_adam(message: &Value) -> Value {
 /// runtime's `seal` module). A changed head member, a row appended or dropped (`len`, `chain`), and
 /// a run moved to another run id or conversation (`run`, `cnv`) each change these bytes.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 pub fn head_payload(
     run: RunId,
     cnv: &ConversationHash,

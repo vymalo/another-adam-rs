@@ -2995,7 +2995,7 @@ pub mod cases {
     /// adapter that cannot project a run's epoch yet answers `None` — unknown, never "no open
     /// runs" — and the case says which card adds it.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub async fn activity_counts_open_runs_by_epoch(store: DynStore, projects_epochs: bool) {
         let agent = agent();
         let agents = vec![agent.clone()];

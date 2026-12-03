@@ -5,7 +5,7 @@
 //! own selection and for a session's narrower one ([`SkillCatalog::section`] with `None` or with
 //! the names), so the two can never say different things about the same skill.
 //!
-//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ pub type DynSkillCatalog = Arc<dyn SkillCatalog>;
 /// prompt and a session's are the same bytes for the same parts ([ADR 0044]'s stable prefix
 /// included). `None` when every part is empty or absent.
 ///
-/// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
+/// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
 #[must_use]
 pub fn system_prompt(
     base: Option<&str>,

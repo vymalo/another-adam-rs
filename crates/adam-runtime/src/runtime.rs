@@ -363,7 +363,7 @@ pub(crate) struct Inner {
     /// The runs this worker refused because their journal is a newer epoch ([ADR 0076]): kept out
     /// of its claims for a period, so a rollout does not spin on them.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub skip: Cell<crate::worker::SkipSet>,
     /// The file bytes a view's reader has fetched, bounded and shared by every clone: a poll of a
     /// run whose file was already served does not read the blob again.
@@ -1023,7 +1023,7 @@ impl Inner {
     /// for every wait on a child. The runtime's own look at a parked child parks it again without
     /// stepping it, and sends nothing: nothing changed.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub async fn notify_parent_parked(&self, child: &RunRecord) {
         // A run that is its own parent (a person's session round, ADR 0045) has nobody to tell: a
         // notice delivered to itself would wake it, and its next park would send another, for ever.
@@ -1112,7 +1112,7 @@ impl RuntimeBuilder {
     /// keys are given (release N of decision 11): it is signed at its next commit. One with a signed
     /// turn and no head signature is refused.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[must_use]
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
@@ -1199,7 +1199,7 @@ impl RuntimeBuilder {
     /// it: no other worker steps it, not even after the owner's lease expired.
     /// Use it when a run's files live on one worker (workspace placements
     /// `affinity` and `isolated`). A run whose owner never returns is stranded;
-    /// see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0002-workspace-placement.md).
+    /// see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md).
     /// Set a stable [`worker_id`](Self::worker_id) with it.
     pub fn claim_scope(mut self, scope: ClaimScope) -> Self {
         self.cfg.claim_scope = scope;
@@ -1384,7 +1384,7 @@ impl Runtime {
     /// the one epoch it writes. `None` when nothing is registered, or when the registrations do not
     /// intersect: the answer is then unknown, which keeps an old workload rather than retiring it.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub fn epoch_range(&self) -> Option<(u32, u32)> {
         let mut range: Option<(u32, u32)> = None;
         for registered in self.inner.agents.values() {
@@ -1978,7 +1978,7 @@ impl Runtime {
     /// [`MAX_SESSION_ROUNDS_SCANNED`](crate::MAX_SESSION_ROUNDS_SCANNED) rounds, and the store's
     /// errors.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[tracing::instrument(skip(self))]
     pub async fn session_deleted(
         &self,
@@ -2187,7 +2187,7 @@ impl Runtime {
     /// As [`cancel`](Self::cancel), and [`RuntimeError::Corrupt`] when the round's agent state is
     /// not an object or the header does not encode.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[tracing::instrument(skip(self, session))]
     pub async fn delete_session_round(
         &self,

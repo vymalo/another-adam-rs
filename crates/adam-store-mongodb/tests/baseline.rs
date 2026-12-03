@@ -1,4 +1,4 @@
-//! B1 of [ADR 0094](../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+//! B1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 //! for the MongoDB store: the server commands the driver starts per `Store` operation (from the
 //! driver's command events, its handshakes and pings ignored) and the latency, p50, p99 and min.
 //!

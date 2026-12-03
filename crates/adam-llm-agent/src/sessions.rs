@@ -12,8 +12,8 @@
 //! The schemas are fixed for a run: the only enum is the subagent names, sorted, so the specs are
 //! byte-stable. A session id is the run id of the session's first round.
 //!
-//! [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
-//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+//! [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+//! [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 
 use crate::access::ToolAccess;
 use std::collections::HashSet;
@@ -50,7 +50,7 @@ pub const SUBAGENT_SEND: &str = "subagent_send";
 pub const SUBAGENT_READ: &str = "subagent_read";
 /// The name of the tool that edits a session's config ([ADR 0054], decision 11).
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const SUBAGENT_EDIT: &str = "subagent_edit";
 /// The name of the tool that closes a session.
 pub const SUBAGENT_CLOSE: &str = "subagent_close";
@@ -114,13 +114,13 @@ pub struct SessionAgent {
     /// assembly at startup. [`SessionBounds::admit`] holds a `subagent_start`'s `config` to them;
     /// a request above one is refused by name, never clamped.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub bounds: SessionBounds,
     /// What the subagent's file says of its sessions (`session:`, [ADR 0089] decision 4): the
     /// `mode` and `wait` of a start that names none, and the widest `mode` a start may name.
     /// [`SessionDefaults::default`] is a file without the block: `one_shot` up to `open`, no wait.
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub session: SessionDefaults,
 }
 
@@ -133,7 +133,7 @@ pub struct SessionAgent {
 ///   gets `one_shot` and may ask up to `open`.
 /// * `wait` is a default only: a start that says `wait` is never refused for it.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionDefaults {
     /// The file's `session.mode`.
@@ -333,7 +333,7 @@ impl SessionTools {
     /// assembly computes them once, at startup, from the subagent's folder and the deployment, and
     /// hands them here; a reader of the card lists them beside each helper (decision 8).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn bounds(&self) -> Vec<(String, SessionBounds)> {
         self.roster
             .agents
@@ -347,7 +347,7 @@ impl SessionTools {
     /// [`LlmAgentBuilder::session_default_modes`](crate::LlmAgentBuilder::session_default_modes)
     /// takes, so the `session.started` of a start that waits names the mode it started in.
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub fn default_modes(&self) -> Vec<(String, SessionMode)> {
         self.roster
             .agents
@@ -361,7 +361,7 @@ impl SessionTools {
     /// assembly appends it to the instructions of an agent that has the tools. See
     /// [`guide_for`](Self::guide_for).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn guide(&self) -> String {
         Self::guide_for(self.roster.names())
     }
@@ -687,7 +687,7 @@ fn bool_arg(args: &Value, key: &str, default: bool) -> Result<bool, String> {
 /// `None`, which the subagent's [`SessionDefaults`] fill (slice C3). Both given and disagreeing is
 /// the sentence that names both, as is a mode that is none of the three.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 pub(crate) fn mode_arg(args: &Value) -> Result<Option<AskedMode>, String> {
     let asked = match args.get("mode") {
         None | Some(Value::Null) => None,
@@ -848,7 +848,7 @@ pub(crate) struct DueFacts<'a> {
 /// replaced before the parent looked is not reported on its own, and a round cancelled by the close
 /// that follows it is not either.
 ///
-/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
 pub(crate) fn is_due(session: &SessionSummary, facts: &DueFacts) -> bool {
     let round = &session.report;
     // A session of nothing but a closing round has nothing to report.
@@ -871,7 +871,7 @@ pub(crate) fn is_due(session: &SessionSummary, facts: &DueFacts) -> bool {
 /// `report_schema` ([ADR 0054], slice 9): each is a model turn, counted in `max_turns`. After them
 /// the round fails with [`REPORT_MISMATCH`].
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub const MAX_REPORT_CORRECTIONS: u32 = 2;
 
 /// Why a round fails when its final answer still does not match its `report_schema` after
@@ -1157,7 +1157,7 @@ fn one_shot_description(message: &str) -> String {
 /// [`MAX_SESSION_CONVERSATION_BYTES`](adam_runtime::MAX_SESSION_CONVERSATION_BYTES), as a deeply
 /// nested child's can), the child is started as a plain child run, which finds the existing one.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 pub(crate) async fn start_one_shot(
     ctx: &ToolCtx,
     agent: &str,
@@ -2180,7 +2180,7 @@ impl Edit {
     /// asked, the subagent's ceiling when it is wider than that (in `subagent_start`'s own words),
     /// and the mode the session keeps.
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     async fn mode_refusal(
         &self,
         ctx: &ToolCtx,

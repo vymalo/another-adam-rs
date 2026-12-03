@@ -168,7 +168,7 @@ pub enum ToolChoice {
     Allowed(Vec<String>),
 }
 
-/// The protocol a model client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+/// The protocol a model client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
 ///
 /// Part of the binding of a [`ProviderTurn`]: what one wire's provider attached to a turn (typed
 /// items, signatures) means to that wire alone. Closed on purpose: a new wire must fail to compile
@@ -918,7 +918,7 @@ pub struct Usage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_input_tokens: Option<u64>,
     /// Set when the call ran more immediately, so dearer, than it asked: what it asked for and
-    /// what it got ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// what it got ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
     /// decision 4). `None` when it ran as asked, and then left out of the JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub urgency: Option<crate::UrgencyNote>,

@@ -1,4 +1,4 @@
-//! Q1 of [ADR 0094](../../../docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
+//! Q1 of [ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md):
 //! the pgmq write path. The conformance suites run through it with `ADAM_STORE_WRITE_PATH=queue`
 //! (`tests/conformance.rs`); the cases here are the ones the queue adds: the fail-closed start, an
 //! answer that equals the direct path's, one winner among racing committers, an ambiguous timeout

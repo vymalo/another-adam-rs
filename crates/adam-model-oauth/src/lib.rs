@@ -39,7 +39,7 @@
 //! # let _ = model; Ok(()) }
 //! ```
 //!
-//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
+//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
 
 use std::fmt;
 use std::net::IpAddr;

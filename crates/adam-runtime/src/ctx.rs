@@ -37,7 +37,7 @@ pub struct Ctx {
     run: RunId,
     /// The journal epoch the run started on ([ADR 0076]).
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     epoch: u32,
     conversation_id: Option<String>,
     attempt: u32,
@@ -162,7 +162,7 @@ pub(crate) struct CtxParts {
     pub run: RunId,
     /// The journal epoch the run started on ([ADR 0076]); [`Ctx::epoch`].
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub epoch: u32,
     pub agent: String,
     pub conversation_id: Option<String>,
@@ -184,7 +184,7 @@ impl Ctx {
     /// against, as the agent declared it when the run began. A transition that changes its step
     /// list may read it to keep an old run replayable.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     #[must_use]
     pub fn epoch(&self) -> u32 {
         self.epoch
@@ -260,7 +260,7 @@ impl Ctx {
     /// ([`MAX_CONSECUTIVE_FAILURES`](crate::MAX_CONSECUTIVE_FAILURES)).
     ///
     /// An agent that would rather wait than fail reads it before it returns such an error
-    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
     /// decision 3: an unreachable gateway parks the run once its retries are spent).
     pub fn retries_left(&self) -> u32 {
         self.retries_left
@@ -445,7 +445,7 @@ impl Ctx {
     }
 
     /// Race `contenders`, run at the same time, as one journaled step `name`: the first `Ok` to
-    /// finish wins ([ADR 0062](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0062-a-race-of-steps-records-its-winner.md)).
+    /// finish wins ([ADR 0062](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0062-a-race-of-steps-records-its-winner.md)).
     ///
     /// The step records the winner's index and value, `Ok((index, value))` (an `ok` entry whose
     /// payload is `[index, value]`), or, when every contender failed, their errors in contender

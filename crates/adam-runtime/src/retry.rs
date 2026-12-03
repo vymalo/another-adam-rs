@@ -28,7 +28,7 @@ pub(crate) fn class_name(class: ErrorClass) -> String {
 }
 
 /// A set of the retryable [`ErrorClass`]es (`Transient`, `RateLimited`, `Conflict`): the ones a
-/// [`RetryPolicy`] retries ([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md)).
+/// [`RetryPolicy`] retries ([ADR 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)).
 /// A class that is not retryable is never in it: such an error is already permanent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RetryClasses(u8);

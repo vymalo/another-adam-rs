@@ -1,5 +1,5 @@
 //! A [`ModelClient`] for the OpenAI Responses API
-//! ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+//! ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
 //!
 //! [`ResponsesClient`] speaks `POST {base_url}/responses` against OpenAI or a gateway that mirrors
 //! it. Agents never see this crate's types; they hold an [`adam_model::DynModel`].

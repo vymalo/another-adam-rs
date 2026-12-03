@@ -33,7 +33,7 @@
 //!   [`EnvError::Unavailable`](adam_workspace::EnvError::Unavailable), which the caller waits out.
 //!
 //! The decision, the facts it rests on and the lifecycle are
-//! [ADR 0019](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md).
+//! [ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md).
 //!
 //! ```no_run
 //! # async fn demo(workspaces: adam_workspace::Workspaces) -> Result<(), Box<dyn std::error::Error>> {

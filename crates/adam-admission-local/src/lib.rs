@@ -1,6 +1,6 @@
 //! The in-process [`Admission`]: one ceiling, held by one process.
 //!
-//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! decision 3. Every pool is a `tokio::sync::Semaphore` of its limit:
 //! [`Pool::CommandMemory`]'s permits are MiB, so its semaphore is weighted; the rest are one
 //! permit per call, run or process. Each pool also keeps one semaphore per conversation
@@ -46,7 +46,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 /// short, honest hint, because the holder that frees first is not known here. A caller parks the
 /// run and asks again ([ADR 0065] decision 4).
 ///
-/// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+/// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
 pub const RETRY_AFTER: Duration = Duration::from_millis(250);
 
 /// What is left of `wait` since `started`. A wait that was zero stays zero.

@@ -1,5 +1,5 @@
 //! What a command is held to before and while it runs: a seat of the process pool and the OS limits
-//! of [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! of [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! (decisions 5 and 6).
 //!
 //! A [`Governor`] pairs the process's [`Admission`] with a `Confine`. A command asks for one seat of

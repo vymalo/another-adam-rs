@@ -1,5 +1,5 @@
 //! The OS limits on a command: the [`Confine`] port of
-//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! decision 6, which sits beside [`Environment`](crate::Environment).
 //!
 //! A [`Confine`] gets a command that is about to start and the [`ProcessLimits`] of its pool. It may

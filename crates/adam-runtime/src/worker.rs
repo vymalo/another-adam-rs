@@ -44,7 +44,7 @@ type InFlight = Arc<Cell<HashSet<RunId>>>;
 /// enough that the next poll does not take it again, short enough that a worker of its own epoch
 /// (or a rollout that finishes) finds it quickly.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 const SKIP_PERIOD: Duration = Duration::from_secs(60);
 
 /// The most runs one worker keeps in its skip set: past it the entries held longest are dropped,
@@ -55,7 +55,7 @@ const MAX_SKIPPED: usize = 4096;
 /// [`Store::claim_due`](adam_core::Store::claim_due) as `busy` for [`SKIP_PERIOD`], so the next
 /// poll does not offer them again and an older worker does not spin on a run it cannot finish.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[derive(Debug, Default)]
 pub(crate) struct SkipSet {
     until: std::collections::HashMap<RunId, Timestamp>,
@@ -635,7 +635,7 @@ fn run_span(status: RunStatus, child: bool) -> tracing::Span {
 /// worker's own step list, or of an older one it still replays, is stepped; a run of a **newer**
 /// one is left untouched for a worker of that epoch; a run **below** the oldest is failed.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EpochVerdict {
     /// This worker's step list, or an older one it still replays: step the run.
@@ -1595,7 +1595,7 @@ fn build_update(
 /// A key that cannot sign is the commit's failure, with the keys' class: the run keeps its lease
 /// and is tried again, and nothing is written unsigned by a runtime that has keys.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 async fn seal_update(
     inner: &Inner,
     rec: &RunRecord,
@@ -2415,7 +2415,7 @@ mod run_span_tests {
 
 /// The three answers of the journal epoch ([ADR 0076]), as a table.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[cfg(test)]
 mod epoch_verdict_tests {
     use super::{EpochVerdict, epoch_verdict};
@@ -2445,7 +2445,7 @@ mod epoch_verdict_tests {
 
 /// The skip set ([ADR 0076], the claim path): held for a period, bounded, and nothing else.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[cfg(test)]
 mod skip_set_tests {
     use super::{MAX_SKIPPED, SKIP_PERIOD, SkipSet};

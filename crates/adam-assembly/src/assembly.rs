@@ -235,7 +235,7 @@ impl BoundDef {
     /// whether an unreachable endpoint parks (`MODEL_AUTH=injector`). Without it the loop's
     /// default: a limit of 24 hours, and an unreachable endpoint that fails the run.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = Some(parking);
@@ -246,7 +246,7 @@ impl BoundDef {
     /// last call's ([`LlmAgentBuilder::model_switch_confirm`], [ADR 0097]): the deployment's
     /// `MODEL_SWITCH_CONFIRM`. Without it the loop's default: `on`.
     ///
-    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
     #[must_use]
     pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
         self.switch_confirm = Some(confirm);
@@ -256,7 +256,7 @@ impl BoundDef {
     /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every agent built here asks it
     /// for every model call and every tool call. Without one, nothing is admitted.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     #[must_use]
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
@@ -1131,7 +1131,7 @@ pub struct RemoteInfo {
 /// named after a subagent), so **every agent of the assembly must be registered on that runtime**,
 /// which [`register`](Self::register) does.
 ///
-/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug)]
 pub struct Assembly {
     manifest: AgentManifest,
@@ -1161,7 +1161,7 @@ impl Assembly {
     /// [`SessionTools`] the root was built with, so a card and a client see what the tool enforces.
     /// Empty when the root has no subagent.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> &[(String, SessionBounds)] {
         &self.session_bounds
     }

@@ -1,7 +1,7 @@
 //! The resource budget and the admission port: what a process may use at once, and the permit
 //! that gives a share back.
 //!
-//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! has three layers: **admission** (is there room in the budget?), **bulkheads** (each kind of
 //! work has its own pool) and the operating system's own limits on every process adam starts.
 //! This crate is the first two.

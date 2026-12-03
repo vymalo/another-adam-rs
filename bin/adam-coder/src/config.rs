@@ -35,7 +35,7 @@
 //! | `MAX_CHECK_CYCLES` | failed `run_checks` in a repository before the agent must stop | `3` |
 //! | `SCRATCH_CHECK_CYCLES` | the same for a scratch project, counted apart | `5` |
 //! | `WORKSPACE_SWEEP_SECS` | how often the janitor removes the workspaces of finished runs; `0` turns it off | `300` |
-//! | `SCRATCH_IDLE_DAYS` | the idle time of a conversation: how many days after the last task of it the janitor removes its **images**. A scratch project is never removed: it has no remote, so it holds unpushed work, and the workspace that holds it is kept ([ADR 0065](../../../docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md) decision 7) | `7` |
+//! | `SCRATCH_IDLE_DAYS` | the idle time of a conversation: how many days after the last task of it the janitor removes its **images**. A scratch project is never removed: it has no remote, so it holds unpushed work, and the workspace that holds it is kept ([ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md) decision 7) | `7` |
 //! | `CHECK_TIMEOUT_SECS` | time limit of one `run_checks` command | `900` |
 //! | `BACKGROUND_COMMANDS_MAX` | commands of one run that keep running (`start_command`) at once, 1 to 16; `0` is refused (exit 78) | `4` |
 //! | `BACKGROUND_COMMAND_MAX_SECS` | how long a command that keeps running may run before it is stopped, 60 to 86400; `0` is refused (exit 78) | `3600` |
@@ -51,7 +51,7 @@
 //! | `MCP_ALLOW_URL_VARS` | let it write `${VAR}` in a server's `url` (headers may always) | `false` |
 //! | `MCP_MAX_CALL_SECS` | the longest one MCP server is waited for, a call and a connection each: what `timeoutSecs` and `connectTimeoutSecs` ask for and the defaults (60 s and 30 s) are lowered to it, and a value the file asks for is at least 1 s (1 to 86400); a larger value is lowered to it, with a warning at startup | `900` |
 //! | `THREAD_TOOLS_MAX_CALL_SECS` | the longest a call to a tool of the thread's tools endpoint is waited for, whatever time the tool says it may take (1 to 86400); a tool that says nothing is waited for 60 s | `3600` |
-//! | `RUN_ENVIRONMENT` | where a run's commands run: `local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod of its own for each run, [ADR 0019](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)) | `local` |
+//! | `RUN_ENVIRONMENT` | where a run's commands run: `local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod of its own for each run, [ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)) | `local` |
 //! | `RUN_POD_TEMPLATE_FILE` | with `kubernetes`: the Pod (YAML or JSON) every run pod is made from: image, resources, priority class, security context, volumes, variables from Secrets, node affinity; the chart mounts it; an existing file | required with `kubernetes` |
 //! | `RUN_POD_NAMESPACE` | the namespace of the run pods: the coder's own | the ServiceAccount's namespace file; required when there is none |
 //! | `RUN_POD_INSTANCE` | the release's `app.kubernetes.io/instance`: the label that finds this deployment's pods; a label value | required with `kubernetes` |
@@ -84,7 +84,7 @@
 //!
 //! `OPENCODE_MODEL`, `OPENCODE_COMMAND` and `OPENCODE_BINARY` were the coder's OpenCode (ADR 0038).
 //! `DEVCONTAINER_*`, `CONTAINER_HOST` were the repository's devcontainer on a rootless Podman
-//! service ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md),
+//! service ([ADR 0052](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md),
 //! a hard cutover). They are ignored, not refused: nothing is less safe without them, and a
 //! deployment rendered from an older chart still sets one. Each one that is set is named in
 //! [`Config::ignored`], and the process logs one warning for it.
@@ -97,7 +97,7 @@
 //! # Workspace placement
 //!
 //! `WORKSPACE_PLACEMENT` and `WORKER_ID` are read by the roles that run workers (see
-//! [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0002-workspace-placement.md)):
+//! [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md)):
 //!
 //! | `WORKSPACE_PLACEMENT` | Workspace root of the worker | Runs |
 //! |---|---|---|
@@ -483,7 +483,7 @@ pub struct WorkerConfig {
 pub enum RunEnvironment {
     /// In this container: on a desktop, the person's own work sandbox.
     Local,
-    /// In a pod of the run's own ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)).
+    /// In a pod of the run's own ([ADR 0019](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md)).
     Kubernetes(RunPodsConfig),
 }
 
@@ -684,11 +684,11 @@ pub enum GitHubAuth {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AppInstallations {
     /// `GITHUB_APP_INSTALLATION_ID`: this installation serves every repository, with no lookup
-    /// ([ADR 0009](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0009-github-per-installation-read-through-mcp.md)).
+    /// ([ADR 0009](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0009-github-per-installation-read-through-mcp.md)).
     Pinned(u64),
     /// `GITHUB_APP_OWNERS`: the installation of a repository's owner is found with the App's JWT,
     /// for the accounts this allows and no others
-    /// ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
+    /// ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
     /// D1 and D2).
     Owners(AppOwners),
 }

@@ -15,7 +15,7 @@
 //! Ed25519, `-9` for P-256), never sent. The verifier rebuilds `external_aad` from the request, so
 //! the message carries only the header and the signature.
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::fmt;
 

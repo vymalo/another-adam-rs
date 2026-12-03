@@ -37,7 +37,7 @@
 //!   connection that cannot be made (refused, no route) is
 //!   [`Unreachable`](adam_model::ModelError::Unreachable), class `Transient`; a connection that
 //!   times out is a timeout, and a TLS handshake that fails is `Transient`.
-//! * **Refusals** ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+//! * **Refusals** ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
 //!   decision 3). For an answer of status 400 or above the client builds a
 //!   [`Refusal`](adam_model::Refusal) (the status, the slug of an `application/problem+json`
 //!   body's `type`, the `Retry-After`) and asks the provider whether it parks
@@ -56,7 +56,7 @@
 //!   sensitive `Authorization: Bearer` header and never appears in `Debug`
 //!   output, error messages or logs. Extra header *values* are hidden from
 //!   `Debug` too. An empty key sends no `Authorization` header (local servers).
-//! * **Credentials per call** ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)).
+//! * **Credentials per call** ([ADR 0058](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md)).
 //!   The key is the default [`ModelCredentials`](adam_model::ModelCredentials) provider;
 //!   [`OpenAiCompatible::with_credentials`] gives another, asked for the headers of every call and told
 //!   about a `401`, after which the call is sent once more if the provider asks.

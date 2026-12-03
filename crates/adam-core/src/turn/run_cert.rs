@@ -12,8 +12,8 @@
 //! (`adam_model::SignedRequests` with `KeySource::Run`). Nothing issues a certificate here: the
 //! fake issuer and the cases every adapter passes are in [`testkit`].
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
-//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 
 use std::fmt;
 use std::sync::Arc;
@@ -97,7 +97,7 @@ impl Classify for BadCertificateRequest {
 /// the verifier in front of the model trusts the CA. `Debug` of a `dyn RunCertIssuer` shows
 /// [`kind`](Self::kind) only, never the CA's address or a token.
 ///
-/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 #[async_trait]
 pub trait RunCertIssuer: Send + Sync + 'static {
     /// The chain that certifies `request`'s key.
@@ -136,8 +136,8 @@ pub type DynRunCertIssuer = Arc<dyn RunCertIssuer>;
 /// It signs the run's **model requests only**. A run's history is signed by the process's
 /// [`TurnKeys`], which outlives the run ([ADR 0068]).
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
-/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
 pub trait RunKeys: TurnKeys {}
 
 impl fmt::Debug for dyn RunKeys {

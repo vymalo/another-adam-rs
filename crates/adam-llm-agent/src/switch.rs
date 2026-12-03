@@ -8,7 +8,7 @@
 //! record ([`SwitchRecord`]): the notice is a journaled step and so is the person's answer, so a
 //! replay after a crash neither asks twice nor calls the model before the decision.
 //!
-//! [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+//! [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
 
 use adam_model::Wire;
 use serde::{Deserialize, Serialize};

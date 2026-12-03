@@ -1,5 +1,5 @@
 //! `run-signer`: the loopback sidecar that signs a run's model requests with the run's own
-//! certificate ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md), A4).
+//! certificate ([ADR 0086](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md), A4).
 //!
 //! An agent that holds no key points `MODEL_BASE_URL` at it with `MODEL_AUTH=injector`: every call
 //! carries `X-Run-Id` and the prompt statement, the sidecar adds `Turn-Signature` from the run's

@@ -178,7 +178,7 @@ pub use access::{ToolAccess, Use, UseMode, path_scope};
 /// plugin implements and what the loop installs with [`LlmAgentBuilder::plugin`] or
 /// [`LlmAgentBuilder::hooks`].
 ///
-/// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+/// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
 pub use adam_plugin::{
     COMPACTION_BEFORE, Decision, EventHeader, EventKind, EventQueue, FlushReport, HookAction,
     HookError, HookEvent, HookLimits, HookResult, HookSet, HookedCall, HookedCompaction, HookedEnd,
@@ -203,7 +203,7 @@ pub use agent::{
 /// The skills section of an agent's system prompt ([ADR 0054], slice 7): what a
 /// [`SkillCatalog`] answers and the one function that composes the prompt.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub use catalog::{DynSkillCatalog, SkillCatalog, system_prompt};
 pub use compaction::{
     COMPACTION_TURN, Compaction, CompactionReason, MAX_COMPACTIONS, PromptSize,
