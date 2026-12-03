@@ -111,6 +111,8 @@ that finds jobs by key makes none, one that honours the key as an idempotency ke
 neither may keep **one duplicate job** (a warning is logged; it costs, never breaks the run). The answer to a job is dropped
 as stale, like any answer, when a message arrived that it did not read. Tests: `tests/model_job.rs`.
 
+A **tier** (`Mechanism::Tier`, flex or spot, ADR 0098 D7) is not a job: the turn makes one ordinary `complete` or `stream` call whose request carries the resolved urgency (`Deferred`), and the client retries "no capacity" within its budget and falls back by itself. The usage note is the client's when it fell back (it keeps what the call first asked for), else the resolution's.
+
 ### Which urgency a run asks for (ADR 0098, slice D10)
 
 Every model call of a run asks for one urgency, chosen when the turn is built, **most specific first**:

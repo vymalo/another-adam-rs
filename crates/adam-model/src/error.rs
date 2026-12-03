@@ -100,6 +100,19 @@ pub enum ModelError {
         /// What was looked for.
         message: String,
     },
+    /// A cheaper service tier (flex, spot) had no capacity for the call: DeepInfra's flex that waited
+    /// and then answered `429`, a Fireworks spot answer of `429` or `503` ([ADR 0098] slice D7).
+    /// Not an ordinary rate limit and not the call's fault, so it is classed
+    /// [`Transient`](ErrorClass::Transient): a client that made a tier call retries it within its
+    /// budget and then makes the call again without the tier. It was **not billed**, and it never
+    /// carries usage.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[error("the service tier has no capacity for the call{}", .retry_after.map(|d| format!(" (retry after {d:?})")).unwrap_or_default())]
+    NoCapacity {
+        /// How long the provider asked us to wait, when it said.
+        retry_after: Option<Duration>,
+    },
     /// No connection to the endpoint could be made (refused, no route, a name that does not
     /// resolve): not a timeout, not a stream cut off. Retryable, so a short drop costs seconds.
     #[error("the model endpoint could not be reached")]
@@ -181,7 +194,9 @@ impl Classify for ModelError {
     fn class(&self) -> ErrorClass {
         match self {
             Self::RateLimited { .. } => ErrorClass::RateLimited,
-            Self::Transient { .. } | Self::Unreachable { .. } => ErrorClass::Transient,
+            Self::Transient { .. } | Self::Unreachable { .. } | Self::NoCapacity { .. } => {
+                ErrorClass::Transient
+            }
             Self::ContextLength(_) | Self::InvalidRequest { .. } => ErrorClass::Invalid,
             Self::Auth(_) => ErrorClass::Unauthenticated,
             Self::Protocol { .. } => ErrorClass::Corrupt,
@@ -200,6 +215,7 @@ impl Classify for ModelError {
     fn retry_after(&self) -> Option<Duration> {
         match self {
             Self::RateLimited { retry_after }
+            | Self::NoCapacity { retry_after }
             | Self::Refused {
                 status: 429,
                 retry_after,
@@ -234,7 +250,9 @@ mod tests {
                 _ => (ErrorClass::Rejected, false),
             },
             ModelError::ModelLocked { .. } => (ErrorClass::Rejected, false),
-            ModelError::Unreachable { .. } => (ErrorClass::Transient, true),
+            ModelError::Unreachable { .. } | ModelError::NoCapacity { .. } => {
+                (ErrorClass::Transient, true)
+            }
             ModelError::Unsupported { .. } => (ErrorClass::Unsupported, false),
             ModelError::NotFound { .. } => (ErrorClass::NotFound, false),
         }
@@ -252,6 +270,7 @@ mod tests {
     fn samples() -> Vec<ModelError> {
         vec![
             ModelError::RateLimited { retry_after: None },
+            ModelError::NoCapacity { retry_after: None },
             ModelError::transient("x"),
             ModelError::ContextLength("x".into()),
             ModelError::invalid_request("x"),

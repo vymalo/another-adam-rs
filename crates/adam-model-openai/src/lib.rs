@@ -94,6 +94,7 @@
 #![warn(missing_docs)]
 
 mod sse;
+mod tier;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -103,7 +104,7 @@ use std::time::Duration;
 
 use adam_model::{
     DynCredentials, InputModalities, Message, ModelClient, ModelDelta, ModelError, ModelProfile,
-    ModelProfiles, ModelRequest, ModelResponse, StaticBearer, Wire,
+    ModelProfiles, ModelRequest, ModelResponse, Serves, StaticBearer, Urgency, UrgencyNote, Wire,
 };
 // What the wires share lives in `adam-model-http`; these are re-exported so this crate's public API
 // is what it was.
@@ -113,6 +114,7 @@ use async_trait::async_trait;
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
+pub use tier::{ServiceTier, TierBudget};
 
 /// The prefix of the id of a chat-completions endpoint. A journal written before the other wires
 /// existed holds ids with it, and they must still bind.
@@ -225,6 +227,11 @@ pub struct OpenAiCompatible {
     /// and what [`ModelClient::profile`] answers. Empty by default. Shared, so a streamed call's
     /// `clone` of the client is cheap.
     profiles: Arc<ModelProfiles>,
+    /// The service tier a [`Deferred`](Urgency::Deferred) call is made on, and how hard it tries
+    /// ([`with_service_tier`](OpenAiCompatible::with_service_tier)). `None` by default.
+    tier: Option<ServiceTier>,
+    /// How hard a tier call tries ([`with_tier_budget`](OpenAiCompatible::with_tier_budget)).
+    tier_budget: TierBudget,
 }
 
 /// What [`OpenAiCompatible`] says its provider is ([`ModelClient::provider`]): the protocol it
@@ -297,6 +304,8 @@ impl OpenAiCompatible {
             context_windows: BTreeMap::new(),
             input_modalities: BTreeMap::new(),
             profiles: Arc::default(),
+            tier: None,
+            tier_budget: TierBudget::default(),
         })
     }
 
@@ -388,8 +397,41 @@ impl OpenAiCompatible {
         self
     }
 
-    fn options(&self) -> wire::RequestOptions<'_> {
+    /// Make a [`Deferred`](Urgency::Deferred) call on `tier` (ADR 0098 slice D7): the body carries
+    /// `service_tier`, and the client declares [`adam_model::Mechanism::Tier`] in
+    /// [`serves`](ModelClient::serves), on the chat wire, keeping nothing at the provider.
+    /// **Off by default**: a gateway or a provider that rejects an unknown member would fail every
+    /// deferred call, and a provider that does not know the tier may serve it at the standard
+    /// price (DeepInfra says so, *verified 2026-12-03*). A call of any other urgency never sends a
+    /// tier.
+    ///
+    /// A tier answers "no capacity" ([`ModelError::NoCapacity`], class `Transient`: a `503`, or a
+    /// `429` whose body speaks of capacity). The client then retries within the
+    /// [`TierBudget`] (default two retries, 30 s of waiting at most, see
+    /// [`with_tier_budget`](Self::with_tier_budget)) and, when it is spent, makes the call
+    /// again **without the tier**: a `warn` line of target `adam_model::urgency`, and a note on
+    /// the response's usage ([`UrgencyNote`], cause [`adam_model::Downgrade::NoCapacity`]). An answer of no
+    /// capacity is not billed and never reaches the usage a call reports: only the attempt that
+    /// ran does. An ordinary `429` is a rate limit as ever. A `service_tier` member of
+    /// [`with_extra_body`](Self::with_extra_body) wins over the tier.
+    #[must_use]
+    pub fn with_service_tier(mut self, tier: ServiceTier) -> Self {
+        self.tier = Some(tier);
+        self
+    }
+
+    /// How hard a tier call tries before it is made again without the tier
+    /// ([`TierBudget`]), in either order with [`with_service_tier`](Self::with_service_tier);
+    /// without a tier it does nothing.
+    #[must_use]
+    pub fn with_tier_budget(mut self, budget: TierBudget) -> Self {
+        self.tier_budget = budget;
+        self
+    }
+
+    fn options(&self, tier: Option<ServiceTier>) -> wire::RequestOptions<'_> {
         wire::RequestOptions {
+            service_tier: tier.map(ServiceTier::word),
             max_tokens_field: self.max_tokens_field,
             extra_body: self.extra_body.as_ref(),
             echo_reasoning: self.echo_reasoning,
@@ -477,6 +519,77 @@ impl OpenAiCompatible {
         Ok(self)
     }
 
+    /// The request of `req`, made as its urgency and the client's tier say: on the tier for a
+    /// [`Deferred`](Urgency::Deferred) call of a client with one, else as ever. The note is the
+    /// call's own fallback (the tier had no capacity within its budget): `None` for a call that
+    /// ran as it was sent.
+    async fn send_call(
+        &self,
+        req: &ModelRequest,
+        streaming: bool,
+    ) -> Result<(reqwest::Response, Option<UrgencyNote>), ModelError> {
+        let tier = self.tier.filter(|_| req.urgency == Urgency::Deferred);
+        let plain = |body| {
+            self.send(
+                body,
+                streaming,
+                &req.model,
+                req.run.as_deref(),
+                req.prompt_statement.as_ref(),
+                &req.headers,
+            )
+        };
+        let Some(tier) = tier else {
+            let body = wire::build_request(req, streaming, self.options(None))?;
+            return Ok((plain(body).await?, None));
+        };
+        let body = wire::build_request(req, streaming, self.options(Some(tier)))?;
+        let budget = self.tier_budget;
+        let mut retry = 0;
+        let mut spent = Duration::ZERO;
+        loop {
+            let post = Post {
+                body: &body,
+                streaming,
+                model: &req.model,
+                run: req.run.as_deref(),
+                prompt_statement: req.prompt_statement.as_ref(),
+                headers: &req.headers,
+            };
+            let asked = match self.http.post_tier(post).await {
+                Ok(response) => return Ok((response, None)),
+                Err(ModelError::NoCapacity { retry_after }) => retry_after,
+                Err(other) => return Err(other),
+            };
+            if let Some(wait) = budget.wait(retry, asked, spent) {
+                tracing::info!(
+                    tier = tier.word(),
+                    retry = retry + 1,
+                    wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX),
+                    "the service tier has no capacity: retrying"
+                );
+                tokio::time::sleep(wait).await;
+                spent += wait;
+                retry += 1;
+                continue;
+            }
+            if !budget.fall_back {
+                return Err(ModelError::NoCapacity { retry_after: asked });
+            }
+            // The budget is spent: the ordinary request, which the stream serves. Dearer than
+            // asked, so said (ADR 0098 decision 4).
+            let note = UrgencyNote {
+                asked: req.urgency,
+                served: Urgency::Interactive,
+                mechanism: adam_model::Mechanism::Stream,
+                cause: adam_model::Downgrade::NoCapacity,
+            };
+            note.log();
+            let body = wire::build_request(req, streaming, self.options(None))?;
+            return Ok((plain(body).await?, Some(note)));
+        }
+    }
+
     /// Send the request of the run `run` for the model `model` and return the response if it is a
     /// success.
     async fn send(
@@ -532,21 +645,25 @@ impl ModelClient for OpenAiCompatible {
         self.profiles.profile(model)
     }
 
+    /// The stream, and, when [`with_service_tier`](OpenAiCompatible::with_service_tier) is on,
+    /// [`adam_model::Mechanism::Tier`] for [`Deferred`](Urgency::Deferred): `service_tier` in the body of one
+    /// request, on the chat wire, nothing kept at the provider.
+    fn serves(&self, _model: &str) -> Serves {
+        match self.tier {
+            Some(tier) => Serves::default().and(tier.support()),
+            None => Serves::default(),
+        }
+    }
+
     #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, url = %self.http.url()))]
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
-        let body = wire::build_request(&req, false, self.options())?;
-        let response = self
-            .send(
-                body,
-                false,
-                &req.model,
-                req.run.as_deref(),
-                req.prompt_statement.as_ref(),
-                &req.headers,
-            )
-            .await?;
+        let (response, note) = self.send_call(&req, false).await?;
         let bytes = read_body(response).await?;
-        let parsed = wire::parse_completion(&bytes).map(|r| self.echoed(r, &req.model));
+        let parsed = wire::parse_completion(&bytes).map(|r| {
+            let mut r = self.echoed(r, &req.model);
+            r.usage.urgency = note;
+            r
+        });
         match &parsed {
             Ok(r) => tracing::debug!(
                 finish = ?r.finish,
@@ -564,24 +681,16 @@ impl ModelClient for OpenAiCompatible {
         &self,
         req: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
-        let body = wire::build_request(&req, true, self.options())?;
-        let response = self
-            .send(
-                body,
-                true,
-                &req.model,
-                req.run.as_deref(),
-                req.prompt_statement.as_ref(),
-                &req.headers,
-            )
-            .await?;
+        let (response, note) = self.send_call(&req, true).await?;
         let this = self.clone();
         let model = req.model.clone();
         Ok(sse::deltas(response.bytes_stream(), self.timeout)
             .map(move |item| {
                 item.map(|delta| match delta {
                     ModelDelta::Finished(response) => {
-                        ModelDelta::Finished(this.echoed(response, &model))
+                        let mut response = this.echoed(response, &model);
+                        response.usage.urgency = note;
+                        ModelDelta::Finished(response)
                     }
                     other => other,
                 })
