@@ -286,6 +286,7 @@ version = "0.12.0"
 dependencies = [
  "adam-budget",
  "adam-error",
+ "adam-model",
  "jiff",
  "proptest",
  "serde",
@@ -918,6 +919,7 @@ dependencies = [
  "reqwest",
  "secrecy",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
  "wiremock",

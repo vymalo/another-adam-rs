@@ -689,6 +689,13 @@ pub struct AgentFrontmatter {
     /// unknown one with the agent and the file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
+    /// How long this agent's model calls may wait for their answer when **nobody waits for the run**
+    /// (ADR 0098 decision 2): one of `interactive`, `deferred` or `bulk`. It applies to a firing of a
+    /// schedule and its children, whose default is `deferred`; it **never defers a person's turn**,
+    /// so a chat agent that says `bulk` still streams. The loader checks the word; the deployment's
+    /// `MODEL_URGENCY_CEILING` caps it and its client decides what it can serve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<String>,
     /// The named preset (`presets:` of the deployment's model profiles, ADR 0064) this agent's
     /// model calls start from. The assembly resolves it and checks its effort against the model's
     /// profile; an undeclared name is a bind error naming the agent.
@@ -1000,6 +1007,7 @@ mod tests {
             tools: Some(ToolList::Named(vec!["a".into()])),
             model: Some(ModelRef::Inherit),
             reasoning_effort: Some("high".into()),
+            urgency: Some("deferred".into()),
             model_preset: Some("quick".into()),
             skills: Some(SkillSelection::All),
             preload_skills: Some(vec!["s".into()]),

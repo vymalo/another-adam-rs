@@ -109,9 +109,28 @@ When `adam_model::resolve` picks a mechanism other than the stream and the clien
 A crash between the provider accepting a job and the step being journaled replays the submit with the same key: a provider
 that finds jobs by key makes none, one that honours the key as an idempotency key answers the same id, and one that does
 neither may keep **one duplicate job** (a warning is logged; it costs, never breaks the run). The answer to a job is dropped
-as stale, like any answer, when a message arrived that it did not read. Nothing sets an urgency except the host calling
-`.urgency(..)` (the folder and the users are slice D10); an interactive turn is never lazier by default. Tests:
-`tests/model_job.rs`.
+as stale, like any answer, when a message arrived that it did not read. Tests: `tests/model_job.rs`.
+
+### Which urgency a run asks for (ADR 0098, slice D10)
+
+Every model call of a run asks for one urgency, chosen when the turn is built, **most specific first**:
+
+| Level | Set by | Applies to |
+|---|---|---|
+| the code that built the agent | `LlmAgentBuilder::urgency(u)` | every run of the agent, a person's turn too: for a host that knows nobody waits |
+| the agent's folder | `LlmAgentBuilder::folder_urgency(Some(u))` (the `urgency:` of its file; the assembly sets it) | a run **nobody waits on** only: a firing of a schedule and its children (`is_unattended`) |
+| the default of a firing | `UNATTENDED_URGENCY` (`Deferred`) | the same runs, when the folder says nothing |
+| otherwise | `Interactive` | a person's turn |
+
+**The floor:** a folder never defers a person's turn, so a chat agent whose file says `urgency: bulk` still streams; only the
+code that builds the agent can ask otherwise. The deployment's `urgency_policy` then caps the level (`ceiling`) and decides what
+happens when the client cannot serve it (`fallback`: the nearest more immediate level, or a refusal of class `Unsupported`).
+A call that ran more immediately than it asked, by the ceiling or because the client lacks the mechanism, writes the
+`adam_model::urgency` log line and carries `Usage::urgency` (`asked`, `served`, `cause`) in its usage report; one that ran as
+asked carries nothing, and its request is the one it was before. Nothing in the library asks a client for `Bulk` itself: the
+promotion reviewer, memory refinement and labelling have no model call in this repository (see the
+[environment](../../docs/reference/environment/02-the-model-gateway.md)). Tests: `tests/urgency_defaults.rs` (the default of a
+firing, a folder that overrides it, the floor, the ceiling, a client that cannot defer, the `fail` fallback).
 
 ## Parallel tool calls
 

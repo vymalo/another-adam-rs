@@ -274,6 +274,9 @@ pub struct CoderSettings {
     pub model_parking: adam_llm_agent::ModelParking,
     /// Whether a run asks before it switches model, gateway or wire (`MODEL_SWITCH_CONFIRM`, ADR 0097).
     pub model_switch_confirm: adam_model::SwitchConfirm,
+    /// What every agent's model calls may wait for (`MODEL_URGENCY_*`, ADR 0098): the ceiling, the
+    /// fallback and the retention policy.
+    pub model_urgency: adam_model::UrgencyPolicy,
     /// The deployment's L2 lesson store (`MEMORY_URL`): when it is `Some`, the lessons approved for
     /// a prepared repository's audience follow its `AGENTS.md` block in the result of
     /// `prepare_workspace` (ADR 0081 decisions 4, 5 and 11). `None` (the default): the result is
@@ -351,6 +354,7 @@ impl CoderSettings {
             max_parallel_tool_calls: adam_llm_agent::DEFAULT_MAX_PARALLEL,
             model_parking: adam_llm_agent::ModelParking::default(),
             model_switch_confirm: adam_model::SwitchConfirm::default(),
+            model_urgency: adam_model::UrgencyPolicy::default(),
             memory: None,
             admission: None,
             governor: None,

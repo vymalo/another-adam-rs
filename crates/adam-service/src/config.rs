@@ -42,7 +42,8 @@
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
 //! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
-//! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slice D1; nothing sends a call at another urgency than `interactive` yet): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `nearest`, `allow` |
+//! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `nearest`, `allow` |
+//! | `MODEL_BACKGROUND_WINDOW` | whether a deferred model call is served as an OpenAI **background response** and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the default: the client serves the stream only, so nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a note in its usage report), `soonest`, `2h` or `8h`. Only on `MODEL_WIRE=responses`; OpenAI keeps a background response for a while even with `store: false`, which `MODEL_URGENCY_RETENTION=forbid` refuses. Any other word is a startup error ([`ModelConfig::background_window`]) | `off` |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL`, `RUN_CERT_TOKEN_FILE`, `RUN_CERT_CA_FILE`, `RUN_CERT_RENEW_FRACTION` | a run's certificate from the broker ([`RunCertSettings`], ADR 0086): off when all are unset; a half-set configuration is a startup error naming the variable; `broker` is built, `openbao` is refused until A6; the token file is re-read on every call and never logged | off |
@@ -1623,8 +1624,17 @@ pub struct ModelConfig {
     /// `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION`: what a model
     /// call may wait for and what to do when its client cannot serve it (ADR 0098, slice D1). The
     /// default asks nothing of a call: [`adam_model::UrgencyPolicy::default`]. Read at startup and
-    /// handed to [`adam_model::resolve`] by the slices that send a call at another urgency.
+    /// given to every agent (`LlmAgentBuilder::urgency_policy`), whose calls
+    /// [`adam_model::resolve`] it caps; what asks for a lazier urgency is a firing of a schedule and
+    /// an agent folder's `urgency:` (ADR 0098, slice D10).
     pub urgency: adam_model::UrgencyPolicy,
+    /// `MODEL_BACKGROUND_WINDOW`: whether the client serves a deferred call as an OpenAI **background
+    /// response** and how long the provider may take (`soonest`, `2h` or `8h`; ADR 0098, slice D2).
+    /// `None` (`off`, also unset) is the default: the client serves the stream only, so nothing is
+    /// deferred. On `MODEL_WIRE=responses` only; the response is kept by the provider for a while
+    /// even with `store: false`, so a deployment that forbids that sets `MODEL_URGENCY_RETENTION`.
+    /// [`client`](Self::client) turns it on (`ResponsesClient::with_background_window`).
+    pub background_window: Option<adam_model_responses::BackgroundWindow>,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1701,6 +1711,8 @@ impl std::fmt::Debug for ModelConfig {
             .field("run_cert", &self.run_cert)
             .field("park_limit", &self.park_limit)
             .field("switch_confirm", &self.switch_confirm)
+            .field("urgency", &self.urgency)
+            .field("background_window", &self.background_window)
             // The members, not their values.
             .field(
                 "extra_body",
@@ -1818,6 +1830,11 @@ impl ModelConfig {
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
             switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
             urgency: parse_urgency_policy(&get, problems),
+            background_window: parse_background_window(
+                &get("MODEL_BACKGROUND_WINDOW"),
+                wire,
+                problems,
+            ),
             alias,
             model_aliases_file,
             profiles,
@@ -1880,6 +1897,9 @@ impl ModelConfig {
                     client = client.with_extra_roots(roots)?;
                 }
                 let mut client = client.with_prompt_cache_key(cache_key);
+                if let Some(window) = self.background_window {
+                    client = client.with_background_window(window);
+                }
                 if let Some(window) = self.context_window {
                     client = client.with_context_window(self.alias.clone(), window);
                 }
@@ -2576,6 +2596,35 @@ fn parse_urgency_policy(
         }
     }
     policy
+}
+
+/// `MODEL_BACKGROUND_WINDOW` (ADR 0098, slice D2): `off` (also unset), `soonest`, `2h` or `8h`; any
+/// other word is a startup problem, and so is a window on a wire that has no background mode.
+fn parse_background_window(
+    raw: &Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> Option<adam_model_responses::BackgroundWindow> {
+    use adam_model_responses::BackgroundWindow;
+    let raw = raw.as_deref()?;
+    let window = match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => return None,
+        "soonest" => BackgroundWindow::Soonest,
+        "2h" => BackgroundWindow::TwoHours,
+        "8h" => BackgroundWindow::EightHours,
+        _ => {
+            problems.push("MODEL_BACKGROUND_WINDOW must be `off`, `soonest`, `2h` or `8h`".into());
+            return None;
+        }
+    };
+    if wire != Wire::Responses {
+        problems.push(
+            "MODEL_BACKGROUND_WINDOW only fits MODEL_WIRE=responses (background mode is a feature of OpenAI's Responses API)"
+                .into(),
+        );
+        return None;
+    }
+    Some(window)
 }
 
 /// `MODEL_PARK_LIMIT`: whole seconds, or a whole number with `s`, `m`, `h` or `d`, within
@@ -4686,6 +4735,62 @@ mod tests {
                 "{bad:?}: {problems:?}"
             );
         }
+    }
+
+    /// ADR 0098 slice D10: background mode is off unless the deployment turns it on; the setting
+    /// reaches the client (`serves` then lists the mechanism); another word, or a wire without
+    /// background mode, is a startup problem.
+    #[test]
+    fn the_background_window_is_off_by_default_and_the_setting_turns_it_on() {
+        use adam_model::{Mechanism, ModelClient as _, Urgency};
+        use adam_model_responses::BackgroundWindow;
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.background_window, None);
+        let serves = model.client().expect("a client").serves("large");
+        assert!(!serves.serves(Urgency::Deferred), "off: the stream only");
+        assert!(serves.serves(Urgency::Interactive));
+
+        for (word, want) in [
+            ("off", None),
+            ("soonest", Some(BackgroundWindow::Soonest)),
+            ("2h", Some(BackgroundWindow::TwoHours)),
+            (" 8H ", Some(BackgroundWindow::EightHours)),
+        ] {
+            vars.insert("MODEL_BACKGROUND_WINDOW", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.background_window, want, "{word}");
+            let serves = model.client().expect("a client").serves("large");
+            assert_eq!(serves.serves(Urgency::Deferred), want.is_some(), "{word}");
+            if want.is_some() {
+                let mechanisms: Vec<Mechanism> =
+                    serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+                assert_eq!(mechanisms, [Mechanism::Background], "{word}");
+            }
+        }
+        for bad in ["on", "1h", "24h", "true"] {
+            vars.insert("MODEL_BACKGROUND_WINDOW", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_BACKGROUND_WINDOW must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
+        // Another wire has no background mode: a window there is refused, `off` is not.
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_BACKGROUND_WINDOW", "2h");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_BACKGROUND_WINDOW only fits MODEL_WIRE=responses"
+            ),
+            "{problems:?}"
+        );
+        vars.insert("MODEL_BACKGROUND_WINDOW", "off");
+        assert!(model_problems(&vars).1.is_empty());
     }
 
     /// ADR 0098 slice D1: the three urgency settings default to no ceiling, the nearest level and

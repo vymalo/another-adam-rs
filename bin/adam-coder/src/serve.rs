@@ -145,6 +145,7 @@ async fn build_agent(
     settings.model_parking = adam_llm_agent::ModelParking::new(worker.model.park_limit)
         .when_unreachable(worker.model.injected_run);
     settings.model_switch_confirm = worker.model.switch_confirm;
+    settings.model_urgency = worker.model.urgency;
     settings.draft_pull_requests = worker.pr_draft;
     settings.identity = GitIdentity::new(&worker.git_author_name, &worker.git_author_email);
     // The deployment's L2 lesson store (`MEMORY_URL`): a prepared repository's approved lessons

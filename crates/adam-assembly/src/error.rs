@@ -418,6 +418,15 @@ pub enum Error {
         #[source]
         source: NotAnEffort,
     },
+    /// The agent's `urgency` is not `interactive`, `deferred` or `bulk` (ADR 0098). The loader
+    /// refuses a file with another word; this is the check for a definition made in code.
+    #[error("{origin}: `urgency` is one of `interactive`, `deferred` or `bulk`; it is `{word}`")]
+    InvalidUrgency {
+        /// The agent and file that set it.
+        origin: Origin,
+        /// The word as written.
+        word: String,
+    },
     /// The agent's `model_preset` names a preset the deployment's model profiles do not declare
     /// (ADR 0064).
     #[error(
@@ -971,6 +980,10 @@ mod tests {
             Error::InvalidReasoningEffort {
                 origin: o.clone(),
                 source: NotAnEffort("ultra".into()),
+            },
+            Error::InvalidUrgency {
+                origin: o.clone(),
+                word: "whenever".into(),
             },
             Error::ReasoningEffort {
                 origin: o.clone(),

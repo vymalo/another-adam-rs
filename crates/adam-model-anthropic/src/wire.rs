@@ -620,6 +620,20 @@ fn error_event(value: &Value) -> ModelError {
     }
 }
 
+/// The `error` of an `errored` line of a batch's results (*verified 2026-12-03*, the batch
+/// processing page: "its `result.error` will be set to the standard error shape"), classed as an
+/// `error` event is. A bare `{"type", "message"}` object is wrapped, for a gateway that drops the
+/// outer layer.
+pub(crate) fn batch_error(error: Option<&Value>) -> ModelError {
+    match error {
+        Some(value) if value.get("type").and_then(Value::as_str) == Some("error") => {
+            error_event(value)
+        }
+        Some(value) if value.is_object() => error_event(&json!({"type": "error", "error": value})),
+        _ => error_event(&json!({"type": "error"})),
+    }
+}
+
 // ------------------------------------------------------------- streaming --
 
 struct Partial {

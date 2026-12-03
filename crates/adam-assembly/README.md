@@ -154,9 +154,18 @@ have the same digest (a test compares them on the fixture); a startup log line w
 process runs. `AgentDef::from_dir(path)` is the one-shot `from_source(&Dir::new(root), Strictness::Lenient)`
 for a path that may hold several agents, with `ADAM_AGENT_DIR` replacing the path.
 
+## Urgency (ADR 0098, slice D10)
+
+`BoundDef::urgency_policy(UrgencyPolicy)` gives every agent the deployment's `MODEL_URGENCY_*` (ceiling, fallback, retention);
+without it the policy that asks nothing. The `urgency:` key of an agent's file (`interactive`, `deferred` or `bulk`, any case;
+a subagent without one takes its parent's) becomes `AgentInfo::urgency` and `LlmAgentBuilder::folder_urgency`, which applies
+to a run nobody waits on (a firing of a schedule) and **never to a person's turn**. A word that is not one is refused by the
+loader and, for a definition made in code, by `model` with `Error::InvalidUrgency`. `AgentInfo` gains the public field
+`urgency`. Tests: `tests/urgency.rs`.
+
 ## Errors
 
-`Error` is a closed enum (`UnknownRetryTool` and `InvalidRetry` are the newest variants; `RemoteNotEnabled` is one in every build: see
+`Error` is a closed enum (`InvalidUrgency`, `UnknownRetryTool` and `InvalidRetry` are the newest variants; `RemoteNotEnabled` is one in every build: see
 [Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)); every variant about the files carries an `Origin { agent, file }`, printed as
 ``agent `coder/reviewer` (agent/subagents/reviewer.md)``. All are `ErrorClass::Invalid` (the same input
 never succeeds) except `Manifest`, which keeps its source's class (a folder that is not there is `NotFound`), and `Mcp`, which keeps the class of the MCP

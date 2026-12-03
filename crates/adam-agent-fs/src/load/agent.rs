@@ -14,6 +14,9 @@ use crate::schema::{
     is_env_name, is_retry_tool_name, is_tool_name, retry_duration,
 };
 
+/// The words `urgency:` takes: `adam_model::Urgency::as_str` (a unit test keeps the two equal).
+pub(crate) const URGENCY_WORDS: &[&str] = &["interactive", "deferred", "bulk"];
+
 /// The most characters GitHub Copilot accepts in an agent prompt. Verified 2026-09-29,
 /// <https://docs.github.com/en/copilot/reference/custom-agents-configuration>.
 const COPILOT_PROMPT_CAP: usize = 30_000;
@@ -656,6 +659,16 @@ fn check_values(sink: &mut Sink<'_>, split: &Split<'_>, fm: &AgentFrontmatter, k
             ),
         );
     }
+    if let Some(word) = &fm.urgency
+        && !URGENCY_WORDS.contains(&word.trim().to_ascii_lowercase().as_str())
+    {
+        sink.error(
+            key_line(split, "urgency"),
+            format!(
+                "`urgency` is one of `interactive`, `deferred` or `bulk` (how long a model call of a run nobody waits for may wait); it is `{word}`"
+            ),
+        );
+    }
     if let Some(n) = fm.limits.as_ref().and_then(|limits| limits.max_parallel)
         && !(1..=MAX_PARALLEL_LIMIT).contains(&n)
     {
@@ -852,6 +865,7 @@ fn remote_spec(
         ("model", fm.model.is_some()),
         ("reasoning_effort", fm.reasoning_effort.is_some()),
         ("model_preset", fm.model_preset.is_some()),
+        ("urgency", fm.urgency.is_some()),
         ("model_fallback", fm.model_fallback.is_some()),
         ("skills", fm.skills.is_some()),
         ("preload_skills", fm.preload_skills.is_some()),
@@ -873,4 +887,19 @@ fn remote_spec(
         auth,
         files: fm.files.unwrap_or(false),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::URGENCY_WORDS;
+
+    /// The loader's words are the model crate's: a fourth urgency must be a decision here too.
+    #[test]
+    fn the_urgency_words_are_the_models() {
+        let model: Vec<&str> = adam_model::Urgency::ALL
+            .iter()
+            .map(|u| u.as_str())
+            .collect();
+        assert_eq!(URGENCY_WORDS, model.as_slice());
+    }
 }

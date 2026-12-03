@@ -92,7 +92,9 @@ A stream that ends with no terminal event is transient.
 `ModelClient::serves` lists the stream only, as before D2, until `.with_background_window(..)` adds `Background` on the
 Responses wire only (the chat client declares none), with the window (`2h` or `8h`; none for `soonest`) and
 `Retention::Temporary`, so `adam_model::resolve` can choose it and `MODEL_URGENCY_RETENTION=forbid` skips it.
-A request with `urgency: Deferred` is then served so; `Bulk` is refused with class `Unsupported`.
+A request with `urgency: Deferred` is then served so; `Bulk` is refused with class `Unsupported`. A deployment turns it on with
+`MODEL_BACKGROUND_WINDOW` (`off`, the default, `soonest`, `2h` or `8h`; `adam-service` calls `.with_background_window(..)` in
+`ModelConfig::client`, only on `MODEL_WIRE=responses`), and nothing else does: without the setting no call is deferred.
 
 | Call | What is sent |
 |---|---|
@@ -142,9 +144,8 @@ this crate's parser. A `/v1/chat/completions` line needs the chat crate's body a
 ([`adam-llm-agent`](../adam-llm-agent/README.md)). A line that ran in time is still its answer.
 
 **Signature.** Every request above is `HttpEndpoint::request_at`: the credential provider sees each one's real method, URL
-and exact body (the multipart bytes), bound to the run in `JobScope`, so `SignedRequests` signs the upload, the create,
-each poll, the download and the cancel, and refuses one with no run. `tests/batch.rs` verifies every `Turn-Signature`.
-A mixed-run batch is slice D11.
+and exact body (multipart bytes), bound to the run in `JobScope`, so `SignedRequests` signs the upload, the create,
+each poll, the download and the cancel, and refuses one with no run. `tests/batch.rs` verifies each signature.
 
 *Verified 2026-12-03* against the [batch guide](https://developers.openai.com/api/docs/guides/batch), the
 [batches](https://developers.openai.com/api/reference/resources/batches) and
@@ -154,9 +155,8 @@ output line shapes, `custom_id` unique, output in no promised order; an unrun re
 `metadata` 16 pairs, values to 512 characters; 50,000 requests and 200 MB; output and error files kept 30 days;
 `multipart/form-data` with `purpose=batch`; `GET /files/{id}/content`; a cancel leaves the batch `cancelling` up to ten
 minutes; `GET /batches` takes `after` and `limit`, with no documented metadata filter or order (so no `find`: a lost
-answer to a submit may make one duplicate batch). *Unverified*: that `custom_id` may hold `/` and `:`; the codes of a
-`failed` batch; that cancelling an ended batch answers `409`; that a gateway returns `metadata`; that a batch line
-accepts `store` and `include` as a synchronous call does.
+answer to a submit may make one duplicate batch). *Unverified*: `/` and `:` in a `custom_id`; the codes of a `failed` batch; a `409` for cancelling an ended batch; a
+gateway returning `metadata`; `store` and `include` in a batch line.
 
 ## Facts about the API
 
