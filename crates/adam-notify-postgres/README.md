@@ -107,53 +107,6 @@ another `v`, or one that does not parse, is ignored (debug log).
   run record. That option was considered and rejected;
 * a signal is small unless the agent name is absurd, in which case it is dropped.
 
-## Lifecycle
-
-```mermaid
-stateDiagram-v2
-    [*] --> Connecting
-    Connecting --> Listening: connected, LISTEN active, Resync broadcast
-    Connecting --> Reconnecting: connect or LISTEN failed
-    Listening --> Listening: notification dispatched
-    Listening --> Reconnecting: the connection ended (poll_message returned None or an error)
-    Reconnecting --> Connecting: after the backoff, 100 ms doubling to 10 s
-    Connecting --> [*]: stop, or the pool is closed
-    Listening --> [*]: stop, or the pool is closed
-    Reconnecting --> [*]: stop
-```
-
-`run` drives one publisher and one listener (`src/lib.rs`).
-
-* **Publisher.** `emit` and `publish` put the encoded item on a queue of 1 024
-  with `try_send` and return: they never block and never fail. A full queue
-  drops the item and warns (the first drop, then every thousandth). One task
-  drains the queue in order with one statement per batch,
-  `SELECT pg_notify(channel, payload) FROM unnest($1::text[], $2::text[])` on the
-  pool: the item it just received plus whatever is already queued, at most
-  `MAX_BATCH_ITEMS` (32), and it never waits for a batch to fill. A burst of N
-  queued items is ⌈N/32⌉ round trips instead of N, and the notifications keep
-  the queue's order (`NOTIFY` delivers in commit order, and one statement's rows
-  are evaluated in row order). A failed statement drops the items in that batch
-  and warns with the batch size: the first failed statement, then every
-  thousandth. Nothing is retried. When `stop` resolves, the items
-  still queued are sent the same way, for up to `DRAIN_ON_STOP` (2 s) before
-  `run` returns; what cannot be sent in that time is dropped, as any
-  notification may be.
-* **Listener.** It opens a connection of its own from the `PgConfig`
-  (`config.connect_raw`), sends `LISTEN` on both channels and polls the
-  connection's driver (`poll_message`), because `tokio-postgres`'s `Connection`
-  future — the one a pool drives — ignores asynchronous messages. Only after
-  `LISTEN` is active does it mark itself listening and broadcast
-  `Delivery::Resync`, so subscribers catch up after the gap has closed. A lost
-  connection ends the session, the loop waits the backoff (reset after a session
-  that lasted 5 s) and connects again, and a `Resync` follows the new `LISTEN`:
-  what was sent in between is gone. A closed pool ends `run` with
-  `NotifyError::PoolClosed`.
-* **Resync** is how the runtime learns to look: a worker polls for due runs at
-  once and re-reads every run it is stepping, firing the cancel token of any that
-  finished. A subscriber that lags behind the 1 024-delivery fan-out gets one
-  too.
-
 ## Guarantees
 
 * **At most once, in order per publisher, best effort.** A notification may be
@@ -176,74 +129,13 @@ stateDiagram-v2
 * Signals only trigger a re-read; the version compare-and-swap decides every
   race, so a spurious or late signal costs one poll.
 
-## Features and environment
+## More
 
-There are no Cargo features: TLS is always `rustls` on `aws-lc-rs`, chosen by
-`DATABASE_URL` (`sslmode`, `sslrootcert`, `sslcert`, `sslkey`) through
-[`adam-postgres`](../adam-postgres/README.md#tls).
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md):
 
-| Variable | Meaning | Default |
-|---|---|---|
-| `NOTIFY_LOCAL_ONLY` | `true`/`1` or `false`/`0` (ASCII case ignored): keep this process's events local. `PgEventSink::emit` delivers them to the local sink and does not encode, queue or `NOTIFY` them; every process's listener drops an event of its own origin anyway, so a process with no other process to tell would pay for a round trip and an echo it discards. Signals (wake-ups, cancels) still cross. One **process** (`ROLE=all`, one pod): with `topology: split` (a front and its workers, even one replica each) it silences the live events between them, whose state changes still reach the 2 s fallback poll. It is a deployment choice, never detected. `PgNotify::new` reads it once; `.local_only(bool)` overrides it. Anything else: the binaries' configuration refuses it at startup (exit 78); an embedder that calls `PgNotify::new` itself gets `NotifyError::InvalidLocalOnly` (class `Invalid`) from `run` | `false` |
-
-## Tests
-
-| File | What |
-|---|---|
-| `src/wire.rs`, `src/lib.rs`, `src/error.rs` | unit tests: payload round trip and layout, the size rule (exact limit, multibyte and escaped truncation, drops, the largest step, the largest piece of streamed text and the largest usage report fit), origin filter, no re-publish, prefix validation, queue overflow, the backoff, the error classes, batching (the cap, the order and the channel of each item; a failed statement counted once whatever its batch carried), local-only (100 events reach the local sink and nothing is queued; the variable's spellings, a bad one fails `run`). Offline |
-| `tests/conformance.rs` | `adam-notify-testkit`'s `notifier_conformance!` with two `PgNotify` on separate pools (each with its own listener connection), plus one case at the exact 7 999-byte limit |
-| `tests/batching.rs` | one statement per queued batch, counted by `statements_sent` (a full batch is 1, two batches and a remainder 3), 100 queued events arriving in queue order across batches, the stop-drain batching what is queued, and a signal still crossing from a `local_only(true)` process |
-| `tests/two_runtimes.rs` | a front (starter only) and a worker, each with its own pools, `PgNotify` and `Runtime`, poll interval 30 s and cancel watch 30 s, so only the notifier can meet the 2 s bound: a start and a deliver wake an idle worker; a step's `Progress` reaches the front exactly once and before the `Parked` status; a cancel reaches the step within 2 s; terminating the listener's backend gives a `Resync` within 5 s, a run started meanwhile completes, and a later signal arrives |
-
-| Variable | Meaning |
-|---|---|
-| `ADAM_TEST_POSTGRES_URL` | enables the database tests (a superuser, so `pg_terminate_backend` works) |
-| `ADAM_TEST_REQUIRE_DB` | `1`: an unset URL fails instead of skipping |
-
-Every conformance case takes a channel prefix `adam_n<8 hex>_`; every
-`two_runtimes` test takes its own too and its own tables (`adam_nt<8 hex>_`,
-dropped at the end), so they run in parallel against one database.
-
-```sh
-ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@localhost:5432/adam_test \
-  cargo test -p adam-notify-postgres
-```
-
-## Verified and unverified
-
-* *Verified 2026-09-29, PostgreSQL 16 documentation (`NOTIFY`) and a
-  16.13 server:* a payload must be shorter than 8000 bytes (`pg_notify` with 8000
-  bytes fails with `payload string too long`, 7 999 succeeds, which
-  `tests/conformance.rs` asserts); notifications are delivered on commit, in commit
-  order; identical payloads of one transaction are folded into one, so the same
-  payload twice in one batch arrives once (events are a latency hint and a
-  duplicate is indistinguishable, so nothing depends on the count); a statement's
-  rows are evaluated in row order, which is what keeps a batch in queue order
-  (`tests/batching.rs`).
-* *Verified 2026-11-20, `tokio-postgres` 0.7.18 source:* `Connection::poll_message`
-  is the only way to receive an `AsyncMessage::Notification`; the `Connection`
-  future (`impl Future`) drops them, and deadpool drives the connection as that
-  future, which is why the listener owns its connection. `poll_message` returns
-  `None` (or an error) when the connection ends, which is the session's end;
-  notifications sent during the reconnect are lost.
-* *Unverified:* behaviour behind transaction-mode poolers and on managed
-  Postgres offerings (from general knowledge of `LISTEN`, not tested here).
-  CI runs PostgreSQL 18 alone, the store's floor
-  ([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
-  decision 11). The notifier itself needs nothing newer than `LISTEN` and `pg_notify`, and refuses
-  no server; the process's store does. *Verified 2026-11-27:* the whole suite passed against a
-  PostgreSQL 18.7 server (`postgres:18.7-alpine`).
-
-## See also
-
-[`adam-runtime`](../adam-runtime/README.md),
-[`adam-notify-testkit`](../adam-notify-testkit/README.md),
-[`adam-store-postgres`](../adam-store-postgres/README.md),
-[`adam-a2a-runtime`](../adam-a2a-runtime/README.md).
-
-**Breaking (from `adam-runtime`):** `RunEvent::Artifact` has a member `id`, carried across processes when set and absent otherwise; a payload from before reads as before.
-
-## Reading through a lookup
-
-`PgNotify::with_lookup` reads `NOTIFY_LOCAL_ONLY` through a lookup (the configuration file under the environment, ADR 0099)
-in place of the process environment that `PgNotify::new` reads.
+- [Lifecycle](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#lifecycle)
+- [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#features-and-environment)
+- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#tests)
+- [Verified and unverified](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#verified-and-unverified)
+- [See also](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#see-also)
+- [Reading through a lookup](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-notify-postgres/README.md#reading-through-a-lookup)

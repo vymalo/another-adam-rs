@@ -192,42 +192,6 @@ script and a crate that depends on `adam` (the generated code names `::adam::age
 `.crate_path("::adam_agent_fs")` when it depends on `adam-agent-fs` directly).
 [`adam-agent-fixture`](../adam-agent-fixture/README.md) is a complete example with tests.
 
-### Binding the agent: `AgentDef`
-
-`AgentDef` (in the prelude, from [`adam-assembly`](../adam-assembly/README.md)) turns the embedded
-agent, or one read from a directory, into `LlmAgent`s. Every mistake is found at startup, with the agent
-and the file in the message.
-
-```rust,ignore
-use std::sync::Arc;
-use adam::prelude::*;
-
-adam::include_agent!();
-
-let assembly = AgentDef::from_manifest(AGENT)?            // or an AgentManifest from a Dir
-    .var("repo", "acme/widgets")                          // a value for {{repo}} in the prompt
-    .bind(tools![PrepareWorkspace, RunChecks, AskUser])?  // `tools:` in the files must name these
-    .state(Arc::new(env))                                 // what `State<T>` parameters read
-    .model(model, "coder-large")?;                        // one client; the default gateway alias
-
-let runtime = assembly.register(Runtime::builder(store)).build(); // the root and every subagent
-```
-
-A typo in the files fails `bind`: a `tools: [run_check]` gets
-``agent `coder` (agent/instructions.md): `tools` names `run_check`, which is not a registered tool; did you mean `run_checks`?``,
-and so do a `{{placeholder}}` that `vars` does not declare, a var that is never used, and a var with no
-value. The stages, the rules for tools, vars, models, state and skills, and the seams left for
-subagents are in the [`adam-assembly` README](../adam-assembly/README.md). `Assembly::info()` describes
-each agent made (name, alias, rendered prompt, tools, skills, limits); with the `a2a` feature,
-`Assembly::card(url, version)` is the root's `AgentCardConfig` (`AgentDef::card` gives it before
-anything is bound).
-
-An agent's `skills/` need no code: the prompt gets a catalog (name and description of each skill) and the
-agent gets a `load_skill` tool (a page of the body of `SKILL.md`, by a plain string `name`) and a `read_skill_file` tool (a page of a bundled text file),
-the [Agent Skills](https://agentskills.io/specification) progressive disclosure. `preload_skills:` puts a
-body in the prompt instead; `AgentDef::run_skills` lets the root load skills a run finds (`<source>/<skill>`). It works the same for the embedded agent and for a directory read with
-`AgentDef::from_source`.
-
 ### Compile errors
 
 The macro checks what it can and says so where you wrote it:
@@ -264,3 +228,9 @@ argument"), and a return type that is not a tool result.
   urgency enums of `adam-model` closed (ADR 0098, rule 3): a `match` naming every variant compiles, one that misses a
   variant is E0004.
 * The example above is a doctest.
+
+### More
+
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam/README.md):
+
+- [Binding the agent: `AgentDef`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam/README.md#binding-the-agent-agentdef)
