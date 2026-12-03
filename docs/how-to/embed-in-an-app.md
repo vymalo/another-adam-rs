@@ -200,7 +200,7 @@ let engine = Engine::builder(store, agent, model, alias)
     .await?;
 ```
 
-[`EngineBuilder::local_agent`](../../crates/adam-engine/README.md#the-api) opens the directory at `start` (with
+[`EngineBuilder::local_agent`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-engine/README.md#the-api) opens the directory at `start` (with
 `PersonDir::new(&path, std::iter::empty::<&str>())`, no `&[]`) and refuses an unreadable one with
 `EngineError::Invalid` (a missing path, a file or a symlink). The directory is **never owned, cleaned or restored**. A write stays and a command's changes stay. The run's listing
 tells the model what a command changed (the same listing `PersonDir` keeps for every command), and nothing is undone.

@@ -15,9 +15,9 @@ adam = "0.1"
 | Feature | Default | What |
 |---|---|---|
 | `macros` | yes | `#[tool]` (`adam::tool`, and in the prelude) |
-| `remote` | yes | remote subagents (`a2a:` in a subagent file): the A2A client, an HTTP client and TLS (turns on `adam-assembly/remote`; see [Without remote subagents](../adam-assembly/README.md#without-remote-subagents-feature-remote)). An application that embeds adam (ADR 0047) turns it off with `default-features = false`, and `bind` then refuses an `a2a:` subagent with `Error::RemoteNotEnabled`. This crate depends on `adam-assembly` without its defaults, so a crate that turns `adam`'s off gets no `remote` |
+| `remote` | yes | remote subagents (`a2a:` in a subagent file): the A2A client, an HTTP client and TLS (turns on `adam-assembly/remote`; see [Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)). An application that embeds adam (ADR 0047) turns it off with `default-features = false`, and `bind` then refuses an `a2a:` subagent with `Error::RemoteNotEnabled`. This crate depends on `adam-assembly` without its defaults, so a crate that turns `adam`'s off gets no `remote` |
 | `a2a` | no | `Assembly::card`: the root agent's `card:` as an `adam_a2a::AgentCardConfig` (turns on `adam-assembly/a2a`, and with it `adam-assembly/remote`) |
-| `mcp` | no | `mcp.json` tools: `adam::mcp` (the MCP client: `McpPolicy`, `Env`, `McpServers`) and `AgentDef::connect_mcp`, which connects each agent's MCP servers at startup and gives it their tools as `<server>__<tool>` (turns on `adam-assembly/mcp`; see [MCP tools](../adam-assembly/README.md#mcp-tools-feature-mcp)). Off by default: a build cannot start a process or reach a server because an `mcp.json` said so unless it opts in |
+| `mcp` | no | `mcp.json` tools: `adam::mcp` (the MCP client: `McpPolicy`, `Env`, `McpServers`) and `AgentDef::connect_mcp`, which connects each agent's MCP servers at startup and gives it their tools as `<server>__<tool>` (turns on `adam-assembly/mcp`; see [MCP tools](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#mcp-tools-feature-mcp)). Off by default: a build cannot start a process or reach a server because an `mcp.json` said so unless it opts in |
 | `dev` | no | dev reload: `adam::LiveAssembly` watches the agent directory and swaps the agents when a file changes (turns on `adam-assembly/dev`, which brings `notify`). Off by default, so a release build cannot watch and reload prompts unless it opts in. Reading a folder once, at startup, needs no feature: `adam::AgentFolder` |
 
 **Breaking:** remote subagents are the feature `remote`. A crate that depends on `adam` with `default-features = false`
@@ -28,7 +28,7 @@ with `Error::RemoteNotEnabled`. Add `"remote"` to its features to keep them.
 the shape of `mcp.json`, that a binary adds to the agent's own with `AgentDef::with_extra_mcp_file` (a name both have is an
 error; `AgentDef::mcp_env_references` lists the `${VAR}` names of every local agent's servers). No feature for those;
 connecting the servers is the feature `mcp`. See
-[extra MCP servers](../adam-assembly/README.md#extra-mcp-servers-adam_extra_mcp_file) and
+[extra MCP servers](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#extra-mcp-servers-adam_extra_mcp_file) and
 [ADR 0018](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0018-extra-mcp-servers-are-a-file-merged-over-the-agents-own.md). `adam::agent_fs::McpServer`
 has the field `optional` (`optional: true` in the file: a server that may be missing at startup).
 
@@ -39,7 +39,7 @@ embedded at build time (`adam::include_agent!()`, below), and `AgentDef`, which 
 reads one agent's folder when the process starts (`ADAM_AGENT_DIR`, no feature; see
 [run-time folders](../adam-assembly/README.md#run-time-folders-no-feature)), and, with the feature
 `dev`, `adam::LiveAssembly`, which reloads the directory while the process runs (the rules for runs in flight
-are in the [dev reload](../adam-assembly/README.md#dev-reload-feature-dev) section).
+are in the [dev reload](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#dev-reload-feature-dev) section).
 
 ## `#[tool]`
 
@@ -192,42 +192,6 @@ script and a crate that depends on `adam` (the generated code names `::adam::age
 `.crate_path("::adam_agent_fs")` when it depends on `adam-agent-fs` directly).
 [`adam-agent-fixture`](../adam-agent-fixture/README.md) is a complete example with tests.
 
-### Binding the agent: `AgentDef`
-
-`AgentDef` (in the prelude, from [`adam-assembly`](../adam-assembly/README.md)) turns the embedded
-agent, or one read from a directory, into `LlmAgent`s. Every mistake is found at startup, with the agent
-and the file in the message.
-
-```rust,ignore
-use std::sync::Arc;
-use adam::prelude::*;
-
-adam::include_agent!();
-
-let assembly = AgentDef::from_manifest(AGENT)?            // or an AgentManifest from a Dir
-    .var("repo", "acme/widgets")                          // a value for {{repo}} in the prompt
-    .bind(tools![PrepareWorkspace, RunChecks, AskUser])?  // `tools:` in the files must name these
-    .state(Arc::new(env))                                 // what `State<T>` parameters read
-    .model(model, "coder-large")?;                        // one client; the default gateway alias
-
-let runtime = assembly.register(Runtime::builder(store)).build(); // the root and every subagent
-```
-
-A typo in the files fails `bind`: a `tools: [run_check]` gets
-``agent `coder` (agent/instructions.md): `tools` names `run_check`, which is not a registered tool; did you mean `run_checks`?``,
-and so do a `{{placeholder}}` that `vars` does not declare, a var that is never used, and a var with no
-value. The stages, the rules for tools, vars, models, state and skills, and the seams left for
-subagents are in the [`adam-assembly` README](../adam-assembly/README.md). `Assembly::info()` describes
-each agent made (name, alias, rendered prompt, tools, skills, limits); with the `a2a` feature,
-`Assembly::card(url, version)` is the root's `AgentCardConfig` (`AgentDef::card` gives it before
-anything is bound).
-
-An agent's `skills/` need no code: the prompt gets a catalog (name and description of each skill) and the
-agent gets a `load_skill` tool (a page of the body of `SKILL.md`, by a plain string `name`) and a `read_skill_file` tool (a page of a bundled text file),
-the [Agent Skills](https://agentskills.io/specification) progressive disclosure. `preload_skills:` puts a
-body in the prompt instead; `AgentDef::run_skills` lets the root load skills a run finds (`<source>/<skill>`). It works the same for the embedded agent and for a directory read with
-`AgentDef::from_source`.
-
 ### Compile errors
 
 The macro checks what it can and says so where you wrote it:
@@ -264,3 +228,9 @@ argument"), and a return type that is not a tool result.
   urgency enums of `adam-model` closed (ADR 0098, rule 3): a `match` naming every variant compiles, one that misses a
   variant is E0004.
 * The example above is a doctest.
+
+### More
+
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam/README.md):
+
+- [Binding the agent: `AgentDef`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam/README.md#binding-the-agent-agentdef)

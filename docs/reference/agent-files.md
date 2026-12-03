@@ -1024,12 +1024,12 @@ subagent has one, the root's and a subagent's alike. The sequence and the states
   Each cancel is one try, logged and not repeated. A process that registered only the starter of the round agent sends none.
 * **Closing** a session is local: the closing round calls nothing and repeats the last report.
 
-More in the [`adam-assembly` README](../../crates/adam-assembly/README.md#subagents).
+More in the [`adam-assembly` README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#subagents).
 
 ## MCP tools at run time (feature `mcp`)
 
 [`adam-mcp`](../../crates/adam-mcp/README.md) is the MCP client (the official Rust SDK `rmcp`); the wiring is
-[`adam-assembly`](../../crates/adam-assembly/README.md#mcp-tools-feature-mcp) behind its feature `mcp`
+[`adam-assembly`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#mcp-tools-feature-mcp) behind its feature `mcp`
 (`adam::mcp` through the facade). **Off by default**: a build that does not opt in has no MCP client, cannot
 start a process because a file said so, and `bind` refuses an agent whose `mcp.json` lists servers.
 
@@ -1229,7 +1229,7 @@ stores and shows it as it does a shared file ([ADR 0033](https://github.com/vyma
 | A subagent's | stays on the subagent's run, like `share_file`'s: only the subagent's text reaches the parent |
 | Without the key | described in a line, no byte kept (fail closed) |
 
-The sequence and the states are in [`adam-mcp`](../../crates/adam-mcp/README.md#files-files-true).
+The sequence and the states are in [`adam-mcp`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-mcp/README.md#files-files-true).
 
 ### Pictures for the model (`mcp` in `MODEL_IMAGE_SOURCES`)
 
@@ -1295,7 +1295,7 @@ stateDiagram-v2
 * **An invalid edit** keeps the last good version and logs every diagnostic and `reload refused, keeping the
   last good version`; `last_error()` exposes it.
 * The watcher is `notify` 8 (*verified 2026-09-29*, crates.io) with a debounce of our own.
-  API and tests: [`adam-assembly` README](../../crates/adam-assembly/README.md#dev-reload-feature-dev).
+  API and tests: [`adam-assembly` README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#dev-reload-feature-dev).
 
 ## Run-time folders
 

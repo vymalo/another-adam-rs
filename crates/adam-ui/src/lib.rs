@@ -31,7 +31,7 @@
 //! puts them in the run's inbound context; a tool looks at the context, then at the catalogs this
 //! process already holds (by digest), and when the current one is neither inline nor held it reads it
 //! again with `get_ui_catalog` over the thread tools (once; the digest of what it gets is checked).
-//! The diagrams are in the [README](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-ui/README.md#how-a-catalog-reaches-a-tool).
+//! The diagrams are in the [README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-ui/README.md#how-a-catalog-reaches-a-tool).
 //!
 //! A tool draws only what the renderer offered **in the message of this turn**
 //! (`a2uiRendererCapabilities["1.0"]`, kept as `vymalo.a2ui.renderer`): without that entry, or with
