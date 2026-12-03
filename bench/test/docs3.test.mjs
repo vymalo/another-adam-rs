@@ -7,10 +7,11 @@ import { PINS } from '../lib/pins.mjs';
 import { MODEL } from '../lib/agents/opencode.mjs';
 import { SLOTS } from '../lib/stack.mjs';
 import { MIN_FREE_GB, WARN_FREE_GB } from '../lib/doctor.mjs';
+import { benchDocs, decision0048 } from './helpers.mjs';
 
 const read = (rel) => fs.readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-const README = read('../README.md');
-const ADR = read('../../docs/decisions/0048-a-benchmark-harness-for-adam-coder-and-opencode.md');
+const README = benchDocs();
+const ADR = decision0048();
 
 test('the README names the pins that bench/pins.json holds', () => {
   assert.ok(README.includes(`${PINS.coder.image}:${PINS.coder.tag}@${PINS.coder.digest.slice(0, 11)}`));
