@@ -914,6 +914,56 @@ async fn indexing_past_the_wait_gives_a_partial_result_and_the_next_call_finds_t
 }
 
 #[tokio::test]
+async fn a_wait_is_not_ended_by_an_empty_publication_made_while_the_server_works() {
+    // What the CI image job saw of rust-analyzer and gopls: the server is quiet long enough to count
+    // as ready (`SETTLE`, 300 ms), its work begins after that (600 ms here), it publishes an empty set
+    // for the file while it works (900 ms), and the real set when the work is over (3 s; the work ends
+    // at 3.1 s). A call with a long `wait` answered at about 1.2 s with "no errors", under "still
+    // indexing".
+    let lsp = Lsp::new(json!({
+        "progress_delay_ms": 600,
+        "progress_ms": 2500,
+        "empty_diagnostics_after_ms": 900,
+        "real_diagnostics_after_ms": 3000,
+        "diagnostics": [diag(1, 0, 0, "found after indexing")]
+    }))
+    .await;
+    rust_project(&lsp);
+    let out = lsp
+        .diagnostics(json!({"path": "src/lib.rs", "wait": 60}))
+        .await;
+    assert!(!out.is_error, "{}", out.content);
+    assert!(
+        out.content.contains("found after indexing") && !out.content.contains("still indexing"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
+async fn what_a_server_published_while_it_worked_is_not_final_when_the_work_ends() {
+    // The empty set comes at 900 ms, in the work (600 ms to 4.1 s); the real one is 400 ms after the
+    // work ends. The wait after the end of the work (`FIRST_PUBLISH_GRACE`) is for that one.
+    let lsp = Lsp::new(json!({
+        "progress_delay_ms": 600,
+        "progress_ms": 3500,
+        "empty_diagnostics_after_ms": 900,
+        "real_diagnostics_after_ms": 4500,
+        "diagnostics": [diag(1, 0, 0, "late")]
+    }))
+    .await;
+    rust_project(&lsp);
+    let out = lsp
+        .diagnostics(json!({"path": "src/lib.rs", "wait": 60}))
+        .await;
+    assert!(
+        out.content.contains("late") && !out.content.contains("still indexing"),
+        "{}",
+        out.content
+    );
+}
+
+#[tokio::test]
 async fn a_server_that_reports_its_status_is_not_ready_until_it_says_it_is_quiescent() {
     // Not a `$/progress` in sight: only `experimental/serverStatus`, as rust-analyzer says it. The
     // "not quiescent" is sent 600 ms after `initialized` (longer than `SETTLE`), so the call below

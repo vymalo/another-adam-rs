@@ -141,6 +141,11 @@ struct Live {
 struct Published {
     items: Vec<Value>,
     seq: u64,
+    /// When it arrived.
+    at: Instant,
+    /// The server was working (indexing) when it arrived: rust-analyzer publishes an empty set
+    /// before it has looked at the file, so such a word is not final.
+    during_work: bool,
 }
 
 /// The most progress tokens held open at once: a server that opens more has the oldest forgotten.
@@ -242,9 +247,15 @@ impl Shared {
             .with(|state| state.published.remove(&normal_uri(uri)));
     }
 
-    /// Wait for `publishDiagnostics` of `uri` after the count was `seen`: the first one within
-    /// `first`, then until none comes for [`PUBLISH_SETTLE`]; all of it before `deadline`. What was
-    /// published last is the result (`None` when nothing was).
+    /// Wait for `publishDiagnostics` of `uri` after the count was `seen`, until `deadline` at most.
+    ///
+    /// The wait ends early only when the server is not working (no progress open, quiescent when
+    /// it says so) and has been quiet for [`SETTLE`], and then: a publication made while it was not
+    /// working and after its last work is taken when no newer one comes for [`PUBLISH_SETTLE`]; none,
+    /// or only one made while it was working or before work that came after it (an empty set before
+    /// it has looked at the file), is waited for `first`
+    /// more, counted from the end of the work. While it is working the wait is the whole `deadline`.
+    /// The result is what was published last (`None` when nothing newer than `seen` was).
     async fn wait_published(
         &self,
         uri: &str,
@@ -254,56 +265,37 @@ impl Shared {
     ) -> Option<Vec<Value>> {
         let mut rx = self.changed.subscribe();
         let begun = Instant::now();
-        let mut last_seq = seen;
-        let mut last_at: Option<Instant> = None;
         loop {
-            let seq = self.published_seq(uri);
-            if seq > last_seq {
-                last_seq = seq;
-                last_at = Some(Instant::now());
-            }
+            let (working, last_event, publication) = self.live.with(|live| {
+                (
+                    self.working(live),
+                    live.last_event,
+                    live.published
+                        .get(&normal_uri(uri))
+                        .filter(|p| p.seq > seen)
+                        .map(|p| (p.at, p.during_work, p.items.clone())),
+                )
+            });
             let now = Instant::now();
-            let give_up = match last_at {
-                // Something came: done when it was quiet for the settle time.
-                Some(at) => at + PUBLISH_SETTLE,
-                None => (begun + first).min(deadline),
-            };
-            let give_up = give_up.min(deadline);
-            if now >= give_up {
-                return if seq > seen {
-                    self.published(uri).1
-                } else {
-                    None
+            let give_up = if working {
+                deadline
+            } else {
+                let quiet = last_event.map_or(begun, |e| (e + SETTLE).max(begun));
+                // Final: made while it was not working, and after the last it did.
+                let ends = match &publication {
+                    Some((at, false, _)) if last_event.is_none_or(|e| e <= *at) => {
+                        *at + PUBLISH_SETTLE
+                    }
+                    _ => last_event.map_or(begun, |e| e.max(begun)) + first,
                 };
+                ends.max(quiet).min(deadline)
+            };
+            if now >= give_up {
+                return publication.map(|(_, _, items)| items);
             }
             tokio::select! {
                 _ = rx.changed() => {}
                 () = tokio::time::sleep_until(give_up.into()) => {}
-            }
-        }
-    }
-    /// Wait, while the server is still indexing, for a publication of `uri` newer than `seen`: the
-    /// newer one when it comes, the last one it made when indexing ends first (that word is then
-    /// final), and that same last word at `deadline`. A publication that arrived while the server
-    /// was indexing is not final — rust-analyzer publishes an empty set before it has looked at the
-    /// file, and taking it then reports a broken file as clean.
-    async fn wait_past_indexing(
-        &self,
-        uri: &str,
-        seen: u64,
-        deadline: Instant,
-    ) -> Option<Vec<Value>> {
-        let mut rx = self.changed.subscribe();
-        loop {
-            if self.published_seq(uri) > seen || !self.indexing() {
-                return self.published(uri).1;
-            }
-            if Instant::now() >= deadline {
-                return self.published(uri).1;
-            }
-            tokio::select! {
-                _ = rx.changed() => {}
-                () = tokio::time::sleep_until(deadline.into()) => {}
             }
         }
     }
@@ -350,8 +342,16 @@ impl Peer for Shared {
                 self.live.with(|live| {
                     live.counter += 1;
                     let seq = live.counter;
-                    live.published
-                        .insert(normal_uri(uri), Published { items, seq });
+                    let during_work = self.working(live);
+                    live.published.insert(
+                        normal_uri(uri),
+                        Published {
+                            items,
+                            seq,
+                            at: Instant::now(),
+                            during_work,
+                        },
+                    );
                     while live.published.len() > MAX_OPEN_FILES {
                         let Some(oldest) = live
                             .published
@@ -1140,43 +1140,27 @@ impl Gate<'_> {
                 other => Err(other),
             };
         }
-        let indexing = server.indexing();
         // A file that changed (or was never published) is waited for; one that is as it was has
-        // what the server said last. **Unless the server is still indexing**: a publication that
-        // arrived while it was (an empty one above all) is not final — rust-analyzer publishes an
-        // empty set before it has looked at the file, and taking it then reports a broken file as
-        // clean. Wait for a newer one, up to the deadline.
+        // what the server said last. **Unless the server is working**: a publication that arrived
+        // while it was (an empty one above all) is not final, and the server may begin to work
+        // while this call waits — rust-analyzer publishes an empty set before it has looked at the
+        // file, and taking it then reports a broken file as clean. [`Shared::wait_published`] ends
+        // only when the server is quiet, or at `deadline`.
         let (seq, stored) = server.shared.published(target_uri);
-        if !sent.target_changed && seq > 0 {
-            if !indexing {
-                return Ok(Diagnostics::Items(stored.unwrap_or_default()));
-            }
-            // Still indexing: what it published so far (an empty set, above all) is not final.
-            let waited = deadline.saturating_duration_since(Instant::now());
-            return Ok(
-                match server
-                    .shared
-                    .wait_past_indexing(target_uri, seq, deadline)
-                    .await
-                {
-                    Some(items) => Diagnostics::Items(items),
-                    None => Diagnostics::Nothing(waited),
-                },
-            );
+        let unchanged = !sent.target_changed && seq > 0;
+        if unchanged && !server.indexing() {
+            return Ok(Diagnostics::Items(stored.unwrap_or_default()));
         }
-        let first = if indexing {
-            deadline.saturating_duration_since(Instant::now())
-        } else {
-            FIRST_PUBLISH_GRACE
-        };
-        let waited = first.min(deadline.saturating_duration_since(Instant::now()));
+        let seen = if unchanged { seq } else { before_seq };
+        let waited = FIRST_PUBLISH_GRACE.min(deadline.saturating_duration_since(Instant::now()));
         Ok(
             match server
                 .shared
-                .wait_published(target_uri, before_seq, first, deadline)
+                .wait_published(target_uri, seen, FIRST_PUBLISH_GRACE, deadline)
                 .await
             {
                 Some(items) => Diagnostics::Items(items),
+                None if unchanged => Diagnostics::Items(stored.unwrap_or_default()),
                 None => Diagnostics::Nothing(waited),
             },
         )
