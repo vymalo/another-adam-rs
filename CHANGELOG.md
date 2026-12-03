@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.15.0](https://github.com/vymalo/another-adam-rs/compare/v0.14.0...v0.15.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **model:** provider offers for DeepInfra, OpenRouter and Together, MODEL_PROVIDER (ADR 0098 D6) ([#775](https://github.com/vymalo/another-adam-rs/issues/775))
+* **model:** prompt-statement/v1 entries use {user, binding}; adam_model::PromptStatement::new takes (user, binding); signing settings, the signing feature, the coder-signed image and run-signer no longer exist.
+
+### Features
+
+* **bench:** cache hit rate and cost per wire, and the wire is the config's (ADR 0097 W7) ([#778](https://github.com/vymalo/another-adam-rs/issues/778)) ([61c2944](https://github.com/vymalo/another-adam-rs/commit/61c2944892616473e8fddafaba960fe57f3f6427))
+* **deploy:** chart values for the urgency settings (ADR 0098) ([#777](https://github.com/vymalo/another-adam-rs/issues/777)) ([654672a](https://github.com/vymalo/another-adam-rs/commit/654672a1e5be583bfa4bf7259bf99b90e93a6e4b))
+* **memory:** one main process per memory folder, and MongoDB keeps every retired lesson ([#780](https://github.com/vymalo/another-adam-rs/issues/780)) ([19bce49](https://github.com/vymalo/another-adam-rs/commit/19bce492951a3355e6376fc24a34b996a2e8ceda))
+* **model-openai:** provider batch on the Chat Completions wire (ADR 0098) ([#781](https://github.com/vymalo/another-adam-rs/issues/781)) ([92ae8a5](https://github.com/vymalo/another-adam-rs/commit/92ae8a5635b8881bb47e46491571ed0a77da26ee))
+* **model:** provider offers for DeepInfra, OpenRouter and Together, MODEL_PROVIDER (ADR 0098 D6) ([#775](https://github.com/vymalo/another-adam-rs/issues/775)) ([fcda4eb](https://github.com/vymalo/another-adam-rs/commit/fcda4ebced1cf5cc720382bea84e3f8b88d17757))
+* **model:** send the person's signed prompt on every model call, retire the run signer ([#769](https://github.com/vymalo/another-adam-rs/issues/769)) ([6e22f1f](https://github.com/vymalo/another-adam-rs/commit/6e22f1fb23b8856b9bc68a278308ffa9fc13ddca))
+
+
+### Bug Fixes
+
+* **coder:** keep a run call chain under the worker stack; the coverage runtime variable in the hook test ([#774](https://github.com/vymalo/another-adam-rs/issues/774)) ([0352b4a](https://github.com/vymalo/another-adam-rs/commit/0352b4afff07c3fcc17033cd1db75707127a405a))
+* **model-openai:** a streamed tool call keeps the provider's extra_content (thought_signature) ([#772](https://github.com/vymalo/another-adam-rs/issues/772)) ([d3d8fb9](https://github.com/vymalo/another-adam-rs/commit/d3d8fb97f456c02e8d17a0d506b7433044d5d7e4))
+* **store:** gc_body never collects the generation the run's head names ([#773](https://github.com/vymalo/another-adam-rs/issues/773)) ([ece0746](https://github.com/vymalo/another-adam-rs/commit/ece0746fa460ca8e771c740c6a9f5af00b1e072b))
+
+
+### Documentation
+
+* **adam-otel:** say the crate exports metrics and logs as well as spans ([#771](https://github.com/vymalo/another-adam-rs/issues/771)) ([b56d8df](https://github.com/vymalo/another-adam-rs/commit/b56d8dfcfacbc633aaadd080cd5785ca3cd7dc1a))
+
+
+### Tests
+
+* **memory:** the stronger tests for Memory, SiMemory and Evidence (ADR 0095 T6) ([#776](https://github.com/vymalo/another-adam-rs/issues/776)) ([7f4007c](https://github.com/vymalo/another-adam-rs/commit/7f4007c99aa11e33d33f2f5c3f48aa0279295b57))
+* **store-sqlite:** run the two one-process checks in sequence, so no fork holds the lock ([#782](https://github.com/vymalo/another-adam-rs/issues/782)) ([43a840d](https://github.com/vymalo/another-adam-rs/commit/43a840d2e09a07a1ab0f67661927d6856b833b82))
+* **store:** the old race cases take Load, and the duplicates go (ADR 0095 T7) ([#779](https://github.com/vymalo/another-adam-rs/issues/779)) ([a845046](https://github.com/vymalo/another-adam-rs/commit/a8450460c6c320c64af0054b474e15ac3607e8d8))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-5da3b6c ([d398bd7](https://github.com/vymalo/another-adam-rs/commit/d398bd7eca9f2729ed5a82bfed97e890238bf813))
+* **deploy:** bump coder to sha-6e22f1f ([386d333](https://github.com/vymalo/another-adam-rs/commit/386d333de6638af39f5393ebf54616faef14f3ad))
+* **deploy:** bump coder to sha-7f4007c ([021a59d](https://github.com/vymalo/another-adam-rs/commit/021a59dd79834a1cf3331666bfb6ab4b56ae0ddf))
+* **deploy:** bump coder to sha-966e7c8 ([2cfe7d5](https://github.com/vymalo/another-adam-rs/commit/2cfe7d51ed5b46860d64a0f9f30df56437ec06a2))
+* **deploy:** bump coder to sha-b56d8df ([d3a35bc](https://github.com/vymalo/another-adam-rs/commit/d3a35bc41b3877a0059d6ad01dc74ebee692882e))
+* **deploy:** bump coder to sha-d3d8fb9 ([840190a](https://github.com/vymalo/another-adam-rs/commit/840190a0e5b5790c24343321d95c6a9a7fc39523))
+
 ## [0.14.0](https://github.com/vymalo/another-adam-rs/compare/v0.13.0...v0.14.0) (2026-12-03)
 
 
