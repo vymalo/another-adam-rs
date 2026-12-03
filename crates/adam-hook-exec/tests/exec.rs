@@ -280,6 +280,16 @@ fn another_protocol_fails_the_start() {
     assert_eq!(error.class(), ErrorClass::Invalid);
 }
 
+/// The one variable the program makes for itself when it is built with coverage
+/// (`cargo llvm-cov`, `-C instrument-coverage`): compiler-rt's profile runtime, which runs when the
+/// program starts, calls `setenv("__LLVM_PROFILE_RT_INIT_ONCE", ...)` in its own process (to truncate
+/// the profile file once, however many programs it starts). The adapter does not pass it: the child
+/// is spawned after `env_clear`, and the runtime sets it in the child itself, before the program
+/// reads its environment. *Verified 2026-12-03* in `truncateCurrentFile` of
+/// <https://raw.githubusercontent.com/llvm/llvm-project/main/compiler-rt/lib/profile/InstrProfilingFile.c>,
+/// reached from `__llvm_profile_initialize` and `parseAndSetFilename`. Nothing else is tolerated.
+const COVERAGE_RUNTIME_VAR: &str = "__LLVM_PROFILE_RT_INIT_ONCE";
+
 #[test]
 fn the_child_sees_only_the_safe_variables() {
     let dir = tempfile::tempdir().unwrap();
@@ -305,13 +315,15 @@ fn the_child_sees_only_the_safe_variables() {
         Some("yes"),
         "the configuration's variables reach the program"
     );
-    // Nothing else reaches it: every variable is a safe one or one the configuration added. This
-    // is the assertion that fails when `env_clear` is removed, not a single absent name.
+    // Nothing else reaches it: every variable is a safe one, one the configuration added, or the
+    // one the program's own coverage runtime makes (`COVERAGE_RUNTIME_VAR`). This is the assertion
+    // that fails when `env_clear` is removed, not a single absent name.
     for name in vars.keys() {
         assert!(
             SAFE_VARS.contains(&name.as_str())
                 || name == "ADAM_HOOK_TEST_ENV"
-                || name == "ADAM_HOOK_TEST_ADDED",
+                || name == "ADAM_HOOK_TEST_ADDED"
+                || name == COVERAGE_RUNTIME_VAR,
             "the child inherited {name}: {vars:?}"
         );
     }
