@@ -33,7 +33,7 @@ store alone (the one table the feature needs is still in the schema, below).
 * `PgStore::from_pool(pool)`: reuse your application's `deadpool_postgres::Pool`.
 * `PgStore::with_table_prefix(prefix)`: table-name prefix (default `adam_`,
   only `[a-z0-9_]`, at most 40 characters).
-* `PgStore::pool()`, `SCHEMA_VERSION` (13), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
+* `PgStore::pool()`, `SCHEMA_VERSION` (14), `MIN_SERVER_VERSION_NUM` (`180000`: `migrate()` refuses an older server).
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and the state is the largest column, so a `RETURNING` that echoed it would parse it back on
   every transition. `load_run`, `load_head`, the claim, `open_run_for_conversation` and the listings
@@ -46,7 +46,7 @@ store alone (the one table the feature needs is still in the schema, below).
   a parent check) does not pay for the largest column.
 * `load_head` is the same one-statement read as `load_run` (the `served` column), never a body row
   (`Runtime::view` is one `lease_until` + one `load_head`). `body_list` reads one
-  generation in order; `gc_body` collects superseded generations older than its cutoff. **A `Store`
+  generation in order; `gc_body` collects superseded generations older than its cutoff, never the one the run's head names (schema version 14, whatever `keep` it is given). **A `Store`
   wrapper must forward `load_head`** (as it must forward `keeps_bodies`, `body_list` and
   `gc_body`): the trait default calls the wrapper's `load_run`, so a view through a wrapper that
   does not delegate silently reads the whole state and loses the head. The wrappers in

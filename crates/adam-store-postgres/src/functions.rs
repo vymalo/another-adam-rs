@@ -593,8 +593,11 @@ fn gc_body(p: &str, runs: &str, body: &str) -> String {
          DECLARE
              v_gone bigint;
          BEGIN
+             -- the generation the head names is never collected, whatever `in_keep` is
              IF NOT EXISTS (SELECT 1 FROM {body} c
                              WHERE c.run_id = in_run AND c.generation <> in_keep
+                               AND c.generation::text IS DISTINCT FROM
+                                   (SELECT r.head->'body'->>'generation' FROM {runs} r WHERE r.id = in_run)
                                AND c.written_at < in_before) THEN
                  RETURN 0;
              END IF;
@@ -603,7 +606,10 @@ fn gc_body(p: &str, runs: &str, body: &str) -> String {
                  RETURN 0;
              END IF;
              DELETE FROM {body} b
-              WHERE b.run_id = in_run AND b.generation <> in_keep AND b.written_at < in_before;
+              WHERE b.run_id = in_run AND b.generation <> in_keep
+                AND b.generation::text IS DISTINCT FROM
+                    (SELECT r.head->'body'->>'generation' FROM {runs} r WHERE r.id = in_run)
+                AND b.written_at < in_before;
              GET DIAGNOSTICS v_gone = ROW_COUNT;
              RETURN v_gone;
          END

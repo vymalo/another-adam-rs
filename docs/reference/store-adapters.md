@@ -84,7 +84,8 @@ delta win holds across every commit of a v5 run: a failed transition writes the 
 rows, and the next split appends. A commit with `head: None` leaves the stored head and its
 `head_version` alone — the runtime passes the head for a delivery, a cancel and a park, so `None` is
 only a v4 commit (a process of the expand release) or a refused-split demotion (which writes the
-whole v4 state and no head). `load_head` is the observer's read
+whole v4 state and no head). `gc_body` never collects the generation the run's head names, whatever `keep` it is given, so a head
+never names rows that are gone (PostgreSQL schema version 14). `load_head` is the observer's read
 (`Runtime::view`). MongoDB answers it with one **projected** `find_one` that carries the head and the
 record's own fields, never `state`; PostgreSQL with one `SELECT` of the `served` column, a virtual
 generated column of the runs table (schema version 8, ADR 0082) whose expression is

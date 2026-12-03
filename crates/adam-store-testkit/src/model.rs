@@ -637,8 +637,14 @@ impl Model {
                     && self.caps.bodies
                     && let Some(r) = self.runs.get_mut(run)
                 {
+                    // The generation the head names is never collected, whatever `keep` says.
+                    let named = r
+                        .head
+                        .as_ref()
+                        .and_then(|(head, _)| adam_core::head_body(head))
+                        .map(|(generation, _)| generation);
                     r.rows.retain(|g, rows| {
-                        if g == keep {
+                        if g == keep || Some(*g) == named {
                             true
                         } else {
                             deleted += rows.len() as u64;

@@ -1559,6 +1559,58 @@ pub async fn run_skewed(store: DynStore, caps: Caps, mode: Mode, test_name: &str
     run_cases(store, caps, mode, test_name, skew, cases).await;
 }
 
+/// Run one fixed sequence of operations against the model and the adapter: a regression case that
+/// does not depend on the seed machinery (the generator may change; the sequence does not).
+///
+/// # Panics
+///
+/// When the adapter and the model disagree.
+pub async fn run_fixed(store: DynStore, caps: Caps, mode: Mode, name: &str, ops: &[Op]) {
+    store.migrate().await.expect("migrate");
+    if let Err(f) = run_case(&store, caps, mode, 1, ops, &Skew::none()).await {
+        panic!(
+            "{name}: the adapter disagrees with the model\n{}",
+            f.message
+        );
+    }
+}
+
+/// The shrunk sequence of seed 12795008526200240615 (CI, `main` 966e7c81): a body written, a
+/// compaction to a new generation, a collection of every other generation, then the first
+/// write resent. The model keeps the generation the collection spared; the resend of a commit that
+/// lost its compare-and-swap must not bring back a row of the generation it named.
+#[must_use]
+pub fn body_gc_then_retry() -> Vec<Op> {
+    let commit = |run, ver, body| Op::Commit {
+        run,
+        ver,
+        status: 0,
+        wake: None,
+        state: 0,
+        keyed: false,
+        blobs: vec![],
+        body,
+    };
+    vec![
+        commit(0, 0, None),
+        Op::Create {
+            reuse: None,
+            agent: 0,
+            conv: None,
+            status: 0,
+            wake: None,
+            parent: None,
+            state: 0,
+        },
+        commit(0, 0, None),
+        commit(2, 0, Some((false, 0))),
+        commit(0, 4, Some((false, 0))),
+        commit(0, 0, Some((true, 0))),
+        Op::GcBody(0, 0, true),
+        Op::Retry(13),
+    ]
+}
+
 /// The most sequences a skew profile runs unless `ADAM_TEST_SKEW_CASES` asks for more: a quarter
 /// of the main job's 4096 (each skew mutation of T3a was caught at 256).
 pub const MAX_SKEW_CASES: u64 = 1024;
@@ -1675,6 +1727,20 @@ macro_rules! store_properties {
                 caps,
                 $crate::properties::Mode::Main,
                 "store_agrees_with_the_model",
+            )
+            .await;
+        }
+
+        #[tokio::test]
+        async fn store_agrees_with_the_model_on_a_body_collected_then_retried() {
+            let Some(store) = $make().await else { return };
+            let caps = $crate::properties::caps_of(&store, $leases);
+            $crate::properties::run_fixed(
+                store,
+                caps,
+                $crate::properties::Mode::Main,
+                "store_agrees_with_the_model_on_a_body_collected_then_retried",
+                &$crate::properties::body_gc_then_retry(),
             )
             .await;
         }

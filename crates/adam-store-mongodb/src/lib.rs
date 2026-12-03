@@ -2157,9 +2157,9 @@ impl MongoStore {
     }
 
     /// Delete the body generations of `run` other than `keep_generation` that were written before
-    /// `before`, and return how many rows went. The generation a commit names is never collected,
-    /// however old it is; a superseded one is collected by the next commit of the run, with a
-    /// one-hour grace.
+    /// `before`, and return how many rows went. The generation the run's head names is never
+    /// collected, however old it is and whatever `keep_generation` says; a superseded one is
+    /// collected by the next commit of the run, with a one-hour grace.
     ///
     /// Exposed so a test (or an operator) can collect with an explicit cutoff: the grace is a
     /// constant of the commit path, not a value a caller has to guess.
@@ -2169,11 +2169,26 @@ impl MongoStore {
         keep_generation: Uuid,
         before: Timestamp,
     ) -> StoreResult<u64> {
+        // The generation the run's head names is never collected, whatever `keep_generation` is:
+        // a head must not name rows that are gone (an append after it would write nothing and
+        // succeed). The head is read first: the document that names a generation is the run's.
+        let head = self
+            .runs
+            .find_one(doc! { "_id": uuid(run) })
+            .projection(doc! { "head": 1 })
+            .await
+            .map_err(classify)?;
+        let mut keep = vec![generation_uuid(keep_generation)];
+        if let Some(Bson::Document(head)) = head.as_ref().and_then(|d| d.get("head"))
+            && let Some((named, _)) = head_body(&bson_to_json(&Bson::Document(head.clone()))?)
+        {
+            keep.push(generation_uuid(named));
+        }
         let deleted = self
             .body
             .delete_many(doc! {
                 "run_id": uuid(run),
-                "generation": { "$ne": generation_uuid(keep_generation) },
+                "generation": { "$nin": keep },
                 "written_at": { "$lt": date(before) },
             })
             .await

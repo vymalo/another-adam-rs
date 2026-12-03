@@ -143,7 +143,10 @@ use uuid::Uuid;
 ///   `commit_run` takes the first row's index (`in_body_from`), so a commit sends only the rows
 ///   after the run's body length, and answers `need_rows` to a hint that was too high. No table
 ///   changes.
-pub const SCHEMA_VERSION: i32 = 13;
+/// * 14: `gc_body` never collects the generation the run's head names, whatever `keep` it is
+///   given (the function only; no table changes). A head no longer names rows that a collection
+///   removed, so an append after it cannot succeed with rows missing.
+pub const SCHEMA_VERSION: i32 = 14;
 
 /// The oldest server [`Store::migrate`] accepts, as PostgreSQL's `server_version_num`: 18.0, the
 /// floor of [ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md)
@@ -2930,9 +2933,9 @@ mod tests {
     /// fixture: a start on a current schema runs no DDL, so such a change would never reach a
     /// database (ADR 0082, decision 10).
     #[test]
-    fn the_statements_equal_the_version_13_fixture() {
+    fn the_statements_equal_the_version_14_fixture() {
         assert_eq!(
-            SCHEMA_VERSION, 13,
+            SCHEMA_VERSION, 14,
             "a new version gets a fixture of its own"
         );
         let sql = Sql::new("adam_");
@@ -2941,16 +2944,16 @@ mod tests {
             "the fixture must hold the whole migration"
         );
         let mut generated = String::from(
-            "-- The schema version 13 that adam-store-postgres emits.\n\
-             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_13_fixture\n",
+            "-- The schema version 14 that adam-store-postgres emits.\n\
+             -- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_14_fixture\n",
         );
         generated.push_str(&sql.migrate.join(";\n\n"));
         generated.push_str(";\n");
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v13.sql");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/schema-v14.sql");
         if std::env::var_os("ADAM_WRITE_FIXTURE").is_some() {
             std::fs::write(path, &generated).expect("write the fixture");
         }
-        let fixture = include_str!("../tests/fixtures/schema-v13.sql");
+        let fixture = include_str!("../tests/fixtures/schema-v14.sql");
         assert_eq!(
             normalise(&(sql.migrate.join("; ") + ";")),
             normalise(fixture)

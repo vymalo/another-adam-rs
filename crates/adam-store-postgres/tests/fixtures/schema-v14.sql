@@ -1,5 +1,5 @@
--- The schema version 13 that adam-store-postgres emits.
--- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_13_fixture
+-- The schema version 14 that adam-store-postgres emits.
+-- Regenerate with ADAM_WRITE_FIXTURE=1 cargo test -p adam-store-postgres --lib the_statements_equal_the_version_14_fixture
 CREATE TABLE IF NOT EXISTS adam_meta (
                     key   TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -695,8 +695,11 @@ CREATE OR REPLACE FUNCTION adam_gc_body(
          DECLARE
              v_gone bigint;
          BEGIN
+             -- the generation the head names is never collected, whatever `in_keep` is
              IF NOT EXISTS (SELECT 1 FROM adam_body c
                              WHERE c.run_id = in_run AND c.generation <> in_keep
+                               AND c.generation::text IS DISTINCT FROM
+                                   (SELECT r.head->'body'->>'generation' FROM adam_runs r WHERE r.id = in_run)
                                AND c.written_at < in_before) THEN
                  RETURN 0;
              END IF;
@@ -705,7 +708,10 @@ CREATE OR REPLACE FUNCTION adam_gc_body(
                  RETURN 0;
              END IF;
              DELETE FROM adam_body b
-              WHERE b.run_id = in_run AND b.generation <> in_keep AND b.written_at < in_before;
+              WHERE b.run_id = in_run AND b.generation <> in_keep
+                AND b.generation::text IS DISTINCT FROM
+                    (SELECT r.head->'body'->>'generation' FROM adam_runs r WHERE r.id = in_run)
+                AND b.written_at < in_before;
              GET DIAGNOSTICS v_gone = ROW_COUNT;
              RETURN v_gone;
          END
@@ -802,6 +808,6 @@ CREATE OR REPLACE FUNCTION adam_memory_retire(
          END
          $fn$;
 
-INSERT INTO adam_meta (key, value) VALUES ('schema_version', '13')
+INSERT INTO adam_meta (key, value) VALUES ('schema_version', '14')
              ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
               WHERE adam_meta.value::INT < EXCLUDED.value::INT;

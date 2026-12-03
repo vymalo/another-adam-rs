@@ -93,7 +93,7 @@ commit, the other name at a journal position, the id of a duplicate create).
 
 A body row another attempt wrote is adopted when its message is the one this attempt would write,
 taken over when it is older than the five-minute orphan grace, and a live different row is a
-`Conflict`. `gc_body` and `purge_finished` collect the rest.
+`Conflict`. `gc_body` and `purge_finished` collect the rest; `gc_body` never collects the generation the run's head names, whatever `keep` it is given.
 
 ## Schema and versions
 

@@ -678,7 +678,9 @@ impl Sql {
                 "SELECT idx, message FROM {body} WHERE run_id = ?1 AND generation = ?2 ORDER BY idx"
             ),
             gc_body: format!(
-                "DELETE FROM {body} WHERE run_id = ?1 AND generation <> ?2 AND written_at < ?3"
+                "DELETE FROM {body} WHERE run_id = ?1 AND generation <> ?2 AND written_at < ?3
+                   AND generation IS NOT (SELECT json_extract(head, '$.body.generation')
+                                           FROM {runs} WHERE id = ?1 AND json_valid(head))"
             ),
             put_blob: format!(
                 "INSERT INTO {blob} (digest, bytes, size, created_at)
