@@ -31,6 +31,7 @@ that embeds adam can use it directly.
 | `.with_reasoning_summary(Option<ReasoningSummary>)` | ask for `reasoning.summary` (`auto`, `concise`, `detailed`): what a person reads of the reasoning; off by default |
 | `.with_profiles(ModelProfiles)`, `.with_context_window(alias, n)`, `.with_input_modalities(alias, m)` | what `ModelClient::profile`, `context_window` and `input_modalities` answer (ADR 0063, 0088) |
 | `.with_extra_roots(&ExtraRoots)` | `MODEL_CA_FILE` roots, beside the defaults |
+| `.with_background_window(BackgroundWindow)`, `.with_polling(Polling)` | background mode for a `ModelRequest::urgency` of `Deferred` (below), **off until the window is given** (`Soonest`, `TwoHours`, `EightHours`), and the poll backoff, deadline and retries. `.background_window()` reads it |
 | `PROVIDER` | `"openai"`: the vendor, as the chat client says it |
 | `ResponsesConfigError` | `= adam_model_http::HttpConfigError` |
 
@@ -85,7 +86,45 @@ object. `response.failed` and `error` end the stream with an error classed from 
 (`context_length_exceeded`, `rate_limit*`, `invalid_*` are the request's; the rest transient).
 A stream that ends with no terminal event is transient.
 
+## Background mode (ADR 0098, slice D2)
+
+`ModelClient::serves` lists the stream only, as before D2, until `.with_background_window(..)` adds `Background` on the
+Responses wire only (the chat client declares none), with the window (`2h` or `8h`; none for `soonest`) and
+`Retention::Temporary`, so `adam_model::resolve` can choose it and `MODEL_URGENCY_RETENTION=forbid` skips it.
+A request with `urgency: Deferred` is then served so; `Bulk` is refused with class `Unsupported`.
+
+| Call | What is sent |
+|---|---|
+| `complete`, `2h` or `8h` | `POST /responses` with `background: true` and `background_options.completion_window`, **no `stream`**, still `store: false`; then `GET /responses/{id}` after 2 s, doubling to 60 s (`Polling`), while `queued` or `in_progress`. A poll that fails with a retryable class is tried again (3 in a row) |
+| `complete`, `soonest` | the same, polled too |
+| `stream`, `2h` or `8h` | the same as `complete`: one `Finished`, no deltas (these windows cannot stream) |
+| `stream`, `soonest` | `stream: true`; a cut stream (transport, silence, an end with no terminal event) resumes with `GET /responses/{id}?stream=true&starting_after={last sequence_number}` (3 times), through the same assembler, so the pieces come once |
+| the deadline (window plus 10 minutes; 1 hour for `soonest`), a poll that keeps failing, **a dropped future or stream** | `POST /responses/{id}/cancel` (the answer is logged, never raised) |
+
+`failed` is classed by its error `code` as in a stream; `cancelled` is `Transient`; `incomplete` is a
+finish reason. The id the provider gives is checked (`[A-Za-z0-9_-]`) before it goes in a path. `background`
+and `background_options` join the members an extra body may not set. Every call (create, poll, resume,
+cancel) goes through `HttpEndpoint::request`, so credentials and request signing apply to each; a signer
+must accept `GET` and the `/cancel` path.
+
+The wait is **in process**: a crash or a parked run loses the poll, and a drop cancels the job. Parking on the
+job id, replaying a poll and submitting once are slice D3 (`ModelJobs`).
+
 ## Facts about the API
+
+*Verified 2026-12-03* against the [background guide](https://developers.openai.com/api/docs/guides/background):
+`background: true`; `background_options.completion_window` is `soonest` (the default), `2h` or `8h`; `2h` and
+`8h` omit `stream`, only the default window streams; keep polling `GET /v1/responses/{id}` while the status is
+`queued` or `in_progress`; `POST /v1/responses/{id}/cancel`; a stream resumes with the last event's
+`sequence_number` as `starting_after`, as `GET /v1/responses/{id}?stream=true&starting_after=42`; "Background
+mode temporarily stores response data even when you set `store` to `false` or use Zero Data Retention."; a
+response created without streaming cannot be streamed later. *Unverified*: that `starting_after` returns the
+events strictly after that number (the guide's wording is "resume"); that the discounted windows need the
+Standard service tier (ADR 0098's reading; the client sends no `service_tier`); that `cancel` takes an empty
+body (the guide's `curl` sends none); the exact status of a cancelled response and the `code`s of a failed
+one; that a gateway passes `background` and these paths through.
+
+Earlier facts follow.
 
 Verified 2026-11-29 against OpenAI's reference and guides, with the sources, on the
 [evidence page of ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md#slice-w2-the-facts-the-parser-was-written-from).
@@ -102,7 +141,8 @@ about 0.8 KiB.
 
 ## Tests
 
-`cargo test -p adam-model-responses`: `tests/conformance.rs` (the shared suite), `tests/wire.rs`
+`cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock: the status
+sequence, the bodies, the resume, the cancel on a deadline and on a drop, failures, `serves`), `tests/conformance.rs` (the shared suite), `tests/wire.rs`
 (stateless request, an encrypted item replayed byte for byte, items never reaching another model,
 wire or gateway, `incomplete`, failures in a stream, reasoning, images, a stable request, the
 journal bound) and unit tests of the client. No network, no database. `tests/wiremock_compose.rs`

@@ -17,7 +17,7 @@ use crate::ReasoningSummary;
 
 /// The members of a body that the runtime owns: `MODEL_EXTRA_BODY` may not set them. `store`,
 /// `include` and `previous_response_id` are the stateless contract (ADR 0097 decision 2).
-pub(crate) const RESERVED_BODY_KEYS: [&str; 9] = [
+pub(crate) const RESERVED_BODY_KEYS: [&str; 11] = [
     "model",
     "input",
     "instructions",
@@ -27,6 +27,8 @@ pub(crate) const RESERVED_BODY_KEYS: [&str; 9] = [
     "store",
     "include",
     "previous_response_id",
+    "background",
+    "background_options",
 ];
 
 /// What a client adds to every request beside the [`ModelRequest`] itself.
@@ -44,6 +46,8 @@ pub(crate) struct RequestOptions<'a> {
     /// Ask for a summary of the model's reasoning (`reasoning.summary`), which is what a person reads
     /// of it; absent asks for none.
     pub(crate) reasoning_summary: Option<ReasoningSummary>,
+    /// Run the call as a background response with this completion window (ADR 0098, slice D2).
+    pub(crate) background: Option<crate::BackgroundWindow>,
 }
 
 // ---------------------------------------------------------------- request --
@@ -124,6 +128,20 @@ pub(crate) fn build_request(
     reasoning_member(req, options, &mut members);
     members.insert("store".into(), json!(false));
     members.insert("include".into(), json!(["reasoning.encrypted_content"]));
+    if let Some(window) = options.background {
+        // Only the default window streams (background guide, *verified 2026-12-03*): a stream with
+        // `2h` or `8h` is a bug of the caller, never sent.
+        if stream && window != crate::BackgroundWindow::Soonest {
+            return Err(ModelError::invalid_request(format!(
+                "a background call with the {window} window cannot stream"
+            )));
+        }
+        members.insert("background".into(), json!(true));
+        members.insert(
+            "background_options".into(),
+            json!({"completion_window": window.as_str()}),
+        );
+    }
     if stream {
         members.insert("stream".into(), json!(true));
     }
@@ -370,6 +388,52 @@ pub(crate) fn parse_completion(body: &[u8]) -> Result<ModelResponse, ModelError>
         return Err(from_error_object(&value));
     }
     parse_response(&value)
+}
+
+/// A background response as the API first answers it, or as a poll does: its id and the object.
+pub(crate) struct Job {
+    pub(crate) id: String,
+    pub(crate) value: Value,
+}
+
+impl Job {
+    /// Whether the response is still being made (`queued` or `in_progress`): poll again.
+    pub(crate) fn pending(&self) -> bool {
+        matches!(
+            self.value.get("status").and_then(Value::as_str),
+            Some("queued" | "in_progress")
+        )
+    }
+}
+
+/// Whether `id` is safe to put in a URL path: a provider's id is data, never a path.
+pub(crate) fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 256
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// Read the body of a create or a retrieve of a background response.
+pub(crate) fn parse_job(body: &[u8]) -> Result<Job, ModelError> {
+    let value: Value = serde_json::from_slice(body).map_err(|e| {
+        if e.is_eof() {
+            ModelError::transient("response body ended early").with_source(e)
+        } else {
+            ModelError::protocol("response is not JSON").with_source(e)
+        }
+    })?;
+    if value.get("status").is_none() && value.get("error").is_some_and(|e| !e.is_null()) {
+        return Err(from_error_object(&value));
+    }
+    let id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| valid_id(id))
+        .ok_or_else(|| ModelError::protocol("a background response came without a usable id"))?
+        .to_owned();
+    Ok(Job { id, value })
 }
 
 /// Read a response object (a body, or the `response` of a stream's terminal event).
@@ -835,6 +899,13 @@ impl Assembler {
         let value = call.value();
         self.announced.insert(value.id.clone());
         out.push(ModelDelta::ToolCallComplete(value));
+    }
+
+    /// The finished response, kept: a stream cut and resumed asks again after each segment.
+    pub(crate) fn finished(&self) -> Result<ModelResponse, ModelError> {
+        self.terminal.clone().ok_or_else(|| {
+            ModelError::transient("stream ended without response.completed or response.incomplete")
+        })
     }
 
     /// The calls of the finished response that were never announced while they streamed.

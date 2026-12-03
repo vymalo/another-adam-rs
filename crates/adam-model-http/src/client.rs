@@ -78,6 +78,27 @@ pub struct Post<'a> {
     pub headers: &'a BTreeMap<String, String>,
 }
 
+/// The HTTP method of a call on an endpoint: closed, because a model endpoint has no other (a
+/// background response is read with a `GET`, started and cancelled with a `POST`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// Read: the call has no body, and none is sent or signed over.
+    Get,
+    /// Write: the body is sent as JSON.
+    Post,
+}
+
+impl Method {
+    /// The word a credential provider and a signature name the method by.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+        }
+    }
+}
+
 impl HttpEndpoint {
     /// Build the client. Validates the URL and the headers; makes no network call.
     ///
@@ -193,13 +214,35 @@ impl HttpEndpoint {
     ///
     /// A classed [`ModelError`].
     pub async fn post(&self, post: Post<'_>) -> Result<reqwest::Response, ModelError> {
-        let body = Bytes::copy_from_slice(post.body);
+        self.request(Method::Post, "", post).await
+    }
+
+    /// [`post`](Self::post) for another call on the same endpoint: `method` on the endpoint's URL
+    /// followed by `suffix` (`/resp_1`, `/resp_1/cancel`, `/resp_1?stream=true&starting_after=7`),
+    /// with the same credentials, signing, `401` retry and status mapping. The caller makes sure
+    /// `suffix` holds nothing a provider gave it unchecked. A [`Method::Get`] sends no body and no
+    /// `Content-Type`; `post.body` is ignored for it.
+    ///
+    /// # Errors
+    ///
+    /// A classed [`ModelError`].
+    pub async fn request(
+        &self,
+        method: Method,
+        suffix: &str,
+        post: Post<'_>,
+    ) -> Result<reqwest::Response, ModelError> {
+        let url = format!("{}{suffix}", self.url);
+        let body = match method {
+            Method::Get => Bytes::new(),
+            Method::Post => Bytes::copy_from_slice(post.body),
+        };
         let call_headers = request_headers(post.headers)?;
         let mut attempt = 0;
         let response = loop {
             let call = CredentialRequest {
-                method: "POST",
-                url: &self.url,
+                method: method.as_str(),
+                url: &url,
                 attempt,
                 run: post.run,
                 prompt_statement: post.prompt_statement,
@@ -208,11 +251,20 @@ impl HttpEndpoint {
             let credentials = self.credentials.headers(call).await?;
             let mut request = self
                 .http
-                .post(&self.url)
+                .request(
+                    match method {
+                        Method::Get => reqwest::Method::GET,
+                        Method::Post => reqwest::Method::POST,
+                    },
+                    &url,
+                )
                 .headers(call_headers.clone())
-                .headers(credential_headers(&credentials)?)
-                .header(CONTENT_TYPE, "application/json")
-                .body(body.clone());
+                .headers(credential_headers(&credentials)?);
+            if method == Method::Post {
+                request = request
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(body.clone());
+            }
             if post.streaming {
                 request = request.header(ACCEPT, "text/event-stream");
             } else {

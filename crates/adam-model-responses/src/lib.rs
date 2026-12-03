@@ -41,6 +41,7 @@
 
 #![warn(missing_docs)]
 
+mod background;
 mod wire;
 
 use std::collections::BTreeMap;
@@ -50,11 +51,12 @@ use std::time::Duration;
 
 use adam_model::{
     DynCredentials, InputModalities, Message, ModelClient, ModelDelta, ModelError, ModelProfile,
-    ModelProfiles, ModelRequest, ModelResponse, StaticBearer, Wire,
+    ModelProfiles, ModelRequest, ModelResponse, Serves, StaticBearer, Urgency, Wire,
 };
 pub use adam_model_http::{ExtraRoots, MAX_CA_FILE_BYTES, endpoint_for_logs};
 use adam_model_http::{HttpConfigError, HttpEndpoint, Post, Settings, read_body};
 use async_trait::async_trait;
+pub use background::{BackgroundWindow, Polling};
 use futures::stream::{BoxStream, StreamExt};
 use reqwest::header::HeaderValue;
 use secrecy::{ExposeSecret, SecretString};
@@ -144,6 +146,8 @@ pub struct ResponsesClient {
     context_windows: BTreeMap<String, u64>,
     input_modalities: BTreeMap<String, InputModalities>,
     profiles: Arc<ModelProfiles>,
+    background: Option<BackgroundWindow>,
+    polling: Polling,
 }
 
 impl fmt::Debug for ResponsesClient {
@@ -161,6 +165,7 @@ impl fmt::Debug for ResponsesClient {
             )
             .field("prompt_cache_key", &self.prompt_cache_key)
             .field("reasoning_summary", &self.reasoning_summary)
+            .field("background", &self.background)
             .field("context_windows", &self.context_windows)
             .field("input_modalities", &self.input_modalities)
             .field(
@@ -207,6 +212,8 @@ impl ResponsesClient {
             context_windows: BTreeMap::new(),
             input_modalities: BTreeMap::new(),
             profiles: Arc::default(),
+            background: None,
+            polling: Polling::default(),
         })
     }
 
@@ -295,7 +302,12 @@ impl ResponsesClient {
     }
 
     fn options(&self) -> wire::RequestOptions<'_> {
+        self.options_with(None)
+    }
+
+    fn options_with(&self, background: Option<BackgroundWindow>) -> wire::RequestOptions<'_> {
         wire::RequestOptions {
+            background,
             extra_body: self.extra_body.as_ref(),
             prompt_cache_key: self.prompt_cache_key,
             endpoint: self.http.endpoint(),
@@ -355,6 +367,14 @@ impl adam_model_http::SseDecoder for wire::Assembler {
     }
 }
 
+/// The refusal of a call whose urgency this client does not serve.
+fn unserved(req: &ModelRequest) -> ModelError {
+    ModelError::unsupported(format!(
+        "the Responses client does not serve a {} call (model {})",
+        req.urgency, req.model
+    ))
+}
+
 #[async_trait]
 impl ModelClient for ResponsesClient {
     fn wire(&self) -> adam_model::Wire {
@@ -387,8 +407,21 @@ impl ModelClient for ResponsesClient {
         self.profiles.profile(model)
     }
 
+    /// The stream; and, only after [`ResponsesClient::with_background_window`], background mode
+    /// (a [`Deferred`](Urgency::Deferred) call) with that window, on the Responses wire, keeping data at the provider for a time it does
+    /// not state ([`adam_model::Retention::Temporary`]), once [`ResponsesClient::with_background_window`] turned it on.
+    fn serves(&self, model: &str) -> Serves {
+        let _ = model;
+        self.serves_for()
+    }
+
     #[tracing::instrument(name = "model.complete", skip_all, fields(model = %req.model, wire = "responses", url = %self.http.url()))]
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
+        match req.urgency {
+            Urgency::Interactive => {}
+            Urgency::Deferred => return self.complete_background(req).await,
+            Urgency::Bulk => return Err(unserved(&req)),
+        }
         let body = wire::build_request(&req, false, self.options())?;
         let response = self.send(body, false, &req).await?;
         let bytes = read_body(response).await?;
@@ -410,6 +443,11 @@ impl ModelClient for ResponsesClient {
         &self,
         req: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
+        match req.urgency {
+            Urgency::Interactive => {}
+            Urgency::Deferred => return self.stream_background(req).await,
+            Urgency::Bulk => return Err(unserved(&req)),
+        }
         let body = wire::build_request(&req, true, self.options())?;
         let response = self.send(body, true, &req).await?;
         let this = self.clone();
