@@ -56,8 +56,39 @@ Without the module the target **skips** with a message; `ADAM_TEST_REQUIRE_PG_ST
 Nothing else may use that server while it measures. A budget changes only in a pull request that says why, and never rises to get
 a run through.
 
+### Faults on the wire and kills
+
+The wire-fault and kill suites (`stronger_proxy_faults` and `stronger_kills` of the PostgreSQL and MongoDB stores) put a
+[toxiproxy](https://github.com/Shopify/toxiproxy) between the store and its database, and kill the database itself. They are not in the
+default selection, because they cut and restart a server: run them against **databases of their own**, never a shared one.
+
+| Test | Fault | The state that must hold |
+|---|---|---|
+| `a_request_cut_...` | the connection is reset on the way to the server | the state before the call; the retry applies once |
+| `a_reply_cut_...` | the connection dies on the way back: a lost acknowledgement | the state before or after, never a third; a retry with the write key changes nothing |
+| `a_reply_cut_at_every_offset_of_a_commit_...` | the reply of one commit is cut at every 8 bytes, so MongoDB is cut between the commands of one commit | no head without its body, no blob without its commit |
+| `a_journal_put_cut_..._leaves_no_entry` | the same, for a `journal_put` of a run that does not exist | no entry without its run; the retry answers `NotFound` |
+| `a_stall_...`, `a_hung_connection_...` | the reply is held past a deadline of 300 ms, or swallowed and the connection closed | the state before or after; the next call works |
+| `acknowledged_writes_survive_a_server_kill` | the database container is killed (`SIGKILL`) and started | every acknowledged write is there; a call while it is down fails with a retryable class |
+| `a_killed_client_leaves_the_state_before_or_after` | a child process doing commits is killed (`SIGKILL`) | the last acknowledged version, or the one after, whole |
+| PostgreSQL: `a_backend_terminated_...`, `a_statement_that_waits_past_the_statement_timeout_...` | `pg_terminate_backend` while a function waits on a lock held by the test; the lock held past `statement_timeout` | the state before; a retryable error; the pool works again |
+
+```sh
+docker compose --profile faults up -d --wait          # toxiproxy beside the databases
+export ADAM_TEST_TOXIPROXY_URL=http://127.0.0.1:8474
+export ADAM_TEST_POSTGRES_UPSTREAM=postgres:5432 ADAM_TEST_MONGODB_UPSTREAM=mongodb:27017   # as toxiproxy sees them
+export ADAM_TEST_POSTGRES_CONTAINER=$(docker compose ps -q postgres) ADAM_TEST_MONGODB_CONTAINER=$(docker compose ps -q mongodb)
+sh tools/stronger-tests.sh --only faults
+```
+
+The tests make their proxies over the toxiproxy API (PostgreSQL on port 15432, MongoDB on 17017: `ADAM_TEST_POSTGRES_PROXY_PORT`,
+`ADAM_TEST_MONGODB_PROXY_PORT`) and connect to the database's host on that port. Without `ADAM_TEST_TOXIPROXY_URL` a test skips;
+`ADAM_TEST_REQUIRE_TOXIPROXY=1` (set by `--only faults`) makes a missing toxiproxy or container a failure. `ADAM_TEST_CONTAINER_CLI` picks
+`docker` or `podman`. The sweeps run the canonical script and `ADAM_TEST_PROXY_SCRIPTS` generated ones (default 2). The stores have no
+deadline of their own on a stalled connection; the stall tests give the call one (300 ms) and drop it when it passes.
+
 CI runs the same script in the workflow `stronger.yml` on every push to `main` and to a `fix/tests/<name>` branch (not on pull
-requests, and not for a docs-only push), or by hand; its job `budgets` starts the PostgreSQL with the module itself. A red `main` opens one issue, "the stronger tests are red on main", with the run,
+requests, and not for a docs-only push), or by hand; its job `budgets` starts the PostgreSQL with the module itself, and its job `faults` starts a PostgreSQL, a MongoDB and a toxiproxy with `docker run`. A red `main` opens one issue, "the stronger tests are red on main", with the run,
 the seed and the commits since the last green run; a green run closes it. Fix it on a `fix/tests/<name>` branch: every push to it
 runs the whole suite, and the pull request merges when that run is green. A case is never skipped, retried or quarantined.
 

@@ -124,6 +124,14 @@ the rest of the commit context: a commit whose key equals it, at `version = expe
 the document's record and writes nothing. No migration: a document without the member reads as no
 key. **A break for code that destructures `RunUpdate`** (it must name the field).
 
+## Tests: wire faults and kills (ADR 0095, T3b)
+
+`tests/stronger_proxy_faults.rs` (a toxiproxy between the store and the database; the proxied client runs with `retryReads=false` and a 3 s server selection, so a
+cut read fails at once) and `tests/stronger_kills.rs` (the server killed after acknowledged commits, a client process killed mid-commit), behind the feature
+`stronger`. A commit is several commands (the rows, the references, then the head by compare-and-set), so the reply of one commit is cut at every 8 bytes to land
+between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB_CONTAINER` (and fail under `ADAM_TEST_REQUIRE_TOXIPROXY=1`); `sh tools/stronger-tests.sh
+--only faults` runs them.
+
 ## See also
 
 [`adam-store-postgres`](../adam-store-postgres/README.md), the other adapter;
