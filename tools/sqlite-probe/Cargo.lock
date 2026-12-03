@@ -4,14 +4,14 @@ version = 4
 
 [[package]]
 name = "adam-cell"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "adam-core"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adam-cell",
  "adam-error",
@@ -33,7 +33,7 @@ dependencies = [
 
 [[package]]
 name = "adam-error"
-version = "0.13.0"
+version = "0.14.0"
 
 [[package]]
 name = "adam-sqlite-probe"
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "adam-store-sqlite"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "adam-cell",
  "adam-core",
