@@ -332,6 +332,87 @@ from service.yaml, which every render contains, so they always run.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* The urgency settings (ADR 0098): what the binary would refuse with exit 78, refused at render time. */ -}}
+{{- $words := dict "modelUrgencyCeiling" (list "interactive" "deferred" "bulk") "modelUrgencyFallback" (list "nearest" "fail") "modelUrgencyDeferredOrder" (list "tier-first" "off-peak-first") "modelUrgencyRetention" (list "allow" "forbid") "modelBackgroundWindow" (list "off" "soonest" "2h" "8h") "modelServiceTier" (list "flex" "spot") "modelProvider" (list "deepinfra" "openrouter" "together") -}}
+{{- $set := dict -}}
+{{- range $line := splitList "\n" (include "coder.urgencyKeys" .) -}}
+{{- $p := splitList " " $line -}}
+{{- $key := index $p 0 -}}
+{{- $var := index $p 1 -}}
+{{- with include "coder.urgencyText" (get $.Values.config $key) -}}
+{{- $txt := . -}}
+{{- $_ := set $set $key $txt -}}
+{{- if hasKey $.Values.config.extraEnv $var -}}
+{{- fail (printf "config.%s is set and config.extraEnv sets %s: set one" $key $var) -}}
+{{- end -}}
+{{- if hasKey $words $key -}}
+{{- if not (has $txt (get $words $key)) -}}
+{{- fail (printf "config.%s must be empty or one of %s (%s), got %q" $key (join ", " (get $words $key)) $var $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelBatch" -}}
+{{- if not (has $txt (list "true" "false")) -}}
+{{- fail (printf "config.modelBatch must be true or false (MODEL_BATCH), got %q" $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelTierBudgetRetries" -}}
+{{- if not (regexMatch "^([0-9]|10)$" $txt) -}}
+{{- fail (printf "config.modelTierBudgetRetries must be a whole number from 0 to 10 (MODEL_TIER_BUDGET_RETRIES), got %q" $txt) -}}
+{{- end -}}
+{{- else if or (eq $key "modelTierBudgetBackoff") (eq $key "modelTierBudgetMaxWait") -}}
+{{- /* A time: whole seconds, or a number with ms, s or m. Backoff 1ms to 5m, max wait 1ms to 10m. */ -}}
+{{- if not (regexMatch "^[0-9]{1,9}(ms|s|m)?$" $txt) -}}
+{{- fail (printf "config.%s must be a time such as 500ms, 2s or 1m (%s), got %q" $key $var $txt) -}}
+{{- end -}}
+{{- $n := int64 (regexFind "^[0-9]+" $txt) -}}
+{{- $ms := mul $n 1000 -}}
+{{- if hasSuffix "ms" $txt -}}{{- $ms = $n -}}{{- else if hasSuffix "m" $txt -}}{{- $ms = mul $n 60000 -}}{{- end -}}
+{{- $max := ternary 300000 600000 (eq $key "modelTierBudgetBackoff") -}}
+{{- if or (lt $ms 1) (gt $ms $max) -}}
+{{- fail (printf "config.%s must be from 1ms to %s (%s), got %q" $key (ternary "5m" "10m" (eq $key "modelTierBudgetBackoff")) $var $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelJobMaxWait" -}}
+{{- /* Whole seconds, or a number with s, m, h or d: 60s to 30d. */ -}}
+{{- if not (regexMatch "^[0-9]{1,9}(s|m|h|d)?$" $txt) -}}
+{{- fail (printf "config.modelJobMaxWait must be whole seconds or a number with s, m, h or d, like 6h (MODEL_JOB_MAX_WAIT), got %q" $txt) -}}
+{{- end -}}
+{{- $n := int64 (regexFind "^[0-9]+" $txt) -}}
+{{- $secs := $n -}}
+{{- if hasSuffix "m" $txt -}}{{- $secs = mul $n 60 -}}{{- else if hasSuffix "h" $txt -}}{{- $secs = mul $n 3600 -}}{{- else if hasSuffix "d" $txt -}}{{- $secs = mul $n 86400 -}}{{- end -}}
+{{- if or (lt $secs 60) (gt $secs 2592000) -}}
+{{- fail (printf "config.modelJobMaxWait must be from 60s to 30d (MODEL_JOB_MAX_WAIT), got %q" $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelPeakHours" -}}
+{{- /* `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`. */ -}}
+{{- $day := "(Mon|Tue|Wed|Thu|Fri|Sat|Sun)" -}}
+{{- $win := "([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]" -}}
+{{- $rule := printf "^(\\*|%s(-%s)?) %s(,%s)* UTC$" $day $day $win $win -}}
+{{- range $r := splitList ";" $txt -}}
+{{- if not (regexMatch $rule (trim $r)) -}}
+{{- fail (printf "config.modelPeakHours must be like 'Mon-Fri 01:00-04:00,06:00-10:00 UTC' (rules joined by ;, UTC only), got %q" $txt) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* What needs what: each is exit 78 in the binary. The other setting may come from config.extraEnv. */ -}}
+{{- $wire := default (default "responses" (get .Values.config.extraEnv "MODEL_WIRE" | toString)) (.Values.config.modelWire | toString | trim | lower) -}}
+{{- $tier := or (hasKey $set "modelServiceTier") (hasKey .Values.config.extraEnv "MODEL_SERVICE_TIER") -}}
+{{- range $k := list "modelTierBudgetRetries" "modelTierBudgetBackoff" "modelTierBudgetMaxWait" -}}
+{{- if and (hasKey $set $k) (not $tier) -}}
+{{- fail (printf "config.%s needs config.modelServiceTier: a tier budget without a tier is exit 78" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (hasKey $set "modelServiceTier") (ne $wire "chat") -}}
+{{- fail (printf "config.modelServiceTier needs the chat wire (config.modelWire: chat), the wire is %s" $wire) -}}
+{{- end -}}
+{{- if and (eq (get $set "modelBatch") "true") (eq $wire "chat") -}}
+{{- fail "config.modelBatch is not served on the chat wire (exit 78): use the responses or anthropic wire" -}}
+{{- end -}}
+{{- if and (hasKey $set "modelBackgroundWindow") (ne (get $set "modelBackgroundWindow") "off") (ne $wire "responses") -}}
+{{- fail (printf "config.modelBackgroundWindow needs the responses wire, the wire is %s" $wire) -}}
+{{- end -}}
+{{- if and (hasKey $set "modelJobMaxWait") (not (eq (get $set "modelBatch") "true")) (not (and (hasKey $set "modelBackgroundWindow") (ne (get $set "modelBackgroundWindow") "off"))) (not (hasKey .Values.config.extraEnv "MODEL_BATCH")) (not (hasKey .Values.config.extraEnv "MODEL_BACKGROUND_WINDOW")) -}}
+{{- fail "config.modelJobMaxWait needs config.modelBatch or config.modelBackgroundWindow (exit 78 without one)" -}}
+{{- end -}}
 {{- /* config.maxParallelToolCalls: a whole number from 1 to 32, which the binary would otherwise refuse with exit 78. */ -}}
 {{- with include "coder.maxParallelToolCalls" . -}}
 {{- if or (not (regexMatch "^[1-9][0-9]?$" .)) (gt (int64 .) 32) -}}
