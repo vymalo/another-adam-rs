@@ -122,7 +122,7 @@ an Anthropic-format proxy is a target too.
 Unverified (2026-12-03): the default Anthropic model id, and that llama.cpp serves tool calls, images and `/v1/responses` as the probe sends them (which is why `chat` is the default wire); the first real run settles it.
 
 Keys stay in the environment: the script never prints them or writes them to a file, and the agent it starts gets them in its
-own environment only. Each run is five to six model calls a target with a few hundred tokens each, so a run costs cents.
+own environment only. Each run is four model calls a target with all three turns (text 1, tool 2, image 1; three without the image turn) with a few hundred tokens each, so a run costs cents.
 
 Offline, point it at the compose mock (`docker compose up -d --wait mock-openai`, then
 `PROBE_ANTHROPIC_URL=http://127.0.0.1:8081 PROBE_ANTHROPIC_KEY=mock PROBE_OPENAI_URL=http://127.0.0.1:8081/v1 PROBE_OPENAI_WIRE=chat,responses`

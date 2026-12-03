@@ -43,7 +43,7 @@
 #   TIMEOUT                        180     seconds to wait for one turn
 #   GITHUB_STEP_SUMMARY            when set, a summary table is appended to it (no secrets in it)
 #
-# Cost: five to six model calls a target, each with a few hundred input tokens and well under a
+# Cost: four model calls a target with all three turns (text 1, tool 2, image 1; three without the image turn), each with a few hundred input tokens and well under a
 # hundred of output (the agent's cap is 1024). Needs curl, jq and base64.
 set -eu
 
