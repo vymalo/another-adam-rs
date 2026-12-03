@@ -1,7 +1,7 @@
-//! The L2 [`Evidence`] port against its reference model (ADR 0095, T6).
+//! The L2 [`Evidence`](adam_memory::Evidence) port against its reference model (ADR 0095, T6).
 //!
 //! The [`Model`] is the port's documented contract: a record is keyed, inside the configured scope, by its
-//! [`PromotionId`](adam_memory::PromotionId) (the root cause with its whitespace and case folded, and the audience) and
+//! [`PromotionId`] (the root cause with its whitespace and case folded, and the audience) and
 //! the label of the L1 scope that observed it; a submission is that L1 scope's **current** evidence, so a second one for
 //! the key replaces the first, counts included; a **new** key in a scope that holds `records_per_scope` records is
 //! `EvidenceFull` and writes nothing, while a replacement needs no slot; `gather(since)` answers the scope's records
