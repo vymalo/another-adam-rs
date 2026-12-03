@@ -1,9 +1,7 @@
 # Contributing to adam-rs
 
-Thank you for helping. adam-rs is a Rust framework for **durable AI agents**. It is also the home of the **coder**, the
-agent that takes a coding task to a verified pull request. It is one of four repositories. The product roadmap, with every
-open piece of work as a GitHub issue, is in
-[`ROADMAP.md` of another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md).
+Thank you for helping. The adam-rs repository is a Rust framework for **durable AI agents**. It is also the home of
+the **coder**, the agent that takes a coding task to a verified pull request. It is one of four repositories.
 This repository's own library roadmap is [`ROADMAP.md`](ROADMAP.md).
 
 ## Find something to work on

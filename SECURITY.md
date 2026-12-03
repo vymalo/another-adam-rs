@@ -35,7 +35,7 @@ ordinary issue or pull request.
 - The limits of run-pod isolation, and of local mode (the coder's own container, where a command can read what
   that container holds unless the deployment runs run pods), which this repository documents as not protected:
   [ADR 0041, "Known limits, not built"](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0041-a-run-pod-sees-only-its-own-run.md#known-limits-not-built).
-- The hardening work on the [product roadmap](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md):
+- The hardening work on the [roadmap](ROADMAP.md):
   the tickets labelled `security`.
 - Known gaps recorded in [`ROADMAP.md`](ROADMAP.md).
 

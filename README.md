@@ -108,9 +108,7 @@ no credential. The optional key `a2a.catalog` sets what it lists. See [the refer
 
 ## Roadmap and contributing
 
-- **Roadmap:** the product roadmap to launch, with every open piece of work as an issue, is
-  [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md).
-  The library's own roadmap, with what is missing, incomplete and long, is [`ROADMAP.md`](ROADMAP.md).
+- **Roadmap:** the library's own roadmap, with what is missing, incomplete and long, is [`ROADMAP.md`](ROADMAP.md).
 - **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md). Work on a branch and open a pull request against `main`;
   commits are Conventional Commits; the checks CI runs are in [Testing](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/testing.md#the-commands-ci-runs).
   Update the matching guide, reference or crate README in the same change as any change to behaviour.

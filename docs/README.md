@@ -77,7 +77,7 @@ decision is a dated *Amended* note, never a silent edit.
 
 | Page | What it is |
 |---|---|
-| [`ROADMAP.md` in another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md) | the product roadmap |
+| [Roadmap](../ROADMAP.md) | the library's roadmap; it names the other repositories' roadmaps |
 | [Optimisation review, 2026-11-18](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reviews/2026-11-18-optimisation.md) | where the framework's RAM, CPU and I/O go, and the ranked fixes |
 
 ## Contributing
