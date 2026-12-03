@@ -13,8 +13,9 @@ use adam_core::turn::DynTurnKeys;
 use adam_core::{RunId, RunStatus};
 use adam_error::report;
 use adam_model::{
-    Classify, DynModel, FinishReason, Message, ModelError, ModelRequest, ModelResponse,
-    PromptStatement, ReasoningEffort, ToolCall, ToolChoice, ToolSpec,
+    Classify, DynModel, FinishReason, JobKey, JobPoll, JobScope, Mechanism, Message, ModelError,
+    ModelRequest, ModelResponse, PromptStatement, ReasoningEffort, ToolCall, ToolChoice, ToolSpec,
+    Urgency, UrgencyPolicy,
 };
 use adam_plugin::{
     Decision, DeclarationError, EventSpec, HookSet, HookedCall, HookedCompaction, HookedEnd,
@@ -57,6 +58,7 @@ use crate::images::{
     image_scope, image_step, parse_inbound_images, parts_of, state_bytes,
 };
 use crate::kept::{KeptOutput, MAX_RUN_KEPT_BYTES};
+use crate::model_job::{DEFAULT_JOB_POLL, ModelJob, RecordedJob};
 use crate::model_wait::{
     MODEL_RESUME_KIND, ModelPark, ModelParking, ModelWait, RecordedPark, backoff, detail_of,
     reason_of,
@@ -1402,6 +1404,11 @@ struct ModelFailure {
     /// journals written before, and for every other failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     locked: Option<String>,
+    /// Not a failure: the call is a job the provider has not finished (ADR 0098 slice D3), and the
+    /// run parks until it polls it. Its id is the journal of the submit. Absent from journals
+    /// written before, and for every other failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<Box<RecordedJob>>,
 }
 
 impl ModelFailure {
@@ -1428,6 +1435,24 @@ impl ModelFailure {
             park: None,
             unreachable: false,
             locked: None,
+            job: None,
+        }
+    }
+
+    /// The call is a job the provider has not finished: the run parks on it.
+    fn pending_on(job: RecordedJob) -> Self {
+        Self {
+            message: format!("waiting on the provider's job {}", job.id),
+            job: Some(Box::new(job)),
+            ..Self::cancelled()
+        }
+    }
+
+    /// The job ended without an answer and cannot be waited on again: the run fails with `message`.
+    fn job_ended(message: String) -> Self {
+        Self {
+            message,
+            ..Self::cancelled()
         }
     }
 
@@ -1443,6 +1468,7 @@ impl ModelFailure {
             park: None,
             unreachable: false,
             locked: None,
+            job: None,
         }
     }
 }
@@ -1473,7 +1499,103 @@ impl From<ModelError> for ModelFailure {
                 ModelError::ModelLocked { model } => Some(model.clone()),
                 _ => None,
             },
+            job: None,
         }
+    }
+}
+
+/// How the model call of one turn is made as a provider job ([`crate::model_job`]).
+struct JobPlan {
+    /// The key a submit carries: `<run>/model:<turn>`.
+    key: JobKey,
+    /// How the provider serves the call.
+    mechanism: Mechanism,
+    /// Whether the client can look a job up by its key, so that a submit that may have gone through
+    /// is looked for before it is made again.
+    lookup: bool,
+    /// The job the run already waits on: poll it, never submit again.
+    existing: Option<ModelJob>,
+    /// The transition's retry attempt, to say that a submit may repeat one.
+    attempt: u32,
+}
+
+impl JobPlan {
+    /// One step of the call: poll the job the run waits on, or submit it. Never waits, and is not
+    /// raced with the run's cancellation: a submit dropped after the provider accepted it would
+    /// lose the id, and both calls are one request.
+    async fn call(
+        &self,
+        model: &DynModel,
+        mut request: ModelRequest,
+        seen: usize,
+    ) -> Result<ModelResponse, ModelFailure> {
+        let Some(jobs) = model.jobs() else {
+            return Err(ModelFailure::from(ModelError::unsupported(
+                "the model client offers no jobs",
+            )));
+        };
+        if let Some(job) = &self.existing {
+            return match jobs
+                .poll(&job.id, &job.scope)
+                .await
+                .map_err(ModelFailure::from)?
+            {
+                JobPoll::Pending { poll_after } => Err(ModelFailure::pending_on(RecordedJob {
+                    key: job.key.clone(),
+                    id: job.id.clone(),
+                    scope: job.scope.clone(),
+                    mechanism: job.mechanism,
+                    seen: job.seen,
+                    poll_after_ms: poll_after
+                        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                })),
+                JobPoll::Done(response) => Ok(*response),
+                JobPoll::Cancelled => Err(ModelFailure::job_ended(format!(
+                    "the provider's job {} was cancelled; it will not answer",
+                    job.id
+                ))),
+            };
+        }
+        request.urgency = self.mechanism.urgency();
+        let scope = JobScope::of(&request);
+        let found = if self.lookup {
+            jobs.find(&self.key, &scope)
+                .await
+                .map_err(ModelFailure::from)?
+        } else {
+            None
+        };
+        let id = match found {
+            Some(id) => {
+                tracing::info!(key = %self.key, %id, "a job under this key exists: it is polled, not submitted again");
+                id
+            }
+            None => {
+                if self.attempt > 0 && !self.lookup {
+                    // The step ran before and did not record its answer: the provider may have the
+                    // job already. A provider that honours the key makes no second one; for one that
+                    // does not, this is the duplicate ADR 0098 decision 5 accepts: it costs, and
+                    // never breaks the run.
+                    tracing::warn!(
+                        target: "adam_llm_agent::model_job",
+                        key = %self.key,
+                        attempt = self.attempt,
+                        "a job is submitted again and the provider cannot look it up by its key: it may be a duplicate"
+                    );
+                }
+                jobs.submit(&self.key, request)
+                    .await
+                    .map_err(ModelFailure::from)?
+            }
+        };
+        Err(ModelFailure::pending_on(RecordedJob {
+            key: self.key.clone(),
+            id,
+            scope,
+            mechanism: self.mechanism,
+            seen,
+            poll_after_ms: None,
+        }))
     }
 }
 
@@ -1800,6 +1922,9 @@ pub struct LlmAgentBuilder {
     tool_retry: BTreeMap<String, RetryPolicy>,
     reasoning_effort: Option<ReasoningEffort>,
     model_parking: ModelParking,
+    urgency: Urgency,
+    urgency_policy: UrgencyPolicy,
+    job_poll: Duration,
     switch_confirm: adam_model::SwitchConfirm,
     fallback: Option<ModelBinding>,
     choices: Vec<ModelBinding>,
@@ -2169,6 +2294,37 @@ impl LlmAgentBuilder {
         self
     }
 
+    /// The urgency of this agent's model calls ([ADR 0098], slice D3): [`Urgency::Interactive`]
+    /// (the default) streams as always; a lazier one is served as a **job** the run parks on, when
+    /// the client can ([`ModelClient::jobs`](adam_model::ModelClient::jobs)). What the client cannot
+    /// serve runs more immediately, with a log line ([`adam_model::resolve`]), or fails with class
+    /// `Unsupported` under [`urgency_policy`](Self::urgency_policy). Which work asks for which
+    /// urgency (memory, the reviewer, a schedule's firing) is slice D10; an interactive,
+    /// person-facing turn is never to be given a lazier one by the caller.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[must_use]
+    pub fn urgency(mut self, urgency: Urgency) -> Self {
+        self.urgency = urgency;
+        self
+    }
+
+    /// What the deployment allows of an urgency: a ceiling, the fallback, and whether a mechanism
+    /// that keeps data at the provider may be used ([`UrgencyPolicy`]). The default asks nothing.
+    #[must_use]
+    pub fn urgency_policy(mut self, policy: UrgencyPolicy) -> Self {
+        self.urgency_policy = policy;
+        self
+    }
+
+    /// The least a run waits between two polls of a provider job (60 seconds by default, never
+    /// less than a millisecond). A provider that suggests a longer wait is obeyed.
+    #[must_use]
+    pub fn job_poll(mut self, every: Duration) -> Self {
+        self.job_poll = every.max(Duration::from_millis(1));
+        self
+    }
+
     /// Whether a run asks its person before its first call on another model, gateway or wire than
     /// its last call's ([ADR 0097], decision 5): `On` (the default) parks the run on a question and
     /// calls the new binding after a yes; `Off` says what the switch costs and goes on. A switch
@@ -2338,6 +2494,9 @@ impl LlmAgentBuilder {
             tool_retry: self.tool_retry,
             reasoning_effort: self.reasoning_effort,
             model_parking: self.model_parking,
+            urgency: self.urgency,
+            urgency_policy: self.urgency_policy,
+            job_poll: self.job_poll,
             switch_confirm: self.switch_confirm,
             fallback: self.fallback,
             choices: self.choices.into(),
@@ -2573,6 +2732,12 @@ pub struct LlmAgent {
     reasoning_effort: Option<ReasoningEffort>,
     /// How a run waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     model_parking: ModelParking,
+    /// The urgency of this agent's model calls ([`LlmAgentBuilder::urgency`]).
+    urgency: Urgency,
+    /// What the deployment allows of an urgency ([`LlmAgentBuilder::urgency_policy`]).
+    urgency_policy: UrgencyPolicy,
+    /// The floor between two polls of a job ([`LlmAgentBuilder::job_poll`]).
+    job_poll: Duration,
     /// Whether a run asks before it calls another model, gateway or wire ([`LlmAgentBuilder::model_switch_confirm`]).
     switch_confirm: adam_model::SwitchConfirm,
     /// The model a run continues on when its model is locked ([`LlmAgentBuilder::model_fallback`]).
@@ -2721,6 +2886,9 @@ impl LlmAgent {
             tool_retry: BTreeMap::new(),
             reasoning_effort: None,
             model_parking: ModelParking::default(),
+            urgency: Urgency::Interactive,
+            urgency_policy: UrgencyPolicy::default(),
+            job_poll: DEFAULT_JOB_POLL,
             switch_confirm: adam_model::SwitchConfirm::default(),
             fallback: None,
             choices: Vec::new(),
@@ -3596,6 +3764,111 @@ impl LlmAgent {
         Flow::Next
     }
 
+    /// How this turn's call is made as a job, if it is ([ADR 0098] slice D3): the job the run
+    /// already waits on, or the mechanism [`adam_model::resolve`] picks for this agent's urgency
+    /// when that is not the stream. `Err` is a call no mechanism serves (class `Unsupported`).
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    fn job_plan(
+        &self,
+        ctx: &Ctx,
+        state: &mut Conversation,
+        alias: &str,
+    ) -> Result<Option<JobPlan>, ModelError> {
+        let existing = state.model_job.clone().filter(|j| j.turn == state.turns);
+        if existing.is_none() {
+            state.model_job = None;
+        }
+        if let Some(job) = existing {
+            if self.model.jobs().is_none() {
+                return Err(ModelError::unsupported(format!(
+                    "the run waits on the provider's job {}, and this client offers no jobs",
+                    job.id
+                )));
+            }
+            return Ok(Some(JobPlan {
+                key: job.key.clone(),
+                mechanism: job.mechanism,
+                lookup: false,
+                existing: Some(job),
+                attempt: ctx.attempt(),
+            }));
+        }
+        if self.urgency == Urgency::Interactive {
+            return Ok(None);
+        }
+        let serves = self.model.serves(alias);
+        let resolution = adam_model::resolve(self.urgency, &serves, &self.urgency_policy)?;
+        resolution.log();
+        if resolution.mechanism() == Mechanism::Stream {
+            return Ok(None);
+        }
+        if self.model.jobs().is_none() {
+            return Err(ModelError::unsupported(format!(
+                "the client serves {} but offers no jobs to park a run on",
+                resolution.mechanism()
+            )));
+        }
+        Ok(Some(JobPlan {
+            key: JobKey::for_call(ctx.run_id(), state.turns),
+            mechanism: resolution.mechanism(),
+            lookup: resolution.support.lookup_by_key,
+            existing: None,
+            attempt: ctx.attempt(),
+        }))
+    }
+
+    /// The call is a job the provider has not finished: keep it in the state and park until the
+    /// next poll (the journaled clock plus the poll interval, or what the provider suggested when
+    /// that is longer). The conversation is as it was before the call, so the same call, which now
+    /// polls, is made when the run wakes.
+    async fn parked_on_job(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        job: &RecordedJob,
+    ) -> Result<Flow, AgentError> {
+        let now = ctx.now_journaled().await?;
+        let previous = state.model_job.take().filter(|j| j.id == job.id);
+        let wait = job
+            .poll_after()
+            .map_or(self.job_poll, |asked| asked.max(self.job_poll));
+        let wake_at = now + adam_core::time::span_of(wait);
+        tracing::info!(
+            run = %ctx.run_id(),
+            id = %job.id,
+            mechanism = %job.mechanism,
+            wait_secs = wait.as_secs(),
+            "the model call is a provider job that has not finished: the run waits on a timer"
+        );
+        state.model_job = Some(ModelJob {
+            turn: state.turns,
+            key: job.key.clone(),
+            id: job.id.clone(),
+            scope: job.scope.clone(),
+            mechanism: job.mechanism,
+            seen: job.seen,
+            polls: previous.as_ref().map_or(0, |p| p.polls.saturating_add(1)),
+            parked_since: previous.map_or(now, |p| p.parked_since),
+            wake_at: Some(wake_at),
+        });
+        ctx.emit(RunEvent::Step(
+            StepEvent::new(
+                format!("model-job:{}", state.turns),
+                StepKind::Tool,
+                "Waiting for the model",
+                StepState::Waiting,
+            )
+            .with_icon(StepIcon::Think)
+            .with_detail(format!(
+                "The provider's {} job has not finished; the run looks again later",
+                job.mechanism
+            )),
+        ))
+        .await;
+        Ok(Flow::Sleep(wake_at))
+    }
+
     /// What a model call that failed with `failure` does when it parks the run ([ADR 0067]
     /// decisions 4, 6 and 8): `None` for a failure that does not park, which the caller handles as
     /// it always has.
@@ -4013,6 +4286,22 @@ impl LlmAgent {
         // blobs the state already names are not sent again.
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
+        // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
+        let job_plan = match self.job_plan(ctx, state, &live_alias) {
+            Ok(plan) => plan,
+            Err(error) => {
+                return Ok((
+                    Flow::Fail(format!("model call failed: {error}")),
+                    None,
+                    None,
+                ));
+            }
+        };
+        // What a job's answer read: the history as it was when the request was submitted.
+        let recorded_seen = job_plan
+            .as_ref()
+            .and_then(|p| p.existing.as_ref())
+            .map_or(seen, |j| j.seen);
         let recorded: Result<Recorded, ModelFailure> = ctx
             .step(&format!("model:{turn}"), move || async move {
                 if !named.is_empty() {
@@ -4194,7 +4483,7 @@ impl LlmAgent {
                         None => None,
                     }
                 };
-                if !stream_text {
+                if !stream_text || job_plan.is_some() {
                     // The request races the run's cancellation: a cancel drops it, and with it the
                     // connection, instead of letting the provider finish an answer nobody will read.
                     let span = model_span(&request.model, false);
@@ -4204,10 +4493,13 @@ impl LlmAgent {
                     let alias = request.model.clone();
                     let (recorded_request, (answer, elapsed)) = tokio::join!(recording, async {
                         let started = std::time::Instant::now();
-                        let answer = tokio::select! {
-                            biased;
-                            () = cancel.cancelled() => Err(ModelFailure::cancelled()),
-                            answer = model.complete(request).instrument(span.clone()) => answer.map_err(ModelFailure::from),
+                        let answer = match &job_plan {
+                            Some(plan) => plan.call(&model, request, seen).instrument(span.clone()).await,
+                            None => tokio::select! {
+                                biased;
+                                () = cancel.cancelled() => Err(ModelFailure::cancelled()),
+                                answer = model.complete(request).instrument(span.clone()) => answer.map_err(ModelFailure::from),
+                            },
                         };
                         (answer, started.elapsed())
                     });
@@ -4225,7 +4517,7 @@ impl LlmAgent {
                         response: unthought(&emitter, run, turn, false, answer).await,
                         stream: None,
                         notes,
-                        seen: Some(seen),
+                        seen: Some(recorded_seen),
                         call: Some(call_id(run, turn)),
                         own_order,
                         reports,
@@ -4327,6 +4619,17 @@ impl LlmAgent {
         if ctx.is_cancelled() {
             return Ok((Flow::Fail(CANCELLED.into()), early, None));
         }
+        // The call is a job the provider has not finished (ADR 0098, slice D3): the run parks until
+        // its next poll, and the conversation stays as it was before the call.
+        if let Err(f) = &recorded
+            && let Some(job) = &f.job
+        {
+            if let Some(mut early) = early {
+                early.settle().await;
+            }
+            let flow = self.parked_on_job(ctx, state, job).await?;
+            return Ok((flow, None, None));
+        }
         // A 402 is the person's usage limit reached for the model the call named: a run with another
         // model tries it once, and parks only when none is left (ADR 0064, amended 2026-11-25). The
         // calls that started end; their results go, as for a park.
@@ -4352,6 +4655,8 @@ impl LlmAgent {
         // a failed transition is not kept.
         if !matches!(&recorded, Err(f) if f.retryable) {
             state.model_wait = None;
+            // An answer (or a failure that is final) ends the job.
+            state.model_job = None;
         }
         let answered_stale: bool;
         let mut seen_at: usize;
@@ -10108,6 +10413,31 @@ impl Agent for LlmAgent {
 
     fn join(&self, head: Conversation, rows: Vec<Value>) -> Result<Conversation, AgentError> {
         Conversation::join(head, rows)
+    }
+
+    /// A cancelled run cancels the provider job it waits on, so nobody pays for an answer nobody
+    /// will read ([ADR 0098] slice D3). Best effort, as the hook is: a failure is logged.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    async fn on_cancelled(&self, run: RunId, state: Value) {
+        let Some(job) = state
+            .get("model_job")
+            .and_then(|v| serde_json::from_value::<ModelJob>(v.clone()).ok())
+        else {
+            return;
+        };
+        let Some(jobs) = self.model.jobs() else {
+            tracing::warn!(%run, id = %job.id, "a cancelled run waits on a provider job, and this client offers no jobs to cancel it");
+            return;
+        };
+        match jobs.cancel(&job.id, &job.scope).await {
+            Ok(()) => {
+                tracing::info!(%run, id = %job.id, "the cancelled run's provider job is cancelled")
+            }
+            Err(error) => {
+                tracing::warn!(%run, id = %job.id, %error, "cancelling the provider job of a cancelled run failed");
+            }
+        }
     }
 
     #[tracing::instrument(skip_all, fields(run = %ctx.run_id(), agent = %self.name))]
