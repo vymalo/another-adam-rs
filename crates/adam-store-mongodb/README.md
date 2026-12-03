@@ -53,11 +53,12 @@ accept the poll latency.
 A commit reads the current document projected to the metadata it needs (`agent`, `conversation_id`,
 the version, the parent and the creation time, and only the head's `body` — not its agent or
 artifacts): it never reads the state it is about to replace.
-`journal_put` is one upsert whose `$setOnInsert` writes the fields only when the entry is not stored, asked for the document as it was **before**: `null`
+`journal_put` first checks that the run exists (one `find`: a run that is gone writes nothing, and an entry found under its id is an orphan, deleted before the answer `NotFound`), then is one upsert whose `$setOnInsert` writes the fields only when the entry is not stored, asked for the document as it was **before**: `null`
 means this call wrote the entry, then one check that the run is neither gone nor being purged (and the
 entry is taken back out when it is); a document means an earlier writer won, and that one command is the
-whole replay. A new entry is two round trips (`findAndModify`, `find`), a replay one. The check after the
-write is what makes it safe without a transaction: a purge tombstones the run before it deletes the
+whole replay. A new entry is three round trips (`find`, `findAndModify`, `find`), a replay two. The check before the write is
+what keeps a lost reply (and its retry) from answering for a run that is gone; the check after it is what makes
+the write safe without a transaction: a purge tombstones the run before it deletes the
 journal. The entry's `signature` is stored as
 a string, or `null` for an entry without one (the runtime's `adam-step/v1` signature,
 [ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) decision 2); a document written
@@ -123,6 +124,33 @@ document's `last_write_key` member (`null` for a commit without a key). `commit_
 the rest of the commit context: a commit whose key equals it, at `version = expected + 1`, returns
 the document's record and writes nothing. No migration: a document without the member reads as no
 key. **A break for code that destructures `RunUpdate`** (it must name the field).
+
+## Durability
+
+Every write is acknowledged from the journal. The store gives its collections the write concern of the `Database`
+handle (a connection string's `w=`, `wtimeoutMS=`, `journal=`) **with `j: true` added**. The contract of `Store` is
+that an acknowledged write survives a crash. A standalone `mongod` on its default (`w: 1`, no `j`) acknowledges
+before the journal is flushed, so a `SIGKILL` lost an acknowledged commit (`acknowledged_writes_survive_a_server_kill`
+lost one in 5 of 8 runs on MongoDB 8.0).
+
+| Deployment | What an acknowledged write survives |
+|---|---|
+| standalone, any URI | a crash or `SIGKILL` of the server: the write is in the journal |
+| replica set, URI with `w=majority` (or the server's default) | the above, and the loss of a minority of members |
+| replica set, `w=1` in the URI | a crash of the primary only if it recovers; use `w=majority` for failover |
+
+Precedence: the adapter never weakens what the URI asks. `w` and `wtimeoutMS` are kept as given, and `j` is only ever
+raised (`journal=false` in a URI is overridden, because it would break the contract). A `Database` handle you pass to
+`MongoStore::new` is read the same way. The cost is a journal flush per acknowledged write; on a local MongoDB 8.0 the
+conformance, property, race and fault suites took about 15 to 50 percent longer (noisy, same machine).
+
+## Tests: wire faults and kills (ADR 0095, T3b)
+
+`tests/stronger_proxy_faults.rs` (a toxiproxy between the store and the database; the proxied client runs with `retryReads=false` and a 3 s server selection, so a
+cut read fails at once) and `tests/stronger_kills.rs` (the server killed after acknowledged commits, a client process killed mid-commit), behind the feature
+`stronger`. A commit is several commands (the rows, the references, then the head by compare-and-set), so the reply of one commit is cut at every 8 bytes to land
+between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB_CONTAINER` (and fail under `ADAM_TEST_REQUIRE_TOXIPROXY=1`); `sh tools/stronger-tests.sh
+--only faults` runs them.
 
 ## See also
 

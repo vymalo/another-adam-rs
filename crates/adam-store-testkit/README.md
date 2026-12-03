@@ -17,6 +17,17 @@ dependency.
 One Cargo feature, `stronger` (the model and the property suite; adds `proptest`, already in the workspace). `ADAM_TEST_SEED`, `ADAM_TEST_CASES` and `ADAM_TEST_MAX_OPS` configure it (above). `sh tools/stronger-tests.sh` runs the stronger targets of every store crate with one printed seed (`--quick`, `--full`, `--only <adapter>`), and `.github/workflows/stronger.yml` runs it on `main` and `fix/tests/**`; `ADAM_TEST_RACE_ROUNDS` and `ADAM_TEST_RACE_WORKERS` set the race load. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a
 failure (see `adam_core::testing`).
 
+**Wire faults and kills (ADR 0095, T3b, feature `stronger`).** `proxy`: a client of a toxiproxy server's HTTP API (over a `tokio` socket, no
+HTTP crate), `Wire::{Requests, Replies { after_bytes }, Latency, Hang}`, `ProxyCut` (a `fault::Cut`), `route` (the proxy of one database for a
+test, from `ADAM_TEST_TOXIPROXY_URL`, `ADAM_TEST_<NAME>_PROXY_PORT`, `ADAM_TEST_<NAME>_UPSTREAM`) and the macro `store_proxy_faults!(make)` (seven tests
+per networked store; `between_commands = true` for a store that writes a commit as several commands). `kill`: `Container` (`docker` or `podman`,
+`ADAM_TEST_CONTAINER_CLI`), `acknowledged_writes_survive_a_server_kill`, `a_killed_client_leaves_the_state_before_or_after` and the macro
+`store_kill_faults!(make, container = "ADAM_TEST_<DB>_CONTAINER")`. `ADAM_TEST_REQUIRE_TOXIPROXY=1` turns a missing toxiproxy or container into a
+failure. `ADAM_TEST_PROXY_SCRIPTS` (default 2) sets the generated scripts of a wire sweep.
+`fault`: new `Cut` trait, `FaultyStore::cut_nth` and `Mode::Wire` (a **new variant** of the testkit's own `Mode`: a `match` over it must name it);
+`Strike` of a wire fault has `mode` `Before` when the cut guarantees the request was lost and `Wire` when the call may have landed.
+Adds the dependencies `adam-error` and, with the feature, `url`.
+
 ## Tests
 
 * `tests/memory.rs`: runs the store suite, the blob suite, the body suite and the worker-lease
@@ -31,6 +42,7 @@ failure (see `adam_core::testing`).
   each gets back exactly its own.
 * The `push_*` cases: a put creates then replaces (version, state and cursor reset, `created_at` kept), needs its run, lists per run in id order, round-trips configs with unusual keys, deletes idempotently; a claim takes only active, due configs of the asked agents, honours the limit and the lease, and 8 workers racing on 40 configs split them exactly once; a commit advances the version, drops the lease and fails with `Conflict` on a stale or replaced version and `NotFound` once deleted; configs go with their purged run.
 * `src/fault.rs`: unit tests and a doctest of `FaultyStore` (including `fail_nth`).
+* `src/proxy.rs`: unit tests of the HTTP response parser (plain and chunked) and of the address of the toxiproxy URL. The wire suites are in the store crates: `tests/stronger_proxy_faults.rs` and `tests/stronger_kills.rs` of `adam-store-postgres` and `adam-store-mongodb`.
 * `src/counting.rs`: unit tests of the counters (calls per method, reads through `load_run`,
   `list_runs` and `claim_due`, the write total and its high-water mark, a failed commit that
   counts nothing, a forwarded header whose default read inside the adapter the wrapper cannot

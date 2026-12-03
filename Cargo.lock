@@ -1348,6 +1348,7 @@ version = "0.12.0"
 dependencies = [
  "adam-cell",
  "adam-core",
+ "adam-error",
  "async-trait",
  "futures",
  "jiff",
@@ -1355,6 +1356,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
+ "url",
  "uuid",
 ]
 
