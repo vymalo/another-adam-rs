@@ -57,6 +57,9 @@ Every value below is made up.
 | `capUSD`, `perRunBudgetUSD` | the most the benchmark may spend, and what one run reserves (not above the cap) |
 | `arms` | named JSON fragments merged into every request of the arm; they may not set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options` or `n` |
 | `keyEnv` | the environment variable that holds the key (default `BENCH_MODEL_API_KEY`) |
+| `wire` | optional: the wire adam speaks to the meter, and the meter to the endpoint (ADR 0097): `chat`, `responses` or `anthropic`. Default `responses`, as adam. It is set as adam's `MODEL_WIRE` for every run. OpenCode speaks `chat` whatever this says, so its calls are the `chat` row of the report |
+| `wirePrices` | optional: per wire, the prices that differ from `prices` (any of `inputPerMTok`, `cachedInputPerMTok`, `cacheWritePerMTok`, `outputPerMTok`): a wire may cache at its own price. A wire with no entry uses `prices` |
+| `wirePaths` | optional: per wire, the request path on the endpoint's host when it is not the endpoint's own path plus the wire's (`/chat/completions`, `/responses`, `/messages`), for a gateway that serves Messages at, say, `/anthropic/v1/messages` |
 | `urgency` | optional: what the endpoint serves (ADR 0098). `asked` is `interactive`, `deferred` or `bulk`; `mechanism` is `stream`, `background`, `tier`, `off_peak` or `batch`. Default `interactive` and `stream`. A mechanism lazier than `asked` is refused |
 | `mechanismPrices` | optional: per mechanism, `{ "multiplier": 0.5 }` of `prices`, above 0 and at most 1 (the cap counts the base prices, so it stays an upper bound). `stream` is 1 unless given. A mechanism with no entry has an unknown cost in the report |
 | `concurrency` | runs at once, 1 to 8 (default 2) |
@@ -66,11 +69,30 @@ Every value below is made up.
 | `timeouts` | optional: the meter's first-byte and idle timeouts in seconds |
 | `tasks` | optional: task sources and grading, see Tasks |
 
-A placeholder for the two optional blocks (made-up numbers):
+A placeholder for the optional blocks (made-up numbers):
 
 ```json
-{ "urgency": { "asked": "bulk", "mechanism": "batch" }, "mechanismPrices": { "batch": { "multiplier": 0.5 } } }
+{
+  "urgency": { "asked": "bulk", "mechanism": "batch" },
+  "mechanismPrices": { "batch": { "multiplier": 0.5 } },
+  "wire": "anthropic",
+  "wirePrices": { "anthropic": { "cachedInputPerMTok": 0.3, "cacheWritePerMTok": 3.75 } },
+  "wirePaths": { "anthropic": "/anthropic/v1/messages" }
+}
 ```
+
+**Cache and cost by wire (ADR 0097 W7).** The meter serves `POST /r/<token>/v1/chat/completions`, `/responses` and
+`/messages`; a run has one wire and a request to another wire's path is a `404`. It reads each wire's own usage
+fields, the ones adam's wire crates read (*verified 2026-12-03*, `crates/adam-model-openai`, `-responses`, `-anthropic`):
+Chat `prompt_tokens_details.cached_tokens`; Responses `input_tokens_details.cached_tokens` and `cache_write_tokens`
+(streamed, in `response.completed`); Messages `cache_read_input_tokens` and `cache_creation_input_tokens`, with the
+input the three added (streamed, `message_start` and `message_delta` merged). A number a wire does not report is
+`null` in the ledger and `unknown` in the report, never 0. Each call's pending record carries `wire`; a ledger from
+before this change shows `not recorded`. The report's section has one row per wire: runs, calls, input, cached input,
+hit rate (cached over input, of the calls that reported it), cache write, output, cost at the wire's prices, latency
+p50 and p95. To decide the opt-in text-delta path, run the bench once per wire on the same tasks and read the rows
+side by side: a path earns its place where its hit rate holds, its cost does not rise and its pass rate does not
+fall; a row with an `unknown` hit rate decides nothing. The pass rates are in the section above, per agent and arm.
 
 **Cost and latency by mechanism.** The report has one row per mechanism: runs, calls, tokens in and out, the meter's
 cost at the base prices, the cost at the mechanism's price, latency p50 and p95 per call, and how many calls were served
@@ -106,7 +128,7 @@ sequenceDiagram
     H->>Me: open the run with its token and its arm fragment
     Note over H,A: the base of the task, the stack and the agent: "The agents" below
     loop each model call
-        A->>Me: POST /r/token/v1/chat/completions
+        A->>Me: POST /r/token/v1/(chat/completions, responses or messages)
         Me->>L: pending record with the worst case
         Me->>E: key injected, model and arm rewritten, max tokens clamped
         E-->>Me: response with usage

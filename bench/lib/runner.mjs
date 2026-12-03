@@ -160,7 +160,7 @@ export async function executeRun({ deps, spec, attempt }) {
       // (task, image), reused by every run of it in this process.
       hostRoot: path.join(deps.home, 'bases', baseKey(task)),
     });
-    const { token } = meter.openRun({ run, attempt, arm: spec.arm });
+    const { token } = meter.openRun({ run, attempt, arm: spec.arm, wire: agent.wire ?? 'chat' });
     opened.meter = true;
     ctx = {
       run,
