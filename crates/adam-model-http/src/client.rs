@@ -278,6 +278,53 @@ impl HttpEndpoint {
         self.send_to(url, method, content_type, post, false).await
     }
 
+    /// The headers a verifier in front of the model checks a call by, for a call that is **not
+    /// sent**: what the credential provider would add to `method` on `target` (a path and query,
+    /// `/v1/responses`, on the origin of the base URL) with `post`'s exact body, run and prompt
+    /// statement. Only the signature headers are returned (`Turn-Signature`, `Prompt-Statement`,
+    /// `Prompt-User-Signature`), never a key or a token. An empty list is a provider that signs
+    /// nothing. A mixed batch (ADR 0098 D11) uses it to carry each run's own proof of its own line.
+    ///
+    /// # Errors
+    ///
+    /// What the provider refuses with: a signer refuses a call that names no run
+    /// ([`ModelError::InvalidRequest`]), keys it cannot reach (`Transient`) or that refuse
+    /// ([`ModelError::Auth`]).
+    pub async fn signature_headers_at(
+        &self,
+        method: Method,
+        target: &str,
+        post: Post<'_>,
+    ) -> Result<Vec<(String, String)>, ModelError> {
+        let origin = reqwest::Url::parse(&self.base)
+            .map_err(|e| ModelError::invalid_request("the base URL is not a URL").with_source(e))?
+            .origin()
+            .ascii_serialization();
+        let url = format!("{origin}{target}");
+        let call = CredentialRequest {
+            method: method.as_str(),
+            url: &url,
+            attempt: 0,
+            run: post.run,
+            prompt_statement: post.prompt_statement,
+            body: post.body,
+        };
+        let headers = self.credentials.headers(call).await?;
+        Ok(headers
+            .iter()
+            .filter(|(name, _)| {
+                [
+                    adam_model::TURN_SIGNATURE_HEADER,
+                    adam_model::PROMPT_STATEMENT_HEADER,
+                    adam_model::PROMPT_USER_SIGNATURE_HEADER,
+                ]
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(name))
+            })
+            .map(|(name, value)| (name.to_owned(), value.expose_secret().to_owned()))
+            .collect())
+    }
+
     async fn send_to(
         &self,
         url: String,
