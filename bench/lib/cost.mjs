@@ -6,6 +6,8 @@
 //   + cacheWrite * price.cacheWrite + output * price.output
 // rounded up to a whole micro-dollar. Reasoning tokens are inside `output`.
 
+import { normalizeWireUsage } from './wires.mjs';
+
 export const MICRO_PER_USD = 1_000_000;
 const MILLION = 1_000_000n;
 
@@ -81,8 +83,8 @@ export function worstCase(prices, { inputTokens, maxOutputTokens }) {
  * What a call is charged. With usable usage: its price. Without: the call's worst case, flagged,
  * because an unreported call may still have been billed.
  */
-export function settleCall({ prices, rawUsage, worstMicro }) {
-  const usage = normalizeUsage(rawUsage);
+export function settleCall({ prices, rawUsage, worstMicro, wire = 'chat' }) {
+  const usage = normalizeWireUsage(wire, rawUsage);
   if (usage === null) return { costMicro: worstMicro, usage: null, usageMissing: true };
   return { costMicro: priceCall(prices, usage), usage, usageMissing: false };
 }

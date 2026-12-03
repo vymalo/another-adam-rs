@@ -5,6 +5,7 @@
 // never holds the key: the key is read from the environment variable `keyEnv` names. Every error
 // names a field and never quotes a value. A bad configuration exits with 78.
 import { AGENT_NAMES } from './variants.mjs';
+import { DEFAULT_WIRE, WIRES } from './wires.mjs';
 import { DEFAULT_URGENCY, MECHANISMS, URGENCIES, urgencyOf } from './urgency.mjs';
 
 export const DEFAULT_AGENTS = Object.freeze(['adam', 'opencode']);
@@ -40,6 +41,19 @@ export const SCHEMA = {
       cacheWritePerMTok: { type: 'price', required: true },
       outputPerMTok: { type: 'price', required: true },
     },
+  },
+  wire: { type: 'enum', values: WIRES, default: DEFAULT_WIRE, optional: true, doc: 'The wire adam speaks to the meter and the meter to the endpoint (ADR 0097): chat, responses or anthropic; default responses, as adam. OpenCode speaks chat' },
+  wirePrices: {
+    type: 'object',
+    optional: true,
+    doc: 'Per wire, the prices that differ from `prices` (any of the four, USD per million tokens): a wire caches at its own price',
+    fields: Object.fromEntries(WIRES.map((w) => [w, { type: 'object' }])),
+  },
+  wirePaths: {
+    type: 'object',
+    optional: true,
+    doc: 'Per wire, the request path on the endpoint host when it is not the endpoint\'s path plus the wire\'s own (chat /chat/completions, responses /responses, anthropic /messages): a gateway may serve Messages at /anthropic/v1/messages',
+    fields: Object.fromEntries(WIRES.map((w) => [w, { type: 'string' }])),
   },
   capUSD: { type: 'money', required: true, doc: 'The most the whole benchmark may spend' },
   perRunBudgetUSD: { type: 'money', required: true, doc: 'What one run reserves before it starts' },
@@ -237,6 +251,11 @@ export function normalizeConfig(raw) {
     output: price('outputPerMTok'),
   };
 
+  const wire = raw.wire === undefined ? DEFAULT_WIRE : raw.wire;
+  if (!WIRES.includes(wire)) throw new ConfigError('wire', `must be one of ${WIRES.join(', ')}`);
+  const pricesByWire = normalizeWirePrices(raw.wirePrices, prices);
+  const wirePaths = normalizeWirePaths(raw.wirePaths);
+
   const money = (name) => {
     const micro = usdToMicro(raw[name], 1e6);
     if (micro === null || micro === 0) throw new ConfigError(name, 'must be a number of USD above 0');
@@ -303,7 +322,42 @@ export function normalizeConfig(raw) {
   const timeouts = { firstByteMs: seconds('firstByteSeconds'), idleMs: seconds('idleSeconds') };
 
   const tasks = normalizeTasks(raw.tasks);
-  return { endpoint, modelId, modelLabel, prices, capMicro, perRunBudgetMicro, arms, agents, keyEnv, concurrency, repeats, contextWindow, limits, timeouts, tasks, urgency, mechanismPrices };
+  return { endpoint, modelId, modelLabel, prices, capMicro, perRunBudgetMicro, arms, agents, keyEnv, concurrency, repeats, contextWindow, limits, timeouts, tasks, urgency, mechanismPrices, wire, pricesByWire, wirePaths };
+}
+
+/** The `wirePrices` block: per wire, the four prices with the base ones under them. Returns the full price table of every wire. */
+function normalizeWirePrices(raw, base) {
+  const out = { chat: base, responses: base, anthropic: base };
+  if (raw === undefined) return out;
+  if (!isObject(raw)) throw new ConfigError('wirePrices', 'must be an object');
+  checkUnknown(raw, SCHEMA.wirePrices.fields, 'wirePrices');
+  const names = { inputPerMTok: 'input', cachedInputPerMTok: 'cachedInput', cacheWritePerMTok: 'cacheWrite', outputPerMTok: 'output' };
+  for (const [wire, entry] of Object.entries(raw)) {
+    if (!isObject(entry)) throw new ConfigError(`wirePrices.${wire}`, 'must be an object of prices');
+    checkUnknown(entry, names, `wirePrices.${wire}`);
+    const prices = { ...base };
+    for (const [name, key] of Object.entries(names)) {
+      if (entry[name] === undefined) continue;
+      const micro = usdToMicro(entry[name], 1e6);
+      if (micro === null) throw new ConfigError(`wirePrices.${wire}.${name}`, 'must be a number of USD per million tokens, 0 or more');
+      prices[key] = micro;
+    }
+    out[wire] = prices;
+  }
+  return out;
+}
+
+/** The `wirePaths` block: an absolute path per wire, with no query, fragment or space. */
+function normalizeWirePaths(raw) {
+  if (raw === undefined) return {};
+  if (!isObject(raw)) throw new ConfigError('wirePaths', 'must be an object');
+  checkUnknown(raw, SCHEMA.wirePaths.fields, 'wirePaths');
+  const out = {};
+  for (const [wire, p] of Object.entries(raw)) {
+    if (typeof p !== 'string' || !/^\/[A-Za-z0-9._~\-/]{1,200}$/.test(p) || p.includes('//') || p.split('/').includes('..')) throw new ConfigError(`wirePaths.${wire}`, 'must be a path that starts with / (letters, digits, . _ ~ - and /; no query)');
+    out[wire] = p;
+  }
+  return out;
 }
 
 /** The `urgency` block: what the owner says the endpoint serves. A mechanism lazier than the urgency asked is refused. */
