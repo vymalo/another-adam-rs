@@ -35,6 +35,7 @@ are not settings there. A host that embeds adam can use it directly. The agent-s
 | `.with_default_max_tokens(n)` | the `max_tokens` of a request with no output cap (the API requires one): 16384 |
 | `.with_extra_body(map)` | members merged into every request; `model`, `max_tokens`, `system`, `messages`, `tools`, `tool_choice` and `stream` are refused (`ReservedBodyKey`) |
 | `.with_profiles(ModelProfiles)`, `.with_context_window(alias, n)`, `.with_input_modalities(alias, m)` | what `ModelClient::profile`, `context_window` and `input_modalities` answer (ADR 0063, 0088) |
+| `.with_message_batches()` | **opt-in**: serve `Urgency::Bulk` with the Message Batches API as `ModelClient::jobs()` (see *Message Batches* below); off by default, because a batch is kept at Anthropic for 29 days |
 | `.with_extra_roots(&ExtraRoots)` | `MODEL_CA_FILE` roots, beside the defaults |
 | `PROVIDER`, `DEFAULT_VERSION`, `DEFAULT_MAX_TOKENS` | `"anthropic"`, `"2023-06-01"`, `16384` |
 | `AnthropicConfigError` | `= adam_model_http::HttpConfigError` |
@@ -97,6 +98,28 @@ A stream is read by its events (`message_start`, `content_block_start`, `content
 to is read by the function that reads a complete body, so a stream and a complete answer are the
 same. A stream that ends without `message_stop` is a transient error.
 
+## Message Batches
+
+After `with_message_batches()`, `ModelClient::serves` adds `Mechanism::Batch` (urgency `Bulk`): window 24 h,
+at most 100,000 requests or 256 MB, the Anthropic wire only, retention `Days(29)`, **no lookup by key**
+(the API cannot list batches by `custom_id`, so `find` answers `None` and a submit made twice makes two
+batches), and `jobs()` returns the client as a `ModelJobs` ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+slice D5). A call is **one request in one batch**; nothing waits here, and dropping a future never cancels.
+
+| Job port | Request |
+|---|---|
+| `submit(key, req)` | `POST {base}/messages/batches` with `{"requests": [{"custom_id", "params"}]}`; `params` is the body a normal call builds (no `stream`); `custom_id` is `adam-` and 48 hex digits of the SHA-256 of the key (the API takes 1 to 64 of `[A-Za-z0-9_-]`, a key holds `/` and `:`); returns the batch's `id` |
+| `poll(id)` | `GET .../batches/{id}`: `in_progress` and `canceling` are `Pending`; `ended` reads `GET .../batches/{id}/results` (JSON lines, one request, so one line) |
+| the line | `succeeded`: the `message`, parsed by the parser of a normal answer (`thinking` blocks with their `signature`, `redacted_thinking` and the usage as they come); `errored`: classed from `result.error`'s type as an `error` event is; `canceled`: `Cancelled`; `expired`: a `Transient` error that says the batch expired |
+| `cancel(id)` | `POST .../batches/{id}/cancel`; if the API refuses it (a batch that ended), the batch is read once and `ended` or `canceling` is `Ok` |
+
+An id is checked (letters, digits, `_`, `-`, at most 128) before a request is made, and an id that fails is
+`NotFound`, as is a `404`. Every request goes through the shared signed path, so a credential provider sees
+the submit, each poll, the results read and the cancel with their methods and URLs. The usage is what the
+result reports: cached tokens are recorded when there are some and **never required** (cache hits in a batch
+are best-effort), and the 50% discount is not written into it. A batch is slow, so the 1-hour cache
+(`with_prompt_cache(Some(CacheTtl::OneHour))`) gives better hits than the default five minutes.
+
 ## Errors
 
 Statuses are mapped by `adam-model-http` (`529`, `500`, `504` transient; `429` rate limited with
@@ -122,7 +145,19 @@ search tool types, that every tool is still sent and that a deferred tool cannot
 user message (handle tool calls); the stop reasons (handling stop reasons); the error types and
 statuses and the `error` event (errors, streaming).
 
-*Unverified*: the wording of a context overflow (the client matches `prompt is too long`); that a
+*Verified 2026-12-03* from the batch processing page
+(https://platform.claude.com/docs/en/build-with-claude/batch-processing) and the cancel reference
+(https://platform.claude.com/docs/en/api/messages/batches/cancel): the endpoints above; `stream`, `speed`,
+`fallbacks` and `max_tokens: 0` are not supported in a batch; `custom_id` is 1 to 64 of `[A-Za-z0-9_-]`;
+`processing_status` is `in_progress`, `canceling` or `ended`; four result types, `result.error` in the
+standard error shape; results in any order, matched by `custom_id`; 100,000 requests or 256 MB; expiry after
+24 hours, most batches within 1 hour; request and response data kept for 29 days, results downloadable for
+29 days; 50% off, stacking with prompt caching, cache hits best-effort (30 to 98 percent seen).
+
+*Unverified*: what a cancel of a batch that already ended answers (the reference does not say; the client
+accepts a refusal when the batch then reads `ended` or `canceling`); that `results_url` is always
+`.../batches/{id}/results` (the client builds that URL itself and never follows the one it is given); that a
+gateway passes the batches endpoints; the wording of a context overflow (the client matches `prompt is too long`); that a
 gateway forwards `thinking`, `output_config`, `cache_control` and `defer_loading` unchanged
 (Envoy AI Gateway serves Messages under `/anthropic/v1/messages`; the base URL says it); that a call
 to a deferred tool in a history rendered **without** its raw blocks (another binding) is accepted
@@ -131,4 +166,5 @@ without a `tool_reference` before it; the cache effect on the live API (slice W7
 ## Tests
 
 `cargo nextest run -p adam-model-anthropic`: the shared suite (`tests/conformance.rs`) and the
-cases of this wire (`tests/wire.rs`), all against a local mock server; no key, no network.
+cases of this wire (`tests/wire.rs`), the batch cases (`tests/batch.rs`) and the job suite over a stateful
+mock of the batches endpoints (`tests/jobs_conformance.rs`), all against a local mock server; no key, no network.
