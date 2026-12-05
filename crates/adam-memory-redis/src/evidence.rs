@@ -11,16 +11,21 @@
 //! segment, `ev`, is never a number, so an evidence key can never be a lesson key of
 //! [`RedisMemory`](crate::RedisMemory).
 //!
+//! A **tombstone** is a field of the same hash, `!<promotion id>`: `forget` is one Lua script call
+//! that writes it and deletes the problem's record fields, and `submit` answers (and drops) a
+//! submission whose id has one. Keeping it in the one hash keeps each script on one key. The
+//! bound counts record fields only.
+//!
 //! `submit` is **one Lua script call**: it refuses a new field when the hash already holds
 //! `records_per_scope` of them, and otherwise sets the field, so a second submission replaces the
-//! first and concurrent writers stay within the bound. `gather` is one `HVALS`, filtered on
+//! first and concurrent writers stay within the bound. `gather` is one `HGETALL`, filtered on
 //! `last_observed` in Rust so the comparison is exact. The rules are [`prepare_evidence`]'s. The
 //! durability notes of the crate apply (AOF and `maxmemory-policy noeviction`).
 
 use adam_core::Timestamp;
 use adam_memory::{
-    Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, prepare_evidence, sort_evidence_freshest_first,
+    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
+    MemoryScope, PromotionId, prepare_evidence, sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
 use redis::aio::MultiplexedConnection;
@@ -29,15 +34,34 @@ use tokio::sync::Mutex;
 
 use crate::{DEFAULT_KEY_PREFIX, storage};
 
-/// `submit`: KEYS[1] the scope's hash; ARGV: the field, the record's JSON, the limit. Answers `ok`
-/// or `full`.
+/// `submit`: KEYS[1] the scope's hash; ARGV: the field, the record's JSON, the limit, the promotion
+/// id. Answers `ok`, `full` or `forgotten` (a tombstone field, `!<id>`, is in the hash). The bound
+/// counts the record fields only: a tombstone takes no place.
 const SUBMIT: &str = r#"
-if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0
-   and redis.call('HLEN', KEYS[1]) >= tonumber(ARGV[3]) then
+if redis.call('HEXISTS', KEYS[1], '!' .. ARGV[4]) == 1 then return 'forgotten' end
+local held = 0
+for _, field in ipairs(redis.call('HKEYS', KEYS[1])) do
+  if string.sub(field, 1, 1) ~= '!' then held = held + 1 end
+end
+if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 0 and held >= tonumber(ARGV[3]) then
   return 'full'
 end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
 return 'ok'
+"#;
+
+/// `forget`: KEYS[1] the scope's hash; ARGV: the promotion id. Writes the tombstone field `!<id>`
+/// and deletes every record field that starts with the id; answers how many it deleted.
+const FORGET: &str = r#"
+redis.call('HSET', KEYS[1], '!' .. ARGV[1], '1')
+local gone = 0
+for _, field in ipairs(redis.call('HKEYS', KEYS[1])) do
+  if string.sub(field, 1, 1) ~= '!' and string.sub(field, 1, #ARGV[1]) == ARGV[1] then
+    redis.call('HDEL', KEYS[1], field)
+    gone = gone + 1
+  end
+end
+return gone
 "#;
 
 /// The L2 [`Evidence`] port on Redis: one configured scope, one hash.
@@ -51,6 +75,7 @@ pub struct RedisEvidence {
     key_prefix: String,
     connection: Mutex<Option<MultiplexedConnection>>,
     submit: Script,
+    forget: Script,
 }
 
 impl RedisEvidence {
@@ -72,6 +97,7 @@ impl RedisEvidence {
             key_prefix: DEFAULT_KEY_PREFIX.to_owned(),
             connection: Mutex::new(None),
             submit: Script::new(SUBMIT),
+            forget: Script::new(FORGET),
         })
     }
 
@@ -126,7 +152,10 @@ impl Evidence for RedisEvidence {
         let encoded = serde_json::to_string(&record).map_err(MemoryError::backend)?;
         let mut conn = self.connection(&key).await?;
         let mut call = self.submit.key(&key);
-        call.arg(&field).arg(&encoded).arg(limit.to_string());
+        call.arg(&field)
+            .arg(&encoded)
+            .arg(limit.to_string())
+            .arg(record.promotion_id.as_str());
         let answer: String = match call.invoke_async(&mut conn).await {
             Ok(answer) => answer,
             Err(error) => {
@@ -135,7 +164,8 @@ impl Evidence for RedisEvidence {
             }
         };
         match answer.as_str() {
-            "ok" => Ok(record),
+            // A forgotten problem is accepted and dropped (the port's rule).
+            "ok" | "forgotten" => Ok(record),
             "full" => Err(MemoryError::EvidenceFull { limit }),
             other => Err(MemoryError::backend(std::io::Error::other(format!(
                 "an unexpected script answer: {other:?}"
@@ -147,15 +177,21 @@ impl Evidence for RedisEvidence {
         self.scope.validate()?;
         let key = self.key();
         let mut conn = self.connection(&key).await?;
-        let values: Vec<String> = match redis::cmd("HVALS").arg(&key).query_async(&mut conn).await {
-            Ok(values) => values,
-            Err(error) => {
-                self.drop_connection(&error).await;
-                return Err(storage(error, &key));
-            }
-        };
+        let values: std::collections::HashMap<String, String> =
+            match redis::cmd("HGETALL").arg(&key).query_async(&mut conn).await {
+                Ok(values) => values,
+                Err(error) => {
+                    self.drop_connection(&error).await;
+                    return Err(storage(error, &key));
+                }
+            };
         let mut records = Vec::with_capacity(values.len());
-        for value in &values {
+        // A field that starts with `!` is a tombstone, not a record.
+        for value in values
+            .iter()
+            .filter(|(field, _)| !field.starts_with('!'))
+            .map(|(_, value)| value)
+        {
             let record: EvidenceRecord =
                 serde_json::from_str(value).map_err(|reason| MemoryError::Corrupt {
                     path: key.clone(),
@@ -167,5 +203,23 @@ impl Evidence for RedisEvidence {
         }
         sort_evidence_freshest_first(&mut records);
         Ok(records)
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        let key = self.key();
+        let id = PromotionId::of(root_cause, audience);
+        let mut conn = self.connection(&key).await?;
+        let mut call = self.forget.key(&key);
+        call.arg(id.as_str());
+        let gone: i64 = match call.invoke_async(&mut conn).await {
+            Ok(gone) => gone,
+            Err(error) => {
+                self.drop_connection(&error).await;
+                return Err(storage(error, &key));
+            }
+        };
+        Ok(gone > 0)
     }
 }

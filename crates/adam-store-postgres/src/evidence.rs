@@ -11,6 +11,9 @@
 //!   lock on the scope, refuses a **new** key when the scope already holds `records_per_scope`
 //!   records, and otherwise upserts, so a second submission replaces the first and sixteen writers
 //!   stay within the bound.
+//! * `forget` is one call of `<prefix>memory_evidence_forget`: under the same lock it writes a
+//!   **tombstone** row for the promotion id and deletes the problem's records, and `submit` answers
+//!   (and drops) a submission for a tombstoned id, so a forgotten problem never comes back.
 //! * `gather` reads the scope's rows and filters on `last_observed` in Rust, so the comparison is
 //!   exact to the nanosecond and the order is [`sort_evidence_freshest_first`]'s.
 //!
@@ -24,8 +27,8 @@ use std::sync::Arc;
 use adam_core::StoreResult;
 use adam_core::time::Timestamp;
 use adam_memory::{
-    Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, prepare_evidence, sort_evidence_freshest_first,
+    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
+    MemoryScope, PromotionId, prepare_evidence, sort_evidence_freshest_first,
 };
 use adam_postgres::{PgConfig, classify, classify_pool};
 use async_trait::async_trait;
@@ -44,11 +47,13 @@ struct EvSql {
     lock_migrate: Arc<str>,
     submit: Arc<str>,
     gather: Arc<str>,
+    forget: Arc<str>,
 }
 
 impl EvSql {
     fn new(p: &str) -> Self {
         let t = format!("{p}memory_evidence");
+        let tomb = format!("{p}memory_evidence_tombstone");
         let ddl = [
             format!(
                 "CREATE TABLE IF NOT EXISTS {t} (
@@ -57,6 +62,14 @@ impl EvSql {
                     l1_scope     TEXT  NOT NULL COLLATE \"C\",
                     record       JSONB NOT NULL,
                     CONSTRAINT {p}memory_evidence_pkey PRIMARY KEY (scope, promotion_id, l1_scope)
+                )"
+            ),
+            // The problems a scope has forgotten: a submission for one is dropped, for ever.
+            format!(
+                "CREATE TABLE IF NOT EXISTS {tomb} (
+                    scope        TEXT NOT NULL,
+                    promotion_id TEXT NOT NULL COLLATE \"C\",
+                    CONSTRAINT {p}memory_evidence_tombstone_pkey PRIMARY KEY (scope, promotion_id)
                 )"
             ),
             // `submit`: one scope's records are bounded, refused for a new key, replaced for a
@@ -74,6 +87,10 @@ impl EvSql {
                  BEGIN
                      PERFORM pg_advisory_xact_lock(
                          hashtextextended('evidence' || chr(31) || in_scope, 0));
+                     IF EXISTS (SELECT 1 FROM {tomb} k
+                                 WHERE k.scope = in_scope AND k.promotion_id = in_promotion) THEN
+                         RETURN 'forgotten';
+                     END IF;
                      SELECT count(*), COALESCE(bool_or(e.promotion_id = in_promotion AND e.l1_scope = in_l1), false)
                        INTO v_count, v_known
                        FROM {t} e WHERE e.scope = in_scope;
@@ -87,6 +104,28 @@ impl EvSql {
                  END
                  $fn$"
             ),
+            // `forget`: the tombstone and the delete under the lock `submit` takes, so a submission
+            // is either before it (and deleted) or after it (and dropped).
+            format!(
+                "CREATE OR REPLACE FUNCTION {p}memory_evidence_forget(
+                     in_scope text, in_promotion text)
+                 RETURNS bigint
+                 LANGUAGE plpgsql VOLATILE
+                 SET search_path FROM CURRENT
+                 AS $fn$
+                 DECLARE
+                     v_gone bigint;
+                 BEGIN
+                     PERFORM pg_advisory_xact_lock(
+                         hashtextextended('evidence' || chr(31) || in_scope, 0));
+                     INSERT INTO {tomb} (scope, promotion_id) VALUES (in_scope, in_promotion)
+                     ON CONFLICT (scope, promotion_id) DO NOTHING;
+                     DELETE FROM {t} e WHERE e.scope = in_scope AND e.promotion_id = in_promotion;
+                     GET DIAGNOSTICS v_gone = ROW_COUNT;
+                     RETURN v_gone;
+                 END
+                 $fn$"
+            ),
         ];
         Self {
             migrate_lock: migrate_lock_key(p),
@@ -96,6 +135,7 @@ impl EvSql {
                 "SELECT {p}memory_evidence_submit($1, $2, $3, $4, $5)"
             )),
             gather: Arc::from(format!("SELECT record FROM {t} WHERE scope = $1")),
+            forget: Arc::from(format!("SELECT {p}memory_evidence_forget($1, $2)")),
         }
     }
 }
@@ -217,7 +257,8 @@ impl Evidence for PgEvidence {
             .map_err(MemoryError::backend)?;
         let outcome: String = row.try_get(0).map_err(|error| corrupt(error.to_string()))?;
         match outcome.as_str() {
-            "ok" => Ok(record),
+            // A forgotten problem is accepted and dropped (the port's rule).
+            "ok" | "forgotten" => Ok(record),
             "full" => Err(MemoryError::EvidenceFull { limit }),
             other => Err(corrupt(format!(
                 "memory_evidence_submit answered the unknown outcome {other:?}"
@@ -248,5 +289,24 @@ impl Evidence for PgEvidence {
         }
         sort_evidence_freshest_first(&mut records);
         Ok(records)
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        let promotion = PromotionId::of(root_cause, audience);
+        let scope = self.scope.as_str().to_owned();
+        let promotion = promotion.as_str().to_owned();
+        let client = self.pool.get().await.map_err(MemoryError::backend)?;
+        let stmt = client
+            .prepare_cached(&self.sql.forget)
+            .await
+            .map_err(MemoryError::backend)?;
+        let row = client
+            .query_one(&stmt, &[&scope, &promotion])
+            .await
+            .map_err(MemoryError::backend)?;
+        let gone: i64 = row.try_get(0).map_err(|error| corrupt(error.to_string()))?;
+        Ok(gone > 0)
     }
 }

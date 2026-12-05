@@ -2694,9 +2694,17 @@ pub mod evidence_cases {
             );
         }
         assert!(evidence.gather(at(0)).await.unwrap().is_empty());
+        let error = evidence
+            .forget(&Audience::new(""), "a problem")
+            .await
+            .expect_err("an empty audience is refused");
+        assert!(
+            matches!(error, MemoryError::EmptyField { field: "audience" }),
+            "{error}"
+        );
     }
 
-    /// An adapter built with an empty configured scope refuses `submit` and `gather`.
+    /// An adapter built with an empty configured scope refuses `submit`, `gather` and `forget`.
     ///
     /// # Panics
     ///
@@ -2728,6 +2736,204 @@ pub mod evidence_cases {
                 .gather(at(0))
                 .await
                 .expect_err("gather refuses an empty scope"),
+        );
+        refused(
+            evidence
+                .forget(&audience("empty-scope"), "a problem")
+                .await
+                .expect_err("forget refuses an empty scope"),
+        );
+    }
+
+    /// `forget` deletes every record of a problem, from every L1 scope, and leaves a tombstone: a
+    /// later submission for it is accepted and dropped, so the problem never comes back, and a
+    /// problem with no record is tombstoned too. Other problems are untouched.
+    ///
+    /// # Panics
+    ///
+    /// When a forgotten problem is gathered, a submission after the forget brings it back, or
+    /// another problem is forgotten with it.
+    pub async fn forget_deletes_the_records_and_leaves_a_tombstone(
+        evidence: DynEvidence,
+        _plan: EvidencePlan,
+    ) {
+        let audience = audience("forget");
+        submit(
+            &evidence,
+            evidence_draft(&audience, "scope-a", "the forgotten problem"),
+        )
+        .await;
+        submit(
+            &evidence,
+            evidence_draft(&audience, "scope-b", "the forgotten problem"),
+        )
+        .await;
+        submit(
+            &evidence,
+            evidence_draft(&audience, "scope-a", "the kept problem"),
+        )
+        .await;
+
+        assert!(
+            evidence
+                .forget(&audience, "the forgotten problem")
+                .await
+                .expect("a problem the scope holds is forgotten"),
+            "forget says a record was deleted"
+        );
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(gathered.len(), 1, "{gathered:?}");
+        assert_eq!(gathered[0].root_cause, "the kept problem");
+
+        // A later submission, from a scope that never filed one, is accepted and dropped.
+        let accepted = evidence
+            .submit(evidence_draft(
+                &audience,
+                "scope-c",
+                "the forgotten problem",
+            ))
+            .await
+            .expect("a pass never fails over a forgotten problem");
+        assert_eq!(accepted.root_cause, "the forgotten problem");
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(
+            gathered.len(),
+            1,
+            "a submission after the forget brought the problem back: {gathered:?}"
+        );
+        assert!(
+            !evidence
+                .forget(&audience, "the forgotten problem")
+                .await
+                .expect("forgetting twice is not an error"),
+            "a second forget deletes nothing"
+        );
+
+        // A problem with no record is tombstoned all the same.
+        assert!(
+            !evidence
+                .forget(&audience, "a problem not yet seen")
+                .await
+                .unwrap()
+        );
+        evidence
+            .submit(evidence_draft(
+                &audience,
+                "scope-a",
+                "a problem not yet seen",
+            ))
+            .await
+            .expect("accepted and dropped");
+        assert_eq!(evidence.gather(at(0)).await.unwrap().len(), 1);
+    }
+
+    /// `forget` reaches the audience it is given and no other, takes the root cause as the pass
+    /// reads it (the promotion id normalises case and spacing), and frees its places in a full
+    /// scope. A tombstone takes no place.
+    ///
+    /// # Panics
+    ///
+    /// When another audience's problem is forgotten, or a forgotten record keeps its place.
+    pub async fn forget_reaches_only_its_audience_and_frees_its_places(
+        evidence: DynEvidence,
+        plan: EvidencePlan,
+    ) {
+        let (first, second) = (audience("forget-first"), audience("forget-second"));
+        submit(
+            &evidence,
+            evidence_draft(&first, "scope-a", "the shared problem"),
+        )
+        .await;
+        submit(
+            &evidence,
+            evidence_draft(&second, "scope-a", "the shared problem"),
+        )
+        .await;
+        assert!(
+            evidence
+                .forget(&first, "The  shared problem")
+                .await
+                .expect("the promotion id normalises the root cause"),
+        );
+        let gathered = evidence.gather(at(0)).await.unwrap();
+        assert_eq!(gathered.len(), 1);
+        assert_eq!(
+            gathered[0].audience, second,
+            "the other audience's record stays"
+        );
+        assert!(
+            !evidence.forget(&first, "the shared problem").await.unwrap(),
+            "nothing of the first audience is left"
+        );
+        assert!(
+            evidence
+                .forget(&second, "the shared problem")
+                .await
+                .expect("the second audience forgets its own")
+        );
+        assert!(evidence.gather(at(0)).await.unwrap().is_empty());
+
+        // Forgetting frees places: fill the scope, forget one problem, and one more fits.
+        let full = audience("forget-bound");
+        let limit = plan.settings.limits.records_per_scope;
+        for i in 0..limit {
+            submit(
+                &evidence,
+                evidence_draft(&full, &format!("scope-{i:03}"), &format!("problem {i}")),
+            )
+            .await;
+        }
+        let error = evidence
+            .submit(evidence_draft(&full, "scope-extra", "one problem too many"))
+            .await
+            .expect_err("a full scope refuses a new record");
+        assert!(matches!(error, MemoryError::EvidenceFull { .. }), "{error}");
+        assert!(evidence.forget(&full, "problem 0").await.unwrap());
+        submit(
+            &evidence,
+            evidence_draft(&full, "scope-extra", "one problem too many"),
+        )
+        .await;
+    }
+
+    /// Two configured scopes on one store never forget each other's problems: a tombstone of one
+    /// scope drops nothing of the other.
+    ///
+    /// # Panics
+    ///
+    /// When the second scope's record is deleted or dropped by the first scope's forget.
+    pub async fn forget_never_reaches_another_scope(
+        first: DynEvidence,
+        second: DynEvidence,
+        _plan: EvidencePlan,
+    ) {
+        let audience = audience("forget-scopes");
+        submit(
+            &first,
+            evidence_draft(&audience, "scope-a", "the shared problem"),
+        )
+        .await;
+        submit(
+            &second,
+            evidence_draft(&audience, "scope-a", "the shared problem"),
+        )
+        .await;
+        assert!(first.forget(&audience, "the shared problem").await.unwrap());
+        assert!(first.gather(at(0)).await.unwrap().is_empty());
+        assert_eq!(
+            second.gather(at(0)).await.unwrap().len(),
+            1,
+            "the first scope's forget deleted the second scope's record"
+        );
+        submit(
+            &second,
+            evidence_draft(&audience, "scope-b", "the shared problem"),
+        )
+        .await;
+        assert_eq!(
+            second.gather(at(0)).await.unwrap().len(),
+            2,
+            "the first scope's tombstone dropped the second scope's submission"
         );
     }
 
@@ -2927,6 +3133,37 @@ macro_rules! evidence_conformance {
             }
 
             #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_deletes_the_records_and_leaves_a_tombstone() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::forget_deletes_the_records_and_leaves_a_tombstone(
+                    make(&plan, &$crate::memory_scope("ev-forget")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_reaches_only_its_audience_and_frees_its_places() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::forget_reaches_only_its_audience_and_frees_its_places(
+                    make(&plan, &$crate::memory_scope("ev-forget-audience")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_never_reaches_another_scope() {
+                $(if !$available() { return; })?
+                let plan = EvidencePlan::default();
+                $crate::evidence_cases::forget_never_reaches_another_scope(
+                    make(&plan, &$crate::memory_scope("ev-forget-scope-a")).await,
+                    make(&plan, &$crate::memory_scope("ev-forget-scope-b")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
             async fn two_scopes_never_see_each_other() {
                 $(if !$available() { return; })?
                 let plan = EvidencePlan::default();
@@ -3049,6 +3286,41 @@ mod tests {
         lesson_cases::forget_reaches_only_its_audience_and_frees_its_place(new("b"), plan.clone())
             .await;
         lesson_cases::forget_takes_the_stored_root_cause(new("c"), plan).await;
+    }
+
+    #[tokio::test]
+    async fn the_evidence_reference_passes_the_forget_cases() {
+        let store = InProcessEvidenceStore::new();
+        let new = |name: &str| -> DynEvidence {
+            Arc::new(InProcessEvidence::shared(
+                EvidencePlan::default().settings,
+                memory_scope(name),
+                store.clone(),
+            ))
+        };
+        let plan = EvidencePlan::default;
+        evidence_cases::forget_deletes_the_records_and_leaves_a_tombstone(new("a"), plan()).await;
+        evidence_cases::forget_reaches_only_its_audience_and_frees_its_places(new("b"), plan())
+            .await;
+        evidence_cases::forget_never_reaches_another_scope(new("c"), new("d"), plan()).await;
+    }
+
+    #[tokio::test]
+    async fn an_evidence_forget_without_a_tombstone_fails_the_suite() {
+        let plan = EvidencePlan::default();
+        let double: DynEvidence = Arc::new(doubles::UntombstonedEvidence::new(
+            plan.settings.clone(),
+            memory_scope("untombstoned"),
+        ));
+        let failed = tokio::spawn(async move {
+            evidence_cases::forget_deletes_the_records_and_leaves_a_tombstone(double, plan).await
+        })
+        .await
+        .is_err();
+        assert!(
+            failed,
+            "the suite accepted a forget that leaves no tombstone"
+        );
     }
 
     #[tokio::test]

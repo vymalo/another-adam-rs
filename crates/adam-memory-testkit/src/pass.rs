@@ -402,6 +402,49 @@ pub mod pass_cases {
         assert!(fixture.lessons().await.is_empty());
     }
 
+    /// A forgotten lesson is not promoted again: after `forget_lesson` (the tombstone, then the
+    /// lesson's deletion), an L1 that still holds the problem and another scope that files evidence
+    /// for it make no candidate, and a pass writes nothing.
+    ///
+    /// # Panics
+    ///
+    /// When the lesson is served again, or the judge is asked about it.
+    pub async fn a_forgotten_lesson_is_not_promoted_again(make: MakePass) {
+        let fixture = PassFixture::standalone();
+        let root = "the lockfile was stale";
+        fixture.make_candidate(root).await;
+        tick().await;
+        let script = Script::approving();
+        let pass = make(&fixture, &script);
+        let first = pass.run(&fixture.input()).await.expect("a clean pass");
+        assert_eq!(first.promoted, [fixture.id(root)], "{first:?}");
+
+        let deleted = adam_memory::forget_lesson(
+            fixture.memory.as_ref(),
+            fixture.evidence.as_ref(),
+            &fixture.audience,
+            root,
+        )
+        .await
+        .expect("the lesson is forgotten");
+        assert!(deleted, "the lesson was served");
+        assert!(fixture.lessons().await.is_empty());
+
+        // The L1 still holds the problem, and another process files its evidence again.
+        fixture.observe(root, 3).await;
+        fixture.other_scope("l1:another-process", root).await;
+        tick().await;
+        let asked = script.asked().len();
+        let again = pass.run(&fixture.input()).await.expect("a clean pass");
+        assert!(again.promoted.is_empty(), "the lesson came back: {again:?}");
+        assert!(fixture.lessons().await.is_empty());
+        assert_eq!(
+            script.asked().len(),
+            asked,
+            "the judge was asked about a forgotten problem"
+        );
+    }
+
     /// One L1 scope alone is never a candidate: the judge is not even asked, whatever it would say.
     ///
     /// # Panics
@@ -686,6 +729,11 @@ macro_rules! promotion_pass_conformance {
             }
 
             #[::tokio::test(flavor = "multi_thread")]
+            async fn a_forgotten_lesson_is_not_promoted_again() {
+                $crate::pass_cases::a_forgotten_lesson_is_not_promoted_again($make).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
             async fn a_failed_judge_advances_nothing() {
                 $crate::pass_cases::a_failed_judge_advances_nothing($make).await;
             }
@@ -840,6 +888,10 @@ pub mod pass_doubles {
                 .collect();
             records.extend(echoes);
             Ok(records)
+        }
+
+        async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+            self.0.forget(audience, root_cause).await
         }
     }
 

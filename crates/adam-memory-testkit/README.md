@@ -18,6 +18,11 @@ L1 `forget_deletes_the_problem_and_only_that_one`, `forget_reaches_only_its_scop
 the two-scope, empty-audience and empty-scope cases also forget. The doubles `ForgetAnyScopeSiMemory`
 (a forget that deletes in every scope) and `RetiringForgetMemory` (a forget that only retires) must fail them.
 
+The evidence suite's forget cases: `forget_deletes_the_records_and_leaves_a_tombstone`,
+`forget_reaches_only_its_audience_and_frees_its_places` and `forget_never_reaches_another_scope`, with the empty-key and
+empty-scope cases forgetting too; `UntombstonedEvidence` (a forget that leaves no tombstone) must fail the first. The pass
+suite's `a_forgotten_lesson_is_not_promoted_again` holds both the built-in and the delegating pass to it.
+
 ## Using it
 
 For L1:

@@ -19,6 +19,11 @@
 //! `records` only when `wrote` is this call's token, replacing the record of the key. `gather` is
 //! one `find` of the document, filtered on `last_observed` in Rust so the comparison is exact.
 //!
+//! `tombstones` holds the promotion ids the scope has forgotten. `forget` is one `findOneAndUpdate`
+//! (upsert) that filters the problem's records out and adds its id to the set; `submit`'s first
+//! stage refuses a tombstoned id (nothing is written, and the call answers the prepared record,
+//! as the port says).
+//!
 //! The document is bounded: at the default bounds a record is a few KiB at most, so the default
 //! 4096 records stay far under MongoDB's 16 MiB document limit. A deployment that raises the bound
 //! past that gets MongoDB's own error, a `Backend` error, never a silent loss.
@@ -27,8 +32,8 @@
 
 use adam_core::Timestamp;
 use adam_memory::{
-    Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
-    MemoryScope, prepare_evidence, sort_evidence_freshest_first,
+    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
+    MemoryScope, PromotionId, prepare_evidence, sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
 use mongodb::bson::{Bson, Document, doc, from_document, to_document};
@@ -146,14 +151,22 @@ impl MongoEvidence {
         let current = Bson::Document(doc! { "$ifNull": [ "$records", [] ] });
         let mine = doc! { "$filter": { "input": current.clone(), "cond": is_mine.clone() } };
         let others = doc! { "$filter": { "input": "$records", "cond": { "$not": [ is_mine ] } } };
-        let accepted = doc! { "$or": [
-            { "$gt": [ { "$size": mine }, 0 ] },
-            { "$lt": [ { "$size": current }, limit ] },
+        let tombstoned = doc! { "$in": [
+            promotion,
+            { "$ifNull": [ "$tombstones", [] ] },
+        ] };
+        let accepted = doc! { "$and": [
+            { "$not": [ tombstoned ] },
+            { "$or": [
+                { "$gt": [ { "$size": mine }, 0 ] },
+                { "$lt": [ { "$size": current }, limit ] },
+            ] },
         ] };
         Ok(vec![
             doc! { "$set": {
                 "scope": { "$literal": self.scope.as_str() },
                 "records": { "$ifNull": [ "$records", [] ] },
+                "tombstones": { "$ifNull": [ "$tombstones", [] ] },
                 "wrote": { "$cond": [ accepted, token, { "$ifNull": [ "$wrote", Bson::Null ] } ] },
             } },
             doc! { "$set": { "records": { "$cond": [
@@ -186,6 +199,14 @@ impl Evidence for MongoEvidence {
                 .await
             {
                 Ok(Some(document)) => {
+                    // A forgotten problem is accepted and dropped (the port's rule).
+                    if let Ok(forgotten) = document.get_array("tombstones")
+                        && forgotten
+                            .iter()
+                            .any(|id| id.as_str() == Some(record.promotion_id.as_str()))
+                    {
+                        return Ok(record);
+                    }
                     if document.get_str("wrote") != Ok(token.as_str()) {
                         return Err(MemoryError::EvidenceFull {
                             limit: self.settings.limits.records_per_scope,
@@ -218,5 +239,51 @@ impl Evidence for MongoEvidence {
         .collect();
         sort_evidence_freshest_first(&mut records);
         Ok(records)
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        let id = PromotionId::of(root_cause, audience);
+        let id = id.as_str();
+        // One atomic update of the scope's document: the problem's records leave the array and its
+        // id joins the tombstones, which `submit`'s first stage reads. The document before the
+        // update says whether there was a record to delete.
+        let pipeline = vec![doc! { "$set": {
+            "scope": { "$literal": self.scope.as_str() },
+            "tombstones": { "$setUnion": [ { "$ifNull": [ "$tombstones", [] ] }, [ id ] ] },
+            "records": { "$filter": {
+                "input": { "$ifNull": [ "$records", [] ] },
+                "cond": { "$ne": [ "$$this.promotion_id", { "$literal": id } ] },
+            } },
+        } }];
+        for attempt in 1..=CREATE_ATTEMPTS {
+            match self
+                .collection
+                .find_one_and_update(
+                    doc! { "_id": self.key() },
+                    UpdateModifications::Pipeline(pipeline.clone()),
+                )
+                .upsert(true)
+                .return_document(ReturnDocument::Before)
+                .await
+            {
+                Ok(before) => {
+                    let held = before.is_some_and(|document| {
+                        document.get_array("records").is_ok_and(|records| {
+                            records.iter().any(|entry| {
+                                entry
+                                    .as_document()
+                                    .is_some_and(|entry| entry.get_str("promotion_id") == Ok(id))
+                            })
+                        })
+                    });
+                    return Ok(held);
+                }
+                Err(error) if attempt < CREATE_ATTEMPTS && crate::is_duplicate_key(&error) => {}
+                Err(error) => return Err(MemoryError::backend(error)),
+            }
+        }
+        Err(self.corrupt(&"the scope document cannot be created"))
     }
 }

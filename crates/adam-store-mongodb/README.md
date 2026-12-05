@@ -16,7 +16,8 @@ binary picks one at composition time.
 bound (`records_per_scope`) lives in the one document every writer of the scope meets, as `MongoMemory`'s audience limit does.
 `submit` is one `findOneAndUpdate` (upsert) with an update pipeline that decides and writes; `gather` is one `find`, filtered on
 `last_observed` in Rust. At the default 4096 records the document stays far under 16 MiB; a larger bound meets MongoDB's own
-error. `tests/evidence.rs` runs `evidence_conformance!` against it.
+error. The document also holds `tombstones`, the promotion ids the scope forgot: `forget` is one `findOneAndUpdate` that filters the records out and adds the id.
+`tests/evidence.rs` runs `evidence_conformance!` against it.
 
 ## Cross-process signals
 

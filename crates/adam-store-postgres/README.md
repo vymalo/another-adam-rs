@@ -20,7 +20,8 @@ store alone (the one table the feature needs is still in the schema, below). It 
 scope, the promotion id and the L1 scope's label, holding each record as one `JSONB` document; `submit` is one call of the
 function `<prefix>memory_evidence_submit` (the scope's advisory lock, the bound, an upsert) and `gather` filters on
 `last_observed` in Rust, to the nanosecond. `PgEvidence::migrate` creates the table and the function idempotently; they are not
-part of `PgStore::migrate` and do not move the schema version. `tests/evidence.rs` runs `evidence_conformance!` against it.
+part of `PgStore::migrate` and do not move the schema version. `forget` is one call of `<prefix>memory_evidence_forget`: a tombstone row (`<prefix>memory_evidence_tombstone`) and the delete, under the lock `submit` takes.
+`tests/evidence.rs` runs `evidence_conformance!` against it.
 
 ## API at a glance
 

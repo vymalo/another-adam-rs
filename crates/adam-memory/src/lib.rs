@@ -500,6 +500,26 @@ pub trait Evidence: Send + Sync + 'static {
     ///
     /// [`MemoryError::Corrupt`] when a stored record does not parse, or a backend failure.
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>>;
+
+    /// Forget a problem: delete every record of it (from every L1 scope) and leave a **tombstone**
+    /// for its [`PromotionId`], so no later pass can make it a candidate again. Say whether a record
+    /// was deleted.
+    ///
+    /// `root_cause` is the problem's stored, scrubbed root cause, as [`Memory::forget`] takes it; the
+    /// promotion id is computed from it and `audience`. Afterwards [`gather`](Self::gather) never
+    /// returns a record of that id, and a [`submit`](Self::submit) for it is **accepted and dropped**
+    /// (it answers the prepared record and stores nothing), so a pass that resubmits a forgotten
+    /// problem never fails over it. The tombstone is permanent and reaches this configured scope and
+    /// audience only. Forgetting twice, or a problem with no record, still leaves the tombstone and
+    /// answers `false`. Deleting records frees their places under the bound; a tombstone takes none.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::EmptyField`] for an empty audience or an adapter configured with an empty
+    /// scope, or a backend failure.
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool>;
 }
 
 /// An [`Evidence`] held behind an `Arc`: what a host or the promotion pass is given.
@@ -514,6 +534,31 @@ impl<T: Evidence + ?Sized> Evidence for Arc<T> {
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         (**self).gather(since).await
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        (**self).forget(audience, root_cause).await
+    }
+}
+
+/// Forget a lesson everywhere L2 holds it: leave the tombstone for its evidence, then delete the
+/// lesson, whatever its state. Say whether a lesson was deleted.
+///
+/// The tombstone comes first, so a pass that starts afterwards cannot make the problem a candidate
+/// again. A pass already judging it when this ran can still record the lesson once; forgetting
+/// again deletes it, and the tombstone then holds. `root_cause` is the stored, scrubbed root cause.
+///
+/// # Errors
+///
+/// [`MemoryError`] from either port; when the lesson's deletion fails the tombstone stays, and
+/// calling again is safe.
+pub async fn forget_lesson(
+    memory: &dyn Memory,
+    evidence: &dyn Evidence,
+    audience: &Audience,
+    root_cause: &str,
+) -> MemoryResult<bool> {
+    evidence.forget(audience, root_cause).await?;
+    memory.forget(audience, root_cause).await
 }
 
 /// The order a recall serves: the freshest problem first, then by root cause so the answer is
