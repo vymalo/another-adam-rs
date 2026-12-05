@@ -355,6 +355,25 @@ pub const KEYS: &[Key] = &[
     k("a2a.card_signing.jku", "A2A_CARD_SIGNING_JKU", Kind::String),
     k("a2a.standard", "A2A_STANDARD", Kind::Bool).default_value("false"),
     k("a2a.docs", "A2A_DOCS", Kind::Bool).default_value("false"),
+    k("a2a.schedules", "A2A_SCHEDULES", Kind::Bool).default_value("false"),
+    k(
+        "a2a.schedules_max_per_caller",
+        "A2A_SCHEDULES_MAX_PER_CALLER",
+        Kind::Int,
+    )
+    .default_value("20"),
+    k(
+        "a2a.schedules_min_interval_secs",
+        "A2A_SCHEDULES_MIN_INTERVAL_SECS",
+        Kind::Int,
+    )
+    .default_value("60"),
+    k(
+        "a2a.schedules_max_prompt_bytes",
+        "A2A_SCHEDULES_MAX_PROMPT_BYTES",
+        Kind::Int,
+    )
+    .default_value("16384"),
     k("notify.local_only", "NOTIFY_LOCAL_ONLY", Kind::Bool).default_value("false"),
     k(
         "uploads.inline_max_bytes",

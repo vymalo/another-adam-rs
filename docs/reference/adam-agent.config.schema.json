@@ -146,6 +146,58 @@
           },
           "type": "object"
         },
+        "schedules": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "lists the `schedules/v1` extension and lets a caller create, list and delete schedules of their own; each firing is a task of that caller's (the extension)",
+          "x-adam-env": "A2A_SCHEDULES"
+        },
+        "schedules_max_per_caller": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 20,
+          "description": "the most open schedules one caller may have (1 to 1000)",
+          "x-adam-env": "A2A_SCHEDULES_MAX_PER_CALLER"
+        },
+        "schedules_max_prompt_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 16384,
+          "description": "the most bytes of a caller's schedule prompt (1 to 1048576)",
+          "x-adam-env": "A2A_SCHEDULES_MAX_PROMPT_BYTES"
+        },
+        "schedules_min_interval_secs": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": 60,
+          "description": "the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400)",
+          "x-adam-env": "A2A_SCHEDULES_MIN_INTERVAL_SECS"
+        },
         "standard": {
           "anyOf": [
             {
