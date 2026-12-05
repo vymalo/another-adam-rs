@@ -33,6 +33,7 @@ A2A_PUSH_ALLOWED_URLS a2a.push.allowed_urls l
 A2A_PUSH_ALLOW_PRIVATE a2a.push.allow_private b
 A2A_PUSH_GIVE_UP_AFTER_SECS a2a.push.give_up_after_secs i
 A2A_PUSH_REQUEST_TIMEOUT_SECS a2a.push.request_timeout_secs i
+A2A_STANDARD a2a.standard b
 ACTIVITY_BEARER_TOKENS activity.bearer_tokens l
 ACTIVITY_LISTEN_ADDR activity.listen_addr s
 ADAM_AGENT_DIR agent.dir s
@@ -74,6 +75,9 @@ GIT_AUTHOR_EMAIL coder.git_author.email s
 GIT_AUTHOR_NAME coder.git_author.name s
 GIT_SANDBOX_SOCKET git_sandbox.socket s
 HOOKS_ALLOW_PROGRAMS hooks.allow_programs b
+IDENTITY_AGENT_NAMES identity.agent_names l
+IDENTITY_MODE identity.mode s
+IDENTITY_PROMPT_AUDIENCE identity.prompt_audience s
 LANGUAGE_SERVERS coder.language_servers.enabled s
 LANGUAGE_SERVERS_MAX coder.language_servers.max i
 LANGUAGE_SERVER_IDLE_SECS coder.language_servers.idle_secs i
@@ -174,6 +178,12 @@ SI_MEMORY memory.si s
 SI_MEMORY_DIR memory.si_dir s
 THREAD_TOOLS_MAX_CALL_SECS limits.thread_tools_max_call_secs i
 UPLOADS_INLINE_MAX_BYTES uploads.inline_max_bytes i
+VERIFY_IDP_KEY verify.idp_key s
+VERIFY_RECORDS_PREFIX verify.records_prefix s
+VERIFY_REDIS_CA_FILE verify.redis.ca_file s
+VERIFY_REDIS_CLUSTER verify.redis.cluster b
+VERIFY_REDIS_URL verify.redis.url s
+VERIFY_REPLAY_PREFIX verify.replay_prefix s
 WORKERS workers i
 WORKER_ID worker_id s
 WORKSPACE_PLACEMENT coder.workspace.placement s
@@ -314,6 +324,51 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
 {{- end }}
 {{- end -}}
 
+{{/*
+The check of a call on /rpc and who the user is (adam ADRs 0108 and 0110, values `verify` and `identity`): the identity provider's
+Redis (its URL from a Secret, never a value), the key that seals its records, the prefixes and the identity mode. Every role that
+serves A2A reads them, so both lists below include it. Nothing is rendered while `verify.enabled` is off: the agent then serves no /rpc.
+*/}}
+{{- define "coder.verifyEnv" -}}
+{{- if .Values.verify.enabled }}
+- name: VERIFY_REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.verify.redisUrlSecret.name }}
+      key: {{ .Values.verify.redisUrlSecret.key }}
+- name: VERIFY_IDP_KEY
+  value: {{ .Values.verify.idpKey | quote }}
+{{- if .Values.verify.cluster }}
+- name: VERIFY_REDIS_CLUSTER
+  value: "true"
+{{- end }}
+{{- with .Values.verify.caFile }}
+- name: VERIFY_REDIS_CA_FILE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.verify.recordsPrefix }}
+- name: VERIFY_RECORDS_PREFIX
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.verify.replayPrefix }}
+- name: VERIFY_REPLAY_PREFIX
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.identity.mode }}
+- name: IDENTITY_MODE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.identity.agentNames }}
+- name: IDENTITY_AGENT_NAMES
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.identity.promptAudience }}
+- name: IDENTITY_PROMPT_AUDIENCE
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "coder.workerEnvRaw" -}}
 {{- $split := eq .Values.topology "split" -}}
 {{- $githubApp := include "coder.githubApp" . -}}
@@ -363,6 +418,14 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
 {{- end }}
 {{- with (include "coder.leafEnv" . | trim) }}
 {{- . | nindent 0 }}
+{{- end }}
+{{- with (include "coder.verifyEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
+{{- /* config.a2aStandard: the standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) for callers that are not ours (adam ADR 0108). Off by default: nothing is rendered. */}}
+{{- if .Values.config.a2aStandard }}
+- name: A2A_STANDARD
+  value: "true"
 {{- end }}
 {{- if include "coder.runsWorkers" . }}
 - name: MODEL_BASE_URL
@@ -677,6 +740,14 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
 {{- end }}
 {{- with (include "coder.leafEnv" . | trim) }}
 {{- . | nindent 0 }}
+{{- end }}
+{{- with (include "coder.verifyEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
+{{- /* config.a2aStandard: the standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) for callers that are not ours (adam ADR 0108). Off by default: nothing is rendered. */}}
+{{- if .Values.config.a2aStandard }}
+- name: A2A_STANDARD
+  value: "true"
 {{- end }}
 {{- with (include "coder.sessionEnv" . | trim) }}
 {{- . | nindent 0 }}

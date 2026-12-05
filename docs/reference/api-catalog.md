@@ -131,7 +131,7 @@ x-content-type-options: nosniff
 | Code | `adam-a2a` (`catalog`, `ServerOptions::with_catalog`) writes the document and mounts the route. `adam-service` reads `a2a.catalog` and derives the default from the card |
 | Tests | `crates/adam-a2a/tests/catalog.rs` (the document, the headers, `HEAD`, `304`, `405`, each refusal, no credential needed beside a closed A2A endpoint) |
 
-The default lists the A2A endpoint with `service-desc` the agent card and `status` `/healthz`. While the docs are on (`A2A_DOCS`), it adds `service-doc` Swagger UI and `service-meta` the OpenAPI document.
+The default lists the A2A endpoint with `service-desc` the agent card and `status` `/healthz`. While the docs are on (`A2A_DOCS`, which needs `A2A_STANDARD`), it adds `service-doc` Swagger UI and `service-meta` the OpenAPI document.
 
 ## ✅ What was checked
 

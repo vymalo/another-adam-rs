@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-fe6c2fc
+  tag: sha-ccc2d9e
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -43,6 +43,10 @@ replicaCount: 1
 # Environment of the binary (see crates/adam-coder/src/config.rs). Secrets are
 # not here: they come from the ExternalSecret below.
 config:
+  # The standard A2A bindings (A2A_STANDARD, adam ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind the bearer token of
+  # A2A_BEARER_TOKENS, for callers that are not ours. Off by default: the agent then serves its API on /rpc, on the compact
+  # signed wire (`verify.enabled`), and the card lists no standard interface.
+  a2aStandard: false
   # What the process runs: all, control-plane or worker (ROLE). Empty leaves ROLE
   # unset, and the binary runs `all`: the A2A server and the workers in one
   # process. With topology=combined a role other than `all` only changes what
@@ -309,6 +313,39 @@ leaf:
   issuerUrl: ""
   # The issuer's name, the audience of the projected token.
   audience: another-idp
+
+# The check of a call on /rpc (adam ADR 0108): the procedures of the A2A schema on the compact signed wire. Off by default, so a
+# render without it does not move and the agent serves no /rpc. On: every role that serves A2A reads the identity provider's
+# sealed records and deny lists from its Redis (VERIFY_REDIS_URL, from the Secret `redisUrlSecret` names, never a literal) and
+# writes only its own replay claims and counters, under `replayPrefix`. The Redis user of the pod needs read on `recordsPrefix` and
+# write on `replayPrefix`.
+verify:
+  enabled: false
+  # The Secret and the key that hold VERIFY_REDIS_URL (redis:// or rediss://). Both are required when enabled.
+  redisUrlSecret:
+    name: ""
+    key: ""
+  # The identity provider's Ed25519 public key that seals the records (VERIFY_IDP_KEY): 32 bytes in base64url; up to four,
+  # comma-separated, while the identity provider rotates. A public key, so a value. Required when enabled.
+  idpKey: ""
+  # VERIFY_REDIS_CLUSTER: the URL is a seed node of a Redis cluster.
+  cluster: false
+  # VERIFY_REDIS_CA_FILE: a path in the pod, for a rediss:// server under a private CA. Empty: none.
+  caFile: ""
+  # VERIFY_RECORDS_PREFIX: where the identity provider writes. Empty: the binary's `edge:`.
+  recordsPrefix: ""
+  # VERIFY_REPLAY_PREFIX: where this pod writes. Empty: the binary's `agent:<name>:`.
+  replayPrefix: ""
+
+# Who the user of a call on /rpc is (adam ADR 0110). Only with verify.enabled.
+identity:
+  # IDENTITY_MODE: `stamp` (the orchestrator's signed stamp) or `envelope` (the person's own envelope). Empty: the binary's `stamp`.
+  mode: ""
+  # IDENTITY_PROMPT_AUDIENCE: the origin the person's device signed for. Required with mode `envelope`.
+  promptAudience: ""
+  # IDENTITY_AGENT_NAMES: the names an envelope's binding may carry as its agent, a comma-separated string: the id the
+  # orchestrator knows this agent by. Empty: the card's name.
+  agentNames: ""
 
 accessTiers:
   # The highest tier the deployment allows (MAX_ACCESS_TIER): plan, edits, auto or bypass. The card

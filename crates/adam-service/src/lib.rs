@@ -26,6 +26,7 @@ mod serve;
 mod service;
 pub mod settings;
 pub mod store_busy;
+pub mod verify;
 
 pub use adam_model_anthropic::{AuthStyle as AnthropicAuth, DEFAULT_VERSION as ANTHROPIC_VERSION};
 pub use adam_model_openai::{OpenAiConfigError, endpoint_for_logs};
@@ -54,3 +55,4 @@ pub use serve::{
     open_store, open_store_with, serve, serve_on, serve_on_with_activity,
 };
 pub use service::{LiveSignals, RuntimeOptions, Service, router, router_with_options};
+pub use verify::{IdentityConfig, RpcConfig, VerifyConfig, VerifyError};

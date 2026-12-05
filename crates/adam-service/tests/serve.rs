@@ -112,6 +112,8 @@ fn config_with(database: &str, role: &str, port: u16, more: &[(&str, String)]) -
         ("DATABASE_URL", database.to_owned()),
         ("ROLE", role.to_owned()),
         ("A2A_BEARER_TOKENS", "serve-test-token".to_owned()),
+        // The test calls the standard bindings with the official client.
+        ("A2A_STANDARD", "true".to_owned()),
         ("PUBLIC_URL", "http://agent.test:8080/".to_owned()),
         ("LISTEN_ADDR", format!("127.0.0.1:{port}")),
     ];

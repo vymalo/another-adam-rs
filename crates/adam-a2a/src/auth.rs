@@ -67,6 +67,9 @@ pub(crate) struct Authenticator {
     /// Whether `/.well-known/api-catalog` needs no credential, for every method (the route answers `405` to what it does not
     /// serve). It exists only when the host gave the server a catalogue.
     public_catalog: bool,
+    /// Whether `/rpc/...` needs no bearer token: it has a credential of its own, the signed body (ADR 0108), which a layer in
+    /// front of its router checks. It exists only when the host gave the server a check for it.
+    signed_rpc: bool,
 }
 
 /// Where the public key set of the card signature is served, when there is one.
@@ -118,6 +121,7 @@ impl Authenticator {
             public_jwks: false,
             public_docs: false,
             public_catalog: false,
+            signed_rpc: false,
         }
     }
 
@@ -141,10 +145,17 @@ impl Authenticator {
         self
     }
 
+    /// Leave `/rpc/...` to the signed wire's own check: the bearer token is not read there.
+    pub(crate) fn with_signed_rpc(mut self) -> Self {
+        self.signed_rpc = true;
+        self
+    }
+
     /// Whether `method path` needs no credential: [`is_public`], and the key set and the docs when
     /// they are served.
     fn is_open(&self, method: &Method, path: &str) -> bool {
-        (self.public_catalog && path == crate::catalog::WELL_KNOWN_PATH)
+        (self.signed_rpc && path.starts_with("/rpc/"))
+            || (self.public_catalog && path == crate::catalog::WELL_KNOWN_PATH)
             || is_public(method, path)
             || (method == Method::GET
                 && ((self.public_jwks && path == JWKS_PATH)

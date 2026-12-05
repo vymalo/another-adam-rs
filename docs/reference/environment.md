@@ -22,7 +22,7 @@ files or logs; they are `SecretString`s and absent from `Debug`.
 
 The roles that run workers (`all`, `worker`) read everything below except where a row says otherwise.
 A `control-plane` reads only `ROLE`, `DATABASE_URL`, the `ADAM_DATABASE_*` settings, `NOTIFY_LOCAL_ONLY`, `A2A_BEARER_TOKENS`, `PUBLIC_URL`, `LISTEN_ADDR`,
-`ADAM_AGENT_DIR`, the `SESSION_*` limits and the optional `A2A_PUSH_*`, `A2A_CARD_SIGNING_*` and `A2A_DOCS`, and a chart may set the rest for every role.
+`ADAM_AGENT_DIR`, the `SESSION_*` limits and the optional `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_STANDARD` and `A2A_DOCS`, and a chart may set the rest for every role.
 
 ### The store `DATABASE_URL` selects
 
@@ -50,6 +50,7 @@ The variables are on these pages, in this order:
 2. [The model gateway](environment/02-the-model-gateway.md)
 3. [Model profiles, images, MCP servers and logs](environment/03-model-profiles-images-mcp-and-logs.md)
 4. [Optional A2A features, signing, traces and notifications](environment/04-a2a-features-signing-traces-and-notifications.md)
+   - [The check of a call on `/rpc`, and who the user is](environment/04-the-check-of-a-call-on-rpc.md)
 5. [The agent folder and export](environment/05-the-agent-folder-and-export.md)
 6. [The coder](environment/06-the-coder.md)
 7. [The egress proxy, the git sandbox and the local stack](environment/07-the-egress-proxy-git-sandbox-and-local-stack.md)

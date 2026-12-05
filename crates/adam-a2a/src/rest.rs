@@ -48,8 +48,6 @@ pub(crate) struct RestRoute {
     pub(crate) path: &'static str,
     /// The A2A operation it serves (the JSON-RPC method of the same name).
     pub(crate) operation: &'static str,
-    /// A path of an earlier draft the SDK still answers: documented as deprecated.
-    pub(crate) alias: bool,
 }
 
 /// The HTTP methods the binding uses.
@@ -80,17 +78,11 @@ impl RestMethod {
     }
 }
 
-const fn route(
-    method: RestMethod,
-    path: &'static str,
-    operation: &'static str,
-    alias: bool,
-) -> RestRoute {
+const fn route(method: RestMethod, path: &'static str, operation: &'static str) -> RestRoute {
     RestRoute {
         method,
         path,
         operation,
-        alias,
     }
 }
 
@@ -101,64 +93,95 @@ use a2a::jsonrpc::methods::{
     SUBSCRIBE_TO_TASK,
 };
 
-/// Every route `a2a_server::rest::rest_router` mounts (`a2a-server-lf` 0.4.4, `src/rest.rs`): the
-/// paths of A2A 1.0 §11.3 (*verified* 2026-10-07, <https://a2a-protocol.org/latest/specification/>)
-/// first, then the aliases. `GET /tasks/{id}:subscribe` is the SDK's: the specification has `POST`.
+/// The routes of the HTTP+JSON binding of A2A 1.0 §11.3 (*verified* 2026-10-07,
+/// <https://a2a-protocol.org/latest/specification/>), which `a2a_server::rest::rest_router` (`a2a-server-lf` 0.4.4)
+/// mounts with the aliases below. `a2a.standard` turns them on (ADR 0108 decision 3).
 pub(crate) const REST_ROUTES: &[RestRoute] = &[
-    route(Post, "/message:send", SEND_MESSAGE, false),
-    route(Post, "/message:stream", SEND_STREAMING_MESSAGE, false),
-    route(Get, "/tasks/{id}", GET_TASK, false),
-    route(Get, "/tasks", LIST_TASKS, false),
-    route(Post, "/tasks/{id}:cancel", CANCEL_TASK, false),
-    route(Post, "/tasks/{id}:subscribe", SUBSCRIBE_TO_TASK, false),
+    route(Post, "/message:send", SEND_MESSAGE),
+    route(Post, "/message:stream", SEND_STREAMING_MESSAGE),
+    route(Get, "/tasks/{id}", GET_TASK),
+    route(Get, "/tasks", LIST_TASKS),
+    route(Post, "/tasks/{id}:cancel", CANCEL_TASK),
+    route(Post, "/tasks/{id}:subscribe", SUBSCRIBE_TO_TASK),
     route(
         Post,
         "/tasks/{id}/pushNotificationConfigs",
         CREATE_PUSH_CONFIG,
-        false,
     ),
     route(
         Get,
         "/tasks/{id}/pushNotificationConfigs",
         LIST_PUSH_CONFIGS,
-        false,
     ),
     route(
         Get,
         "/tasks/{id}/pushNotificationConfigs/{configId}",
         GET_PUSH_CONFIG,
-        false,
     ),
     route(
         Delete,
         "/tasks/{id}/pushNotificationConfigs/{configId}",
         DELETE_PUSH_CONFIG,
-        false,
     ),
-    route(Get, "/extendedAgentCard", GET_EXTENDED_AGENT_CARD, false),
-    // Aliases of earlier drafts, kept by the SDK.
-    route(Post, "/message/send", SEND_MESSAGE, true),
-    route(Post, "/message/stream", SEND_STREAMING_MESSAGE, true),
-    route(Get, "/tasks/{id}:subscribe", SUBSCRIBE_TO_TASK, true),
-    route(Post, "/tasks/{id}/cancel", CANCEL_TASK, true),
-    route(Get, "/tasks/{id}/subscribe", SUBSCRIBE_TO_TASK, true),
-    route(Post, "/tasks/{id}/subscribe", SUBSCRIBE_TO_TASK, true),
-    route(Post, "/tasks/{id}/push-configs", CREATE_PUSH_CONFIG, true),
-    route(Get, "/tasks/{id}/push-configs", LIST_PUSH_CONFIGS, true),
-    route(
-        Get,
-        "/tasks/{id}/push-configs/{configId}",
-        GET_PUSH_CONFIG,
-        true,
-    ),
-    route(
-        Delete,
-        "/tasks/{id}/push-configs/{configId}",
-        DELETE_PUSH_CONFIG,
-        true,
-    ),
-    route(Get, "/agent-card/extended", GET_EXTENDED_AGENT_CARD, true),
+    route(Get, "/extendedAgentCard", GET_EXTENDED_AGENT_CARD),
 ];
+
+/// The paths of earlier drafts that the SDK's `rest_router` still mounts. (`GET /tasks/{id}:subscribe` is not one: it is the SDK's own
+/// spelling of `SubscribeToTask`, which its official client calls first.) They are removed, whatever `a2a.standard` says
+/// (ADR 0108 decision 3): [`reject_aliases`] answers them `404`. `{x}` is one path segment, with the text around it.
+const LEGACY_ALIASES: &[(RestMethod, &str)] = &[
+    (Post, "/message/send"),
+    (Post, "/message/stream"),
+    (Post, "/tasks/{id}/cancel"),
+    (Get, "/tasks/{id}/subscribe"),
+    (Post, "/tasks/{id}/subscribe"),
+    (Post, "/tasks/{id}/push-configs"),
+    (Get, "/tasks/{id}/push-configs"),
+    (Get, "/tasks/{id}/push-configs/{configId}"),
+    (Delete, "/tasks/{id}/push-configs/{configId}"),
+    (Get, "/agent-card/extended"),
+];
+
+/// Whether `path` matches `pattern`, segment by segment; a segment with `{x}` matches a non-empty segment with its
+/// prefix and suffix (`{id}:cancel`).
+fn matches_pattern(pattern: &str, path: &str) -> bool {
+    let (mut want, mut got) = (pattern.split('/'), path.split('/'));
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return true,
+            (Some(w), Some(g)) => {
+                let ok = match (w.find('{'), w.find('}')) {
+                    (Some(open), Some(close)) => {
+                        let (prefix, suffix) = (&w[..open], &w[close + 1..]);
+                        g.len() > prefix.len() + suffix.len()
+                            && g.starts_with(prefix)
+                            && g.ends_with(suffix)
+                    }
+                    _ => w == g,
+                };
+                if !ok {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Whether `method path` is a legacy alias.
+pub(crate) fn is_legacy_alias(method: &Method, path: &str) -> bool {
+    LEGACY_ALIASES
+        .iter()
+        .any(|(m, pattern)| m.http() == *method && matches_pattern(pattern, path))
+}
+
+/// Answer `404` to a legacy alias before the SDK's router sees it.
+pub(crate) async fn reject_aliases(request: Request, next: Next) -> Response {
+    if is_legacy_alias(request.method(), request.uri().path()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
+}
 
 /// Whether `path` is one the binding sends a message on (`SendMessage`, `SendStreamingMessage`):
 /// its body is a `SendMessageRequest`, with the message's own `extensions`.
@@ -339,13 +362,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_send_paths_are_the_two_sends_and_their_aliases() {
-        for path in [
-            "/message:send",
-            "/message:stream",
-            "/message/send",
-            "/message/stream",
+    fn the_legacy_aliases_are_matched_and_the_standard_paths_are_not() {
+        for (method, path) in [
+            (Method::POST, "/message/send"),
+            (Method::POST, "/message/stream"),
+            (Method::POST, "/tasks/abc/cancel"),
+            (Method::GET, "/tasks/abc/subscribe"),
+            (Method::POST, "/tasks/abc/subscribe"),
+            (Method::POST, "/tasks/abc/push-configs"),
+            (Method::GET, "/tasks/abc/push-configs"),
+            (Method::GET, "/tasks/abc/push-configs/c1"),
+            (Method::DELETE, "/tasks/abc/push-configs/c1"),
+            (Method::GET, "/agent-card/extended"),
         ] {
+            assert!(is_legacy_alias(&method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            (Method::POST, "/message:send"),
+            (Method::POST, "/message:stream"),
+            (Method::GET, "/tasks/abc"),
+            (Method::GET, "/tasks"),
+            (Method::POST, "/tasks/abc:cancel"),
+            (Method::POST, "/tasks/abc:subscribe"),
+            (Method::GET, "/tasks/abc:subscribe"),
+            (Method::GET, "/tasks/abc/pushNotificationConfigs"),
+            (Method::GET, "/extendedAgentCard"),
+            (Method::GET, "/message/send"),
+        ] {
+            assert!(!is_legacy_alias(&method, path), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn the_send_paths_are_the_two_sends() {
+        for path in ["/message:send", "/message:stream"] {
             assert!(is_send_path(path), "{path}");
         }
         for path in ["/tasks", "/tasks/{id}", "/", "/message", "/message:sendx"] {

@@ -46,10 +46,15 @@ type CallerStamp {
 }
 
 // The person's own signed prompt, made on their device (the `prompt-statement/v1` pair): `user` is the
-// base64url `COSE_Sign1`, `binding` the base64url CBOR of what its payload `p` is the hash of.
+// base64url `COSE_Sign1`, `binding` the base64url CBOR of what its payload `p` is the hash of:
+// `[agent, content_sha256, msg, props_sha256, thread]`. `content` and `forwardedProps` are what the person's request
+// carried, verbatim (the AG-UI message `content`, and the run's `forwardedProps`), so the agent can recompute the two
+// hashes. They are read only with `identity.mode: envelope` (and for a call of another agent).
 type Envelope {
   user String
   binding String
+  content Json
+  forwardedProps Json?
 }
 
 // ---- A2A values --------------------------------------------------------------------------------------------

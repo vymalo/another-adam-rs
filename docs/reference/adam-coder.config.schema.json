@@ -61,8 +61,8 @@
               "$ref": "#/$defs/reference"
             }
           ],
-          "default": true,
-          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` (or `0`) turns them off.",
+          "default": false,
+          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` (exit 78 without)",
           "x-adam-env": "A2A_DOCS"
         },
         "listen_addr": {
@@ -132,6 +132,19 @@
             }
           },
           "type": "object"
+        },
+        "standard": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`",
+          "x-adam-env": "A2A_STANDARD"
         }
       },
       "type": "object"
@@ -680,6 +693,35 @@
           "description": "the deployment's hook programs (ADR 0050, slices P2a and P2b): a JSON file with `programs`, each `{name, command, args?, env?, agents?, points?, deadlineMs?}`",
           "type": "string",
           "x-adam-env": "ADAM_HOOKS_FILE"
+        }
+      },
+      "type": "object"
+    },
+    "identity": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_names": {
+          "description": "the names an envelope's binding may carry as its `agent`: the id the orchestrator knows this agent by.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "IDENTITY_AGENT_NAMES"
+        },
+        "mode": {
+          "default": "stamp",
+          "description": "`stamp` or `envelope`: who the user of a call is, below.",
+          "type": "string",
+          "x-adam-env": "IDENTITY_MODE"
+        },
+        "prompt_audience": {
+          "description": "the origin a person's envelope names (the API origin their device signed for), such as `https://api.example.com`",
+          "type": "string",
+          "x-adam-env": "IDENTITY_PROMPT_AUDIENCE"
         }
       },
       "type": "object"
@@ -1566,6 +1608,58 @@
           ],
           "description": "the largest file the agent sends inline (`uploads/v1`: a larger one asks the orchestrator for an upload slot), a whole number of bytes from 1 to 268435456 (256 MiB); set it to the orchestrator's `artifacts.maxFileBytes`",
           "x-adam-env": "UPLOADS_INLINE_MAX_BYTES"
+        }
+      },
+      "type": "object"
+    },
+    "verify": {
+      "additionalProperties": false,
+      "properties": {
+        "idp_key": {
+          "description": "the Ed25519 public key that seals the records, 32 bytes in base64url.",
+          "type": "string",
+          "x-adam-env": "VERIFY_IDP_KEY"
+        },
+        "records_prefix": {
+          "default": "edge:",
+          "description": "where the identity provider writes its records and deny lists; the same prefix the edge reads.",
+          "type": "string",
+          "x-adam-env": "VERIFY_RECORDS_PREFIX"
+        },
+        "redis": {
+          "additionalProperties": false,
+          "properties": {
+            "ca_file": {
+              "description": "the PEM CA of a `rediss://` server under a private CA.",
+              "type": "string",
+              "x-adam-env": "VERIFY_REDIS_CA_FILE"
+            },
+            "cluster": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "$ref": "#/$defs/reference"
+                }
+              ],
+              "default": false,
+              "description": "the URL is a seed node of a Redis cluster.",
+              "x-adam-env": "VERIFY_REDIS_CLUSTER"
+            },
+            "url": {
+              "description": "the identity provider's Redis, `redis://` or `rediss://`: the sealed records of the keys and the deny lists are read from it, and this process's replay claims and counters are written to it. A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.",
+              "type": "string",
+              "x-adam-env": "VERIFY_REDIS_URL",
+              "x-adam-secret": "url-password"
+            }
+          },
+          "type": "object"
+        },
+        "replay_prefix": {
+          "description": "where this process writes its replay claims and rate counters, so its Redis user writes only there.",
+          "type": "string",
+          "x-adam-env": "VERIFY_REPLAY_PREFIX"
         }
       },
       "type": "object"

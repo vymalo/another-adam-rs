@@ -31,7 +31,10 @@ use serde::de::DeserializeOwned;
 
 use super::convert;
 use crate::auth::CALLER_HEADER;
+use crate::call::{Signer, VerifiedCall};
+use crate::extensions::PROMPT_STATEMENT_EXTENSION;
 use crate::handler::BackendHandler;
+use crate::identity::{Call, EnvelopeRef, IdentityPolicy, IdentityRefused};
 use schema::procedures::{self, ProcedureRegistry};
 
 /// Answers the procedures of `a2a.cstack` from a handler.
@@ -40,22 +43,104 @@ pub struct A2aProcedures {
     handler: Arc<BackendHandler>,
     /// The public agent card, which `getAgentCard` answers when the agent has no extended card.
     card: Arc<AgentCard>,
+    /// Who the user of a call is (ADR 0110).
+    identity: IdentityPolicy,
 }
 
 impl A2aProcedures {
-    pub(crate) fn new(handler: Arc<BackendHandler>, card: Arc<AgentCard>) -> Self {
-        Self { handler, card }
+    pub(crate) fn new(
+        handler: Arc<BackendHandler>,
+        card: Arc<AgentCard>,
+        identity: IdentityPolicy,
+    ) -> Self {
+        Self {
+            handler,
+            card,
+            identity,
+        }
+    }
+
+    /// The user of a call, before anything else happens: the policy of `identity.mode` over who signed and what the
+    /// input says. A refusal is the call's answer and no task exists.
+    async fn user(
+        &self,
+        ctx: &CratestackContext,
+        call: &Call<'_>,
+    ) -> Result<String, CratestackError> {
+        user_of(&self.identity, signer_of(ctx)?, call).await
     }
 }
 
-/// How the identity of a call is read from the context the router's [`AuthProvider`] built. The subject is the person
-/// whose tasks the call reads and writes.
-fn subject_of(ctx: &CratestackContext) -> Result<String, CratestackError> {
-    match ctx.auth_field("sub") {
-        Some(Value::String(sub)) if !sub.is_empty() => Ok(sub.clone()),
+async fn user_of(
+    identity: &IdentityPolicy,
+    signer: Signer,
+    call: &Call<'_>,
+) -> Result<String, CratestackError> {
+    identity
+        .user(&signer, call)
+        .await
+        .map_err(|refused| match refused {
+            IdentityRefused::Unauthorized(why) => CratestackError::Unauthorized(why.to_owned()),
+            IdentityRefused::Forbidden(why) => CratestackError::Forbidden(why.to_owned()),
+            IdentityRefused::Unavailable => CratestackError::Unavailable(refused.to_string()),
+        })
+}
+
+/// Who signed the call, from the context the router's [`AuthProvider`] built.
+fn signer_of(ctx: &CratestackContext) -> Result<Signer, CratestackError> {
+    let text = |name: &str| match ctx.auth_field(name) {
+        Some(Value::String(value)) => Some(value.clone()),
+        _ => None,
+    };
+    match (text("kind"), text("sub"), text("device"), text("kid")) {
+        (Some(kind), Some(sub), Some(device), Some(kid)) => Ok(Signer {
+            kind,
+            sub,
+            device,
+            kid,
+        }),
         _ => Err(CratestackError::Unauthorized(
-            "the call has no caller".to_owned(),
+            "the call is not signed".to_owned(),
         )),
+    }
+}
+
+/// The members every input starts with, as the identity policy reads them.
+fn call_of<'a>(
+    caller: &'a schema::CallerStamp,
+    thread: &'a str,
+    iat: i64,
+    envelope: Option<&'a schema::Envelope>,
+    carries_message: bool,
+) -> Call<'a> {
+    Call {
+        stamp_sub: &caller.sub,
+        thread,
+        iat,
+        envelope: envelope.map(|e| EnvelopeRef {
+            user: &e.user,
+            binding: &e.binding,
+            content: e.content.0.to_plain_json(),
+            forwarded_props: e.forwardedProps.as_ref().map(|p| p.0.to_plain_json()),
+        }),
+        carries_message,
+    }
+}
+
+/// The person's pair, in the message's metadata under `prompt-statement/v1`, activated: the agent keeps it with the run and
+/// every model call carries it, byte for byte (ADR 0104). The envelope of the input replaces what the message held.
+fn attach(request: &mut a2a::SendMessageRequest, envelope: &schema::Envelope) {
+    request
+        .message
+        .metadata
+        .get_or_insert_with(Default::default)
+        .insert(
+            PROMPT_STATEMENT_EXTENSION.to_owned(),
+            serde_json::json!({"user": envelope.user, "binding": envelope.binding}),
+        );
+    let extensions = request.message.extensions.get_or_insert_with(Vec::new);
+    if !extensions.iter().any(|e| e == PROMPT_STATEMENT_EXTENSION) {
+        extensions.push(PROMPT_STATEMENT_EXTENSION.to_owned());
     }
 }
 
@@ -131,8 +216,22 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::send_message::Authorized,
     ) -> Result<procedures::send_message::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
-        let request = request(&input)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    true,
+                ),
+            )
+            .await?;
+        let mut request: a2a::SendMessageRequest = request(&input)?;
+        if let Some(envelope) = &input.envelope {
+            attach(&mut request, envelope);
+        }
         let sent = self
             .handler
             .send_message(&params(&subject, &input.extensions), request)
@@ -149,11 +248,22 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::send_streaming_message::Authorized,
     ) -> impl Stream<Item = Result<schema::StreamEvent, CratestackError>> + Send {
         let handler = self.handler.clone();
+        let identity = self.identity.clone();
         let input = args.args;
-        let subject = subject_of(ctx);
+        let signer = signer_of(ctx);
         async_stream_events(async move {
-            let subject = subject?;
-            let request = request(&input)?;
+            let call = call_of(
+                &input.caller,
+                &input.thread,
+                input.iat,
+                input.envelope.as_ref(),
+                true,
+            );
+            let subject = user_of(&identity, signer?, &call).await?;
+            let mut request: a2a::SendMessageRequest = request(&input)?;
+            if let Some(envelope) = &input.envelope {
+                attach(&mut request, envelope);
+            }
             Ok(handler
                 .send_streaming_message(&params(&subject, &input.extensions), request)
                 .await)
@@ -168,7 +278,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::get_task::Authorized,
     ) -> Result<procedures::get_task::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let task = self
             .handler
             .get_task(&params(&subject, &input.extensions), request(&input)?)
@@ -185,7 +306,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::list_tasks::Authorized,
     ) -> Result<procedures::list_tasks::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let page = self
             .handler
             .list_tasks(&params(&subject, &input.extensions), request(&input)?)
@@ -202,7 +334,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::cancel_task::Authorized,
     ) -> Result<procedures::cancel_task::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let task = self
             .handler
             .cancel_task(&params(&subject, &input.extensions), request(&input)?)
@@ -219,10 +362,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::subscribe_to_task::Authorized,
     ) -> impl Stream<Item = Result<schema::StreamEvent, CratestackError>> + Send {
         let handler = self.handler.clone();
+        let identity = self.identity.clone();
         let input = args.args;
-        let subject = subject_of(ctx);
+        let signer = signer_of(ctx);
         async_stream_events(async move {
-            let subject = subject?;
+            let call = call_of(
+                &input.caller,
+                &input.thread,
+                input.iat,
+                input.envelope.as_ref(),
+                false,
+            );
+            let subject = user_of(&identity, signer?, &call).await?;
             let request = request(&input)?;
             Ok(handler
                 .subscribe_to_task(&params(&subject, &input.extensions), request)
@@ -238,7 +389,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::create_push_config::Authorized,
     ) -> Result<procedures::create_push_config::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let config = self
             .handler
             .create_push_config(&params(&subject, &input.extensions), member(&input.config)?)
@@ -255,7 +417,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::get_push_config::Authorized,
     ) -> Result<procedures::get_push_config::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let config = self
             .handler
             .get_push_config(&params(&subject, &input.extensions), request(&input)?)
@@ -272,7 +445,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::list_push_configs::Authorized,
     ) -> Result<procedures::list_push_configs::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let configs = self
             .handler
             .list_push_configs(&params(&subject, &input.extensions), request(&input)?)
@@ -289,7 +473,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::delete_push_config::Authorized,
     ) -> Result<procedures::delete_push_config::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         self.handler
             .delete_push_config(&params(&subject, &input.extensions), request(&input)?)
             .await
@@ -305,7 +500,18 @@ impl ProcedureRegistry for A2aProcedures {
         _authorized: procedures::get_agent_card::Authorized,
     ) -> Result<procedures::get_agent_card::Output, CratestackError> {
         let input = args.args;
-        let subject = subject_of(ctx)?;
+        let subject = self
+            .user(
+                ctx,
+                &call_of(
+                    &input.caller,
+                    &input.thread,
+                    input.iat,
+                    input.envelope.as_ref(),
+                    false,
+                ),
+            )
+            .await?;
         let params = params(&subject, &input.extensions);
         let card = match self
             .handler
@@ -354,40 +560,49 @@ where
     }
 }
 
-/// The context of a call the server already authenticated: the subject the layer in front put in the request.
+/// The context of a call whose signature the layer in front verified ([`crate::call`]): who signed, from the record the
+/// identity provider sealed. A request the layer did not pass is anonymous, and every procedure refuses it.
 #[derive(Clone, Debug)]
-pub struct TrustedCaller;
+pub struct VerifiedSigner;
 
-impl AuthProvider for TrustedCaller {
+impl AuthProvider for VerifiedSigner {
     type Error = CratestackError;
 
     async fn authenticate(
         &self,
         request: &RequestContext<'_>,
     ) -> Result<CratestackContext, Self::Error> {
-        let subject = request
-            .headers
-            .get(CALLER_HEADER)
-            .and_then(|value| value.to_str().ok())
-            .filter(|subject| !subject.is_empty());
-        Ok(match subject {
-            Some(subject) => CratestackContext::authenticated([(
-                "sub".to_owned(),
-                Value::String(subject.to_owned()),
-            )]),
+        Ok(match request.extensions.get::<VerifiedCall>() {
+            Some(VerifiedCall { signer }) => CratestackContext::authenticated([
+                ("sub".to_owned(), Value::String(signer.sub.clone())),
+                ("kind".to_owned(), Value::String(signer.kind.clone())),
+                ("device".to_owned(), Value::String(signer.device.clone())),
+                ("kid".to_owned(), Value::String(signer.kid.clone())),
+            ]),
             None => CratestackContext::anonymous(),
         })
     }
 }
 
-/// The router of `POST /rpc/{op_id}` for `handler`.
-pub(crate) fn router(handler: Arc<BackendHandler>, card: Arc<AgentCard>) -> Router {
+/// The router of `POST /rpc/{op_id}` for `handler`: the generated procedures behind the layer that checks the signed wire.
+pub(crate) fn router(
+    handler: Arc<BackendHandler>,
+    card: Arc<AgentCard>,
+    identity: IdentityPolicy,
+) -> Router {
+    let wire = crate::call::Wire {
+        verifier: identity.verifier().clone(),
+    };
     schema::axum::rpc_router(
         schema::Cratestack::builder().build(),
-        A2aProcedures::new(handler, card),
+        A2aProcedures::new(handler, card, identity),
         (),
         CodecSet::new(CborCodec, JsonCodec),
-        TrustedCaller,
+        VerifiedSigner,
         a2a_server::jsonrpc::MAX_REQUEST_BODY_BYTES,
     )
+    .layer(cratestack::axum::middleware::from_fn_with_state(
+        wire,
+        crate::call::signed_wire,
+    ))
 }

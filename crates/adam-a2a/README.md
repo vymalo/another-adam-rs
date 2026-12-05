@@ -23,6 +23,8 @@ with the caller's own leaf on the compact signed wire (a single message up to 4 
 `rpc::convert` turns `a2a-lf` values into the schema's and back. Every input starts with `caller`, `thread`, `iat`, `envelope` and
 `extensions`; the reference is in [the A2A server page](../../docs/reference/a2a-server.md#the-procedures-on-rpc).
 
+`/rpc` takes the compact signed wire only. `ServerOptions::with_signed_rpc` mounts it with an `IdentityPolicy`: a `CallVerifier` (the port; `RequestVerifier` is the implementation over `adam-request-verify`) opens and checks the signed body before the router sees it, and `identity.mode` (`IdentityMode::Stamp` or `Envelope`, ADR 0110) says whose call it is. Without it there is no `/rpc`, and the bearer token is not read there.
+
 ## The API catalogue
 
 `catalog` serves `GET` and `HEAD /.well-known/api-catalog` ([ADR 0103](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md),
@@ -65,7 +67,7 @@ answered as described under *Protocol notes*, not through `BackendError`.
 | `client` | no | the generated client of `schema/a2a.cstack` (`rpc::client`), the signing transport (`signed`: `SigningTransport`, `SignerSource`) and the conversion of SDK values (`rpc::convert`); pulls in `cratestack-api`, `adam-leaf`, `adam-cose-stream`, `reqwest` and `http`; needs no server |
 | `test-util` | no | ships `InMemoryBackend`, `InMemoryPushStore` and `generate_signing_key_pem` (pulls in `tokio-stream`; the last two need `server`); also useful to other repositories' tests |
 
-No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_CATALOG` and `A2A_DOCS` in
+No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_CATALOG`, `A2A_STANDARD` and `A2A_DOCS` in
 [`adam-service`](../adam-service/README.md) and pass them in `ServerOptions`).
 
 ## Tests

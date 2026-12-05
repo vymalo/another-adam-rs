@@ -172,7 +172,7 @@ impl FakeDelegate {
                 state: state.clone(),
             }),
             AuthConfig::BearerTokens(vec![SecretString::from(TOKEN)]),
-            ServerOptions::default().with_docs(false),
+            ServerOptions::default().with_standard(true),
         );
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
         let handle = tokio::spawn(async move {

@@ -3,6 +3,7 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 pub mod leaf;
+pub mod signed;
 
 use adam_cell::Cell;
 use std::collections::VecDeque;
@@ -57,6 +58,10 @@ pub struct Setup {
     pub docs: bool,
     /// Extensions the public card declares.
     pub extensions: Vec<ExtensionConfig>,
+    /// `/rpc` on the signed wire, with this identity rule (none: no `/rpc`).
+    pub rpc: Option<adam_a2a::IdentityPolicy>,
+    /// The standard A2A bindings (`a2a.standard`): on here, so the tests of the bindings reach them. The default of the server is off.
+    pub standard: bool,
 }
 
 impl Default for Setup {
@@ -71,6 +76,8 @@ impl Default for Setup {
             }),
             docs: true,
             extensions: Vec::new(),
+            rpc: None,
+            standard: true,
         }
     }
 }
@@ -104,7 +111,12 @@ impl TestServer {
         for extension in setup.extensions {
             card = card.with_extension(extension);
         }
-        let mut options = ServerOptions::default().with_docs(setup.docs);
+        let mut options = ServerOptions::default()
+            .with_standard(setup.standard)
+            .with_docs(setup.docs);
+        if let Some(identity) = setup.rpc {
+            options = options.with_signed_rpc(identity);
+        }
         if let Some(push) = setup.push {
             options = options.with_push(push);
         }

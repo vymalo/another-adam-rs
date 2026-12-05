@@ -298,6 +298,26 @@ pub const KEYS: &[Key] = &[
         .default_value("/var/run/secrets/another/issuer/token"),
     k("leaf.chain_file", "LEAF_CHAIN_FILE", Kind::String),
     k("leaf.key_file", "LEAF_KEY_FILE", Kind::String),
+    // The check of a call on `/rpc` and who the user is (ADR 0108, 0110). No default for the URL (no `/rpc` without it) nor for
+    // the replay prefix (`agent:<name>:`: the name is the agent's).
+    k("verify.redis.url", "VERIFY_REDIS_URL", Kind::String).url_password(),
+    k("verify.redis.cluster", "VERIFY_REDIS_CLUSTER", Kind::Bool).default_value("false"),
+    k("verify.redis.ca_file", "VERIFY_REDIS_CA_FILE", Kind::String),
+    k(
+        "verify.records_prefix",
+        "VERIFY_RECORDS_PREFIX",
+        Kind::String,
+    )
+    .default_value("edge:"),
+    k("verify.replay_prefix", "VERIFY_REPLAY_PREFIX", Kind::String),
+    k("verify.idp_key", "VERIFY_IDP_KEY", Kind::String),
+    k("identity.mode", "IDENTITY_MODE", Kind::String).default_value("stamp"),
+    k(
+        "identity.prompt_audience",
+        "IDENTITY_PROMPT_AUDIENCE",
+        Kind::String,
+    ),
+    k("identity.agent_names", "IDENTITY_AGENT_NAMES", Kind::List),
     // Logs and traces. A blank `RUST_LOG` is a value (the empty filter), as it always was.
     k("log.filter", "RUST_LOG", Kind::String).allow_empty(),
     k("otel.endpoint", "OTEL_EXPORTER_OTLP_ENDPOINT", Kind::String),
@@ -333,7 +353,8 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     ),
     k("a2a.card_signing.jku", "A2A_CARD_SIGNING_JKU", Kind::String),
-    k("a2a.docs", "A2A_DOCS", Kind::Bool).default_value("true"),
+    k("a2a.standard", "A2A_STANDARD", Kind::Bool).default_value("false"),
+    k("a2a.docs", "A2A_DOCS", Kind::Bool).default_value("false"),
     k("notify.local_only", "NOTIFY_LOCAL_ONLY", Kind::Bool).default_value("false"),
     k(
         "uploads.inline_max_bytes",
