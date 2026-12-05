@@ -46,6 +46,18 @@ async fn main() -> ExitCode {
         Ok(taken) => taken,
         Err(e) => return refuse(&e),
     };
+    // Before the profile, the logger and the configuration: a package's `test do` runs
+    // `adam-agent --version`, and starting the server there would hang (or exit 78 without
+    // `ADAM_AGENT_DIR`). Nor may the environment refuse it: a CI runner sets `GITHUB_API_URL` (a
+    // `coder` setting) for every step, and the release's own check of the binary runs there.
+    // `config` and `export` answer their own `--help`.
+    let subcommand = adam_service::config_cmd::parse(&args).is_some()
+        || adam_agent::export::subcommand(args.iter().cloned()).is_some();
+    if !subcommand
+        && let Some(code) = early_exit(args.iter().filter_map(|a| a.to_str().map(str::to_owned)))
+    {
+        return code;
+    }
     let profiles = [&adam_agent::profile::PROFILE, &adam_coder::profile::PROFILE];
     let env = |name: &str| std::env::var(name).ok();
     let profile = match Profile::select(env(PROFILE_ENV).as_deref(), &profiles) {
@@ -55,16 +67,6 @@ async fn main() -> ExitCode {
     // A setting of the other profile is a mistake of the deployment: stop, naming it.
     if let Err(e) = profile.refuse_foreign_settings(&profiles, env) {
         return refuse(&e);
-    }
-    // Before the logger and the configuration: a package's `test do` runs `adam-agent --version`,
-    // and starting the server there would hang (or exit 78 without `ADAM_AGENT_DIR`). `config` and
-    // `export` answer their own `--help`.
-    let subcommand = adam_service::config_cmd::parse(&args).is_some()
-        || adam_agent::export::subcommand(args.iter().cloned()).is_some();
-    if !subcommand
-        && let Some(code) = early_exit(args.iter().filter_map(|a| a.to_str().map(str::to_owned)))
-    {
-        return code;
     }
     match profile.tools {
         ToolBundle::Builtin => chat(flag, args, dumps).await,
