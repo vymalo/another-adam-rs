@@ -168,6 +168,9 @@ pub struct EngineBuilder {
     /// The directory the local agent works in ([`local_agent`](Self::local_agent)); opened at
     /// [`start`](Self::start).
     person_dir: Option<std::path::PathBuf>,
+    /// What the host allows of MCP servers ([`mcp_policy`](Self::mcp_policy)); `None` allows none.
+    #[cfg(feature = "mcp")]
+    mcp: Option<adam_mcp::McpPolicy>,
 }
 
 impl std::fmt::Debug for EngineBuilder {
@@ -193,6 +196,32 @@ impl EngineBuilder {
     /// refuses every name. It replaces whatever source `agent` was given.
     pub fn secrets(mut self, secrets: DynSecretSource) -> Self {
         self.secrets = secrets;
+        self
+    }
+
+    /// Allow the agent's MCP servers (`mcp.json`, and a local subagent's own) under `policy`, the
+    /// same [`McpPolicy`](adam_mcp::McpPolicy) `adam-agent` and `adam-coder` build from `MCP_ALLOW_*`
+    /// and `MCP_MAX_CALL_SECS`: which kinds run (`allow_stdio` starts a local process,
+    /// `allow_insecure` plain `http` to another machine, `allow_url_secrets` a `${VAR}` in a URL),
+    /// the timeouts and the cap on a call. The allowance is the host's, never the agent's files'.
+    /// A server with a `when` loads on demand, through the agent's `use_server` tool.
+    ///
+    /// Without this call an agent that names an MCP server is refused at [`start`](Self::start).
+    /// The servers' `${VAR}` and tokens come from [`secrets`](Self::secrets). Only with the feature
+    /// `mcp`, which brings the MCP client (and, with `allow_stdio`, process spawning).
+    #[cfg(feature = "mcp")]
+    pub fn mcp_policy(mut self, policy: adam_mcp::McpPolicy) -> Self {
+        self.mcp = Some(policy);
+        self
+    }
+
+    /// Allow remote (`a2a:`) subagents at plain `http` URLs that are not this machine: for
+    /// development, or a service of the same cluster. Default off: such a remote is refused at
+    /// [`start`](Self::start) (`EngineError::Agent`, `Error::RemoteUrl`). **Messages and the bearer
+    /// token then cross the network in clear.** Only with the feature `remote`.
+    #[cfg(feature = "remote")]
+    pub fn allow_insecure_remotes(mut self, allow: bool) -> Self {
+        self.agent = self.agent.allow_insecure_remotes(allow);
         self
     }
 
@@ -354,16 +383,17 @@ impl EngineBuilder {
     /// the current tokio runtime.
     ///
     /// The agent gets the screen's tools of an embedded agent (`ask_user`, `show`, `ui_catalog`,
-    /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network: a file that names an
-    /// MCP server or a remote subagent does not bind.
+    /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network of its own: a file that
+    /// names an MCP server binds only when the host allowed them ([`mcp_policy`](Self::mcp_policy),
+    /// feature `mcp`), and one that names a remote subagent only with the feature `remote`.
     ///
     /// # Errors
     ///
     /// * [`EngineError::NoRuntime`] outside a tokio runtime;
     /// * [`EngineError::Invalid`] for a zero [`Limits::lease_ttl`], an [`Limits::event_capacity`] of
     ///   zero or over 65 536, a [`Limits::worker_id`] of `Some("")`, and for an agent whose files
-    ///   name an MCP server or a remote (`a2a:`) subagent, its subagents' included: the engine runs
-    ///   neither yet, whatever features the build turns on;
+    ///   name an MCP server (unless [`mcp_policy`](Self::mcp_policy) allowed them) or a remote
+    ///   (`a2a:`) subagent without the feature `remote`, its subagents' included, whatever features the build turns on;
     /// * [`EngineError::WorkerIdInUse`] when another live engine of this process uses the same
     ///   [`Limits::worker_id`] on the same store;
     /// * [`EngineError::Store`] when the store's migration or the release of the worker's leases
@@ -396,6 +426,8 @@ impl EngineBuilder {
             hooks,
             step_io,
             person_dir,
+            #[cfg(feature = "mcp")]
+            mcp,
         } = self;
         if limits.lease_ttl.is_zero() {
             return Err(EngineError::Invalid(
@@ -422,7 +454,22 @@ impl EngineBuilder {
             None => <dyn TurnKeys>::ephemeral()
                 .map_err(|e| EngineError::internal(format!("no ephemeral turn key: {e}")))?,
         };
-        refuse_what_is_not_embedded(agent.manifest(), agent.name())?;
+        #[cfg(feature = "mcp")]
+        let mcp_allowed = mcp.is_some();
+        #[cfg(not(feature = "mcp"))]
+        let mcp_allowed = false;
+        refuse_what_is_not_embedded(agent.manifest(), agent.name(), mcp_allowed)?;
+        // The servers connect with the host's secrets and under the host's policy (a kind it did
+        // not allow, an unset `${VAR}` or a server that is down fails here, at start).
+        #[cfg(feature = "mcp")]
+        let agent = match &mcp {
+            Some(policy) => agent
+                .secrets(secrets.clone())
+                .connect_mcp(policy)
+                .await
+                .map_err(|e| EngineError::Agent(Box::new(e)))?,
+            None => agent,
+        };
         let name = agent.name().to_owned();
         let schedules = agent.manifest().schedules.clone();
         let commands = agent.manifest().commands.clone();
@@ -932,6 +979,8 @@ impl Engine {
             hooks: HookSet::new(),
             step_io: None,
             person_dir: None,
+            #[cfg(feature = "mcp")]
+            mcp: None,
         }
     }
 
@@ -1891,30 +1940,41 @@ fn is_session(conversation: &ConversationId) -> bool {
     adam_runtime::parse_session_conversation_id(conversation.as_str()).is_some()
 }
 
-/// Refuse an agent whose files, or a local subagent's, name an MCP server (`mcp.json`) or a remote
-/// (`a2a:`) subagent. The engine links no MCP client and no A2A client (ADR 0047 decision 2), and
+/// Refuse an agent whose files, or a local subagent's, name an MCP server (`mcp.json`) or, without
+/// the feature `remote`, a remote (`a2a:`) subagent. The engine links no MCP client, and no A2A
+/// client unless `remote` is on (ADR 0047 decision 2), and
 /// what it accepts does not depend on the features another crate of the build turns on in
 /// `adam-assembly`.
-fn refuse_what_is_not_embedded(manifest: &AgentManifest, name: &str) -> Result<(), EngineError> {
-    if manifest
-        .mcp
-        .as_ref()
-        .is_some_and(|mcp| !mcp.servers.is_empty())
+fn refuse_what_is_not_embedded(
+    manifest: &AgentManifest,
+    name: &str,
+    mcp_allowed: bool,
+) -> Result<(), EngineError> {
+    if !mcp_allowed
+        && manifest
+            .mcp
+            .as_ref()
+            .is_some_and(|mcp| !mcp.servers.is_empty())
     {
         return Err(EngineError::Invalid(format!(
             "the agent `{name}` names MCP servers (`mcp.json`): the embedded engine runs no MCP \
-             server yet"
+             server unless the host allows them (feature `mcp`, `EngineBuilder::mcp_policy`)"
         )));
     }
     for subagent in &manifest.subagents {
         match subagent {
             Subagent::Local(child) => {
-                refuse_what_is_not_embedded(child, &format!("{name}/{}", child.name))?;
+                refuse_what_is_not_embedded(child, &format!("{name}/{}", child.name), mcp_allowed)?;
             }
+            // With the feature `remote`, the remote subagent binds in `start` (URL, token and
+            // plain-http rules of `adam-assembly`); without it, none is accepted.
+            #[cfg(feature = "remote")]
+            Subagent::Remote(_) => {}
+            #[cfg(not(feature = "remote"))]
             Subagent::Remote(remote) => {
                 return Err(EngineError::Invalid(format!(
                     "the subagent `{name}/{}` is a remote A2A agent (`a2a:`): the embedded engine \
-                     runs no remote subagent yet",
+                     runs no remote subagent without its feature `remote`",
                     remote.name
                 )));
             }

@@ -50,6 +50,18 @@ impl Agent for Root {
 
 static WORKERS: AtomicUsize = AtomicUsize::new(0);
 
+/// A clock at half past the current hour. `ManualClock` follows the wall clock plus what a test advanced, so a test
+/// that started a moment before a cron boundary (an hour, or 09:00) would see one more due time than it planned when
+/// the wall clock crossed it while the test ran. Thirty minutes from either boundary, no test run crosses one.
+fn half_past_clock() -> ManualClock {
+    let clock = ManualClock::new();
+    let into_hour = clock.now().0.as_second().rem_euclid(3600);
+    clock.advance(Duration::from_secs(
+        u64::try_from((1800 - into_hour).rem_euclid(3600)).expect("non-negative"),
+    ));
+    clock
+}
+
 fn runtime(store: &DynStore, clock: &ManualClock) -> Runtime {
     runtime_of(ROOT, store, clock)
 }
@@ -173,7 +185,7 @@ fn names(list: &[&str]) -> Vec<String> {
 #[tokio::test]
 async fn an_after_schedule_fires_once_records_its_trigger_and_ends() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let worker = spawn_worker(&rt);
     let soon = schedule("soon", "", Some("30m"), "Follow up.");
@@ -252,7 +264,7 @@ async fn an_after_schedule_fires_once_records_its_trigger_and_ends() {
 #[tokio::test]
 async fn an_outage_fires_the_latest_due_time_once_with_the_count() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let hourly = schedule("hourly", "0 * * * *", None, "Report.");
     reconcile(&rt, ROOT, std::slice::from_ref(&hourly))
@@ -298,7 +310,7 @@ async fn an_outage_fires_the_latest_due_time_once_with_the_count() {
 #[tokio::test]
 async fn two_processes_fire_each_due_time_once() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let (a, b) = (runtime(&store, &clock), runtime(&store, &clock));
     let hourly = schedule("hourly", "0 * * * *", None, "Report.");
 
@@ -353,7 +365,7 @@ async fn two_processes_fire_each_due_time_once() {
 #[tokio::test]
 async fn removed_changed_and_changed_back() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let daily = schedule("daily", "0 9 * * *", None, "Digest.");
     let edited = schedule("daily", "0 9 * * *", None, "Digest, shorter.");
@@ -434,7 +446,7 @@ async fn removed_changed_and_changed_back() {
 #[tokio::test]
 async fn a_bad_schedule_changes_nothing_and_other_agents_are_left_alone() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let mut bad = schedule("bad", "0 9 * * *", None, "Go.");
     bad.timezone = "Mars/Olympus".into();
@@ -468,7 +480,7 @@ async fn a_bad_schedule_changes_nothing_and_other_agents_are_left_alone() {
 #[tokio::test]
 async fn a_message_wakes_a_scheduler_without_firing() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let worker = spawn_worker(&rt);
     let daily = schedule("daily", "0 9 * * *", None, "Digest.");
@@ -500,7 +512,7 @@ async fn a_message_wakes_a_scheduler_without_firing() {
 #[tokio::test]
 async fn a_removed_schedule_added_back_unchanged_starts_again() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let daily = schedule("daily", "0 9 * * *", None, "Digest.");
     reconcile(&rt, ROOT, std::slice::from_ref(&daily))
@@ -527,7 +539,7 @@ async fn a_removed_schedule_added_back_unchanged_starts_again() {
 #[tokio::test]
 async fn an_at_that_passed_before_the_scheduler_started_fires_late_once() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = runtime(&store, &clock);
     let worker = spawn_worker(&rt);
     let mut past = schedule("launch", "", None, "Announce.");
@@ -558,7 +570,7 @@ async fn an_at_that_passed_before_the_scheduler_started_fires_late_once() {
 #[tokio::test]
 async fn a_refused_firing_is_recorded_and_the_schedule_goes_on() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let rt = Runtime::builder(store.clone())
         .agent(SchedulerAgent::new(ROOT))
         .worker_id("schedules-only")
@@ -601,7 +613,7 @@ async fn a_firing_the_store_fails_is_tried_again_and_fires_once() {
     let memory: DynStore = Arc::new(MemoryStore::new());
     let faulty = Arc::new(adam_store_testkit::fault::FaultyStore::new(memory));
     let store: DynStore = faulty.clone();
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     // Start 20 s before an hour, the window where a retry 30 s later passes the next due time.
     let into_hour = clock.now().0.as_second().rem_euclid(3600);
     clock.advance(Duration::from_secs(
@@ -654,6 +666,8 @@ async fn a_firing_the_store_fails_is_tried_again_and_fires_once() {
 #[tokio::test]
 async fn reconcile_store_starts_schedulers_another_runtime_steps() {
     let store: DynStore = Arc::new(MemoryStore::new());
+    // The wall clock, not half past the hour: `reconcile_store` anchors the one-shot at the wall clock's now, and
+    // a one-shot crosses no cron boundary.
     let clock = ManualClock::new();
     let soon = schedule("soon", "", Some("1m"), "Go.");
     let r = adam_schedule::reconcile_store(store.clone(), ROOT, std::slice::from_ref(&soon))
@@ -682,7 +696,7 @@ async fn reconcile_store_starts_schedulers_another_runtime_steps() {
 #[tokio::test]
 async fn agents_that_share_a_database_each_fire_their_own_schedules() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let (coder, chat) = (
         runtime_of(ROOT, &store, &clock),
         runtime_of("chat", &store, &clock),
