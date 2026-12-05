@@ -669,6 +669,22 @@ mod tests {
 
     use super::*;
 
+    /// The conversation a caller's schedule fires in is the one this backend reads as the caller's.
+    #[test]
+    fn a_callers_firing_is_in_the_callers_conversation() {
+        let due = adam_core::time::Timestamp("2026-12-05T10:00:00Z".parse().unwrap());
+        for subject in ["token-0", "a:b", "100%", "x%3Ay"] {
+            let made = adam_schedule::owned_firing_conversation_id(subject, "id1", due);
+            assert_eq!(
+                made,
+                encode_conversation(subject, "schedule/id1@2026-12-05T10:00:00Z")
+            );
+            let (who, context) = decode_conversation(&made).unwrap();
+            assert_eq!(who, subject);
+            assert!(context.starts_with("schedule/"));
+        }
+    }
+
     /// A file sent by reference is the contract's data part: `{}`, the name and the type of the
     /// file and, under the extension's URI, the upload id. No bytes, no `raw`, no `url`.
     #[test]

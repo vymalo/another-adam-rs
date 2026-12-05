@@ -896,6 +896,27 @@ mod tests {
     }
 
     #[test]
+    fn the_schedules_entry_lists_the_kinds_and_the_limits_or_nothing() {
+        let info = SchedulesInfo {
+            max_per_caller: 20,
+            min_interval_secs: 60,
+            max_prompt_bytes: 16384,
+        };
+        let e = ExtensionConfig::schedules(&info).unwrap();
+        assert_eq!(e.uri, SCHEDULES_EXTENSION);
+        assert_eq!(
+            serde_json::Value::Object(e.params.clone().into_iter().collect()),
+            json!({"kinds": ["cron", "at", "after"], "maxPerCaller": 20,
+                   "minIntervalSecs": 60, "maxPromptBytes": 16384})
+        );
+        let none = SchedulesInfo {
+            max_per_caller: 0,
+            ..info
+        };
+        assert!(ExtensionConfig::schedules(&none).is_none());
+    }
+
+    #[test]
     fn the_child_sessions_entry_is_the_contracts_word_for_word() {
         assert_eq!(
             CHILD_SESSIONS_EXTENSION,

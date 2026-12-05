@@ -21,6 +21,7 @@ adam-a2a = { workspace = true }
 adam-agent-fs.workspace = true
 adam-core.workspace = true
 adam-runtime.workspace = true
+adam-schedule.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 chrono.workspace = true

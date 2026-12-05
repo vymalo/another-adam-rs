@@ -282,6 +282,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) reasoning_efforts: Option<ReasoningEfforts>,
     /// The commands of `commands/v1` this agent serves, when its card lists them.
     pub(crate) commands: Option<crate::Commands>,
+    /// `schedules/v1`, when the deployment turned it on and the card lists it.
+    pub(crate) schedules: Option<crate::Schedules>,
     /// The helpers of `child-sessions/v1` this agent serves, when its card lists them.
     pub(crate) child_sessions: Option<crate::ChildSessions>,
 }
@@ -310,6 +312,7 @@ impl RuntimeTaskBackend {
             agent_modes: None,
             reasoning_efforts: None,
             commands: None,
+            schedules: None,
             child_sessions: None,
         }
     }
@@ -418,6 +421,16 @@ impl RuntimeTaskBackend {
     /// under, and the agent a refusal names.
     pub fn agent(&self) -> &str {
         &self.agent
+    }
+
+    /// Serve `schedules/v1` ([`Schedules`](crate::Schedules)): a caller's create, list and delete of
+    /// their own schedules. Without it a message that names the extension is refused. The card must
+    /// list [`ExtensionConfig::schedules`](adam_a2a::ExtensionConfig::schedules), or no request
+    /// activates it.
+    #[must_use]
+    pub fn with_schedules(mut self, schedules: crate::Schedules) -> Self {
+        self.schedules = Some(schedules);
+        self
     }
 
     /// Serve `commands/v1` for an agent whose card lists `commands`
@@ -1334,6 +1347,25 @@ impl TaskBackend for RuntimeTaskBackend {
         task_id: Option<String>,
         context_id: Option<String>,
     ) -> Result<Task, BackendError> {
+        // A call of `schedules/v1` starts no run; one that cannot be honoured is refused, never read
+        // as a message to the agent.
+        if let Some(entry) = message
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get(adam_a2a::SCHEDULES_EXTENSION))
+        {
+            let Some(schedules) = &self.schedules else {
+                return Err(BackendError::InvalidParams(
+                    "schedules/v1 is not enabled for this agent".into(),
+                ));
+            };
+            if task_id.is_some() {
+                return Err(BackendError::InvalidParams(
+                    "a schedules/v1 call names no task".into(),
+                ));
+            }
+            return schedules.call(&caller, entry, context_id.as_deref()).await;
+        }
         if self.child_sessions.is_some()
             && let Some(task) = self
                 .submit_child(&caller, &message, task_id.as_deref(), context_id.as_deref())
