@@ -953,7 +953,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-1",
+          "id": "resp-coder-script-sc-call-1-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1009,7 +1009,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-2",
+          "id": "resp-coder-script-sc-call-2-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1065,7 +1065,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-3",
+          "id": "resp-coder-script-sc-call-3-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1121,7 +1121,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-4",
+          "id": "resp-coder-script-sc-call-4-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1180,7 +1180,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-question",
+          "id": "resp-coder-script-sc-question-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1244,7 +1244,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-5",
+          "id": "resp-coder-script-sc-call-5-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1300,7 +1300,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-6",
+          "id": "resp-coder-script-sc-call-6-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1356,7 +1356,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-call-7",
+          "id": "resp-coder-script-sc-call-7-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -1412,7 +1412,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-sc-final",
+          "id": "resp-coder-script-sc-final-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2055,7 +2055,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-1",
+          "id": "resp-coder-script-cr-call-1-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2111,7 +2111,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-2",
+          "id": "resp-coder-script-cr-call-2-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2167,7 +2167,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-3",
+          "id": "resp-coder-script-cr-call-3-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2223,7 +2223,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-4",
+          "id": "resp-coder-script-cr-call-4-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2282,7 +2282,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-4",
+          "id": "resp-coder-script-cr-4-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2346,7 +2346,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-5",
+          "id": "resp-coder-script-cr-call-5-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2402,7 +2402,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-6",
+          "id": "resp-coder-script-cr-call-6-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2461,7 +2461,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-7",
+          "id": "resp-coder-script-cr-call-7-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2517,7 +2517,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-8",
+          "id": "resp-coder-script-cr-call-8-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2573,7 +2573,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-call-9",
+          "id": "resp-coder-script-cr-call-9-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2629,7 +2629,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-10",
+          "id": "resp-coder-script-cr-10-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
@@ -2693,7 +2693,7 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "resp-coder-script-cr-11",
+          "id": "resp-coder-script-cr-11-{{regexExtract request.body 'fib-[0-9a-f]+'}}",
           "object": "response",
           "created_at": 1700000000,
           "status": "completed",
