@@ -164,6 +164,7 @@ Feature `stronger` (off by default) builds `tests/stronger_properties.rs`: `adam
 * `tests/baseline.rs` (`#[ignore]`d, B1): statements and latency per operation,
   `cargo test -p adam-store-sqlite --test baseline -- --ignored --nocapture`; `ADAM_B1_N` is the
   count.
+* `tests/fts5.rs`: the spike for the local code index: the bundled SQLite has FTS5 (`ENABLE_FTS5`), ranked, prefix, column and snippet queries, the `trigram` tokenizer and a recent enough version. It holds the fact so a change of the workspace's SQLite that drops it fails here.
 * `tests/schema.rs`: a file stamped with a newer schema is refused and left untouched, an older one
   upgrades, and a file that is not a SQLite database is `Corrupt`.
 

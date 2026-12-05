@@ -3323,8 +3323,8 @@ async fn run_message(server: &Server, message: Message) -> Seen {
 
 /// A model gateway (`POST /responses`) that answers its first request
 /// with `429` and `Retry-After: <hint_secs>`, then replies by *turn* (the
-/// number of tool results in the conversation, so a retried request gets the
-/// same answer). Every request is logged with its arrival time and status.
+/// number of answers given, so a retried request gets the same answer as the
+/// refused one would have). Every request is logged with its arrival time and status.
 struct RateLimitedOnce {
     hint_secs: u64,
     replies: Vec<serde_json::Value>,
@@ -3333,12 +3333,11 @@ struct RateLimitedOnce {
 
 impl Respond for RateLimitedOnce {
     fn respond(&self, request: &Request) -> ResponseTemplate {
-        let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap_or_default();
-        let turn = body["input"].as_array().map_or(0, |m| {
-            m.iter()
-                .filter(|m| m["type"] == "function_call_output")
-                .count()
-        });
+        // The turn is the number of answers given so far: a chained request (`previous_response_id`)
+        // carries only the new items, so counting the tool results in `input` would repeat a turn.
+        let turn = self
+            .log
+            .read(|log| log.iter().filter(|(_, status)| *status == 200).count());
         let first = self.log.read(Vec::is_empty);
         let (status, template) = if first {
             (

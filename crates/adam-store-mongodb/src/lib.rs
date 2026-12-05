@@ -2217,6 +2217,8 @@ impl MongoStore {
                 .projection(doc! { "_id": 1 })
                 .sort(doc! { "_id": 1 })
                 .limit(PURGE_BATCH)
+                // One round trip for the page: the default first batch is 101 documents.
+                .batch_size(PURGE_BATCH as u32)
                 .await
                 .map_err(classify)?
                 .try_collect::<Vec<Document>>()
@@ -2229,17 +2231,21 @@ impl MongoStore {
                 return Ok(total);
             };
             last = Some(page_end);
+            // Which of the page's digests does any run still name? `distinct` over the
+            // `adam_run_blob_digest` index answers with one value per digest. A `find` returned
+            // one row per *reference* instead (a digest shared by many runs is many rows), so
+            // a sweep read, and the client decoded, every reference in the database: the cost of
+            // a sweep grew with the references, not the page (nightly deep run, issue #784).
             let referenced: HashSet<String> = self
                 .run_blobs
-                .find(doc! { "digest": { "$in": candidates.clone() } })
-                .projection(doc! { "digest": 1 })
-                .await
-                .map_err(classify)?
-                .try_collect::<Vec<Document>>()
+                .distinct("digest", doc! { "digest": { "$in": candidates.clone() } })
                 .await
                 .map_err(classify)?
                 .into_iter()
-                .filter_map(|doc| doc.get_str("digest").ok().map(str::to_owned))
+                .filter_map(|digest| match digest {
+                    Bson::String(digest) => Some(digest),
+                    _ => None,
+                })
                 .collect();
             let doomed: Vec<String> = candidates
                 .iter()
