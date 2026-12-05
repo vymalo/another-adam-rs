@@ -961,6 +961,18 @@ pub fn inline_upload_threshold(folder: Option<u64>, env: Option<u64>) -> u64 {
         .unwrap_or(adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES)
 }
 
+/// List `access-tier/v1` on `card` with `tiers`, unless the card lists it already.
+fn list_access_tiers(card: &mut adam_a2a::AgentCardConfig, tiers: &adam_a2a::AccessTiers) {
+    if !card
+        .extensions
+        .iter()
+        .any(|listed| listed.uri == adam_a2a::ACCESS_TIER_EXTENSION)
+    {
+        card.extensions
+            .push(adam_a2a::ExtensionConfig::access_tier(tiers));
+    }
+}
+
 async fn run(
     config: &ServiceConfig,
     agents: Agents,
@@ -1005,6 +1017,7 @@ async fn run(
     let worker_id = options.worker_id.clone();
     let component_store = store.clone();
     let agent_name = name.clone();
+    let listed_tiers = access_tiers.clone();
     let service = Service::new_with(
         register(Runtime::builder(store)),
         name,
@@ -1035,6 +1048,11 @@ async fn run(
     {
         card.extensions
             .push(adam_a2a::ExtensionConfig::prompt_statement());
+    }
+    // `access-tier/v1`: listed exactly when the process serves it (the backend reads and says the
+    // tier). A card that already lists it, the coder's, keeps its own entry.
+    if let (Some(card), Some(tiers)) = (card.as_mut(), &listed_tiers) {
+        list_access_tiers(card, tiers);
     }
     // The card entry has no params (the contract's). The inline threshold is the folder's, else
     // the environment's, else the default (10 MiB); a tool that holds a file reads it through
@@ -1305,6 +1323,48 @@ mod tests {
             inline_upload_threshold(Some(2048), Some(4096)),
             2048,
             "the folder wins over the environment"
+        );
+    }
+
+    /// A process that serves `access-tier/v1` lists it, with the tiers up to its cap; a card that
+    /// lists it already (the coder's) keeps its own entry, once.
+    #[test]
+    fn the_card_lists_access_tier_when_the_process_serves_it_and_never_twice() {
+        use adam_a2a::{ACCESS_TIER_EXTENSION, AccessTier, AccessTiers, AgentCardConfig};
+        let mut card =
+            AgentCardConfig::new("a", "an agent", "https://a.example/".parse().unwrap(), "1");
+        list_access_tiers(
+            &mut card,
+            &AccessTiers::up_to(AccessTier::Edits, AccessTier::Auto),
+        );
+        let listed: Vec<_> = card
+            .extensions
+            .iter()
+            .filter(|e| e.uri == ACCESS_TIER_EXTENSION)
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].params["tiers"],
+            serde_json::json!(["plan", "edits"])
+        );
+        assert_eq!(
+            listed[0].params["default"], "edits",
+            "the default never exceeds the cap"
+        );
+        list_access_tiers(
+            &mut card,
+            &AccessTiers::up_to(AccessTier::Bypass, AccessTier::Auto),
+        );
+        let again: Vec<_> = card
+            .extensions
+            .iter()
+            .filter(|e| e.uri == ACCESS_TIER_EXTENSION)
+            .collect();
+        assert_eq!(again.len(), 1, "not listed twice");
+        assert_eq!(
+            again[0].params["tiers"],
+            serde_json::json!(["plan", "edits"]),
+            "the first entry stays"
         );
     }
 

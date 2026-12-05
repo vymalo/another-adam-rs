@@ -118,6 +118,10 @@ pub struct WorkerParts<'a> {
     /// What every agent's model calls may wait for (`MODEL_URGENCY_*`, ADR 0098): the ceiling, the
     /// fallback and the retention policy.
     pub urgency: adam_model::UrgencyPolicy,
+    /// The highest access tier a message may name (`MAX_ACCESS_TIER`, `access-tier/v1`): every agent
+    /// of the assembly keeps to the tier of its message, never above this, with
+    /// [`adam::assembly::AccessTierSource`]. `auto` is the default of the binary.
+    pub max_access_tier: adam_a2a::AccessTier,
 }
 
 /// Assemble the agent of `def` for a role that runs workers: connect the MCP servers of its
@@ -214,6 +218,8 @@ pub async fn assemble_limited_with_profiles(
         adam_model::UrgencyPolicy::default(),
         // A host that passes no hooks: the binaries pass the deployment's (`WorkerParts::hooks`).
         HookSet::new(),
+        // No cap set: the binaries' default, `auto`.
+        adam_a2a::AccessTier::Auto,
     )
     .await
 }
@@ -234,6 +240,7 @@ async fn assemble_parked(
     switch_confirm: adam_model::SwitchConfirm,
     urgency: adam_model::UrgencyPolicy,
     hooks: HookSet,
+    max_access_tier: adam_a2a::AccessTier,
 ) -> Result<Assembly, AgentError> {
     // The servers are connected now, at startup, before the agent is bound: a server that is down,
     // a local process the policy does not allow, a `${VAR}` that is unset are startup errors with
@@ -254,6 +261,8 @@ async fn assemble_parked(
         .model_parking(parking)
         .model_switch_confirm(switch_confirm)
         .urgency_policy(urgency)
+        // The access tier of the message (`access-tier/v1`): a call to a tool above it is refused.
+        .tool_source(adam::assembly::AccessTierSource::new(max_access_tier))
         .step_io(step_io);
     // The deployment's hook programs run first, before the plugins a file names, for the root and
     // every subagent (ADR 0050, slice P2b). An empty set adds nothing: a deployment without
@@ -326,6 +335,7 @@ pub async fn agents(
                 parts.switch_confirm,
                 parts.urgency,
                 parts.hooks,
+                parts.max_access_tier,
             )
             .await?;
             // The reasoning levels of each agent's model (`reasoning/v1`): what the backend checks

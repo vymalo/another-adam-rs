@@ -116,6 +116,60 @@ async fn the_default_profile_is_chat() {
     assert_eq!(explicit["name"], "Chat", "{explicit}");
 }
 
+/// The `entry` of `uri` among the extensions a card lists, if it lists it.
+fn extension<'a>(card: &'a Value, uri: &str) -> Option<&'a Value> {
+    card["capabilities"]["extensions"]
+        .as_array()?
+        .iter()
+        .find(|e| e["uri"] == uri)
+}
+
+/// Both profiles list `access-tier/v1` and `uploads/v1` (parity issues #274 and #282): the tiers up
+/// to `MAX_ACCESS_TIER` (`auto` unless it says otherwise), and the upload entry with no params.
+#[tokio::test]
+async fn the_chat_card_lists_the_access_tiers_up_to_the_cap_and_uploads() {
+    use adam_a2a::{ACCESS_TIER_EXTENSION, UPLOADS_EXTENSION};
+    let folder = agent_common::chat();
+    let card = card_of(None, folder.path(), &[]).await;
+    let tiers = extension(&card, ACCESS_TIER_EXTENSION).expect("the card lists access-tier/v1");
+    assert_eq!(
+        tiers["params"]["tiers"],
+        serde_json::json!(["plan", "edits", "auto"])
+    );
+    assert_eq!(tiers["params"]["default"], "auto");
+    let uploads = extension(&card, UPLOADS_EXTENSION).expect("the card lists uploads/v1");
+    assert!(
+        uploads
+            .get("params")
+            .is_none_or(|p| p.as_object().is_none_or(|o| o.is_empty())),
+        "{uploads}"
+    );
+
+    let capped = card_of(None, folder.path(), &[("MAX_ACCESS_TIER", "edits")]).await;
+    let tiers = extension(&capped, ACCESS_TIER_EXTENSION).unwrap();
+    assert_eq!(
+        tiers["params"]["tiers"],
+        serde_json::json!(["plan", "edits"])
+    );
+    assert_eq!(tiers["params"]["default"], "edits");
+    let open = card_of(None, folder.path(), &[("MAX_ACCESS_TIER", "bypass")]).await;
+    let tiers = extension(&open, ACCESS_TIER_EXTENSION).unwrap();
+    assert_eq!(
+        tiers["params"]["tiers"],
+        serde_json::json!(["plan", "edits", "auto", "bypass"])
+    );
+}
+
+/// A word that is not a tier stops the process (exit 78), naming the variable.
+#[tokio::test]
+async fn a_cap_that_is_no_tier_is_78_under_chat() {
+    let folder = agent_common::chat();
+    let dir = folder.path().to_string_lossy().into_owned();
+    let (code, text) = output(&[("ADAM_AGENT_DIR", &dir), ("MAX_ACCESS_TIER", "root")]).await;
+    assert_eq!(code, Some(78), "{text}");
+    assert!(text.contains("MAX_ACCESS_TIER"), "{text}");
+}
+
 #[tokio::test]
 async fn the_coder_profile_serves_the_coder_card() {
     // The shipped coder folder without the `mcp.json` that names the GitHub server's sidecar.
@@ -135,6 +189,15 @@ async fn the_coder_profile_serves_the_coder_card() {
     assert!(
         card.to_string().contains("pull request"),
         "the coder's card says what it does: {card}"
+    );
+    // Both profiles list the access tiers and the uploads (parity issues #274 and #282).
+    assert!(
+        extension(&card, adam_a2a::ACCESS_TIER_EXTENSION).is_some(),
+        "{card}"
+    );
+    assert!(
+        extension(&card, adam_a2a::UPLOADS_EXTENSION).is_some(),
+        "{card}"
     );
 }
 
