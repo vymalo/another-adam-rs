@@ -538,6 +538,11 @@
           "description": "allow `${VAR}` in a server `url` (the SDK logs URLs)",
           "x-adam-env": "MCP_ALLOW_URL_VARS"
         },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots; for an `https` server in the cluster whose certificate a private CA signed, so `MCP_ALLOW_INSECURE` stays off.",
+          "type": "string",
+          "x-adam-env": "MCP_CA_FILE"
+        },
         "max_call_secs": {
           "anyOf": [
             {

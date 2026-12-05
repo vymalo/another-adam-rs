@@ -34,6 +34,7 @@ use url::Url;
 
 use crate::error::Error;
 use crate::redact::Redactor;
+use crate::roots::ExtraRoots;
 use crate::text::{MAX_MESSAGE_BYTES, cap_text};
 
 pub(crate) type Service = RunningService<RoleClient, ClientConfig>;
@@ -82,6 +83,8 @@ pub(crate) struct Recipe {
     pub(crate) transport: Transport,
     pub(crate) redactor: Arc<Redactor>,
     pub(crate) connect_timeout: Duration,
+    /// The roots an `https` server is trusted with, beside the default ones (`MCP_CA_FILE`).
+    pub(crate) roots: ExtraRoots,
 }
 
 impl Recipe {
@@ -133,6 +136,7 @@ impl Recipe {
             }
             Transport::Http { url, headers } => {
                 let client = reqwest::Client::builder()
+                    .tls_certs_merge(self.roots.certificates())
                     // A redirect could carry the request, and its headers, somewhere nobody named.
                     .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(Duration::from_secs(10))

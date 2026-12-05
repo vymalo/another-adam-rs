@@ -27,6 +27,7 @@ mod once;
 mod policy;
 mod prompts;
 mod redact;
+mod roots;
 mod servers;
 mod text;
 mod tool;
@@ -41,6 +42,7 @@ pub use policy::{
     DEFAULT_RESULT_BYTES, DEFAULT_THREAD_TOOLS_MAX_CALL, MIN_RESULT_BYTES, McpPolicy,
 };
 pub use prompts::{PromptCommand, PromptError};
+pub use roots::{ExtraRoots, MAX_CA_FILE_BYTES, RootsError};
 pub use servers::{MAX_INSTRUCTIONS_BYTES, MAX_SERVER_INSTRUCTIONS_BYTES, McpServers};
 #[allow(deprecated)] // the old name, kept for the consumers that still read it
 pub use text::MAX_RESULT_BYTES;

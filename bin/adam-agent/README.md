@@ -79,7 +79,7 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
   cluster) are refused unless the deployment sets `MCP_ALLOW_URL_VARS=true`: the MCP client library logs the URL
   it dials, so a secret in a URL would reach the logs. Use it for URLs that are not secrets.
 * **Which kinds of server are allowed** is the deployment's, not the file's: a local process (`command`) needs
-  `MCP_ALLOW_STDIO=true`, plain `http` to another machine needs `MCP_ALLOW_INSECURE=true` (development only);
+  `MCP_ALLOW_STDIO=true`, plain `http` to another machine needs `MCP_ALLOW_INSECURE=true` (development only); an `https` server of a private CA needs `MCP_CA_FILE` (a PEM file of its CA), the way to reach the thread tools in the cluster;
   `https` and loopback need nothing. `type: sse` is not supported.
 * **Files from a server: `"files": true`.** A server whose answers are pictures or documents (a headless
   browser's screenshot and PDF tools) says so in its entry. Each image, audio clip and embedded blob of its

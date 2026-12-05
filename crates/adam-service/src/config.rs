@@ -70,6 +70,7 @@
 //! | `MODEL_IMAGE_SOURCES` | which images may reach the model: a subset of `person`, `workspace`, `mcp` (an MCP server's result can carry expanded credentials, so it is opt-in); needs `image` | `person,workspace` |
 //! | `MODEL_OUTPUT_MODALITIES` | `text`. `image` is refused: a model that makes images inline is not built for any provider yet (an image is made by an MCP server) | `text` |
 //! | `MCP_ALLOW_STDIO`, `MCP_ALLOW_INSECURE`, `MCP_ALLOW_URL_VARS` | what the MCP servers of an agent folder may be ([`McpSettings`], feature `mcp`) | `false` each |
+//! | `MCP_CA_FILE` | a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots ([`McpSettings::ca_roots`], feature `mcp`); not for the model endpoint (`MODEL_CA_FILE`). A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `MCP_MAX_CALL_SECS` | the longest one MCP server is waited for, a call and a connection each: what `timeoutSecs` and `connectTimeoutSecs` ask for and the defaults (60 s and 30 s) are lowered to it, and a value the file asks for is at least 1 s; a larger value is lowered to it with a warning (1 to 86400; [`McpSettings`], feature `mcp`) | `900` |
 //! | `THREAD_TOOLS_MAX_CALL_SECS` | the longest a call to a tool of the thread's tools endpoint is waited for, whatever time the tool says it may take (1 to 86400; [`McpSettings`], feature `mcp`) | `3600` |
 //!
@@ -2779,7 +2780,7 @@ pub const MAX_THREAD_TOOLS_MAX_CALL_SECS: u64 = 86_400;
 /// (`THREAD_TOOLS_MAX_CALL_SECS`). The files say which servers an agent uses; these say which kinds
 /// may be used. Every flag is off by default, as in [`McpPolicy`](adam_mcp::McpPolicy).
 #[cfg(feature = "mcp")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpSettings {
     /// `MCP_ALLOW_STDIO`: a server may be a local process (`command` in `mcp.json`). The file
     /// would decide what this process runs, with this process's rights.
@@ -2801,6 +2802,12 @@ pub struct McpSettings {
     /// file) above it is lowered to it, with a warning at startup. The files never decide alone
     /// how long a call may take. 1 to 86400, default 900.
     pub max_call_secs: u64,
+    /// `MCP_CA_FILE`: certificates trusted for the MCP servers and the thread-tools endpoint beside
+    /// the default roots, read from the PEM file the variable names (`None` when unset). For a
+    /// server in the cluster whose certificate a private CA signed: with its CA here it is reached
+    /// over `https`, with no need for `MCP_ALLOW_INSECURE`. Not for the model endpoint
+    /// (`MODEL_CA_FILE`).
+    pub ca_roots: Option<adam_mcp::ExtraRoots>,
 }
 
 #[cfg(feature = "mcp")]
@@ -2812,6 +2819,7 @@ impl Default for McpSettings {
             allow_url_vars: false,
             thread_tools_max_call_secs: DEFAULT_THREAD_TOOLS_MAX_CALL_SECS,
             max_call_secs: DEFAULT_MCP_MAX_CALL_SECS,
+            ca_roots: None,
         }
     }
 }
@@ -2829,12 +2837,14 @@ impl McpSettings {
             allow_url_vars: parse_flag(&get, "MCP_ALLOW_URL_VARS", problems),
             thread_tools_max_call_secs: parse_max_call_secs(&get, problems),
             max_call_secs: parse_mcp_max_call_secs(&get, problems),
+            ca_roots: parse_mcp_ca_file(&get, problems),
         }
     }
 
     /// The policy `AgentDef::connect_mcp` is given.
     pub fn policy(&self) -> adam_mcp::McpPolicy {
         adam_mcp::McpPolicy::default()
+            .trust_roots(self.ca_roots.clone().unwrap_or_default())
             .allow_stdio(self.allow_stdio)
             .allow_insecure(self.allow_insecure)
             .allow_url_secrets(self.allow_url_vars)
@@ -2842,6 +2852,24 @@ impl McpSettings {
                 self.thread_tools_max_call_secs,
             ))
             .max_call(std::time::Duration::from_secs(self.max_call_secs))
+    }
+}
+
+/// `MCP_CA_FILE`: the certificates of the PEM file it names, `None` when unset or blank. A file that
+/// cannot be read, is not PEM or holds no certificate the TLS backend accepts is a problem.
+#[cfg(feature = "mcp")]
+fn parse_mcp_ca_file(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> Option<adam_mcp::ExtraRoots> {
+    let raw = get("MCP_CA_FILE")?;
+    let path = std::path::PathBuf::from(raw.trim());
+    match adam_mcp::ExtraRoots::read(&path) {
+        Ok(roots) => Some(roots),
+        Err(e) => {
+            problems.push(format!("MCP_CA_FILE {:?}: {e}", path.display().to_string()));
+            None
+        }
     }
 }
 
@@ -5636,6 +5664,35 @@ mod tests {
                 );
                 assert_eq!(s.thread_tools_max_call_secs, 3600, "{bad}");
             }
+        }
+
+        #[test]
+        fn the_ca_file_is_read_into_the_policy_and_a_bad_one_is_a_problem() {
+            let ca = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../adam-model-openai/tests/fixtures/test-ca.pem"
+            );
+            let (s, problems) = settings(&HashMap::from([("MCP_CA_FILE", ca)]));
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(s.ca_roots.as_ref().map(adam_mcp::ExtraRoots::len), Some(1));
+            assert_eq!(s.policy().roots().len(), 1);
+            assert!(
+                !s.policy().insecure_allowed(),
+                "a CA is not a licence for plain http"
+            );
+
+            let (s, problems) = settings(&HashMap::new());
+            assert!(problems.is_empty() && s.ca_roots.is_none());
+            assert!(s.policy().roots().is_empty());
+
+            let (s, problems) = settings(&HashMap::from([("MCP_CA_FILE", "/nonexistent/ca.pem")]));
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with("MCP_CA_FILE \"/nonexistent/ca.pem\"")),
+                "{problems:?}"
+            );
+            assert!(s.ca_roots.is_none());
         }
 
         #[test]

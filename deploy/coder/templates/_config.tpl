@@ -95,6 +95,7 @@ MAX_TOOL_CALLS_IN_FLIGHT limits.max_tool_calls_in_flight i
 MCP_ALLOW_INSECURE mcp.allow_insecure b
 MCP_ALLOW_STDIO mcp.allow_stdio b
 MCP_ALLOW_URL_VARS mcp.allow_url_vars b
+MCP_CA_FILE mcp.ca_file s
 MCP_MAX_CALL_SECS mcp.max_call_secs i
 MEMORY_PROMOTION memory.promotion.mode s
 MEMORY_PROMOTION_LABEL_KEY memory.promotion.label_key s
