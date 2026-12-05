@@ -1305,6 +1305,9 @@ fn plan(
             transition: Transition::Done { state, output },
             split,
         }) => progressed(RunStatus::Done, None, state, output, None, split),
+        // The agent's own verdict (the coder's failing checks, with their findings): the agent made and bounded it,
+        // so it is kept whole up to [`MAX_VERDICT_CHARS`]. Only an error that may carry an upstream's words is cut to
+        // [`MAX_ERROR_CHARS`].
         Ok(Stepped {
             transition: Transition::Fail { state, error },
             split,
@@ -1313,7 +1316,7 @@ fn plan(
             None,
             state,
             Value::Null,
-            Some(bound_text(&error)),
+            Some(bound_chars(&error, MAX_VERDICT_CHARS)),
             split,
         ),
         // A retry hint from the peer only lengthens the policy's backoff.
@@ -1932,10 +1935,20 @@ async fn commit(
 /// run's error is copied to the status, the final message and the metadata of the task.
 pub const MAX_ERROR_CHARS: usize = 300;
 
+/// The most characters of an agent's own failure (`Transition::Fail`) a run records. The agent wrote it for the
+/// person, from its own bounded parts (the coder's findings are at most 16 KiB), so it is kept whole; the cap only stops a
+/// runaway one.
+pub const MAX_VERDICT_CHARS: usize = 32 * 1024;
+
 /// `text` cut to [`MAX_ERROR_CHARS`] characters on a character boundary, with `...` when it was cut.
 pub(crate) fn bound_text(text: &str) -> String {
-    match text.char_indices().nth(MAX_ERROR_CHARS - 3) {
-        Some((cut, _)) if text.chars().count() > MAX_ERROR_CHARS => format!("{}...", &text[..cut]),
+    bound_chars(text, MAX_ERROR_CHARS)
+}
+
+/// `text` cut to `max` characters on a character boundary, with `...` when it was cut.
+pub(crate) fn bound_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max - 3) {
+        Some((cut, _)) if text.chars().count() > max => format!("{}...", &text[..cut]),
         _ => text.to_owned(),
     }
 }
@@ -2571,7 +2584,7 @@ mod skip_set_tests {
 
 #[cfg(test)]
 mod bound_text_tests {
-    use super::{MAX_ERROR_CHARS, bound_text};
+    use super::{MAX_ERROR_CHARS, MAX_VERDICT_CHARS, bound_chars, bound_text};
 
     #[test]
     fn a_run_records_at_most_300_characters_of_an_error() {
@@ -2581,6 +2594,21 @@ mod bound_text_tests {
         assert_eq!(text.chars().count(), MAX_ERROR_CHARS);
         assert!(text.starts_with("gave up after 5 attempts: "));
         assert!(text.ends_with("..."));
+    }
+
+    #[test]
+    fn an_agents_own_verdict_keeps_its_findings() {
+        // The coder's failing checks: a header, then the findings, which come after the first 300 characters.
+        let verdict = format!(
+            "checks are failing: {}\nGITHUB_TOKEN=[redacted]",
+            "x".repeat(400)
+        );
+        assert_eq!(bound_chars(&verdict, MAX_VERDICT_CHARS), verdict);
+        let runaway = "y".repeat(MAX_VERDICT_CHARS + 10);
+        assert_eq!(
+            bound_chars(&runaway, MAX_VERDICT_CHARS).chars().count(),
+            MAX_VERDICT_CHARS
+        );
     }
 
     #[test]
