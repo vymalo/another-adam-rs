@@ -8,6 +8,12 @@ use crate::runtime::{Runtime, RuntimeError};
 /// The conversations a [`RunStarter`] may start runs in: those of schedules and their firings.
 pub const SCHEDULE_CONVERSATION_PREFIX: &str = "adam.schedule:";
 
+/// The first characters of the **context** (the part after the first `:`) of a conversation that
+/// [`RunStarter::start_owned_firing`] may start a run in: `<subject>:schedule/<id>@<due>`, the
+/// conversation of a firing of a schedule a caller made (`schedules/v1`), which that caller's
+/// `ListTasks` and `GetTask` then serve.
+pub const OWNED_FIRING_CONTEXT_PREFIX: &str = "schedule/";
+
 /// The key of a message's `context` that says **nobody answers this run**, with the value `true`:
 /// a firing of a schedule carries it (ADR 0060), and an agent's child runs inherit it with the
 /// other protected keys (`adam_llm_agent::PROTECTED_CONTEXT_KEYS`), so a subagent of a firing,
@@ -60,6 +66,40 @@ impl RunStarter {
         conversation_id: &str,
     ) -> Result<bool, RuntimeError> {
         if !conversation_id.starts_with(SCHEDULE_CONVERSATION_PREFIX) {
+            return Err(RuntimeError::ForeignConversation {
+                conversation_id: conversation_id.to_owned(),
+            });
+        }
+        self.runtime
+            .start_with_id(id, agent, input, Some(conversation_id))
+            .await
+    }
+
+    /// Start a run of `agent` under `id` in a conversation **a person owns** (`<subject>:<context>`,
+    /// the form an A2A backend gives a caller's tasks), for a firing of a schedule that person made:
+    /// exactly [`Runtime::start_with_id`], so it is idempotent. Only a conversation whose context
+    /// begins with [`OWNED_FIRING_CONTEXT_PREFIX`] is allowed, so a step still cannot open a run in
+    /// the context a person chose for a conversation of their own.
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::ForeignConversation`] for any other conversation, before anything is read or
+    /// written; otherwise as [`start_with_id`](Self::start_with_id).
+    pub async fn start_owned_firing(
+        &self,
+        id: RunId,
+        agent: &str,
+        input: Inbound,
+        conversation_id: &str,
+    ) -> Result<bool, RuntimeError> {
+        let allowed = conversation_id
+            .split_once(':')
+            .is_some_and(|(subject, context)| {
+                !subject.is_empty()
+                    && context.starts_with(OWNED_FIRING_CONTEXT_PREFIX)
+                    && context.len() > OWNED_FIRING_CONTEXT_PREFIX.len()
+            });
+        if !allowed {
             return Err(RuntimeError::ForeignConversation {
                 conversation_id: conversation_id.to_owned(),
             });

@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{Due, ScheduleSpec, fired_conversation_id, fired_run_id};
+use crate::{Due, ScheduleSpec, fired_conversation_id, fired_run_id, owned_firing_conversation_id};
 
 /// The last segment of a scheduler's registered name: `<agent>/adam.schedule` ([`scheduler_agent_name`]).
 pub const SCHEDULER_SUFFIX: &str = "adam.schedule";
@@ -113,6 +113,17 @@ pub struct Firing {
     pub error: Option<String>,
 }
 
+/// Who a schedule belongs to, when a caller made it (`schedules/v1`) and no folder holds it: its
+/// firings are runs **owned by that caller**, tasks in a context of theirs, where a folder
+/// schedule's are unowned.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Owner {
+    /// The authenticated subject of the A2A caller (`adam_a2a::Caller::subject`).
+    pub subject: String,
+    /// The schedule's id: the id of its scheduler run, which the caller names to delete it.
+    pub id: String,
+}
+
 /// The state of a scheduler run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SchedulerState {
@@ -127,6 +138,10 @@ pub struct SchedulerState {
     pub last_due: Option<Timestamp>,
     /// The last [`FIRINGS_KEPT`] firings, newest last.
     pub fired: Vec<Firing>,
+    /// The caller who made the schedule; `None` for a folder's. Runs written before it existed
+    /// read as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Owner>,
 }
 
 impl SchedulerState {
@@ -138,7 +153,15 @@ impl SchedulerState {
             anchor,
             last_due: None,
             fired: Vec::new(),
+            owner: None,
         }
+    }
+
+    /// This state as a caller's schedule ([`Owner`]).
+    #[must_use]
+    pub fn owned_by(mut self, owner: Owner) -> Self {
+        self.owner = Some(owner);
+        self
     }
 }
 
@@ -218,19 +241,30 @@ impl Agent for SchedulerAgent {
 
         if let Some(Due { at, missed }) = spec.latest_due(since, now, state.anchor) {
             let run = fired_run_id(spec.agent(), spec.name(), at);
-            let conversation = fired_conversation_id(spec.agent(), spec.name(), at);
+            // A folder's firing is nobody's; a caller's is in a context of theirs.
+            let owner = state.owner.clone();
+            let conversation = match &owner {
+                Some(owner) => owned_firing_conversation_id(&owner.subject, &owner.id, at),
+                None => fired_conversation_id(spec.agent(), spec.name(), at),
+            };
             let input = firing(&spec, at, missed);
             let starter = ctx.run_starter();
             let agent = spec.agent().to_owned();
             let started = ctx
                 .step("fire", || async move {
-                    starter
-                        .start_with_id(run, &agent, input, &conversation)
-                        .await
-                        .map_err(|e| StartFailed {
-                            message: e.to_string(),
-                            retryable: e.is_retryable(),
-                        })
+                    let started = if owner.is_some() {
+                        starter
+                            .start_owned_firing(run, &agent, input, &conversation)
+                            .await
+                    } else {
+                        starter
+                            .start_with_id(run, &agent, input, &conversation)
+                            .await
+                    };
+                    started.map_err(|e| StartFailed {
+                        message: e.to_string(),
+                        retryable: e.is_retryable(),
+                    })
                 })
                 .await?;
             let (created, error) = match started {
