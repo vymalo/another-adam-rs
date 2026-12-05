@@ -17,7 +17,7 @@ use adam_memory::{
     AttemptDraft, AttemptId, Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings,
     InProcessEvidence, InProcessEvidenceStore, InProcessLessonStore, InProcessMemory,
     InProcessSiMemory, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult,
-    MemoryScope, Observation, Problem, Scope, Settings, SiMemory, prepare_evidence,
+    MemoryScope, Observation, Problem, PromotionId, Scope, Settings, SiMemory, prepare_evidence,
     sort_evidence_freshest_first,
 };
 use async_trait::async_trait;
@@ -482,6 +482,10 @@ impl Evidence for ScopeBlindEvidence {
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         self.inner.gather(since).await
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(audience, root_cause).await
+    }
 }
 
 /// An evidence adapter that appends every submission instead of upserting by (promotion id, L1
@@ -534,6 +538,81 @@ impl Evidence for AppendingEvidence {
         sort_evidence_freshest_first(&mut records);
         Ok(records)
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        let id = PromotionId::of(root_cause, audience);
+        Ok(self.records.with(|records| {
+            let before = records.len();
+            records.retain(|held| held.promotion_id != id);
+            records.len() < before
+        }))
+    }
+}
+
+/// An evidence adapter whose `forget` deletes the records and leaves **no tombstone**: a problem
+/// forgotten is written again by the next submission, as a pass over an L1 that still holds it
+/// would write it.
+///
+/// It passes every case that does not submit after a forget and fails
+/// [`crate::evidence_cases::forget_deletes_the_records_and_leaves_a_tombstone`].
+pub struct UntombstonedEvidence {
+    settings: EvidenceSettings,
+    scope: MemoryScope,
+    records: Cell<Vec<EvidenceRecord>>,
+}
+
+impl UntombstonedEvidence {
+    /// A double with `settings`' scrub and bounds, configured with `scope`.
+    #[must_use]
+    pub fn new(settings: EvidenceSettings, scope: MemoryScope) -> Self {
+        Self {
+            settings,
+            scope,
+            records: Cell::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl Evidence for UntombstonedEvidence {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
+        self.records.with(|records| {
+            records.retain(|held| {
+                !(held.promotion_id == record.promotion_id && held.l1_scope == record.l1_scope)
+            });
+            if records.len() >= self.settings.limits.records_per_scope {
+                return Err(MemoryError::EvidenceFull {
+                    limit: self.settings.limits.records_per_scope,
+                });
+            }
+            records.push(record.clone());
+            Ok(record)
+        })
+    }
+
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        self.scope.validate()?;
+        let mut records: Vec<EvidenceRecord> = self.records.read(|state| {
+            state
+                .iter()
+                .filter(|record| record.last_observed >= since)
+                .cloned()
+                .collect()
+        });
+        sort_evidence_freshest_first(&mut records);
+        Ok(records)
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        let id = PromotionId::of(root_cause, audience);
+        Ok(self.records.with(|records| {
+            let before = records.len();
+            records.retain(|held| held.promotion_id != id);
+            records.len() < before
+        }))
+    }
 }
 
 /// An evidence adapter whose `gather` ignores `since` and serves every record.
@@ -562,6 +641,10 @@ impl Evidence for SinceBlindEvidence {
 
     async fn gather(&self, _since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         self.inner.gather(Timestamp::default()).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(audience, root_cause).await
     }
 }
 
@@ -615,5 +698,14 @@ impl Evidence for EvictingEvidence {
         });
         sort_evidence_freshest_first(&mut records);
         Ok(records)
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        let id = PromotionId::of(root_cause, audience);
+        Ok(self.records.with(|records| {
+            let before = records.len();
+            records.retain(|held| held.promotion_id != id);
+            records.len() < before
+        }))
     }
 }

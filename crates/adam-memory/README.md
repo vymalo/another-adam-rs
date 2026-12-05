@@ -35,9 +35,12 @@ once). They are deletions, not retirements: nothing of the entry stays in the ad
 forgotten whatever its state, and a served lesson frees its place under the limit. Both take the
 stored, scrubbed root cause, as `retire` does, and reach only the scope (L1) or the configured scope
 and audience (L2) they are given. A later `record` of the same root cause writes a new entry. Both
-are **new required methods**: every implementer of `SiMemory` and `Memory` must add one. L2 evidence
-is not touched: a deployment that forgets a lesson must also stop the promotion that would write it
-again.
+are **new required methods**: every implementer of `SiMemory` and `Memory` must add one. `Evidence::forget(audience, root_cause)` deletes the problem's records from every L1 scope and
+leaves a **tombstone** for its promotion id: afterwards `gather` never returns it and a `submit` for it is
+accepted and dropped, so a pass never fails over it and the problem never becomes a candidate again. It is
+a new required method too. `forget_lesson(memory, evidence, audience, root_cause)` does both halves, the
+tombstone first. A pass already judging the problem when the forget ran can still record the lesson once;
+forgetting again deletes it and the tombstone then holds. The tombstone is permanent.
 
 `EvidenceLimits::default()` gives 4096 records per `MemoryScope` (the ADR names no count: this slice's
 value, since every L1 scope of the deployment's scope files one record per problem), the lesson text

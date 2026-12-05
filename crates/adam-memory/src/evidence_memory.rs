@@ -11,7 +11,7 @@
 //! values under different keys.
 
 use adam_cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use adam_core::Timestamp;
@@ -19,7 +19,7 @@ use async_trait::async_trait;
 
 use crate::evidence::{prepare_evidence, sort_evidence_freshest_first};
 use crate::{
-    Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
+    Audience, Evidence, EvidenceDraft, EvidenceRecord, EvidenceSettings, MemoryError, MemoryResult,
     MemoryScope, PromotionId,
 };
 
@@ -27,6 +27,8 @@ use crate::{
 type Records = BTreeMap<(PromotionId, String), EvidenceRecord>;
 /// Every memory scope of the store.
 type Scopes = BTreeMap<String, Records>;
+/// The promotion ids a memory scope has forgotten.
+type Tombstones = BTreeMap<String, BTreeSet<PromotionId>>;
 
 /// The storage several [`InProcessEvidence`] adapters can share.
 ///
@@ -35,6 +37,7 @@ type Scopes = BTreeMap<String, Records>;
 #[derive(Clone, Default)]
 pub struct InProcessEvidenceStore {
     scopes: Arc<Cell<Scopes>>,
+    tombstones: Arc<Cell<Tombstones>>,
 }
 
 impl InProcessEvidenceStore {
@@ -93,6 +96,16 @@ impl Evidence for InProcessEvidence {
         self.scope.validate()?;
         let record = prepare_evidence(&self.scope, draft, &self.settings, Timestamp::now())?;
         self.store.scopes.with(|scopes| {
+            // A forgotten problem is accepted and dropped. Checked under the records' lock, and
+            // `forget` leaves its tombstone before it takes that lock, so a submission that passed
+            // this check is removed by the forget that follows it.
+            if self.store.tombstones.read(|tombstones| {
+                tombstones
+                    .get(self.scope.as_str())
+                    .is_some_and(|ids| ids.contains(&record.promotion_id))
+            }) {
+                return Ok(record);
+            }
             let records = scopes.entry(self.scope.as_str().to_owned()).or_default();
             let key = (record.promotion_id.clone(), record.l1_scope.clone());
             if !records.contains_key(&key)
@@ -123,6 +136,26 @@ impl Evidence for InProcessEvidence {
                 .unwrap_or_default();
             sort_evidence_freshest_first(&mut records);
             Ok(records)
+        })
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        let id = PromotionId::of(root_cause, audience);
+        self.store.tombstones.with(|tombstones| {
+            tombstones
+                .entry(self.scope.as_str().to_owned())
+                .or_default()
+                .insert(id.clone());
+        });
+        self.store.scopes.with(|scopes| {
+            let Some(records) = scopes.get_mut(self.scope.as_str()) else {
+                return Ok(false);
+            };
+            let before = records.len();
+            records.retain(|(promotion, _), _| *promotion != id);
+            Ok(records.len() < before)
         })
     }
 }

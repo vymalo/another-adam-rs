@@ -247,4 +247,8 @@ impl Evidence for MutantEvidence {
     async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
         self.inner.gather(since).await
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(audience, root_cause).await
+    }
 }
