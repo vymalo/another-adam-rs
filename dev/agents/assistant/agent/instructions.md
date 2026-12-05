@@ -1,6 +1,8 @@
 ---
 name: assistant
 description: "A general-purpose assistant: answers questions in plain words and asks when it needs to know more."
+# A chat keeps no self-improvement memory (the owner's rule): off here, not left to the default.
+si_memory: off
 limits:
   max_turns: 20
   max_output_tokens: 2048
