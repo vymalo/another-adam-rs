@@ -79,6 +79,24 @@ chart makes `<release>` for the coder pod (with run pods on, the one run pods al
 property's value in AWS to an empty string, as for `device` and `injector`. `config.modelAuth=leaf` without `leaf.enabled` is
 refused. `tests/render-check.sh` checks all of this.
 
+## The check of a call on `/rpc`, and who the user is
+
+The agent serves the procedures of the A2A schema on `POST /rpc/{op_id}` (adam ADR 0108), on the compact signed wire only. It is **off
+unless `verify.enabled`**: then the agent has no `/rpc`.
+
+| Value | Default | What it does |
+|---|---|---|
+| `verify.enabled` | `false` | on: `VERIFY_REDIS_URL` and the rest below are rendered, and `/rpc` is served |
+| `verify.redisUrlSecret.name`, `.key` | `""` | the Secret and the key that hold `VERIFY_REDIS_URL` (the identity provider's Redis); **required** when enabled. A URL is never a value |
+| `verify.idpKey` | `""` | the identity provider's Ed25519 public key that seals the records (`VERIFY_IDP_KEY`, base64url); **required** when enabled |
+| `verify.cluster`, `verify.caFile` | `false`, `""` | `VERIFY_REDIS_CLUSTER`, `VERIFY_REDIS_CA_FILE` |
+| `verify.recordsPrefix`, `verify.replayPrefix` | `""` | `VERIFY_RECORDS_PREFIX` (the binary's `edge:`), `VERIFY_REPLAY_PREFIX` (the binary's `agent:<name>:`). The pod's Redis user reads the first and writes only the second |
+| `identity.mode` | `""` | `stamp` (the binary's default) or `envelope` (adam ADR 0110) |
+| `identity.agentNames` | `""` | `IDENTITY_AGENT_NAMES`, comma-separated: the ids the orchestrator knows this agent by (empty: the card's name) |
+| `identity.promptAudience` | `""` | `IDENTITY_PROMPT_AUDIENCE`; **required** with `envelope` |
+
+A `verify` or `identity` value without `verify.enabled` is refused, and `config.extraEnv` may not set these variables when it is on.
+
 ## Where a run's commands run
 
 The chart's default keeps every command in the coder's own pod (`RUN_ENVIRONMENT=local`). With

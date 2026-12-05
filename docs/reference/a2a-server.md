@@ -11,6 +11,7 @@ the extended card, the card's signature, and the three live streams (steps, text
 * [Methods](#methods)
 * [Two bindings, one handler](#two-bindings-one-handler)
 * [The procedures on `/rpc`](#the-procedures-on-rpc)
+* [Who the user is](#who-the-user-is)
 * [Push notifications](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#push-notifications)
 * [ListTasks](#listtasks)
 * [The extended card](#the-extended-card)
@@ -80,7 +81,9 @@ at the same URL (`PUBLIC_URL`): the REST paths are relative to it.
 ## The procedures on `/rpc`
 
 The same methods are CrateStack procedures (ADR 0108), the schema `crates/adam-a2a/schema/a2a.cstack`:
-`POST /rpc/procedure.<name>`, one body in CBOR (a call) and one in CBOR (the answer). A `@stream` procedure answers a CBOR
+`POST /rpc/procedure.<name>` on the compact signed wire (`application/vnd.another.cose+cbor-seq; v=1`), and nothing else: the bearer
+token is no credential there, and a call that is not signed is refused with `401` before any task exists. The agent serves `/rpc` only
+when `VERIFY_REDIS_URL` is set ([the settings](environment/04-the-check-of-a-call-on-rpc.md#the-check-of-a-call-on-rpc-and-who-the-user-is)). A `@stream` procedure answers a CBOR
 sequence, one item per event. The handler is the one the other two bindings use, so a call gives the same result on all of them
 (`crates/adam-a2a/tests/rpc_conformance.rs`).
 
@@ -99,12 +102,30 @@ sequence, one item per event. The handler is the one the other two bindings use,
   everything and the card. Extensions (`agent-mode/v1`, `prompt-statement/v1`, `approval/v1`) ride inside unchanged. A list that is
   absent in A2A (`extensions`, `referenceTaskIds`, `acceptedOutputModes`) is empty in the schema.
 * **Every input starts with five members**: `caller` (`sub`, `device`, `kind`), `thread`, `iat` (seconds), `envelope` (`user`, `binding`;
-  optional) and `extensions` (what the `A2A-Extensions` header says on the other bindings). They say who asks.
+  optional) and `extensions` (what the `A2A-Extensions` header says on the other bindings). They say who asks: [who the user is](#who-the-user-is).
 * **Errors** keep the A2A message and map the code to a CrateStack error: not found (`-32001`), conflict (`-32002`, `-32004`), bad request
   (invalid params and the other client errors), internal.
 * **The client.** With the feature `client`, `adam_a2a::rpc::client` is the generated client and `adam_a2a::signed` the transport that
   signs each call with the caller's leaf and reads the answer form. `adam_a2a::rpc::convert` turns SDK values (`a2a-lf`) into the schema's
   and back.
+
+## Who the user is
+
+The signature says who sent a call: a sealed record of the identity provider, with a kind (`orchestrator`, `agent`, `phone`, `desktop`,
+`web`). `identity.mode` (`IDENTITY_MODE`, ADR 0110) says for whom the call is. The user scopes tasks, memory and approvals; it replaces
+the bearer token's `token-<index>` on `/rpc`. Every refusal happens before a task exists.
+
+| | `stamp` (default) | `envelope` |
+|---|---|---|
+| Signed by | kind `orchestrator` | an in-house workload (`orchestrator`, `agent`) or the person's own device (`phone`, `desktop`, `web`; its owner must be the envelope's) |
+| Reads | `caller.sub`, `thread`, `iat` (at most 300 s old, 60 s ahead) | the person's `envelope`: current, not denied `prompt` key; the binding's hashes equal the hashes of the envelope's `content` and `forwardedProps`; `iat` at most 300 s old, 60 s ahead |
+| User | `caller.sub` | the owner of the envelope's key; a `caller.sub` that names another person is refused |
+| Envelope | goes on to the model gateway unread | goes on to the model gateway unchanged |
+
+A call signed by kind `agent` is checked as `envelope` whatever the mode, because only the orchestrator stamps. What the orchestrator
+sends: in `stamp` mode, a call signed with its own leaf, `caller` (the edge's stamp), `thread`, `iat` of the moment it signs, and the
+person's `envelope` for the gateway; in `envelope` mode, the same signature and the envelope, with `caller.sub` empty or the same person.
+The binding of an envelope is `[agent, content_sha256, msg, props_sha256, thread]`, as the orchestrator signs it; the `envelope` of the input carries the person's `content` and `forwardedProps` so the agent can recompute it (the environment page has the order of the checks).
 
 ## The document, as a file
 

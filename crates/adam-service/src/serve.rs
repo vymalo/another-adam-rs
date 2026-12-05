@@ -568,6 +568,10 @@ pub enum ServeError {
     /// reports the same, so this is for a caller that built its configuration by hand.
     #[error("the API catalogue: {0}")]
     Catalog(String),
+    /// `VERIFY_REDIS_URL` is set and the check of a call on `/rpc` cannot be built: the CA file cannot be read, or the
+    /// identity provider's Redis does not answer. A mistake of the deployment: a restart with other settings fixes it.
+    #[error("setting up the check of calls on /rpc")]
+    Verify(#[source] crate::verify::VerifyError),
 }
 
 /// Deliver push notifications until `stop`, and let a status event of any run start a round at
@@ -611,9 +615,10 @@ pub(crate) fn options_for(config: &ServiceConfig, options: RuntimeOptions) -> Ru
 
 /// What the deployment turned on in the A2A server: the options of the router, and the delivery
 /// loop of push notifications (which runs beside the server, in the control plane).
-fn a2a_features(
+async fn a2a_features(
     config: &ServiceConfig,
     service: &Service,
+    agent: &str,
 ) -> Result<(ServerOptions, Option<PushDeliverer>), ServeError> {
     let mut options = ServerOptions::default().with_docs(config.a2a.docs);
     // With a listener of its own the route is there only (ADR 0083): an A2A token never reads it.
@@ -644,6 +649,18 @@ fn a2a_features(
     }
     if let Some(signing) = &config.a2a.card_signing {
         options = options.with_card_signer(signing.signer.clone());
+    }
+    // `/rpc` on the compact signed wire (ADR 0108): served only where the identity provider's records can be read.
+    if let Some(verify) = &config.rpc.verify {
+        let policy = verify
+            .policy(&config.rpc.identity, agent)
+            .await
+            .map_err(ServeError::Verify)?;
+        tracing::info!(
+            mode = config.rpc.identity.mode.as_str(),
+            "serving /rpc on the compact signed wire"
+        );
+        options = options.with_signed_rpc(policy);
     }
     Ok((options, deliverer))
 }
@@ -1158,7 +1175,7 @@ async fn run(
     let mut push_delivery = None;
     let host = match card {
         Some(card) if role.runs_control_plane() => {
-            let (options, deliverer) = a2a_features(config, &service)?;
+            let (options, deliverer) = a2a_features(config, &service, &card.name).await?;
             // The public API catalogue (ADR 0103), listed under the card's own name.
             let options = options.with_catalog(config.catalog(&card.name).map_err(|errors| {
                 ServeError::Catalog(

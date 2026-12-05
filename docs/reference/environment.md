@@ -50,6 +50,7 @@ The variables are on these pages, in this order:
 2. [The model gateway](environment/02-the-model-gateway.md)
 3. [Model profiles, images, MCP servers and logs](environment/03-model-profiles-images-mcp-and-logs.md)
 4. [Optional A2A features, signing, traces and notifications](environment/04-a2a-features-signing-traces-and-notifications.md)
+   - [The check of a call on `/rpc`, and who the user is](environment/04-the-check-of-a-call-on-rpc.md)
 5. [The agent folder and export](environment/05-the-agent-folder-and-export.md)
 6. [The coder](environment/06-the-coder.md)
 7. [The egress proxy, the git sandbox and the local stack](environment/07-the-egress-proxy-git-sandbox-and-local-stack.md)

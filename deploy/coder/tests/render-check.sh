@@ -2803,4 +2803,26 @@ helm_leaf --set config.modelAuth=leaf > "$out"
 check "leaf: modelAuth=leaf renders MODEL_AUTH=leaf" setting_is worker MODEL_AUTH leaf
 check "leaf: modelAuth=leaf without the leaf is refused" fails helm_leaf_off --set config.modelAuth=leaf
 
+# The check of a call on /rpc (adam ADRs 0108 and 0110): off by default, so no render above moves. On, the URL is a secret
+# reference, the key and the mode are settings.
+helm_verify() {
+  helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set verify.enabled=true \
+    --set verify.redisUrlSecret.name=idp-redis --set verify.redisUrlSecret.key=url \
+    --set-string verify.idpKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "$@"
+}
+helm_leaf_off --set verify.enabled=false > "$out"
+check "verify off: no VERIFY_ or IDENTITY_ setting is rendered" [ "$(grep -c 'VERIFY_\|IDENTITY_' "$out")" = 0 ]
+helm_verify > "$out"
+check "verify: the key is a setting" setting_is worker VERIFY_IDP_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+check "verify: the URL stays in the environment, from the Secret" rdhas StatefulSet '^ +- name: VERIFY_REDIS_URL$'
+check "verify: the URL is never a literal" lacks 'redis://'
+helm_verify --set identity.mode=envelope --set identity.promptAudience=https://api.example.com > "$out"
+check "verify: the identity mode is a setting" setting_is worker IDENTITY_MODE envelope
+check "verify: the prompt audience is a setting" setting_is worker IDENTITY_PROMPT_AUDIENCE https://api.example.com
+check "verify: the Secret is required" fails helm_leaf_off --set verify.enabled=true --set-string verify.idpKey=AAAA
+check "verify: the key is required" fails helm_leaf_off --set verify.enabled=true --set verify.redisUrlSecret.name=a --set verify.redisUrlSecret.key=b
+check "verify: a verify value without verify.enabled is refused" fails helm_leaf_off --set-string verify.idpKey=AAAA
+check "verify: the envelope mode needs its audience" fails helm_verify --set identity.mode=envelope
+check "verify: a mode that is not stamp or envelope is refused" fails helm_verify --set identity.mode=both
+
 if [ "$fail" -eq 0 ]; then echo "render checks passed"; else echo "render checks FAILED"; exit 1; fi

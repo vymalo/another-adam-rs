@@ -92,6 +92,9 @@ fn code_of(
             | ServeError::UnsupportedScheme { .. }
             | ServeError::SqliteWithoutPath
             | ServeError::SplitRoleOnSqlite { .. } => return Some(EX_CONFIG),
+            ServeError::Verify(crate::verify::VerifyError::CaFile(_)) => return Some(EX_CONFIG),
+            // The identity provider's Redis does not answer: a restart finds it, or the operator does.
+            ServeError::Verify(crate::verify::VerifyError::Redis) => return Some(EX_UNAVAILABLE),
             ServeError::Bind { .. } | ServeError::LocalAddr(_) => return Some(EX_OSERR),
             // The cause, next in the chain, says why.
             ServeError::Connect { .. } | ServeError::Migrate(_) => {}
