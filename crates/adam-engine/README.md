@@ -53,6 +53,30 @@ engine.approve(run, &request.call_id, Decision::Approve).await?;          // or 
 * **Not an A2A extension yet.** The engine is the host's; announcing approvals to A2A clients is a new extension (ADR
   0047's confirmed decision 4), not built.
 
+## Access tier
+
+`access-tier/v1` ([ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)),
+for a host that has a person pick how much the agent may do:
+
+```rust
+engine.send(None, Say::new("fix the typo").with_tier(AccessTier::Edits)).await?;   // `adam_engine::adam_a2a::AccessTier`
+let engine = Engine::builder(store, agent, model, "m").max_access_tier(AccessTier::Edits).start().await?;
+```
+
+* **`Say::with_tier`** is the tier of that message's run: `plan`, `edits`, `auto` or `bypass`. It holds until a later message
+  names another, and the conversation's next run starts on `auto` again. The engine never raises it on its own.
+* **`EngineBuilder::max_access_tier`** is the highest tier a message can work under (default `auto`, as `MAX_ACCESS_TIER` of
+  the served agents): a higher one works under it.
+* **The agent keeps to it**, in code: every agent of the engine, subagents included, carries an
+  [`AccessTierSource`](../adam-assembly/README.md), and a call to a tool above the tier is refused with the reason as its
+  result and never runs. A host's own tools count by name: `read_file`, `list_files`, `ask_user`... need `plan`;
+  `write_file`, `edit_file`, `apply_patch` need `edits`; a tool of an MCP server (`<server>__<tool>`) is `plan` when its
+  name starts with `get_`, `list_`, `search_`, `read_`..., and anything else needs `auto`: an unknown tool is never offered
+  to a person who asked only for a plan. The tier limits what the model does through its tools; it does not confine a
+  command a tool runs.
+* **Proof:** `tests/access_tier.rs` (a `plan` message refuses the tools above it, `edits` keeps the edit tool, the cap
+  holds).
+
 ## `uploads/v1`
 
 The engine has no HTTP surface, so it lists no agent card and applies no `uploads/v1` itself: the extension (a presigned `PUT` the

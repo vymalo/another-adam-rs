@@ -171,6 +171,8 @@ mod scrub;
 mod skills;
 mod suggest;
 mod template;
+#[cfg(feature = "sessions")]
+pub mod tier;
 
 pub use assembly::{AgentInfo, Assembly, BoundDef, RemoteInfo};
 pub use def::{AgentDef, DEFAULT_SUBAGENT_MINUTES, IntoManifest, SiMemoryCeiling, SiMemorySetting};
@@ -199,6 +201,8 @@ pub use skills::{
     LOAD_SKILL, READ_SKILL_FILE, RunSkills, SkillError, SkillFiles, run_skills_conformance,
 };
 pub use template::TemplateProblem;
+#[cfg(feature = "sessions")]
+pub use tier::AccessTierSource;
 
 /// The URL type of [`Assembly::card`], so a caller needs no `url` dependency of its own.
 #[cfg(feature = "a2a")]

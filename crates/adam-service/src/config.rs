@@ -356,6 +356,30 @@ pub fn parse_flag(
     }
 }
 
+/// `MAX_ACCESS_TIER` and the like: the highest `access-tier/v1` tier a deployment lets a message
+/// name, exactly one of `plan`, `edits`, `auto` or `bypass` in lower case. `default` when it is
+/// unset or blank; anything else adds a problem naming the variable.
+pub fn parse_access_tier(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: adam_a2a::AccessTier,
+    problems: &mut Vec<String>,
+) -> adam_a2a::AccessTier {
+    match get(name) {
+        None => default,
+        Some(raw) => raw
+            .trim()
+            .parse::<adam_a2a::AccessTier>()
+            .unwrap_or_else(|_| {
+                problems.push(format!(
+                    "{name} {:?} is not an access tier (plan, edits, auto or bypass, in lower case)",
+                    raw.trim()
+                ));
+                default
+            }),
+    }
+}
+
 /// A worker id is a lease identity and, for a binary that gives each worker a folder, a folder
 /// name: no separator, no `..`.
 pub fn is_worker_id(id: &str) -> bool {
