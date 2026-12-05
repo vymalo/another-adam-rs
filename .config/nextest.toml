@@ -1,6 +1,8 @@
 # cargo-nextest configuration. `cargo nextest run` uses the default profile;
 # CI uses `--profile ci`.
 
+nextest-version = { recommended = "0.9.145" }
+
 [profile.default]
 # Fail a hung test instead of waiting for the job timeout.
 slow-timeout = { period = "60s", terminate-after = 5 }
@@ -70,6 +72,18 @@ slow-timeout = { period = "60s", terminate-after = 20 }
 status-level = "slow"
 final-status-level = "fail"
 
+# The nightly run (`tools/stronger-tests.sh --deep`) does three times the work of `--full` per property (8192 sequences of up
+# to 120 operations against 4096 of up to 80), and a MongoDB property costs more per sequence the longer it runs (the blob
+# sweep reads every blob that is still referenced). Measured on MongoDB 8.0, seed 796391796, `store_agrees_with_the_model_
+# across_purge_and_blobs`: 491 s at the `--full` counts and 2000 s (33 minutes) at the `--deep` counts, 0.14 s a sequence
+# at 256 and 0.24 s at 8192. The nightly of 2026-12-04 killed it at 20 minutes on both MongoDB legs (issue #784), and the
+# plain property passed there at just under 20. Every operation is one round trip of about 1.3 ms, a journaled write the
+# larger part of it (`j: true` is a contract of the store); no call costs more than its index. So `--deep` gets 60 minutes: a
+# hung test is still killed, and the job's own limit (180 minutes) holds.
+[profile.stronger-deep]
+inherits = "stronger"
+slow-timeout = { period = "60s", terminate-after = 60 }
+
 # The same sweep group as the other profiles: a case that purges blobs shares a database with the others.
 [[profile.stronger.overrides]]
 filter = 'test(/blob_|purge/)'
@@ -79,6 +93,16 @@ test-group = "store-global-sweeps"
 # (`pg_stat_statements`), so no other test may use that PostgreSQL while it measures, and its latencies
 # are ratios of a quiet machine. A test that asks for every thread runs alone.
 [[profile.stronger.overrides]]
+filter = 'binary(=stronger_budgets)'
+threads-required = "num-cpus"
+
+# The same two overrides for `--deep`, written out: a profile inherits another's overrides only from nextest 0.9.145, and a
+# purge case that ran beside the others would share their database.
+[[profile.stronger-deep.overrides]]
+filter = 'test(/blob_|purge/)'
+test-group = "store-global-sweeps"
+
+[[profile.stronger-deep.overrides]]
 filter = 'binary(=stronger_budgets)'
 threads-required = "num-cpus"
 

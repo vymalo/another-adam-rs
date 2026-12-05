@@ -38,7 +38,7 @@ prefix with `with_key_prefix` when one Redis is shared with other applications.
 `Memory` is an async port (ADR 0093 decision 1), and the adapter uses the client's async API (`redis`
 with `tokio-rustls-comp`) directly: it owns no runtime and blocks no thread.
 
-`record` and `retire` are **one Lua script call each** ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+`forget` is one `HDEL` of the lesson's field (atomic on the server; a retired lesson goes too). `record` and `retire` are **one Lua script call each** ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
 D1), atomic on the server: the script counts what the audience serves, checks the bound, keeps the creation
 time and writes one field, so there is no `WATCH`, no retry loop and no read-modify-write in Rust. The
 audience's hash is the script's only key, passed in `KEYS`, so the scripts are valid on a cluster. A script is

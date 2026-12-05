@@ -159,4 +159,15 @@ impl Memory for InProcessMemory {
             Ok(lesson.clone())
         })
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        self.store.scopes.with(|scopes| {
+            Ok(scopes
+                .get_mut(self.scope.as_str())
+                .and_then(|audiences| audiences.get_mut(audience.as_str()))
+                .is_some_and(|lessons| lessons.remove(root_cause).is_some()))
+        })
+    }
 }

@@ -782,6 +782,127 @@ pub mod cases {
         assert!(store.recall(&scope).await.unwrap().is_empty());
     }
 
+    /// `forget` deletes a problem and every attempt it holds, and no other problem; the attempts
+    /// are not found afterwards, a second forget and an unknown root cause answer `false`, and a
+    /// later record opens a new problem with one attempt.
+    ///
+    /// # Panics
+    ///
+    /// When a forgotten problem is recalled, observed, or keeps an attempt.
+    pub async fn forget_deletes_the_problem_and_only_that_one(store: DynSiMemory, _plan: Plan) {
+        let scope = scope("forget");
+        record(&store, &scope, "the forgotten problem", "f/tool:1").await;
+        record(&store, &scope, "the forgotten problem", "f/tool:2").await;
+        record(&store, &scope, "the kept problem", "f/tool:3").await;
+        assert!(
+            store
+                .forget(&scope, "the forgotten problem")
+                .await
+                .expect("a problem the scope holds is forgotten"),
+            "forget says there was one"
+        );
+        let left = store.recall(&scope).await.unwrap();
+        assert_eq!(left.len(), 1, "only the kept problem is recalled");
+        assert_eq!(left[0].root_cause, "the kept problem");
+        let error = store
+            .observe(
+                &scope,
+                &AttemptId::new("f/tool:1"),
+                Observation::new(Outcome::Success, "the build passed"),
+            )
+            .await
+            .expect_err("an attempt of a forgotten problem is gone");
+        assert!(matches!(error, MemoryError::AttemptNotFound(_)), "{error}");
+        assert!(
+            !store
+                .forget(&scope, "the forgotten problem")
+                .await
+                .expect("forgetting twice is not an error"),
+            "a second forget finds nothing"
+        );
+        assert!(
+            !store.forget(&scope, "no such problem").await.unwrap(),
+            "an unknown root cause finds nothing"
+        );
+        let reopened = record(&store, &scope, "the forgotten problem", "f/tool:4").await;
+        assert_eq!(
+            reopened.attempts.len(),
+            1,
+            "a forgotten problem keeps none of its attempts"
+        );
+    }
+
+    /// `forget` reaches the scope it is given and no other: the same root cause in another scope
+    /// stays, and forgetting it in a scope that never held it changes nothing.
+    ///
+    /// # Panics
+    ///
+    /// When another scope's problem is forgotten.
+    pub async fn forget_reaches_only_its_scope(store: DynSiMemory, _plan: Plan) {
+        let (first, second) = (scope("forget-first"), scope("forget-second"));
+        record(&store, &first, "the shared root cause", "g/tool:1").await;
+        record(&store, &second, "the shared root cause", "g/tool:2").await;
+        assert!(store.forget(&first, "the shared root cause").await.unwrap());
+        assert!(store.recall(&first).await.unwrap().is_empty());
+        assert_eq!(
+            store.recall(&second).await.unwrap().len(),
+            1,
+            "forgetting in one scope forgot the other scope's problem"
+        );
+        assert!(
+            !store.forget(&first, "the shared root cause").await.unwrap(),
+            "the first scope no longer holds it"
+        );
+        assert!(
+            store
+                .forget(&second, "the shared root cause")
+                .await
+                .unwrap()
+        );
+    }
+
+    /// `forget` takes the stored, scrubbed root cause, as `recall` shows it; the draft's unscrubbed
+    /// text finds nothing. Forgetting frees a place in a full scope.
+    ///
+    /// # Panics
+    ///
+    /// When an unscrubbed root cause forgets a problem, the stored one does not, or a forgotten
+    /// problem keeps its place.
+    pub async fn forget_takes_the_stored_root_cause_and_frees_its_place(
+        store: DynSiMemory,
+        plan: Plan,
+    ) {
+        let scope = scope("forget-stored");
+        let raw = format!("the lockfile {TOKEN} is stale");
+        let written = record(&store, &scope, &raw, "h/tool:0").await;
+        assert_eq!(written.root_cause, "the lockfile  is stale");
+        assert!(
+            !store.forget(&scope, &raw).await.unwrap(),
+            "an unscrubbed root cause does not find the problem"
+        );
+        for i in 1..plan.settings.limits.problems_per_scope {
+            record(
+                &store,
+                &scope,
+                &format!("problem {i}"),
+                &format!("h/tool:{i}"),
+            )
+            .await;
+        }
+        let error = store
+            .record(&scope, draft("one problem too many", "h/tool:last"))
+            .await
+            .expect_err("a full scope refuses a new problem");
+        assert!(matches!(error, MemoryError::ScopeFull { .. }), "{error}");
+        assert!(
+            store
+                .forget(&scope, &written.root_cause)
+                .await
+                .expect("the stored root cause finds the problem")
+        );
+        record(&store, &scope, "one problem too many", "h/tool:last").await;
+    }
+
     /// Sixteen writers on one scope leave sixteen problems: the port is `Send + Sync`, and one
     /// folder is one scope. The cases need a multi-threaded runtime to run them in parallel.
     ///
@@ -1032,6 +1153,32 @@ pub mod lesson_cases {
             second.recall(&audience).await.unwrap().is_empty(),
             "the retired lesson is no longer served"
         );
+
+        assert!(
+            second
+                .forget(&audience, "the lockfile is stale")
+                .await
+                .expect("the second scope forgets its own retired lesson")
+        );
+        assert_eq!(
+            first.recall(&audience).await.unwrap().len(),
+            1,
+            "forgetting in one scope forgot the other scope's lesson"
+        );
+        assert!(
+            !second
+                .forget(&audience, "the lockfile is stale")
+                .await
+                .unwrap(),
+            "the second scope no longer holds it"
+        );
+        assert!(
+            first
+                .forget(&audience, "the lockfile is stale")
+                .await
+                .expect("the first scope still holds its own")
+        );
+        assert!(first.recall(&audience).await.unwrap().is_empty());
     }
 
     /// A text is scrubbed before it is stored.
@@ -1302,6 +1449,122 @@ pub mod lesson_cases {
             .expect("the stored root cause finds the lesson");
     }
 
+    /// `forget` deletes a lesson, whatever its state, and no other: a second forget and an unknown
+    /// root cause answer `false`, and a later record writes a new lesson with a new creation time,
+    /// where a retired lesson that is recorded again keeps its own.
+    ///
+    /// # Panics
+    ///
+    /// When a forgotten lesson is served, or is only retired and so keeps its creation time.
+    pub async fn forget_deletes_the_lesson_not_merely_retires_it(
+        memory: DynMemory,
+        _plan: LessonPlan,
+    ) {
+        let audience = audience("forget");
+        let one = record(&memory, lesson_draft(&audience, "the first lesson")).await;
+        record(&memory, lesson_draft(&audience, "the second lesson")).await;
+        let retired = record(&memory, lesson_draft(&audience, "the retired lesson")).await;
+        memory
+            .retire(&audience, &retired.root_cause)
+            .await
+            .expect("the lesson is there to retire");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+
+        assert!(
+            memory
+                .forget(&audience, &one.root_cause)
+                .await
+                .expect("a lesson the audience holds is forgotten"),
+            "forget says there was one"
+        );
+        let served = memory.recall(&audience).await.unwrap();
+        assert_eq!(served.len(), 1, "only the second lesson is served");
+        assert_eq!(served[0].root_cause, "the second lesson");
+        assert!(
+            !memory.forget(&audience, &one.root_cause).await.unwrap(),
+            "a second forget finds nothing"
+        );
+        assert!(
+            !memory.forget(&audience, "no such lesson").await.unwrap(),
+            "an unknown lesson finds nothing"
+        );
+        assert!(
+            memory
+                .forget(&audience, &retired.root_cause)
+                .await
+                .expect("a retired lesson is forgotten too"),
+            "a retired lesson is deleted, not only unserved"
+        );
+
+        let again = record(&memory, lesson_draft(&audience, "the first lesson")).await;
+        assert!(
+            again.created > one.created,
+            "a forgotten lesson is written anew: a retirement would have kept its creation time"
+        );
+        let again = record(&memory, lesson_draft(&audience, "the retired lesson")).await;
+        assert!(
+            again.created > retired.created,
+            "a forgotten retired lesson is written anew"
+        );
+    }
+
+    /// `forget` reaches its audience and no other: the same root cause under another audience
+    /// stays. Forgetting a served lesson frees its place in a full audience.
+    ///
+    /// # Panics
+    ///
+    /// When another audience's lesson is forgotten, or a forgotten lesson keeps its place.
+    pub async fn forget_reaches_only_its_audience_and_frees_its_place(
+        memory: DynMemory,
+        plan: LessonPlan,
+    ) {
+        let (first, second) = (audience("forget-first"), audience("forget-second"));
+        record(&memory, lesson_draft(&first, "the shared lesson")).await;
+        record(&memory, lesson_draft(&second, "the shared lesson")).await;
+        assert!(memory.forget(&first, "the shared lesson").await.unwrap());
+        assert!(memory.recall(&first).await.unwrap().is_empty());
+        assert_eq!(
+            memory.recall(&second).await.unwrap().len(),
+            1,
+            "forgetting for one audience forgot the other's lesson"
+        );
+
+        let full = audience("forget-bound");
+        for i in 0..plan.settings.limits.lessons_per_audience {
+            record(&memory, lesson_draft(&full, &format!("lesson {i}"))).await;
+        }
+        let error = memory
+            .record(lesson_draft(&full, "one lesson too many"))
+            .await
+            .expect_err("a full audience refuses a new lesson");
+        assert!(matches!(error, MemoryError::AudienceFull { .. }), "{error}");
+        assert!(memory.forget(&full, "lesson 0").await.unwrap());
+        record(&memory, lesson_draft(&full, "one lesson too many")).await;
+    }
+
+    /// `forget` takes the stored, scrubbed root cause, as `retire` does; the draft's unscrubbed
+    /// text finds nothing.
+    ///
+    /// # Panics
+    ///
+    /// When an unscrubbed root cause forgets a lesson, or the stored one does not.
+    pub async fn forget_takes_the_stored_root_cause(memory: DynMemory, _plan: LessonPlan) {
+        let audience = audience("forget-stored");
+        let raw = format!("the lockfile {TOKEN} is stale");
+        let written = record(&memory, lesson_draft(&audience, &raw)).await;
+        assert!(
+            !memory.forget(&audience, &raw).await.unwrap(),
+            "an unscrubbed root cause does not find the lesson"
+        );
+        assert!(
+            memory
+                .forget(&audience, &written.root_cause)
+                .await
+                .expect("the stored root cause finds the lesson")
+        );
+        assert!(memory.recall(&audience).await.unwrap().is_empty());
+    }
+
     /// An empty audience is refused before anything is read: `recall` and `retire` answer
     /// `EmptyField` for it, whatever the adapter would store behind the key it would build.
     ///
@@ -1320,6 +1583,14 @@ pub mod lesson_cases {
         );
         let error = memory
             .retire(&empty, "anything")
+            .await
+            .expect_err("an empty audience is refused");
+        assert!(
+            matches!(error, MemoryError::EmptyField { field: "audience" }),
+            "{error}"
+        );
+        let error = memory
+            .forget(&empty, "anything")
             .await
             .expect_err("an empty audience is refused");
         assert!(
@@ -1367,6 +1638,12 @@ pub mod lesson_cases {
                 .retire(&audience, "the lockfile is stale")
                 .await
                 .expect_err("retire refuses an empty scope"),
+        );
+        refused(
+            memory
+                .forget(&audience, "the lockfile is stale")
+                .await
+                .expect_err("forget refuses an empty scope"),
         );
     }
 
@@ -1578,6 +1855,33 @@ macro_rules! si_memory_conformance {
             }
 
             #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_deletes_the_problem_and_only_that_one() {
+                $(if !$available() { return; })?
+                $crate::cases::forget_deletes_the_problem_and_only_that_one(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_reaches_only_its_scope() {
+                $(if !$available() { return; })?
+                $crate::cases::forget_reaches_only_its_scope(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_takes_the_stored_root_cause_and_frees_its_place() {
+                $(if !$available() { return; })?
+                $crate::cases::forget_takes_the_stored_root_cause_and_frees_its_place(
+                    make(&Plan::default()).await,
+                    Plan::default(),
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
             async fn sixteen_writers_share_one_scope() {
                 $(if !$available() { return; })?
                 $crate::cases::sixteen_writers_share_one_scope(
@@ -1760,6 +2064,36 @@ macro_rules! memory_conformance {
                 let plan = LessonPlan::default();
                 $crate::lesson_cases::retire_takes_the_stored_root_cause(
                     make(&plan, &$crate::memory_scope("stored-root-cause")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_deletes_the_lesson_not_merely_retires_it() {
+                $(if !$available() { return; })?
+                let plan = LessonPlan::default();
+                $crate::lesson_cases::forget_deletes_the_lesson_not_merely_retires_it(
+                    make(&plan, &$crate::memory_scope("forget")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_reaches_only_its_audience_and_frees_its_place() {
+                $(if !$available() { return; })?
+                let plan = LessonPlan::default();
+                $crate::lesson_cases::forget_reaches_only_its_audience_and_frees_its_place(
+                    make(&plan, &$crate::memory_scope("forget-audience")).await,
+                    plan,
+                ).await;
+            }
+
+            #[::tokio::test(flavor = "multi_thread")]
+            async fn forget_takes_the_stored_root_cause() {
+                $(if !$available() { return; })?
+                let plan = LessonPlan::default();
+                $crate::lesson_cases::forget_takes_the_stored_root_cause(
+                    make(&plan, &$crate::memory_scope("forget-stored")).await,
                     plan,
                 ).await;
             }
@@ -2692,6 +3026,56 @@ mod tests {
             failed,
             "the suite accepted a double that ignores its configured scope"
         );
+    }
+
+    #[tokio::test]
+    async fn the_references_pass_the_forget_cases() {
+        let plan = Plan::default();
+        let reference: DynSiMemory = Arc::new(InProcessSiMemory::new(plan.settings.clone()));
+        cases::forget_deletes_the_problem_and_only_that_one(reference.clone(), Plan::default())
+            .await;
+        cases::forget_reaches_only_its_scope(reference, Plan::default()).await;
+        let reference: DynSiMemory = Arc::new(InProcessSiMemory::new(plan.settings.clone()));
+        cases::forget_takes_the_stored_root_cause_and_frees_its_place(reference, plan).await;
+
+        let plan = LessonPlan::default();
+        let new = |name: &str| -> DynMemory {
+            Arc::new(InProcessMemory::new(
+                LessonPlan::default().settings,
+                memory_scope(name),
+            ))
+        };
+        lesson_cases::forget_deletes_the_lesson_not_merely_retires_it(new("a"), plan.clone()).await;
+        lesson_cases::forget_reaches_only_its_audience_and_frees_its_place(new("b"), plan.clone())
+            .await;
+        lesson_cases::forget_takes_the_stored_root_cause(new("c"), plan).await;
+    }
+
+    #[tokio::test]
+    async fn an_l1_forget_that_ignores_the_scope_fails_the_suite() {
+        let plan = Plan::default();
+        let double: DynSiMemory =
+            Arc::new(doubles::ForgetAnyScopeSiMemory::new(plan.settings.clone()));
+        let failed =
+            tokio::spawn(async move { cases::forget_reaches_only_its_scope(double, plan).await })
+                .await
+                .is_err();
+        assert!(
+            failed,
+            "the suite accepted a forget that deletes in every scope"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_l2_forget_that_only_retires_fails_the_suite() {
+        let plan = LessonPlan::default();
+        let double: DynMemory = Arc::new(doubles::RetiringForgetMemory::new(plan.settings.clone()));
+        let failed = tokio::spawn(async move {
+            lesson_cases::forget_deletes_the_lesson_not_merely_retires_it(double, plan).await
+        })
+        .await
+        .is_err();
+        assert!(failed, "the suite accepted a forget that keeps the lesson");
     }
 
     #[tokio::test]

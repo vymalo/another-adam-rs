@@ -27,6 +27,18 @@ does not count, so retiring frees a slot, and a write that would make the audien
 the limit is refused. There is no time-based sweep at L2: a lesson's evidence turns and it is
 retired, not deleted.
 
+## Forgetting
+
+`SiMemory::forget(scope, root_cause)` and `Memory::forget(audience, root_cause)` delete one entry
+and answer whether there was one (`Ok(false)` for an entry that is not there, so a retry lands
+once). They are deletions, not retirements: nothing of the entry stays in the adapter, an L2 lesson is
+forgotten whatever its state, and a served lesson frees its place under the limit. Both take the
+stored, scrubbed root cause, as `retire` does, and reach only the scope (L1) or the configured scope
+and audience (L2) they are given. A later `record` of the same root cause writes a new entry. Both
+are **new required methods**: every implementer of `SiMemory` and `Memory` must add one. L2 evidence
+is not touched: a deployment that forgets a lesson must also stop the promotion that would write it
+again.
+
 `EvidenceLimits::default()` gives 4096 records per `MemoryScope` (the ADR names no count: this slice's
 value, since every L1 scope of the deployment's scope files one record per problem), the lesson text
 caps (1 KiB a field, 200 characters a root cause) and 3 last outcomes. A write over a bound is refused
@@ -51,7 +63,7 @@ address (`NamesAddress`), whatever the audience.
 
 An L2 lesson's own text (its root cause, remedy, rationale and anchors) may not name any of those
 shapes **whatever its audience** (decision 5). The audience is a key, validated and bounded, never
-scrubbed: `recall` and `retire` look it up by the same text, so a scrub would break the lookup. The
+scrubbed: `recall`, `retire` and `forget` look it up by the same text, so a scrub would break the lookup. The
 provenance labels are scrubbed and bounded; nothing looks them up, so they may name a tool or a
 model.
 

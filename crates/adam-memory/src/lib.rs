@@ -316,6 +316,24 @@ pub trait SiMemory: Send + Sync + 'static {
     ///
     /// A backend failure.
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64>;
+
+    /// Forget the problem `scope` holds under `root_cause`: delete it and every attempt it holds,
+    /// and say whether there was one.
+    ///
+    /// `root_cause` is the problem's stored root cause, as [`record`](Self::record) returned it
+    /// (the scrubbed text), the key [`recall`](Self::recall) shows. Forgetting is a deletion, not
+    /// a retirement: nothing of the problem stays in the adapter, so it is not recalled and no
+    /// later pass can read it as a candidate. It reaches this scope only: another scope's problem
+    /// with the same root cause stays. A problem that is not there is `Ok(false)`, so a retried
+    /// forget lands once and a caller never needs to ask first.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::Corrupt`] when the stored problem does not parse or belongs to another scope,
+    /// or a backend failure.
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool>;
 }
 
 /// A [`SiMemory`] held behind an `Arc`: what a host or a tool is given.
@@ -342,6 +360,10 @@ impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
 
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         (**self).sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        (**self).forget(scope, root_cause).await
     }
 }
 
@@ -393,6 +415,25 @@ pub trait Memory: Send + Sync + 'static {
     ///
     /// [`MemoryError::LessonNotFound`], or a backend failure.
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson>;
+
+    /// Forget the lesson its audience holds under `root_cause`: delete it, whatever its state,
+    /// and say whether there was one.
+    ///
+    /// Unlike [`retire`](Self::retire), which keeps the lesson and stops serving it, nothing of a
+    /// forgotten lesson stays in the adapter, and a lesson that served frees its place under the
+    /// audience's limit. `root_cause` is the lesson's stored, scrubbed root cause, as `retire`
+    /// takes it. It reaches this configured scope and audience only. A lesson that is not there is
+    /// `Ok(false)`, so a retried forget lands once. A later [`record`](Self::record) of the same
+    /// root cause writes a new lesson, with a new creation time: whoever forgets must also stop the
+    /// promotion that would write it again.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::EmptyField`] for an empty audience or an adapter configured with an empty
+    /// scope, or a backend failure.
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool>;
 }
 
 /// A [`Memory`] held behind an `Arc`: what a host or a tool is given.
@@ -410,6 +451,10 @@ impl<T: Memory + ?Sized> Memory for Arc<T> {
 
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         (**self).retire(audience, root_cause).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        (**self).forget(audience, root_cause).await
     }
 }
 

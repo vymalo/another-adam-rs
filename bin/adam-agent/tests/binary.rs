@@ -1303,6 +1303,8 @@ async fn a_researcher_answers_with_its_source_through_a_stateless_mcp_server() {
                 "plan_check",
                 "plan_add",
                 "search__web_search",
+                // L1 is on by default for an agent that is not a chat (its folder says `off`).
+                "load__group__memory",
                 "read_output"
             ]
         );
@@ -1605,7 +1607,8 @@ async fn the_process_starts_on_each_model_wire_and_on_none() {
 
 /// A Responses run, end to end: no `MODEL_WIRE`, a gateway that only answers `POST /responses`, a
 /// task over A2A that completes with the persona's words, and the request the gateway got was a
-/// Responses request (stateless, the system as `instructions`, no chat members).
+/// Responses request (kept at the provider, `store: true`, since the call is interactive, and with
+/// nothing to chain to on the first turn; the system as `instructions`, no chat members).
 #[tokio::test]
 async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
     let Some(db) = TestDb::create().await else {
@@ -1643,7 +1646,8 @@ async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
         let seen = seen.get();
         assert_eq!(seen.len(), 1, "one model turn: {seen:?}");
         assert_eq!(seen[0]["model"], "test-model");
-        assert_eq!(seen[0]["store"], false, "{}", seen[0]);
+        assert_eq!(seen[0]["store"], true, "{}", seen[0]);
+        assert!(seen[0].get("previous_response_id").is_none(), "{}", seen[0]);
         assert!(seen[0]["input"].is_array() && seen[0].get("messages").is_none());
         assert!(
             seen[0]["instructions"]

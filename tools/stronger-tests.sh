@@ -139,9 +139,13 @@ case " $only " in
   *) filter="($filter) & !($wire)" ;;
 esac
 
+# `--deep` runs three times the work of `--full`: its nextest profile (`.config/nextest.toml`) allows a test an hour, not 20 minutes.
+profile=stronger
+[ "$mode" != deep ] || profile=stronger-deep
+
 echo "stronger-tests: mode=$mode seed=$ADAM_TEST_SEED cases=$ADAM_TEST_CASES max_ops=$ADAM_TEST_MAX_OPS race_rounds=$ADAM_TEST_RACE_ROUNDS adapters=$only"
 echo "stronger-tests: replay with ADAM_TEST_SEED=$ADAM_TEST_SEED sh tools/stronger-tests.sh --$mode$(for a in $only; do printf ' --only %s' "$a"; done)"
 
 # shellcheck disable=SC2086 # $pkgs and $CARGO_TOOLCHAIN are words on purpose
-exec cargo ${CARGO_TOOLCHAIN:-} nextest run --profile stronger --locked $pkgs --features "$features" \
+exec cargo ${CARGO_TOOLCHAIN:-} nextest run --profile "$profile" --locked $pkgs --features "$features" \
   -E "$filter"
