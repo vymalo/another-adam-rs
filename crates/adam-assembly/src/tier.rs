@@ -3,7 +3,7 @@
 //! A person picks one of four tiers for a message (`plan`, `edits`, `auto`, `bypass`). The A2A
 //! backend (a served agent) or `adam-engine` (a host's `Say::with_tier`) puts it in the run's
 //! context under [`ACCESS_TIER_CONTEXT_KEY`]; [`AccessTierSource`] is what an agent does with it.
-//! Add it with [`Assembly::tool_source`](crate::Assembly::tool_source), once, for every agent of
+//! Add it with [`BoundDef::tool_source`](crate::BoundDef::tool_source), once, for every agent of
 //! the assembly. The coder has its own source (`adam_coder::TierSource`) with the tiers of its
 //! own tools and does not use this one.
 //!
