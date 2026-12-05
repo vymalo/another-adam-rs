@@ -526,8 +526,8 @@ async fn refused(def: AgentDef, alias: &str) -> EngineError {
 }
 
 /// `start` fails closed: an empty model alias, a tool nobody registered, an MCP server and a
-/// remote subagent (no MCP or A2A client is linked, whatever features the build unifies) build no
-/// engine.
+/// remote subagent without the feature `remote` (no MCP or A2A client is linked, whatever features
+/// the build unifies) build no engine.
 #[tokio::test]
 async fn start_refuses_what_it_cannot_build() {
     let alias = refused(chat(), "").await;
@@ -559,6 +559,7 @@ async fn start_refuses_what_it_cannot_build() {
         "{mcp:?}"
     );
 
+    #[cfg(not(feature = "remote"))]
     let remote = refused(
         agent(&[
             ("agent/instructions.md", CHAT),
@@ -570,8 +571,9 @@ async fn start_refuses_what_it_cannot_build() {
         "m",
     )
     .await;
+    #[cfg(not(feature = "remote"))]
     assert!(
-        matches!(&remote, EngineError::Invalid(why) if why.contains("runs no remote subagent")),
+        matches!(&remote, EngineError::Invalid(why) if why.contains("without its feature `remote`")),
         "{remote:?}"
     );
 
@@ -618,9 +620,11 @@ async fn start_refuses_what_it_cannot_build() {
         .expect_err("a ring over 65 536 events is refused");
     assert!(matches!(huge, EngineError::Invalid(_)), "{huge:?}");
 
-    for error in [&alias, &tool, &mcp, &remote, &nested, &lease, &ring, &huge] {
+    for error in [&alias, &tool, &mcp, &nested, &lease, &ring, &huge] {
         assert_eq!(error.class(), ErrorClass::Invalid, "{error}");
     }
+    #[cfg(not(feature = "remote"))]
+    assert_eq!(remote.class(), ErrorClass::Invalid, "{remote}");
     assert_eq!(format!("{:?}", default_secrets()), "SecretSource(none)");
 }
 

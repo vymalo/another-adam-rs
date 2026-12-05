@@ -193,8 +193,11 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
 * **The worked example** is `crates/adam-engine/examples/chat` (`main.rs` builds the engine, `app.rs` is the loop a
   test drives): https://github.com/vymalo/another-adam-rs/tree/main/crates/adam-engine/examples/chat. The API and its
   refusals: https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-engine/README.md.
-* **Not yet**: MCP
-  servers and remote subagents (`start` refuses an agent that names them).
+* **Remote subagents**: off by default (`start` refuses an `a2a:` subagent). Turn on the feature `remote` of
+  `adam-engine`: it brings the A2A client, an HTTP client and TLS, the same client `adam-agent` runs. The bearer of
+  `auth: bearer:VAR` comes from `EngineBuilder::secrets` (a missing one refuses `start`), and plain `http` to a host that
+  is not this machine needs `EngineBuilder::allow_insecure_remotes(true)`.
+* **Not yet**: MCP servers (`start` refuses an agent that names them).
 
 ## Verify
 
