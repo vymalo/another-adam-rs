@@ -1,15 +1,17 @@
 # coder chart
 
-The coder agent (`bin/adam-coder`) as one StatefulSet (`topology: combined`, the
+The coder agent (the `coder` profile of `adam-agent`, `crates/adam-coder`) as one StatefulSet (`topology: combined`, the
 default) or as a front Deployment plus a worker StatefulSet (`topology: split`), with its
 own CloudNativePG database or an existing one (see [Database](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#database)), for the `netcup-k8s`
 cluster.
 
-The image (`docker/coder/Dockerfile`) carries six static binaries — `adam-coder`, `adam-agent`, `adam-kube-exec`,
+The image (`docker/coder/Dockerfile`) carries five static binaries — `adam-agent`, `adam-kube-exec`,
 `adam-egress`, `adam-git-sandbox` and `adam-git` — built for `x86_64-unknown-linux-musl` with `mimalloc` as the
 allocator ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 11), so they start in any x86-64 Linux image whatever its C library. The runtime base is still the
-`workspace` image, and the paths are unchanged (`/usr/local/bin`).
+`workspace` image, and the paths are unchanged (`/usr/local/bin`). The entrypoint is `tini -- adam-agent`, and the chart sets
+`ADAM_PROFILE=coder` on the coder container (ADR 0109): there is no `adam-coder` binary any more. A setting of the `chat` profile in
+the same environment stops the process with exit 78.
 
 | Object | What |
 |---|---|

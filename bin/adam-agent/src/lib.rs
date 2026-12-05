@@ -8,6 +8,7 @@ mod error;
 pub mod exit;
 pub mod export;
 pub mod folder;
+pub mod profile;
 pub mod redact;
 mod serve;
 

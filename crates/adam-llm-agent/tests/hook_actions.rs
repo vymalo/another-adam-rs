@@ -4,7 +4,7 @@
 //!    `before_tool`; the journal has a `compact:<n>:<turn>` step immediately after, with reason
 //!    `requested`.
 //! 2. **A declared action runs once across a crash**: a plugin declares an action whose
-//!    `perform` increments a counter (a file, like `bin/adam-coder/tests/binary.rs`'s
+//!    `perform` increments a counter (a file, like `crates/adam-coder/tests/binary.rs`'s
 //!    `launches.log`); the commit of the transition that journaled the asking step and ran the
 //!    action is lost (`FaultyStore`, the crash idiom of `tests/recorded_request.rs`), the
 //!    transition runs again from the journal, and the counter is 1.
@@ -428,7 +428,7 @@ async fn a_declared_action_runs_once_across_a_crash() {
 
     // The hook asks for `demo.refresh` at the call's `before_tool`; `CountsInFile` declares that
     // action and its `perform` counts in a file (a counter that survives the process, like
-    // `bin/adam-coder/tests/binary.rs`'s `launches.log`).
+    // `crates/adam-coder/tests/binary.rs`'s `launches.log`).
     let asks = Arc::new(AsksDeclared::default());
     let counter = Arc::new(CountsInFile {
         name: "demo.refresh",

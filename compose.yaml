@@ -190,7 +190,7 @@ services:
   #
   # The agent's files (prompt, card, skills) are read at startup from the folder
   # mounted at /etc/adam/agent (ADAM_AGENT_DIR), so a change to them needs a
-  # restart, not a build: edit bin/adam-coder/agent/instructions.md, or point
+  # restart, not a build: edit crates/adam-coder/agent/instructions.md, or point
   # CODER_AGENT_DIR at a copy, and `docker compose --profile app up -d coder`.
   # Unset ADAM_AGENT_DIR (remove the two lines) and the copy embedded in the
   # image is used. The folder must be readable by uid 10001 (chmod -R a+rX).
@@ -215,6 +215,8 @@ services:
       mock-github-mcp:
         condition: service_healthy
     environment:
+      # The image's binary is `adam-agent` (ADR 0109): this service is its `coder` profile.
+      ADAM_PROFILE: coder
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/adam_test
       MODEL_BASE_URL: http://mock-openai:8080/v1
       # The default wire is Responses (ADR 0097), which the scripted models (mock-coder, mock-assistant, ...)
@@ -264,7 +266,7 @@ services:
     ports: ["127.0.0.1:${CODER_PORT:-8080}:8080"]
     volumes:
       - coder-work:/work
-      - ${CODER_AGENT_DIR:-./bin/adam-coder/agent}:/etc/adam/agent:ro
+      - ${CODER_AGENT_DIR:-./crates/adam-coder/agent}:/etc/adam/agent:ro
       # The shipped mcp.json names the real github-mcp-server, the sidecar below; the dev stack reads
       # GitHub through the mock instead. This file (no credential in it: the coder sends each call's)
       # goes over the folder's mcp.json, so the folder in CODER_AGENT_DIR must have one (a copy of the
@@ -314,7 +316,7 @@ services:
 
   # A general agent: `adam-agent` serving the folder mounted at /etc/adam/agent (ADAM_AGENT_DIR), a
   # chat persona by default (dev/agents/assistant/agent). It runs from the coder's image, which carries
-  # both binaries: only the entrypoint differs (`adam-agent` for `adam-coder`), so there is no second
+  # one binary with two profiles (ADR 0109): only `ADAM_PROFILE` differs (`chat` here, `coder` above), so there is no second
   # image to build or publish. The agent is files, read at startup: edit the folder, or point
   # AGENT_FOLDER at a copy, and `docker compose --profile app up -d agent` (a restart, no rebuild). It
   # has no tools of its own but the screen's (`ask_user`, `show`, `ui_catalog`), no workspace and no GitHub: its model is `mock-assistant`,
@@ -337,6 +339,8 @@ services:
       mock-openai:
         condition: service_healthy
     environment:
+      # The default profile, named here so that the two services of one image read side by side (ADR 0109).
+      ADAM_PROFILE: chat
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/adam_test
       MODEL_BASE_URL: http://mock-openai:8080/v1
       # The default wire is Responses (ADR 0097), which the scripted models (mock-coder, mock-assistant, ...)

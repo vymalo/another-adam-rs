@@ -1,4 +1,4 @@
-//! The coder agent: a coding task in, a verified pull request out, over A2A.
+//! The coder agent, the `coder` profile of the `adam-agent` binary: a coding task in, a verified pull request out, over A2A.
 //!
 //! Given "in repo X, do Y", the agent
 //!
@@ -31,7 +31,9 @@
 //! | [`images`] | [`FileImages`](images::FileImages): the bytes of the images the model sees, on the workspace volume per conversation, checked by hash when they are read back |
 //! | [`janitor`] | [`Janitor`]: the sweep that removes the workspaces of finished runs, a worker component of the process |
 //! | [`app`] | [`Coder`]: runtime + A2A backend + router (an [`adam_service::Service`] for the coder's agent); [`Coder::control_plane`] for a process that only starts runs; [`LiveSignals`]: events and wake-up signals, in-process or across processes (from `adam-service`) |
-//! | [`config`] | the binary's environment variables (the ones every agent binary shares are `adam-service`'s) |
+//! | [`profile`] | [`profile::PROFILE`]: the `coder` profile of `adam-agent` (ADR 0109, decision 7) |
+//! | [`cli`] | [`run_profile`]: the process of that profile, which `adam-agent` runs for `ADAM_PROFILE=coder` |
+//! | [`config`] | the profile's environment variables (the ones every agent binary shares are `adam-service`'s) |
 //! | [`export`] | `adam-coder export`: the coder's runs as training records (ADR 0087), with no server, worker or MCP server |
 //! | [`serve()`] | the whole process: the agent files, the model, GitHub, the workspaces and the MCP servers, then `adam_service::serve` for the store and the A2A server and workers its `ROLE` runs (through `adam_host::Host`), until a shutdown future resolves |
 //!
@@ -72,8 +74,8 @@
 //! front streams the progress of a run a worker steps.
 //!
 //! Every infrastructure piece is a trait object handed in from outside: the
-//! store, the model, the code host and the git credentials. The binary
-//! (`adam-coder`) is only [`serve`] over [`Config::from_env`]: a composition
+//! store, the model, the code host and the git credentials. The `coder`
+//! profile of `adam-agent` is only [`serve`] over [`Config::from_env`]: a composition
 //! of the Postgres store and, for the roles that run workers, the
 //! OpenAI-compatible model and GitHub. Which halves it runs (`all`,
 //! `control-plane` or `worker`) is the `ROLE` variable, an [`adam_host::Role`];
@@ -84,6 +86,7 @@
 
 pub mod agent;
 pub mod app;
+pub mod cli;
 pub mod config;
 pub mod exit;
 pub mod export;
@@ -94,6 +97,7 @@ pub mod images;
 pub mod janitor;
 pub mod kept;
 pub mod mcp_secrets;
+pub mod profile;
 pub mod redact;
 mod repos;
 mod serve;
@@ -106,6 +110,7 @@ pub use app::{
     BUILD_REVISION, Coder, LiveSignals, RuntimeOptions, agent_card, agent_card_for,
     agent_card_from, build_version,
 };
+pub use cli::run_profile;
 pub use config::{
     AppInstallations, Config, ConfigError, GitHubAppConfig, GitHubAuth, McpSettings,
     RunEnvironment, RunPodsConfig, WorkerConfig,

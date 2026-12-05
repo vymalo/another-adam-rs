@@ -24,7 +24,7 @@
 #   2. Send one A2A `SendStreamingMessage` to the coder with the default scenario's message text
 #      (the same as `dev/coder-e2e.sh`: a repository `local/sandbox` and a file `hello.txt`); a
 #      unique `messageId` per run. Read the stream far enough to capture the task id (the A2A task
-#      id is the run id; `bin/adam-coder/tests/binary.rs`: `RunId(task.id.parse())`), then close
+#      id is the run id; `crates/adam-coder/tests/binary.rs`: `RunId(task.id.parse())`), then close
 #      the stream.
 #   3. Poll the run store (Postgres of the compose stack, database `adam_test`, table `adam_runs`,
 #      default prefix `adam_`; read with `docker compose exec -T postgres psql ... -tAc`, so no host
@@ -206,7 +206,7 @@ if [ -z "$task_id" ]; then
   exit 1
 fi
 ok "the A2A task id is $task_id"
-# The task id is the run id: `bin/adam-coder/tests/binary.rs` does `RunId(task.id.parse())`.
+# The task id is the run id: `crates/adam-coder/tests/binary.rs` does `RunId(task.id.parse())`.
 
 # --- 3. Wait for the claim, park with SIGTERM, assert the A2 invariant -----------------------------
 echo "step 3: wait for the claim, then SIGTERM and assert the A2 invariant"

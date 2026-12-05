@@ -549,7 +549,7 @@ jobs:
         with:
           name: conformance-archive
           path: ${{ runner.temp }}
-      # The coder's test against the real GitHub MCP server (bin/adam-coder/tests/binary.rs) needs the
+      # The coder's test against the real GitHub MCP server (bin/adam-agent/tests/coder_binary.rs) needs the
       # binary the coder image carries: the same image, by the same tag and digest as
       # docker/coder/Dockerfile (keep the two in step). Without it that test skips itself.
       - name: The GitHub MCP server of the coder image
@@ -561,7 +561,7 @@ jobs:
           "$RUNNER_TEMP/github-mcp-server" --version
           echo "ADAM_TEST_GITHUB_MCP_SERVER=$RUNNER_TEMP/github-mcp-server" >> "$GITHUB_ENV"
       # Extracted into the checkout's own `target/`, where the archive job built it: a test that
-      # reads a binary's path with `env!("CARGO_BIN_EXE_..")` (the ACP fake agent, adam-coder,
+      # reads a binary's path with `env!("CARGO_BIN_EXE_..")` (the ACP fake agent,
       # adam-agent, the hook and egress binaries) has that path baked in at build time,
       # and a temporary extraction directory left it pointing at nothing. The `#[tool]` compile
       # tests (`adam::ui`) are left to the `ui` job: trybuild builds a crate of its own, which needs

@@ -1,4 +1,4 @@
-//! The table of `adam-coder` (ADR 0099, slice C2): one row for each variable `Config` reads, kept
+//! The table of the `coder` profile of `adam-agent` (ADR 0099, slice C2): one row for each variable `Config` reads, kept
 //! whole by these tests. They use maps as the environment; none reads the process environment.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
@@ -279,7 +279,10 @@ fn the_reference_lists_the_tables_names() {
     let page = reference();
     let listed = names_anywhere(&page);
     let agent = adam_agent::config::keys();
-    for (binary, table) in [("adam-coder", keys()), ("adam-agent", agent)] {
+    for (binary, table) in [
+        ("adam-agent, profile coder", keys()),
+        ("adam-agent, profile chat", agent),
+    ] {
         let missing: Vec<&str> = table
             .iter()
             .map(|k| k.var)
@@ -299,6 +302,7 @@ fn the_reference_lists_the_tables_names() {
             !in_a_table.contains(n.as_str())
                 && !DEPRECATED_ALIASES.contains(&n.as_str())
                 && !ENV_ONLY.contains(&n.as_str())
+                && n != "ADAM_PROFILE"
         })
         .collect();
     assert!(
@@ -318,8 +322,8 @@ fn the_reference_lists_the_tables_names() {
 // ---- the file at start ----
 
 fn binary() -> std::process::Command {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_adam-coder"));
-    command.env_clear();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_adam-agent"));
+    command.env_clear().env("ADAM_PROFILE", "coder");
     command
 }
 

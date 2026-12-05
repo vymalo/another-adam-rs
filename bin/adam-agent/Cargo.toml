@@ -19,6 +19,8 @@ path = "src/main.rs"
 
 [dependencies]
 adam-cell.workspace = true
+# The `coder` profile (ADR 0109, decision 7).
+adam-coder.workspace = true
 # The L1 self-improvement memory's folder adapter (ADR 0081 decision 2).
 adam-memory.workspace = true
 # L2's adapters, chosen by `MEMORY_URL` (ADR 0081 decisions 4 and 11).
@@ -52,6 +54,9 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# For the coder profile's tests of the binary (`tests/coder_*.rs`), which share the helpers of `adam-coder`'s tests.
+adam-workspace = { workspace = true, default-features = true, features = ["test-util"] }
+base64.workspace = true
 adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true

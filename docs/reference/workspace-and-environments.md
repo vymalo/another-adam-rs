@@ -3,7 +3,7 @@
 Where a run's files live and where its processes run. This is the coder's side of the platform; the
 overview is in [Architecture](../architecture/07-deployment-view.md#where-a-runs-files-and-processes-live). Code:
 `crates/adam-workspace` (workspaces, `Environment`, credentials), `crates/adam-env-kubernetes`,
-`crates/adam-host` (`Placement`), `bin/adam-coder`.
+`crates/adam-host` (`Placement`), `crates/adam-coder`.
 
 ## Placement: which worker holds a run's files
 
@@ -19,7 +19,7 @@ the closed enum `adam_host::Placement`, read from `WORKSPACE_PLACEMENT`:
 | `shared` (default) | `WORKSPACE_ROOT`, one volume for all workers | `ClaimScope::Any` | no |
 | `affinity` | `WORKSPACE_ROOT/<WORKER_ID>` | `ClaimScope::Pinned` | yes |
 | `isolated` | `WORKSPACE_ROOT`, a volume of this worker only | `ClaimScope::Pinned` | yes |
-| `a2a-only` | none | `Any` | refused by `adam-coder` (its tools need a workspace) |
+| `a2a-only` | none | `Any` | refused by the `coder` profile (its tools need a workspace) |
 
 `serve` maps `Placement::pins_runs()` to `RuntimeOptions::claim_scope`. The store keeps the **owner** of a
 run beside its lease (`runs.owner`), set by the first pinned claim and never cleared by a release or a commit.

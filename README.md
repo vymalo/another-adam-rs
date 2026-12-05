@@ -10,7 +10,7 @@ OpenAI-compatible model. Every piece of infrastructure (database, model, code ho
 | | What it is | Try it |
 |---|---|---|
 | **Assistant** | a chat-only agent: answers in plain words and asks when it needs to know more. It is [`adam-agent`](bin/adam-agent/README.md) serving the folder [`dev/agents/assistant`](dev/agents/assistant/agent/instructions.md) | `dev/chat.sh` |
-| **Adam** ([`adam-coder`](bin/adam-coder/README.md)) | a general agent that also takes a coding task to a checked pull request: worktree, edits, the project's own checks, push, pull request | `dev/chat.sh http://127.0.0.1:8080` |
+| **Adam** (the `coder` profile of [`adam-agent`](crates/adam-coder/README.md)) | a general agent that also takes a coding task to a checked pull request: worktree, edits, the project's own checks, push, pull request | `dev/chat.sh http://127.0.0.1:8080` |
 | **Your agent** | [`adam-agent`](bin/adam-agent/README.md) serves **any** agent folder (instructions, skills, subagents, MCP tools) with no build; the Painter in [`dev/agents/painter`](dev/agents/painter/agent/instructions.md) is one with tools | [write an agent](docs/how-to/write-an-agent.md) |
 | [`adam-egress`](bin/adam-egress/README.md) | an HTTPS-only forward proxy with an allow-list, for the sandboxes that run an agent's commands | its README |
 | The library | [`crates/`](docs/architecture/05-building-block-view.md#the-crate-map): host adam agents in your own Rust program | [embed adam](docs/how-to/embed-adam.md) |
@@ -104,7 +104,7 @@ no credential. The optional key `a2a.catalog` sets what it lists. See [the refer
 | Reference | [the A2A server](docs/reference/a2a-server.md), [environment variables](docs/reference/environment.md), [agent files](docs/reference/agent-files.md), [errors](docs/reference/errors.md), [the local stack](docs/reference/dev-stack.md) |
 | [Architecture](docs/architecture/README.md) | how it works inside |
 | [Decisions](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/README.md) | ADRs: why it is the way it is |
-| [Benchmark](bench/README.md) | adam-coder against OpenCode on the same tasks and model |
+| [Benchmark](bench/README.md) | the coder against OpenCode on the same tasks and model |
 
 ## Roadmap and contributing
 

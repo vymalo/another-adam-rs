@@ -115,6 +115,6 @@ The live test is not run in CI.
 
 ## See also
 
-[`adam-coder`](../../bin/adam-coder/README.md),
+[`adam-coder`](../../crates/adam-coder/README.md),
 [`adam-workspace`](../adam-workspace/README.md),
 [`adam-error`](../adam-error/README.md).

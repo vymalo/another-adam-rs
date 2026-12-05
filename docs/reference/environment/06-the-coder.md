@@ -2,7 +2,9 @@
 
 One part of the [environment variables](../environment.md) reference.
 
-## The coder (`adam-coder`)
+## The coder (`ADAM_PROFILE=coder`)
+
+The settings below belong to the `coder` profile of `adam-agent`. Set under the default profile, `chat`, any of them is exit 78, naming the variable (`GIT_AUTHOR_NAME` and `GIT_AUTHOR_EMAIL` apart, which other programs read too).
 
 | Variable | Meaning | Default |
 |---|---|---|
@@ -35,7 +37,7 @@ One part of the [environment variables](../environment.md) reference.
 | `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` | identity of the commits | `adam-coder`, `adam-coder@users.noreply.github.com` |
 | `PR_DRAFT` | open pull requests as drafts | `false` |
 
-## Where a run's processes run (`adam-coder`)
+## Where a run's processes run (`ADAM_PROFILE=coder`)
 
 | Variable | Meaning | Default |
 |---|---|---|

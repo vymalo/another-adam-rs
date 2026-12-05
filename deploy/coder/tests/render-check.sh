@@ -421,6 +421,8 @@ check "the ExternalSecret key is prod/meta/test-app" has 'key: prod/meta/test-ap
 check "no Secret object is rendered (no plaintext secrets)" lacks '^kind: Secret$'
 check "no token-looking value in the render" lacks '(ghp_|github_pat_|sk-[A-Za-z0-9]{8})'
 check "the image tag comes from values" has 'image: "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"'
+check "the coder container runs the coder profile of adam-agent (ADR 0109)" has 'name: ADAM_PROFILE'
+check "... and the profile is coder" has 'value: "coder"'
 check "ROLE is not rendered by default (the binary runs all)" lacks 'name: ROLE'
 check "the agent card URL is the in-cluster Service" has 'http://coder.coder-ns.svc.cluster.local:8080/'
 
@@ -2561,13 +2563,15 @@ check "database.directUrlSecret as the DATABASE_URL Secret is refused" \
 # check of several parts is a function.
 c4() { helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 "$@"; }
 # plain_env <Kind>: the variables of the coder container of that workload that carry a literal value, one a line.
+# ADAM_PROFILE is not a setting: it picks the profile of the one binary (ADR 0109), and has no key. It is checked
+# apart below, so the lists of plain variables here stay the settings that stay in the environment.
 plain_env() {
   rawdoc "$1" | awk '
     /^      containers:$/ { c = 1 }
     !c { next }
     /^            - name: / { name = $3; next }
     /^              value: / && name != "" { print name; name = "" }
-    /^              valueFrom:$/ { name = "" }'
+    /^              valueFrom:$/ { name = "" }' | grep -vx ADAM_PROFILE
 }
 # no_plain_env <Kind> <names allowed, blank-separated>: no variable of that workload carries a literal value but those.
 no_plain_env() {

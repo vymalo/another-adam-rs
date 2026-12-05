@@ -1,8 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# ghcr.io/vymalo/another-adam-rs/coder: the coder agent (bin/adam-coder) on
-# the workspace toolchain image, and beside it the general agent binary
-# (bin/adam-agent, which serves any agent folder), the egress proxy for run pods
+# ghcr.io/vymalo/another-adam-rs/coder: the coder agent, the `coder` profile of `adam-agent` (bin/adam-agent over
+# crates/adam-coder, ADR 0109), on the workspace toolchain image, and beside it the egress proxy for run pods
 # (bin/adam-egress, entrypoint `tini -- adam-egress`) and the git sandbox
 # (crates/adam-git-sandbox: the server `adam-git-sandbox`, entrypoint `tini -- adam-git-sandbox`, and the
 # relay `adam-git` that stands in for git). Build from the REPOSITORY ROOT:
@@ -13,13 +12,12 @@
 # person's envelope and its binding travel with each call, and the gateway checks them. The binaries refuse any
 # TURN_SIGNING_*, TURN_VERIFY_* or RUN_CERT_* setting (exit 78).
 #
-# The entrypoint is adam-coder. A service that serves an agent folder runs the
-# same image with the entrypoint `tini -- adam-agent` and the folder mounted at
-# ADAM_AGENT_DIR (compose.yaml, service `agent`). An agent that is only a folder needs none of the
-# toolchains here: docker/agent/Dockerfile is its slim image (ADR 0102); this one keeps `adam-agent` for
-# consumers that rely on it.
+# The entrypoint is `tini -- adam-agent`, one binary with profiles (ADR 0109): `ADAM_PROFILE=coder` runs the coder
+# (the chart sets it), and the default, `chat`, serves the agent folder mounted at ADAM_AGENT_DIR (compose.yaml,
+# service `agent`). There is no `adam-coder` binary. An agent that is only a folder needs none of the
+# toolchains here: docker/agent/Dockerfile is its slim image (ADR 0102), built from the same binary.
 #
-# Stage 1 compiles the six binaries (and `adam-kube-exec`, the client a run's commands use to run in a pod of
+# Stage 1 compiles the five binaries (and `adam-kube-exec`, the client a run's commands use to run in a pod of
 # their own, ADR 0019, `adam-egress`, the HTTPS-only proxy those pods reach the internet through, and
 # `adam-git-sandbox` with `adam-git`, which run the coder's git where no secret is readable)
 # for `x86_64-unknown-linux-musl`, statically linked (ADR 0053 decision 11), so they start in any x86-64
@@ -34,7 +32,7 @@
 # Written inline in FROM (not through an ARG) so hadolint can see the tag.
 
 # The official GitHub MCP server (github.com/github/github-mcp-server), pinned by tag and digest of
-# its image index: the coder reads GitHub through it, read-only (bin/adam-coder/agent/mcp.json,
+# its image index: the coder reads GitHub through it, read-only (crates/adam-coder/agent/mcp.json,
 # ADR 0009). Only its binary is taken: a static Go binary (CGO_ENABLED=0, no libc), at /server/ in
 # the upstream image (distroless). Verified 2026-10-01: an anonymous ghcr.io token and a manifest
 # request for the tag v1.12.2 (also 1.12.2) returned this index digest (amd64 and arm64), whose
@@ -69,44 +67,43 @@ RUN apt-get update \
  && rustup target add x86_64-unknown-linux-musl
 ENV CC_x86_64_unknown_linux_musl=musl-gcc
 # The workspace is `crates/*` and `bin/*`, so every member's manifest is needed to
-# resolve the lockfile even though only the six binaries are built. Only a C compiler is needed
+# resolve the lockfile even though only the five binaries are built. Only a C compiler is needed
 # (aws-lc-sys uses its pregenerated sources; the vendored protoc covers a2a-pb), here the musl one.
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY bin bin
-# The commit the image is built from (CI passes the commit sha): `option_env!` bakes it into the six binaries, which say
+# The commit the image is built from (CI passes the commit sha): `option_env!` bakes it into the five binaries, which say
 # it on their card as the version's build metadata (`0.1.0+<first 7>`) and in `build/v1` (ADR 0028). A build
 # without it says `unknown`. Declared after the COPYs so that it never invalidates them.
 ARG ADAM_BUILD_REVISION=
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked --target x86_64-unknown-linux-musl \
-      -p adam-coder --bin adam-coder -p adam-agent --bin adam-agent \
+      -p adam-agent --bin adam-agent \
       -p adam-env-kubernetes --bin adam-kube-exec -p adam-egress --bin adam-egress \
       -p adam-git-sandbox --bin adam-git-sandbox --bin adam-git \
- && install -D -m 0755 target/x86_64-unknown-linux-musl/release/adam-coder /out/adam-coder \
  && install -D -m 0755 target/x86_64-unknown-linux-musl/release/adam-agent /out/adam-agent \
  && install -D -m 0755 target/x86_64-unknown-linux-musl/release/adam-kube-exec /out/adam-kube-exec \
  && install -D -m 0755 target/x86_64-unknown-linux-musl/release/adam-egress /out/adam-egress \
  && install -D -m 0755 target/x86_64-unknown-linux-musl/release/adam-git-sandbox /out/adam-git-sandbox \
  && install -D -m 0755 target/x86_64-unknown-linux-musl/release/adam-git /out/adam-git \
- && file /out/adam-coder /out/adam-agent /out/adam-kube-exec /out/adam-egress /out/adam-git-sandbox /out/adam-git \
+ && file /out/adam-agent /out/adam-kube-exec /out/adam-egress /out/adam-git-sandbox /out/adam-git \
       > /tmp/binaries.file \
- && test "$(grep -Ec 'statically linked|static-pie linked' /tmp/binaries.file)" = 6
+ && test "$(grep -Ec 'statically linked|static-pie linked' /tmp/binaries.file)" = 5
 
 FROM ghcr.io/github/github-mcp-server:v1.12.2@sha256:508a0857ec762b1ab1cece29193345b501fab1dd9d1228a7b617062954cecac6 AS github-mcp
 
 FROM ghcr.io/vymalo/another-agentic-images/workspace:${WORKSPACE_TAG}
 
 LABEL org.opencontainers.image.source="https://github.com/vymalo/another-adam-rs" \
-      org.opencontainers.image.description="adam-coder: coding task to verified pull request over A2A; adam-agent: any agent folder over A2A (entrypoint override)" \
+      org.opencontainers.image.description="adam-agent: ADAM_PROFILE=coder is the coding task to verified pull request over A2A; the default profile, chat, serves any agent folder over A2A" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
 
 # hadolint ignore=DL3066
 USER root
-# The six binaries are static (x86_64-unknown-linux-musl): they carry their own C library and need no
+# The five binaries are static (x86_64-unknown-linux-musl): they carry their own C library and need no
 # loader from this base or from a task image that runs them (ADR 0053 decision 11). The paths do not change.
-COPY --from=build /out/adam-coder /out/adam-agent /out/adam-kube-exec /out/adam-egress /out/adam-git-sandbox /out/adam-git /usr/local/bin/
+COPY --from=build /out/adam-agent /out/adam-kube-exec /out/adam-egress /out/adam-git-sandbox /out/adam-git /usr/local/bin/
 COPY --from=github-mcp /server/github-mcp-server /usr/local/bin/github-mcp-server
 # The tools a run pod gets (ADR 0019): the chart's init container copies /opt/adam/bin/* into an emptyDir that the
 # run container mounts read-only at the same path. `adam-exec` is the script adam-env-kubernetes ships (one
@@ -117,9 +114,9 @@ COPY --chmod=0755 crates/adam-env-kubernetes/src/adam-exec.sh /opt/adam/bin/adam
 # base image already creates it owned by uid 10001, as does this line for a
 # base that does not.
 RUN install -d -o 10001 -g 10001 /work
-# MCP_ALLOW_STDIO is **not** set here: the image carries two agent binaries, and only the coder may start
+# MCP_ALLOW_STDIO is **not** set here: the image carries two profiles, and only the coder may start
 # local-process MCP servers if its deployment says so (the chart and compose.yaml still set it for one
-# release); `adam-agent` from this image refuses such servers unless its own deployment opts in. The coder's
+# release); the `chat` profile refuses such servers unless its own deployment opts in. The coder's
 # shipped mcp.json no longer starts one: it reads `github-mcp-server http`, which the deployment runs as a
 # sidecar from this same image (the chart's `githubMcp`, the `github-mcp` service of compose.yaml) and which
 # holds no credential (ADR 0017, D4). The binary stays in the image for that, and for the stdio listing test.
@@ -135,7 +132,7 @@ EXPOSE 8080
 
 # Smoke test in a login shell as uid 10001: the binaries start and reject an
 # empty environment (they fail closed) instead of crashing, adam-agent names the
-# folder it needs, adam-egress exits 78 for want of an allow-list, adam-git-sandbox exits 78 for want of
+# folder it needs (and, with ADAM_PROFILE=coder, refuses the way the coder does), adam-egress exits 78 for want of an allow-list, adam-git-sandbox exits 78 for want of
 # its socket and root, adam-git (the relay that stands in for git, and never runs it itself) says that it
 # has no socket and exits 78, and the tools the agent
 # shells out to are on PATH. The GitHub MCP server
@@ -147,14 +144,14 @@ EXPOSE 8080
 # The retired signing settings (ADR 0104): the binaries refuse them and say so.
 RUN --mount=type=bind,source=docker/coder/test/github-mcp-tools.sh,target=/tmp/github-mcp-tools.sh \
     bash -lc 'set -e; \
-      code=0; out="$(env -i PATH="$PATH" TURN_SIGNING_KEY_FILE=/nope adam-coder 2>&1)" || code=$?; \
+      code=0; out="$(env -i PATH="$PATH" ADAM_PROFILE=coder TURN_SIGNING_KEY_FILE=/nope adam-agent 2>&1)" || code=$?; \
       test "$code" = 78; \
       echo "$out" | grep -q "TURN_SIGNING_KEY_FILE is set, but adam no longer signs model calls"; \
       code=0; out="$(env -i PATH="$PATH" RUN_CERT_ISSUER=broker adam-agent 2>&1)" || code=$?; \
       test "$code" = 78; \
       echo "$out" | grep -q "RUN_CERT_ISSUER is set, but adam no longer signs model calls"; \
       test "$(id -u)" = 10001; \
-      command -v adam-coder adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git git opencode tini github-mcp-server obscura; \
+      command -v adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git git opencode tini github-mcp-server obscura; \
       github-mcp-server --version | grep -q "v1.12.2"; \
       test -x /opt/adam/bin/adam-exec; \
       test ! -e /opt/adam/bin/opencode; \
@@ -162,7 +159,7 @@ RUN --mount=type=bind,source=docker/coder/test/github-mcp-tools.sh,target=/tmp/g
       out="$(adam-kube-exec 2>&1 || true)"; \
       echo "$out" | grep -q "expected run or shell"; \
       sh /tmp/github-mcp-tools.sh; \
-      out="$(env -i PATH="$PATH" adam-coder 2>&1 || true)"; \
+      out="$(env -i PATH="$PATH" ADAM_PROFILE=coder adam-agent 2>&1 || true)"; \
       echo "$out" | grep -q "invalid configuration"; \
       out="$(env -i PATH="$PATH" adam-agent 2>&1 || true)"; \
       echo "$out" | grep -q "ADAM_AGENT_DIR is required"; \
@@ -177,6 +174,5 @@ RUN --mount=type=bind,source=docker/coder/test/github-mcp-tools.sh,target=/tmp/g
       echo "$out" | grep -q "GIT_SANDBOX_SOCKET"'
 
 # tini as PID 1 reaps the shells and git processes the agent spawns and
-# forwards SIGTERM, which starts a graceful shutdown. `adam-agent` is run with
-# `--entrypoint tini` (compose: `entrypoint: ["tini", "--", "adam-agent"]`).
-ENTRYPOINT ["tini", "--", "adam-coder"]
+# forwards SIGTERM, which starts a graceful shutdown.
+ENTRYPOINT ["tini", "--", "adam-agent"]

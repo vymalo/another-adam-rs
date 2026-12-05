@@ -324,7 +324,7 @@ if (!fs.existsSync(path.join(root, budgetScript))) {
 const MAX_WORDS = 2400;
 const NOT_PAGES = new Map([
   [
-    'bin/adam-coder/agent/instructions.md',
+    'crates/adam-coder/agent/instructions.md',
     "the coder's runtime system prompt (its agent folder's instructions): the binary and bench/lib/shared-prompt.mjs read it, no person reads it as a page",
   ],
 ]);

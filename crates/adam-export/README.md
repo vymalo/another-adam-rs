@@ -11,7 +11,7 @@ reads one or several sources into one sink.
 The decision is
 [ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md),
 slices E1, E4 (the outcome contract) and E5 (per-turn samples). The binaries' `export` subcommand (slice E2) is described in
-[`adam-agent`](../../bin/adam-agent/README.md) and [`adam-coder`](../../bin/adam-coder/README.md);
+[`adam-agent`](../../bin/adam-agent/README.md) and [`adam-coder`](../../crates/adam-coder/README.md);
 the training pipeline around it is the guide
 [Export runs for training](../../docs/how-to/export-runs-for-training.md).
 

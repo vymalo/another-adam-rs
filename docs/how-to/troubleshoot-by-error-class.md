@@ -14,7 +14,7 @@ bad day.
 | a pod that exited | the exit code ([below](#exit-codes-of-a-pod)) |
 | a client error | the A2A code, which maps to one or more classes ([the table](#one-row-per-class)) |
 | a run that failed | the run's error text, and the log line of the step; the journal's last entry says which step |
-| a log line `adam-coder failed` (or `adam-agent failed`) | the whole cause chain, with none of the process's secrets |
+| a log line `adam-agent failed` | the whole cause chain, with none of the process's secrets |
 
 A client is told a fixed sentence, never the cause: the cause chain is in the log. So when a client says "internal error", read the log of the worker.
 
@@ -44,7 +44,7 @@ all reach a client as the same sentence, and all exit 69 at boot. The log is how
 | 78 | configuration: a bad value, an agent folder that does not load, a store `DATABASE_URL` the process cannot serve | the log line: it names the variable. The store's reasons are in [the exit-78 table](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/errors.md#the-stores-exit-78-reasons) |
 | 69 | a dependency was unreachable at boot (Postgres, MongoDB, SQLite) | the database pod and the network policy |
 | 71 | the OS refused: a port that cannot bind, a directory that cannot be made | the pod's `LISTEN_ADDR` and its volumes |
-| 70 | a half of the process stopped, a panic or an internal error | the log line `adam-coder failed` |
+| 70 | a half of the process stopped, a panic or an internal error | the log line `adam-agent failed` |
 | 1 | anything else | the log line |
 
 The values follow BSD `sysexits.h` (*unverified*, from memory). A pod that loops on 78 after an upgrade is the commonest case: read
@@ -94,6 +94,6 @@ run: the model is told, and goes on.
 ## When it is a bug
 
 For `Internal`, `Corrupt` or an `Unsupported` you cannot explain, collect four things.
-The first is the build: the card's `version` says the commit. The others are the `adam-coder failed` line with its cause
+The first is the build: the card's `version` says the commit. The others are the `adam-agent failed` line with its cause
 chain, the run id and the name of the journal's last step. Read the log first for a secret and remove it. A vulnerability
 is [reported privately](../../SECURITY.md).

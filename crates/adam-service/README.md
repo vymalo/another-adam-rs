@@ -3,7 +3,7 @@
 The A2A service shared by every agent binary: the run store chosen from `DATABASE_URL`
 (PostgreSQL, MongoDB or SQLite), the runtime and its workers, the A2A router, cross-process
 notifications where the store has them, the process's common configuration and its exit codes.
-`adam-coder` and `adam-agent` are each a composition of this crate and the agent they serve; what
+`adam-agent` is a composition of this crate and the agent it serves, in one of two profiles (`chat`, and `coder` from `adam-coder`; the `Profile` type and its two shared rules live in `profile`, ADR 0109); what
 differs between them (the tools, the files, the credentials) stays in the binary.
 
 It is the generic half of what `adam-coder` used to hold itself, moved and not rewritten: the same
@@ -13,7 +13,7 @@ components, the same order, the same drain and the same log lines.
 
 ```mermaid
 flowchart LR
-  bin["bin/adam-coder, bin/adam-agent"] --> svc["adam-service"]
+  bin["crates/adam-coder, bin/adam-agent"] --> svc["adam-service"]
   svc --> a2a["adam-a2a + adam-a2a-runtime"]
   svc --> rt["adam-runtime"]
   svc --> pg["adam-store-postgres + adam-notify-postgres,<br/>adam-store-mongodb, adam-store-sqlite"]

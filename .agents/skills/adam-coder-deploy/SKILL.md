@@ -306,7 +306,7 @@ Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 
 ## See also
 
-* `deploy/coder/README.md`, `bin/adam-coder/README.md`, `bin/adam-agent/README.md`
+* `deploy/coder/README.md`, `crates/adam-coder/README.md`, `bin/adam-agent/README.md`
   ("Image and compose"), `docs/how-to/deploy-the-coder.md`.
 * `adam-agent-folder`, `adam-upgrade`.
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/coder.yml

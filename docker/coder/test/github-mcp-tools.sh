@@ -1,5 +1,5 @@
 #!/bin/sh
-# The GitHub MCP server of the coder image, over stdio, as bin/adam-coder/agent/mcp.json starts it
+# The GitHub MCP server of the coder image, over stdio, as crates/adam-coder/agent/mcp.json starts it
 # (same arguments, no credential at all): it answers `tools/list`, the list holds every tool of the
 # coder's allow-list, and no tool that writes (`--read-only`). A missing name would stop the coder
 # at startup, so the image build runs this and the container smoke test runs it again.

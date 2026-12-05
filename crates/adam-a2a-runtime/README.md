@@ -8,7 +8,7 @@
 The glue between two ports: it implements the backend seam of
 [`adam-a2a`](../adam-a2a/README.md) using [`adam-runtime`](../adam-runtime/README.md)
 (and through it whatever `Store` the runtime holds). It is reusable by any
-agent; [`adam-coder`](../../bin/adam-coder/README.md) uses it.
+agent; [`adam-coder`](../../crates/adam-coder/README.md) uses it.
 
 ## File parts
 

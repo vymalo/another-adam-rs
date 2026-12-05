@@ -20,7 +20,7 @@ flowchart LR
         mogh["mock-github :8082<br/>WireMock, pull requests, GitHub App token trade"]
         gitsrv["git-server :8083<br/>nginx + git-http-backend<br/>local/sandbox.git"]
         cdr["coder :8080<br/>profile app, built from docker/coder/Dockerfile"]
-        agentdir[/"bin/adam-coder/agent<br/>mounted read-only at /etc/adam/agent"/]
+        agentdir[/"crates/adam-coder/agent<br/>mounted read-only at /etc/adam/agent"/]
         gen["agent :8084<br/>profile app, the same image, entrypoint adam-agent"]
         genagentdir[/"dev/agents/assistant/agent<br/>mounted read-only at /etc/adam/agent"/]
     end
@@ -56,7 +56,7 @@ flowchart LR
 | `mock-github-mcp` | `http://127.0.0.1:8085/mcp` | WireMock: the GitHub MCP server's streamable HTTP endpoint (behind a bearer, `401` without; `initialize`, `tools/list` with the twelve read tools, `tools/call` of `get_me` and `list_branches`; any other tool is an error result "not scripted") |
 | `mock-image-mcp` | `http://127.0.0.1:8086/mcp` | WireMock: an image MCP server's streamable HTTP endpoint for the painter agent (no authentication; `initialize` with `instructions`, `tools/list` and `tools/call` of `draw` (one `image` block, a 1x1 PNG), `prompts/list` and `prompts/get` of `scene`) |
 | `git-server` | `http://127.0.0.1:8083/local/sandbox.git` | bare repositories over smart HTTP (nginx + git-http-backend), seeded from `dev/git-server/seed/<owner>/<name>/`, no authentication |
-| `coder` (profile `app`) | `http://127.0.0.1:8080/` | the coder built from `docker/coder/Dockerfile`, bearer token `dev-token`; its folder `bin/adam-coder/agent` is mounted read-only at `/etc/adam/agent` |
+| `coder` (profile `app`) | `http://127.0.0.1:8080/` | the coder built from `docker/coder/Dockerfile`, bearer token `dev-token`; its folder `crates/adam-coder/agent` is mounted read-only at `/etc/adam/agent` |
 | `github-mcp` (profile `app`) | none (the coder's network) | the real GitHub MCP server (`github-mcp-server http --read-only`), the coder's sidecar with no credential; idle here, the coder reads `mock-github-mcp` |
 | `agent` (profile `app`) | `http://127.0.0.1:8084/` | `adam-agent` from the **coder's image** (entrypoint `tini -- adam-agent`), token `dev-token`, serving `dev/agents/assistant/agent`, model `mock-assistant`; shares the coder's database (runs are scoped by agent name). Its model is profiled by [`dev/agents/assistant/model-aliases.json`](../../dev/agents/assistant/model-aliases.json) with the four reasoning levels `none`, `low`, `medium` and `high` over the `reasoning_effort` wire, so its card lists `reasoning/v1` and `dev/gateway-usage-check.sh` can pick one |
 
