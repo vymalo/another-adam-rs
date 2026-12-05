@@ -186,7 +186,7 @@ async fn the_responses_wire_carries_the_variables_in_its_own_shape() {
     )
     .await;
     assert_eq!(path, "/v1/responses");
-    assert_eq!(body["store"], false, "{body}");
+    assert_eq!(body["store"], true, "{body}");
     assert_eq!(body["reasoning"]["effort"], "low", "{body}");
     assert!(body.get("reasoning_effort").is_none(), "{body}");
     assert_eq!(body["prompt_cache_key"], "0123456789abcdef0123456789abcdef");

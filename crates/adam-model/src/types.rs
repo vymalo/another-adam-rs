@@ -266,6 +266,41 @@ pub struct ProviderTurn {
     /// never shown.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<Value>,
+    /// Where the provider holds this turn, when it does: the id of the response that made it and a
+    /// fingerprint of everything the provider has read up to and including it
+    /// ([`ResponseLink`]). The Responses wire chains the next request to it
+    /// (`previous_response_id`) and sends only what came after, while the fingerprint still
+    /// matches the history. Absent for a wire that holds no state, and then not written; a journal
+    /// that has none is read as before and sends the whole history. Boxed so that a message that
+    /// has none does not grow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<Box<ResponseLink>>,
+}
+
+/// Where a provider holds an assistant turn: a stored response, and the history it covers.
+///
+/// `prefix` is a fingerprint (hex SHA-256) of the input items of the request that made the turn and
+/// of the turn's own output items, in order. A later request may chain to `id` only if the first
+/// items of its own history, up to the end of this turn, have the same fingerprint: a compaction,
+/// an edit or a switch of binding changes it, and the request is then sent in full. The id is
+/// the provider's data: the client checks that it is safe to send before it trusts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseLink {
+    /// The id of the stored response (`resp_...`).
+    pub id: String,
+    /// The fingerprint of the history the provider read to make it, and its output (hex SHA-256).
+    /// Empty until the client that made the request has set it, and then never matches.
+    pub prefix: String,
+}
+
+impl ResponseLink {
+    /// A link to the response `id`, covering the history fingerprinted by `prefix`.
+    pub fn new(id: impl Into<String>, prefix: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            prefix: prefix.into(),
+        }
+    }
 }
 
 impl ProviderTurn {
@@ -279,6 +314,7 @@ impl ProviderTurn {
             members: BTreeMap::new(),
             reasoning: None,
             items: Vec::new(),
+            response: None,
         }
     }
 
@@ -293,6 +329,13 @@ impl ProviderTurn {
     #[must_use]
     pub fn with_items(mut self, items: Vec<Value>) -> Self {
         self.items = items;
+        self
+    }
+
+    /// The same turn, held by the provider as the response `link`.
+    #[must_use]
+    pub fn with_response(mut self, link: ResponseLink) -> Self {
+        self.response = Some(Box::new(link));
         self
     }
 

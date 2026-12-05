@@ -20,9 +20,14 @@
 //!
 //! # Behaviour worth knowing
 //!
-//! * **Stateless.** Every request carries `store: false`, `include: ["reasoning.encrypted_content"]`
-//!   and the whole history as `input` items; there is never a `previous_response_id`. The journal is
-//!   the state (rule 5), so a run resumes on any worker and any gateway, and zero data retention works.
+//! * **Chained.** Every interactive request carries `store: true` and `include:
+//!   ["reasoning.encrypted_content"]`. When the history still matches the last turn the provider
+//!   holds (a fingerprint in [`ProviderTurn::response`](adam_model::ProviderTurn)), `input` is only
+//!   what came after it and `previous_response_id` names that turn; otherwise the whole history is
+//!   sent. If the provider has forgotten the response, the whole history is sent once. The journal
+//!   is still the state (rule 5): the id and the fingerprint are in it, so a run resumes on any
+//!   worker, and a gateway that knows nothing of them gets the whole history.
+//!   [`ResponsesClient::with_chaining`]`(false)` is stateless (`store: false`) for zero data retention.
 //! * **Items go back to their own binding.** The output items of a turn (`reasoning` with its
 //!   `encrypted_content`, `message`, `function_call`) are kept value for value, in order, in
 //!   [`ProviderTurn::items`](adam_model::ProviderTurn). A request to the same model alias, wire and
@@ -157,6 +162,7 @@ pub struct ResponsesClient {
     batch: Option<BatchOptions>,
     mixing: Option<mixed::Mixing>,
     polling: Polling,
+    chaining: bool,
 }
 
 impl fmt::Debug for ResponsesClient {
@@ -176,6 +182,7 @@ impl fmt::Debug for ResponsesClient {
             .field("reasoning_summary", &self.reasoning_summary)
             .field("background", &self.background)
             .field("batch", &self.batch)
+            .field("chaining", &self.chaining)
             .field("mixing", &self.mixing.as_ref().map(|m| m.options))
             .field("context_windows", &self.context_windows)
             .field("input_modalities", &self.input_modalities)
@@ -227,6 +234,7 @@ impl ResponsesClient {
             batch: None,
             mixing: None,
             polling: Polling::default(),
+            chaining: true,
         })
     }
 
@@ -297,6 +305,17 @@ impl ResponsesClient {
         self
     }
 
+    /// Whether a conversation is chained at the provider (**on by default**): the response is kept
+    /// (`store: true`) and each request sends only what came after the last turn the provider holds,
+    /// with that turn's `previous_response_id`, while the history still matches it. Off, every
+    /// request is `store: false` and carries the whole history, which is what a provider under
+    /// zero data retention needs. Background and batch calls are never chained.
+    #[must_use]
+    pub fn with_chaining(mut self, on: bool) -> Self {
+        self.chaining = on;
+        self
+    }
+
     /// Ask `credentials` for the headers of every call instead of sending the key (ADR 0058).
     #[must_use]
     pub fn with_credentials(mut self, credentials: DynCredentials) -> Self {
@@ -328,9 +347,25 @@ impl ResponsesClient {
         }
     }
 
-    /// `response` as this client reports it: the items are stamped with the model alias, the wire
-    /// and the endpoint that produced them (a parse does not know them).
-    fn stamped(&self, mut response: ModelResponse, model: &str) -> ModelResponse {
+    /// `response` as this client reports it, for a call that is not chained to: stamped, and with
+    /// no link to the provider's copy.
+    fn stamped(&self, response: ModelResponse, model: &str) -> ModelResponse {
+        let mut response = self.stamp(response, model);
+        wire::unlink(&mut response);
+        response
+    }
+
+    /// `response` as this client reports it, for a call that may be chained to: stamped, and linked
+    /// to the provider's copy through the fingerprint of the history its request carried.
+    fn linked(&self, response: ModelResponse, model: &str, prefix: wire::Prefix) -> ModelResponse {
+        let mut response = self.stamp(response, model);
+        wire::link(&mut response, prefix);
+        response
+    }
+
+    /// The items are stamped with the model alias, the wire and the endpoint that produced them (a
+    /// parse does not know them).
+    fn stamp(&self, mut response: ModelResponse, model: &str) -> ModelResponse {
         if let Message::Assistant {
             provider: Some(provider),
             ..
@@ -341,6 +376,38 @@ impl ResponsesClient {
             self.http.endpoint().clone_into(&mut provider.endpoint);
         }
         response
+    }
+
+    /// An interactive call. Chained when the client chains and the history still matches a turn the
+    /// provider holds; if the provider says it does not know that response (expired, deleted), the
+    /// whole history is sent once, as a new chain. The fingerprint to link the answer with comes
+    /// back, unless the client does not chain.
+    async fn send_interactive(
+        &self,
+        req: &ModelRequest,
+        streaming: bool,
+    ) -> Result<(reqwest::Response, Option<wire::Prefix>), ModelError> {
+        if !self.chaining {
+            let body = wire::build_request(req, streaming, self.options())?;
+            return Ok((self.send(body, streaming, req).await?, None));
+        }
+        let wire::Built {
+            body,
+            chained,
+            prefix,
+        } = wire::build(req, streaming, self.options(), wire::State::Chain)?;
+        match self.send(body, streaming, req).await {
+            Err(ModelError::NotFound { message }) if chained => {
+                tracing::info!(
+                    reason = %message,
+                    "the provider does not know the previous response; sending the whole history once"
+                );
+                let full = wire::build(req, streaming, self.options(), wire::State::Full)?;
+                let response = self.send(full.body, streaming, req).await?;
+                Ok((response, Some(full.prefix)))
+            }
+            other => Ok((other?, Some(prefix))),
+        }
     }
 
     async fn send(
@@ -441,10 +508,12 @@ impl ModelClient for ResponsesClient {
             Urgency::Deferred => return self.complete_background(req).await,
             Urgency::Bulk => return Err(unserved(&req)),
         }
-        let body = wire::build_request(&req, false, self.options())?;
-        let response = self.send(body, false, &req).await?;
+        let (response, prefix) = self.send_interactive(&req, false).await?;
         let bytes = read_body(response).await?;
-        let parsed = wire::parse_completion(&bytes).map(|r| self.stamped(r, &req.model));
+        let parsed = wire::parse_completion(&bytes).map(|r| match prefix {
+            Some(prefix) => self.linked(r, &req.model, prefix),
+            None => self.stamped(r, &req.model),
+        });
         match &parsed {
             Ok(r) => tracing::debug!(
                 finish = ?r.finish,
@@ -467,8 +536,7 @@ impl ModelClient for ResponsesClient {
             Urgency::Deferred => return self.stream_background(req).await,
             Urgency::Bulk => return Err(unserved(&req)),
         }
-        let body = wire::build_request(&req, true, self.options())?;
-        let response = self.send(body, true, &req).await?;
+        let (response, mut prefix) = self.send_interactive(&req, true).await?;
         let this = self.clone();
         let model = req.model.clone();
         Ok(adam_model_http::sse::deltas(
@@ -478,9 +546,10 @@ impl ModelClient for ResponsesClient {
         )
         .map(move |item| {
             item.map(|delta| match delta {
-                ModelDelta::Finished(response) => {
-                    ModelDelta::Finished(this.stamped(response, &model))
-                }
+                ModelDelta::Finished(response) => ModelDelta::Finished(match prefix.take() {
+                    Some(prefix) => this.linked(response, &model, prefix),
+                    None => this.stamped(response, &model),
+                }),
                 other => other,
             })
         })

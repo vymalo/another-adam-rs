@@ -7,11 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use adam_model::{
     ContentPart, FinishReason, ImageData, ImageRef, Message, ModelDelta, ModelError, ModelRequest,
-    ModelResponse, ProviderTurn, ToolCall, ToolChoice, Usage, Wire,
+    ModelResponse, ProviderTurn, ResponseLink, ToolCall, ToolChoice, Usage, Wire,
 };
 use adam_model_http::from_error_object;
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
+use sha2::{Digest as _, Sha256};
 
 use crate::ReasoningSummary;
 
@@ -52,13 +53,118 @@ pub(crate) struct RequestOptions<'a> {
 
 // ---------------------------------------------------------------- request --
 
-/// Serialize `req` as a Responses body. Stateless: `store: false`, the encrypted reasoning
-/// included, never a `previous_response_id`.
+/// How a request meets the provider's stored responses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum State {
+    /// Nothing is kept at the provider: `store: false`, the whole history, never a
+    /// `previous_response_id`. Background and batch calls, and a client built without chaining.
+    Stateless,
+    /// The response is kept (`store: true`) and the request chains to the last turn the provider
+    /// holds, when the history still matches it: only the items after that turn are sent, with its
+    /// `previous_response_id`. With no such turn it is a [`State::Full`] request.
+    Chain,
+    /// The response is kept (`store: true`) and the whole history is sent, with no
+    /// `previous_response_id`: the first call of a conversation, a history that no longer matches
+    /// the provider's, and the one resend after the provider forgot a response.
+    Full,
+}
+
+/// A request body and what the client needs to link the answer to it.
+pub(crate) struct Built {
+    /// The JSON body.
+    pub(crate) body: Vec<u8>,
+    /// Whether the body names a `previous_response_id`: the caller may send the whole history if
+    /// the provider says it does not know that response.
+    pub(crate) chained: bool,
+    /// The fingerprint state after the whole history of the request, chained or not
+    /// ([`Prefix`]): the answer's output items are fed in and it becomes the answer's
+    /// [`ResponseLink`](adam_model::ResponseLink).
+    pub(crate) prefix: Prefix,
+}
+
+/// A running fingerprint of the items of a history (SHA-256 over each item's JSON, length-prefixed
+/// so two histories never hash alike by moving a boundary).
+#[derive(Clone, Default)]
+pub(crate) struct Prefix(Sha256);
+
+impl Prefix {
+    pub(crate) fn feed(&mut self, item: &Value) {
+        // A `Value` always serializes.
+        let bytes = serde_json::to_vec(item).unwrap_or_default();
+        self.0.update((bytes.len() as u64).to_be_bytes());
+        self.0.update(&bytes);
+    }
+
+    pub(crate) fn hex(self) -> String {
+        use std::fmt::Write as _;
+        self.0
+            .finalize()
+            .iter()
+            .fold(String::with_capacity(64), |mut out, byte| {
+                let _ = write!(out, "{byte:02x}");
+                out
+            })
+    }
+}
+
+/// The input items of a history, and where each message's items end.
+struct Rendered {
+    items: Vec<Value>,
+    /// `ends[i]` is how many of `items` the messages `0..=i` made.
+    ends: Vec<usize>,
+}
+
+/// The id a chained request names, and the position in the rendered items after which the new
+/// items start. `None` when there is no turn the provider holds that this history still matches.
+fn chain_point(req: &ModelRequest, endpoint: &str, rendered: &Rendered) -> Option<(String, usize)> {
+    // The last turn this binding replays: the provider holds that one and everything before it.
+    let (index, turn) = req
+        .messages
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(i, m)| match m {
+            Message::Assistant {
+                provider: Some(turn),
+                ..
+            } if turn
+                .replay_items(&req.model, Wire::Responses, endpoint)
+                .is_some() =>
+            {
+                Some((i, turn))
+            }
+            _ => None,
+        })?;
+    let link = turn.response.as_ref()?;
+    let end = *rendered.ends.get(index)?;
+    // Nothing after it: there would be no new input to send.
+    if !valid_id(&link.id) || link.prefix.is_empty() || end >= rendered.items.len() {
+        return None;
+    }
+    let mut prefix = Prefix::default();
+    for item in &rendered.items[..end] {
+        prefix.feed(item);
+    }
+    (prefix.hex() == link.prefix).then(|| (link.id.clone(), end))
+}
+
+/// Serialize `req` as a stateless Responses body: `store: false`, the encrypted reasoning included,
+/// never a `previous_response_id`.
 pub(crate) fn build_request(
     req: &ModelRequest,
     stream: bool,
     options: RequestOptions<'_>,
 ) -> Result<Vec<u8>, ModelError> {
+    build(req, stream, options, State::Stateless).map(|built| built.body)
+}
+
+/// Serialize `req` as a Responses body in `state`.
+pub(crate) fn build(
+    req: &ModelRequest,
+    stream: bool,
+    options: RequestOptions<'_>,
+    state: State,
+) -> Result<Built, ModelError> {
     if let Some(t) = req.temperature
         && !t.is_finite()
     {
@@ -90,10 +196,22 @@ pub(crate) fn build_request(
     if let Some(system) = req.system.as_deref().filter(|s| !s.is_empty()) {
         body.insert("instructions".into(), json!(system));
     }
-    body.insert(
-        "input".into(),
-        Value::Array(input_items(req, options.endpoint)?),
-    );
+    let rendered = input_items(req, options.endpoint)?;
+    let mut prefix = Prefix::default();
+    for item in &rendered.items {
+        prefix.feed(item);
+    }
+    let point = (state == State::Chain)
+        .then(|| chain_point(req, options.endpoint, &rendered))
+        .flatten();
+    let input = match &point {
+        Some((id, end)) => {
+            body.insert("previous_response_id".into(), json!(id));
+            rendered.items[*end..].to_vec()
+        }
+        None => rendered.items,
+    };
+    body.insert("input".into(), Value::Array(input));
     if !req.tools.is_empty() {
         body.insert("tools".into(), Value::Array(tools(req)));
         body.insert("tool_choice".into(), tool_choice(&req.tool_choice));
@@ -126,7 +244,7 @@ pub(crate) fn build_request(
         }
     }
     reasoning_member(req, options, &mut members);
-    members.insert("store".into(), json!(false));
+    members.insert("store".into(), json!(state != State::Stateless));
     members.insert("include".into(), json!(["reasoning.encrypted_content"]));
     if let Some(window) = options.background {
         // Only the default window streams (background guide, *verified 2026-12-03*): a stream with
@@ -145,8 +263,44 @@ pub(crate) fn build_request(
     if stream {
         members.insert("stream".into(), json!(true));
     }
-    serde_json::to_vec(&Value::Object(members))
-        .map_err(|e| ModelError::invalid_request("request is not serializable").with_source(e))
+    let body = serde_json::to_vec(&Value::Object(members))
+        .map_err(|e| ModelError::invalid_request("request is not serializable").with_source(e))?;
+    Ok(Built {
+        body,
+        chained: point.is_some(),
+        prefix,
+    })
+}
+
+/// Link `response` to the response object `id` of the provider, given the fingerprint of the
+/// history its request carried: the next request may chain to it ([`State::Chain`]). A response with
+/// no items, or that the provider gave no usable id, is left unlinked.
+pub(crate) fn link(response: &mut ModelResponse, mut prefix: Prefix) {
+    let Message::Assistant {
+        provider: Some(turn),
+        ..
+    } = &mut response.message
+    else {
+        return;
+    };
+    let Some(link) = turn.response.as_mut() else {
+        return;
+    };
+    for item in &turn.items {
+        prefix.feed(item);
+    }
+    link.prefix = prefix.hex();
+}
+
+/// Take the link off `response`: its request was not made to be chained to.
+pub(crate) fn unlink(response: &mut ModelResponse) {
+    if let Message::Assistant {
+        provider: Some(turn),
+        ..
+    } = &mut response.message
+    {
+        turn.response = None;
+    }
 }
 
 /// `reasoning: {effort, summary}`: the typed level of the request writes `effort` over whatever the
@@ -225,99 +379,112 @@ fn tool_choice(choice: &ToolChoice) -> Value {
 /// The `input` items of the history, in order. An assistant turn bound to this request's model,
 /// wire and endpoint goes back as the provider's own items, value for value; any other renders its
 /// neutral fields.
-fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Vec<Value>, ModelError> {
+fn input_items(req: &ModelRequest, endpoint: &str) -> Result<Rendered, ModelError> {
     let mut items = Vec::with_capacity(req.messages.len() + 4);
+    let mut ends = Vec::with_capacity(req.messages.len());
     for message in req.messages.iter() {
-        match message {
-            Message::User { content } => items.push(json!({
-                "role": "user",
-                "content": user_content(content, &req.image_data),
-            })),
-            Message::Assistant {
-                content,
-                tool_calls,
-                provider,
-                ..
-            } => {
-                let replay = provider
-                    .as_ref()
-                    .and_then(|turn| turn.replay_items(&req.model, Wire::Responses, endpoint));
-                if let Some(raw) = replay {
-                    items.extend(raw.iter().cloned());
-                    continue;
-                }
-                let text = joined_text(content);
-                if !text.is_empty() {
-                    items.push(json!({"role": "assistant", "content": text}));
-                }
-                for call in tool_calls {
-                    // A call whose text was not JSON goes back as `{}`: the text is not echoed.
-                    let arguments = if call.invalid_arguments.is_some() {
-                        "{}".to_owned()
-                    } else {
-                        serde_json::to_string(&call.arguments).map_err(|e| {
-                            ModelError::invalid_request(format!(
-                                "arguments of tool call {} are not serializable",
-                                call.id
-                            ))
-                            .with_source(e)
-                        })?
-                    };
-                    items.push(json!({
-                        "type": "function_call",
-                        "call_id": call.id,
-                        "name": call.name,
-                        "arguments": arguments,
-                    }));
-                }
+        render_message(req, endpoint, message, &mut items)?;
+        ends.push(items.len());
+    }
+    Ok(Rendered { items, ends })
+}
+
+/// The items of `message`, pushed on `items`.
+fn render_message(
+    req: &ModelRequest,
+    endpoint: &str,
+    message: &Message,
+    items: &mut Vec<Value>,
+) -> Result<(), ModelError> {
+    match message {
+        Message::User { content } => items.push(json!({
+            "role": "user",
+            "content": user_content(content, &req.image_data),
+        })),
+        Message::Assistant {
+            content,
+            tool_calls,
+            provider,
+            ..
+        } => {
+            let replay = provider
+                .as_ref()
+                .and_then(|turn| turn.replay_items(&req.model, Wire::Responses, endpoint));
+            if let Some(raw) = replay {
+                items.extend(raw.iter().cloned());
+                return Ok(());
             }
-            // Tools the run was given after its first call: the item makes them available from
-            // here on, and the `tools` array does not change (ADR 0097, decision 4; *verified
-            // 2026-11-29*: tool-search guide, "Add tools at a specific point with
-            // `additional_tools`", `role: developer`, the tools after that item only).
-            Message::ToolsAdded { tools } => items.push(json!({
-                "type": "additional_tools",
-                "role": "developer",
-                "tools": tool_defs(tools),
-            })),
-            // Words the run was given after its first call: a `developer` message at the point
-            // they came, so `instructions` keeps the bytes of the first call and the cache of the
-            // whole input holds (ADR 0097, slice W3b).
-            Message::WordsAdded { text } => items.push(json!({
-                "type": "message",
-                "role": "developer",
-                "content": [{"type": "input_text", "text": text}],
-            })),
-            // The Responses format has no error flag on a call's output, so `is_error` is not sent:
-            // a tool describes its failure in its content.
-            Message::Tool {
-                call_id,
-                content,
-                images,
-                ..
-            } => {
-                let output = if images.is_empty() {
-                    Value::String(content.clone())
+            let text = joined_text(content);
+            if !text.is_empty() {
+                items.push(json!({"role": "assistant", "content": text}));
+            }
+            for call in tool_calls {
+                // A call whose text was not JSON goes back as `{}`: the text is not echoed.
+                let arguments = if call.invalid_arguments.is_some() {
+                    "{}".to_owned()
                 } else {
-                    // The reference lists `input_text`, `input_image` and `input_file` parts as the
-                    // output of a call (*verified 2026-11-29*, see the crate README).
-                    let mut parts = vec![json!({"type": "input_text", "text": content})];
-                    parts.extend(
-                        images
-                            .iter()
-                            .map(|image| image_part(image, &req.image_data)),
-                    );
-                    Value::Array(parts)
+                    serde_json::to_string(&call.arguments).map_err(|e| {
+                        ModelError::invalid_request(format!(
+                            "arguments of tool call {} are not serializable",
+                            call.id
+                        ))
+                        .with_source(e)
+                    })?
                 };
                 items.push(json!({
-                    "type": "function_call_output",
-                    "call_id": call_id,
-                    "output": output,
+                    "type": "function_call",
+                    "call_id": call.id,
+                    "name": call.name,
+                    "arguments": arguments,
                 }));
             }
         }
+        // Tools the run was given after its first call: the item makes them available from
+        // here on, and the `tools` array does not change (ADR 0097, decision 4; *verified
+        // 2026-11-29*: tool-search guide, "Add tools at a specific point with
+        // `additional_tools`", `role: developer`, the tools after that item only).
+        Message::ToolsAdded { tools } => items.push(json!({
+            "type": "additional_tools",
+            "role": "developer",
+            "tools": tool_defs(tools),
+        })),
+        // Words the run was given after its first call: a `developer` message at the point
+        // they came, so `instructions` keeps the bytes of the first call and the cache of the
+        // whole input holds (ADR 0097, slice W3b).
+        Message::WordsAdded { text } => items.push(json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": text}],
+        })),
+        // The Responses format has no error flag on a call's output, so `is_error` is not sent:
+        // a tool describes its failure in its content.
+        Message::Tool {
+            call_id,
+            content,
+            images,
+            ..
+        } => {
+            let output = if images.is_empty() {
+                Value::String(content.clone())
+            } else {
+                // The reference lists `input_text`, `input_image` and `input_file` parts as the
+                // output of a call (*verified 2026-11-29*, see the crate README).
+                let mut parts = vec![json!({"type": "input_text", "text": content})];
+                parts.extend(
+                    images
+                        .iter()
+                        .map(|image| image_part(image, &req.image_data)),
+                );
+                Value::Array(parts)
+            };
+            items.push(json!({
+                "type": "function_call_output",
+                "call_id": call_id,
+                "output": output,
+            }));
+        }
     }
-    Ok(items)
+    Ok(())
 }
 
 fn joined_text(parts: &[ContentPart]) -> String {
@@ -513,9 +680,19 @@ pub(crate) fn parse_response(value: &Value) -> Result<ModelResponse, ModelError>
 
     let provider = (!output.is_empty()).then(|| {
         // The parse does not know the request's model alias or endpoint: the client stamps them.
-        ProviderTurn::new(String::new(), String::new())
+        let turn = ProviderTurn::new(String::new(), String::new())
             .with_wire(Wire::Responses)
-            .with_items(output.to_vec())
+            .with_items(output.to_vec());
+        // The provider's id, unchecked beyond being safe to send back; the client sets the
+        // fingerprint ([`link`]) or takes the link off ([`unlink`]).
+        match value
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| valid_id(id))
+        {
+            Some(id) => turn.with_response(ResponseLink::new(id, "")),
+            None => turn,
+        }
     });
     Ok(ModelResponse {
         message: Message::Assistant {
