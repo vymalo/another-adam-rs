@@ -2,6 +2,8 @@
 //! `InMemoryBackend`, the official client, and a webhook that records what it is sent.
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
+pub mod leaf;
+
 use adam_cell::Cell;
 use std::collections::VecDeque;
 use std::net::SocketAddr;

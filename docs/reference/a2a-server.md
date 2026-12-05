@@ -10,6 +10,7 @@ the extended card, the card's signature, and the three live streams (steps, text
 
 * [Methods](#methods)
 * [Two bindings, one handler](#two-bindings-one-handler)
+* [The procedures on `/rpc`](#the-procedures-on-rpc)
 * [Push notifications](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#push-notifications)
 * [ListTasks](#listtasks)
 * [The extended card](#the-extended-card)
@@ -75,6 +76,35 @@ at the same URL (`PUBLIC_URL`): the REST paths are relative to it.
 * **Swagger UI** (`/docs`) documents both bindings: press **Authorize**, paste a token, then **Try it out**. For JSON-RPC,
   pick a method in the example dropdown. Swagger UI cannot show a stream as it arrives: a streaming operation's description
   gives the `curl`. The page loads nothing from another origin and the document holds no secret.
+
+## The procedures on `/rpc`
+
+The same methods are CrateStack procedures (ADR 0108), the schema `crates/adam-a2a/schema/a2a.cstack`:
+`POST /rpc/procedure.<name>`, one body in CBOR (a call) and one in CBOR (the answer). A `@stream` procedure answers a CBOR
+sequence, one item per event. The handler is the one the other two bindings use, so a call gives the same result on all of them
+(`crates/adam-a2a/tests/rpc_conformance.rs`).
+
+| A2A method | Procedure | Answer |
+|---|---|---|
+| `SendMessage` | `sendMessage` | `SendMessageResult` (`task` or `message`) |
+| `SendStreamingMessage` | `sendStreamingMessage` (`@stream`) | `StreamEvent[]` |
+| `GetTask`, `ListTasks`, `CancelTask` | `getTask`, `listTasks`, `cancelTask` | `Task`, `TaskList`, `Task` |
+| `SubscribeToTask` | `subscribeToTask` (`@stream`) | `StreamEvent[]` |
+| the four push-config methods | `createPushConfig`, `getPushConfig`, `listPushConfigs`, `deletePushConfig` | `PushConfig`, `PushConfig`, `PushConfigList`, `Deleted` |
+| `GetExtendedAgentCard` | `getAgentCard` | `AgentCardResult`: the extended card, or the public card when the agent has no extended one |
+
+* **Values.** The A2A objects keep A2A's names (`messageId`, `contextId`, `TASK_STATE_*`, `ROLE_*`). The ids, the role, the state and the
+  requests' own members are typed. The deep open members ride as `Json`, as the JSON binding writes them: the `parts` of a message, the
+  `artifacts` and `history` of a task, the two event objects of a stream (`statusUpdate`, `artifactUpdate`), the `metadata` of
+  everything and the card. Extensions (`agent-mode/v1`, `prompt-statement/v1`, `approval/v1`) ride inside unchanged. A list that is
+  absent in A2A (`extensions`, `referenceTaskIds`, `acceptedOutputModes`) is empty in the schema.
+* **Every input starts with five members**: `caller` (`sub`, `device`, `kind`), `thread`, `iat` (seconds), `envelope` (`user`, `binding`;
+  optional) and `extensions` (what the `A2A-Extensions` header says on the other bindings). They say who asks.
+* **Errors** keep the A2A message and map the code to a CrateStack error: not found (`-32001`), conflict (`-32002`, `-32004`), bad request
+  (invalid params and the other client errors), internal.
+* **The client.** With the feature `client`, `adam_a2a::rpc::client` is the generated client and `adam_a2a::signed` the transport that
+  signs each call with the caller's leaf and reads the answer form. `adam_a2a::rpc::convert` turns SDK values (`a2a-lf`) into the schema's
+  and back.
 
 ## The document, as a file
 

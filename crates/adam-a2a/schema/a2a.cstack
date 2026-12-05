@@ -1,0 +1,296 @@
+// The A2A 1.0 methods as CrateStack procedures (adam-rs ADR 0108).
+//
+// One schema serves both sides: `adam-a2a` generates the server from it (`include_server_schema!`, behind the
+// `server` feature) and the client (`include_client_schema!`, behind the `client` feature). The calls are
+// `POST /rpc/procedure.<name>`, carried on the compact signed wire; a `@stream` procedure answers a CBOR sequence.
+//
+// How the A2A values are modelled
+// -------------------------------
+// The A2A object model has deep open members: the parts of a message, the metadata of everything, the artifacts of a
+// task, the two event objects of a stream and the agent card. Those ride as `Json`, exactly as the A2A JSON binding
+// writes them (ProtoJSON names, `TASK_STATE_*` and `ROLE_*` words), so an extension (`agent-mode/v1`,
+// `prompt-statement/v1`, `approval/v1`, ...) travels inside unchanged and a new member of a part never needs a new
+// schema. The envelope of each object (ids, role, state, the requests' own members) is typed. A state or a role is a
+// `String` holding the A2A word, so a word that A2A adds later is not a schema change.
+//
+// What every call carries (adam-rs ADR 0110)
+// ------------------------------------------
+// Every input has the same five leading members:
+//   caller      the orchestrator's stamp of the person: `sub`, `device`, `kind` (as the edge stamped them);
+//   thread      the conversation the call belongs to;
+//   iat         when the stamp was made, seconds since the epoch;
+//   envelope    the person's own signed prompt and its binding, when the call has them;
+//   extensions  the A2A extensions the call activates (the `A2A-Extensions` header of the other bindings).
+// With `identity.mode: stamp` the agent reads the person from `caller`; with `identity.mode: envelope` it reads the
+// person from the envelope. See `docs/reference/a2a-server.md`.
+
+transport rpc
+
+datasource db {
+  provider = "none"
+}
+
+// What the host's AuthProvider puts in the context of a verified call: the person (`sub`) and the
+// extensions the call activated.
+auth Caller {
+  sub String
+}
+
+// ---- What every call carries -------------------------------------------------------------------------------
+
+// The person the orchestrator vouches for. `kind` is the kind of device the edge saw: `phone`, `desktop`, `web`.
+type CallerStamp {
+  sub String
+  device String
+  kind String
+}
+
+// The person's own signed prompt, made on their device (the `prompt-statement/v1` pair): `user` is the
+// base64url `COSE_Sign1`, `binding` the base64url CBOR of what its payload `p` is the hash of.
+type Envelope {
+  user String
+  binding String
+}
+
+// ---- A2A values --------------------------------------------------------------------------------------------
+
+// `parts` is the A2A `parts` array as JSON (a part is `{"text": ...}`, `{"raw": "<base64>"}`, `{"url": ...}` or
+// `{"data": ...}` with `filename`, `mediaType` and `metadata`).
+type Message {
+  messageId String
+  contextId String?
+  taskId String?
+  role String
+  parts Json
+  metadata Json?
+  extensions String[]
+  referenceTaskIds String[]
+}
+
+type TaskStatus {
+  state String
+  message Message?
+  timestamp String?
+}
+
+// `artifacts` and `history` are the A2A arrays as JSON, so an empty array and an absent member stay two things. A list
+// member of the typed objects (`extensions`, `referenceTaskIds`, `acceptedOutputModes`) is empty when absent.
+type Task {
+  id String
+  contextId String
+  status TaskStatus
+  artifacts Json?
+  history Json?
+  metadata Json?
+}
+
+type PushAuthentication {
+  scheme String
+  credentials String?
+}
+
+type PushConfig {
+  url String
+  id String?
+  taskId String?
+  token String?
+  authentication PushAuthentication?
+  tenant String?
+}
+
+type SendConfiguration {
+  acceptedOutputModes String[]
+  taskPushNotificationConfig PushConfig?
+  historyLength Int?
+  returnImmediately Boolean?
+}
+
+// ---- Inputs ------------------------------------------------------------------------------------------------
+
+type SendMessageInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  message Message
+  configuration SendConfiguration?
+  metadata Json?
+  tenant String?
+}
+
+type GetTaskInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  id String
+  historyLength Int?
+  tenant String?
+}
+
+type ListTasksInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  contextId String?
+  status String?
+  pageSize Int?
+  pageToken String?
+  historyLength Int?
+  statusTimestampAfter String?
+  includeArtifacts Boolean?
+  tenant String?
+}
+
+type CancelTaskInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  id String
+  metadata Json?
+  tenant String?
+}
+
+type SubscribeToTaskInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  id String
+  tenant String?
+}
+
+type CreatePushConfigInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  config PushConfig
+}
+
+type GetPushConfigInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  taskId String
+  id String
+  tenant String?
+}
+
+type ListPushConfigsInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  taskId String
+  pageSize Int?
+  pageToken String?
+  tenant String?
+}
+
+type DeletePushConfigInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  taskId String
+  id String
+  tenant String?
+}
+
+type GetAgentCardInput {
+  caller CallerStamp
+  thread String
+  iat Int
+  envelope Envelope?
+  extensions String[]
+  tenant String?
+}
+
+// ---- Results -----------------------------------------------------------------------------------------------
+
+// A2A's `SendMessageResponse`: a `task` or a `message`, one of them.
+type SendMessageResult {
+  task Task?
+  message Message?
+}
+
+// A2A's `StreamResponse`: exactly one member is set. `statusUpdate` and `artifactUpdate` are the A2A event objects as
+// JSON.
+type StreamEvent {
+  task Task?
+  message Message?
+  statusUpdate Json?
+  artifactUpdate Json?
+}
+
+type TaskList {
+  tasks Task[]
+  nextPageToken String
+  pageSize Int
+  totalSize Int
+}
+
+type PushConfigList {
+  configs PushConfig[]
+  nextPageToken String?
+}
+
+// A2A's delete answers nothing; a procedure answers a value.
+type Deleted {
+  deleted Boolean
+}
+
+// The agent card as the A2A JSON binding writes it.
+type AgentCardResult {
+  card Json
+}
+
+// ---- Procedures --------------------------------------------------------------------------------------------
+
+mutation procedure sendMessage(args: SendMessageInput): SendMessageResult
+  @allow(auth() != null)
+
+mutation procedure sendStreamingMessage(args: SendMessageInput): StreamEvent[]
+  @allow(auth() != null)
+  @stream
+
+procedure getTask(args: GetTaskInput): Task
+  @allow(auth() != null)
+
+procedure listTasks(args: ListTasksInput): TaskList
+  @allow(auth() != null)
+
+mutation procedure cancelTask(args: CancelTaskInput): Task
+  @allow(auth() != null)
+
+procedure subscribeToTask(args: SubscribeToTaskInput): StreamEvent[]
+  @allow(auth() != null)
+  @stream
+
+mutation procedure createPushConfig(args: CreatePushConfigInput): PushConfig
+  @allow(auth() != null)
+
+procedure getPushConfig(args: GetPushConfigInput): PushConfig
+  @allow(auth() != null)
+
+procedure listPushConfigs(args: ListPushConfigsInput): PushConfigList
+  @allow(auth() != null)
+
+mutation procedure deletePushConfig(args: DeletePushConfigInput): Deleted
+  @allow(auth() != null)
+
+procedure getAgentCard(args: GetAgentCardInput): AgentCardResult
+  @allow(auth() != null)

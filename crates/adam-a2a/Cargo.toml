@@ -23,7 +23,21 @@ server = [
   "dep:memchr",
   "dep:subtle",
   "dep:uuid",
+  "dep:cratestack",
+  "dep:adam-cose-stream",
+  "dep:adam-request-verify",
+  "dep:bytes",
   "tokio/net",
+]
+# The generated client of `schema/a2a.cstack` and the signing transport that carries it on the compact signed wire (ADR 0108),
+# for a caller of an in-house agent (the orchestrator, another agent). It needs no server.
+client = [
+  "dep:cratestack",
+  "dep:adam-cose-stream",
+  "dep:adam-leaf",
+  "dep:bytes",
+  "dep:http",
+  "dep:reqwest",
 ]
 # Ships `InMemoryBackend`, a reference `TaskBackend` for tests (also useful to other repos' tests).
 test-util = ["dep:tokio-stream"]
@@ -31,6 +45,14 @@ test-util = ["dep:tokio-stream"]
 [dependencies]
 adam-cell.workspace = true
 adam-core.workspace = true
+# The signed wire (ADR 0108): the codec of a signed body and of an answer, the check of a signed call and the caller's leaf.
+adam-cose-stream = { workspace = true, optional = true }
+adam-leaf = { workspace = true, optional = true }
+adam-request-verify = { workspace = true, optional = true }
+# The schema's generated server and client (`schema/a2a.cstack`); the macros name it `cratestack`.
+cratestack = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
 adam-error.workspace = true
 # The reasoning vocabulary (`ReasoningEffort`, ADR 0063): one closed list of seven words, not a
 # second copy in the extension's wire.
@@ -67,10 +89,19 @@ utoipa-swagger-ui = { workspace = true, optional = true }
 [dev-dependencies]
 jiff.workspace = true
 # Turns on `test-util` for this crate's own tests.
-adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
+adam-a2a = { workspace = true, default-features = true, features = ["test-util", "client"] }
 a2a-client-lf.workspace = true
 tokio = { workspace = true }
 wiremock.workspace = true
+# The tests of the signing transport: a key and a certificate written by hand, and the files a leaf is read from.
+ring.workspace = true
+tempfile.workspace = true
+base64.workspace = true
+adam-cose-stream.workspace = true
+adam-leaf.workspace = true
+adam-request-verify = { workspace = true, features = [] }
+cratestack.workspace = true
+futures.workspace = true
 # Checks the OpenAPI document against the OpenAPI 3.1 JSON Schema, compiles its schemas, and
 # validates the examples and real responses against them.
 jsonschema.workspace = true
