@@ -67,7 +67,7 @@ let model: DynModel = Arc::new(AnthropicClient::new(AnthropicConfig::new(
 | `Message::ToolsAdded` | nothing in the messages; its tools are the suffix of `tools` (the loop sends them there) and carry `defer_loading: true` when the client has a tool search |
 | `max_output_tokens`, `temperature`, `top_p` | `max_tokens` (the default when absent), `temperature`, `top_p`. API version `2026-10-21` rejects the last two |
 | `metadata` | only its `user_id`, as `metadata.user_id`: the API takes no other member |
-| `reasoning_effort` | `output_config.effort` (`minimal` is `low`); `none` is `thinking: {"type":"disabled"}`; with a profile whose `reasoningWire` is `thinking_budget`, `thinking: {"type":"enabled","budget_tokens":n}` (refused when `n` is not below `max_tokens`). A level replaces the extra body's `thinking` |
+| `reasoning_effort` | `output_config.effort` (`minimal` is `low`); `none` is `thinking: {"type":"disabled"}`; with a profile whose `reasoningWire` is `thinking_budget`, `thinking: {"type":"enabled","budget_tokens":n}` (refused when `n` is not below `max_tokens`). A level replaces the extra body's `thinking`, except under `thinking_budget`: the wire overwrites only `thinking.type` and `thinking.budget_tokens` and keeps the object's other members (a gateway's `clear_thinking`); a `thinking` that is not an object is replaced |
 | `prompt_cache_key` | not sent: the API has none |
 
 **Cache order and breakpoints.** The cache prefix is tools, then system, then messages. With the
