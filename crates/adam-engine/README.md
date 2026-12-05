@@ -101,7 +101,7 @@ re-exports them:
 |---|---|
 | [`adam-a2a-runtime`](../adam-a2a-runtime/README.md), [`adam-a2a`](../adam-a2a/README.md) | `push`, and `server`: the backend port and the A2A types are data here |
 | [`adam-ui`](../adam-ui/README.md) | `thread-tools`: `Ui::embedded` and `Ui::screen` |
-| [`adam-assembly`](../adam-assembly/README.md) | `remote`: no remote (`a2a:`) subagents, so no A2A client, HTTP client or TLS; `bind` refuses one with `Error::RemoteNotEnabled` ([Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)) |
+| [`adam-assembly`](../adam-assembly/README.md) | `remote` (and `mcp`, unless the engine's feature `mcp` is on): no remote (`a2a:`) subagents, so no A2A client, HTTP client or TLS; `bind` refuses one with `Error::RemoteNotEnabled` ([Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)) |
 | [`adam-runtime`](../adam-runtime/README.md), [`adam-llm-agent`](../adam-llm-agent/README.md), [`adam-core`](../adam-core/README.md), [`adam-agent-fs`](../adam-agent-fs/README.md), [`adam-model`](../adam-model/README.md), [`adam-error`](../adam-error/README.md), [`adam-budget`](../adam-budget/README.md), [`adam-device-state`](../adam-device-state/README.md), [`adam-code-tools`](../adam-code-tools/README.md), [`adam-schedule`](../adam-schedule/README.md), [`adam-macros`](../adam-macros/README.md) (`#[tool]`, only the proc-macro crate: `proc-macro2`, `quote`, `syn`) | nothing: they have no server parts |
 
 It also depends on `a2a-lf` (the A2A types, data only: ADR 0047's confirmed decision 1), `tokio` (`rt`, `sync`,
@@ -110,9 +110,30 @@ withheld file says), `thiserror`, `uuid` and `tracing` (a firing whose state can
 `firings` with a warning, as `list` leaves out a task). `adam-llm-agent` is taken with the feature `schema`
 (`schemars` for `#[tool]`'s `JsonSchema` derive), which is otherwise opt-in.
 
+## MCP servers (feature `mcp`)
+
+An agent whose files name MCP servers (`mcp.json`, a local subagent's too) runs only when the host allows them:
+
+```rust
+let policy = adam_engine::adam_mcp::McpPolicy::default().allow_stdio(true);   // what MCP_ALLOW_* sets in adam-agent
+let engine = Engine::builder(store, agent, model, "m").secrets(secrets).mcp_policy(policy).start().await?;
+```
+
+* **Same rules as the servers.** `EngineBuilder::mcp_policy` takes the `adam_mcp::McpPolicy` that `adam-agent` and
+  `adam-coder` build from `MCP_ALLOW_STDIO`, `MCP_ALLOW_INSECURE`, `MCP_ALLOW_URL_VARS`, `MCP_MAX_CALL_SECS` and the rest; the
+  engine connects with the same `AgentDef::connect_mcp`, so one implementation serves all three. The crate is re-exported as
+  `adam_engine::adam_mcp`.
+* **Fail closed.** Without `mcp_policy` (or without the feature) `start` refuses such an agent with `EngineError::Invalid`. With it,
+  a kind the policy does not allow, an unset `${VAR}` or a server that is down is `EngineError::Agent`, at `start`.
+* **Secrets** come from [`EngineBuilder::secrets`], never from files or logs. A server with `when` loads on demand through the
+  agent's `load__group__<server>` tool.
+* **Tests**: `tests/mcp.rs` (feature `mcp`, over `adam-mcp-testkit`): a call through a server with the host's secret, a kind
+  refused, a `when` server loaded on demand.
+
 ## Features and environment
 
-No Cargo features, no environment variables. The example reads `MODEL_BASE_URL`, `MODEL_API_KEY` and `MODEL` (its
+One Cargo feature, `mcp` (off by default: it brings the MCP client and its TLS, and the host's `allow_stdio` spawns processes, so
+leave it off on a phone), and no environment variables. The example reads `MODEL_BASE_URL`, `MODEL_API_KEY` and `MODEL` (its
 `main.rs`, not the engine), and `tests/resume_process.rs` reads `ADAM_ENGINE_TEST_RESUME_CHILD` and `ADAM_ENGINE_TEST_RESUME_FIXED_ID` in the child it starts.
 
 ## More

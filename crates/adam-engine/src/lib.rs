@@ -32,6 +32,10 @@
 //! `tools/embedded-deps/check.sh` fails when its tree holds an HTTP server or client, a database
 //! driver, the Kubernetes client, a TLS stack or the MCP client.
 //!
+//! **MCP servers** (feature `mcp`, off by default): [`EngineBuilder::mcp_policy`] gives the host's
+//! allowance, the policy the server surfaces build from `MCP_ALLOW_*`; without it an agent that
+//! names a server is refused at `start`.
+//!
 //! **Secrets** ([ADR 0047] decision 5): an embedded agent reads none of the person's environment.
 //! [`default_secrets`] refuses every name, and a host that has secrets for the agent's files gives
 //! a source of its own ([`EngineBuilder::secrets`]).
@@ -48,6 +52,8 @@ pub use adam_core;
 pub use adam_device_state;
 pub use adam_error;
 pub use adam_llm_agent;
+#[cfg(feature = "mcp")]
+pub use adam_mcp;
 pub use adam_model;
 pub use adam_runtime;
 pub use adam_schedule;

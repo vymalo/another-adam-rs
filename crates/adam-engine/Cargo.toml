@@ -8,6 +8,12 @@ repository.workspace = true
 readme = "README.md"
 rust-version.workspace = true
 
+[features]
+# The agent's MCP servers (`EngineBuilder::mcp_policy`): the MCP client, and with the host's
+# `allow_stdio` the spawning of local processes. Off by default, so the embedded set (no MCP client)
+# and a phone build are unchanged; the host's policy, not the agent's files, allows each kind.
+mcp = ["adam-assembly/mcp", "dep:adam-mcp"]
+
 # The embedded set (ADR 0047 decision 2): every crate below with its server parts turned off.
 # tools/embedded-deps/check.sh fails when this tree holds an HTTP server or client, a database
 # driver, the Kubernetes client, a TLS stack or the MCP client.
@@ -26,6 +32,8 @@ adam-assembly = { workspace = true, features = ["sessions"] }
 # `#[tool]` for the local agent's tools (`adam-engine::local_agent`). The macro brings no HTTP or
 # TLS; its only deps are `proc-macro2`, `quote` and `syn`.
 adam-macros = { workspace = true }
+# `McpPolicy`, only with the feature `mcp` (`EngineBuilder::mcp_policy`).
+adam-mcp = { workspace = true, optional = true }
 adam-budget.workspace = true
 adam-core.workspace = true
 adam-device-state.workspace = true
@@ -48,6 +56,8 @@ uuid.workspace = true
 # embedded check (normal dependencies) never sees them.
 [dev-dependencies]
 adam-admission-local.workspace = true
+# The scripted MCP server of `tests/mcp.rs` (feature `mcp`).
+adam-mcp-testkit.workspace = true
 adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-store-testkit.workspace = true
 secrecy.workspace = true
@@ -61,3 +71,7 @@ adam-store-sqlite.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "mcp"
+required-features = ["mcp"]

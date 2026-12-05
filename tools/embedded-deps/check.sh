@@ -137,7 +137,7 @@ self_test() {
   done
   # A gate turned back on brings its crates back: the features are what keeps them out.
   cp "$backup/Cargo.toml" "$manifest"
-  for gate in adam-ui/thread-tools:rmcp adam-a2a-runtime/push:axum adam-assembly/remote:reqwest; do
+  for gate in adam-ui/thread-tools:rmcp adam-a2a-runtime/push:axum adam-assembly/remote:reqwest adam-engine/mcp:rmcp; do
     local feature=${gate%%:*} crate=${gate#*:} out
     if out=$(tree adam-engine --features "$feature" 2>&1); then
       echo "embedded-deps self-test: $feature turned on was not found" >&2

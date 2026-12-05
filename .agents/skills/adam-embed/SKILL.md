@@ -23,7 +23,8 @@ the adam crates pinned in `orchestrator/Cargo.toml`.
   or its own composition.
 * You need the process roles (`all`, `control-plane`, `worker`) and graceful shutdown that
   `adam-host` gives.
-* Not for adding a persona, MCP servers or skills to an agent: that is files (`adam-agent-folder`).
+* Not for adding a persona, MCP servers or skills to an agent: that is files (`adam-agent-folder`); an engine host
+  allows the servers (below).
 * Not for implementing a store: `adam-store-adapter`.
 
 ## Procedure
@@ -193,8 +194,13 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
 * **The worked example** is `crates/adam-engine/examples/chat` (`main.rs` builds the engine, `app.rs` is the loop a
   test drives): https://github.com/vymalo/another-adam-rs/tree/main/crates/adam-engine/examples/chat. The API and its
   refusals: https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-engine/README.md.
-* **Not yet**: MCP
-  servers and remote subagents (`start` refuses an agent that names them).
+* **MCP servers** (feature `mcp` of `adam-engine`): an agent whose files name a server runs only when the host calls
+  `EngineBuilder::mcp_policy(adam_engine::adam_mcp::McpPolicy)`, the policy `adam-agent` builds from `MCP_ALLOW_*`
+  (`allow_stdio`, `allow_insecure`, `allow_url_secrets`, timeouts, `max_call`). Without the call `start` refuses
+  (`EngineError::Invalid`); a kind the policy does not allow fails `start` (`EngineError::Agent`). `${VAR}` and
+  tokens come from `.secrets(..)`; a server with `when` loads through `load__group__<server>`. The feature is off by
+  default: it brings the MCP client, TLS and (with `allow_stdio`) process spawning, so not for a phone build.
+* **Not yet**: remote subagents (`start` refuses an agent that names them).
 
 ## Verify
 
