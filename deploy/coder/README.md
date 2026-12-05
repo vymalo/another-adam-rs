@@ -48,14 +48,36 @@ are release-please's, and move with the crates' version
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
-## Signing is the person's, not the chart's
+## Signing: the person's envelope, and the pod's own leaf
 
-adam signs no model call (the owner's decision of 2026-12-03), so the chart has no signing value. The image is one:
-`image.repository` and `image.tag`. The chart **refuses to render** the values that used to turn signing on:
-`turnSigning.*`, `externalSecrets.properties.turnSigningKey`, `externalSecrets.properties.turnVerifyKeys`,
-`image.signedRepository`, and a `TURN_SIGNING_*`, `TURN_VERIFY_*` or `RUN_CERT_*` variable in `config.extraEnv`. A
-deployment that set none of them renders the same manifests as before. The person's signature reaches the model
-gateway as two headers, taken from the message (see [the model calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#model-calls-carry-the-persons-signature-not-adams)).
+The image is one: `image.repository` and `image.tag`. The chart **refuses to render** the values that used to turn the
+old model-call signing on: `turnSigning.*`, `externalSecrets.properties.turnSigningKey`,
+`externalSecrets.properties.turnVerifyKeys`, `image.signedRepository`, and a `TURN_SIGNING_*`, `TURN_VERIFY_*` or
+`RUN_CERT_*` variable in `config.extraEnv`. The person's signature reaches the model gateway as two headers, taken from
+the message (see [the model calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)).
+
+The pod can also hold a signing leaf of its own (adam ADR 0109), which signs its model calls in process. It is off by
+default, so a render without it does not move:
+
+| Value | Default | What it does |
+|---|---|---|
+| `leaf.enabled` | `false` | on: the pod projects a service-account token for the issuer, the coder gets `LEAF_SOURCE=issuer`, and its readiness probe is `GET /readyz` |
+| `leaf.issuerUrl` | `""` | the issuer's in-cluster address, an absolute `http` or `https` URL; **required** when `leaf.enabled` (the chart names no default) |
+| `leaf.audience` | `another-idp` | the issuer's name, the audience of the projected token and `LEAF_ISSUER_AUDIENCE` |
+
+With `leaf.enabled` the chart renders `LEAF_SOURCE`, `LEAF_ISSUER_URL`, `LEAF_ISSUER_AUDIENCE` and `LEAF_TOKEN_PATH`
+(`/var/run/secrets/another/issuer/token`) into `adam.yaml`, on every role. It adds a projected volume `leaf-token`
+(`serviceAccountToken`, the audience above, `expirationSeconds: 600`) mounted read-only in the coder container alone, and
+leaves `automountServiceAccountToken: false` as it is. The key is made in the coder's memory: no key, no chain and no key
+variable is rendered, and `config.extraEnv` may not set a `LEAF_*` variable then. Readiness follows the leaf: `/readyz` is 503
+until the first leaf and again when the last one ended; liveness and startup stay on `/healthz`.
+
+The issuer allows a leaf by the pod's ServiceAccount, so each pod that holds one runs as a ServiceAccount of its own: the
+chart makes `<release>` for the coder pod (with run pods on, the one run pods already make) and, with `topology: split`,
+`<release>-front` for the front. Name those in the issuer's allow-list. With the leaf on, `MODEL_AUTH` is `leaf` unless
+`config.modelAuth` says otherwise (`key`, `device` and `injector` stay), and `MODEL_API_KEY` must be empty: set that
+property's value in AWS to an empty string, as for `device` and `injector`. `config.modelAuth=leaf` without `leaf.enabled` is
+refused. `tests/render-check.sh` checks all of this.
 
 ## Where a run's commands run
 

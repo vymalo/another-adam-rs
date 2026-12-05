@@ -18,6 +18,7 @@ aws-lc = ["reqwest/rustls", "rustls/aws_lc_rs"]
 adam-error.workspace = true
 adam-model.workspace = true
 bytes.workspace = true
+ciborium.workspace = true
 futures.workspace = true
 httpdate.workspace = true
 memchr.workspace = true

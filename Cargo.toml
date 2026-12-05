@@ -78,6 +78,11 @@ adam-store-testkit = { path = "crates/adam-store-testkit", version = "0.16.0" } 
 adam-ui = { path = "crates/adam-ui", version = "0.16.0", default-features = false } # x-release-please-version
 adam-workspace = { path = "crates/adam-workspace", version = "0.16.0", default-features = false } # x-release-please-version
 
+# The public stream repository (ADR 0109): the codec of a signed request and the workload's own signing leaf.
+# Pinned to the merge commit of vaam-apps/adam-stream#10.
+adam-cose-stream = { version = "2.0.0", git = "https://github.com/vaam-apps/adam-stream", rev = "4327915721374dfc439d41c64ecb6f976fff803c" }
+adam-leaf = { version = "0.1.0", git = "https://github.com/vaam-apps/adam-stream", rev = "4327915721374dfc439d41c64ecb6f976fff803c" }
+
 a2a-client-lf = "0.2"
 a2a-lf = "0.3"
 a2a-server-lf = "0.4"
@@ -94,6 +99,8 @@ axum = "0.8"
 base64 = "0.22"
 # A model request body sent twice (a retry after a 401, ADR 0058) without a copy; already in the tree under reqwest.
 bytes = "1"
+# The signed wire's refusal is CBOR (adam-model-http reads its code); already in the tree under adam-cose-stream.
+ciborium = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", default-features = false, features = ["std", "derive"] }
 # The turn signature of ADR 0068 (adam-core): pure Rust, so the engine's tree, which may hold no C crypto
@@ -159,6 +166,8 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls-no-p
 rusqlite = { version = ">=0.38, <0.42", default-features = false, features = ["bundled", "cache", "trace"] }
 # The process-wide TLS provider (adam-env-kubernetes): kube builds its TLS configuration with it, and a binary whose tree enables both providers
 # (the coder's does) has to name one. Already in the tree under rustls.
+# The tests of the leaf (adam-service) make a key and a certificate; already in the tree under adam-leaf.
+ring = "0.17"
 rustix = { version = "1", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["std"] }
 # Reads the PEM of a GitHub App's private key (adam-workspace): already in the tree under rustls.

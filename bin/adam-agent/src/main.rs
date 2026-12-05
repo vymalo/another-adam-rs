@@ -38,6 +38,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// configuration file is read against.
 #[tokio::main]
 async fn main() -> ExitCode {
+    // First, for every profile and before the leaf's key is made (ADR 0109 decision 2): no core file, and no
+    // child of this user reads the process's memory or environment. Logged once the logger exists.
+    let dumps = adam_service::harden::forbid_dumps();
     // `--config <path>` comes off the command line first, wherever it stands.
     let (flag, args) = match adam_service::settings::take_config_flag(std::env::args_os().skip(1)) {
         Ok(taken) => taken,
@@ -64,14 +67,18 @@ async fn main() -> ExitCode {
         return code;
     }
     match profile.tools {
-        ToolBundle::Builtin => chat(flag, args).await,
-        ToolBundle::Coder => adam_coder::run_profile(flag, args).await,
+        ToolBundle::Builtin => chat(flag, args, dumps).await,
+        ToolBundle::Coder => adam_coder::run_profile(flag, args, dumps).await,
     }
 }
 
 /// The `chat` profile as one process: serve the folder `ADAM_AGENT_DIR` names, or write its runs
 /// (`export`), or answer `config`.
-async fn chat(flag: Option<String>, args: Vec<std::ffi::OsString>) -> ExitCode {
+async fn chat(
+    flag: Option<String>,
+    args: Vec<std::ffi::OsString>,
+    dumps: adam_service::harden::Dumps,
+) -> ExitCode {
     // `adam-agent config print|check` reads the configuration and answers; it starts nothing.
     if let Some(parsed) = adam_service::config_cmd::parse(&args) {
         return config_command(parsed, flag.as_deref());
@@ -108,9 +115,9 @@ async fn chat(flag: Option<String>, args: Vec<std::ffi::OsString>) -> ExitCode {
         ),
     };
 
-    // Before anything else is read: a same-user child (an MCP server's command) cannot read this
-    // process's `/proc/<pid>/environ`, where the model key and the database URL are.
-    adam_service::harden::make_non_dumpable();
+    // Done first thing in `main`: a same-user child (an MCP server's command) cannot read this process's
+    // `/proc/<pid>/environ` or its memory, where the model key, the database URL and the leaf's key are.
+    dumps.log();
 
     if let Some(args) = export {
         return export_runs(args, &settings).await;

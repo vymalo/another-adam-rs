@@ -175,7 +175,8 @@ pub const KEYS: &[Key] = &[
         "MODEL_ANTHROPIC_VERSION",
         Kind::String,
     ),
-    k("model.auth", "MODEL_AUTH", Kind::String).default_value("key"),
+    // No default: `leaf` when `LEAF_SOURCE` is set, else `key`.
+    k("model.auth", "MODEL_AUTH", Kind::String),
     k("model.ca_file", "MODEL_CA_FILE", Kind::String),
     // Whole seconds, or a number with `s`, `m`, `h` or `d`: a string.
     k("model.park_limit", "MODEL_PARK_LIMIT", Kind::String).default_value("24h"),
@@ -287,6 +288,15 @@ pub const KEYS: &[Key] = &[
     k("mcp.allow_insecure", "MCP_ALLOW_INSECURE", Kind::Bool).default_value("false"),
     k("mcp.allow_url_vars", "MCP_ALLOW_URL_VARS", Kind::Bool).default_value("false"),
     k("mcp.max_call_secs", "MCP_MAX_CALL_SECS", Kind::Int).default_value("900"),
+    // The process's own leaf (ADR 0109): where it comes from, read by every profile. The issuer's address has no
+    // default: the chart names it, and `LEAF_SOURCE=none` is a local run.
+    k("leaf.source", "LEAF_SOURCE", Kind::String).default_value("none"),
+    k("leaf.issuer.url", "LEAF_ISSUER_URL", Kind::String),
+    k("leaf.issuer.audience", "LEAF_ISSUER_AUDIENCE", Kind::String).default_value("another-idp"),
+    k("leaf.token_path", "LEAF_TOKEN_PATH", Kind::String)
+        .default_value("/var/run/secrets/another/issuer/token"),
+    k("leaf.chain_file", "LEAF_CHAIN_FILE", Kind::String),
+    k("leaf.key_file", "LEAF_KEY_FILE", Kind::String),
     // Logs and traces. A blank `RUST_LOG` is a value (the empty filter), as it always was.
     k("log.filter", "RUST_LOG", Kind::String).allow_empty(),
     k("otel.endpoint", "OTEL_EXPORTER_OTLP_ENDPOINT", Kind::String),

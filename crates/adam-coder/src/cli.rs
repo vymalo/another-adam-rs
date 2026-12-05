@@ -23,8 +23,12 @@ use anyhow::Context as _;
 /// the process's secrets, written by the same logger as everything else.
 ///
 /// `flag` is the `--config` path and `args` the other arguments, as `adam-agent` took them off the
-/// command line.
-pub async fn run_profile(flag: Option<String>, args: Vec<std::ffi::OsString>) -> ExitCode {
+/// command line. `dumps` is what `adam-agent` made of the dump setting, first thing in `main`.
+pub async fn run_profile(
+    flag: Option<String>,
+    args: Vec<std::ffi::OsString>,
+    dumps: adam_service::harden::Dumps,
+) -> ExitCode {
     // `adam-agent config print|check` reads the configuration and answers; it starts nothing.
     if let Some(parsed) = adam_service::config_cmd::parse(&args) {
         return config_command(parsed, flag.as_deref());
@@ -58,7 +62,8 @@ pub async fn run_profile(flag: Option<String>, args: Vec<std::ffi::OsString>) ->
         ),
     };
 
-    adam_service::harden::make_non_dumpable();
+    // Done first thing in `adam-agent`'s `main`; said now that the logger exists.
+    dumps.log();
 
     if let Some(args) = export {
         return export_runs(args, &settings).await;

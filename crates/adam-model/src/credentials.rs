@@ -26,6 +26,9 @@ pub struct CredentialRequest<'a> {
     pub method: &'a str,
     /// The full URL the call goes to, query included (a proof bound to the request needs it).
     pub url: &'a str,
+    /// The `Content-Type` of the body as the caller built it (`application/json`), which a provider
+    /// that signs the body names as the type of the bytes it signs.
+    pub content_type: &'a str,
     /// `0` for the first try, `1` for the one retry after [`AfterRejection::Retry`].
     pub attempt: u32,
     /// The root run the call belongs to ([`ModelRequest::run`](crate::ModelRequest::run)), when the
@@ -47,6 +50,7 @@ impl fmt::Debug for CredentialRequest<'_> {
         f.debug_struct("CredentialRequest")
             .field("method", &self.method)
             .field("url", &self.url)
+            .field("content_type", &self.content_type)
             .field("attempt", &self.attempt)
             .field("run", &self.run)
             .field("prompt_statement", &self.prompt_statement)
@@ -188,9 +192,56 @@ pub const MODEL_LOCKED_SLUG: &str = "model_locked";
 /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const OVER_LIMIT_SLUG: &str = "over_limit";
 
+/// The gateway's code for a model whose output cannot be used (tool-call arguments that are not valid
+/// JSON): [`ModelError::OutputInvalid`], never a park and never sent again unchanged.
+pub const MODEL_OUTPUT_INVALID_SLUG: &str = "model_output_invalid";
+
 /// The headers of one call. Names are plain; values are secrets, never shown by `Debug`.
 #[derive(Default, Clone)]
-pub struct CredentialHeaders(Vec<(String, SecretString)>);
+pub struct CredentialHeaders {
+    headers: Vec<(String, SecretString)>,
+    body: Option<SignedBody>,
+}
+
+/// A body a provider sent in place of the caller's: the caller's bytes inside a signature (ADR 0109),
+/// with the `Content-Type` that says so. Its bytes are the request's, so `Debug` shows the length only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignedBody {
+    content_type: String,
+    bytes: Vec<u8>,
+}
+
+impl SignedBody {
+    /// `bytes`, sent as `content_type`.
+    #[must_use]
+    pub fn new(content_type: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self {
+            content_type: content_type.into(),
+            bytes,
+        }
+    }
+
+    /// The `Content-Type` of the call.
+    #[must_use]
+    pub fn content_type(&self) -> &str {
+        &self.content_type
+    }
+
+    /// The bytes to send.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl fmt::Debug for SignedBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedBody")
+            .field("content_type", &self.content_type)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
 
 impl CredentialHeaders {
     /// No header: the call goes out without credentials (a local server).
@@ -212,27 +263,42 @@ impl CredentialHeaders {
     #[must_use]
     pub fn with(mut self, name: impl Into<String>, value: SecretString) -> Self {
         let name = name.into();
-        self.0.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
-        self.0.push((name, value));
+        self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+        self.headers.push((name, value));
         self
+    }
+
+    /// The same headers, and `body` sent in place of the caller's bytes with its own `Content-Type`:
+    /// a provider that signs the body returns the signed bytes (ADR 0109). The client sends exactly
+    /// these bytes, so what the provider signed is what goes out.
+    #[must_use]
+    pub fn with_body(mut self, body: SignedBody) -> Self {
+        self.body = Some(body);
+        self
+    }
+
+    /// The body to send instead of the caller's, when the provider made one.
+    #[must_use]
+    pub fn body(&self) -> Option<&SignedBody> {
+        self.body.as_ref()
     }
 
     /// The headers, in the order they were added.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &SecretString)> {
-        self.0.iter().map(|(n, v)| (n.as_str(), v))
+        self.headers.iter().map(|(n, v)| (n.as_str(), v))
     }
 
     /// Whether there is no header.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.headers.is_empty()
     }
 }
 
 impl fmt::Debug for CredentialHeaders {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.0.iter().map(|(n, _)| n))
+            .entries(self.headers.iter().map(|(n, _)| n))
             .finish()
     }
 }
@@ -572,6 +638,7 @@ mod tests {
             run: None,
             prompt_statement: None,
             body: b"",
+            content_type: "application/json",
         }
     }
 

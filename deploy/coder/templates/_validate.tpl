@@ -517,11 +517,34 @@ from service.yaml, which every render contains, so they always run.
 {{- end -}}
 {{- /* config.modelAuth: MODEL_AUTH, a string, one of key, device or injector (the binary folds case but not whitespace; the chart normalises before rendering). */ -}}
 {{- if not (kindIs "string" .Values.config.modelAuth) -}}
-{{- fail (printf "config.modelAuth must be a string: key, device or injector, or empty for the binary's default (key); got %q" (toString .Values.config.modelAuth)) -}}
+{{- fail (printf "config.modelAuth must be a string: key, device, injector or leaf, or empty for the binary's default (leaf with leaf.enabled, else key); got %q" (toString .Values.config.modelAuth)) -}}
 {{- end -}}
 {{- $modelAuth := include "coder.modelAuth" . -}}
-{{- if not (has $modelAuth (list "" "key" "device" "injector")) -}}
-{{- fail (printf "config.modelAuth must be key, device or injector (or empty for the binary's default, key), got %q" $modelAuth) -}}
+{{- if not (has $modelAuth (list "" "key" "device" "injector" "leaf")) -}}
+{{- fail (printf "config.modelAuth must be key, device, injector or leaf (or empty for the binary's default, leaf with leaf.enabled, else key), got %q" $modelAuth) -}}
+{{- end -}}
+{{- /* leaf (adam ADR 0109): the process's own signing leaf. */ -}}
+{{- if not (kindIs "bool" .Values.leaf.enabled) -}}
+{{- fail (printf "leaf.enabled must be true or false, got %q" (toString .Values.leaf.enabled)) -}}
+{{- end -}}
+{{- if .Values.leaf.enabled -}}
+{{- if not (kindIs "string" .Values.leaf.issuerUrl) -}}
+{{- fail "leaf.issuerUrl must be a string: the issuer's in-cluster address" -}}
+{{- end -}}
+{{- if not (regexMatch "^https?://[^/\\s]+" (.Values.leaf.issuerUrl | trim)) -}}
+{{- fail "leaf.issuerUrl is required with leaf.enabled: the issuer's in-cluster address, an absolute http or https URL (the chart names no default)" -}}
+{{- end -}}
+{{- if or (not (kindIs "string" .Values.leaf.audience)) (not (trim .Values.leaf.audience)) -}}
+{{- fail "leaf.audience must be the issuer's name, a non-empty string (the audience of the projected token)" -}}
+{{- end -}}
+{{- range $name := list "LEAF_SOURCE" "LEAF_ISSUER_URL" "LEAF_ISSUER_AUDIENCE" "LEAF_TOKEN_PATH" "LEAF_CHAIN_FILE" "LEAF_KEY_FILE" -}}
+{{- if hasKey $.Values.config.extraEnv $name -}}
+{{- fail (printf "leaf.enabled is set and config.extraEnv sets %s: set the leaf values (the chart renders the LEAF_* variables from them, and the key never goes in the environment)" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $modelAuth "leaf") (not .Values.leaf.enabled) -}}
+{{- fail "config.modelAuth=leaf needs leaf.enabled=true: the process signs with a leaf it gets from the issuer (the coder exits 78 without a leaf source)" -}}
 {{- end -}}
 {{- if and $modelAuth (hasKey .Values.config.extraEnv "MODEL_AUTH") -}}
 {{- fail "config.modelAuth is set and config.extraEnv sets MODEL_AUTH: set one (the chart renders MODEL_AUTH from the value)" -}}

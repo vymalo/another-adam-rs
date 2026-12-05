@@ -36,6 +36,9 @@ pub async fn serve(
 ) -> Result<(), AgentError> {
     // The files first, for every role and before anything connects.
     let mut folder = folder::load(&config.agent_dir)?;
+    // The process's own leaf (ADR 0109): asked for at once, so it is there by the first run; the model
+    // client signs with it and `/readyz` follows it.
+    let signing = adam_service::Signing::start(&config.service.leaf)?;
     folder::log(&folder);
 
     // The extra MCP servers `ADAM_EXTRA_MCP_FILE` names are added to the folder's own, by the
@@ -101,7 +104,12 @@ pub async fn serve(
             // client is built or any MCP server connects (the memory's folder is opened earlier,
             // by `for_workers`). The assembly gives the set to the root and its subagents.
             hooks: hooks_of(&config, folder.def.name())?,
-            model: worker.model.client().map_err(AgentError::Model)?,
+            model: worker
+                .model
+                .clone()
+                .with_signing(signing.clone())
+                .client()
+                .map_err(AgentError::Model)?,
             alias: &worker.model.alias,
             profiles: worker.model.profiles.clone(),
             mcp: worker.mcp.policy(),
@@ -110,10 +118,10 @@ pub async fn serve(
             // process (the configuration's and the environment's) are scrubbed from both.
             step_io: redact::step_io_named(&config, redact::process_vars(), &named_vars),
             max_parallel: settings.max_parallel_tool_calls,
-            // A refused model call parks the run (ADR 0067); behind the injector, so does a gateway
-            // that cannot be reached.
+            // A refused model call parks the run (ADR 0067); behind the injector or a gateway that
+            // checks the process's own leaf, so does a gateway that cannot be reached.
             parking: ModelParking::new(worker.model.park_limit)
-                .when_unreachable(worker.model.injected_run),
+                .when_unreachable(worker.model.parks_when_unreachable()),
             switch_confirm: worker.model.switch_confirm,
             urgency: worker.model.urgency,
         }),
@@ -134,7 +142,7 @@ pub async fn serve(
         }
         _ => None,
     };
-    let agents = agents(folder.def, card, parts).await?;
+    let agents = agents(folder.def, card, parts).await?.signing(signing);
     let agents = match promotion {
         Some(run) => adam_service::with_promotion(agents, run),
         None => agents,
