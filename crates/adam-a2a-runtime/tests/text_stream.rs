@@ -520,7 +520,7 @@ async fn over_http(rig: &Rig, header: Option<&str>) -> (String, Vec<Value>) {
         "0.1.0",
     )
     .with_extension(ExtensionConfig::text_stream());
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::AllowAnonymous,

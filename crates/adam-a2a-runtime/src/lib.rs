@@ -14,7 +14,7 @@
 //!     .build();
 //! let backend = RuntimeTaskBackend::new(runtime.clone(), events, "my-agent");
 //! let card = AgentCardConfig::new("my-agent", "Does things", "http://localhost:8080/".parse().unwrap(), "0.1.0");
-//! let app = A2aServer::router(card, Arc::new(backend), AuthConfig::AllowAnonymous);
+//! let app = A2aServer::standard_router(card, Arc::new(backend), AuthConfig::AllowAnonymous);
 //! // serve `app` with axum, and run `runtime.run_worker(shutdown)` next to it
 //! # let _ = app;
 //! # }

@@ -325,8 +325,8 @@ impl Server {
         let auth = AuthConfig::BearerTokens(vec![TOKEN.to_owned().into()]);
         let card_hits = Arc::new(AtomicUsize::new(0));
         let counter = card_hits.clone();
-        let app =
-            A2aServer::router(card, Arc::new(backend), auth).layer(axum::middleware::from_fn(
+        let app = A2aServer::standard_router(card, Arc::new(backend), auth).layer(
+            axum::middleware::from_fn(
                 move |request: axum::extract::Request, next: axum::middleware::Next| {
                     let counter = counter.clone();
                     async move {
@@ -336,7 +336,8 @@ impl Server {
                         next.run(request).await
                     }
                 },
-            ));
+            ),
+        );
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
