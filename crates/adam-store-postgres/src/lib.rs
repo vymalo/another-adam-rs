@@ -61,8 +61,12 @@ mod queued;
 pub use queued::WriteQueueSettings;
 
 #[cfg(feature = "memory")]
+mod evidence;
+#[cfg(feature = "memory")]
 mod memory;
 
+#[cfg(feature = "memory")]
+pub use evidence::PgEvidence;
 #[cfg(feature = "memory")]
 pub use memory::PgMemory;
 

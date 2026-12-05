@@ -58,6 +58,10 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod evidence;
+
+pub use evidence::RedisEvidence;
+
 use adam_core::Timestamp;
 use adam_memory::{
     Audience, Lesson, LessonDraft, LessonSettings, Memory, MemoryError, MemoryResult, MemoryScope,
@@ -345,7 +349,7 @@ impl Memory for RedisMemory {
 
 /// What a Redis failure becomes: a backend error, except a `WRONGTYPE` reply on our own key,
 /// which is a value this adapter does not own the shape of, and so is corrupt.
-fn storage(error: RedisError, key: &str) -> MemoryError {
+pub(crate) fn storage(error: RedisError, key: &str) -> MemoryError {
     if error.code() == Some("WRONGTYPE") {
         MemoryError::Corrupt {
             path: key.to_owned(),
