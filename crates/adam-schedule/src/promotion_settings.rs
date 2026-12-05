@@ -110,8 +110,8 @@ impl PromotionSettings {
 }
 
 /// Read the `MEMORY_PROMOTION*` variables. `get` counts a blank value as unset. `l2` and `l1` say
-/// whether the deployment named an L2 (`MEMORY_URL`) and an L1 folder (`SI_MEMORY_DIR`), which the
-/// pass needs. `None` is `off`, the default, and also what a deployment that asked for something
+/// whether the deployment named an L2 (`MEMORY_URL`) and has an L1 (on by default, with a folder of
+/// its own, unless `SI_MEMORY=off`), which the pass needs. `None` is `off`, the default, and also what a deployment that asked for something
 /// invalid gets (the problem is in `problems`).
 ///
 /// With the pass off, no other `MEMORY_PROMOTION*` variable is read or checked.
@@ -141,7 +141,7 @@ pub fn parse_promotion(
     }
     if !l1 {
         problems.push(format!(
-            "{MEMORY_PROMOTION_ENV}={mode} needs an L1 folder: set SI_MEMORY_DIR (or unset {MEMORY_PROMOTION_ENV})"
+            "{MEMORY_PROMOTION_ENV}={mode} needs an L1, and SI_MEMORY=off turns it off: unset SI_MEMORY (or unset {MEMORY_PROMOTION_ENV})"
         ));
     }
 

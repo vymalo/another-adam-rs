@@ -178,3 +178,48 @@ async fn a_run_records_a_problem_and_recalls_it() {
         "the folder holds what was recorded"
     );
 }
+
+/// L1 is on by default: with `SI_MEMORY_DIR` unset, `serve` hands `with_si_memory` the default
+/// state directory's folder. A run records into it (it is created), and a later run, which is a
+/// restart as far as the folder goes, recalls the entry. Switched off, no folder is made.
+#[tokio::test]
+async fn l1_in_the_default_folder_survives_a_restart_and_off_makes_none() {
+    let fx = Fixture::new().await;
+    let state = tempfile::tempdir().unwrap();
+    let state_dir = state.path().join("state").display().to_string();
+    let default = adam_service::default_si_memory_dir(
+        &|name| (name == "STATE_DIRECTORY").then(|| state_dir.clone()),
+        None,
+    );
+    assert!(!default.exists(), "nothing exists before the first run");
+
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![call("c1", LOADER, json!({}))]);
+    mock.push_tool_calls(vec![call(
+        "c2",
+        "si_record",
+        json!({
+            "root_cause": "the default folder is the state directory's",
+            "remedy": "leave SI_MEMORY_DIR unset",
+            "predicted": "the entry is there after a restart"
+        }),
+    )]);
+    mock.push_text("Done.");
+    run(&fx, &mock, SiMemoryCeiling::On, Some(&default)).await;
+    assert!(default.is_dir(), "created by the first run");
+
+    let mock = Arc::new(MockModel::new());
+    mock.push_tool_calls(vec![call("c1", LOADER, json!({}))]);
+    mock.push_tool_calls(vec![call("c2", "si_recall", json!({}))]);
+    mock.push_text("Done.");
+    let requests = run(&fx, &mock, SiMemoryCeiling::On, Some(&default)).await;
+    let last = serde_json::to_string(requests.last().unwrap()).unwrap();
+    assert!(
+        last.contains("the default folder is the state directory"),
+        "recalled after the restart: {last}"
+    );
+
+    let off = state.path().join("off");
+    run(&fx, &greeting(), SiMemoryCeiling::Off, Some(&off)).await;
+    assert!(!off.exists(), "SI_MEMORY=off creates no folder");
+}

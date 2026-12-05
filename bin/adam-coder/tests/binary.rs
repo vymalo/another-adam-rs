@@ -36,6 +36,9 @@ struct Proc {
     stdout: Arc<Cell<String>>,
     stderr: Arc<Cell<String>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
+    /// The process's working directory: L1 is on by default, in `.adam` of it when no variable names a
+    /// state directory, so a test never leaves one in the source tree.
+    _cwd: tempfile::TempDir,
 }
 
 /// One folder for every test of this file that needs the shipped agent's files and no server of
@@ -99,8 +102,10 @@ fn role_env(role: &str, database_url: &str, workspace: &Path) -> Vec<(String, St
 
 impl Proc {
     fn spawn(env: &[(String, String)]) -> Self {
+        let cwd = tempfile::tempdir().expect("a working directory");
         let mut command = Command::new(env!("CARGO_BIN_EXE_adam-coder"));
         command
+            .current_dir(cwd.path())
             .env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", std::env::var("HOME").unwrap_or_default())
@@ -134,6 +139,7 @@ impl Proc {
             stdout,
             stderr,
             readers,
+            _cwd: cwd,
         }
     }
 

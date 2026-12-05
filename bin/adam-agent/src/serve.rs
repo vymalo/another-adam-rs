@@ -155,21 +155,33 @@ fn hooks_of(config: &Config, agent: &str) -> Result<HookSet, AgentError> {
 /// applied, which is whether one may be at plain `http` on another machine (a service of the same
 /// cluster: `A2A_ALLOW_INSECURE_REMOTES`).
 async fn for_workers(def: AgentDef, config: &Config) -> Result<AgentDef, adam_memory::MemoryError> {
+    for_workers_in(def, config, &|name| std::env::var(name).ok()).await
+}
+
+/// [`for_workers`] with the environment `env` (`STATE_DIRECTORY`, `XDG_STATE_HOME`) that decides
+/// where L1 lives when `SI_MEMORY_DIR` is unset, so a test never reads the process's own.
+async fn for_workers_in(
+    def: AgentDef,
+    config: &Config,
+    env: &impl Fn(&str) -> Option<String>,
+) -> Result<AgentDef, adam_memory::MemoryError> {
     let Some(worker) = &config.worker else {
         return Ok(def);
     };
     let def = def
         .allow_insecure_remotes(worker.allow_insecure_remotes)
         .si_memory_ceiling(worker.si_memory);
-    // The memory is the deployment's L1 (ADR 0081 decision 2): the folder it names, the ceiling
-    // it set, and the folder's own `si_memory:` key. No folder, or a ceiling of `off`, means the
-    // run holds none and is offered neither tool.
-    let Some(dir) = &worker.si_memory_dir else {
-        return Ok(def);
-    };
+    // The memory is the deployment's L1 (ADR 0081 decision 2): on by default, in the folder the
+    // deployment names or else the state directory's own. A ceiling of `off` or a folder whose
+    // `si_memory:` key is `off` (a chat agent's) means the run holds none and is offered neither
+    // tool, and no directory is created.
     if !def.si_memory().is_on() {
         return Ok(def);
     }
+    let dir = &worker
+        .si_memory_dir
+        .clone()
+        .unwrap_or_else(|| adam_service::default_si_memory_dir(env, Some(&config.agent_dir)));
     let secrets = crate::redact::secret_values(config, crate::redact::process_vars());
     let scrub = {
         let secrets = secrets.clone();
@@ -273,6 +285,7 @@ async fn for_workers(def: AgentDef, config: &Config) -> Result<AgentDef, adam_me
             }
         }
     };
+    tracing::info!(dir = %dir.display(), l2 = worker.memory.is_some(), "the self-improvement memory (L1) is on");
     Ok(def.si_memory_handle(handle))
 }
 
@@ -341,6 +354,145 @@ mod tests {
         assert!(matches!(error, AgentError::Folder { .. }), "{error:?}");
     }
 
+    /// The configuration of a worker over `agent`, plus `extra` variables.
+    fn worker_config(agent: &std::path::Path, extra: &[(&str, &str)]) -> Config {
+        let vars: std::collections::HashMap<String, String> = [
+            ("DATABASE_URL", "postgres://u:p@db/adam".to_owned()),
+            ("MODEL_BASE_URL", "https://gw.example/v1".to_owned()),
+            ("MODEL_API_KEY", "k".to_owned()),
+            ("MODEL", "m".to_owned()),
+            ("A2A_BEARER_TOKENS", "t".to_owned()),
+            ("PUBLIC_URL", "http://agent.svc:8080/".to_owned()),
+            ("ADAM_AGENT_DIR", agent.display().to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .chain(
+            extra
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        )
+        .collect();
+        Config::from_lookup(|k| vars.get(k).cloned()).expect("a valid configuration")
+    }
+
+    /// An agent folder whose instructions carry `frontmatter_extra` (a `si_memory:` line, or none).
+    fn agent_folder(frontmatter_extra: &str) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(tmp.path().join("agent")).expect("the folder");
+        std::fs::write(
+            tmp.path().join("agent/instructions.md"),
+            format!("---\nname: helper\ndescription: Helps.\ntools: []\n{frontmatter_extra}---\nHello.\n"),
+        )
+        .expect("the instructions");
+        tmp
+    }
+
+    /// Whether `dir` is held as an L1 folder: the folder adapter's lock refuses a second opener.
+    fn is_held(dir: &std::path::Path) -> bool {
+        matches!(
+            adam_memory::FolderSiMemory::open(
+                dir,
+                adam_memory::Settings::new(adam_memory::Scrubber::new(|t: &str| t.to_owned()))
+            ),
+            Err(adam_memory::MemoryError::Locked { .. })
+        )
+    }
+
+    /// L1 is on by default (ADR 0081, amended): with `SI_MEMORY_DIR` unset a worker opens the
+    /// state directory's `memory` folder, creating it, and holds it. `STATE_DIRECTORY` moves it,
+    /// then `XDG_STATE_HOME`; the agent's own folder is the last resort.
+    #[tokio::test]
+    async fn l1_is_on_by_default_in_the_default_state_directory() {
+        let agent = agent_folder("");
+        let def = || crate::folder::load(agent.path()).expect("the folder").def;
+        let config = worker_config(agent.path(), &[]);
+        let own = agent.path().join(".adam/memory");
+        assert!(!own.exists());
+        let held = for_workers_in(def(), &config, &|_| None)
+            .await
+            .expect("opens");
+        assert!(own.is_dir(), "created");
+        assert!(is_held(&own), "held while the agent lives");
+        drop(held);
+        assert!(!is_held(&own), "released when it is dropped");
+
+        let state = tempfile::tempdir().expect("a temporary directory");
+        let state_dir = state.path().join("lib");
+        let xdg = state.path().join("xdg");
+        let held = for_workers_in(def(), &config, &|name| match name {
+            "STATE_DIRECTORY" => Some(state_dir.display().to_string()),
+            "XDG_STATE_HOME" => Some(xdg.display().to_string()),
+            _ => None,
+        })
+        .await
+        .expect("opens");
+        assert!(is_held(&state_dir.join("memory")), "STATE_DIRECTORY wins");
+        assert!(!xdg.exists());
+        drop(held);
+        let held = for_workers_in(def(), &config, &|name| {
+            (name == "XDG_STATE_HOME").then(|| xdg.display().to_string())
+        })
+        .await
+        .expect("opens");
+        assert!(is_held(&xdg.join("adam/memory")), "then XDG_STATE_HOME");
+        drop(held);
+    }
+
+    /// The switches: `SI_MEMORY=off` and a folder whose `si_memory: off` (a chat agent's) open
+    /// nothing and create nothing, and an explicit `SI_MEMORY_DIR` still wins over the default.
+    #[tokio::test]
+    async fn l1_is_off_by_the_switch_and_for_a_chat_agent_and_the_explicit_folder_wins() {
+        let env = |_: &str| None;
+        let agent = agent_folder("");
+        let def = crate::folder::load(agent.path()).expect("the folder").def;
+        let _off = for_workers_in(
+            def.clone(),
+            &worker_config(agent.path(), &[("SI_MEMORY", "off")]),
+            &env,
+        )
+        .await
+        .expect("serves");
+        assert!(!agent.path().join(".adam").exists(), "SI_MEMORY=off");
+
+        let chat = agent_folder("si_memory: off\n");
+        let def_chat = crate::folder::load(chat.path()).expect("the folder").def;
+        let _chat = for_workers_in(def_chat, &worker_config(chat.path(), &[]), &env)
+            .await
+            .expect("serves");
+        assert!(!chat.path().join(".adam").exists(), "a chat folder");
+
+        let named = tempfile::tempdir().expect("a temporary directory");
+        let named_dir = named.path().display().to_string();
+        let held = for_workers_in(
+            def,
+            &worker_config(agent.path(), &[("SI_MEMORY_DIR", &named_dir)]),
+            &env,
+        )
+        .await
+        .expect("opens");
+        assert!(is_held(named.path()), "the named folder");
+        assert!(!agent.path().join(".adam").exists(), "not the default");
+        drop(held);
+    }
+
+    /// A directory that cannot be created fails closed with one log line: the worker serves
+    /// without a memory and does not stop.
+    #[tokio::test]
+    async fn an_unwritable_default_folder_serves_without_l1() {
+        let agent = agent_folder("");
+        let blocker = agent.path().join("blocker");
+        std::fs::write(&blocker, "a file").expect("a file");
+        let def = crate::folder::load(agent.path()).expect("the folder").def;
+        let config = worker_config(agent.path(), &[]);
+        for_workers_in(def, &config, &|name| {
+            (name == "STATE_DIRECTORY").then(|| blocker.join("state").display().to_string())
+        })
+        .await
+        .expect("serves without a memory");
+        assert!(!blocker.join("state").exists());
+    }
+
     /// `A2A_ALLOW_INSECURE_REMOTES` reaches the binding of the remote subagents through `serve`'s
     /// own step: off, an in-cluster `http` remote stops the start; on, it binds.
     #[tokio::test]
@@ -382,7 +534,7 @@ mod tests {
             assert!(config.worker.is_some(), "the role runs workers");
             let def = crate::folder::load(tmp.path()).expect("the folder").def;
             async move {
-                for_workers(def, &config)
+                for_workers_in(def, &config, &|_| None)
                     .await
                     .expect("the folder opens")
                     .bind(ToolSet::new())

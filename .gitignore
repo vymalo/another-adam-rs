@@ -5,3 +5,6 @@ node_modules/
 # The docs site's build output.
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+
+# L1 memory folders a run in the working directory creates by default.
+.adam/

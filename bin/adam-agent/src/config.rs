@@ -67,8 +67,8 @@ pub struct WorkerConfig {
     /// `si_memory:` key, never widens it.
     pub si_memory: SiMemoryCeiling,
     /// `SI_MEMORY_DIR`: the folder L1 keeps its problems in (ADR 0081 decision 2, one folder per
-    /// process). No default: memory on with no directory means L1 is absent, and the process says
-    /// so once instead of inventing a path.
+    /// process), an existing directory. `None` when unset: `serve` then uses the default, a `memory`
+    /// folder of the state directory ([`adam_service::default_si_memory_dir`]).
     pub si_memory_dir: Option<PathBuf>,
     /// `MEMORY_URL`: the deployment's L2, named by the scheme its adapter takes (`mongodb://`,
     /// `mongodb+srv://`). `None`: no L2, and L1 alone works (ADR 0081 decision 11).
@@ -177,11 +177,13 @@ impl Config {
             let get = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
             let memory = adam_service::parse_memory_url(&get, &mut problems);
             let si_memory_dir = adam_service::parse_dir(&get, SI_MEMORY_DIR_ENV, &mut problems);
-            // The pass needs both halves it moves between (ADR 0096 decision 7).
+            let si_memory = parse_si_memory(&get, &mut problems);
+            // The pass needs both halves it moves between (ADR 0096 decision 7). L1 is on by
+            // default, so it has a folder unless the deployment switched it off.
             let promotion = adam_schedule::parse_promotion(
                 &get,
                 memory.is_some(),
-                si_memory_dir.is_some(),
+                si_memory_dir.is_some() || si_memory == SiMemoryCeiling::On,
                 &mut problems,
             );
             WorkerConfig {
@@ -197,7 +199,7 @@ impl Config {
                     ALLOW_INSECURE_REMOTES_ENV,
                     &mut problems,
                 ),
-                si_memory: parse_si_memory(&get, &mut problems),
+                si_memory,
                 memory,
                 si_memory_dir,
                 promotion,
@@ -482,7 +484,7 @@ mod tests {
     }
 
     /// `SI_MEMORY_DIR` names the folder L1 keeps its problems in (ADR 0081 decision 2): unset is
-    /// absent — no default, so memory on with no folder means no L1 — and a path that is not an
+    /// `None` here (`serve` then uses the default state directory), and a path that is not an
     /// existing directory stops the start with 78.
     #[test]
     fn the_memory_folder_is_read_by_the_workers_and_must_be_a_directory() {
@@ -598,7 +600,7 @@ mod tests {
         );
         assert_eq!(adam_service::exit_code(&error), 78);
 
-        // No L2, no L1, or neither.
+        // No L2: L1 is on by default, with a folder of its own, so only the L2 is missing.
         vars.insert("MEMORY_PROMOTION".into(), "builtin".into());
         let error = parse(&vars).unwrap_err();
         assert!(
@@ -606,10 +608,17 @@ mod tests {
             "{error}"
         );
         assert!(
-            error.problems.iter().any(|p| p.contains("needs an L1")),
+            error.problems.iter().all(|p| !p.contains("needs an L1")),
             "{error}"
         );
         assert_eq!(adam_service::exit_code(&error), 78);
+        // L1 switched off, with or without an L2.
+        vars.insert(SI_MEMORY_ENV.into(), "off".into());
+        let error = parse(&vars).unwrap_err();
+        assert!(
+            error.problems.iter().any(|p| p.contains("needs an L1")),
+            "{error}"
+        );
         vars.insert(MEMORY_URL_ENV.into(), "redis://cache:6379".into());
         let error = parse(&vars).unwrap_err();
         assert!(
@@ -620,6 +629,8 @@ mod tests {
             error.problems.iter().any(|p| p.contains("needs an L1")),
             "{error}"
         );
+        // An explicit folder does not undo the switch's refusal of L1 by default, but it is a folder.
+        vars.remove(SI_MEMORY_ENV);
         vars.insert(SI_MEMORY_DIR_ENV.into(), l1.path().display().to_string());
         let promotion = parse(&vars).unwrap().worker.unwrap().promotion.unwrap();
         assert_eq!(promotion.schedule, "0 */6 * * *");
