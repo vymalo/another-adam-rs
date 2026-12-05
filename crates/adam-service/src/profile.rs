@@ -155,7 +155,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn chat_table() -> &'static [Key] {
-        static T: std::sync::LazyLock<Vec<Key>> = std::sync::LazyLock::new(|| {
+        static T: adam_cell::Lazy<Vec<Key>> = adam_cell::Lazy::new(|| {
             let mut t = crate::KEYS.to_vec();
             t.push(Key::new("a.chat", "CHAT_ONLY", Kind::Bool));
             t
@@ -164,7 +164,7 @@ mod tests {
     }
 
     fn coder_table() -> &'static [Key] {
-        static T: std::sync::LazyLock<Vec<Key>> = std::sync::LazyLock::new(|| {
+        static T: adam_cell::Lazy<Vec<Key>> = adam_cell::Lazy::new(|| {
             let mut t = crate::KEYS.to_vec();
             t.push(Key::new("b.coder", "CODER_ONLY", Kind::Bool));
             t.push(Key::new("b.git", "GIT_AUTHOR_NAME", Kind::String));
