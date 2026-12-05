@@ -50,6 +50,10 @@ allow = [
     # Boost 1.0: `xxhash-rust`, an unconditional dependency of `redis` (adam-memory-redis). Permissive,
     # OSI-approved, no attribution in a binary. Allowed by the owner, 2026-11-28.
     "BSL-1.0",
+    # Blue Oak Model License 1.0.0: `minicbor` and `minicbor-serde`, the CBOR codec of CrateStack
+    # (`cratestack-api`, which generates the A2A procedures of ADR 0108). Permissive and OSI-approved. The owner,
+    # 2026-12-05: "Allow BlueOak-1.0.0".
+    "BlueOak-1.0.0",
 ]
 confidence-threshold = 0.9
 

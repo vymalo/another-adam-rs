@@ -78,10 +78,16 @@ adam-store-testkit = { path = "crates/adam-store-testkit", version = "0.16.0" } 
 adam-ui = { path = "crates/adam-ui", version = "0.16.0", default-features = false } # x-release-please-version
 adam-workspace = { path = "crates/adam-workspace", version = "0.16.0", default-features = false } # x-release-please-version
 
-# The public stream repository (ADR 0109): the codec of a signed request and the workload's own signing leaf.
-# Pinned to the merge commit of vaam-apps/adam-stream#10.
-adam-cose-stream = { version = "2.0.0", git = "https://github.com/vaam-apps/adam-stream", rev = "4327915721374dfc439d41c64ecb6f976fff803c" }
-adam-leaf = { version = "0.1.0", git = "https://github.com/vaam-apps/adam-stream", rev = "4327915721374dfc439d41c64ecb6f976fff803c" }
+# The public stream repository (ADR 0109): the codec of a signed request, the workload's own signing leaf and the check of
+# a signed request (ADR 0108). One revision for all three, so one copy of each is in the graph. Pinned to the head of
+# vaam-apps/adam-stream's `feat/request-verify-redis` (the Redis store behind the `redis` feature of `adam-request-verify`):
+# it moves to the merge commit once that branch is merged.
+adam-cose-stream = { version = "2.0.0", git = "https://github.com/vaam-apps/adam-stream", rev = "3ad8faa6ed5ffc6660b0242dc872062a2558c93e" }
+adam-leaf = { version = "0.1.0", git = "https://github.com/vaam-apps/adam-stream", rev = "3ad8faa6ed5ffc6660b0242dc872062a2558c93e" }
+adam-request-verify = { version = "0.1.0", git = "https://github.com/vaam-apps/adam-stream", rev = "3ad8faa6ed5ffc6660b0242dc872062a2558c93e", default-features = false }
+# CrateStack (ADR 0108): the procedures-only facade, the schema's generated server and client. An exact version, as the
+# orchestrator and the model gateway pin theirs.
+cratestack = { package = "cratestack-api", version = "=0.23.1" }
 
 a2a-client-lf = "0.2"
 a2a-lf = "0.3"

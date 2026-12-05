@@ -131,8 +131,11 @@ pub mod push;
 mod reasoning;
 #[cfg(feature = "server")]
 mod rest;
+pub mod rpc;
 #[cfg(feature = "server")]
 mod server;
+#[cfg(feature = "client")]
+pub mod signed;
 #[cfg(feature = "server")]
 mod signing;
 mod tier;

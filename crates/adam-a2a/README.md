@@ -14,6 +14,15 @@ task state. JSON-RPC and HTTP+JSON parsing, ProtoJSON and SSE framing are the of
 on top of `TaskBackend` instead of using its `DefaultRequestHandler`, whose
 resubscribe only works inside one process, and mounts it behind both bindings.
 
+## The procedures on `/rpc` (ADR 0108)
+
+`schema/a2a.cstack` is the A2A methods as CrateStack procedures. With the feature `server` the router also serves
+`POST /rpc/procedure.<name>` (`rpc::server`), over the same handler as JSON-RPC and HTTP+JSON, so a call gives the same result on all of
+them (`tests/rpc_conformance.rs`). With the feature `client`, `rpc::client` is the generated client, `signed::SigningTransport` signs each call
+with the caller's own leaf on the compact signed wire (a single message up to 4 KiB, a stream above) and reads the answer form, and
+`rpc::convert` turns `a2a-lf` values into the schema's and back. Every input starts with `caller`, `thread`, `iat`, `envelope` and
+`extensions`; the reference is in [the A2A server page](../../docs/reference/a2a-server.md#the-procedures-on-rpc).
+
 ## The API catalogue
 
 `catalog` serves `GET` and `HEAD /.well-known/api-catalog` ([ADR 0103](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0103-the-a2a-server-serves-a-public-api-catalogue.md),
@@ -53,6 +62,7 @@ answered as described under *Protocol notes*, not through `BackendError`.
 | Feature | Default | Effect |
 |---|---|---|
 | `server` | **yes** | the A2A server (`A2aServer`, `ServerOptions`, `AuthConfig`, the REST binding, Swagger UI, the extended card), card signing (`CardSigner`, `VerifyingKey`, …) and the `push` module; pulls in `axum`, `a2a-server-lf`, `utoipa-swagger-ui`, `reqwest` and `rustls` with `aws-lc-rs`. Without it ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), the embedded set) the crate is the `TaskBackend` port, the card's configuration, the extension constants (`REPLACEABLE_ARTIFACT` among them, also re-exported from `push`), `AccessTier`, `Locale`, `ReasoningEfforts`, `ModelChoices`, `AgentModes` and the page types: data, no HTTP, no TLS |
+| `client` | no | the generated client of `schema/a2a.cstack` (`rpc::client`), the signing transport (`signed`: `SigningTransport`, `SignerSource`) and the conversion of SDK values (`rpc::convert`); pulls in `cratestack-api`, `adam-leaf`, `adam-cose-stream`, `reqwest` and `http`; needs no server |
 | `test-util` | no | ships `InMemoryBackend`, `InMemoryPushStore` and `generate_signing_key_pem` (pulls in `tokio-stream`; the last two need `server`); also useful to other repositories' tests |
 
 No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_CATALOG` and `A2A_DOCS` in

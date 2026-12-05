@@ -138,6 +138,7 @@ impl ServerOptions {
 /// | `GET`, `HEAD /.well-known/api-catalog` (only with [`ServerOptions::with_catalog`]; any other method is `405`) | public |
 /// | `GET /docs` (Swagger UI) and `GET /openapi.json` (unless [`ServerOptions::with_docs`] turned them off) | public |
 /// | `POST /` JSON-RPC: `SendMessage`, `SendStreamingMessage` (SSE), `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask` (SSE), the four push-notification methods (when push is on), `GetExtendedAgentCard` (when configured) | required |
+/// | `POST /rpc/procedure.<name>`: the same methods as the procedures of `schema/a2a.cstack` (ADR 0108) | required |
 /// | HTTP+JSON, the same methods: `POST /message:send`, `POST /message:stream` (SSE), `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `POST /tasks/{id}:subscribe` (SSE), `/tasks/{id}/pushNotificationConfigs[/{configId}]`, `GET /extendedAgentCard`, and the SDK's aliases of earlier drafts | required |
 ///
 /// Any other route is also behind authentication (fail closed). Mount the
@@ -232,6 +233,9 @@ impl A2aServer {
             push,
             extended_card.map(Arc::new),
         );
+        // The procedures of `schema/a2a.cstack` (`POST /rpc/{op_id}`) over the same handler: a call gives the same
+        // result on every binding (ADR 0108).
+        let procedures = crate::rpc::server::router(handler.clone(), Arc::new(agent_card.clone()));
         // Both bindings over the same handler, each with the same layers: the extensions echoed,
         // malformed requests answered in the binding's own envelope, idle streams kept alive.
         let mut rpc = jsonrpc_router(handler.clone())
@@ -254,6 +258,7 @@ impl A2aServer {
         let mut router = Router::new()
             .merge(rpc)
             .merge(rest)
+            .merge(procedures)
             .merge(agent_card_router(Arc::new(StaticAgentCard::new(
                 agent_card,
             ))))
