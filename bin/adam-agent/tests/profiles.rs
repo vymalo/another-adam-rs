@@ -185,3 +185,22 @@ async fn a_chat_setting_under_coder_is_78_naming_it_and_never_its_value() {
     );
     assert!(!text.contains("planted-value-9c1"), "{text}");
 }
+
+/// `--version` and `--help` answer before the profile is checked: a CI runner sets `GITHUB_API_URL`
+/// (a `coder` setting) for every step, so the release's check of the binary, and a package's
+/// `test do`, ran `adam-agent --version` under the default `chat` profile with it set and got exit 78.
+/// A server start is still refused, naming the variable.
+#[tokio::test]
+async fn version_and_help_answer_whatever_the_environment_holds() {
+    for flag in ["--version", "-V", "--help"] {
+        let mut cmd = command(&[("GITHUB_API_URL", "https://api.github.com")]);
+        cmd.arg(flag);
+        let out = cmd.output().await.expect("the binary runs");
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{flag}: {text}");
+        assert!(text.contains("adam-agent"), "{flag}: {text}");
+    }
+    let (code, text) = output(&[("GITHUB_API_URL", "https://api.github.com")]).await;
+    assert_eq!(code, Some(78), "{text}");
+    assert!(text.contains("GITHUB_API_URL"), "{text}");
+}
