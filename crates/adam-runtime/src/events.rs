@@ -278,6 +278,20 @@ impl Artifact {
         ))
     }
 
+    /// The line the model reads for a file sent by reference ([`upload_ref`](Self::upload_ref)): its
+    /// name and type, and that the person gets it as a download. Never a byte of the file, nor the
+    /// upload id. Any other artifact is `Shared <name>.`
+    pub fn by_reference_line(&self) -> String {
+        match upload_ref_of(self.mime_type.as_deref(), &self.data) {
+            Some(upload) => format!(
+                "Shared {} ({}) by upload: the file is in the conversation's file store and the \
+                 person gets it as a download.",
+                upload.filename, upload.media_type
+            ),
+            None => format!("Shared {}.", self.name),
+        }
+    }
+
     /// The bytes of the file, `0` for a JSON artifact.
     pub fn file_len(&self) -> usize {
         self.file.as_ref().map_or(0, |f| f.bytes.len())

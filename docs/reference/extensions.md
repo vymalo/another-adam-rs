@@ -36,7 +36,7 @@ orchestration layer writes what a client sends and reads. The system's pages wer
 | Reasoning | `https://agents.vymalo.com/a2a/extensions/reasoning/v1` | when the deployment profiles the model (`MODEL_ALIASES_FILE`) and the model takes a level | the same | yes: a named level reaches every model call; the echo of the effort on the task is not built yet | no page of its own; the system describes how it reads it in [`model-pick-v1`](https://vymalo.github.io/another-agentic-system/api/model-pick-v1), and adam's side is [ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md) |
 | Model pick | `https://agents.vymalo.com/a2a/extensions/model-pick/v1` | when the deployment offers a model besides the agent's own | the same | yes | [`model-pick-v1`](https://vymalo.github.io/another-agentic-system/api/model-pick-v1) |
 | Prompt statement | `https://agents.vymalo.com/a2a/extensions/prompt-statement/v1` | with `MODEL_AUTH=injector` | the same | yes, on adam's side: the person's pair goes on every model call (entry below) | no contract page yet; adam's side is [ADR 0077](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md), amended by the owner's decision of 2026-12-03 |
-| Uploads | `https://agents.vymalo.com/a2a/extensions/uploads/v1` | always | always | **partly**: the coder's `share_file` sends a file over the inline threshold by reference; a folder agent has no tool that does, and `files: true` results from MCP servers still go inline | [`uploads-v1`](https://vymalo.github.io/another-agentic-system/api/uploads-v1) |
+| Uploads | `https://agents.vymalo.com/a2a/extensions/uploads/v1` | always | always | yes: the coder's `share_file`, a folder agent's `share_text` (opt-in in `tools:`) and the files of a `files: true` MCP result go by reference over the inline threshold | [`uploads-v1`](https://vymalo.github.io/another-agentic-system/api/uploads-v1) |
 | Promotion | `https://agents.vymalo.com/a2a/extensions/promotion/v1` | never: it is the **delegate's** to declare, a judge of the promotion pass | never | yes, on the client side: `A2aPass` (`adam-memory-a2a`) reads the delegate's card and sends nothing without it; the sample delegate in `dev/promotion-delegate` declares it and answers (`dev/promotion-e2e.sh` runs one pass against it); no shipped agent serves it | no contract page yet; adam's side is [ADR 0096](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0096-the-promotion-pass-is-a-port-built-in-by-default-and-a-delegate-over-a2a-can-judge-it.md) |
 
 ## The prompt-statement entry
@@ -62,13 +62,14 @@ verifies the envelope.
 
 ## What to read from it
 
-* **A listed URI is not a promise, in one case, and only for part of it.** `uploads/v1` is on every card. The coder's
-  `share_file` serves it: a file over the inline threshold (the folder's `limits.max_inline_upload_bytes`, else
-  `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB, and never more than the 4 MiB an artifact holds) goes to the bucket by
-  reference, but only when a message of the conversation activated the extension and the run holds a thread-tools grant;
-  otherwise it is refused, never inlined. **A folder agent (`adam-agent`) has no such tool**, and a file an MCP server
-  returns with `files: true` still goes inline, so a client that sends a large file through them gets no help: the rest of
-  the gap tracked as [vymalo/another-adam-rs#282](https://github.com/vymalo/another-adam-rs/issues/282) and row 10 of
+* **A listed URI is a promise the agents keep, for every file they can send.** `uploads/v1` is on every card. A file over
+  the inline threshold (the folder's `limits.max_inline_upload_bytes`, else `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB) goes
+  to the bucket by reference when a message of the conversation activated the extension and the run holds a thread-tools
+  grant; otherwise it is refused, never inlined. It is served by the coder's `share_file`, by a folder agent's
+  `share_text` (a text file the agent writes or a long result it kept; **opt-in**: name it in the folder's `tools:`) and
+  by a file of an MCP result with `files: true` (inline stays 4 MiB where the run cannot upload; a threshold under 4 MiB
+  refuses a larger file instead). Closes the agents' side of
+  [vymalo/another-adam-rs#282](https://github.com/vymalo/another-adam-rs/issues/282) and row 10 of
   [Parity](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md). The orchestration layer's side is built; the end-to-end through it is not (it is proven here on a
   fake thread-tools endpoint and a mock bucket).
 * **A conditional row is listed exactly when it is served.** The process adds the entry when its own configuration makes

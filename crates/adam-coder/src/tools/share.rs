@@ -66,7 +66,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use adam::prelude::*;
-use adam_runtime::{Artifact, MAX_ARTIFACT_FILE_BYTES, checked_media_type, human_size};
+use adam_runtime::{Artifact, MAX_ARTIFACT_FILE_BYTES, checked_media_type};
 use adam_workspace::SlotDir;
 
 use super::files::open_for_read;
@@ -182,19 +182,19 @@ pub async fn share_file(
     } else {
         // Over the threshold: by reference, or not at all. `access` is `Ok` here, for the read
         // went past the inline limit only when a slot could be asked for.
-        let Ok(access) = &access else {
+        if access.is_err() {
             return Ok(ToolOutput::error(
                 "the file is too large to share inline and uploads are not available",
             ));
-        };
-        match upload(&env, ctx, access, shared).await {
+        }
+        match upload(&env, ctx, shared).await {
             Ok(done) => done,
             Err(refused) => return Ok(ToolOutput::error(refused)),
         }
     };
     let line = match &artifact.file {
         Some(_) => artifact.shared_line(),
-        None => by_reference_line(&artifact),
+        None => artifact.by_reference_line(),
     };
     // The run delivered something: a scratch run that ends here may complete without a pull
     // request (`CoderAgent`). Noted once however often the file is shared. In the notes of the
@@ -227,14 +227,9 @@ enum ShareError {
 ///
 /// Text the process hides is scrubbed out of a text file first (the tool's own wrapper scrubs the
 /// artifacts it returns, and this one holds no bytes), so the hash, the size and the object are
-/// the scrubbed file's. A refusal, in any of its forms, is the sentence the model reads: **never**
-/// a fallback to inline.
-async fn upload(
-    env: &ToolEnv,
-    ctx: &ToolCtx,
-    access: &adam_ui::UploadAccess,
-    shared: Shared,
-) -> Result<Artifact, String> {
+/// the scrubbed file's. The upload is the one every tool uses ([`adam::mcp::send_by_reference`]); a
+/// refusal, in any of its forms, is the sentence the model reads: **never** a fallback to inline.
+async fn upload(env: &ToolEnv, ctx: &ToolCtx, shared: Shared) -> Result<Artifact, String> {
     let Shared {
         name,
         filename,
@@ -244,40 +239,8 @@ async fn upload(
     if let Ok(text) = std::str::from_utf8(&bytes).map(str::to_owned) {
         bytes = env.redactor.scrub_values(text).into_bytes();
     }
-    let request = adam_ui::UploadRequest::for_bytes(&filename, &media_type, &bytes);
-    ctx.emit_progress(format!(
-        "uploading {filename} ({})",
-        human_size(bytes.len())
-    ))
-    .await;
-    let uploaded = tokio::select! {
-        biased;
-        () = ctx.cancelled() => return Err("the upload was cancelled".to_owned()),
-        done = env.ui.upload(access, &request, bytes) => done,
-    }
-    .map_err(|e| {
-        let why = match &e {
-            adam_ui::UploadError::Refused { code, message } => format!("{message} ({code})"),
-            other => other.to_string(),
-        };
-        format!(
-            "`{filename}` was not uploaded, so it is not shared: {why}. It is too large to share \
-             inline, so there is no other way to share it; make it smaller or tell the person"
-        )
-    })?;
-    Artifact::upload_ref(name, media_type, filename, uploaded.upload_id).map_err(|e| e.to_string())
-}
-
-/// What the model is told of a file sent by reference.
-fn by_reference_line(artifact: &Artifact) -> String {
-    match adam_runtime::upload_ref_of(artifact.mime_type.as_deref(), &artifact.data) {
-        Some(upload) => format!(
-            "Shared {} ({}) by upload: the file is in the conversation's file store and the \
-             person gets it as a download.",
-            upload.filename, upload.media_type
-        ),
-        None => format!("Shared {}.", artifact.name),
-    }
+    let uploads = env.ui.uploads(env.inline_upload_threshold);
+    adam::mcp::send_by_reference(&uploads, ctx, name, media_type, filename, bytes).await
 }
 
 fn too_large_to_upload(shown: &str, len: u64, cap: u64) -> String {

@@ -1,6 +1,8 @@
 //! The agent a process serves, put together from its folder: the card, the MCP servers, the
 //! tools, the model, and the registration `adam_service::serve` hands to the runtime.
 
+use std::sync::Arc;
+
 use adam::mcp::McpPolicy;
 use adam::{AgentDef, AgentFolder, Assembly};
 use adam_a2a::AgentCardConfig;
@@ -118,6 +120,16 @@ pub struct WorkerParts<'a> {
     /// What every agent's model calls may wait for (`MODEL_URGENCY_*`, ADR 0098): the ceiling, the
     /// fallback and the retention policy.
     pub urgency: adam_model::UrgencyPolicy,
+    /// The size over which a file goes by reference (`uploads/v1`): the folder's
+    /// `limits.max_inline_upload_bytes`, else `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB
+    /// (`adam_service::inline_upload_threshold`, the number the card is served under). It decides
+    /// `share_text` and the files of a `files: true` MCP result.
+    pub inline_upload_threshold: u64,
+}
+
+/// Whether a folder's `tools:` names `share_text`, which makes the tool (and only then) available.
+fn names_share_text(tools: Option<&adam::agent_fs::ToolList>) -> bool {
+    matches!(tools, Some(adam::agent_fs::ToolList::Named(names)) if names.iter().any(|n| n == adam_ui::SHARE_TEXT))
 }
 
 /// Assemble the agent of `def` for a role that runs workers: connect the MCP servers of its
@@ -214,6 +226,7 @@ pub async fn assemble_limited_with_profiles(
         adam_model::UrgencyPolicy::default(),
         // A host that passes no hooks: the binaries pass the deployment's (`WorkerParts::hooks`).
         HookSet::new(),
+        adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
     )
     .await
 }
@@ -234,20 +247,34 @@ async fn assemble_parked(
     switch_confirm: adam_model::SwitchConfirm,
     urgency: adam_model::UrgencyPolicy,
     hooks: HookSet,
+    inline_upload_threshold: u64,
 ) -> Result<Assembly, AgentError> {
-    // The servers are connected now, at startup, before the agent is bound: a server that is down,
-    // a local process the policy does not allow, a `${VAR}` that is unset are startup errors with
-    // their own exit code, never something found in the middle of a run.
-    let def = def
-        .connect_mcp(mcp)
-        .await
-        .map_err(|e| AgentError::Mcp(Box::new(e)))?;
     // The person's screen as tools (`ask_user` with choices, `show`, `ui_catalog`) and the tools of the
     // conversation's endpoint, offered at every model turn. The endpoint is an MCP server: the
     // deployment's policy decides whether its URL may be plain `http`.
     let ui = Ui::new(mcp.clone());
+    // `uploads/v1`: a file over the inline threshold goes by reference, through the thread tools.
+    // The same uploader serves a `files: true` MCP result (the policy carries it to the servers)
+    // and `share_text`. A run that no message activated `uploads/v1` for cannot send, so nothing
+    // changes for it.
+    let uploads = ui.uploads(inline_upload_threshold);
+    let mcp = mcp.clone().file_uploads(Arc::new(uploads.clone()));
+    // The servers are connected now, at startup, before the agent is bound: a server that is down,
+    // a local process the policy does not allow, a `${VAR}` that is unset are startup errors with
+    // their own exit code, never something found in the middle of a run.
+    let def = def
+        .connect_mcp(&mcp)
+        .await
+        .map_err(|e| AgentError::Mcp(Box::new(e)))?;
+    // `share_text` is opt-in: a folder's `tools:` names it (it is not one of the lean default
+    // tools, ADR 0066).
+    let tools = if names_share_text(def.manifest().frontmatter.tools.as_ref()) {
+        ui.tools().tool(ui.share_text(uploads))
+    } else {
+        ui.tools()
+    };
     let bound = def
-        .bind(ui.tools())
+        .bind(tools)
         .map_err(|e| AgentError::Assembly(Box::new(e)))?
         .tool_source(ui.source())
         .max_parallel(max_parallel)
@@ -326,6 +353,7 @@ pub async fn agents(
                 parts.switch_confirm,
                 parts.urgency,
                 parts.hooks,
+                parts.inline_upload_threshold,
             )
             .await?;
             // The reasoning levels of each agent's model (`reasoning/v1`): what the backend checks

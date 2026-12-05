@@ -135,6 +135,7 @@ pub struct McpPolicy {
     result_bytes: usize,
     roots: ExtraRoots,
     bindings: BTreeMap<String, Binding>,
+    uploads: Option<crate::DynFileUploads>,
 }
 
 impl std::fmt::Debug for McpPolicy {
@@ -157,6 +158,7 @@ impl std::fmt::Debug for McpPolicy {
             .field("result_bytes", &self.result_bytes)
             .field("roots", &self.roots)
             .field("bearer_per_call", &bound)
+            .field("file_uploads", &self.uploads.is_some())
             .finish()
     }
 }
@@ -175,6 +177,7 @@ impl Default for McpPolicy {
             result_bytes: DEFAULT_RESULT_BYTES,
             roots: ExtraRoots::default(),
             bindings: BTreeMap::new(),
+            uploads: None,
         }
     }
 }
@@ -371,6 +374,23 @@ impl McpPolicy {
     pub fn result_bytes(mut self, bytes: usize) -> Self {
         self.result_bytes = bytes.max(MIN_RESULT_BYTES);
         self
+    }
+
+    /// Where a file of a `files: true` result that is over the inline threshold goes: by reference
+    /// (`uploads/v1`), through `uploads`. **Without it** (the default) such a file stays inline,
+    /// capped at 4 MiB, as it always was; with it, a file over
+    /// [`FileUploads::threshold`](crate::FileUploads::threshold) goes by reference when the run can
+    /// ([`FileUploads::available`](crate::FileUploads::available)), and is refused, never inlined,
+    /// when it cannot.
+    #[must_use]
+    pub fn file_uploads(mut self, uploads: crate::DynFileUploads) -> Self {
+        self.uploads = Some(uploads);
+        self
+    }
+
+    /// The uploader ([`file_uploads`](Self::file_uploads)), if one is set.
+    pub fn file_uploads_value(&self) -> Option<&crate::DynFileUploads> {
+        self.uploads.as_ref()
     }
 
     /// The bound of a tool's result ([`result_bytes`](Self::result_bytes)).

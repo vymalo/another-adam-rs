@@ -124,6 +124,18 @@ pub async fn serve(
                 .when_unreachable(worker.model.parks_when_unreachable()),
             switch_confirm: worker.model.switch_confirm,
             urgency: worker.model.urgency,
+            // The number the card is served under: the folder's `limits.max_inline_upload_bytes`,
+            // else `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB.
+            inline_upload_threshold: adam_service::inline_upload_threshold(
+                folder
+                    .def
+                    .manifest()
+                    .frontmatter
+                    .limits
+                    .as_ref()
+                    .and_then(|limits| limits.max_inline_upload_bytes),
+                config.service.uploads_inline_max_bytes,
+            ),
         }),
         _ => None,
     };

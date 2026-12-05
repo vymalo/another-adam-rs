@@ -55,10 +55,14 @@ mod mentions;
 mod plan;
 mod resolve;
 mod screen;
+#[cfg(feature = "thread-tools")]
+mod share;
 mod show;
 mod surface;
 #[cfg(feature = "thread-tools")]
 mod thread_tools;
+#[cfg(feature = "thread-tools")]
+mod uploads;
 
 use std::sync::Arc;
 
@@ -77,6 +81,8 @@ pub use catalog::{
 };
 pub use plan::{PLAN_ADD, PLAN_CHECK, PLAN_WORK, PlanAdd, PlanCheck, PlanWork};
 pub use screen::ScreenSource;
+#[cfg(feature = "thread-tools")]
+pub use share::{SHARE_TEXT, ShareText};
 pub use show::{MAX_BLOCKS, SHOW, Show, UI_CATALOG, UiCatalogTool};
 pub use surface::{
     A2UI_VERSION, ask_attempt, ask_retry_surface_id, ask_surface_id, is_ask_surface_of,
@@ -86,6 +92,8 @@ pub use thread_tools::{
     ASK_AGENT, Clock, GET_UI_CATALOG, LISTING_TTL, META_KEY, RELAYED_SHAPE, REQUEST_UPLOAD,
     TURN_OUTPUT, TURN_OUTPUT_DELIVERED, ThreadTools, ThreadToolsClient, UploadAccess,
 };
+#[cfg(feature = "thread-tools")]
+pub use uploads::UiUploads;
 
 pub use adam_a2a_runtime::{comparable, is_format_or_control};
 
@@ -209,6 +217,25 @@ impl Ui {
             Some(client) => client.upload(access, request, bytes).await,
             None => Err(UploadError::BadSlot("no thread tools".to_owned())),
         }
+    }
+
+    /// `uploads/v1` for the tools that hold a file: sends one by reference through this process's
+    /// thread-tools client, for a file over `threshold` bytes (use
+    /// `adam_service::inline_upload_threshold`, the number the card is served under). Hand it to
+    /// [`McpPolicy::file_uploads`](adam_mcp::McpPolicy::file_uploads) so a `files: true` MCP result
+    /// goes by reference too, and to [`share_text`](Self::share_text). With no thread-tools client
+    /// (an embedded [`Ui`]) it can send nothing and says so.
+    #[cfg(feature = "thread-tools")]
+    pub fn uploads(&self, threshold: u64) -> UiUploads {
+        UiUploads::new(self.state.client.clone(), threshold)
+    }
+
+    /// `share_text`: a folder agent's way to give the person a text file it wrote, by reference when
+    /// it is over `uploads`' threshold. **Not** in [`tools`](Self::tools): register it on an agent
+    /// that should have it (`adam-agent` does when a folder's `tools:` names it).
+    #[cfg(feature = "thread-tools")]
+    pub fn share_text(&self, uploads: UiUploads) -> ShareText {
+        ShareText::new(Arc::new(uploads))
     }
 
     /// The catalogs this process has read.
