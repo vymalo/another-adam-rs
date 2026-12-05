@@ -597,6 +597,8 @@ dependencies = [
  "adam-error",
  "adam-llm-agent",
  "adam-macros",
+ "adam-mcp",
+ "adam-mcp-testkit",
  "adam-model",
  "adam-model-responses",
  "adam-runtime",

@@ -232,10 +232,32 @@ the example is the chat-only one. The embedded tree now carries `adam-code-tools
 `adam-llm-agent`'s `schema` feature; `tools/embedded-deps/check.sh` is the gate (no binary refers to
 `adam_llm_agent::__private::schemars`).
 
+## MCP servers
+
+An agent's `mcp.json` (and a local subagent's own) runs in the engine when **the host allows it**, never because the
+agent's files ask. Turn on the feature `mcp` of `adam-engine` and give the policy the server surfaces build from
+`MCP_ALLOW_*`:
+
+```rust
+let policy = adam_engine::adam_mcp::McpPolicy::default()
+    .allow_stdio(false)          // MCP_ALLOW_STDIO: a local process; the default is off
+    .call_timeout(std::time::Duration::from_secs(60));
+let engine = Engine::builder(store, agent, model, "m").secrets(my_secrets).mcp_policy(policy).start().await?;
+```
+
+* **Without `mcp_policy`**, an agent that names a server is refused at `start`: `EngineError::Invalid`.
+* **With it**, the servers connect at `start`. A kind the policy does not allow (a `stdio` command without
+  `allow_stdio`, plain `http` to another machine without `allow_insecure`) or a server that is down fails `start`
+  with `EngineError::Agent`.
+* **Secrets** (`${VAR}`, a bearer token) come from `EngineBuilder::secrets`, never from the files.
+* **`when`**: a server with `when` loads on demand through the agent's `load__group__<server>` tool.
+* **Phones**: the feature is off by default. It brings the MCP client and TLS, and `allow_stdio` spawns processes, so
+  leave it off on a target that cannot.
+
 ## Not there yet
 
 * **Reading a file an agent made**: `RunInfo` carries no artifacts yet, and an event withholds a file's bytes.
-* MCP servers: `start` refuses an agent that names them.
+* MCP servers only when the host allows them (below): build the engine with the feature `mcp`.
 * Remote (`a2a:`) subagents: refused unless you turn on the Cargo feature `remote` of `adam-engine`, which brings the A2A
   client, an HTTP client and TLS (the same client `adam-agent` runs). The bearer of `auth: bearer:VAR` comes from
   `EngineBuilder::secrets`, a missing one refuses `start`, and plain `http` to a host that is not this machine is refused
