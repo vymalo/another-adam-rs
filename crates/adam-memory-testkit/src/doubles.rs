@@ -77,6 +77,10 @@ impl SiMemory for ScopeBlindSiMemory {
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
     }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
+    }
 }
 
 /// A memory that writes every attempt twice, the second under a derived id, so one record leaves
@@ -123,6 +127,10 @@ impl SiMemory for DoubleWritingSiMemory {
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
     }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
+    }
 }
 
 /// A memory that writes every lesson into one bucket, whatever scope its adapters are configured
@@ -157,6 +165,10 @@ impl Memory for ScopeBlindMemory {
 
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.inner.retire(audience, root_cause).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(audience, root_cause).await
     }
 }
 
@@ -194,6 +206,10 @@ impl Memory for DoubleWritingMemory {
 
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.inner.retire(audience, root_cause).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(audience, root_cause).await
     }
 }
 
@@ -254,6 +270,10 @@ impl SiMemory for AttemptBlindSiMemory {
 
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
     }
 }
 
@@ -323,6 +343,114 @@ impl SiMemory for RestampingSiMemory {
 
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
+    }
+}
+
+/// An L1 memory whose `forget` is not scoped: it deletes the root cause from every scope it
+/// holds, the way a delete without the scope in its key would.
+///
+/// It passes every other case and fails [`crate::cases::forget_reaches_only_its_scope`].
+pub struct ForgetAnyScopeSiMemory {
+    inner: InProcessSiMemory,
+    scopes: Cell<Vec<Scope>>,
+}
+
+impl ForgetAnyScopeSiMemory {
+    /// A double with `settings`' scrub and bounds.
+    #[must_use]
+    pub fn new(settings: Settings) -> Self {
+        Self {
+            inner: InProcessSiMemory::new(settings),
+            scopes: Cell::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait]
+impl SiMemory for ForgetAnyScopeSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        let problem = self.inner.record(scope, draft).await?;
+        self.scopes.with(|scopes| {
+            if !scopes.contains(scope) {
+                scopes.push(scope.clone());
+            }
+            Ok(problem)
+        })
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        self.inner.observe(scope, attempt, observation).await
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        self.inner.recall(scope).await
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        self.inner.sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        let held = self.scopes.get();
+        let mut any = false;
+        for other in held {
+            any |= self.inner.forget(&other, root_cause).await?;
+        }
+        // The asked scope is among them when it holds anything; one that holds nothing is `false`.
+        let _ = scope;
+        Ok(any)
+    }
+}
+
+/// An L2 memory whose `forget` only retires: the lesson is kept and no longer served, as `retire`
+/// leaves it, so a later record keeps its creation time and a served lesson that was retired
+/// frees its place while a retired one stays for ever.
+///
+/// It passes every other case and fails
+/// [`crate::lesson_cases::forget_deletes_the_lesson_not_merely_retires_it`].
+pub struct RetiringForgetMemory {
+    inner: InProcessMemory,
+}
+
+impl RetiringForgetMemory {
+    /// A double with `settings`' scrub and bounds.
+    #[must_use]
+    pub fn new(settings: LessonSettings) -> Self {
+        Self {
+            inner: InProcessMemory::new(settings, MemoryScope::new("retiring-forget")),
+        }
+    }
+}
+
+#[async_trait]
+impl Memory for RetiringForgetMemory {
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+        self.inner.record(draft).await
+    }
+
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+        self.inner.recall(audience).await
+    }
+
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+        self.inner.retire(audience, root_cause).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        match self.inner.retire(audience, root_cause).await {
+            Ok(_) => Ok(true),
+            Err(MemoryError::LessonNotFound(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 }
 

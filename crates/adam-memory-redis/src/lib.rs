@@ -223,7 +223,7 @@ impl RedisMemory {
     }
 
     /// Drop the shared connection after an error that says it is gone, so the next call opens one.
-    async fn forget(&self, error: &RedisError) {
+    async fn drop_connection(&self, error: &RedisError) {
         if error.is_connection_dropped() || error.is_io_error() {
             *self.connection.lock().await = None;
         }
@@ -239,7 +239,7 @@ impl RedisMemory {
         match call.invoke_async(&mut conn).await {
             Ok(reply) => Ok(reply),
             Err(error) => {
-                self.forget(&error).await;
+                self.drop_connection(&error).await;
                 Err(storage(error, key))
             }
         }
@@ -294,7 +294,7 @@ impl Memory for RedisMemory {
         let values: Vec<String> = match redis::cmd("HVALS").arg(&key).query_async(&mut conn).await {
             Ok(values) => values,
             Err(error) => {
-                self.forget(&error).await;
+                self.drop_connection(&error).await;
                 return Err(storage(error, &key));
             }
         };
@@ -322,6 +322,28 @@ impl Memory for RedisMemory {
             return Err(MemoryError::LessonNotFound(root_cause.to_owned()));
         }
         lesson_reply(&reply, &key)
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        let key = self.key(audience);
+        let mut conn = self.connection(&key).await?;
+        // `HDEL` is atomic: the field goes whatever the lesson's state, and the count says whether
+        // there was one. An emptied hash is removed by Redis itself.
+        let deleted: i64 = match redis::cmd("HDEL")
+            .arg(&key)
+            .arg(root_cause)
+            .query_async(&mut conn)
+            .await
+        {
+            Ok(deleted) => deleted,
+            Err(error) => {
+                self.drop_connection(&error).await;
+                return Err(storage(error, &key));
+            }
+        };
+        Ok(deleted > 0)
     }
 }
 
