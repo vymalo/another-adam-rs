@@ -362,6 +362,30 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     )
     .secret(),
+    // The built-in pass's own judge (ADR 0096): a model of its own, all or nothing. The key may be
+    // empty, for a gateway without auth, so a blank value is kept, not read as unset.
+    k(
+        "memory.promotion.reviewer.model",
+        "MEMORY_PROMOTION_REVIEWER_MODEL",
+        Kind::String,
+    ),
+    k(
+        "memory.promotion.reviewer.base_url",
+        "MEMORY_PROMOTION_REVIEWER_BASE_URL",
+        Kind::String,
+    ),
+    k(
+        "memory.promotion.reviewer.api_key",
+        "MEMORY_PROMOTION_REVIEWER_API_KEY",
+        Kind::String,
+    )
+    .secret()
+    .allow_empty(),
+    k(
+        "memory.promotion.reviewer.wire",
+        "MEMORY_PROMOTION_REVIEWER_WIRE",
+        Kind::String,
+    ),
     // Set and empty is an error today (`export`), so a blank value is kept, not read as unset.
     k("export.pseudonym_key", "EXPORT_PSEUDONYM_KEY", Kind::String)
         .secret()

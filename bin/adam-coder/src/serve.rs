@@ -362,6 +362,13 @@ fn promotion_of(
         let redactor = redactor.clone();
         adam_memory::Scrubber::new(move |text: &str| redactor.scrub(text).into_owned())
     };
+    // The judge: the model of its own the deployment configured for it, else the coder's.
+    let (model, alias) = adam_service::reviewer_model(
+        worker.promotion_reviewer.as_ref(),
+        model,
+        &worker.model.alias,
+    )
+    .context("building the promotion reviewer's model client")?;
     let pass = adam_memory_a2a::build_pass(
         settings,
         adam_memory_a2a::PassParts {
@@ -371,10 +378,7 @@ fn promotion_of(
             lesson_settings: adam_memory::LessonSettings::new(scrub),
             memory_scope: adam_memory::MemoryScope::new(AGENT_NAME),
             evidence: None,
-            reviewer: Arc::new(adam_llm_agent::ModelReviewer::new(
-                model.clone(),
-                worker.model.alias.clone(),
-            )),
+            reviewer: Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
         },
     )
     .context("starting the promotion pass MEMORY_PROMOTION asks for")?;
