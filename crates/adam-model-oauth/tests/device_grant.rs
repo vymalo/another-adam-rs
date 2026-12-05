@@ -34,6 +34,7 @@ fn call() -> CredentialRequest<'static> {
     CredentialRequest {
         method: "POST",
         url: "https://models.example.test/v1/responses",
+        content_type: "application/json",
         attempt: 0,
         run: None,
         prompt_statement: None,

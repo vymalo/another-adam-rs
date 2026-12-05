@@ -135,6 +135,22 @@ from a worker not a 69.
 | `export` | no | the `export` module (brings `adam-export`) |
 | `pgmq` | no | `ADAM_STORE_WRITE_PATH=queue` (turns on `adam-store-postgres/pgmq`); the shipped binaries and the image do not enable it |
 
+## The process's own leaf (ADR 0109)
+
+| Item | What it is |
+|---|---|
+| `LeafConfig` | `LEAF_SOURCE` (`none`, the default; `issuer`; `files`) and its settings, parsed by `ServiceConfig` for every profile and role |
+| `LeafSource` | the port, from `adam-leaf` in the public stream repository: `issuer` (`leaf/v1`) and `files` are its adapters; a host binary may give its own |
+| `Signing` | an `Arc<LeafHolder>`: `Signing::start(&LeafConfig)` spawns the renewal, `signer()` hands out a `CallSigner`, `ready()` is the readiness check |
+| `LeafSigned` | the `ModelCredentials` of `MODEL_AUTH=leaf`: it signs the body of each call, a message up to `MESSAGE_MAX` (4,096 bytes), else a stream of `STREAM_CHUNK` chunks with a `Stream-Header`, valid for `CALL_TTL` (60 s); it never sends an unsigned call |
+| `leaf::readiness` | `GET /readyz`: 503 without a valid leaf, 200 with one; `Agents::signing` makes `serve` mount it beside `/healthz` |
+| `harden::forbid_dumps` | the process is made non-dumpable first thing in `main` (`adam_leaf::forbid_memory_dumps`); `Dumps::log` says the result once the logger is up |
+
+A binary starts `Signing` once, gives it to the model client (`ModelConfig::with_signing`) and to `Agents::signing`, so the
+client and the readiness route follow the same holder. `ModelConfig::client` for `MODEL_AUTH=leaf` without it is an error
+(`HttpConfigError::NoLeaf`). The `CallVerifier` port of an incoming call comes with `/rpc` and is not here. Tests:
+`tests/leaf_signing.rs`.
+
 ## The shared table and the start (ADR 0099)
 
 `adam_service::KEYS` is the table of the rows both agents read (a `&[adam_config::Key]`); `settings::take_config_flag`, `load`,

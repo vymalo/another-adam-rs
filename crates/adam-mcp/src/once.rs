@@ -232,6 +232,7 @@ impl Endpoint {
                 },
                 redactor: Arc::new(redactor),
                 connect_timeout: policy.connect_timeout_value(),
+                roots: policy.roots().clone(),
             },
             call_timeout: policy.call_timeout_value(),
             result_bytes: policy.result_bytes_value(),

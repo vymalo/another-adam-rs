@@ -322,6 +322,51 @@
       },
       "type": "object"
     },
+    "leaf": {
+      "additionalProperties": false,
+      "properties": {
+        "chain_file": {
+          "description": "with `files`: the PEM chain, leaf first, and the leaf's PKCS#8 PEM key; read again at each renewal.",
+          "type": "string",
+          "x-adam-env": "LEAF_CHAIN_FILE"
+        },
+        "issuer": {
+          "additionalProperties": false,
+          "properties": {
+            "audience": {
+              "default": "another-idp",
+              "description": "with `issuer`: the issuer's name, the audience of the projected token.",
+              "type": "string",
+              "x-adam-env": "LEAF_ISSUER_AUDIENCE"
+            },
+            "url": {
+              "description": "with `issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL.",
+              "type": "string",
+              "x-adam-env": "LEAF_ISSUER_URL"
+            }
+          },
+          "type": "object"
+        },
+        "key_file": {
+          "description": "with `files`: the PEM chain, leaf first, and the leaf's PKCS#8 PEM key; read again at each renewal.",
+          "type": "string",
+          "x-adam-env": "LEAF_KEY_FILE"
+        },
+        "source": {
+          "default": "none",
+          "description": "`issuer`: a CSR and the pod's projected service-account token go to the deployment's issuer (`leaf/v1`), and a new key and leaf are asked for at two thirds of each leaf's life.",
+          "type": "string",
+          "x-adam-env": "LEAF_SOURCE"
+        },
+        "token_path": {
+          "default": "/var/run/secrets/another/issuer/token",
+          "description": "with `issuer`: where the kubelet projects the token; read at every request, because it rotates.",
+          "type": "string",
+          "x-adam-env": "LEAF_TOKEN_PATH"
+        }
+      },
+      "type": "object"
+    },
     "limits": {
       "additionalProperties": false,
       "properties": {
@@ -493,6 +538,11 @@
           "description": "allow `${VAR}` in a server `url` (the SDK logs URLs)",
           "x-adam-env": "MCP_ALLOW_URL_VARS"
         },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots; for an `https` server in the cluster whose certificate a private CA signed, so `MCP_ALLOW_INSECURE` stays off.",
+          "type": "string",
+          "x-adam-env": "MCP_CA_FILE"
+        },
         "max_call_secs": {
           "anyOf": [
             {
@@ -638,8 +688,7 @@
           "x-adam-secret": "reference"
         },
         "auth": {
-          "default": "key",
-          "description": "`key` (send `MODEL_API_KEY`) or `device`: sign in to an OAuth 2.0 issuer with the device grant and renew the token (ADR 0058, `adam-model-oauth`)",
+          "description": "`key` (send `MODEL_API_KEY`), `leaf` (ADR 0109: the process signs each call's body with the leaf it holds in memory, from `LEAF_SOURCE`, and sends no key; a non-empty `MODEL_API_KEY` beside it is exit 78, and so is `leaf` with no `LEAF_S...",
           "type": "string",
           "x-adam-env": "MODEL_AUTH"
         },
@@ -805,7 +854,7 @@
         },
         "park_limit": {
           "default": "24h",
-          "description": "how long a run may wait on the model on a timer, from the first park in a row, before it fails with the last reason (ADR 0067): a model call the gateway refused under a provider that parks (`MODEL_AUTH=injector`) does not fail the run, w...",
+          "description": "how long a run may wait on the model on a timer, from the first park in a row, before it fails with the last reason (ADR 0067): a model call the gateway refused under a provider that parks (`MODEL_AUTH=injector` or `leaf`) does not fail ...",
           "type": "string",
           "x-adam-env": "MODEL_PARK_LIMIT"
         },

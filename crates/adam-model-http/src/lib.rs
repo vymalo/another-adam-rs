@@ -47,7 +47,7 @@ use reqwest::header::HeaderMap;
 pub use client::{
     BoundedBody, HttpEndpoint, MAX_BODY_BYTES, Method, Post, Settings, read_body, transport_error,
 };
-pub use errors::{from_error_object, from_http, parse_retry_after, problem_type};
+pub use errors::{from_error_object, from_http, parse_retry_after, problem_type, refusal_code};
 pub use sse::SseDecoder;
 
 /// `url` as a log line may show it: its scheme, host and port, nothing else. A gateway's address is
@@ -140,6 +140,10 @@ pub enum HttpConfigError {
     /// [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
     #[error("extra header `{0}` carries a credential: credentials come from the provider")]
     CredentialHeader(String),
+    /// `MODEL_AUTH=leaf` and the client was asked for without the process's leaf: a call would go out
+    /// unsigned, so no client is built (ADR 0109).
+    #[error("MODEL_AUTH=leaf, but the process holds no leaf to sign with")]
+    NoLeaf,
     /// The HTTP client could not be built (for example, no TLS backend).
     #[error("could not build the HTTP client")]
     Client(#[source] BoxError),
@@ -155,7 +159,8 @@ impl Classify for HttpConfigError {
             | Self::CaFileTooLarge { .. }
             | Self::CredentialHeader(_)
             | Self::ReservedBodyKey(_)
-            | Self::UnsupportedWire(_) => ErrorClass::Invalid,
+            | Self::UnsupportedWire(_)
+            | Self::NoLeaf => ErrorClass::Invalid,
             Self::Client(_) => ErrorClass::Internal,
         }
     }
@@ -272,6 +277,7 @@ mod tests {
             HttpConfigError::InvalidCaFile { .. } => ErrorClass::Invalid,
             HttpConfigError::CaFileTooLarge { .. } => ErrorClass::Invalid,
             HttpConfigError::CredentialHeader(_) => ErrorClass::Invalid,
+            HttpConfigError::NoLeaf => ErrorClass::Invalid,
             HttpConfigError::Client(_) => ErrorClass::Internal,
         };
         for e in [
@@ -289,6 +295,7 @@ mod tests {
             },
             HttpConfigError::CaFileTooLarge { limit: 1 },
             HttpConfigError::CredentialHeader("authorization".into()),
+            HttpConfigError::NoLeaf,
             HttpConfigError::Client(Box::new(Build)),
         ] {
             assert_eq!(e.class(), expected(&e), "{e}");

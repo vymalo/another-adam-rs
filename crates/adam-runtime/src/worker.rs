@@ -1191,7 +1191,7 @@ fn plan(
         wake_at: None,
         agent: base_agent.cloned().unwrap_or(Value::Null),
         output: Value::Null,
-        error: Some(error),
+        error: Some(bound_text(&error)),
         attempt: base.attempt,
         retry: base.retry.clone(),
         seq,
@@ -1271,10 +1271,10 @@ fn plan(
                     seq,
                     consumed: 0,
                     artifacts: Vec::new(),
-                    retry_detail: Some(format!(
+                    retry_detail: Some(bound_text(&format!(
                         "attempt {failures} of {}{of_key} failed, retrying in {delay:?}: {msg}",
                         policy.max_attempts
-                    )),
+                    ))),
                     reopen: false,
                     read: Vec::new(),
                     split: None,
@@ -1313,7 +1313,7 @@ fn plan(
             None,
             state,
             Value::Null,
-            Some(error),
+            Some(bound_text(&error)),
             split,
         ),
         // A retry hint from the peer only lengthens the policy's backoff.
@@ -1927,6 +1927,19 @@ async fn commit(
 /// `run.ended` or `run.error` for the transition's outcome, then one `artifact.kept` per artifact
 /// it kept. Keys are `<run>/commit:<version>/<event>/<index>`: a version is committed once, so a key
 /// is never reused. Best effort and after the commit: nothing here changes the run.
+/// The most characters of an error that a run records, and so that every event and log line made from it
+/// carries: an upstream's own words can be tens of kilobytes (a model that repeats one character), and the
+/// run's error is copied to the status, the final message and the metadata of the task.
+pub const MAX_ERROR_CHARS: usize = 300;
+
+/// `text` cut to [`MAX_ERROR_CHARS`] characters on a character boundary, with `...` when it was cut.
+pub(crate) fn bound_text(text: &str) -> String {
+    match text.char_indices().nth(MAX_ERROR_CHARS - 3) {
+        Some((cut, _)) if text.chars().count() > MAX_ERROR_CHARS => format!("{}...", &text[..cut]),
+        _ => text.to_owned(),
+    }
+}
+
 async fn observe_commit(inner: &Inner, committed: &RunRecord, next: &Next) {
     use adam_plugin::{EventHeader, EventKind, HookEvent};
     let Some(set) = inner.observers.clone() else {
@@ -2553,5 +2566,27 @@ mod skip_set_tests {
         set.hold(run, now);
         set.hold(run, now);
         assert_eq!(set.busy(now), vec![run]);
+    }
+}
+
+#[cfg(test)]
+mod bound_text_tests {
+    use super::{MAX_ERROR_CHARS, bound_text};
+
+    #[test]
+    fn a_run_records_at_most_300_characters_of_an_error() {
+        // 23 KB of one multi-byte character, as a degenerate model answer is.
+        let junk = "\u{fe0f}".repeat(23_000);
+        let text = bound_text(&format!("gave up after 5 attempts: {junk}"));
+        assert_eq!(text.chars().count(), MAX_ERROR_CHARS);
+        assert!(text.starts_with("gave up after 5 attempts: "));
+        assert!(text.ends_with("..."));
+    }
+
+    #[test]
+    fn a_short_error_is_kept_whole() {
+        assert_eq!(bound_text("boom"), "boom");
+        let exact = "x".repeat(MAX_ERROR_CHARS);
+        assert_eq!(bound_text(&exact), exact);
     }
 }

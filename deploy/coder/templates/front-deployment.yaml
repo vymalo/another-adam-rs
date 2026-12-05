@@ -30,6 +30,9 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      {{- if include "coder.leaf" . }}
+      serviceAccountName: {{ include "coder.frontName" . }}
+      {{- end }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.front.terminationGracePeriodSeconds }}
       securityContext:
@@ -72,7 +75,7 @@ spec:
             failureThreshold: 4
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: {{ include "coder.readinessPath" . }}
               port: http
             periodSeconds: 5
             timeoutSeconds: 3
@@ -88,12 +91,29 @@ spec:
               mountPath: {{ include "coder.a2aCardSigningDir" . }}
               readOnly: true
             {{- end }}
+            {{- if include "coder.leaf" . }}
+            - name: leaf-token
+              mountPath: {{ include "coder.leafTokenDir" . }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ include "coder.frontConfigMapName" . }}
             # The deployment's settings: no secret in it, only ${VAR} references.
             defaultMode: 0444
+        {{- if include "coder.leaf" . }}
+        {{- /* The service-account token for the leaf's issuer (ADR 0109): its own audience, the shortest lifetime the kubelet allows a rotation for. automountServiceAccountToken stays false. */}}
+        - name: leaf-token
+          projected:
+            # 288 is 0440, group-readable by the runtime user (fsGroup): the token is for the coder alone.
+            defaultMode: 288
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.leaf.audience | quote }}
+                  expirationSeconds: 600
+                  path: token
+        {{- end }}
         {{- if include "coder.a2aCardSigning" . }}
         - name: card-signing
           secret:

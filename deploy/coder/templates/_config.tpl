@@ -77,6 +77,12 @@ HOOKS_ALLOW_PROGRAMS hooks.allow_programs b
 LANGUAGE_SERVERS coder.language_servers.enabled s
 LANGUAGE_SERVERS_MAX coder.language_servers.max i
 LANGUAGE_SERVER_IDLE_SECS coder.language_servers.idle_secs i
+LEAF_CHAIN_FILE leaf.chain_file s
+LEAF_ISSUER_AUDIENCE leaf.issuer.audience s
+LEAF_ISSUER_URL leaf.issuer.url s
+LEAF_KEY_FILE leaf.key_file s
+LEAF_SOURCE leaf.source s
+LEAF_TOKEN_PATH leaf.token_path s
 LISTEN_ADDR a2a.listen_addr s
 MAX_ACCESS_TIER coder.max_access_tier s
 MAX_CHECK_CYCLES coder.checks.max_cycles i
@@ -89,6 +95,7 @@ MAX_TOOL_CALLS_IN_FLIGHT limits.max_tool_calls_in_flight i
 MCP_ALLOW_INSECURE mcp.allow_insecure b
 MCP_ALLOW_STDIO mcp.allow_stdio b
 MCP_ALLOW_URL_VARS mcp.allow_url_vars b
+MCP_CA_FILE mcp.ca_file s
 MCP_MAX_CALL_SECS mcp.max_call_secs i
 MEMORY_PROMOTION memory.promotion.mode s
 MEMORY_PROMOTION_LABEL_KEY memory.promotion.label_key s
@@ -290,6 +297,23 @@ the values.
 {{ (fromJson .).settings | toYaml }}
 {{- end -}}
 
+{{/*
+The leaf's settings (adam ADR 0109): the issuer, its address and name, and where the projected token is. Every role reads
+them, so both lists below include it. Nothing is rendered when `leaf.enabled` is off.
+*/}}
+{{- define "coder.leafEnv" -}}
+{{- if include "coder.leaf" . }}
+- name: LEAF_SOURCE
+  value: "issuer"
+- name: LEAF_ISSUER_URL
+  value: {{ .Values.leaf.issuerUrl | quote }}
+- name: LEAF_ISSUER_AUDIENCE
+  value: {{ .Values.leaf.audience | quote }}
+- name: LEAF_TOKEN_PATH
+  value: {{ include "coder.leafTokenPath" . | quote }}
+{{- end }}
+{{- end -}}
+
 {{- define "coder.workerEnvRaw" -}}
 {{- $split := eq .Values.topology "split" -}}
 {{- $githubApp := include "coder.githubApp" . -}}
@@ -337,6 +361,9 @@ the values.
 - name: MAX_PARALLEL_TOOL_CALLS
   value: {{ . | quote }}
 {{- end }}
+{{- with (include "coder.leafEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
 {{- if include "coder.runsWorkers" . }}
 - name: MODEL_BASE_URL
   {{- if include "coder.modelBaseUrlFromSecret" . }}
@@ -351,7 +378,7 @@ the values.
 - name: MODEL
   value: {{ .Values.config.model | quote }}
 {{- with include "coder.modelAuth" . }}
-{{- /* config.modelAuth: key, device or injector (MODEL_AUTH). */}}
+{{- /* config.modelAuth: key, device, injector or leaf (MODEL_AUTH). */}}
 - name: MODEL_AUTH
   value: {{ . | quote }}
 {{- end }}
@@ -647,6 +674,9 @@ the values.
 {{- /* config.maxParallelToolCalls: read by every role, so the control plane holds a person's start.config to the same bound the workers apply (ADR 0054). Unset: the binary's 10. */}}
 - name: MAX_PARALLEL_TOOL_CALLS
   value: {{ . | quote }}
+{{- end }}
+{{- with (include "coder.leafEnv" . | trim) }}
+{{- . | nindent 0 }}
 {{- end }}
 {{- with (include "coder.sessionEnv" . | trim) }}
 {{- . | nindent 0 }}

@@ -76,6 +76,14 @@ pub enum ModelError {
         /// What the provider said: never [`Park::No`], which keeps the error the call has without a park.
         park: Park,
     },
+    /// The model produced output that cannot be used: its tool-call arguments are not valid JSON (the
+    /// upstream says so, or the gateway's code `model_output_invalid`). The same request degenerates
+    /// the same way, so it is not sent again unchanged: the error is final for the call
+    /// ([`ErrorClass::Rejected`]) and its text holds no upstream body.
+    #[error(
+        "model_output_invalid: the model's tool-call arguments were not valid JSON; the request is not sent again unchanged"
+    )]
+    OutputInvalid,
     /// The endpoint does not allow this model at all (the problem type `model_locked`, for every
     /// provider, [ADR 0067] decision 7): waiting cures nothing.
     ///
@@ -206,7 +214,7 @@ impl Classify for ModelError {
                 503 => ErrorClass::Transient,
                 _ => ErrorClass::Rejected,
             },
-            Self::ModelLocked { .. } => ErrorClass::Rejected,
+            Self::ModelLocked { .. } | Self::OutputInvalid => ErrorClass::Rejected,
             Self::Unsupported { .. } => ErrorClass::Unsupported,
             Self::NotFound { .. } => ErrorClass::NotFound,
         }
@@ -249,7 +257,9 @@ mod tests {
                 503 => (ErrorClass::Transient, true),
                 _ => (ErrorClass::Rejected, false),
             },
-            ModelError::ModelLocked { .. } => (ErrorClass::Rejected, false),
+            ModelError::ModelLocked { .. } | ModelError::OutputInvalid => {
+                (ErrorClass::Rejected, false)
+            }
             ModelError::Unreachable { .. } | ModelError::NoCapacity { .. } => {
                 (ErrorClass::Transient, true)
             }
@@ -289,6 +299,7 @@ mod tests {
                 model: "big-model".into(),
             },
             ModelError::unreachable(),
+            ModelError::OutputInvalid,
             ModelError::unsupported("no mechanism serves bulk"),
             ModelError::not_found("job j1"),
         ]

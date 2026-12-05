@@ -104,8 +104,9 @@ pub use adam_error::{Classify, ErrorClass};
 pub use client::{DynModel, ModelClient};
 pub use credentials::{
     AfterRejection, CredentialHeaders, CredentialRequest, DynCredentials, FIRST_PARK, InjectedRun,
-    MAX_PARK, MODEL_LOCKED_SLUG, ModelCredentials, OVER_LIMIT_SLUG, Park, ProblemType, RUN_HEADER,
-    Refusal, Rejection, RenewingCredentials, StaticBearer, StaticKeyHeader,
+    MAX_PARK, MODEL_LOCKED_SLUG, MODEL_OUTPUT_INVALID_SLUG, ModelCredentials, OVER_LIMIT_SLUG,
+    Park, ProblemType, RUN_HEADER, Refusal, Rejection, RenewingCredentials, SignedBody,
+    StaticBearer, StaticKeyHeader,
 };
 pub use error::ModelError;
 pub use jobs::{JobId, JobKey, JobPoll, JobScope, ModelJobs};

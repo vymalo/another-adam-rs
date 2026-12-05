@@ -108,8 +108,10 @@ tries another model once and parks until it is woken when none is left (ADR 0067
 2026-11-25). Nothing parks a run in this crate: the LLM agent's park is its own slice.
 
 `InjectedRun` answers by the slug, whatever the status, and a `402` says the person's usage limit is
-reached whatever the slug. The slug is the `type` of an `application/problem+json` body, or else the
-`error.code` (OpenAI's shape) or `error.details.error_code` (Anthropic's shape) of a JSON body:
+reached whatever the slug. The slug is the `Error-Code` header (the stream form of a gateway's refusal), or the
+`details.error_code` of the error item of a signed-wire answer, or else the `type` of an `application/problem+json`
+body, or the `error.code` (OpenAI's shape) or `error.details.error_code` (Anthropic's shape) of a JSON body
+(`adam_model_http::errors::refusal_code`):
 
 | Answer | Park |
 |---|---|
