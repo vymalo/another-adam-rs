@@ -13,6 +13,7 @@ pub mod export;
 pub mod harden;
 pub mod hooks;
 mod keys;
+pub mod leaf;
 pub mod logging;
 pub mod metrics;
 pub mod profile;
@@ -42,6 +43,7 @@ pub use exit::{
 };
 pub use hooks::{HOOKS_ALLOW, HOOKS_FILE, HooksSettings, Program};
 pub use keys::{DEPRECATED_ALIASES, KEYS, RETIRED_PREFIXES};
+pub use leaf::{LeafConfig, LeafSigned, LeafSource, Signing};
 pub use profile::{AgentFolder, PROFILE_ENV, Profile, ToolBundle};
 pub use promotion::{PromotionRun, with_promotion};
 #[cfg(feature = "mcp")]

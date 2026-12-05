@@ -1,0 +1,166 @@
+//! The two forms of a refusal from the signer and the gateway (no JSON problem document): the stream's error item with
+//! its code in the `Error-Code` header, and the signed wire's answer with the code in `details.error_code`. Each parks
+//! the run as the old problem `type` did, with the status and `Retry-After` unchanged.
+#![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use adam_model::{InjectedRun, ModelError, Park};
+use adam_model_http::{HttpEndpoint, Post, Settings};
+use ciborium::Value;
+use wiremock::matchers::method;
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+fn cbor(value: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    ciborium::into_writer(value, &mut out).unwrap();
+    out
+}
+
+fn text(s: &str) -> Value {
+    Value::Text(s.into())
+}
+
+async fn refused_with(response: ResponseTemplate) -> ModelError {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(response)
+        .mount(&server)
+        .await;
+    let extra = BTreeMap::new();
+    let endpoint = HttpEndpoint::new(
+        &Settings {
+            base_url: &format!("{}/v1", server.uri()),
+            path: "/responses",
+            endpoint_prefix: "test",
+            user_agent: "adam-model-http-test",
+            timeout: Duration::from_secs(5),
+            extra_headers: &extra,
+        },
+        Arc::new(InjectedRun::new()),
+    )
+    .unwrap();
+    endpoint
+        .post(Post {
+            body: b"{}",
+            streaming: false,
+            model: "m",
+            run: Some("run-root-1"),
+            prompt_statement: None,
+            headers: &BTreeMap::new(),
+        })
+        .await
+        .expect_err("a refusal")
+}
+
+fn assert_parked(error: &ModelError, status: u16, slug: &str, park: Park) {
+    let ModelError::Refused {
+        status: got,
+        slug: got_slug,
+        park: got_park,
+        ..
+    } = error
+    else {
+        panic!("a refusal that parks, got {error:?}");
+    };
+    assert_eq!(
+        (*got, got_slug.as_deref(), *got_park),
+        (status, Some(slug), park)
+    );
+}
+
+#[tokio::test]
+async fn the_stream_form_names_its_code_in_the_error_code_header() {
+    let item = cbor(&Value::Array(vec![
+        Value::Integer(5.into()),
+        Value::Map(vec![
+            (text("class"), text("unauthenticated")),
+            (text("retryable"), Value::Bool(false)),
+            (text("message"), text("no")),
+        ]),
+    ]));
+    let error = refused_with(
+        ResponseTemplate::new(401)
+            .insert_header("Error-Code", "missing_identity")
+            .set_body_raw(item, "application/cbor-seq"),
+    )
+    .await;
+    assert_parked(
+        &error,
+        401,
+        "missing_identity",
+        Park::OnTimer(adam_model::FIRST_PARK),
+    );
+
+    // A usage limit is a park until the person is back; the status and `Retry-After` are read as before.
+    let error = refused_with(
+        ResponseTemplate::new(429)
+            .insert_header("Error-Code", "rate_limited")
+            .insert_header("Retry-After", "120")
+            .set_body_raw(b"\x80".to_vec(), "application/cbor-seq"),
+    )
+    .await;
+    assert_parked(
+        &error,
+        429,
+        "rate_limited",
+        Park::OnTimer(Duration::from_secs(120)),
+    );
+    let error = refused_with(
+        ResponseTemplate::new(403)
+            .insert_header("Error-Code", "prompt_expired")
+            .set_body_raw(b"\x80".to_vec(), "application/cbor-seq"),
+    )
+    .await;
+    assert_parked(&error, 403, "prompt_expired", Park::UntilWoken);
+}
+
+#[tokio::test]
+async fn the_signed_wires_form_names_its_code_in_details_error_code() {
+    let mut body = cbor(&Value::Map(vec![(
+        Value::Integer(2.into()),
+        Value::Integer(1.into()),
+    )]));
+    body.extend(cbor(&Value::Map(vec![
+        (text("code"), text("refused")),
+        (text("message"), text("no")),
+        (
+            text("details"),
+            Value::Map(vec![(text("error_code"), text("signature_refused"))]),
+        ),
+    ])));
+    let error = refused_with(
+        ResponseTemplate::new(401).set_body_raw(body, "application/vnd.another.cose+cbor-seq; v=1"),
+    )
+    .await;
+    assert_parked(
+        &error,
+        401,
+        "signature_refused",
+        Park::OnTimer(adam_model::FIRST_PARK),
+    );
+
+    // The 503 code is still `unavailable`, and it waits as long as `Retry-After` says (at least the first park).
+    let mut body = cbor(&Value::Map(vec![]));
+    body.extend(cbor(&Value::Map(vec![
+        (text("code"), text("unavailable")),
+        (
+            text("details"),
+            Value::Map(vec![(text("error_code"), text("unavailable"))]),
+        ),
+    ])));
+    let error = refused_with(
+        ResponseTemplate::new(503)
+            .insert_header("Retry-After", "90")
+            .set_body_raw(body, "application/vnd.another.cose+cbor-seq; v=1"),
+    )
+    .await;
+    assert_parked(
+        &error,
+        503,
+        "unavailable",
+        Park::OnTimer(Duration::from_secs(90)),
+    );
+}

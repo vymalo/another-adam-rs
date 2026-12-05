@@ -83,4 +83,5 @@ wrappers = [
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# "yes, allow deps from vaam-apps/adam-stream, since they're ours" (owner, 2026-12-05)
+allow-git = ["https://github.com/vaam-apps/adam-stream"]

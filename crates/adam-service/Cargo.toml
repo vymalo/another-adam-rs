@@ -39,6 +39,10 @@ adam-otel.workspace = true
 opentelemetry.workspace = true
 adam-export = { workspace = true, optional = true }
 adam-hook-exec.workspace = true
+# The process's own leaf and the signed wire of a model call (ADR 0109), from the public stream repository.
+adam-cose-stream.workspace = true
+adam-leaf.workspace = true
+base64.workspace = true
 jiff.workspace = true
 adam-host.workspace = true
 adam-mcp = { workspace = true, optional = true }
@@ -73,6 +77,9 @@ tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# The leaf's tests: a key and a certificate, and a gateway that keeps what it was sent.
+ring.workspace = true
+wiremock.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 a2a-client-lf.workspace = true
 # `generate_signing_key_pem`, for the tests of the card-signing settings.

@@ -32,6 +32,9 @@ pub enum AgentError {
     /// The model client cannot be built from `MODEL_BASE_URL` and `MODEL_API_KEY`.
     #[error("building the model client")]
     Model(#[source] adam_service::OpenAiConfigError),
+    /// The process's own leaf cannot be started from `LEAF_SOURCE` (ADR 0109): the deployment's mistake.
+    #[error("starting the leaf source LEAF_SOURCE names")]
+    Leaf(#[source] adam_service::ConfigError),
     /// An MCP server of the folder cannot be connected, or the policy refuses it.
     #[error(
         "connecting the MCP servers of the agent files (MCP_ALLOW_STDIO, MCP_ALLOW_INSECURE and \
@@ -76,7 +79,7 @@ impl AgentError {
             // `HookExec::start` reports only the classes a restart does not fix (spawn, hello,
             // protocol, malformed, config): all `Invalid`, so exit 78.
             Self::Hooks(_) => Some(ErrorClass::Invalid),
-            Self::Promotion(_) | Self::Memory(_) => Some(ErrorClass::Invalid),
+            Self::Promotion(_) | Self::Memory(_) | Self::Leaf(_) => Some(ErrorClass::Invalid),
             Self::Model(_) | Self::Serve(_) => None,
         }
     }
@@ -87,6 +90,12 @@ impl AgentError {
             Self::Folder { reason, .. } => diagnostics_of(reason),
             _ => &[],
         }
+    }
+}
+
+impl From<adam_service::ConfigError> for AgentError {
+    fn from(e: adam_service::ConfigError) -> Self {
+        Self::Leaf(e)
     }
 }
 

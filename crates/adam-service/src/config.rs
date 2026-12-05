@@ -39,8 +39,13 @@
 //! | `WORKER_ID` | stable identity of this worker (the lease identity; the run owner for a binary that pins runs); letters, digits, `.`, `_`, `-` | random per process |
 //! | `MODEL_BASE_URL` | OpenAI-compatible gateway, with its `/v1` prefix ([`ModelConfig`]) | required for `all` and `worker` |
 //! | `MODEL_WIRE` | the protocol the gateway is spoken to in (ADR 0097): `responses` (`POST /responses`) or `chat` (`POST /chat/completions`); `anthropic` is not built yet and, like any other word, is a startup error. A setting that only fits `chat` (`MODEL_ECHO_REASONING`, a chat-only member of `MODEL_EXTRA_BODY`, a profile's `thinking_budget`) is a startup error on `responses`, never ignored ([`ModelConfig::wire`]). **Breaking:** the default flipped from Chat Completions to `responses`; a gateway that speaks only Chat Completions needs `MODEL_WIRE=chat` | `responses` |
-//! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
-//! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
+//! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device`, `injector` or `leaf` |
+//! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). or `leaf` (ADR 0109): the process signs the body of every model call with the leaf it holds in memory ([`ModelConfig::leaf_signed`], [`crate::leaf::LeafSigned`]) and sends no key. With `device`, `injector` or `leaf`, `MODEL_API_KEY` must be unset or empty. Unset, it is `leaf` when `LEAF_SOURCE` is set and `key` otherwise; `leaf` without a leaf source is a startup error | `leaf` with a leaf source, else `key` |
+//! | `LEAF_SOURCE` | where the process gets the leaf it signs with (ADR 0109, [`LeafConfig`]): `issuer` (a CSR and the pod's projected service-account token to the deployment's issuer, renewed at two thirds of the leaf's life), `files` (a PEM chain and its PKCS#8 key, for tests and operators with their own tooling) or `none` (no leaf: the process signs nothing and its readiness does not depend on one). Any other word is a startup error | `none` |
+//! | `LEAF_ISSUER_URL` | with `LEAF_SOURCE=issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL | required with `issuer` |
+//! | `LEAF_ISSUER_AUDIENCE` | with `LEAF_SOURCE=issuer`: the issuer's name, the audience of the projected token | `another-idp` |
+//! | `LEAF_TOKEN_PATH` | with `LEAF_SOURCE=issuer`: where the kubelet projects the service-account token (read at every request) | `/var/run/secrets/another/issuer/token` |
+//! | `LEAF_CHAIN_FILE`, `LEAF_KEY_FILE` | with `LEAF_SOURCE=files`: the PEM chain (leaf first) and the leaf's PKCS#8 PEM key | required with `files` |
 //! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
 //! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_DEFERRED_ORDER`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_DEFERRED_ORDER` is which of the service tier and off-peak hours a deferred call tries first when both are on, `tier-first` or `off-peak-first`; `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `tier-first`, `nearest`, `allow` |
 //! | `MODEL_BACKGROUND_WINDOW` | whether a deferred model call is served as an OpenAI **background response** and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the default: the client serves the stream only, so nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a note in its usage report), `soonest`, `2h` or `8h`. Only on `MODEL_WIRE=responses`; OpenAI keeps a background response for a while even with `store: false`, which `MODEL_URGENCY_RETENTION=forbid` refuses. Any other word is a startup error ([`ModelConfig::background_window`]) | `off` |
@@ -408,6 +413,9 @@ pub struct ServiceConfig {
     /// `false` with a key or a device grant: such a card does not list it, and no message is read
     /// for it.
     pub prompt_statement: bool,
+    /// `LEAF_SOURCE` and its settings, read by every role and every profile (ADR 0109): where the
+    /// process gets the leaf it signs with. [`LeafConfig::None`] (the default) holds no leaf.
+    pub leaf: crate::leaf::LeafConfig,
 }
 
 impl std::fmt::Debug for ServiceConfig {
@@ -430,6 +438,7 @@ impl std::fmt::Debug for ServiceConfig {
             .field("a2a", &self.a2a)
             .field("sessions", &self.sessions)
             .field("prompt_statement", &self.prompt_statement)
+            .field("leaf", &self.leaf)
             .field("hooks", &self.hooks.programs().len())
             .finish()
     }
@@ -555,7 +564,10 @@ impl ServiceConfig {
             default_locale,
             uploads_inline_max_bytes,
             hooks: crate::hooks::HooksSettings::parse(&get, problems),
-            prompt_statement: is_injector(lookup),
+            // The gateway reads the pair from a call that the injector or the leaf carries (ADR 0104,
+            // ADR 0109): the card lists `prompt-statement/v1` for either.
+            prompt_statement: is_injector(lookup) || is_leaf(lookup),
+            leaf: crate::leaf::LeafConfig::parse(lookup, problems),
         };
         // Every role reads the names of the retired signing settings and refuses them.
         check_retired_settings(lookup, problems);
@@ -1343,6 +1355,13 @@ pub struct ModelConfig {
     /// `MODEL_AUTH=injector`: no key; every call names its root run in `X-Run-Id` and carries no
     /// `Authorization` ([`adam_model::InjectedRun`], ADR 0067). `api_key` is empty then.
     pub injected_run: bool,
+    /// `MODEL_AUTH=leaf`, or unset while `LEAF_SOURCE` is set (ADR 0109): the process signs the body of
+    /// each call with its own leaf ([`crate::leaf::LeafSigned`]) and sends no key. `api_key` is empty
+    /// then. The binary gives the process's [`Signing`](crate::Signing) with
+    /// [`with_signing`](Self::with_signing) before it asks for the client.
+    pub leaf_signed: bool,
+    /// The process's leaf, for [`leaf_signed`](Self::leaf_signed): `None` until the binary gives it.
+    pub signing: Option<crate::Signing>,
     /// `MODEL_CA_FILE`: certificates trusted for the model endpoint beside the default roots, read
     /// and checked at startup. `None` when unset.
     pub ca_roots: Option<ExtraRoots>,
@@ -1471,6 +1490,7 @@ impl std::fmt::Debug for ModelConfig {
             .field("wire", &self.wire)
             .field("device_grant", &self.device_grant)
             .field("injected_run", &self.injected_run)
+            .field("leaf_signed", &self.leaf_signed)
             .field("ca_roots", &self.ca_roots);
         debug
             .field("park_limit", &self.park_limit)
@@ -1522,7 +1542,15 @@ impl ModelConfig {
         let (anthropic_auth, anthropic_version) = parse_anthropic(&get, wire, problems);
         let (device, device_grant) = parse_device_grant(lookup, problems);
         let injected_run = is_injector(lookup);
-        if injected_run {
+        let leaf_signed = is_leaf(lookup);
+        if leaf_signed
+            && !not_blank(lookup, "LEAF_SOURCE").is_some_and(|s| !s.eq_ignore_ascii_case("none"))
+        {
+            problems.push(
+                "MODEL_AUTH=leaf needs a leaf: set LEAF_SOURCE to `issuer` or `files`".into(),
+            );
+        }
+        if injected_run || leaf_signed {
             // The injector signs nothing in: a device-grant setting beside it is a contradiction.
             for name in [
                 "MODEL_OAUTH_ISSUER",
@@ -1531,16 +1559,23 @@ impl ModelConfig {
             ] {
                 if not_blank(lookup, name).is_some() {
                     problems.push(format!(
-                        "{name} is for MODEL_AUTH=device: unset it with MODEL_AUTH=injector"
+                        "{name} is for MODEL_AUTH=device: unset it with MODEL_AUTH={}",
+                        if leaf_signed { "leaf" } else { "injector" }
                     ));
                 }
             }
         }
-        let keyless = device || injected_run;
+        let keyless = device || injected_run || leaf_signed;
         let api_key = match (lookup("MODEL_API_KEY"), keyless) {
             (Some(v), false) => v,
             (Some(v), true) if !v.is_empty() => {
-                let auth = if injected_run { "injector" } else { "device" };
+                let auth = if injected_run {
+                    "injector"
+                } else if leaf_signed {
+                    "leaf"
+                } else {
+                    "device"
+                };
                 problems.push(format!(
                     "MODEL_API_KEY and MODEL_AUTH={auth} are exclusive: unset MODEL_API_KEY or leave it empty"
                 ));
@@ -1612,6 +1647,8 @@ impl ModelConfig {
             api_key: SecretString::from(api_key),
             device_grant,
             injected_run,
+            leaf_signed,
+            signing: None,
             ca_roots: parse_ca_file(&get, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
             switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
@@ -1653,7 +1690,7 @@ impl ModelConfig {
 
     /// The client of the configured wire, before any wrapper.
     fn wire_client(&self) -> Result<DynModel, OpenAiConfigError> {
-        let credentials = self.credentials();
+        let credentials = self.credentials()?;
         let cache_key = self.prompt_cache_key == PromptCacheKey::Conversation;
         match self.wire {
             Wire::Chat => {
@@ -1761,7 +1798,7 @@ impl ModelConfig {
 
     /// What authorises the model calls: the device grant, the injector (the run's id and the
     /// person's envelope with its binding), or `None` for the plain key.
-    fn credentials(&self) -> Option<adam_model::DynCredentials> {
+    fn credentials(&self) -> Result<Option<adam_model::DynCredentials>, OpenAiConfigError> {
         let mut credentials: Option<adam_model::DynCredentials> = None;
         if let Some(grant) = &self.device_grant {
             // The code is asked for now, so the person can sign in before the first run.
@@ -1771,7 +1808,27 @@ impl ModelConfig {
         if self.injected_run {
             credentials = Some(std::sync::Arc::new(adam_model::InjectedRun::new()));
         }
-        credentials
+        if self.leaf_signed {
+            // Never a call without a signature: a client without a leaf is not built.
+            let signing = self.signing.clone().ok_or(OpenAiConfigError::NoLeaf)?;
+            credentials = Some(std::sync::Arc::new(crate::leaf::LeafSigned::new(signing)));
+        }
+        Ok(credentials)
+    }
+
+    /// The process's leaf, which a client built for `MODEL_AUTH=leaf` signs with. The binary starts
+    /// it ([`Signing::start`](crate::Signing::start)) and gives it before [`client`](Self::client).
+    #[must_use]
+    pub fn with_signing(mut self, signing: Option<crate::Signing>) -> Self {
+        self.signing = signing;
+        self
+    }
+
+    /// Whether an endpoint that is not reachable parks the run instead of failing the call: the
+    /// calls go through a gateway that checks them (the injector, or the process's own leaf).
+    #[must_use]
+    pub fn parks_when_unreachable(&self) -> bool {
+        self.injected_run || self.leaf_signed
     }
 }
 
@@ -1871,10 +1928,10 @@ fn parse_device_grant(
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        None | Some("key" | "injector") => return (false, None),
+        None | Some("key" | "injector" | "leaf") => return (false, None),
         Some("device") => {}
         Some(_) => {
-            problems.push("MODEL_AUTH must be `key`, `device` or `injector`".into());
+            problems.push("MODEL_AUTH must be `key`, `device`, `injector` or `leaf`".into());
             return (false, None);
         }
     }
@@ -1910,6 +1967,15 @@ fn parse_device_grant(
     (true, grant)
 }
 
+/// Whether the model calls are signed with the process's own leaf (ADR 0109 decision 5): `MODEL_AUTH=leaf`, and
+/// the default when `MODEL_AUTH` is unset and a leaf source is set (`LEAF_SOURCE` is not `none`).
+fn is_leaf(lookup: &impl Fn(&str) -> Option<String>) -> bool {
+    match not_blank(lookup, "MODEL_AUTH") {
+        Some(auth) => auth.eq_ignore_ascii_case("leaf"),
+        None => not_blank(lookup, "LEAF_SOURCE").is_some_and(|s| !s.eq_ignore_ascii_case("none")),
+    }
+}
+
 /// Whether `MODEL_AUTH` is `injector` (ADR 0067).
 fn is_injector(lookup: &impl Fn(&str) -> Option<String>) -> bool {
     not_blank(lookup, "MODEL_AUTH").is_some_and(|auth| auth.eq_ignore_ascii_case("injector"))
@@ -1938,8 +2004,8 @@ fn check_retired_settings(lookup: &impl Fn(&str) -> Option<String>, problems: &m
                 problems,
                 format!(
                     "{var} is set, but adam no longer signs model calls (ADR 0104): the person's \
-                     envelope and its binding travel with each call instead (MODEL_AUTH=injector). \
-                     Unset {var}"
+                     envelope and its binding travel with each call, and the process signs with its own \
+                     leaf (MODEL_AUTH=leaf, ADR 0109). Unset {var}"
                 ),
             );
         }

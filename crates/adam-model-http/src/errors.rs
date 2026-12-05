@@ -125,6 +125,74 @@ pub fn problem_type(content_type: Option<&str>, body: &str) -> ProblemType {
     slug(kind.rsplit('/').next().unwrap_or(kind))
 }
 
+/// The refusal code of a gateway that refuses in one of two forms, or in the older JSON ones
+/// ([`problem_type`]); the first of these that names a code wins:
+///
+/// * the `Error-Code` header, which the stream form of a refusal carries (the request's `Accept` named
+///   `application/cbor-seq`; its body is the error item `[5, {class, retryable, message}]`, which holds no
+///   code);
+/// * a body on the signed wire's media type (`application/vnd.another.cose+cbor-seq`): item 0, the answer's
+///   configuration, then the error item `{code, message, details: {error_code}}`; `details.error_code` is the
+///   code, and `code` is read when it has none;
+/// * [`problem_type`] over the text of the body.
+///
+/// The code is a slug as [`problem_type`] reads one: a word of at most 64 letters, digits, `_`, `-` and `.`;
+/// anything else is [`ProblemType::Unreadable`]. Nothing else of the body is kept.
+pub fn refusal_code(
+    error_code_header: Option<&str>,
+    content_type: Option<&str>,
+    body: &[u8],
+) -> ProblemType {
+    if let Some(code) = error_code_header.map(str::trim).filter(|c| !c.is_empty()) {
+        return slug(code);
+    }
+    if is_signed_wire(content_type) {
+        return signed_wire_code(body);
+    }
+    problem_type(content_type, &String::from_utf8_lossy(body))
+}
+
+fn is_signed_wire(content_type: Option<&str>) -> bool {
+    content_type
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|essence| {
+            essence
+                .trim()
+                .eq_ignore_ascii_case("application/vnd.another.cose+cbor-seq")
+        })
+}
+
+/// The code of the error item of a signed-wire answer: the sequence's second item, after the answer's
+/// configuration.
+fn signed_wire_code(body: &[u8]) -> ProblemType {
+    use ciborium::Value;
+    let mut rest = body;
+    let Ok(_config) = ciborium::from_reader::<Value, _>(&mut rest) else {
+        return ProblemType::Absent;
+    };
+    let Ok(Value::Map(error)) = ciborium::from_reader::<Value, _>(&mut rest) else {
+        return ProblemType::Absent;
+    };
+    let member = |entries: &[(Value, Value)], name: &str| {
+        entries
+            .iter()
+            .find(|(key, _)| key.as_text() == Some(name))
+            .map(|(_, value)| value.clone())
+    };
+    let code = member(&error, "details")
+        .and_then(|details| match details {
+            Value::Map(details) => member(&details, "error_code"),
+            _ => None,
+        })
+        .filter(|code| !code.is_null())
+        .or_else(|| member(&error, "code"));
+    match code {
+        None | Some(Value::Null) => ProblemType::Absent,
+        Some(Value::Text(code)) => slug(code.trim()),
+        Some(_) => ProblemType::Unreadable,
+    }
+}
+
 /// The code of an OpenAI-shaped (`error.code`) or Anthropic-shaped (`error.details.error_code`) error
 /// body. A body of another shape has none.
 fn error_code(body: &str) -> ProblemType {
@@ -239,6 +307,102 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    fn cbor(value: &ciborium::Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        ciborium::into_writer(value, &mut out).unwrap();
+        out
+    }
+
+    fn text(s: &str) -> ciborium::Value {
+        ciborium::Value::Text(s.into())
+    }
+
+    const SIGNED_WIRE: &str = "application/vnd.another.cose+cbor-seq; v=1";
+
+    /// The signed wire's refusal: the answer's configuration, then `{code, message, details: {error_code}}`.
+    #[test]
+    fn the_signed_wires_refusal_names_its_code_in_details() {
+        use ciborium::Value;
+        let mut body = cbor(&Value::Map(vec![(
+            Value::Integer(2.into()),
+            Value::Integer(1.into()),
+        )]));
+        body.extend(cbor(&Value::Map(vec![
+            (text("code"), text("refused")),
+            (text("message"), text("no")),
+            (
+                text("details"),
+                Value::Map(vec![(text("error_code"), text("signature_refused"))]),
+            ),
+        ])));
+        assert_eq!(
+            refusal_code(None, Some(SIGNED_WIRE), &body),
+            ProblemType::Slug("signature_refused".into())
+        );
+        // With no `details`, the `code` is the code.
+        let mut body = cbor(&Value::Map(vec![]));
+        body.extend(cbor(&Value::Map(vec![(text("code"), text("unavailable"))])));
+        assert_eq!(
+            refusal_code(None, Some(SIGNED_WIRE), &body),
+            ProblemType::Slug("unavailable".into())
+        );
+        // A body that is not the sequence has no code, and a code that is no word cannot be read.
+        assert_eq!(
+            refusal_code(None, Some(SIGNED_WIRE), b"\xff\xff"),
+            ProblemType::Absent
+        );
+        let mut body = cbor(&Value::Map(vec![]));
+        body.extend(cbor(&Value::Map(vec![(
+            text("details"),
+            Value::Map(vec![(text("error_code"), text("not a word"))]),
+        )])));
+        assert_eq!(
+            refusal_code(None, Some(SIGNED_WIRE), &body),
+            ProblemType::Unreadable
+        );
+    }
+
+    /// The stream form: the code is the `Error-Code` header, whatever the body is (the error item
+    /// `[5, {class, retryable, message}]` holds none).
+    #[test]
+    fn the_stream_forms_refusal_names_its_code_in_the_error_code_header() {
+        use ciborium::Value;
+        let body = cbor(&Value::Array(vec![
+            Value::Integer(5.into()),
+            Value::Map(vec![
+                (text("class"), text("refused")),
+                (text("retryable"), Value::Bool(false)),
+                (text("message"), text("no")),
+            ]),
+        ]));
+        assert_eq!(
+            refusal_code(
+                Some("missing_identity"),
+                Some("application/cbor-seq"),
+                &body
+            ),
+            ProblemType::Slug("missing_identity".into())
+        );
+        assert_eq!(
+            refusal_code(Some(" prompt_expired "), None, &body),
+            ProblemType::Slug("prompt_expired".into())
+        );
+        // No header, no code: the item holds none.
+        assert_eq!(
+            refusal_code(None, Some("application/cbor-seq"), &body),
+            ProblemType::Absent
+        );
+    }
+
+    #[test]
+    fn the_json_forms_are_still_read() {
+        let gateway = br#"{"error":{"code":"over_limit"}}"#;
+        assert_eq!(
+            refusal_code(None, Some("application/json"), gateway),
+            ProblemType::Slug("over_limit".into())
+        );
+    }
 
     fn map(status: u16, body: &str) -> ModelError {
         from_http(StatusCode::from_u16(status).unwrap(), None, body)

@@ -247,6 +247,11 @@ pub struct Agents {
     /// [`DEFAULT_UPLOADS_INLINE_MAX_BYTES`](adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES). Only the roles that
     /// serve A2A use it.
     pub uploads_inline_max_bytes: Option<u64>,
+    /// The process's leaf (ADR 0109), when it holds one: `GET /readyz` answers `503` until the first
+    /// leaf arrives and after the last one ended. `None`: readiness depends on no leaf. The binary
+    /// starts it ([`Signing::start`](crate::Signing::start)) before it builds the model client, which
+    /// signs with the same holder.
+    pub signing: Option<crate::Signing>,
     /// The components the binary adds to the worker tier ([`Agents::worker_component`]).
     components: Vec<(String, StartComponent)>,
 }
@@ -270,8 +275,17 @@ impl Agents {
             agent_modes: None,
             child_sessions: None,
             uploads_inline_max_bytes: None,
+            signing: None,
             components: Vec::new(),
         }
+    }
+
+    /// The process holds `signing`: readiness follows its leaf. See
+    /// [`Agents::signing`](struct@Agents#structfield.signing).
+    #[must_use]
+    pub fn signing(mut self, signing: Option<crate::Signing>) -> Self {
+        self.signing = signing;
+        self
     }
 
     /// Serve `card`.
@@ -951,6 +965,7 @@ async fn run(
         agent_modes,
         child_sessions,
         uploads_inline_max_bytes,
+        signing,
         components,
     } = agents;
     if role.runs_control_plane() && card.is_none() {
@@ -1133,6 +1148,9 @@ async fn run(
     } else {
         A2aServer::health_router_with_routes(health_auth, activity_routes())
     };
+    // `GET /readyz` beside `/healthz` on whichever listener serves probes: liveness is `/healthz`; readiness
+    // follows the leaf (ADR 0109 decision 4), public like `/healthz` and answering nothing but the status.
+    let health_app = crate::leaf::with_readiness(health_app, signing.clone());
     let host = Host::new(role)
         .control_plane_drain(Some(SERVER_DRAIN))
         // Workers are never cut short here; the orchestrator's grace period bounds the wait.
@@ -1152,10 +1170,13 @@ async fn run(
                 )
             })?);
             push_delivery = deliverer;
-            let app = service.router_with_options(
-                card,
-                AuthConfig::BearerTokens(config.a2a_bearer_tokens.clone()),
-                options,
+            let app = crate::leaf::with_readiness(
+                service.router_with_options(
+                    card,
+                    AuthConfig::BearerTokens(config.a2a_bearer_tokens.clone()),
+                    options,
+                ),
+                signing,
             );
             host.control_plane("a2a-server", |stop| async move {
                 axum::serve(listener, app)

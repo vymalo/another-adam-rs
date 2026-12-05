@@ -1662,6 +1662,8 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
         api_key: String::new().into(),
         device_grant: None,
         injected_run: false,
+        leaf_signed: false,
+        signing: None,
         ca_roots: None,
         park_limit: std::time::Duration::from_secs(24 * 60 * 60),
         switch_confirm: adam_model::SwitchConfirm::default(),

@@ -302,6 +302,7 @@ impl HttpEndpoint {
         let call = CredentialRequest {
             method: method.as_str(),
             url: &url,
+            content_type: "application/json",
             attempt: 0,
             run: post.run,
             prompt_statement: post.prompt_statement,
@@ -340,6 +341,7 @@ impl HttpEndpoint {
             let call = CredentialRequest {
                 method: method.as_str(),
                 url: &url,
+                content_type,
                 attempt,
                 run: post.run,
                 prompt_statement: post.prompt_statement,
@@ -357,7 +359,14 @@ impl HttpEndpoint {
                 )
                 .headers(call_headers.clone())
                 .headers(credential_headers(&credentials)?);
-            if method == Method::Post {
+            // A provider that signs the body sends its own bytes and media type in place of the
+            // caller's (ADR 0109); the credentials it is asked for are the only place a body is
+            // replaced, so what was signed is what goes out.
+            if let Some(signed) = credentials.body() {
+                request = request
+                    .header(CONTENT_TYPE, signed.content_type())
+                    .body(Bytes::copy_from_slice(signed.bytes()));
+            } else if method == Method::Post {
                 request = request
                     .header(CONTENT_TYPE, content_type)
                     .body(body.clone());
@@ -399,19 +408,29 @@ impl HttpEndpoint {
             .get(CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
-        let text = tokio::time::timeout(self.timeout, read_body(response))
+        // The code of a refusal in the stream form, which the gateway and the signer carry in a header.
+        let error_code = response
+            .headers()
+            .get("error-code")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let raw = tokio::time::timeout(self.timeout, read_body(response))
             .await
             .ok()
             .and_then(Result::ok)
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
             .unwrap_or_default();
+        let text = String::from_utf8_lossy(&raw).into_owned();
         // A refusal (ADR 0067 decision 3) is read by its problem type, and its provider says whether
         // it parks the run. A gateway refuses before a response streams, so this is the only place
         // a refusal is read: an error object inside a stream is the upstream model's
         // (`errors::from_error_object`) and never parks.
         if status.as_u16() >= 400 {
             let refusal = Refusal::new(status.as_u16())
-                .with_problem(errors::problem_type(content_type.as_deref(), &text))
+                .with_problem(errors::refusal_code(
+                    error_code.as_deref(),
+                    content_type.as_deref(),
+                    &raw,
+                ))
                 .with_retry_after(retry_after);
             if tier && refusal.slug().is_none() && errors::no_capacity(status.as_u16(), &text) {
                 return Err(ModelError::NoCapacity { retry_after });
