@@ -14,10 +14,12 @@
 
 #![warn(missing_docs)]
 
+mod build;
 mod delegate;
 mod pass;
 pub mod wire;
 
+pub use build::{BuildError, PassParts, build_pass};
 pub use delegate::{ConfigError, Delegate, DelegateError};
 pub use pass::{A2aPass, SUGGESTION_REFUSED};
 pub use wire::PROMOTION_EXTENSION;

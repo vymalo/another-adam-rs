@@ -51,6 +51,7 @@ adam-runtime.workspace = true
 # The files' schedules: the scheduler and its `schedules` component (ADR 0060).
 adam-schedule = { workspace = true }
 adam-service = { workspace = true, features = ["mcp", "export"] }
+adam-memory-a2a.workspace = true
 adam-memory-redis.workspace = true
 adam-store-mongodb = { workspace = true, features = ["memory"] }
 adam-store-postgres = { workspace = true, features = ["memory"] }

@@ -62,8 +62,10 @@ let delegate = Delegate::new("https://judge.example.com", SecretString::from(tok
 let pass = A2aPass::new(local, memory.clone(), lesson_settings, delegate).scope_label("my-scope");
 ```
 
-`local` is a `PassLocal`; `lesson_settings` is what `memory` was built with. **Not wired into the binaries yet**:
-`MEMORY_PROMOTION=a2a` is still refused at startup, because no durable `Evidence` store exists (ADR 0096 slice P2 note).
+`local` is a `PassLocal`; `lesson_settings` is what `memory` was built with. Both binaries build their pass with `build_pass(settings, PassParts)`, which makes the built-in pass or this one from the
+deployment's `PromotionSettings` and runs it as a scheduled run (`adam_service::with_promotion`). `PassParts::evidence` is
+`None` in the binaries: no durable `Evidence` store exists, so the pass files its evidence in the process's own memory (one
+process is one L1 scope; a restart forgets it). A shared store goes in that field.
 
 ## The sample delegate and one pass (slice P4)
 

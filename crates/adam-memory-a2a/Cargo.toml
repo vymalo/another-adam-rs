@@ -16,6 +16,8 @@ adam-a2a.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 adam-memory.workspace = true
+# `build_pass` reads the deployment's `PromotionSettings`.
+adam-schedule.workspace = true
 async-trait.workspace = true
 # The HTTP client of the agent-card fetch and of the A2A transports; the same build as the remote
 # subagents of `adam-assembly` (`rustls`, no redirects).
@@ -30,6 +32,9 @@ tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# `build_pass`'s end-to-end test: the built-in reviewer asks a model, here a mock.
+adam-llm-agent.workspace = true
+adam-model.workspace = true
 adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
 adam-cell.workspace = true
 adam-memory-testkit.workspace = true

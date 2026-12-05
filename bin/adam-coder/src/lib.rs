@@ -117,7 +117,7 @@ pub use janitor::{IMAGE_SCOPE_BACKSTOP, Janitor};
 pub use redact::{RedactingCredentials, Redactor, RedactorFromConfig};
 pub use repos::workspaces_for;
 pub use serve::{environment_for, serve, wire_commands};
-pub use si_memory::with_si_memory;
+pub use si_memory::{with_si_memory, with_si_memory_parts};
 pub use tier::TierSource;
 pub use tools::{
     BACKGROUND_TOOLS, CoderSettings, Commands, CommandsSweep, LANGUAGE_SERVER_TOOLS, LessonMemory,

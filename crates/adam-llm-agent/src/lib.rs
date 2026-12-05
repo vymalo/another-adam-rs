@@ -151,6 +151,7 @@ mod images;
 mod kept;
 mod metrics;
 mod model_job;
+mod model_reviewer;
 mod model_wait;
 mod order;
 pub mod paging;
@@ -241,6 +242,7 @@ pub use kept::{
     scrubbed_for_keeping, unkept_view,
 };
 pub use model_job::{DEFAULT_JOB_POLL, ModelJob};
+pub use model_reviewer::ModelReviewer;
 pub use model_wait::{
     DEFAULT_MODEL_PARK_LIMIT, MAX_MODEL_BACKOFF, MODEL_RESUME_KIND, ModelPark, ModelParking,
     ModelWait,

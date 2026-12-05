@@ -88,25 +88,6 @@ impl PromotionSettings {
         }
         hash.finalize().to_vec()
     }
-
-    /// Why this build cannot run the configured pass yet (ADR 0096 slice P2): the schedule is built
-    /// and the configuration is checked, but the adapters are not. A binary refuses to start with
-    /// this text (exit 78) rather than serve with the pass silently off.
-    #[must_use]
-    pub fn unbuilt(&self) -> String {
-        match self.mode {
-            PromotionMode::Builtin => format!(
-                "{MEMORY_PROMOTION_ENV}=builtin is configured, but this build has no durable \
-                 evidence store or reviewer for the built-in pass yet (ADR 0093 and 0081 M8): \
-                 unset {MEMORY_PROMOTION_ENV} or set it to `off`"
-            ),
-            PromotionMode::A2a { .. } => format!(
-                "{MEMORY_PROMOTION_ENV}=a2a is configured, but this build has no durable evidence \
-                 store to give the A2A delegate its candidates yet (ADR 0093): unset \
-                 {MEMORY_PROMOTION_ENV} or set it to `off`"
-            ),
-        }
-    }
 }
 
 /// Read the `MEMORY_PROMOTION*` variables. `get` counts a blank value as unset. `l2` and `l1` say
@@ -476,30 +457,5 @@ mod tests {
             .unwrap();
         assert_eq!(builtin.label_key().len(), 32);
         assert_ne!(builtin.label_key(), a2a("tok-1", None));
-    }
-
-    #[test]
-    fn the_unbuilt_reason_names_the_variable_and_no_secret() {
-        let builtin = read(&[(MEMORY_PROMOTION_ENV, "builtin")], true, true)
-            .0
-            .unwrap();
-        assert!(builtin.unbuilt().contains("MEMORY_PROMOTION=builtin"));
-        let a2a = read(
-            &[
-                (MEMORY_PROMOTION_ENV, "a2a"),
-                (MEMORY_PROMOTION_URL_ENV, "https://judge.example"),
-                (MEMORY_PROMOTION_TOKEN_ENV, "s3cret-token"),
-            ],
-            true,
-            true,
-        )
-        .0
-        .unwrap();
-        assert!(
-            a2a.unbuilt().contains("no durable evidence store")
-                && !a2a.unbuilt().contains("s3cret"),
-            "{}",
-            a2a.unbuilt()
-        );
     }
 }

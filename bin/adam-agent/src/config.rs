@@ -75,8 +75,8 @@ pub struct WorkerConfig {
     pub memory: Option<MemoryStore>,
     /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
     /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
-    /// folder, and for `a2a` a URL and a token), but this build has no adapter to run it yet, so
-    /// [`serve`](crate::serve) refuses it (exit 78) rather than serve with the pass silently off.
+    /// folder, and for `a2a` a URL and a token); [`serve`](crate::serve) builds the pass from it
+    /// (`adam_memory_a2a::build_pass`) and schedules it.
     pub promotion: Option<adam_schedule::PromotionSettings>,
 }
 
@@ -575,7 +575,7 @@ mod tests {
 
     /// `MEMORY_PROMOTION*` (ADR 0096 decision 7, slice P2): `off` is the default and reads nothing
     /// else; an unknown mode, a missing L2 or L1, and `a2a` without a URL or a token are exit 78;
-    /// a valid `builtin` or `a2a` is read (and refused later, by `serve`); a control plane does not
+    /// a valid `builtin` or `a2a` is read (and built by `serve`); a control plane does not
     /// read it.
     #[test]
     fn memory_promotion_is_off_by_default_and_a_bad_one_stops_the_start() {
@@ -665,11 +665,11 @@ mod tests {
             "{shown}"
         );
         assert!(
-            worker
-                .promotion
-                .unwrap()
-                .unbuilt()
-                .contains("no durable evidence store")
+            matches!(
+                worker.promotion.unwrap().mode,
+                adam_schedule::PromotionMode::A2a { .. }
+            ),
+            "a valid a2a configuration is read, and `serve` builds it"
         );
 
         vars.insert("ROLE".into(), "control-plane".into());

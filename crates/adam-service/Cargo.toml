@@ -49,6 +49,9 @@ adam-model-openai = { workspace = true, features = ["aws-lc"] }
 adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-notify-postgres = { workspace = true, optional = true }
 adam-plugin.workspace = true
+# `with_promotion`: the promotion run of ADR 0096, registered and scheduled the same in both binaries.
+adam-memory.workspace = true
+adam-schedule.workspace = true
 adam-postgres = { workspace = true, optional = true }
 adam-runtime.workspace = true
 adam-store-mongodb = { workspace = true, optional = true }

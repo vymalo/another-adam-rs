@@ -42,6 +42,8 @@ The other mechanisms of ADR 0098 are settings too, all off by default. `MODEL_BA
 
 `default_si_memory_dir` (`adam_service::default_si_memory_dir`) is where L1 lives when `SI_MEMORY_DIR` is unset: a `memory` folder in `$STATE_DIRECTORY`, else `$XDG_STATE_HOME/adam`, else `.adam` under the agent folder (`.adam` in the working directory with none). It is pure: both binaries call it with the process environment, and a test calls it with its own.
 
+`with_promotion(agents, PromotionRun { pass, schedule, audience, timeout })` (`adam_service::with_promotion`) registers the promotion run of the agent (`PromotionAgent`, ADR 0096) on its runtime and adds the `promotion` worker component that makes the open run match the cron at start. Both binaries call it when `MEMORY_PROMOTION` is not `off`.
+
 ## The process
 
 ## The process

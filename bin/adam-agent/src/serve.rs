@@ -34,19 +34,6 @@ pub async fn serve(
     config: Config,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<(), AgentError> {
-    // The promotion pass (ADR 0096): the settings passed their checks when the configuration was
-    // read, and this build has no adapter to run them (the schedule is built; the built-in pass
-    // needs a durable evidence store and a reviewer, the delegate (adam-memory-a2a) needs it too). A deployment that
-    // asked for it is refused, not served with the pass silently off (ADR 0081 decision 12).
-    if let Some(promotion) = config
-        .worker
-        .as_ref()
-        .and_then(|worker| worker.promotion.as_ref())
-    {
-        return Err(AgentError::Promotion(adam_service::ConfigError::new(vec![
-            promotion.unbuilt(),
-        ])));
-    }
     // The files first, for every role and before anything connects.
     let mut folder = folder::load(&config.agent_dir)?;
     folder::log(&folder);
@@ -86,11 +73,15 @@ pub async fn serve(
             "session limits"
         );
     }
+    let mut memories = None;
     if config.worker.is_some() {
-        folder.def = for_workers(folder.def, &config)
+        let workers = for_workers(folder.def, &config)
             .await
             .map_err(AgentError::Memory)?;
+        folder.def = workers.def;
+        memories = workers.memories;
     }
+    let agent_name = folder.def.name().to_owned();
     let named_vars = folder.def.mcp_env_references();
 
     // The card of the files this process runs, for the roles that serve A2A.
@@ -129,9 +120,72 @@ pub async fn serve(
         _ => None,
     };
 
+    // The promotion pass, when the deployment switched it on (ADR 0096): built from this process's
+    // L1 and L2 and the model its reviewer asks, before `parts` is spent by the assembly.
+    let promotion = match (&config.worker, &parts, memories) {
+        (Some(worker), Some(parts), Some(memories)) => {
+            promotion_of(worker, &agent_name, memories, &parts.model, parts.alias)?
+        }
+        (Some(worker), _, None) if worker.promotion.is_some() => {
+            tracing::error!(
+                "MEMORY_PROMOTION is on but this process holds no L1, so the promotion pass is not scheduled"
+            );
+            None
+        }
+        _ => None,
+    };
     let agents = agents(folder.def, card, parts).await?;
+    let agents = match promotion {
+        Some(run) => adam_service::with_promotion(agents, run),
+        None => agents,
+    };
     adam_service::serve(&config.service, agents, shutdown).await?;
     Ok(())
+}
+
+/// The promotion pass `worker.promotion` asks for, over this process's stores and the model its
+/// reviewer asks (ADR 0096). `None` when the deployment did not switch it on, and, with one error
+/// line, when it did and the L2 could not be reached at start (a restart schedules it).
+fn promotion_of(
+    worker: &crate::config::WorkerConfig,
+    name: &str,
+    memories: Memories,
+    model: &adam_model::DynModel,
+    alias: &str,
+) -> Result<Option<adam_service::PromotionRun>, AgentError> {
+    let Some(settings) = &worker.promotion else {
+        return Ok(None);
+    };
+    let Some(l2) = memories.l2 else {
+        tracing::error!(
+            "MEMORY_PROMOTION is on but the L2 memory could not be reached at start, so the promotion pass is not scheduled"
+        );
+        return Ok(None);
+    };
+    let pass = adam_memory_a2a::build_pass(
+        settings,
+        adam_memory_a2a::PassParts {
+            l1: memories.l1,
+            l1_scope: adam_memory::Scope::agent(name, "-", name),
+            l2,
+            lesson_settings: memories.lesson_settings,
+            memory_scope: adam_memory::MemoryScope::new(name),
+            evidence: None,
+            reviewer: std::sync::Arc::new(adam_llm_agent::ModelReviewer::new(model.clone(), alias)),
+        },
+    )
+    .map_err(AgentError::Promotion)?;
+    tracing::info!(
+        schedule = %settings.schedule,
+        mode = ?settings.mode,
+        "the promotion pass is on; its evidence is held by this process alone"
+    );
+    Ok(Some(adam_service::PromotionRun {
+        pass,
+        schedule: settings.schedule.clone(),
+        audience: name.to_owned(),
+        timeout: settings.timeout,
+    }))
 }
 
 /// The deployment's hook programs that apply to the agent `agent` (ADR 0050, slice P2b): a
@@ -154,8 +208,32 @@ fn hooks_of(config: &Config, agent: &str) -> Result<HookSet, AgentError> {
 /// The definition the workers bind: what the deployment decides of the folder's remote subagents
 /// applied, which is whether one may be at plain `http` on another machine (a service of the same
 /// cluster: `A2A_ALLOW_INSECURE_REMOTES`).
-async fn for_workers(def: AgentDef, config: &Config) -> Result<AgentDef, adam_memory::MemoryError> {
+async fn for_workers(def: AgentDef, config: &Config) -> Result<Workers, adam_memory::MemoryError> {
     for_workers_in(def, config, &|name| std::env::var(name).ok()).await
+}
+
+/// What [`for_workers`] made: the definition, and the stores the promotion pass reads and writes
+/// (ADR 0096), which the definition's handle holds only as the two tools.
+struct Workers {
+    def: AgentDef,
+    /// `None` when the run holds no L1: memory off, or a folder that did not open.
+    memories: Option<Memories>,
+}
+
+impl Workers {
+    fn without_memory(def: AgentDef) -> Self {
+        Self {
+            def,
+            memories: None,
+        }
+    }
+}
+
+/// This process's L1 and, when `MEMORY_URL` named one that connected, its L2.
+struct Memories {
+    l1: adam_memory::DynSiMemory,
+    l2: Option<adam_memory::DynMemory>,
+    lesson_settings: adam_memory::LessonSettings,
 }
 
 /// [`for_workers`] with the environment `env` (`STATE_DIRECTORY`, `XDG_STATE_HOME`) that decides
@@ -164,9 +242,9 @@ async fn for_workers_in(
     def: AgentDef,
     config: &Config,
     env: &impl Fn(&str) -> Option<String>,
-) -> Result<AgentDef, adam_memory::MemoryError> {
+) -> Result<Workers, adam_memory::MemoryError> {
     let Some(worker) = &config.worker else {
-        return Ok(def);
+        return Ok(Workers::without_memory(def));
     };
     let def = def
         .allow_insecure_remotes(worker.allow_insecure_remotes)
@@ -176,7 +254,7 @@ async fn for_workers_in(
     // `si_memory:` key is `off` (a chat agent's) means the run holds none and is offered neither
     // tool, and no directory is created.
     if !def.si_memory().is_on() {
-        return Ok(def);
+        return Ok(Workers::without_memory(def));
     }
     let dir = &worker
         .si_memory_dir
@@ -195,13 +273,14 @@ async fn for_workers_in(
             // A folder that cannot be opened is not a reason to refuse to serve: the run goes on
             // without a memory (ADR 0081 decision 12), and the operator reads why.
             tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
-            return Ok(def);
+            return Ok(Workers::without_memory(def));
         }
     };
     // The folder is the deployment's L1, so its key is the agent it serves; two agents of one
     // process are kept apart by the agent key as well. The caller is the message's: the A2A
     // conversation id is `<subject>:<context id>`.
     let name = def.name().to_owned();
+    let l1: adam_memory::DynSiMemory = memory.clone();
     let handle = adam_llm_agent::SiMemoryHandle::new(
         memory,
         adam_memory::Scope::agent(name.clone(), "-", name.clone()),
@@ -216,16 +295,16 @@ async fn for_workers_in(
     // The deployment's L2, when `MEMORY_URL` names one: the audience's lessons come back from
     // `si_recall` after the L1 problems. A store that cannot be reached is a warning, not a
     // refusal to serve (ADR 0081 decision 12).
-    let handle = match &worker.memory {
-        None => handle,
+    let lesson_settings =
+        adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
+            crate::redact::scrub(&secrets, text)
+        }));
+    let l2: Option<adam_memory::DynMemory> = match &worker.memory {
+        None => None,
         Some(crate::config::MemoryStore::Postgres(url)) => {
-            let settings =
-                adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
-                    crate::redact::scrub(&secrets, text)
-                }));
             match adam_store_postgres::PgMemory::connect(
                 url,
-                settings,
+                lesson_settings.clone(),
                 adam_memory::MemoryScope::new(name.clone()),
             )
             .await
@@ -234,59 +313,52 @@ async fn for_workers_in(
                 // shares that database has it already. `migrate` is idempotent and takes the same
                 // advisory lock, so a process that serves memory alone can create it here.
                 Ok(l2) => match l2.migrate().await {
-                    Ok(()) => {
-                        handle.with_l2(std::sync::Arc::new(l2), adam_memory::Audience::new(name))
-                    }
+                    Ok(()) => Some(std::sync::Arc::new(l2)),
                     Err(error) => {
                         tracing::warn!(%error, "the L2 memory table cannot be created; runs read L1 alone");
-                        handle
+                        None
                     }
                 },
                 Err(error) => {
                     tracing::warn!(%error, "the L2 memory cannot be reached; runs read L1 alone");
-                    handle
+                    None
                 }
             }
         }
         Some(crate::config::MemoryStore::Mongo(url)) => {
-            let settings =
-                adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
-                    crate::redact::scrub(&secrets, text)
-                }));
             match adam_store_mongodb::memory::MongoMemory::connect(
                 url,
                 MEMORY_DATABASE,
-                settings,
+                lesson_settings.clone(),
                 adam_memory::MemoryScope::new(name.clone()),
             )
             .await
             {
-                Ok(l2) => handle.with_l2(
-                    std::sync::Arc::new(l2),
-                    adam_memory::Audience::new(name.clone()),
-                ),
+                Ok(l2) => Some(std::sync::Arc::new(l2)),
                 Err(error) => {
                     tracing::warn!(%error, "the L2 memory cannot be reached; runs read L1 alone");
-                    handle
+                    None
                 }
             }
         }
         Some(crate::config::MemoryStore::Redis(url)) => {
-            let settings =
-                adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
-                    crate::redact::scrub(&secrets, text)
-                }));
-            match redis_l2(url, settings, &name) {
-                Some(l2) => handle.with_l2(
-                    std::sync::Arc::new(l2),
-                    adam_memory::Audience::new(name.clone()),
-                ),
-                None => handle,
-            }
+            redis_l2(url, lesson_settings.clone(), &name)
+                .map(|l2| std::sync::Arc::new(l2) as adam_memory::DynMemory)
         }
     };
-    tracing::info!(dir = %dir.display(), l2 = worker.memory.is_some(), "the self-improvement memory (L1) is on");
-    Ok(def.si_memory_handle(handle))
+    let handle = match &l2 {
+        Some(l2) => handle.with_l2(l2.clone(), adam_memory::Audience::new(name.clone())),
+        None => handle,
+    };
+    tracing::info!(dir = %dir.display(), l2 = l2.is_some(), "the self-improvement memory (L1) is on");
+    Ok(Workers {
+        def: def.si_memory_handle(handle),
+        memories: Some(Memories {
+            l1,
+            l2,
+            lesson_settings,
+        }),
+    })
 }
 
 /// The Redis L2 `MEMORY_URL` names, scoped to the agent's name. `RedisMemory::open` only parses
@@ -316,12 +388,10 @@ mod tests {
 
     use super::*;
 
-    /// A deployment that asks for the promotion pass (ADR 0096) is refused with exit 78 before
-    /// anything connects, not served with the pass silently off: this build has no adapter to run
-    /// it yet. With the pass off (the default) `serve` goes on to read the folder, which is missing
-    /// here, so the refusal is the pass's and not the folder's.
+    /// A deployment that asks for the promotion pass (ADR 0096) is no longer refused: `serve` goes on
+    /// to read the folder, which is missing here, so what stops it is the folder and not the pass.
     #[tokio::test]
-    async fn a_deployment_that_asks_for_the_promotion_pass_is_refused_with_78() {
+    async fn a_deployment_that_asks_for_the_promotion_pass_is_served() {
         let tmp = tempfile::tempdir().expect("a temporary directory");
         let l1 = tempfile::tempdir().expect("a temporary directory");
         let vars: std::collections::HashMap<String, String> = [
@@ -343,13 +413,7 @@ mod tests {
         .map(|(k, v)| (k.to_owned(), v))
         .collect();
         let config = Config::from_lookup(|k| vars.get(k).cloned()).expect("a valid configuration");
-        let error = serve(config, async {}).await.expect_err("refused");
-        assert!(matches!(error, AgentError::Promotion(_)), "{error:?}");
-        assert_eq!(crate::exit_code(&error), 78);
-
-        let mut off = vars;
-        off.remove("MEMORY_PROMOTION");
-        let config = Config::from_lookup(|k| off.get(k).cloned()).expect("a valid configuration");
+        assert!(config.worker.as_ref().unwrap().promotion.is_some());
         let error = serve(config, async {}).await.expect_err("no folder");
         assert!(matches!(error, AgentError::Folder { .. }), "{error:?}");
     }
@@ -537,6 +601,7 @@ mod tests {
                 for_workers_in(def, &config, &|_| None)
                     .await
                     .expect("the folder opens")
+                    .def
                     .bind(ToolSet::new())
                     .is_ok()
             }

@@ -466,8 +466,8 @@ pub struct WorkerConfig {
     pub si_memory_dir: Option<PathBuf>,
     /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
     /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
-    /// folder, and for `a2a` a URL and a token), but this build has no adapter to run it yet, so
-    /// [`serve`](crate::serve) refuses it (exit 78) rather than serve with the pass silently off.
+    /// folder, and for `a2a` a URL and a token); [`serve`](crate::serve) builds the pass from it
+    /// (`adam_memory_a2a::build_pass`) and schedules it.
     pub promotion: Option<adam_schedule::PromotionSettings>,
     /// `RUN_ENVIRONMENT` and `RUN_POD_*`: this container, or a pod of its own for each run.
     pub run_environment: RunEnvironment,

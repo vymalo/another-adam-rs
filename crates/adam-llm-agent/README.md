@@ -165,6 +165,13 @@ No environment variables.
 [`adam-coder`](../../bin/adam-coder/README.md),
 [`adam-error`](../adam-error/README.md).
 
+## The built-in reviewer (ADR 0096)
+
+`ModelReviewer::new(model, alias)` is the `Reviewer` the built-in promotion pass uses: one model call per candidate lesson, no
+tool, temperature zero. The model gets the candidate's text and counts (no id, no L1 label) as data and answers one JSON object,
+`{"decision": "approve" | "reject", "reason": "..."}`. A model that cannot answer is `ReviewError::Unavailable` (the pass defers
+the candidate), an answer that is not that object is `Malformed`, and nothing in the answer can change the lesson's text.
+
 ## Compaction (ADR 0044 slice 9)
 
 ## More

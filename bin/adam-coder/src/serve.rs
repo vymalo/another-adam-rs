@@ -73,7 +73,12 @@ async fn build_agent(
     inline_upload_threshold: u64,
     hooks: &adam_service::HooksSettings,
     agent_dir: Option<&std::path::Path>,
-) -> anyhow::Result<(CoderAgent, Janitor, CommandsSweep)> {
+) -> anyhow::Result<(
+    CoderAgent,
+    Janitor,
+    CommandsSweep,
+    Option<adam_service::PromotionRun>,
+)> {
     // The deployment's hook programs that apply to the coder (ADR 0050, slice P2b), started now
     // and before anything connects: a program that cannot start is a mistake in the deployment's
     // file, exit 78, and the process does not serve. The set is given to the binding below, so the
@@ -197,13 +202,16 @@ async fn build_agent(
     let si_memory_dir = worker.si_memory_dir.clone().unwrap_or_else(|| {
         adam_service::default_si_memory_dir(&|name| std::env::var(name).ok(), agent_dir)
     });
-    let def = crate::si_memory::with_si_memory(
+    let (def, l1) = crate::si_memory::with_si_memory_parts(
         def,
         worker.si_memory,
         Some(&si_memory_dir),
         &redactor,
         settings.memory.as_ref(),
     )?;
+    // The promotion pass (ADR 0096), when the deployment switched it on: over this L1 and the L2
+    // the coder already built, judged by the model the coder itself uses.
+    let promotion = promotion_of(worker, l1, settings.memory.as_ref(), &redactor, &model)?;
     let protected = crate::mcp_secrets::protect(&def.mcp_env_references(), &redactor, |name| {
         std::env::var(name).ok()
     });
@@ -325,11 +333,63 @@ async fn build_agent(
     )
     .map_err(|e| *e)
     .context("assembling the coder agent")?;
-    Ok((agent, janitor, sweep))
+    Ok((agent, janitor, sweep, promotion))
 }
 
 /// The database `MEMORY_URL` selects when its path names none, as in `bin/adam-agent`.
 const MEMORY_DATABASE: &str = "adam_memory";
+
+/// The promotion pass `worker.promotion` asks for (ADR 0096), over this process's L1 and the L2 the
+/// coder holds. `None` when the deployment did not switch it on, and, with one error line, when it
+/// did and this process has no L1 or no reachable L2 (a restart schedules it).
+fn promotion_of(
+    worker: &WorkerConfig,
+    l1: Option<adam_memory::DynSiMemory>,
+    l2: Option<&crate::tools::LessonMemory>,
+    redactor: &Redactor,
+    model: &DynModel,
+) -> anyhow::Result<Option<adam_service::PromotionRun>> {
+    let Some(settings) = &worker.promotion else {
+        return Ok(None);
+    };
+    let (Some(l1), Some(l2)) = (l1, l2) else {
+        tracing::error!(
+            "MEMORY_PROMOTION is on but this process has no L1 or no reachable L2, so the promotion pass is not scheduled"
+        );
+        return Ok(None);
+    };
+    let scrub = {
+        let redactor = redactor.clone();
+        adam_memory::Scrubber::new(move |text: &str| redactor.scrub(text).into_owned())
+    };
+    let pass = adam_memory_a2a::build_pass(
+        settings,
+        adam_memory_a2a::PassParts {
+            l1,
+            l1_scope: adam_memory::Scope::agent(AGENT_NAME, "-", AGENT_NAME),
+            l2: l2.memory(),
+            lesson_settings: adam_memory::LessonSettings::new(scrub),
+            memory_scope: adam_memory::MemoryScope::new(AGENT_NAME),
+            evidence: None,
+            reviewer: Arc::new(adam_llm_agent::ModelReviewer::new(
+                model.clone(),
+                worker.model.alias.clone(),
+            )),
+        },
+    )
+    .context("starting the promotion pass MEMORY_PROMOTION asks for")?;
+    tracing::info!(
+        schedule = %settings.schedule,
+        mode = ?settings.mode,
+        "the promotion pass is on; its evidence is held by this process alone"
+    );
+    Ok(Some(adam_service::PromotionRun {
+        pass,
+        schedule: settings.schedule.clone(),
+        audience: AGENT_NAME.to_owned(),
+        timeout: settings.timeout,
+    }))
+}
 
 /// The L2 lesson store `MEMORY_URL` names: the adapter its scheme takes (`PgMemory` or
 /// `MongoMemory`) over one [`adam_memory::MemoryScope`] — the agent's name, as `adam-agent` scopes
@@ -525,18 +585,6 @@ pub async fn serve(
     config: Config,
     shutdown: impl Future<Output = ()> + Send,
 ) -> anyhow::Result<()> {
-    // The promotion pass (ADR 0096): its settings passed their checks when the configuration was
-    // read, and this build has no adapter to run them (the schedule is built; the built-in pass needs
-    // a durable evidence store and a reviewer, the delegate (adam-memory-a2a) needs it too). A deployment that asked for
-    // it is refused (exit 78), not served with the pass silently off (ADR 0081 decision 12).
-    if let Some(promotion) = config
-        .worker
-        .as_ref()
-        .and_then(|worker| worker.promotion.as_ref())
-    {
-        return Err(adam_service::ConfigError::new(vec![promotion.unbuilt()]))
-            .context("starting the promotion pass MEMORY_PROMOTION asks for");
-    }
     // The agent files first, for every role and before anything connects: a folder with a mistake
     // in it stops the process (exit 78) with every diagnostic, whether or not the database is up.
     let files = AgentFiles::load(config.agent_dir.as_deref()).context("reading the agent files")?;
@@ -572,7 +620,7 @@ pub async fn serve(
     // agent's name and `init` only (`CoderStarter`), so it takes no model or GitHub configuration.
     let (agents, prompts, session_bounds) = match &config.worker {
         Some(worker) => {
-            let (agent, janitor, sweep) = build_agent(
+            let (agent, janitor, sweep, promotion) = build_agent(
                 worker,
                 config.max_access_tier,
                 Redactor::from_config(&config),
@@ -600,11 +648,17 @@ pub async fn serve(
             // the backend checks a message's effort against.
             let efforts = agent.reasoning_efforts();
             (
-                Agents::new(AGENT_NAME, move |builder| {
-                    agent
-                        .register(builder)
-                        .agent(adam_schedule::SchedulerAgent::new(AGENT_NAME))
-                })
+                {
+                    let agents = Agents::new(AGENT_NAME, move |builder| {
+                        agent
+                            .register(builder)
+                            .agent(adam_schedule::SchedulerAgent::new(AGENT_NAME))
+                    });
+                    match promotion {
+                        Some(run) => adam_service::with_promotion(agents, run),
+                        None => agents,
+                    }
+                }
                 .options(options_of(worker))
                 .model_choices(choices)
                 .reasoning_efforts(efforts)
@@ -741,11 +795,10 @@ mod tests {
         assert_eq!(none, deployment);
     }
 
-    /// A deployment that asks for the promotion pass (ADR 0096) is refused with exit 78 before
-    /// anything connects, not served with the pass silently off: this build has no adapter to run
-    /// it yet.
+    /// A deployment that asks for the promotion pass (ADR 0096) is no longer refused with exit 78:
+    /// what stops this start is the unreachable database, not the pass.
     #[tokio::test]
-    async fn a_deployment_that_asks_for_the_promotion_pass_is_refused_with_78() {
+    async fn a_deployment_that_asks_for_the_promotion_pass_is_served() {
         let l1 = tempfile::tempdir().expect("a temporary directory");
         let l1 = l1.path().display().to_string();
         let vars: std::collections::HashMap<&str, String> = [
@@ -766,11 +819,11 @@ mod tests {
         .into_iter()
         .collect();
         let config = crate::Config::from_lookup(|k| vars.get(k).cloned()).expect("valid");
-        let error = serve(config, async {}).await.expect_err("refused");
-        assert_eq!(crate::exit_code(&error), 78, "{error:#}");
+        assert!(config.worker.as_ref().unwrap().promotion.is_some());
+        let error = serve(config, async {}).await.expect_err("no database");
         assert!(
-            format!("{error:#}").contains("MEMORY_PROMOTION=builtin"),
-            "{error:#}"
+            !format!("{error:#}").contains("MEMORY_PROMOTION"),
+            "the pass is not what stopped it: {error:#}"
         );
     }
 

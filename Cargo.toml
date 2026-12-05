@@ -47,6 +47,7 @@ adam-macros = { path = "crates/adam-macros", version = "0.16.0" } # x-release-pl
 adam-mcp = { path = "crates/adam-mcp", version = "0.16.0" } # x-release-please-version
 adam-mcp-testkit = { path = "crates/adam-mcp-testkit", version = "0.16.0" } # x-release-please-version
 adam-memory = { path = "crates/adam-memory", version = "0.16.0" } # x-release-please-version
+adam-memory-a2a = { path = "crates/adam-memory-a2a", version = "0.16.0" } # x-release-please-version
 adam-memory-redis = { path = "crates/adam-memory-redis", version = "0.16.0" } # x-release-please-version
 adam-memory-testkit = { path = "crates/adam-memory-testkit", version = "0.16.0" } # x-release-please-version
 adam-model = { path = "crates/adam-model", version = "0.16.0" } # x-release-please-version
