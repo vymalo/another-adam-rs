@@ -217,12 +217,15 @@ config:
   # refuses, stops the coder at startup (exit 78). Roles that run workers only.
   references: []
   # The coder's memory (ADR 0081). All of it empty by default: nothing is rendered, and the binary's own
-  # defaults apply (SI_MEMORY on; with no folder the self-improvement memory is absent and runs go on without it).
+  # defaults apply (SI_MEMORY on; with no folder the self-improvement memory still runs, in the binary's default
+  # state directory: the container's own filesystem, kept as long as the container is. If that is read-only: one
+  # warning, and runs go on without it).
   # SI_MEMORY: the deployment's ceiling on the self-improvement memory, `on` or `off`. Empty: not set (on).
   # `off` turns it off whatever the agent's own `si_memory:` key says. Roles that run workers only.
   siMemory: ""
   # SI_MEMORY_DIR: the folder L1 keeps its problems in (an absolute path). Setting it mounts a volume there:
-  # the claim `siMemoryClaim` names, else an emptyDir, which lives as long as the pod does. Empty: no L1.
+  # the claim `siMemoryClaim` names, else an emptyDir, which lives as long as the pod does. Empty: L1 is in the
+  # binary's default state directory (see above), with no volume of its own.
   siMemoryDir: ""
   # An existing PersistentVolumeClaim for `siMemoryDir`, to keep the memory across pods. The volume is read and
   # written by the one pod that mounts it: an agent is a single main process and locks its memory folder, so the
