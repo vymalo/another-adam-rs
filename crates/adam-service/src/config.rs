@@ -16,7 +16,8 @@
 //! | `A2A_CARD_SIGNING_KEY_ID` | the `kid` of the signature | the key's RFC 7638 thumbprint |
 //! | `A2A_CARD_SIGNING_JKU` | the `jku` (URL of the key set) in the signature header; the server serves the key set at `/.well-known/jwks.json` | unset: no `jku` |
 //! | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file): `base_url`, `apis`, `catalogs`, `max_age_secs` ([`A2aSettings::catalog`]) | unset: the A2A endpoint at the origin of `PUBLIC_URL` |
-//! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` turns them off ([`A2aSettings::docs`]) | `true` |
+//! | `A2A_STANDARD` | the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`. Without it the agent serves neither, only `/rpc`, the probes and the discovery documents. The aliases of earlier drafts are served in neither case ([`A2aSettings::standard`]) | `false` |
+//! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` ([`A2aSettings::docs`]) | `false` |
 //! | `LISTEN_ADDR` | bind address: the A2A server, or for `worker` its `/healthz` listener | `0.0.0.0:8080` |
 //! | `ACTIVITY_LISTEN_ADDR` | turns on the **activity listener**: a bind address that serves `GET /internal/activity` and nothing else, behind `ACTIVITY_BEARER_TOKENS`; the A2A port then stops serving the route ([`ActivitySettings`]). Read by every role; it must differ from `LISTEN_ADDR` | unset: the route stays on `LISTEN_ADDR` behind `A2A_BEARER_TOKENS` (**deprecated**) |
 //! | `ACTIVITY_BEARER_TOKENS` | comma-separated tokens the activity listener accepts, none of them an A2A token; required with `ACTIVITY_LISTEN_ADDR` (fail closed: exit 78), refused without it | unset |
@@ -823,30 +824,22 @@ impl SessionSettings {
     }
 }
 
-/// The optional features of the A2A server: **nothing is on by default** but the docs.
-#[derive(Clone, Debug)]
+/// The optional features of the A2A server: **nothing is on by default**.
+#[derive(Clone, Debug, Default)]
 pub struct A2aSettings {
     /// `A2A_PUSH_*`: push notifications. `None`: off.
     pub push: Option<PushSettings>,
     /// `A2A_CARD_SIGNING_*`: the signature of the agent card. `None`: unsigned.
     pub card_signing: Option<CardSigning>,
-    /// `A2A_DOCS`: Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, public.
-    /// **On** (`true`) unless the variable says `false`.
+    /// `A2A_DOCS`: Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, public. **Off** unless the variable says
+    /// `true`, and then only with [`standard`](Self::standard).
     pub docs: bool,
+    /// `A2A_STANDARD` (`a2a.standard`, ADR 0108): the standard A2A bindings (JSON-RPC and HTTP+JSON, behind the bearer token).
+    /// **Off** unless the variable says `true`.
+    pub standard: bool,
     /// `A2A_CATALOG` (`a2a.catalog`): the public API catalogue's section, as JSON. `None`: the catalogue lists the A2A endpoint
     /// at the origin of `PUBLIC_URL` (ADR 0103).
     pub catalog: Option<adam_a2a::CatalogSection>,
-}
-
-impl Default for A2aSettings {
-    fn default() -> Self {
-        Self {
-            push: None,
-            card_signing: None,
-            docs: true,
-            catalog: None,
-        }
-    }
 }
 
 /// Push notifications the deployment turned on (`A2A_PUSH_*`): which webhooks they may reach and
@@ -1039,7 +1032,14 @@ impl A2aSettings {
     /// Read the optional A2A variables, adding a problem for each unusable one.
     pub fn parse(lookup: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Self {
         let get = |name: &str| not_blank(lookup, name);
-        let docs = get("A2A_DOCS").is_none() || parse_flag(&get, "A2A_DOCS", problems);
+        let docs = parse_flag(&get, "A2A_DOCS", problems);
+        let standard = parse_flag(&get, "A2A_STANDARD", problems);
+        if docs && !standard {
+            problems.push(
+                "A2A_DOCS=true needs A2A_STANDARD=true: the docs describe the standard bindings"
+                    .into(),
+            );
+        }
         let catalog = get("A2A_CATALOG").and_then(|raw| {
             serde_json::from_str::<adam_a2a::CatalogSection>(&raw)
                 .map_err(|_| {
@@ -1055,6 +1055,7 @@ impl A2aSettings {
             push: PushSettings::parse(lookup, problems),
             card_signing: CardSigning::parse(lookup, problems),
             docs,
+            standard,
             catalog,
         }
     }
@@ -3793,23 +3794,36 @@ mod tests {
     }
 
     #[test]
-    fn the_docs_are_on_unless_a2a_docs_says_false() {
-        assert!(parse(&full()).unwrap().a2a.docs, "on by default");
-        for (value, on) in [
-            ("false", false),
-            ("0", false),
-            ("FALSE", false),
-            ("true", true),
-            ("1", true),
-            ("  ", true),
-        ] {
+    fn the_docs_and_the_standard_bindings_are_off_unless_asked_for() {
+        let config = parse(&full()).unwrap();
+        assert!(!config.a2a.docs && !config.a2a.standard, "off by default");
+        for (value, on) in [("false", false), ("0", false), ("true", true), ("1", true)] {
             let mut vars = full();
-            vars.insert("A2A_DOCS", value);
-            assert_eq!(parse(&vars).unwrap().a2a.docs, on, "A2A_DOCS={value:?}");
+            vars.insert("A2A_STANDARD", value);
+            assert_eq!(
+                parse(&vars).unwrap().a2a.standard,
+                on,
+                "A2A_STANDARD={value:?}"
+            );
         }
+        let mut vars = full();
+        vars.insert("A2A_STANDARD", "true");
+        vars.insert("A2A_DOCS", "true");
+        assert!(parse(&vars).unwrap().a2a.docs);
+        // The docs describe the standard bindings.
+        let mut vars = full();
+        vars.insert("A2A_DOCS", "true");
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("needs A2A_STANDARD=true"))
+        );
         let mut vars = full();
         vars.insert("A2A_DOCS", "maybe");
         assert!(mentions(&problems_of(&vars), "A2A_DOCS"));
+        let mut vars = full();
+        vars.insert("A2A_STANDARD", "maybe");
+        assert!(mentions(&problems_of(&vars), "A2A_STANDARD"));
         // A role that serves no A2A reads none of it.
         let mut vars = with_role("worker");
         vars.insert("A2A_DOCS", "maybe");

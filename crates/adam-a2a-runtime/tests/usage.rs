@@ -694,7 +694,7 @@ async fn serve(rig: &Rig) -> std::net::SocketAddr {
         "0.1.0",
     )
     .with_extension(ExtensionConfig::usage());
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::AllowAnonymous,

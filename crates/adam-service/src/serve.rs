@@ -620,7 +620,9 @@ async fn a2a_features(
     service: &Service,
     agent: &str,
 ) -> Result<(ServerOptions, Option<PushDeliverer>), ServeError> {
-    let mut options = ServerOptions::default().with_docs(config.a2a.docs);
+    let mut options = ServerOptions::default()
+        .with_standard(config.a2a.standard)
+        .with_docs(config.a2a.docs);
     // With a listener of its own the route is there only (ADR 0083): an A2A token never reads it.
     if config.activity.is_none() {
         options = options.with_protected_routes(crate::activity::router(

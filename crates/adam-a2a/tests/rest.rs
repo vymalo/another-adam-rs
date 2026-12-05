@@ -314,6 +314,27 @@ async fn malformed_requests_get_the_binding_s_envelope_and_never_before_authenti
         ),
     ];
     for (method, path, content_type, request, why) in cases {
+        if request.len() > 1024 * 1024 {
+            // Too large: refused on its head, so it goes with `Expect: 100-continue` (see the helper).
+            let ct = content_type.unwrap_or("application/json");
+            let (status, head, text) = server
+                .http_expect_continue(method, path, &[], ct, &request)
+                .await;
+            assert_eq!(status, 401, "{why} without a token: {text}");
+            assert!(head.contains("\r\nwww-authenticate:"), "{head}");
+            let unauthorized: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(unauthorized["error"]["status"], "UNAUTHENTICATED", "{text}");
+            let (status, head, text) = server
+                .http_expect_continue(method, path, &[("authorization", &auth)], ct, &request)
+                .await;
+            assert_eq!(status, 400, "{why}: {text}");
+            assert!(
+                head.contains("\r\ncontent-type: application/json"),
+                "{head}"
+            );
+            assert_eq!(reason(&text).0, why, "{text}");
+            continue;
+        }
         let body = content_type.map(|ct| (ct, request.clone()));
         let (status, headers, text) = server
             .http_with(method, path, None, &[], body.clone())

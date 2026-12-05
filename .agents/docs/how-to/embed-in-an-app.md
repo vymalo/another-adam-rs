@@ -103,3 +103,18 @@ first eight and says "and N more".
 |---|---|---|
 | `a_second_guard_for_the_same_place_is_refused` (`:442`) | a second guard for the same place is refused with the message the tool appends to its error result, leaving the first guard's entry untouched: it settles `Unchanged`, `after_run` reads it once and clears it, and a fresh guard is taken | `guard` overwriting the entry instead of refusing |
 | `a_changing_command_settles_files_changed_and_a_second_guard_is_taken` (`:484`) | a command that adds a file settles `FilesChanged`, the report names the file, the entry is cleared, and a second guard is taken | the report leaking into the next command; `Unchanged` for a real change |
+
+## MCP servers (feature `mcp`)
+
+`crates/adam-engine/src/engine.rs`: `EngineBuilder::mcp_policy(McpPolicy)` (feature `mcp`) is the host's allowance, the same
+`adam_mcp::McpPolicy` the server surfaces build from `MCP_ALLOW_*` (`adam-service`'s `McpConfig::policy`). `start` refuses
+(`refuse_what_is_not_embedded`, `mcp_allowed`) an agent that names a server when none was given, then `AgentDef::connect_mcp`
+runs with the engine's secret source (`secrets` is applied before it, so `${VAR}` reads the host's source). Invariants to check:
+the files never allow a kind (Rule 4); the default is refusal; the feature is off by default so the embedded tree has no `rmcp`
+(`tools/embedded-deps/check.sh self-test` plants `adam-engine/mcp` and expects `rmcp`).
+
+| Test (`crates/adam-engine/tests/mcp.rs`, feature `mcp`) | Holds | Red against |
+|---|---|---|
+| `a_tool_call_reaches_the_mcp_server_with_the_hosts_secret` | a call over the testkit's HTTP server works; the bearer is the host's secret; the model never reads it | secrets applied after `connect_mcp`; a token in a result |
+| `a_server_the_host_did_not_allow_is_refused_at_start` | no policy: `Invalid`; a `stdio` server under the default policy: `Agent`, at `start` | the files allowing a kind |
+| `a_when_server_loads_on_demand` | the first request lacks the server's tool and has `load__group__linear`; after the call the tool is there | `when` ignored by the engine |

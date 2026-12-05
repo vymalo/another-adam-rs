@@ -18,7 +18,7 @@ a2a:
     key_id: "example"
   # the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file) holding `base_url`, `apis`, `catalogs` and `max_age_secs`; without it the A2A endpoint is listed at the origin of `PUBLIC_URL`
   catalog: {"max_age_secs": 300}
-  # Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` (or `0`) turns them off.
+  # Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` (exit 78 without)
   docs: true
   # the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated**.
   listen_addr: "0.0.0.0:8080"
@@ -26,6 +26,8 @@ a2a:
   max_access_tier: "auto"
   # where clients reach the JSON-RPC endpoint (goes in the agent card)
   public_url: "https://agent.example.com/"
+  # the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`.
+  standard: true
 
   push:
     # also allow webhooks on loopback, private and link-local addresses, and `http` to loopback.

@@ -218,6 +218,9 @@ pub(crate) struct Flags {
     pub push: bool,
     /// The extended card is served (configured, and the server authenticates).
     pub extended: bool,
+    /// The standard A2A bindings (JSON-RPC at the base URL, HTTP+JSON) are served (`a2a.standard`, ADR 0108). Without them the
+    /// card lists no interface of the standard bindings: the agent's own API is on `/rpc`.
+    pub standard: bool,
 }
 
 #[cfg(feature = "server")]
@@ -313,10 +316,14 @@ pub(crate) fn build_card(config: &AgentCardConfig, flags: Flags) -> AgentCard {
         version: config.version.clone(),
         // JSON-RPC first: a client that takes the first interface (the specification's preferred
         // one) is unchanged. HTTP+JSON is at the same base URL (its paths are relative to it).
-        supported_interfaces: vec![
-            AgentInterface::new(config.url.as_str(), TRANSPORT_PROTOCOL_JSONRPC),
-            AgentInterface::new(config.url.as_str(), TRANSPORT_PROTOCOL_HTTP_JSON),
-        ],
+        supported_interfaces: if flags.standard {
+            vec![
+                AgentInterface::new(config.url.as_str(), TRANSPORT_PROTOCOL_JSONRPC),
+                AgentInterface::new(config.url.as_str(), TRANSPORT_PROTOCOL_HTTP_JSON),
+            ]
+        } else {
+            Vec::new()
+        },
         capabilities: AgentCapabilities {
             streaming: Some(true),
             push_notifications: Some(flags.push),
@@ -350,8 +357,28 @@ mod tests {
     }
 
     #[test]
-    fn card_advertises_streaming_no_push_and_the_configured_url() {
+    fn without_the_standard_bindings_the_card_lists_no_interface_of_them() {
         let card = build_card(&config(), Flags::default());
+        assert!(card.supported_interfaces.is_empty());
+        let card = build_card(
+            &config(),
+            Flags {
+                standard: true,
+                ..Flags::default()
+            },
+        );
+        assert_eq!(card.supported_interfaces.len(), 2);
+    }
+
+    #[test]
+    fn card_advertises_streaming_no_push_and_the_configured_url() {
+        let card = build_card(
+            &config(),
+            Flags {
+                standard: true,
+                ..Flags::default()
+            },
+        );
         assert_eq!(card.capabilities.streaming, Some(true));
         assert_eq!(card.capabilities.push_notifications, Some(false));
         assert_eq!(card.capabilities.extended_agent_card, Some(false));

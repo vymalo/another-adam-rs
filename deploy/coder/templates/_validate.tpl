@@ -543,6 +543,9 @@ from service.yaml, which every render contains, so they always run.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if not (kindIs "bool" .Values.config.a2aStandard) -}}
+{{- fail (printf "config.a2aStandard must be true or false, got %q" (toString .Values.config.a2aStandard)) -}}
+{{- end -}}
 {{- /* verify and identity (adam ADRs 0108 and 0110): the check of a call on /rpc and who the user is. */ -}}
 {{- if not (kindIs "bool" .Values.verify.enabled) -}}
 {{- fail (printf "verify.enabled must be true or false, got %q" (toString .Values.verify.enabled)) -}}

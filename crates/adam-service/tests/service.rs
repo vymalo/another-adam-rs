@@ -201,9 +201,10 @@ async fn raw(addr: SocketAddr, method: &str, path: &str, bearer: Option<&str>) -
 async fn the_router_serves_the_card_and_health_and_closes_the_rest() {
     let store: DynStore = Arc::new(MemoryStore::new());
     let service = service(&store, "echo", true);
-    let addr = serve_router(service.router(
+    let addr = serve_router(service.router_with_options(
         card("Echo"),
         AuthConfig::BearerTokens(vec![TOKEN.to_owned().into()]),
+        adam_a2a::ServerOptions::default().with_standard(true),
     ))
     .await;
 

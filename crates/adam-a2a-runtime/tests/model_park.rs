@@ -392,7 +392,7 @@ async fn a_textless_resume_goes_through_the_server() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![secrecy::SecretString::from("t0")]),
