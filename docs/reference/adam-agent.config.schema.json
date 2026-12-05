@@ -528,6 +528,34 @@
               "type": "string",
               "x-adam-env": "MEMORY_PROMOTION"
             },
+            "reviewer": {
+              "additionalProperties": false,
+              "properties": {
+                "api_key": {
+                  "description": "the reviewer model's bearer token; required with `MEMORY_PROMOTION_REVIEWER_MODEL` and may be set empty for a gateway without auth, never the deployment's `MODEL_API_KEY` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.",
+                  "pattern": "\\$\\{[^}]+\\}",
+                  "type": "string",
+                  "x-adam-env": "MEMORY_PROMOTION_REVIEWER_API_KEY",
+                  "x-adam-secret": "reference"
+                },
+                "base_url": {
+                  "description": "the reviewer model's gateway, with its `/v1` prefix; required with `MEMORY_PROMOTION_REVIEWER_MODEL`, never the deployment's `MODEL_BASE_URL`",
+                  "type": "string",
+                  "x-adam-env": "MEMORY_PROMOTION_REVIEWER_BASE_URL"
+                },
+                "model": {
+                  "description": "`builtin` only: the alias of the model that judges a candidate, **configured apart from the deployment's own** (the owner's rule: a reviewer is another configurable agent or model, with its own configuration)",
+                  "type": "string",
+                  "x-adam-env": "MEMORY_PROMOTION_REVIEWER_MODEL"
+                },
+                "wire": {
+                  "description": "the reviewer model's wire, `responses` or `chat`, as `MODEL_WIRE`",
+                  "type": "string",
+                  "x-adam-env": "MEMORY_PROMOTION_REVIEWER_WIRE"
+                }
+              },
+              "type": "object"
+            },
             "schedule": {
               "description": "a five-field cron expression for the pass, evaluated in UTC (the syntax of a schedule's `cron:`, ADR 0060 decision 7); a bad one is exit 78.",
               "type": "string",

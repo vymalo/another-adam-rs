@@ -18,6 +18,7 @@ pub mod promotion;
 #[cfg(feature = "mcp")]
 mod prompt_commands;
 pub mod retention;
+pub mod reviewer;
 mod serve;
 mod service;
 pub mod settings;
@@ -41,6 +42,7 @@ pub use keys::{DEPRECATED_ALIASES, KEYS, RETIRED_PREFIXES};
 pub use promotion::{PromotionRun, with_promotion};
 #[cfg(feature = "mcp")]
 pub use prompt_commands::{card_with_commands, refuse_prompt_commands, with_prompt_commands};
+pub use reviewer::{parse_reviewer_model, reviewer_model};
 pub use serve::{
     Agents, Register, ServeError, card_with_reasoning, claim_scope_for, inline_upload_threshold,
     open_store, open_store_with, serve, serve_on, serve_on_with_activity,

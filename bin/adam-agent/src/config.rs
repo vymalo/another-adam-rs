@@ -78,6 +78,10 @@ pub struct WorkerConfig {
     /// folder, and for `a2a` a URL and a token); [`serve`](crate::serve) builds the pass from it
     /// (`adam_memory_a2a::build_pass`) and schedules it.
     pub promotion: Option<adam_schedule::PromotionSettings>,
+    /// `MEMORY_PROMOTION_REVIEWER_*`: the model of its own that the built-in pass's reviewer asks
+    /// (ADR 0096), all or nothing; `None` is the deployment's model (`model`). Read only when
+    /// `promotion` is `builtin`; beside `a2a` it is a problem.
+    pub promotion_reviewer: Option<ModelConfig>,
 }
 
 /// The L2 store `MEMORY_URL` names and its parse live in `adam-service`, so `adam-coder` and
@@ -135,6 +139,7 @@ impl std::fmt::Debug for WorkerConfig {
             .field("si_memory_dir", &self.si_memory_dir)
             .field("memory", &self.memory)
             .field("promotion", &self.promotion)
+            .field("promotion_reviewer", &self.promotion_reviewer)
             .finish()
     }
 }
@@ -186,6 +191,14 @@ impl Config {
                 si_memory_dir.is_some() || si_memory == SiMemoryCeiling::On,
                 &mut problems,
             );
+            // The built-in pass's own judge; with the pass off nothing is read.
+            let promotion_reviewer = promotion.as_ref().and_then(|settings| {
+                adam_service::parse_reviewer_model(
+                    &lookup,
+                    matches!(settings.mode, adam_schedule::PromotionMode::Builtin),
+                    &mut problems,
+                )
+            });
             WorkerConfig {
                 model: ModelConfig::parse(&lookup, &mut problems),
                 mcp: McpSettings::parse(&lookup, &mut problems),
@@ -203,6 +216,7 @@ impl Config {
                 memory,
                 si_memory_dir,
                 promotion,
+                promotion_reviewer,
             }
         });
 
@@ -674,6 +688,69 @@ mod tests {
 
         vars.insert("ROLE".into(), "control-plane".into());
         assert!(parse(&vars).unwrap().worker.is_none());
+    }
+
+    /// `MEMORY_PROMOTION_REVIEWER_*`: the built-in pass's judge is a model of its own, all or
+    /// nothing, and only when the pass is `builtin`; with none the deployment's model judges.
+    #[test]
+    fn the_promotion_reviewer_has_its_own_model_or_the_deployments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = full(dir.path());
+        vars.insert(MEMORY_URL_ENV.into(), "redis://cache:6379".into());
+        vars.insert("MEMORY_PROMOTION".into(), "builtin".into());
+        let reviewer = |vars: &HashMap<String, String>| {
+            parse(vars).map(|c| c.worker.unwrap().promotion_reviewer)
+        };
+        assert!(
+            reviewer(&vars).unwrap().is_none(),
+            "the deployment's model judges"
+        );
+
+        vars.insert(
+            "MEMORY_PROMOTION_REVIEWER_MODEL".into(),
+            "judge-large".into(),
+        );
+        let error = reviewer(&vars).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("MEMORY_PROMOTION_REVIEWER_BASE_URL")),
+            "{error}"
+        );
+        assert_eq!(adam_service::exit_code(&error), 78);
+
+        vars.insert(
+            "MEMORY_PROMOTION_REVIEWER_BASE_URL".into(),
+            "https://judge.example/v1".into(),
+        );
+        vars.insert(
+            "MEMORY_PROMOTION_REVIEWER_API_KEY".into(),
+            "judge-key-1".into(),
+        );
+        let own = reviewer(&vars).unwrap().expect("a model of its own");
+        assert_eq!(own.alias, "judge-large");
+        let shown = format!("{own:?}");
+        assert!(!shown.contains("judge-key-1"), "{shown}");
+
+        // Beside `a2a` the delegate judges, so a reviewer variable is refused.
+        vars.insert("MEMORY_PROMOTION".into(), "a2a".into());
+        vars.insert(
+            "MEMORY_PROMOTION_URL".into(),
+            "https://judge.example/a2a".into(),
+        );
+        vars.insert("MEMORY_PROMOTION_TOKEN".into(), "judge-token-1".into());
+        let error = reviewer(&vars).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("with a2a the delegate judges")),
+            "{error}"
+        );
+        // With the pass off nothing is read.
+        vars.remove("MEMORY_PROMOTION");
+        assert!(reviewer(&vars).unwrap().is_none());
     }
 
     /// `DEFAULT_MODEL_CONTEXT_WINDOW` is read with the model: a count of tokens, or a startup error

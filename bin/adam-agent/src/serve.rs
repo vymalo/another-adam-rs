@@ -162,6 +162,10 @@ fn promotion_of(
         );
         return Ok(None);
     };
+    // The judge: the model of its own the deployment configured for it, else the deployment's.
+    let (model, alias) =
+        adam_service::reviewer_model(worker.promotion_reviewer.as_ref(), model, alias)
+            .map_err(AgentError::Model)?;
     let pass = adam_memory_a2a::build_pass(
         settings,
         adam_memory_a2a::PassParts {
@@ -171,7 +175,7 @@ fn promotion_of(
             lesson_settings: memories.lesson_settings,
             memory_scope: adam_memory::MemoryScope::new(name),
             evidence: None,
-            reviewer: std::sync::Arc::new(adam_llm_agent::ModelReviewer::new(model.clone(), alias)),
+            reviewer: std::sync::Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
         },
     )
     .map_err(AgentError::Promotion)?;
