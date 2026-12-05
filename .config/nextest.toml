@@ -96,6 +96,16 @@ test-group = "store-global-sweeps"
 filter = 'binary(=stronger_budgets)'
 threads-required = "num-cpus"
 
+# The same two overrides for `--deep`, written out: a profile inherits another's overrides only from nextest 0.9.145, and a
+# purge case that ran beside the others would share their database.
+[[profile.stronger-deep.overrides]]
+filter = 'test(/blob_|purge/)'
+test-group = "store-global-sweeps"
+
+[[profile.stronger-deep.overrides]]
+filter = 'binary(=stronger_budgets)'
+threads-required = "num-cpus"
+
 # ADR 0095, T3b: the wire-fault and kill suites (`stronger_proxy_faults`, `stronger_kills`) of one database share a proxy and a
 # container that they cut, kill and start again, so they run one at a time. The two databases have their own proxies and containers
 # and run beside each other. Nothing else may use the database while they do: the `faults` job of `stronger.yml` starts its own.
