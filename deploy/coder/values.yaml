@@ -43,6 +43,10 @@ replicaCount: 1
 # Environment of the binary (see crates/adam-coder/src/config.rs). Secrets are
 # not here: they come from the ExternalSecret below.
 config:
+  # The standard A2A bindings (A2A_STANDARD, adam ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind the bearer token of
+  # A2A_BEARER_TOKENS, for callers that are not ours. Off by default: the agent then serves its API on /rpc, on the compact
+  # signed wire (`verify.enabled`), and the card lists no standard interface.
+  a2aStandard: false
   # What the process runs: all, control-plane or worker (ROLE). Empty leaves ROLE
   # unset, and the binary runs `all`: the A2A server and the workers in one
   # process. With topology=combined a role other than `all` only changes what

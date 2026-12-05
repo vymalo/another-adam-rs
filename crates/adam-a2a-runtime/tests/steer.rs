@@ -789,7 +789,7 @@ async fn steering_over_http_with_the_official_client() {
             "0.1.0",
         )
         .with_extension(ExtensionConfig::steer());
-        let app = A2aServer::router(
+        let app = A2aServer::standard_router(
             card,
             Arc::new(rig.backend.clone()),
             AuthConfig::BearerTokens(vec![SecretString::from("t0")]),

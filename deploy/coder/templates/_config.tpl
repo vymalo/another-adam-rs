@@ -33,6 +33,7 @@ A2A_PUSH_ALLOWED_URLS a2a.push.allowed_urls l
 A2A_PUSH_ALLOW_PRIVATE a2a.push.allow_private b
 A2A_PUSH_GIVE_UP_AFTER_SECS a2a.push.give_up_after_secs i
 A2A_PUSH_REQUEST_TIMEOUT_SECS a2a.push.request_timeout_secs i
+A2A_STANDARD a2a.standard b
 ACTIVITY_BEARER_TOKENS activity.bearer_tokens l
 ACTIVITY_LISTEN_ADDR activity.listen_addr s
 ADAM_AGENT_DIR agent.dir s
@@ -421,6 +422,11 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 {{- with (include "coder.verifyEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
+{{- /* config.a2aStandard: the standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) for callers that are not ours (adam ADR 0108). Off by default: nothing is rendered. */}}
+{{- if .Values.config.a2aStandard }}
+- name: A2A_STANDARD
+  value: "true"
+{{- end }}
 {{- if include "coder.runsWorkers" . }}
 - name: MODEL_BASE_URL
   {{- if include "coder.modelBaseUrlFromSecret" . }}
@@ -737,6 +743,11 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 {{- end }}
 {{- with (include "coder.verifyEnv" . | trim) }}
 {{- . | nindent 0 }}
+{{- end }}
+{{- /* config.a2aStandard: the standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) for callers that are not ours (adam ADR 0108). Off by default: nothing is rendered. */}}
+{{- if .Values.config.a2aStandard }}
+- name: A2A_STANDARD
+  value: "true"
 {{- end }}
 {{- with (include "coder.sessionEnv" . | trim) }}
 {{- . | nindent 0 }}

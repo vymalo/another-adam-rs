@@ -68,7 +68,7 @@ sequenceDiagram
 Rules this diagram cannot show:
 
 * **Fail closed.** Only `GET /.well-known/agent-card.json`, `GET /healthz`, the docs (`GET /docs`, its files and
-  `GET /openapi.json`, unless `A2A_DOCS=false`) and, when the card is signed, `GET /.well-known/jwks.json` are public; an
+  `GET /openapi.json`, only with `A2A_STANDARD=true` and `A2A_DOCS=true`) and, when the card is signed, `GET /.well-known/jwks.json` are public; an
   empty token list rejects everything (`crates/adam-a2a/src/auth.rs`).
 * **Errors are HTTP 200** with a JSON-RPC error object; the mapping is in [Errors](08-crosscutting-concepts.md#errors).
 * **Ownership needs no side table**: the caller's subject is part of the run's conversation id

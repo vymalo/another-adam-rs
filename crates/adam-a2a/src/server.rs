@@ -38,7 +38,7 @@ const KEEPALIVE_FRAME: &[u8] = b":\n\n";
 pub const SDK_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 
 /// Optional knobs for [`A2aServer::router_with_options`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub struct ServerOptions {
     /// Send an SSE comment frame whenever a stream has been idle this long,
@@ -52,8 +52,12 @@ pub struct ServerOptions {
     /// Signs the public card and the extended card (see [`CardSigner`]). `None`: unsigned.
     pub card_signer: Option<CardSigner>,
     /// Serve Swagger UI at `GET /docs` and the OpenAPI document at `GET /openapi.json`, both
-    /// public. **On by default.**
+    /// public. **Off by default** (ADR 0108), and only with [`standard`](Self::standard): they document the standard bindings.
     pub docs: bool,
+    /// Serve the standard A2A bindings for callers that are not ours: JSON-RPC at `POST /` and HTTP+JSON, behind the bearer
+    /// token (`a2a.standard`, ADR 0108 decision 3). **Off by default**: the router has neither. The legacy aliases of earlier
+    /// drafts are served in neither case.
+    pub standard: bool,
     /// Routes the host adds behind the same authentication as every other route (for example
     /// `GET /internal/activity`). Merged under the authentication layer: a request without a valid
     /// credential never reaches them.
@@ -65,20 +69,6 @@ pub struct ServerOptions {
     /// the policy's [`CallVerifier`](crate::CallVerifier), the user decided by its `identity.mode` (ADR 0110). `None`: no
     /// `/rpc` is served. The bearer token is not a credential on `/rpc`.
     pub rpc: Option<crate::identity::IdentityPolicy>,
-}
-
-impl Default for ServerOptions {
-    fn default() -> Self {
-        Self {
-            keepalive_interval: None,
-            push: None,
-            card_signer: None,
-            docs: true,
-            protected_routes: None,
-            catalog: None,
-            rpc: None,
-        }
-    }
 }
 
 impl ServerOptions {
@@ -127,7 +117,14 @@ impl ServerOptions {
         self
     }
 
-    /// Serve Swagger UI and the OpenAPI document (`true`, the default) or not (`false`: both
+    /// Serve the standard A2A bindings (`true`) or not (`false`, the default): see [`standard`](Self::standard).
+    #[must_use]
+    pub fn with_standard(mut self, standard: bool) -> Self {
+        self.standard = standard;
+        self
+    }
+
+    /// Serve Swagger UI and the OpenAPI document (`true`) or not (`false`, the default) (`false`: both
     /// routes are then behind authentication like any unknown route, and answer 404 to a caller
     /// with a token).
     #[must_use]
@@ -148,10 +145,10 @@ impl ServerOptions {
 /// | `GET /healthz` | public |
 /// | `GET /.well-known/jwks.json` (only when the card is signed) | public |
 /// | `GET`, `HEAD /.well-known/api-catalog` (only with [`ServerOptions::with_catalog`]; any other method is `405`) | public |
-/// | `GET /docs` (Swagger UI) and `GET /openapi.json` (unless [`ServerOptions::with_docs`] turned them off) | public |
-/// | `POST /` JSON-RPC: `SendMessage`, `SendStreamingMessage` (SSE), `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask` (SSE), the four push-notification methods (when push is on), `GetExtendedAgentCard` (when configured) | required |
+/// | `GET /docs` (Swagger UI) and `GET /openapi.json` (only with [`ServerOptions::with_docs`] and [`ServerOptions::with_standard`]) | public |
+/// | with [`ServerOptions::with_standard`]: `POST /` JSON-RPC: `SendMessage`, `SendStreamingMessage` (SSE), `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask` (SSE), the four push-notification methods (when push is on), `GetExtendedAgentCard` (when configured) | required |
 /// | `POST /rpc/procedure.<name>`: the same methods as the procedures of `schema/a2a.cstack` (ADR 0108) | required |
-/// | HTTP+JSON, the same methods: `POST /message:send`, `POST /message:stream` (SSE), `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `POST /tasks/{id}:subscribe` (SSE), `/tasks/{id}/pushNotificationConfigs[/{configId}]`, `GET /extendedAgentCard`, and the SDK's aliases of earlier drafts | required |
+/// | with [`ServerOptions::with_standard`]: HTTP+JSON, the same methods: `POST /message:send`, `POST /message:stream` (SSE), `GET /tasks/{id}`, `GET /tasks`, `POST /tasks/{id}:cancel`, `POST /tasks/{id}:subscribe` (SSE), `/tasks/{id}/pushNotificationConfigs[/{configId}]`, `GET /extendedAgentCard` (the aliases of earlier drafts are `404`) | required |
 ///
 /// Any other route is also behind authentication (fail closed). Mount the
 /// router at the root of a listener, or `nest` it and set
@@ -198,6 +195,21 @@ impl A2aServer {
         ))
     }
 
+    /// [`router`](Self::router) with the standard A2A bindings on ([`ServerOptions::with_standard`]): JSON-RPC at `POST /` and
+    /// HTTP+JSON, behind `auth`. For a caller that does not speak the signed wire (a third party, a test).
+    pub fn standard_router(
+        card: AgentCardConfig,
+        backend: DynTaskBackend,
+        auth: AuthConfig,
+    ) -> Router {
+        Self::router_with_options(
+            card,
+            backend,
+            auth,
+            ServerOptions::default().with_standard(true),
+        )
+    }
+
     /// [`router`](Self::router) with [`ServerOptions`].
     pub fn router_with_options(
         card: AgentCardConfig,
@@ -222,6 +234,7 @@ impl A2aServer {
             bearer,
             push: push.is_some(),
             extended: extended_config.is_some(),
+            standard: options.standard,
         };
         let mut agent_card = build_card(&card, flags);
         let mut extended_card = extended_config.map(|e| build_extended_card(&card, e, flags));
@@ -230,7 +243,7 @@ impl A2aServer {
             extended_card = extended_card.map(|c| sign_or_warn(signer, c, "extended"));
             authenticator = authenticator.with_public_jwks();
         }
-        if options.docs {
+        if options.docs && options.standard {
             authenticator = authenticator.with_public_docs();
         }
         if options.catalog.is_some() {
@@ -253,28 +266,31 @@ impl A2aServer {
         let procedures = options.rpc.clone().map(|identity| {
             crate::rpc::server::router(handler.clone(), Arc::new(agent_card.clone()), identity)
         });
-        // Both bindings over the same handler, each with the same layers: the extensions echoed,
-        // malformed requests answered in the binding's own envelope, idle streams kept alive.
-        let mut rpc = jsonrpc_router(handler.clone())
-            .layer(middleware::from_fn_with_state(
-                Echo::new(&declared, Binding::JsonRpc),
-                echo_extensions,
-            ))
-            .layer(middleware::from_fn(json_rpc_rejections));
-        let mut rest = rest_router(handler)
-            .layer(middleware::from_fn_with_state(
-                Echo::new(&declared, Binding::Rest),
-                echo_extensions,
-            ))
-            .layer(middleware::from_fn(rest::rejections));
-        if let Some(interval) = options.keepalive_interval {
-            rpc = rpc.layer(middleware::from_fn_with_state(interval, keepalive));
-            rest = rest.layer(middleware::from_fn_with_state(interval, keepalive));
+        // The standard bindings, for callers that are not ours (`a2a.standard`): over the same handler, each with the same
+        // layers: the extensions echoed, malformed requests answered in the binding's own envelope, idle streams kept alive.
+        // The aliases of earlier drafts are answered `404` in either binding. Off: the router has neither.
+        let mut router = Router::new();
+        if options.standard {
+            let mut rpc = jsonrpc_router(handler.clone())
+                .layer(middleware::from_fn_with_state(
+                    Echo::new(&declared, Binding::JsonRpc),
+                    echo_extensions,
+                ))
+                .layer(middleware::from_fn(json_rpc_rejections));
+            let mut rest = rest_router(handler)
+                .layer(middleware::from_fn_with_state(
+                    Echo::new(&declared, Binding::Rest),
+                    echo_extensions,
+                ))
+                .layer(middleware::from_fn(rest::rejections));
+            if let Some(interval) = options.keepalive_interval {
+                rpc = rpc.layer(middleware::from_fn_with_state(interval, keepalive));
+                rest = rest.layer(middleware::from_fn_with_state(interval, keepalive));
+            }
+            rest = rest.layer(middleware::from_fn(rest::reject_aliases));
+            router = router.merge(rpc).merge(rest);
         }
-
-        let mut router = Router::new()
-            .merge(rpc)
-            .merge(rest)
+        let mut router = router
             .merge(agent_card_router(Arc::new(StaticAgentCard::new(
                 agent_card,
             ))))
@@ -298,7 +314,12 @@ impl A2aServer {
         if let Some(catalog) = &options.catalog {
             router = router.merge(catalog.router());
         }
-        if options.docs {
+        if options.docs && !options.standard {
+            tracing::warn!(
+                "the docs document the standard bindings, which are off (a2a.standard): they are not served"
+            );
+        }
+        if options.docs && options.standard {
             let document = openapi::document(&card, flags, options.card_signer.is_some());
             match serde_json::to_vec(&document) {
                 Ok(bytes) => router = router.merge(docs::router(bytes.into())),
