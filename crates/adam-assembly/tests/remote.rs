@@ -157,8 +157,8 @@ impl Server {
         );
         let auth = AuthConfig::BearerTokens(vec![token.to_owned().into()]);
         let authorization = Seen::default();
-        let app =
-            A2aServer::router(card, Arc::new(backend), auth).layer(middleware::from_fn_with_state(
+        let app = A2aServer::standard_router(card, Arc::new(backend), auth).layer(
+            middleware::from_fn_with_state(
                 authorization.clone(),
                 |State(seen): State<Seen>, request: Request, next: Next| async move {
                     let header = request
@@ -168,7 +168,8 @@ impl Server {
                     seen.with(|state| state.push(header));
                     next.run(request).await
                 },
-            ));
+            ),
+        );
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });

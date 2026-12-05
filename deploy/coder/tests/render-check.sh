@@ -2803,6 +2803,13 @@ helm_leaf --set config.modelAuth=leaf > "$out"
 check "leaf: modelAuth=leaf renders MODEL_AUTH=leaf" setting_is worker MODEL_AUTH leaf
 check "leaf: modelAuth=leaf without the leaf is refused" fails helm_leaf_off --set config.modelAuth=leaf
 
+# The standard A2A bindings are an opt-in (adam ADR 0108): off by default, so no render above has A2A_STANDARD.
+helm_leaf_off --set config.a2aStandard=true > "$out"
+check "a2aStandard: A2A_STANDARD is a setting" setting_is worker A2A_STANDARD true
+helm_leaf_off > "$out"
+check "a2aStandard off: no A2A_STANDARD is rendered" [ "$(grep -c 'A2A_STANDARD' "$out")" = 0 ]
+check "a2aStandard: a value that is not a boolean is refused" fails helm_leaf_off --set-string config.a2aStandard=yes
+
 # The check of a call on /rpc (adam ADRs 0108 and 0110): off by default, so no render above moves. On, the URL is a secret
 # reference, the key and the mode are settings.
 helm_verify() {

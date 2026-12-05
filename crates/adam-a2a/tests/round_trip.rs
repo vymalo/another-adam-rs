@@ -53,7 +53,12 @@ impl TestServer {
         )
         .with_skill(SkillConfig::new("echo", "Echo", "Repeats what it is told"));
         let backend = InMemoryBackend::with_config(memory);
-        let app = A2aServer::router_with_options(card, Arc::new(backend.clone()), auth, options);
+        let app = A2aServer::router_with_options(
+            card,
+            Arc::new(backend.clone()),
+            auth,
+            options.with_standard(true),
+        );
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -990,7 +995,7 @@ async fn start_declaring(declared: &[&str]) -> (SocketAddr, Recording) {
         inner: InMemoryBackend::default(),
         seen: Arc::default(),
     };
-    let app = A2aServer::router(card, Arc::new(backend.clone()), TestServer::bearer());
+    let app = A2aServer::standard_router(card, Arc::new(backend.clone()), TestServer::bearer());
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
