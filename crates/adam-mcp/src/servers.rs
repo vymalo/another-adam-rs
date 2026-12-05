@@ -549,6 +549,7 @@ impl Plan {
                         expanded_headers.clone(),
                         expander.redactor().clone(),
                         connect_timeout,
+                        policy.roots().clone(),
                     )
                 });
                 (
@@ -569,6 +570,7 @@ impl Plan {
                 transport,
                 redactor: Arc::new(redactor),
                 connect_timeout,
+                roots: policy.roots().clone(),
             },
             allow,
             call_timeout,

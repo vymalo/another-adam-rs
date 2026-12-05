@@ -287,6 +287,7 @@ pub const KEYS: &[Key] = &[
     k("mcp.allow_insecure", "MCP_ALLOW_INSECURE", Kind::Bool).default_value("false"),
     k("mcp.allow_url_vars", "MCP_ALLOW_URL_VARS", Kind::Bool).default_value("false"),
     k("mcp.max_call_secs", "MCP_MAX_CALL_SECS", Kind::Int).default_value("900"),
+    k("mcp.ca_file", "MCP_CA_FILE", Kind::String),
     // Logs and traces. A blank `RUST_LOG` is a value (the empty filter), as it always was.
     k("log.filter", "RUST_LOG", Kind::String).allow_empty(),
     k("otel.endpoint", "OTEL_EXPORTER_OTLP_ENDPOINT", Kind::String),

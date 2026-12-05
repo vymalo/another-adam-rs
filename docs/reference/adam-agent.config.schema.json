@@ -28,7 +28,7 @@
             }
           ],
           "default": false,
-          "description": "`adam-agent`, roles that run workers: let a remote subagent (`a2a:`) be at plain `http` on another machine, such as a service of the same cluster; without it such a URL is exit 78.",
+          "description": "`chat` profile, roles that run workers: let a remote subagent (`a2a:`) be at plain `http` on another machine, such as a service of the same cluster; without it such a URL is exit 78.",
           "x-adam-env": "A2A_ALLOW_INSECURE_REMOTES"
         },
         "bearer_tokens": {
@@ -492,6 +492,11 @@
           "default": false,
           "description": "allow `${VAR}` in a server `url` (the SDK logs URLs)",
           "x-adam-env": "MCP_ALLOW_URL_VARS"
+        },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots; for an `https` server in the cluster whose certificate a private CA signed, so `MCP_ALLOW_INSECURE` stays off.",
+          "type": "string",
+          "x-adam-env": "MCP_CA_FILE"
         },
         "max_call_secs": {
           "anyOf": [

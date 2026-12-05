@@ -2346,6 +2346,7 @@ mod tests {
                 allow_url_vars: true,
                 thread_tools_max_call_secs: 3600,
                 max_call_secs: 900,
+                ca_roots: None,
             }
         );
         let policy = w.mcp.policy();

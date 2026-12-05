@@ -11,6 +11,8 @@ use secrecy::SecretString;
 use serde_json::{Map, Value};
 use url::Url;
 
+use crate::roots::ExtraRoots;
+
 /// How long [`McpServers::connect`](crate::McpServers::connect) waits for one server to start,
 /// initialize and list its tools (the default of [`McpPolicy::connect_timeout`]).
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -131,6 +133,7 @@ pub struct McpPolicy {
     max_call: Duration,
     thread_tools_max_call: Duration,
     result_bytes: usize,
+    roots: ExtraRoots,
     bindings: BTreeMap<String, Binding>,
 }
 
@@ -152,6 +155,7 @@ impl std::fmt::Debug for McpPolicy {
             .field("max_call", &self.max_call)
             .field("thread_tools_max_call", &self.thread_tools_max_call)
             .field("result_bytes", &self.result_bytes)
+            .field("roots", &self.roots)
             .field("bearer_per_call", &bound)
             .finish()
     }
@@ -169,6 +173,7 @@ impl Default for McpPolicy {
             max_call: DEFAULT_MAX_CALL,
             thread_tools_max_call: DEFAULT_THREAD_TOOLS_MAX_CALL,
             result_bytes: DEFAULT_RESULT_BYTES,
+            roots: ExtraRoots::default(),
             bindings: BTreeMap::new(),
         }
     }
@@ -196,6 +201,17 @@ impl McpPolicy {
     #[must_use]
     pub fn allow_insecure(mut self, allow: bool) -> Self {
         self.allow_insecure = allow;
+        self
+    }
+
+    /// Trust `roots` for every remote server and the thread-tools endpoint, **beside** the default
+    /// roots (`MCP_CA_FILE`). For a server in the deployment's own network whose certificate a
+    /// private CA signed: with its CA here it is reached over `https`, and
+    /// [`allow_insecure`](Self::allow_insecure) stays off. The roots reach nothing but the HTTP
+    /// clients of this crate (the model endpoint has its own, `MODEL_CA_FILE`). Default: none.
+    #[must_use]
+    pub fn trust_roots(mut self, roots: ExtraRoots) -> Self {
+        self.roots = roots;
         self
     }
 
@@ -313,6 +329,11 @@ impl McpPolicy {
     /// Whether local processes are allowed.
     pub fn stdio_allowed(&self) -> bool {
         self.allow_stdio
+    }
+
+    /// The extra roots remote servers are trusted with: none by default.
+    pub fn roots(&self) -> &ExtraRoots {
+        &self.roots
     }
 
     /// Whether plain `http` to other machines is allowed.
