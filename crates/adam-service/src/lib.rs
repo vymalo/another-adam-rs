@@ -6,6 +6,7 @@ mod activity;
 pub mod config;
 pub mod config_cmd;
 pub mod database;
+pub mod evidence;
 pub mod exit;
 #[cfg(feature = "export")]
 pub mod export;
@@ -34,6 +35,7 @@ pub use config::{
     WorkerSettings, default_si_memory_dir, is_worker_id, parse_dir, parse_file, parse_flag,
     parse_memory_url, parse_or,
 };
+pub use evidence::promotion_evidence;
 pub use exit::{
     EX_CONFIG, EX_GENERAL, EX_OSERR, EX_SOFTWARE, EX_UNAVAILABLE, exit_code, exit_code_with,
 };

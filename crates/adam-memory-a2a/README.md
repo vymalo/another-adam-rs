@@ -63,9 +63,9 @@ let pass = A2aPass::new(local, memory.clone(), lesson_settings, delegate).scope_
 ```
 
 `local` is a `PassLocal`; `lesson_settings` is what `memory` was built with. Both binaries build their pass with `build_pass(settings, PassParts)`, which makes the built-in pass or this one from the
-deployment's `PromotionSettings` and runs it as a scheduled run (`adam_service::with_promotion`). `PassParts::evidence` is
-`None` in the binaries: no durable `Evidence` store exists, so the pass files its evidence in the process's own memory (one
-process is one L1 scope; a restart forgets it). A shared store goes in that field.
+deployment's `PromotionSettings` and runs it as a scheduled run (`adam_service::with_promotion`). `PassParts::evidence` is the
+store `MEMORY_URL` names in the binaries (`adam_service::promotion_evidence`), so several processes agree on a candidate; `None`
+files the evidence in the process's own memory (one process is one L1 scope; a restart forgets it).
 
 ## The sample delegate and one pass (slice P4)
 

@@ -211,7 +211,7 @@ async fn build_agent(
     )?;
     // The promotion pass (ADR 0096), when the deployment switched it on: over this L1 and the L2
     // the coder already built, judged by the model the coder itself uses.
-    let promotion = promotion_of(worker, l1, settings.memory.as_ref(), &redactor, &model)?;
+    let promotion = promotion_of(worker, l1, settings.memory.as_ref(), &redactor, &model).await?;
     let protected = crate::mcp_secrets::protect(&def.mcp_env_references(), &redactor, |name| {
         std::env::var(name).ok()
     });
@@ -342,7 +342,7 @@ const MEMORY_DATABASE: &str = "adam_memory";
 /// The promotion pass `worker.promotion` asks for (ADR 0096), over this process's L1 and the L2 the
 /// coder holds. `None` when the deployment did not switch it on, and, with one error line, when it
 /// did and this process has no L1 or no reachable L2 (a restart schedules it).
-fn promotion_of(
+async fn promotion_of(
     worker: &WorkerConfig,
     l1: Option<adam_memory::DynSiMemory>,
     l2: Option<&crate::tools::LessonMemory>,
@@ -362,6 +362,20 @@ fn promotion_of(
         let redactor = redactor.clone();
         adam_memory::Scrubber::new(move |text: &str| redactor.scrub(text).into_owned())
     };
+    // The evidence goes in the store `MEMORY_URL` names, so the evidence of several processes can
+    // agree on a candidate; with none that is reachable it stays in this process.
+    let lesson_settings = adam_memory::LessonSettings::new(scrub);
+    let evidence = adam_service::promotion_evidence(
+        worker.memory.as_ref(),
+        adam_memory::MemoryScope::new(AGENT_NAME),
+        adam_memory::EvidenceSettings::new(lesson_settings.scrubber.clone()),
+    )
+    .await;
+    let held_by = if evidence.is_some() {
+        "the L2 store"
+    } else {
+        "this process alone"
+    };
     // The judge: the model of its own the deployment configured for it, else the coder's.
     let (model, alias) = adam_service::reviewer_model(
         worker.promotion_reviewer.as_ref(),
@@ -375,9 +389,9 @@ fn promotion_of(
             l1,
             l1_scope: adam_memory::Scope::agent(AGENT_NAME, "-", AGENT_NAME),
             l2: l2.memory(),
-            lesson_settings: adam_memory::LessonSettings::new(scrub),
+            lesson_settings,
             memory_scope: adam_memory::MemoryScope::new(AGENT_NAME),
-            evidence: None,
+            evidence,
             reviewer: Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
         },
     )
@@ -385,7 +399,8 @@ fn promotion_of(
     tracing::info!(
         schedule = %settings.schedule,
         mode = ?settings.mode,
-        "the promotion pass is on; its evidence is held by this process alone"
+        evidence = held_by,
+        "the promotion pass is on"
     );
     Ok(Some(adam_service::PromotionRun {
         pass,

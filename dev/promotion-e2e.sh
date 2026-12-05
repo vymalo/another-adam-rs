@@ -9,7 +9,7 @@
 # It needs no compose service and no database: both programs are examples of `adam-memory-a2a`, built
 # here, and the pass runs on the in-process L1, evidence and lesson stores of `adam-memory-testkit`.
 # (`adam-agent` and `adam-coder` build this pass for `MEMORY_PROMOTION=a2a`; their evidence is
-# held by the process alone until a durable evidence store exists.)
+# filed in the L2 store `MEMORY_URL` names.)
 #
 # Steps:
 #   1. The sample delegate serves on DELEGATE_PORT with the bearer token DELEGATE_TOKEN.
