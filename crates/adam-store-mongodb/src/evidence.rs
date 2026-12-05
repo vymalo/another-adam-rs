@@ -11,7 +11,7 @@
 //! ```
 //!
 //! The bound is per scope (`records_per_scope`), so the one place every writer of a scope meets is
-//! the scope's document, and the bound lives where they meet, exactly as [`MongoMemory`]'s
+//! the scope's document, and the bound lives where they meet, exactly as `MongoMemory`'s
 //! audience limit does (a standalone `mongod` has no multi-document transaction). `submit` is one
 //! `findOneAndUpdate` (upsert) with an update pipeline: the first stage decides, from the document as
 //! it is when the write is applied, whether the submission is accepted (its key is held already, or
