@@ -192,13 +192,7 @@ impl Config {
                 &mut problems,
             );
             // The built-in pass's own judge; with the pass off nothing is read.
-            let promotion_reviewer = promotion.as_ref().and_then(|settings| {
-                adam_service::parse_reviewer_model(
-                    &lookup,
-                    matches!(settings.mode, adam_schedule::PromotionMode::Builtin),
-                    &mut problems,
-                )
-            });
+            let promotion_reviewer = adam_service::parse_reviewer_model(&lookup, &mut problems);
             WorkerConfig {
                 model: ModelConfig::parse(&lookup, &mut problems),
                 mcp: McpSettings::parse(&lookup, &mut problems),

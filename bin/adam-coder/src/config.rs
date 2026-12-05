@@ -1317,13 +1317,7 @@ impl WorkerConfig {
             problems,
         );
         // The built-in pass's own judge; with the pass off nothing is read.
-        let promotion_reviewer = promotion.as_ref().and_then(|settings| {
-            adam_service::parse_reviewer_model(
-                lookup,
-                matches!(settings.mode, adam_schedule::PromotionMode::Builtin),
-                problems,
-            )
-        });
+        let promotion_reviewer = adam_service::parse_reviewer_model(lookup, problems);
         let create_repo_owners: Vec<String> = get("CREATE_REPO_OWNERS")
             .unwrap_or_default()
             .split(|c: char| c == ',' || c.is_whitespace())

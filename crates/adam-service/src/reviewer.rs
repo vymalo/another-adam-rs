@@ -33,7 +33,8 @@ const ALL: [&str; 4] = [
 ];
 
 /// Read the reviewer's model. `lookup` counts a blank value as set (the key may be empty), so the
-/// caller passes the raw lookup; `builtin` says whether the pass is `builtin` (`MEMORY_PROMOTION`).
+/// caller passes the raw lookup. The pass's mode is read from `MEMORY_PROMOTION` here (`builtin`,
+/// `a2a`; `off`, unset or an unknown word, which `parse_promotion` refuses itself, read nothing).
 ///
 /// * `None` with nothing set: the reviewer uses the deployment's model.
 /// * With `MEMORY_PROMOTION_REVIEWER_MODEL` set: the model of its own, with the gateway and the key
@@ -43,9 +44,14 @@ const ALL: [&str; 4] = [
 /// A problem is added to `problems`; nothing here fails.
 pub fn parse_reviewer_model(
     lookup: &impl Fn(&str) -> Option<String>,
-    builtin: bool,
     problems: &mut Vec<String>,
 ) -> Option<ModelConfig> {
+    let mode = lookup("MEMORY_PROMOTION").map(|raw| raw.trim().to_ascii_lowercase());
+    let builtin = match mode.as_deref() {
+        Some("builtin") => true,
+        Some("a2a") => false,
+        _ => return None,
+    };
     let set = |name: &str| lookup(name).is_some_and(|value| !value.trim().is_empty());
     if !builtin {
         for name in ALL {
@@ -125,13 +131,30 @@ mod tests {
     use super::*;
 
     fn read(vars: &[(&str, &str)], builtin: bool) -> (Option<ModelConfig>, Vec<String>) {
-        let vars: HashMap<String, String> = vars
+        let mut vars: HashMap<String, String> = vars
             .iter()
             .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
             .collect();
+        vars.insert(
+            "MEMORY_PROMOTION".to_owned(),
+            if builtin { "builtin" } else { "a2a" }.to_owned(),
+        );
         let mut problems = Vec::new();
-        let config = parse_reviewer_model(&|name| vars.get(name).cloned(), builtin, &mut problems);
+        let config = parse_reviewer_model(&|name| vars.get(name).cloned(), &mut problems);
         (config, problems)
+    }
+
+    #[test]
+    fn with_the_pass_off_nothing_is_read() {
+        let mut problems = Vec::new();
+        let vars = [(REVIEWER_MODEL_ENV, "judge-large")];
+        let lookup = |name: &str| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| (*v).to_owned())
+        };
+        assert!(parse_reviewer_model(&lookup, &mut problems).is_none());
+        assert!(problems.is_empty());
     }
 
     #[test]
