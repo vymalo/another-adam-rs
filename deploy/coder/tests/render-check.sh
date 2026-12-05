@@ -2814,7 +2814,7 @@ helm_leaf_off > "$out"
 check "verify off: no VERIFY_ or IDENTITY_ setting is rendered" [ "$(grep -c 'VERIFY_\|IDENTITY_' "$out")" = 0 ]
 helm_verify > "$out"
 check "verify: the key is a setting" setting_is worker VERIFY_IDP_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
-check "verify: the URL stays in the environment, from the Secret" rdhas StatefulSet '^ +name: VERIFY_REDIS_URL$'
+check "verify: the URL stays in the environment, from the Secret" rdhas StatefulSet '^ +- name: VERIFY_REDIS_URL$'
 check "verify: the URL is never a literal" lacks 'redis://'
 helm_verify --set identity.mode=envelope --set identity.promptAudience=https://api.example.com > "$out"
 check "verify: the identity mode is a setting" setting_is worker IDENTITY_MODE envelope
