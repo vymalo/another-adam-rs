@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.16.0](https://github.com/vymalo/another-adam-rs/compare/v0.15.0...v0.16.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **model-responses:** ProviderTurn has a new public field, response, so a struct literal needs it. Interactive Responses requests carry store: true instead of
+
+### Features
+
+* **model-responses:** chain every interactive Responses call with previous_response_id ([#785](https://github.com/vymalo/another-adam-rs/issues/785)) ([c8999f7](https://github.com/vymalo/another-adam-rs/commit/c8999f791a6a89ab20e93901e7161667aa319b5b))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-b6001b2 ([194150e](https://github.com/vymalo/another-adam-rs/commit/194150e6242c9a2a5c52d838dac5c9dac758d9b9))
+
 ## [0.15.0](https://github.com/vymalo/another-adam-rs/compare/v0.14.0...v0.15.0) (2026-12-03)
 
 
