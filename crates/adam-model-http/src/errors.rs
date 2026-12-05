@@ -9,6 +9,9 @@ use serde_json::Value;
 /// How much of an unparseable error body is kept in the message.
 const BODY_SNIPPET: usize = 500;
 
+/// The error codes that say "no such stored response": adam-gateway's and OpenAI's.
+const UNKNOWN_RESPONSE_CODES: [&str; 2] = ["response_not_found", "previous_response_not_found"];
+
 /// Map a non-2xx response.
 pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) -> ModelError {
     let parsed: Option<Value> = serde_json::from_str(body).ok();
@@ -22,6 +25,20 @@ pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) 
         let lower = detail.to_ascii_lowercase();
         lower.contains("maximum context length") || lower.contains("context_length_exceeded")
     };
+
+    // A stored response the endpoint does not know (never issued, expired, deleted): the code of
+    // adam-gateway (`response_not_found`, HTTP 404) and of OpenAI (`previous_response_not_found`,
+    // *unverified* 2026-12-05: from memory of the API, not read from its reference). Waiting or
+    // sending the same request again cures nothing, but a request that does not name the response
+    // any more does.
+    if matches!(status.as_u16(), 400 | 404)
+        && parsed
+            .as_ref()
+            .and_then(|value| error_field(value, "code"))
+            .is_some_and(|code| UNKNOWN_RESPONSE_CODES.contains(&code.as_str()))
+    {
+        return ModelError::not_found(message);
+    }
 
     match status.as_u16() {
         401 | 403 => ModelError::Auth(message),
@@ -225,6 +242,35 @@ mod tests {
 
     fn map(status: u16, body: &str) -> ModelError {
         from_http(StatusCode::from_u16(status).unwrap(), None, body)
+    }
+
+    #[test]
+    fn a_stored_response_the_endpoint_does_not_know_is_not_found() {
+        let gateway = r#"{"error":{"type":"invalid_request_error","code":"response_not_found","message":"No response found with id 'resp_x'."}}"#;
+        let openai = r#"{"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response with id 'resp_x' not found."}}"#;
+        for (status, body) in [(404, gateway), (400, openai), (404, openai)] {
+            let error = map(status, body);
+            assert!(
+                matches!(error, ModelError::NotFound { ref message } if message.starts_with(&format!("HTTP {status}"))),
+                "{status} {body}: {error:?}"
+            );
+        }
+        // Only that code, and only on a 400 or a 404: a route that is not there, or another
+        // refusal, stays what it was.
+        for (status, body) in [
+            (404, "not found"),
+            (
+                404,
+                r#"{"error":{"code":"model_not_found","message":"no model"}}"#,
+            ),
+            (500, gateway),
+            (403, gateway),
+        ] {
+            assert!(
+                !matches!(map(status, body), ModelError::NotFound { .. }),
+                "{status} {body}"
+            );
+        }
     }
 
     #[test]

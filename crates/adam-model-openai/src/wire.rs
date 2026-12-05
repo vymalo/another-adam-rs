@@ -705,6 +705,7 @@ pub(crate) fn parse_completion(body: &[u8]) -> Result<ModelResponse, ModelError>
             members: opaque,
             reasoning: raw,
             items: Vec::new(),
+            response: None,
         });
     }
     Ok(response)
@@ -1261,6 +1262,7 @@ impl Assembler {
                 members: self.message_members,
                 reasoning: self.reasoning_raw,
                 items: Vec::new(),
+                response: None,
             });
         }
         Ok(response)

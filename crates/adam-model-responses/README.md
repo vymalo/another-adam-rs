@@ -1,8 +1,8 @@
 # adam-model-responses
 
 An `adam_model::ModelClient` for the OpenAI **Responses API**: `POST {base_url}/responses`, with
-streaming and function tools, **stateless** (`store: false`), with the encrypted reasoning of a turn
-kept and sent back to the model that made it.
+streaming and function tools, **chained** (`store: true`, `previous_response_id`), with the
+encrypted reasoning of a turn kept and sent back to the model that made it.
 
 ## Where it sits
 
@@ -63,7 +63,13 @@ let model: DynModel = Arc::new(ResponsesClient::new(ResponsesConfig::new(
 | `tool_choice` | `auto`, `none`, `required`, `{"type":"function","name"}`, and `ToolChoice::Allowed(names)` as `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name"}]}` (*verified 2026-11-29*, function-calling guide): the tier narrows the choice and `tools` stays whole. A `Message::ToolsAdded` is an `{"type":"additional_tools","role":"developer","tools":[...]}` input item at its place (*verified 2026-11-29*, tool-search guide) |
 | `max_output_tokens`, `temperature`, `top_p`, `metadata` | the members of the same name |
 | `reasoning_effort` | `reasoning.effort` whenever the request has a level; a profile's chat-only `reasoningWire` is **ignored** here |
-| always | `store: false`, `include: ["reasoning.encrypted_content"]`, `stream: true` when streaming; never `previous_response_id` |
+| always | `include: ["reasoning.encrypted_content"]`, `stream: true` when streaming; `store: true` (*Chained conversations*), `store: false` for background, batch and `with_chaining(false)` |
+
+## Chained conversations
+
+A request sends only the items after the last turn the provider holds, with its `previous_response_id`,
+while the history still matches it (`ProviderTurn::response`); a provider that forgot the response gets
+the whole history once. Rules, recovery, signed prompts: [Chained responses](../../docs/reference/chained-responses.md).
 
 The binding of a turn is **model alias, wire and endpoint**. The endpoint id is `responses:` and a
 fingerprint of the base URL (the chat wire's is `openai:`), so one URL on two wires is two bindings.
@@ -99,7 +105,7 @@ A request with `urgency: Deferred` is then served so; `Bulk` is refused with cla
 
 | Call | What is sent |
 |---|---|
-| `complete`, `2h` or `8h` | `POST /responses` with `background: true` and `background_options.completion_window`, **no `stream`**, still `store: false`; then `GET /responses/{id}` after 2 s, doubling to 60 s (`Polling`), while `queued` or `in_progress`. A poll that fails with a retryable class is tried again (3 in a row) |
+| `complete`, `2h` or `8h` | `POST /responses` with `background: true` and `background_options.completion_window`, **no `stream`**, still `store: false` and never chained; then `GET /responses/{id}` after 2 s, doubling to 60 s (`Polling`), while `queued` or `in_progress`. A retryable poll failure is tried again (3 in a row) |
 | `complete`, `soonest` | the same, polled too |
 | `stream`, `2h` or `8h` | the same as `complete`: one `Finished`, no deltas (these windows cannot stream) |
 | `stream`, `soonest` | `stream: true`; a cut stream (transport, silence, an end with no terminal event) resumes with `GET /responses/{id}?stream=true&starting_after={last sequence_number}` (3 times), through the same assembler, so the pieces come once |
@@ -193,19 +199,16 @@ about 0.8 KiB.
 ## Tests
 
 `cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock), `tests/conformance.rs` and
-`tests/jobs_conformance.rs` (the shared suites), `tests/batch.rs` (OpenAI Batch: the flow, statuses, expiry, cancel and
+`tests/jobs_conformance.rs` (shared suites), `tests/batch.rs` (OpenAI Batch: the flow, statuses, expiry, cancel and
 the request signature over every request), `tests/batch_conformance.rs` (the job suite against a mock of files and batches,
-also with mixing), `tests/mixed.rs` (mixed batches), `tests/wire.rs` (the stateless request, encrypted items replayed byte
-for byte, failures in a stream, images, the journal bound) and unit tests of the client. No network, no database.
+also with mixing), `tests/mixed.rs` (mixed batches), `tests/wire.rs` (the first request, encrypted items replayed byte
+for byte, failures in a stream, images, the journal bound), `tests/chain.rs` (chained turns, recovery) and unit tests of the client. No network.
 `tests/wiremock_compose.rs` is the client against the `mock-openai` WireMock of `compose.yaml` (answers streamed or
 not, the error scenarios) and every scripted model (`mock-coder`, `mock-assistant`, `mock-researcher`, `mock-painter`)
-played as a completion and as a stream, which must say the same, so the SSE twins do not drift from their scripts. It
-passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the mock's root, no `/v1`; CI's `compose` job
-sets it). `tests/live.rs` makes
-one real tool round trip (the second request replays the first turn's items) when
-`ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set, else passes doing nothing; it
-has **not been run** (no key in the session that wrote it) and the nightly workflow does not run it
-yet, because its model and gateway are chosen for the chat wire.
+played as a completion and as a stream, which must say the same. It
+passes without doing anything unless `ADAM_TEST_MOCK_OPENAI_URL` is set (the mock's root, no `/v1`; CI sets it). `tests/live.rs` makes
+one real tool round trip when `ADAM_TEST_OPENAI_BASE_URL` and `ADAM_TEST_OPENAI_API_KEY` are set,
+else passes doing nothing; it has **not been run** and the nightly workflow does not run it.
 
 The `aws-lc` feature (default) selects the TLS provider; a host with its own builds with
 `default-features = false` (`tools/tls-provider/check.sh`).
