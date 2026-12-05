@@ -14,7 +14,7 @@ use adam_core::time::Timestamp;
 use adam_core::{ConversationScope, DynStore, MemoryStore, RunQuery, RunRecord, RunStatus};
 use adam_error::ErrorClass;
 use adam_memory::{DynPromotionPass, MemoryError, PassError, PassInput, PassReport, PromotionPass};
-use adam_runtime::{ManualClock, Runtime, RuntimeError};
+use adam_runtime::{Clock, ManualClock, Runtime, RuntimeError};
 use adam_schedule::{
     PROMOTION_CHANGED_REASON, PromotionAgent, PromotionReconciled, PromotionState,
     promotion_agent_name, promotion_conversation_id, promotion_until_stopped, reconcile_promotion,
@@ -167,6 +167,18 @@ async fn passes_recorded(rt: &Runtime, store: &DynStore, n: usize) {
     .await;
 }
 
+/// A clock at half past the current hour. `ManualClock` follows the wall clock plus what a test advanced, so a test
+/// that started a moment before a due time (every six hours, or 03:00) would see the pass fire early when the wall
+/// clock crossed it while the test ran. Thirty minutes from any hour, no test run crosses one.
+fn half_past_clock() -> ManualClock {
+    let clock = ManualClock::new();
+    let into_hour = clock.now().0.as_second().rem_euclid(3600);
+    clock.advance(Duration::from_secs(
+        u64::try_from((1800 - into_hour).rem_euclid(3600)).expect("non-negative"),
+    ));
+    clock
+}
+
 const SIX: Duration = Duration::from_secs(6 * 3600);
 
 /// The pass runs at each due time and not before; its first input has no watermark and the next
@@ -174,7 +186,7 @@ const SIX: Duration = Duration::from_secs(6 * 3600);
 #[tokio::test]
 async fn a_pass_runs_at_each_due_time_with_the_watermark_in_the_state() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let pass = Arc::new(Scripted::default());
     let rt = runtime(&store, &clock, &pass);
     let worker = spawn_worker(&rt);
@@ -215,7 +227,7 @@ async fn a_pass_runs_at_each_due_time_with_the_watermark_in_the_state() {
 #[tokio::test]
 async fn a_failed_pass_keeps_the_watermark_and_the_next_due_time_tries_again() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let pass = Arc::new(Scripted::default());
     let rt = runtime(&store, &clock, &pass);
     let worker = spawn_worker(&rt);
@@ -253,7 +265,7 @@ async fn a_failed_pass_keeps_the_watermark_and_the_next_due_time_tries_again() {
 #[tokio::test]
 async fn a_pass_that_hangs_is_a_failed_pass() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let pass = Arc::new(Scripted::default());
     pass.set(Do::Hang);
     let rt = runtime(&store, &clock, &pass);
@@ -281,7 +293,7 @@ async fn a_pass_that_hangs_is_a_failed_pass() {
 #[tokio::test]
 async fn a_downtime_runs_one_pass_and_counts_what_it_missed() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let pass = Arc::new(Scripted::default());
     let rt = runtime(&store, &clock, &pass);
     reconcile_promotion(&rt, AGENT, SIX_HOURS, "coder")
@@ -302,7 +314,7 @@ async fn a_downtime_runs_one_pass_and_counts_what_it_missed() {
 #[tokio::test]
 async fn two_processes_sharing_a_store_run_one_pass_per_due_time() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let (pass_a, pass_b) = (Arc::new(Scripted::default()), Arc::new(Scripted::default()));
     let (a, b) = (
         runtime(&store, &clock, &pass_a),
@@ -339,7 +351,7 @@ async fn two_processes_sharing_a_store_run_one_pass_per_due_time() {
 #[tokio::test]
 async fn a_changed_schedule_restarts_the_run_with_no_watermark() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let pass = Arc::new(Scripted::default());
     let rt = runtime(&store, &clock, &pass);
     let worker = spawn_worker(&rt);
@@ -380,7 +392,7 @@ async fn a_changed_schedule_restarts_the_run_with_no_watermark() {
 #[tokio::test]
 async fn a_bad_cron_is_refused_before_anything_changes() {
     let store: DynStore = Arc::new(MemoryStore::new());
-    let clock = ManualClock::new();
+    let clock = half_past_clock();
     let pass = Arc::new(Scripted::default());
     let rt = runtime(&store, &clock, &pass);
     let err = reconcile_promotion(&rt, AGENT, "not a cron", "coder")

@@ -221,6 +221,75 @@ impl TestServer {
         let headers = response.headers().clone();
         (status, headers, response.text().await.unwrap())
     }
+
+    /// A request with a large body, sent the way a careful client sends it: the head with
+    /// `Expect: 100-continue`, then the body only if the server asks for it with `100 Continue`.
+    /// A server that refuses on the head alone (no token, a declared length over the limit) answers
+    /// before a byte of the body is sent. A plain client that writes the whole body first races that
+    /// early answer: the server closes with the body unread, and the kernel may reset the connection
+    /// before the client reads the answer (seen on macOS). Answers the status, the head (lowercase) and
+    /// the body's text.
+    pub async fn http_expect_continue(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        content_type: &str,
+        body: &str,
+    ) -> (u16, String, String) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let mut stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let mut head = format!(
+            "{method} {path} HTTP/1.1\r\nhost: {}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nexpect: 100-continue\r\nconnection: close\r\n",
+            self.addr,
+            body.len()
+        );
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes()).await.unwrap();
+        let mut answer = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            let n = stream.read(&mut chunk).await.unwrap();
+            if n == 0 {
+                break;
+            }
+            answer.extend_from_slice(&chunk[..n]);
+            let text = String::from_utf8_lossy(&answer);
+            if text.starts_with("HTTP/1.1 100") && text.contains("\r\n\r\n") {
+                // The server asked for the body: send it, and read the final answer.
+                answer.clear();
+                stream.write_all(body.as_bytes()).await.unwrap();
+            }
+        }
+        let text = String::from_utf8_lossy(&answer).into_owned();
+        let status: u16 = text
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or_else(|| panic!("no status line in {text:?}"));
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        (status, head.to_ascii_lowercase(), dechunk(body))
+    }
+}
+
+/// The body of an HTTP/1.1 answer, with `Transfer-Encoding: chunked` undone when it is chunked.
+fn dechunk(body: &str) -> String {
+    let mut rest = body;
+    let mut out = String::new();
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let Ok(n) = usize::from_str_radix(size.trim(), 16) else {
+            return body.to_owned();
+        };
+        if n == 0 || after.len() < n {
+            return if n == 0 { out } else { body.to_owned() };
+        }
+        out.push_str(&after[..n]);
+        rest = after[n..].trim_start_matches("\r\n");
+    }
+    if out.is_empty() { body.to_owned() } else { out }
 }
 
 pub fn text_message(text: &str) -> Message {
