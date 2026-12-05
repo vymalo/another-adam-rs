@@ -1,6 +1,6 @@
 //! The `coder` profile of `adam-agent` as one process: the A2A server, the workers, or both (`ROLE`).
 //!
-//! `adam-agent` runs this when `ADAM_PROFILE=coder` (ADR 0109, decision 7): [`run`] takes over
+//! `adam-agent` runs this when `ADAM_PROFILE=coder` (ADR 0109, decision 7): [`run_profile`] takes over
 //! once the binary has read `--config` and the profile. Configuration is an optional file (`--config
 //! <path>`, `ADAM_CONFIG`, `/etc/adam/adam.yaml`) under the environment, see [`crate::config`] and
 //! ADR 0099. SIGTERM (and Ctrl-C) stop accepting connections and let the workers finish the steps
