@@ -170,7 +170,7 @@
           "x-adam-env": "ADAM_EXTRA_MCP_FILE"
         },
         "references_file": {
-          "description": "`adam-coder`, roles that run workers: a file `{\"references\": [{\"name\", \"url\", \"branch\"?, \"description\"}]}` of repositories the coder may **read** beside the one it works on and never write, **added** to the `references:` of the agent's f...",
+          "description": "`coder` profile, roles that run workers: a file `{\"references\": [{\"name\", \"url\", \"branch\"?, \"description\"}]}` of repositories the coder may **read** beside the one it works on and never write, **added** to the `references:` of the agent'...",
           "type": "string",
           "x-adam-env": "ADAM_REFERENCES_FILE"
         }
@@ -854,6 +854,11 @@
           "default": false,
           "description": "allow `${VAR}` in a server `url` (the SDK logs URLs)",
           "x-adam-env": "MCP_ALLOW_URL_VARS"
+        },
+        "ca_file": {
+          "description": "a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots; for an `https` server in the cluster whose certificate a private CA signed, so `MCP_ALLOW_INSECURE` stays off.",
+          "type": "string",
+          "x-adam-env": "MCP_CA_FILE"
         },
         "max_call_secs": {
           "anyOf": [

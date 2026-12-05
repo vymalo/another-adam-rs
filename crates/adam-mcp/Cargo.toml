@@ -33,6 +33,8 @@ adam-cell.workspace = true
 wiremock.workspace = true
 adam-error.workspace = true
 adam-mcp-testkit = { workspace = true }
+# A TLS server of the `MCP_CA_FILE` tests (tests/ca_file.rs), on the provider reqwest links.
+rustls = { workspace = true, features = ["aws_lc_rs"] }
 tokio = { workspace = true }
 
 [lints]

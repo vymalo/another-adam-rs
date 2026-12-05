@@ -36,6 +36,7 @@ use crate::connection::{Recipe, Transport, list_with};
 use crate::error::Error;
 use crate::policy::CallBearer;
 use crate::redact::Redactor;
+use crate::roots::ExtraRoots;
 use crate::text::{MAX_MESSAGE_BYTES, cap_text};
 
 /// How long a per-call connection is given to close before it is dropped.
@@ -55,6 +56,7 @@ pub(crate) struct PerCall {
     /// What the file's expansions put in the server's text; each call adds its token to a copy.
     redactor: Redactor,
     connect_timeout: Duration,
+    roots: ExtraRoots,
     closed: AtomicBool,
 }
 
@@ -66,6 +68,7 @@ impl PerCall {
         headers: Vec<(HeaderName, HeaderValue)>,
         redactor: Redactor,
         connect_timeout: Duration,
+        roots: ExtraRoots,
     ) -> Self {
         Self {
             bearer,
@@ -74,6 +77,7 @@ impl PerCall {
             headers,
             redactor,
             connect_timeout,
+            roots,
             closed: AtomicBool::new(false),
         }
     }
@@ -103,6 +107,7 @@ impl PerCall {
             },
             redactor: Arc::new(redactor),
             connect_timeout: self.connect_timeout,
+            roots: self.roots.clone(),
         })
     }
 
