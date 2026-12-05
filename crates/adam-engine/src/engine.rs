@@ -196,6 +196,16 @@ impl EngineBuilder {
         self
     }
 
+    /// Allow remote (`a2a:`) subagents at plain `http` URLs that are not this machine: for
+    /// development, or a service of the same cluster. Default off: such a remote is refused at
+    /// [`start`](Self::start) (`EngineError::Agent`, `Error::RemoteUrl`). **Messages and the bearer
+    /// token then cross the network in clear.** Only with the feature `remote`.
+    #[cfg(feature = "remote")]
+    pub fn allow_insecure_remotes(mut self, allow: bool) -> Self {
+        self.agent = self.agent.allow_insecure_remotes(allow);
+        self
+    }
+
     /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every model call and every tool
     /// call of every run of this engine asks it for a seat. Without one, nothing is admitted.
     ///
@@ -355,15 +365,15 @@ impl EngineBuilder {
     ///
     /// The agent gets the screen's tools of an embedded agent (`ask_user`, `show`, `ui_catalog`,
     /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network: a file that names an
-    /// MCP server or a remote subagent does not bind.
+    /// MCP server does not bind, nor a remote subagent without the feature `remote`.
     ///
     /// # Errors
     ///
     /// * [`EngineError::NoRuntime`] outside a tokio runtime;
     /// * [`EngineError::Invalid`] for a zero [`Limits::lease_ttl`], an [`Limits::event_capacity`] of
     ///   zero or over 65 536, a [`Limits::worker_id`] of `Some("")`, and for an agent whose files
-    ///   name an MCP server or a remote (`a2a:`) subagent, its subagents' included: the engine runs
-    ///   neither yet, whatever features the build turns on;
+    ///   name an MCP server, or a remote (`a2a:`) subagent without the feature `remote`, its
+    ///   subagents' included: whatever features the build turns on;
     /// * [`EngineError::WorkerIdInUse`] when another live engine of this process uses the same
     ///   [`Limits::worker_id`] on the same store;
     /// * [`EngineError::Store`] when the store's migration or the release of the worker's leases
@@ -1891,8 +1901,9 @@ fn is_session(conversation: &ConversationId) -> bool {
     adam_runtime::parse_session_conversation_id(conversation.as_str()).is_some()
 }
 
-/// Refuse an agent whose files, or a local subagent's, name an MCP server (`mcp.json`) or a remote
-/// (`a2a:`) subagent. The engine links no MCP client and no A2A client (ADR 0047 decision 2), and
+/// Refuse an agent whose files, or a local subagent's, name an MCP server (`mcp.json`) or, without
+/// the feature `remote`, a remote (`a2a:`) subagent. The engine links no MCP client, and no A2A
+/// client unless `remote` is on (ADR 0047 decision 2), and
 /// what it accepts does not depend on the features another crate of the build turns on in
 /// `adam-assembly`.
 fn refuse_what_is_not_embedded(manifest: &AgentManifest, name: &str) -> Result<(), EngineError> {
@@ -1911,10 +1922,15 @@ fn refuse_what_is_not_embedded(manifest: &AgentManifest, name: &str) -> Result<(
             Subagent::Local(child) => {
                 refuse_what_is_not_embedded(child, &format!("{name}/{}", child.name))?;
             }
+            // With the feature `remote`, the remote subagent binds in `start` (URL, token and
+            // plain-http rules of `adam-assembly`); without it, none is accepted.
+            #[cfg(feature = "remote")]
+            Subagent::Remote(_) => {}
+            #[cfg(not(feature = "remote"))]
             Subagent::Remote(remote) => {
                 return Err(EngineError::Invalid(format!(
                     "the subagent `{name}/{}` is a remote A2A agent (`a2a:`): the embedded engine \
-                     runs no remote subagent yet",
+                     runs no remote subagent without its feature `remote`",
                     remote.name
                 )));
             }

@@ -101,7 +101,7 @@ re-exports them:
 |---|---|
 | [`adam-a2a-runtime`](../adam-a2a-runtime/README.md), [`adam-a2a`](../adam-a2a/README.md) | `push`, and `server`: the backend port and the A2A types are data here |
 | [`adam-ui`](../adam-ui/README.md) | `thread-tools`: `Ui::embedded` and `Ui::screen` |
-| [`adam-assembly`](../adam-assembly/README.md) | `remote`: no remote (`a2a:`) subagents, so no A2A client, HTTP client or TLS; `bind` refuses one with `Error::RemoteNotEnabled` ([Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)) |
+| [`adam-assembly`](../adam-assembly/README.md) | `remote` (unless the engine's own feature `remote` is on): no remote (`a2a:`) subagents, so no A2A client, HTTP client or TLS; `bind` refuses one with `Error::RemoteNotEnabled` ([Without remote subagents](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-assembly/README.md#without-remote-subagents-feature-remote)) |
 | [`adam-runtime`](../adam-runtime/README.md), [`adam-llm-agent`](../adam-llm-agent/README.md), [`adam-core`](../adam-core/README.md), [`adam-agent-fs`](../adam-agent-fs/README.md), [`adam-model`](../adam-model/README.md), [`adam-error`](../adam-error/README.md), [`adam-budget`](../adam-budget/README.md), [`adam-device-state`](../adam-device-state/README.md), [`adam-code-tools`](../adam-code-tools/README.md), [`adam-schedule`](../adam-schedule/README.md), [`adam-macros`](../adam-macros/README.md) (`#[tool]`, only the proc-macro crate: `proc-macro2`, `quote`, `syn`) | nothing: they have no server parts |
 
 It also depends on `a2a-lf` (the A2A types, data only: ADR 0047's confirmed decision 1), `tokio` (`rt`, `sync`,
@@ -112,7 +112,14 @@ withheld file says), `thiserror`, `uuid` and `tracing` (a firing whose state can
 
 ## Features and environment
 
-No Cargo features, no environment variables. The example reads `MODEL_BASE_URL`, `MODEL_API_KEY` and `MODEL` (its
+One Cargo feature, `remote` (off by default), no environment variables. `remote` turns on `adam-assembly/remote`: remote
+(`a2a:`) subagents run through the A2A client `adam-agent` runs, which brings an HTTP client and TLS, so the embedded tree
+check holds without it and fails with it (its self-test plants it). With it, the bearer of `auth: bearer:VAR` is read
+from `EngineBuilder::secrets` (never from files or logs; a missing one refuses `start` with `Error::RemoteAuth`), and a
+plain `http` remote that is not this machine is refused with `Error::RemoteUrl` unless the host calls
+`EngineBuilder::allow_insecure_remotes(true)` (the equivalent of `A2A_ALLOW_INSECURE_REMOTES`). Without the feature `start`
+refuses an agent that names a remote subagent. `tests/remote.rs` runs a round against an in-process A2A server and the two
+refusals. The example reads `MODEL_BASE_URL`, `MODEL_API_KEY` and `MODEL` (its
 `main.rs`, not the engine), and `tests/resume_process.rs` reads `ADAM_ENGINE_TEST_RESUME_CHILD` and `ADAM_ENGINE_TEST_RESUME_FIXED_ID` in the child it starts.
 
 ## More
