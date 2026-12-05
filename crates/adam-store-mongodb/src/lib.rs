@@ -17,7 +17,7 @@
 //!   lower-case hex), `bytes` the content, `size` its length, `created_at` when it was first
 //!   written. Global and content-addressed: every run that names a digest shares it. `gc`
 //!   (schema version 6) is the **sweep candidate marker**: a token that is present while the blob
-//!   may be unreferenced and absent once a sweep has seen a run name it (see `sweep_blobs`).
+//!   may be unreferenced and absent once a sweep has seen a run name it (see `sweep_blobs`).  `gc_after` is when it becomes eligible for a sweep (first write or last `put_blob`).
 //! * `adam_run_blob` (schema version 5, part 1): the append-only set of digests one run
 //!   references, `_id` = `"<run>:<digest>"`, deleted with its run by the purge.
 //! * `adam_body` (schema version 5, part 2): one document per transcript row, `_id` =
@@ -134,6 +134,10 @@ const PURGE_BATCH: i64 = 500;
 /// The field of a blob document that marks it a sweep candidate (schema version 6), and the
 /// partial index over the marked blobs.
 const BLOB_MARK: &str = "gc";
+/// When a candidate becomes eligible for the sweep: the time the blob was first written, or last
+/// put again. The sweep's cutoff reads this, so a blob that was just put is never taken, whatever
+/// `created_at` (first written) says.
+const BLOB_AFTER: &str = "gc_after";
 const BLOB_CANDIDATE_INDEX: &str = "adam_blob_candidate";
 
 /// The write concern of every collection: the database handle's (the URI's `w`, `wtimeoutMS`, `journal`), with `j: true`
@@ -179,6 +183,10 @@ pub struct MongoStore {
     /// body rows are inserted: a test can let a winner commit in that gap.
     #[cfg(test)]
     before_body_insert: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
+    /// A test-only hook, shared by clones, run after a commit inserted its blob references and
+    /// before it re-tokens the blobs: a test can let a sweep delete in that gap.
+    #[cfg(test)]
+    before_pin: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
 }
 
 impl MongoStore {
@@ -246,6 +254,8 @@ impl MongoStore {
             before_cas: std::sync::Arc::new(adam_cell::Cell::new(None)),
             #[cfg(test)]
             before_body_insert: std::sync::Arc::new(adam_cell::Cell::new(None)),
+            #[cfg(test)]
+            before_pin: std::sync::Arc::new(adam_cell::Cell::new(None)),
         }
     }
 
@@ -253,6 +263,12 @@ impl MongoStore {
     #[cfg(test)]
     fn set_before_cas(&self, hook: BeforeCas) {
         self.before_cas.set(Some(hook));
+    }
+
+    /// Install the test-only hook that runs between a commit's reference insert and its re-token.
+    #[cfg(test)]
+    fn set_before_pin(&self, hook: BeforeCas) {
+        self.before_pin.set(Some(hook));
     }
 
     /// Install the test-only hook that runs after the commit context is read and before the body
@@ -388,6 +404,13 @@ impl MongoStore {
             .ordered(false)
             .await
             .map_err(classify)?;
+        #[cfg(test)]
+        {
+            let hook = self.before_pin.with(|state| state.take());
+            if let Some(BeforeCas(hook)) = hook {
+                hook().await;
+            }
+        }
         // A sweep that read one of these blobs as a candidate and found no reference before the
         // insert above must not delete it: changing the token (after the insert, in a separate
         // statement) makes that sweep's conditional delete match nothing. Blobs that are not
@@ -420,6 +443,36 @@ impl MongoStore {
                 .map_err(classify)?;
         }
         Ok(())
+    }
+
+    /// Which of `digests` are stored, as hex strings.
+    async fn stored_among(&self, digests: &[BlobId]) -> StoreResult<HashSet<String>> {
+        self.stored_among_names(digests.iter().map(BlobId::as_str))
+            .await
+    }
+
+    async fn stored_among_names<'a>(
+        &self,
+        digests: impl IntoIterator<Item = &'a str>,
+    ) -> StoreResult<HashSet<String>> {
+        let digests: Vec<&str> = digests.into_iter().collect();
+        let mut found = HashSet::new();
+        for chunk in digests.chunks(MARK_CHUNK) {
+            let docs = self
+                .blobs
+                .find(doc! { "_id": { "$in": chunk } })
+                .projection(doc! { "_id": 1 })
+                .await
+                .map_err(classify)?
+                .try_collect::<Vec<Document>>()
+                .await
+                .map_err(classify)?;
+            found.extend(
+                docs.iter()
+                    .filter_map(|doc| doc.get_str("_id").ok().map(str::to_owned)),
+            );
+        }
+        Ok(found)
     }
 
     /// Delete the references matching `filter` (each one a document of `run_blobs`), and mark the
@@ -457,6 +510,9 @@ impl MongoStore {
 
 /// How many digests one marking statement names.
 const MARK_CHUNK: usize = 1000;
+
+/// How many times `put_blob` retries when a sweep removes the blob it found stored.
+const PUT_ATTEMPTS: usize = 5;
 
 /// A fresh candidate token. Unique per marking, so a sweep that read a blob before a later marking
 /// can tell it changed.
@@ -983,7 +1039,7 @@ impl Store for MongoStore {
                 .options(named("adam_blob_gc"))
                 .build(),
             IndexModel::builder()
-                .keys(doc! { "created_at": 1, "_id": 1 })
+                .keys(doc! { "gc_after": 1, "_id": 1 })
                 .options(
                     mongodb::options::IndexOptions::builder()
                         .name(BLOB_CANDIDATE_INDEX.to_string())
@@ -1041,7 +1097,7 @@ impl Store for MongoStore {
             self.blobs
                 .update_many(
                     doc! { BLOB_MARK: { "$exists": false } },
-                    doc! { "$set": { BLOB_MARK: "migrated" } },
+                    vec![doc! { "$set": { BLOB_MARK: "migrated", BLOB_AFTER: "$created_at" } }],
                 )
                 .await
                 .map_err(classify)?;
@@ -1352,10 +1408,41 @@ impl Store for MongoStore {
         // reader and deleted with the run's purge.
         // What this commit added is what a refusal removes: a reference an earlier commit made
         // stays.
+        //
+        // **A commit never names a blob a sweep took** (the sweep-versus-commit race, no
+        // transaction). All reads and writes here go to the primary (the collections' selection
+        // criteria) with the store's journaled write concern, so each statement sees the ones
+        // before it. The commit: (1) reads which of its digests are stored, (2) inserts its
+        // references, (3) re-tokens those blobs that are candidates (`insert_run_blobs`), (4) reads
+        // again that every digest stored in (1) still is. The sweep: reads a candidate and its
+        // token, checks the references, deletes with the token as a condition. If the sweep's
+        // delete is before (3), (4) sees the blob gone; if it is after, the token changed and the
+        // delete matches nothing. Either way no run is committed naming a blob the sweep took: the
+        // commit undoes its rows and references and answers a `Conflict`-class error, and the
+        // caller stores the blob again (`blob_stored` is false) and retries. A digest that was not
+        // stored at (1) was never uploaded (or was taken before this commit began): that stays
+        // what it always was, a reference the caller answers for.
         let added = if blobs.is_empty() {
             Vec::new()
         } else {
-            self.insert_run_blobs(id, &blobs, Uuid::new_v4()).await?
+            let stored = self.stored_among(&blobs).await?;
+            let added = self.insert_run_blobs(id, &blobs, Uuid::new_v4()).await?;
+            if !stored.is_empty() {
+                let still: HashSet<String> = self
+                    .stored_among_names(stored.iter().map(String::as_str))
+                    .await?;
+                if let Some(gone) = stored.iter().find(|digest| !still.contains(*digest)) {
+                    self.undo_refused(id, body_plan.as_ref(), &added).await?;
+                    return Err(StoreError::Backend {
+                        class: ErrorClass::Conflict,
+                        source: Box::new(std::io::Error::other(format!(
+                            "blob {gone} was collected while run {id} committed a reference to \
+                             it; store it again and retry"
+                        ))),
+                    });
+                }
+            }
+            added
         };
         #[cfg(test)]
         {
@@ -2025,24 +2112,51 @@ impl Store for MongoStore {
     }
 
     async fn put_blob(&self, id: &BlobId, bytes: &[u8]) -> StoreResult<()> {
-        let doc = doc! {
-            "_id": id.as_str(),
-            "bytes": Bson::Binary(bson::Binary {
-                subtype: bson::spec::BinarySubtype::Generic,
-                bytes: bytes.to_vec(),
-            }),
-            "size": to_i64(bytes.len() as u64, "blob size")?,
-            "created_at": date(now()),
-            // A blob is stored before any run names it: it starts as a sweep candidate.
-            BLOB_MARK: mark_token(),
-        };
-        // Idempotent: the bytes behind a digest never change, so a duplicate key is the row that is
-        // already there.
-        match self.blobs.insert_one(&doc).await {
-            Ok(_) => Ok(()),
-            Err(err) if is_duplicate_key(&err) => Ok(()),
-            Err(err) => Err(classify(err)),
+        // The bytes behind a digest never change, so a duplicate key is the blob that is already
+        // there. But a put says "I am about to name this blob": the stored one is re-tokened and
+        // made ineligible for the sweep until the cutoff passes the time of this put (`gc_after`),
+        // so a sweep that read it a moment ago deletes nothing (its delete is fenced on the old
+        // token) and a later one leaves it for the grace the cutoff means. `created_at` keeps
+        // meaning "first written". If the sweep deleted the blob between the failed insert and the
+        // update, the update matches nothing and the insert is tried again.
+        for _ in 0..PUT_ATTEMPTS {
+            let t = now();
+            let doc = doc! {
+                "_id": id.as_str(),
+                "bytes": Bson::Binary(bson::Binary {
+                    subtype: bson::spec::BinarySubtype::Generic,
+                    bytes: bytes.to_vec(),
+                }),
+                "size": to_i64(bytes.len() as u64, "blob size")?,
+                "created_at": date(t),
+                // A blob is stored before any run names it: it starts as a sweep candidate.
+                BLOB_MARK: mark_token(),
+                BLOB_AFTER: date(t),
+            };
+            match self.blobs.insert_one(&doc).await {
+                Ok(_) => return Ok(()),
+                Err(err) if is_duplicate_key(&err) => {
+                    let touched = self
+                        .blobs
+                        .update_one(
+                            doc! { "_id": id.as_str() },
+                            doc! { "$set": { BLOB_MARK: mark_token(), BLOB_AFTER: date(t) } },
+                        )
+                        .await
+                        .map_err(classify)?;
+                    if touched.matched_count > 0 {
+                        return Ok(());
+                    }
+                }
+                Err(err) => return Err(classify(err)),
+            }
         }
+        Err(StoreError::Backend {
+            class: ErrorClass::Conflict,
+            source: Box::new(std::io::Error::other(format!(
+                "blob {id} was deleted by a sweep again and again while it was stored"
+            ))),
+        })
     }
 
     async fn blob_stored(&self, id: &BlobId) -> StoreResult<bool> {
@@ -2329,117 +2443,166 @@ impl MongoStore {
     /// the candidates cost, not what the database holds (nightly deep run, issue #784: the cost of
     /// a sweep followed every blob stored, a deep MongoDB run took over 54 minutes).
     ///
-    /// Candidates older than `before` are read in `(created_at, _id)` order from the partial index
+    /// Candidates eligible before `before` are read in `(gc_after, _id)` order from the partial index
     /// `adam_blob_candidate` and paged by that key, so a page that is entirely referenced still
     /// moves the cursor: a digest a surviving run names is kept, however old it is, and a shared
     /// digest is deleted only with the last run that references it.
     ///
-    /// **Races** (there is no transaction). The sweep reads a page with each blob's token, asks
-    /// which digests any run names, then deletes the unreferenced ones with a **conditional**
-    /// delete: `{_id, gc: <the token it read>}`, evaluated by the server on the one document. Every
-    /// writer that changes what a sweep concluded changes the token: a commit adds its references
-    /// and then re-tokens the blobs that are candidates (`insert_run_blobs`); a purge or a cleanup
-    /// re-tokens the blobs it released. A blob whose token moved since the page was read is left
-    /// for the next sweep, and so is the clearing of a referenced blob (`$unset` is conditional the
-    /// same way), so a reference removed after the sweep saw it cannot leave an unreferenced blob
-    /// unmarked. The window that remains is the one the page-wide delete had before this change,
-    /// shortened to the two statements of a commit: a reference inserted after the sweep's
-    /// reference check and before the commit's re-tokening, with the delete between them.
+    /// **Races** (there is no transaction). A sweep is three steps: [`sweep_read`] a page of
+    /// candidates with the token of each, [`sweep_check`] which digests any run names, and
+    /// [`sweep_delete`] the unreferenced ones with a **conditional** delete `{_id, gc: <the token
+    /// it read>}`, evaluated by the server on the one document. Every writer that changes what a
+    /// sweep concluded changes the token: a commit inserts its references, re-tokens the blobs
+    /// that are candidates and then checks that the blobs it named are still stored
+    /// (`commit_run`); a purge or a cleanup re-tokens the blobs it released; a `put_blob` of a
+    /// stored blob re-tokens it and moves its eligibility time. A blob whose token moved since the
+    /// page was read is left for the next sweep, and so is the clearing of a referenced blob
+    /// (`$unset` is conditional the same way), so a reference removed after the sweep saw it
+    /// cannot leave an unreferenced blob unmarked.
+    ///
+    /// The sweep is read token, check references, fenced delete; the commit is insert references,
+    /// re-token, check stored. If the delete comes before the re-token the commit's check finds the
+    /// blob gone and the commit fails (its references and rows undone, no run written); if it comes
+    /// after, the token no longer matches and the delete removes nothing. So a referenced blob is
+    /// never lost, and the only cost of the race is a retried commit.
     async fn sweep_blobs(&self, before: Timestamp) -> StoreResult<u64> {
         let mut total = 0;
-        let mut after: Option<(bson::DateTime, String)> = None;
+        let mut after = None;
         loop {
-            let mut filter = doc! { BLOB_MARK: { "$exists": true } };
-            match &after {
-                None => {
-                    filter.insert("created_at", doc! { "$lt": date(before) });
-                }
-                Some((at, id)) => {
-                    filter.insert(
-                        "$or",
-                        vec![
-                            doc! { "created_at": { "$gt": *at, "$lt": date(before) } },
-                            doc! { "created_at": *at, "_id": { "$gt": id } },
-                        ],
-                    );
-                }
-            }
-            let docs = self
-                .blobs
-                .find(filter)
-                .projection(doc! { "_id": 1, "created_at": 1, BLOB_MARK: 1 })
-                .sort(doc! { "created_at": 1, "_id": 1 })
-                .hint(mongodb::options::Hint::Name(
-                    BLOB_CANDIDATE_INDEX.to_string(),
-                ))
-                .limit(PURGE_BATCH)
-                // One round trip for the page: the default first batch is 101 documents.
-                .batch_size(PURGE_BATCH as u32)
-                .await
-                .map_err(classify)?
-                .try_collect::<Vec<Document>>()
-                .await
-                .map_err(classify)?;
-            let Some(last) = docs.last() else {
+            let page = self.sweep_read(before, after.as_ref()).await?;
+            if page.entries.is_empty() {
                 return Ok(total);
-            };
-            let last_page = (docs.len() as i64) < PURGE_BATCH;
-            after = Some((
-                *last
-                    .get_datetime("created_at")
-                    .map_err(|_| StoreError::Corrupt("a blob has no `created_at`".into()))?,
+            }
+            let referenced = self.sweep_check(&page).await?;
+            total += self.sweep_delete(&page, &referenced).await?;
+            if page.last {
+                return Ok(total);
+            }
+            after = page.next;
+        }
+    }
+
+    /// Step 1 of the sweep: a page of the candidates eligible before `before`, in `(gc_after,
+    /// _id)` order from the cursor `after`, each with the token it carries now.
+    async fn sweep_read(
+        &self,
+        before: Timestamp,
+        after: Option<&(bson::DateTime, String)>,
+    ) -> StoreResult<SweepPage> {
+        let mut filter = doc! { BLOB_MARK: { "$exists": true } };
+        match after {
+            None => {
+                filter.insert(BLOB_AFTER, doc! { "$lt": date(before) });
+            }
+            Some((at, id)) => {
+                filter.insert(
+                    "$or",
+                    vec![
+                        doc! { BLOB_AFTER: { "$gt": *at, "$lt": date(before) } },
+                        doc! { BLOB_AFTER: *at, "_id": { "$gt": id } },
+                    ],
+                );
+            }
+        }
+        let docs = self
+            .blobs
+            .find(filter)
+            .projection(doc! { "_id": 1, BLOB_AFTER: 1, BLOB_MARK: 1 })
+            .sort(doc! { BLOB_AFTER: 1, "_id": 1 })
+            .hint(mongodb::options::Hint::Name(
+                BLOB_CANDIDATE_INDEX.to_string(),
+            ))
+            .limit(PURGE_BATCH)
+            // One round trip for the page: the default first batch is 101 documents.
+            .batch_size(PURGE_BATCH as u32)
+            .await
+            .map_err(classify)?
+            .try_collect::<Vec<Document>>()
+            .await
+            .map_err(classify)?;
+        let mut page = SweepPage {
+            entries: Vec::new(),
+            next: None,
+            last: (docs.len() as i64) < PURGE_BATCH,
+        };
+        if let Some(last) = docs.last() {
+            page.next = Some((
+                *last.get_datetime(BLOB_AFTER).map_err(|_| {
+                    StoreError::Corrupt("a candidate blob has no `gc_after`".into())
+                })?,
                 last.get_str("_id")
                     .map_err(|_| StoreError::Corrupt("a blob has no string `_id`".into()))?
                     .to_owned(),
             ));
-            let page: Vec<(String, String)> = docs
-                .iter()
-                .filter_map(|doc| {
-                    Some((
-                        doc.get_str("_id").ok()?.to_owned(),
-                        doc.get_str(BLOB_MARK).ok()?.to_owned(),
-                    ))
-                })
-                .collect();
-            // Which of the page's digests does any run still name? `distinct` over the
-            // `adam_run_blob_digest` index answers with one value per digest. A `find` returned
-            // one row per *reference* instead (a digest shared by many runs is many rows), so
-            // a sweep read, and the client decoded, every reference in the database.
-            let ids: Vec<&str> = page.iter().map(|(id, _)| id.as_str()).collect();
-            let referenced: HashSet<String> = self
-                .ref_digests(doc! { "digest": { "$in": &ids } })
-                .await?
-                .into_iter()
-                .collect();
-            let fenced = |wanted: bool| -> Vec<Document> {
-                page.iter()
-                    .filter(|(id, _)| referenced.contains(id) == wanted)
-                    .map(|(id, token)| doc! { "_id": id, BLOB_MARK: token })
-                    .collect()
-            };
-            let doomed = fenced(false);
-            if !doomed.is_empty() {
-                let deleted = self
-                    .blobs
-                    .delete_many(doc! { "$or": doomed })
-                    .await
-                    .map_err(classify)?;
-                total += deleted.deleted_count;
-            }
-            // A candidate a run names is no candidate: clear it, unless it was re-tokened since
-            // the page was read (a reference may have gone in between).
-            let named = fenced(true);
-            if !named.is_empty() {
-                self.blobs
-                    .update_many(doc! { "$or": named }, doc! { "$unset": { BLOB_MARK: "" } })
-                    .await
-                    .map_err(classify)?;
-            }
-            if last_page {
-                return Ok(total);
-            }
         }
+        page.entries = docs
+            .iter()
+            .filter_map(|doc| {
+                Some((
+                    doc.get_str("_id").ok()?.to_owned(),
+                    doc.get_str(BLOB_MARK).ok()?.to_owned(),
+                ))
+            })
+            .collect();
+        Ok(page)
     }
+
+    /// Step 2: which of the page's digests does any run still name? `distinct` over the
+    /// `adam_run_blob_digest` index answers with one value per digest. A `find` returned one row
+    /// per *reference* instead (a digest shared by many runs is many rows), so a sweep read, and
+    /// the client decoded, every reference in the database.
+    async fn sweep_check(&self, page: &SweepPage) -> StoreResult<HashSet<String>> {
+        let ids: Vec<&str> = page.entries.iter().map(|(id, _)| id.as_str()).collect();
+        Ok(self
+            .ref_digests(doc! { "digest": { "$in": &ids } })
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    /// Step 3: delete the page's unreferenced blobs, each only if its token is still the one read
+    /// in step 1, and clear the marker of the referenced ones the same way. Returns how many went.
+    async fn sweep_delete(
+        &self,
+        page: &SweepPage,
+        referenced: &HashSet<String>,
+    ) -> StoreResult<u64> {
+        let fenced = |wanted: bool| -> Vec<Document> {
+            page.entries
+                .iter()
+                .filter(|(id, _)| referenced.contains(id) == wanted)
+                .map(|(id, token)| doc! { "_id": id, BLOB_MARK: token })
+                .collect()
+        };
+        let mut total = 0;
+        let doomed = fenced(false);
+        if !doomed.is_empty() {
+            let deleted = self
+                .blobs
+                .delete_many(doc! { "$or": doomed })
+                .await
+                .map_err(classify)?;
+            total += deleted.deleted_count;
+        }
+        // A candidate a run names is no candidate: clear it, unless it was re-tokened since the
+        // page was read (a reference may have gone in between).
+        let named = fenced(true);
+        if !named.is_empty() {
+            self.blobs
+                .update_many(doc! { "$or": named }, doc! { "$unset": { BLOB_MARK: "" } })
+                .await
+                .map_err(classify)?;
+        }
+        Ok(total)
+    }
+}
+
+/// One page of the sweep: the candidates read (`_id`, token), the cursor to read the next page
+/// from, and whether this was the last page.
+struct SweepPage {
+    entries: Vec<(String, String)>,
+    next: Option<(bson::DateTime, String)>,
+    last: bool,
 }
 
 /// Create the indexes that don't exist yet. Re-issuing `createIndexes` for
@@ -4509,6 +4672,187 @@ mod blob_sweep_tests {
             .expect("delete");
         assert_eq!(stale.deleted_count, 0);
         assert!(store.blob_stored(&blob).await.expect("stored"));
+        clean(&store, &prefix).await;
+    }
+
+    /// The sweep's steps and a commit, in the order a race could put them. The sweep read the
+    /// candidate and found it unreferenced; then the whole commit runs; then the sweep's fenced
+    /// delete. The commit's re-token changed the token, so the delete removes nothing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_commit_between_the_sweeps_check_and_its_delete_keeps_the_blob() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(30);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let page = store.sweep_read(later(), None).await.expect("read");
+        assert_eq!(page.entries.len(), 1);
+        let referenced = store.sweep_check(&page).await.expect("check");
+        assert!(referenced.is_empty(), "no run names it yet");
+
+        let run = store
+            .create_run(NewRun::new("sweep-race-a", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect("the commit wins");
+
+        assert_eq!(
+            store
+                .sweep_delete(&page, &referenced)
+                .await
+                .expect("delete"),
+            0,
+            "the token moved: the fenced delete matches nothing"
+        );
+        assert!(store.blob_stored(&blob).await.expect("stored"));
+        assert_eq!(
+            store
+                .run_blobs
+                .count_documents(doc! { "run_id": uuid(run.id) })
+                .await
+                .expect("count"),
+            1
+        );
+        clean(&store, &prefix).await;
+    }
+
+    /// The other order: the sweep's delete lands after the commit inserted its reference and
+    /// before it re-tokened. The commit finds the blob gone, undoes what it wrote and answers a
+    /// conflict-class error: no run is committed naming a blob that is not there, and no reference
+    /// is left dangling. Storing the blob again and retrying succeeds.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_delete_between_the_commits_insert_and_its_pin_fails_the_commit() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(31);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let page = Arc::new(store.sweep_read(later(), None).await.expect("read"));
+        let referenced = Arc::new(store.sweep_check(&page).await.expect("check"));
+        let deleted = Arc::new(adam_cell::Cell::new(0_u64));
+        store.set_before_pin(BeforeCas(Arc::new({
+            let store = store.clone();
+            let (page, referenced, deleted) = (page.clone(), referenced.clone(), deleted.clone());
+            move || {
+                let store = store.clone();
+                let (page, referenced, deleted) =
+                    (page.clone(), referenced.clone(), deleted.clone());
+                Box::pin(async move {
+                    let n = store
+                        .sweep_delete(&page, &referenced)
+                        .await
+                        .expect("delete");
+                    deleted.with(|count| *count += n);
+                })
+            }
+        })));
+
+        let run = store
+            .create_run(NewRun::new("sweep-race-b", json!({})))
+            .await
+            .expect("create");
+        let failed = store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Done, json!({"x": 1})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect_err("the blob was taken under the commit");
+        assert_eq!(deleted.with(|count| *count), 1, "the sweep did delete it");
+        assert_eq!(adam_error::Classify::class(&failed), ErrorClass::Conflict);
+        assert!(adam_error::Classify::class(&failed).is_retryable());
+        assert_eq!(
+            store
+                .run_blobs
+                .count_documents(doc! { "run_id": uuid(run.id) })
+                .await
+                .expect("count"),
+            0,
+            "no dangling reference"
+        );
+        let after = store.load_run(run.id).await.expect("load").expect("exists");
+        assert_eq!(after.version, run.version, "no run write happened");
+        assert_eq!(after.status, RunStatus::Runnable);
+
+        store.put_blob(&blob, b"bytes").await.expect("store again");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Done, json!({"x": 1})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect("the retry commits");
+        clean(&store, &prefix).await;
+    }
+
+    /// A put of a stored blob makes it ineligible until the cutoff passes the time of the put, and
+    /// re-tokens it, so a sweep that read it before deletes nothing. `created_at` stays the first
+    /// write.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_put_moves_the_blobs_eligibility() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(40);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let first = store
+            .blobs
+            .find_one(doc! { "_id": blob.as_str() })
+            .await
+            .expect("find")
+            .expect("stored");
+        let stale = store.sweep_read(later(), None).await.expect("read");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let cutoff = now();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        store.put_blob(&blob, b"bytes").await.expect("put again");
+
+        assert!(
+            store
+                .sweep_read(cutoff, None)
+                .await
+                .expect("read")
+                .entries
+                .is_empty(),
+            "put again after the cutoff: not eligible for it"
+        );
+        assert_eq!(
+            store
+                .sweep_read(later(), None)
+                .await
+                .expect("read")
+                .entries
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .sweep_delete(&stale, &HashSet::new())
+                .await
+                .expect("delete"),
+            0,
+            "the sweep that read it before the put deletes nothing"
+        );
+        let second = store
+            .blobs
+            .find_one(doc! { "_id": blob.as_str() })
+            .await
+            .expect("find")
+            .expect("stored");
+        assert_eq!(
+            first.get_datetime("created_at").unwrap(),
+            second.get_datetime("created_at").unwrap(),
+            "created_at is the first write"
+        );
         clean(&store, &prefix).await;
     }
 }
