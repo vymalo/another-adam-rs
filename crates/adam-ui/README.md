@@ -12,7 +12,7 @@ endpoint for the conversation** (the thread tools, [`thread-tools-v1`][tt]). Bot
 agent announces on its card. This crate sits above [`adam-llm-agent`](../adam-llm-agent/README.md) (tools, the
 inbound context, tool sources), [`adam-a2a-runtime`](../adam-a2a-runtime/README.md) (`vymalo_inbound` puts the
 extensions of a message in the run's context) and [`adam-mcp`](../adam-mcp/README.md) (`Endpoint`, one request per
-connection), and it is used by [`adam-coder`](../../bin/adam-coder/README.md) and
+connection), and it is used by [`adam-coder`](../../crates/adam-coder/README.md) and
 [`adam-agent`](../../bin/adam-agent/README.md). The decision is
 [ADR 0006](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0006-a2ui-and-the-vymalo-extensions-in-adam-rs.md).
 
@@ -67,7 +67,7 @@ inbound function reads a screen's action as JSON text.
 
 [`adam-llm-agent`](../adam-llm-agent/README.md), [`adam-a2a`](../adam-a2a/README.md),
 [`adam-a2a-runtime`](../adam-a2a-runtime/README.md), [`adam-mcp`](../adam-mcp/README.md),
-[`adam-coder`](../../bin/adam-coder/README.md), [`adam-agent`](../../bin/adam-agent/README.md).
+[`adam-coder`](../../crates/adam-coder/README.md), [`adam-agent`](../../bin/adam-agent/README.md).
 
 ## More
 

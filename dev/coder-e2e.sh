@@ -110,7 +110,7 @@
 #
 # Needs curl, jq and git. Verified by CI only in the compose run of
 # .github/workflows/coder.yml; the mock scripts were also run against the real
-# adam-coder binary without docker.
+# adam-agent binary (profile coder) without docker.
 set -eu
 
 coder=${CODER_URL:-http://127.0.0.1:${CODER_PORT:-8080}}
@@ -233,7 +233,7 @@ send_message() {
 
 # send_form_answer <n> <surface> <value> <task>: the person picks <value> for the question `consent`
 # of the form drawn on <surface> (`ask-<call id>`), as a screen sends it: one A2UI `answer` action. A
-# typed `no` is never a no (bin/adam-coder/src/tools/consent.rs), so a refusal goes through the form.
+# typed `no` is never a no (crates/adam-coder/src/tools/consent.rs), so a refusal goes through the form.
 send_form_answer() {
   send_parts "$1" "$(jq -cn --arg surface "$2" --arg value "$3" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[{
     data: [{version: "1.0", action: {

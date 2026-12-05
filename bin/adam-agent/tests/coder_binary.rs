@@ -1,8 +1,10 @@
-//! The `adam-coder` binary as a process: configuration errors, the roles, an unreachable
+//! The `adam-agent` binary with `ADAM_PROFILE=coder` as a process: configuration errors, the roles, an unreachable
 //! Postgres, serving and SIGTERM. Offline, except that the cases which need a
 //! database use `ADAM_TEST_POSTGRES_URL` (and skip without it).
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+// The coder's helpers, shared with the tests of the `adam-coder` crate.
+#[path = "../../../crates/adam-coder/tests/common/mod.rs"]
 mod common;
 
 use adam_cell::Cell;
@@ -30,7 +32,7 @@ const PUBLIC_URL: &str = "http://coder.test:8080/";
 const A2A_TOKEN: &str = "binary-test-token";
 const GITHUB_TOKEN: &str = common::GITHUB_TOKEN;
 
-/// A running `adam-coder` and what it wrote.
+/// A running `adam-agent` (profile `coder`) and what it wrote.
 struct Proc {
     child: Child,
     stdout: Arc<Cell<String>>,
@@ -103,10 +105,11 @@ fn role_env(role: &str, database_url: &str, workspace: &Path) -> Vec<(String, St
 impl Proc {
     fn spawn(env: &[(String, String)]) -> Self {
         let cwd = tempfile::tempdir().expect("a working directory");
-        let mut command = Command::new(env!("CARGO_BIN_EXE_adam-coder"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_adam-agent"));
         command
             .current_dir(cwd.path())
             .env_clear()
+            .env("ADAM_PROFILE", "coder")
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", std::env::var("HOME").unwrap_or_default())
             .envs(env.iter().map(|(k, v)| (k, v)))
@@ -114,7 +117,7 @@ impl Proc {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut child = command.spawn().expect("adam-coder starts");
+        let mut child = command.spawn().expect("adam-agent starts");
         let mut readers = Vec::new();
         let mut capture = |stream: Option<Box<dyn tokio::io::AsyncRead + Unpin + Send>>| {
             let text = Arc::new(Cell::new(String::new()));
@@ -250,14 +253,14 @@ impl Proc {
 // ------------------------------------------------------------------- offline
 
 /// The failure the process logged, as one structured line: the `fields` of the
-/// `adam-coder failed` event on stdout (the JSON logger's stream). A failure is
+/// `adam-agent failed` event on stdout (the JSON logger's stream). A failure is
 /// exactly one such line, and nothing goes to stderr.
 fn failure(p: &Proc) -> Value {
     let out = p.stdout();
     let lines: Vec<Value> = out
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| v["fields"]["message"] == "adam-coder failed")
+        .filter(|v| v["fields"]["message"] == "adam-agent failed")
         .collect();
     assert_eq!(lines.len(), 1, "exactly one failure line:\n{}", p.logs());
     assert_eq!(lines[0]["level"], "ERROR", "{}", p.logs());
@@ -525,7 +528,7 @@ async fn boot_fails_fast_when_postgres_is_unreachable() {
         assert!(!text.contains(GITHUB_TOKEN), "token leaked:\n{text}");
     }
     assert!(
-        out.contains("starting adam-coder") && !out.contains("listening"),
+        out.contains("starting adam-agent") && !out.contains("listening"),
         "it starts, logs its configuration, never serves:\n{out}"
     );
     assert!(
@@ -3248,7 +3251,7 @@ async fn an_app_key_file_next_to_local_commands_is_refused_at_startup_unless_acc
     let mut env = app_env_refused_by_default(unreachable, tmp.path(), &key, tmp.path());
     env.push(("ROLE".to_owned(), "control-plane".to_owned()));
     let mut p = Proc::spawn(&env);
-    until_logged(&mut p, "starting adam-coder").await;
+    until_logged(&mut p, "starting adam-agent").await;
     assert!(!warned(&p, warning), "{}", p.logs());
     stop(&mut p).await;
 }
@@ -3846,7 +3849,7 @@ async fn the_prompts_of_the_extra_mcp_servers_are_commands_of_the_coder() {
     db.finish().await;
 }
 
-/// `adam-coder export` needs only `DATABASE_URL` (the embedded agent files when `ADAM_AGENT_DIR`
+/// `adam-agent export` (profile `coder`) needs only `DATABASE_URL` (the embedded agent files when `ADAM_AGENT_DIR`
 /// is unset): over a fresh SQLite file it exits 0 with nothing on stdout, logs its summary on
 /// stderr, and a wrong command line is exit 64.
 #[tokio::test]
@@ -3857,16 +3860,17 @@ async fn export_over_an_empty_store_writes_nothing_and_exits_0() {
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
         let database_url = database_url.clone();
         async move {
-            Command::new(env!("CARGO_BIN_EXE_adam-coder"))
+            Command::new(env!("CARGO_BIN_EXE_adam-agent"))
                 .arg("export")
                 .args(args)
                 .env_clear()
+                .env("ADAM_PROFILE", "coder")
                 .env("PATH", std::env::var("PATH").unwrap_or_default())
                 .env("DATABASE_URL", database_url)
                 .stdin(Stdio::null())
                 .output()
                 .await
-                .expect("adam-coder export runs")
+                .expect("adam-agent export runs")
         }
     };
     let done = export(&["--status", "all"]).await;

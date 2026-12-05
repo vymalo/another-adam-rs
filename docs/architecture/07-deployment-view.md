@@ -18,7 +18,7 @@ a **placement** (`adam_host::Placement`, read from `WORKSPACE_PLACEMENT`;
 | `shared` (default) | `WORKSPACE_ROOT`, one volume for all workers | `ClaimScope::Any` | no |
 | `affinity` | `WORKSPACE_ROOT/<WORKER_ID>` | `ClaimScope::Pinned` | yes |
 | `isolated` | `WORKSPACE_ROOT`, a volume of this worker only | `ClaimScope::Pinned` | yes |
-| `a2a-only` | none | `Any` | refused by `adam-coder` |
+| `a2a-only` | none | `Any` | refused by the `coder` profile |
 
 A pinned run keeps an **owner** next to its lease, set by the first pinned claim and never cleared. A
 pinned run whose owner is gone is stranded: keep worker ids stable and do not scale pinned workers in.
@@ -40,7 +40,7 @@ sequenceDiagram
     participant M as model
     participant L as LlmAgent step
     participant T as run_command / run_checks
-    participant K as FileKept (bin/adam-coder/src/kept.rs)
+    participant K as FileKept (crates/adam-coder/src/kept.rs)
     participant R as read_output
     M->>L: call run_command
     L->>T: journaled step tool:CALL_ID

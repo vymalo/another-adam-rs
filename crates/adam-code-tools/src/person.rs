@@ -1,7 +1,7 @@
 //! The person's own directory as a [`CodeWorkspace`]: a run never owns, cleans or restores it
 //! ([ADR 0047], slice 7, decision 8).
 //!
-//! The coder's [`ToolEnv`](https://github.com/vymalo/another-adam-rs/blob/main/bin/adam-coder/src/tools/workspace.rs)
+//! The coder's [`ToolEnv`](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-coder/src/tools/workspace.rs)
 //! owns the directory it works in: it snapshots the slot before a command and **restores** it after.
 //! A person's own directory is the opposite: the run changes it and the change stays, so
 //! [`PersonDir`] takes no snapshot to undo. What it does instead is *report*: its guard records a

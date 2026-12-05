@@ -44,4 +44,4 @@ Pages for people that still carry agent evidence, to split one at a time:
 | Page | What is still in it |
 |---|---|
 | [`docs/reference/parity.md`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) | the `repo:path:line` citation of every cell, the pins and *How to keep parity*; it is listed by name in `docs-check` until split |
-| the crate READMEs | file citations and test lists, for people who change or embed the crate; long ones (`bin/adam-coder`, `adam-llm-agent`, `adam-assembly`) mix guide, reference and evidence |
+| the crate READMEs | file citations and test lists, for people who change or embed the crate; long ones (`crates/adam-coder`, `adam-llm-agent`, `adam-assembly`) mix guide, reference and evidence |

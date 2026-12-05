@@ -1,5 +1,10 @@
-//! `adam-agent`: one binary that serves any agent folder: the A2A server, the workers, or both
-//! (`ROLE`).
+//! `adam-agent`: one binary with profiles (ADR 0109, decision 7). `ADAM_PROFILE` picks one at start:
+//!
+//! - `chat`, the default: serves any agent folder, the A2A server, the workers, or both (`ROLE`);
+//! - `coder`: the coder, a coding task in and a verified pull request out ([`adam_coder`]).
+//!
+//! A setting that belongs only to the other profile stops the process with exit 78, and so does a
+//! profile that does not exist. The rest of this page is the `chat` profile.
 //!
 //! Configuration is an optional file (`--config <path>`, `ADAM_CONFIG`, `/etc/adam/adam.yaml`) under the
 //! environment, see [`adam_agent::config`] and ADR 0099; `ADAM_AGENT_DIR` names the folder, and there
@@ -16,6 +21,7 @@ use std::process::ExitCode;
 
 use adam_agent::{Config, exit_code};
 use adam_config::Settings;
+use adam_service::{PROFILE_ENV, Profile, ToolBundle};
 use anyhow::Context as _;
 
 /// The process-wide allocator: mimalloc in place of musl's own, which is slow under many threads
@@ -27,6 +33,9 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 /// ([`adam_agent::exit`]: 78 configuration, 69 dependency unreachable, 71 OS error, 70 internal, 1
 /// anything else). The failure is one structured log line, with the whole cause chain, written by
 /// the same logger as everything else.
+///
+/// The profile is chosen first, from the environment: it decides which table of settings the
+/// configuration file is read against.
 #[tokio::main]
 async fn main() -> ExitCode {
     // `--config <path>` comes off the command line first, wherever it stands.
@@ -34,21 +43,41 @@ async fn main() -> ExitCode {
         Ok(taken) => taken,
         Err(e) => return refuse(&e),
     };
+    let profiles = [&adam_agent::profile::PROFILE, &adam_coder::profile::PROFILE];
+    let env = |name: &str| std::env::var(name).ok();
+    let profile = match Profile::select(env(PROFILE_ENV).as_deref(), &profiles) {
+        Ok(profile) => profile,
+        Err(e) => return refuse(&e),
+    };
+    // A setting of the other profile is a mistake of the deployment: stop, naming it.
+    if let Err(e) = profile.refuse_foreign_settings(&profiles, env) {
+        return refuse(&e);
+    }
+    // Before the logger and the configuration: a package's `test do` runs `adam-agent --version`,
+    // and starting the server there would hang (or exit 78 without `ADAM_AGENT_DIR`). `config` and
+    // `export` answer their own `--help`.
+    let subcommand = adam_service::config_cmd::parse(&args).is_some()
+        || adam_agent::export::subcommand(args.iter().cloned()).is_some();
+    if !subcommand
+        && let Some(code) = early_exit(args.iter().filter_map(|a| a.to_str().map(str::to_owned)))
+    {
+        return code;
+    }
+    match profile.tools {
+        ToolBundle::Builtin => chat(flag, args).await,
+        ToolBundle::Coder => adam_coder::run_profile(flag, args).await,
+    }
+}
+
+/// The `chat` profile as one process: serve the folder `ADAM_AGENT_DIR` names, or write its runs
+/// (`export`), or answer `config`.
+async fn chat(flag: Option<String>, args: Vec<std::ffi::OsString>) -> ExitCode {
     // `adam-agent config print|check` reads the configuration and answers; it starts nothing.
     if let Some(parsed) = adam_service::config_cmd::parse(&args) {
         return config_command(parsed, flag.as_deref());
     }
     // `adam-agent export ...` writes records to standard output, so its log goes to standard error.
     let export = adam_agent::export::subcommand(args.iter().cloned());
-
-    // Before the logger and the configuration: a package's `test do` runs `adam-agent --version`,
-    // and starting the server there would hang (or exit 78 without `ADAM_AGENT_DIR`). `export`
-    // answers its own `--help`.
-    if export.is_none()
-        && let Some(code) = early_exit(args.iter().filter_map(|a| a.to_str().map(str::to_owned)))
-    {
-        return code;
-    }
 
     // The configuration file is read before the logger and the traces, because it can set both
     // (`log.filter`, `otel.*`). A problem with it is printed plainly: nothing is known to be secret

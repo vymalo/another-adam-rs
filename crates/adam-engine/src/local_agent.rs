@@ -12,8 +12,8 @@
 //!
 //! The schemas and doc comments are the coder's, the source of the tool contract the model sees:
 //! [`read_file`], [`read_files`], [`write_file`], [`edit_file`] and [`apply_patch`] follow
-//! `bin/adam-coder/src/tools/files.rs`, [`run_command`] follows `bin/adam-coder/src/tools/inspect.rs`
-//! and [`run`] follows `bin/adam-coder/src/tools/make.rs`. The `repo` (slot/repo) argument of every
+//! `crates/adam-coder/src/tools/files.rs`, [`run_command`] follows `crates/adam-coder/src/tools/inspect.rs`
+//! and [`run`] follows `crates/adam-coder/src/tools/make.rs`. The `repo` (slot/repo) argument of every
 //! coder tool is dropped here: [`PersonDir`] has one place, named `person` (or whatever name
 //! [`PersonDir::named`] was given), and the model never picks one.
 

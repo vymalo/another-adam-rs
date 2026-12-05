@@ -1,12 +1,12 @@
 name: coder
 
-# The coder agent (bin/adam-coder + crates/adam-a2a-runtime): checks on pull
+# The coder agent (crates/adam-coder + crates/adam-a2a-runtime): checks on pull
 # requests, an image on main, and a tag bump in the deploy chart. The Rust
 # checks (fmt, clippy, tests, MSRV, coverage) run for every pull request in
 # ci.yml; this workflow covers what only the image and the chart can show.
 #
 # The image is built on pull requests too and smoke-tested as a container (a
-# Postgres service, a stub model, a real start under tini), its six binaries are
+# Postgres service, a stub model, a real start under tini), its five binaries are
 # checked to be static and to start in debian:bookworm-slim and alpine
 # (docker/coder/test/static-smoke.sh, ADR 0053 decision 11), then run through
 # the compose stack (scripted models, a git remote, a mock GitHub) with a task
@@ -19,8 +19,8 @@ name: coder
 # the image build itself runs the real server's tool list over stdio), and with
 # "Hi", which must get a greeting that says the agent's name, and with a changed
 # agent folder mounted in place of the default one (dev/greeting-e2e.sh). The same
-# image carries the general agent binary too (adam-agent, which serves any agent
-# folder): it is smoke-tested as a container by running the image with the
+# image's one binary (adam-agent, ADR 0109) runs the coder with ADAM_PROFILE=coder, and serves any agent
+# folder in its default profile, `chat`: that is smoke-tested as a container by running the image with the
 # entrypoint `tini -- adam-agent` (docker/coder/test/agent-smoke.sh) and in the
 # compose stack as the service `agent`, where "hi" must be answered in role by the
 # folder it serves and a changed folder must change the answer after a restart
@@ -407,7 +407,7 @@ jobs:
         run: sh docker/coder/test/agent-smoke.sh coder:smoke
       # ADR 0099, slice C4: the adam.yaml the chart renders (default, split, control plane, run pods, database
       # pool, the model's reasoning, the production example) is accepted by the binary of this image:
-      # `adam-coder config check` exits 0 on each, with the file at /etc/adam/adam.yaml and a fake value for
+      # `adam-agent config check` (ADAM_PROFILE=coder) exits 0 on each, with the file at /etc/adam/adam.yaml and a fake value for
       # each ${VAR} it names. The fake values are not credentials.
       - uses: azure/setup-helm@v5
         if: steps.guard.outputs.ready == 'true'

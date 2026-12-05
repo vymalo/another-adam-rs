@@ -27,7 +27,7 @@ Checked 2026-11-28 against `main` at `024ba0f5` plus this branch, by reading the
 
 **One agent, one main process** (owner decision, 2026-12-03). Enforced where local state is a folder or a file:
 `FolderSiMemory::open` takes `try_lock` on `<root>/.lock` and holds it for the memory's life (`crates/adam-memory/src/folder.rs`, `open`); a second
-open is `MemoryError::Locked` (class `Invalid`, so exit 78 in `adam-coder` and `adam-agent`: `with_si_memory` in `bin/adam-coder/src/si_memory.rs`,
+open is `MemoryError::Locked` (class `Invalid`, so exit 78 in `adam-coder` and `adam-agent`: `with_si_memory` in `crates/adam-coder/src/si_memory.rs`,
 `for_workers` in `bin/adam-agent/src/serve.rs`, both `exit.rs`). Every other open failure of the folder stays a warning (the run goes on without
 L1, ADR 0081 decision 12). The SQLite store does the same on `<path>.lock` (`lock_file`, `crates/adam-store-sqlite/src/lib.rs`).
 The workspace takes its own `flock` per operation (`crates/adam-workspace/src/workspace.rs`), so sharing a root is safe by design. Subprocesses

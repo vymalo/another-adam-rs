@@ -1,9 +1,9 @@
-# adam-coder
+# adam-coder: the `coder` profile of `adam-agent`
 
-Adam, the general agent of adam-rs, over A2A: it answers and explains, researches with the tools it is given, writes
+Adam, the general agent of adam-rs, over A2A, run by [`adam-agent`](../../bin/adam-agent/README.md) with `ADAM_PROFILE=coder`
+(ADR 0109, decision 7; this crate is a library and has no binary of its own). It answers and explains, researches with the tools it is given, writes
 documents and files, plans before it acts on a large request, and takes a coding task to a verified pull request
-([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). The crate, the binary and the
-image keep the name `coder`.
+([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). The crate and the image keep the name `coder`; the binary is `adam-agent`.
 
 Given "in repo X, do Y" it
 

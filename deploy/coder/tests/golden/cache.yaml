@@ -781,6 +781,8 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            - name: ADAM_PROFILE
+              value: "coder"
             - name: WORKER_ID
               valueFrom:
                 fieldRef:

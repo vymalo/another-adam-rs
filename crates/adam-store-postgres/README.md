@@ -12,7 +12,7 @@ slice M2b).
 An **adapter** of the store port in [`adam-core`](../adam-core/README.md),
 checked by [`adam-store-testkit`](../adam-store-testkit/README.md). Nothing in
 `adam-core` or `adam-runtime` names it; a binary chooses it at composition
-time (for example [`adam-coder`](../../bin/adam-coder/README.md)). The `memory`
+time (for example [`adam-coder`](../../crates/adam-coder/README.md)). The `memory`
 feature adds `PgMemory`, an adapter of the L2 [`Memory`](../adam-memory/README.md) port checked by
 [`adam-memory-testkit`](../adam-memory-testkit/README.md); with the feature off the crate is the
 store alone (the one table the feature needs is still in the schema, below). It also adds `PgEvidence`, an adapter of the L2

@@ -106,7 +106,7 @@ fn the_devcontainer_code_is_gone_from_the_tree() {
         ("crates/adam-runtime/src/usage.rs", "Devcontainer"),
         ("crates/adam-code-tools/src/sandbox.rs", "Devcontainer"),
         (
-            "bin/adam-coder/agent/instructions.md",
+            "crates/adam-coder/agent/instructions.md",
             "rebuild_environment",
         ),
     ] {
@@ -115,7 +115,7 @@ fn the_devcontainer_code_is_gone_from_the_tree() {
     }
     assert!(
         !root
-            .join("bin/adam-coder/tests/fixtures/tool-specs/rebuild_environment.json")
+            .join("crates/adam-coder/tests/fixtures/tool-specs/rebuild_environment.json")
             .exists(),
         "the tool's fixture is deleted with it"
     );

@@ -97,7 +97,7 @@ Where each decision is made:
   `BackendError::NotCancelable`, which the backend raises when `CancelTask`
   targets a task that is finished and not already canceled.
 * **The exit code** is chosen by `adam_coder::exit_code`
-  (`bin/adam-coder/src/exit.rs`), which is `adam_service::exit_code_with`
+  (`crates/adam-coder/src/exit.rs`), which is `adam_service::exit_code_with`
   (`crates/adam-service/src/exit.rs`) plus the coder's own errors (a workspace, the agent
   files). It walks the `anyhow` chain from the
   outside in and takes the first match. A `ConfigError` is 78. A typed error
@@ -105,7 +105,7 @@ Where each decision is made:
   `StoppedUnexpectedly`) is decided by its class, as in the diagram. A panicked
   task is 70. A plain `std::io::Error` (a port that cannot bind, a directory
   that cannot be created) is 71. Anything else is 1. The process logs one
-  structured line, `adam-coder failed`, with the whole cause chain and none of
+  structured line, `adam-agent failed`, with the whole cause chain and none of
   the process's secrets. The values are BSD `sysexits.h` numbers (*unverified*,
   see [Verified and unverified](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/.agents/docs/architecture.md#verified-and-unverified)).
 

@@ -12,7 +12,7 @@ call is a journaled `Ctx::step`, so a restarted worker replays what already
 happened instead of repeating a side effect. An adam-rs agent is then
 instructions + a model + a toolset. It is served over A2A by
 [`adam-a2a-runtime`](../adam-a2a-runtime/README.md); the coder agent
-([`adam-coder`](../../bin/adam-coder/README.md)) is built on it.
+([`adam-coder`](../../crates/adam-coder/README.md)) is built on it.
 
 ## Metrics (ANR-1454)
 
@@ -162,7 +162,7 @@ No environment variables.
 
 [`adam-runtime`](../adam-runtime/README.md),
 [`adam-model`](../adam-model/README.md),
-[`adam-coder`](../../bin/adam-coder/README.md),
+[`adam-coder`](../../crates/adam-coder/README.md),
 [`adam-error`](../adam-error/README.md).
 
 ## The built-in reviewer (ADR 0096)

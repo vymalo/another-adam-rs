@@ -7,7 +7,7 @@ several repositories and scratch projects ([below](https://github.com/vymalo/ano
 ## Where it sits
 
 The **workspace and code-host layer** of the coder agent, used by
-[`adam-coder`](../../bin/adam-coder/README.md) (and by anything that wants isolated
+[`adam-coder`](../../crates/adam-coder/README.md) (and by anything that wants isolated
 worktrees). It defines three ports, `GitCredentials`, `CodeHost` and `Environment` (where a run's
 processes run, [below](#where-a-runs-processes-run-the-environment-port)), and ships
 their implementations in the same crate (`StaticToken`, `ScopedToken`, `HostScoped`, `GitHubApp`,
@@ -122,7 +122,7 @@ token, and a message does not repeat its source.
 
 ## See also
 
-[`adam-coder`](../../bin/adam-coder/README.md),
+[`adam-coder`](../../crates/adam-coder/README.md),
 [`adam-acp`](../adam-acp/README.md),
 [`adam-error`](../adam-error/README.md).
 

@@ -1,4 +1,4 @@
-//! `adam-coder config print` and `adam-coder config check` as a process (ADR 0099, slice C3): the exit codes, every
+//! `adam-agent config print` and `adam-agent config check` (profile `coder`) as a process (ADR 0099, slice C3): the exit codes, every
 //! problem at once, `--config` before and after the subcommand, and no secret in any output.
 //! Offline: the command connects to nothing.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-const BIN: &str = env!("CARGO_BIN_EXE_adam-coder");
+const BIN: &str = env!("CARGO_BIN_EXE_adam-agent");
 const MODEL_KEY: &str = "sk-PLANTED-model-8a1";
 const DB_PASSWORD: &str = "pw-PLANTED-db-3c9";
 const TOKEN: &str = "a2a-PLANTED-token-7e4";
@@ -16,6 +16,7 @@ const FILE_SECRET: &str = "PLANTED-from-a-file-2b6";
 fn run(vars: &[(&str, &str)], args: &[&str]) -> Output {
     Command::new(BIN)
         .env_clear()
+        .env("ADAM_PROFILE", "coder")
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .envs(vars.iter().copied())
         .args(args)

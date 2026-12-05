@@ -87,7 +87,7 @@ Rules worth knowing:
   on and never writes. Each has a `name`, a `url`, an optional `branch` and a one-line `description`. `adam-agent` does
   not serve them (it logs one warning), so use them in a coder's folder
   ([format](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/agent-files.md#references-references), [how they are read](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/workspace-and-environments.md#references)).
-* **A subagent of Adam shares its root run's workspace**: `bin/adam-coder/agent/subagents/` has two read-only ones
+* **A subagent of Adam shares its root run's workspace**: `crates/adam-coder/agent/subagents/` has two read-only ones
   (`explorer`, `reviewer`) that read the worktree the calling run prepared.
 * **The agent already has** these tools, whatever its `tools:` says:
   * `ask_user`, `show` and `ui_catalog` (the person's screen).

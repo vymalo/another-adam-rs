@@ -11,8 +11,8 @@ The picture is a selection: nearly every crate also depends on `adam-error`, and
 ```mermaid
 flowchart TB
     subgraph bins["Binaries (bin/)"]
-        coder["adam-coder"]
-        agent["adam-agent"]
+        coder["adam-coder<br/>(library: the coder profile)"]
+        agent["adam-agent<br/>(binary: chat, coder)"]
         egress["adam-egress"]
     end
     subgraph svc["Composition"]
@@ -56,6 +56,7 @@ flowchart TB
         acp["adam-acp"]
     end
 
+    agent --> coder
     coder --> service
     coder --> ui
     coder --> facade
@@ -122,7 +123,7 @@ flowchart TB
 | Runtime | [`adam-runtime`](../../crates/adam-runtime/README.md), [`adam-a2a-runtime`](../../crates/adam-a2a-runtime/README.md), [`adam-service`](../../crates/adam-service/README.md), [`adam-schedule`](../../crates/adam-schedule/README.md) (a folder's schedules, [ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md): when they are due, the ids of their firings, each agent's scheduler `<agent>/adam.schedule` and `reconcile`; `adam-agent` and the coder run them with a `schedules` worker component, `reconcile_until_stopped`, and `adam-engine` with one `reconcile` at `start`), [`adam-export`](../../crates/adam-export/README.md) (runs as training records, [ADR 0087](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0087-runs-are-exported-as-training-records.md): one JSON Lines record per run in the chat shape, from one or several sources into one sink (both ports, with [`adam-export-testkit`](../../crates/adam-export-testkit/README.md)), read through the runtime by the binaries' `export` subcommand; see [Export runs for training](../how-to/export-runs-for-training.md)) | The run state machine, journal, workers and retry policy; the A2A backend over it; the composition every agent binary shares; the export of runs. |
 | Agents and authoring | [`adam-llm-agent`](../../crates/adam-llm-agent/README.md), [`adam-ui`](../../crates/adam-ui/README.md), [`adam-mcp`](../../crates/adam-mcp/README.md), [`adam-agent-fs`](../../crates/adam-agent-fs/README.md), [`adam-assembly`](../../crates/adam-assembly/README.md), [`adam-macros`](../../crates/adam-macros/README.md), [`adam`](../../crates/adam/README.md) | The model-and-tools loop; the screen's tools; MCP tools; the agent-folder parser; binding a folder to agents; `#[tool]`; the facade. See [Write an agent](../how-to/write-an-agent.md). |
 | Embedded | [`adam-engine`](../../crates/adam-engine/README.md) | adam-rs in an application with no server and nothing on the network of its own ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md)): the embedded set, the runtime and its agent crates with `adam-a2a`'s `server`, `adam-a2a-runtime`'s `push` and `adam-ui`'s `thread-tools` off, checked by `tools/embedded-deps/check.sh`. Its API (slice 4: send, steer, answer, cancel, list, over `RuntimeTaskBackend` and a store and a model the host gives) is built; its stream of events is not yet. |
-| Binaries | [`adam-coder`](../../bin/adam-coder/README.md), [`adam-agent`](../../bin/adam-agent/README.md), [`adam-egress`](../../bin/adam-egress/README.md) | The two agents you can run, library and binary each, over `adam-service`; and the HTTPS-only egress proxy for run pods, which uses only `adam-error` and is in the same image; the chart deploys it with the run pods, whose network policy allows nothing else out ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)). |
+| Binaries | [`adam-agent`](../../bin/adam-agent/README.md) (profiles `chat` and [`coder`](../../crates/adam-coder/README.md)), [`adam-egress`](../../bin/adam-egress/README.md) | The one agent binary with its two profiles (`adam-coder` is the library of the `coder` one), over `adam-service`; and the HTTPS-only egress proxy for run pods, which uses only `adam-error` and is in the same image; the chart deploys it with the run pods, whose network policy allows nothing else out ([ADR 0042](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0042-run-pods-reach-the-internet-through-an-egress-proxy.md)). |
 
 `adam-env-kubernetes` also ships the `adam-kube-exec` binary. `adam-git-sandbox` ships the server `adam-git-sandbox` and
 the relay `adam-git`, and its client is what `adam-workspace` sends the coder's local `git` through: the git commands that
@@ -145,7 +146,7 @@ the runtime, the A2A router and the signals, and registers the components of the
 flowchart LR
     env["Config::from_env()<br/>environment variables, ROLE included"] --> serve
 
-    subgraph serve["adam-coder: serve()"]
+    subgraph serve["adam-coder (coder profile): serve()"]
         direction LR
         subgraph wcfg["roles that run workers (all, worker): Config::worker is Some, build_agent()"]
             direction LR
@@ -215,17 +216,16 @@ flowchart LR
 * Several `adam-agent` processes with different folders can share one database: runs are scoped by the
   agent's name.
 
-## The two agents
+## The two profiles
 
-| | [`adam-coder`](../../bin/adam-coder/README.md) | [`adam-agent`](../../bin/adam-agent/README.md) |
+| | `coder` ([`adam-coder`](../../crates/adam-coder/README.md)) | `chat` ([`adam-agent`](../../bin/adam-agent/README.md), the default) |
 |---|---|---|
 | Does | Adam: answers, researches, writes documents, and takes a coding task to a verified pull request | serves **any agent folder** |
 | Tools | the coder's 17 own tools (workspace, files, checks, git, pull request) plus the screen's `ask_user`, `show`, `ui_catalog` and the plan's `plan_work`, `plan_check`, `plan_add` | the folder's MCP and skill tools, the screen's and the plan's tools, one per subagent |
 | Needs | model, GitHub, a workspace | a model; no workspace, no GitHub |
 | State | Postgres, plus files under `WORKSPACE_ROOT` | Postgres |
-| Prompt and card | `bin/adam-coder/agent` (embedded, or `ADAM_AGENT_DIR`) | `ADAM_AGENT_DIR`, required |
+| Prompt and card | `crates/adam-coder/agent` (embedded, or `ADAM_AGENT_DIR`) | `ADAM_AGENT_DIR`, required |
 
-Both ship in one image, `ghcr.io/vymalo/another-adam-rs/coder`; a service that runs a folder overrides
-the entrypoint with `adam-agent`. How the coder works: [The coder agent](../reference/coder-agent.md).
+One binary, `adam-agent`, runs either, chosen by `ADAM_PROFILE` (ADR 0109); the coder image `ghcr.io/vymalo/another-adam-rs/coder` carries it with the toolchains the `coder` profile needs. How the coder works: [The coder agent](../reference/coder-agent.md).
 Deploying it: [guide](../how-to/deploy-the-coder.md). `adam-agent` has no embedded agent
 ([ADR 0005](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0005-one-binary-serves-any-agent-folder.md)).

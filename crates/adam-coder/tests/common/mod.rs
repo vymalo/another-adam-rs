@@ -1444,7 +1444,9 @@ pub fn folder() -> TempDir {
     }
     let tmp = tempfile::tempdir().unwrap();
     copy(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("agent"),
+        // From the repository root, so the tests of `adam-agent`'s coder profile (which include this
+        // module) find it too.
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/adam-coder/agent"),
         &tmp.path().join("agent"),
     );
     tmp

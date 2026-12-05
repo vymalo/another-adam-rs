@@ -7,7 +7,7 @@ adam-rs as a black box: who calls it, and what it calls.
 ```mermaid
 flowchart LR
     client["A2A client<br/>(a chat, an orchestrator)"]
-    subgraph process["adam-coder or adam-agent: one process, or split by ROLE"]
+    subgraph process["adam-agent: one process, or split by ROLE"]
         server["A2A server<br/>adam-a2a"]
         runtime["Runtime<br/>adam-runtime"]
         worker["worker<br/>run_worker + Agent.step"]

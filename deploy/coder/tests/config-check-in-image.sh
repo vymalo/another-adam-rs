@@ -2,14 +2,14 @@
 # The adam.yaml the chart renders is a file the binary accepts (ADR 0099, slice C4).
 #
 # Renders the chart in the shapes below, takes the adam.yaml of each workload's ConfigMap and runs
-# `adam-coder config check` on it in the built image, with the file where the pod mounts it
+# `adam-agent config check (profile coder)` on it in the built image, with the file where the pod mounts it
 # (/etc/adam/adam.yaml, found without --config), the per-pod variables the pod has, and a dummy value
 # for each `${VAR}` the file names. `config check` is the binary's own start-up validation without
 # serving: exit 0, or 78 with every problem.
 #
 #   deploy/coder/tests/config-check-in-image.sh <image>       (from the repository root; needs helm, docker)
 #
-# ADAM_CHECK_BIN=<path to adam-coder> checks with a local binary instead of an image: it reads the file
+# ADAM_CHECK_BIN=<path to adam-agent> checks with a local binary instead of an image: it reads the file
 # through --config, so a path that must exist is made under a scratch directory and named by a variable.
 # The dummy values are fake and say so; nothing here is a credential.
 set -eu
@@ -82,11 +82,11 @@ check_file() {
   # Files the settings name must exist, as they do in the pod (a Secret, the run pod template, ...).
   paths=$(grep -oE '/(var/run/secrets|etc/adam)[A-Za-z0-9_./-]*' "$file" | sort -u | grep -vx '/etc/adam/adam.yaml' || true)
   if [ -n "${ADAM_CHECK_BIN:-}" ]; then
-    set -- env -i PATH="$PATH" ROLE="$role" WORKER_ID=coder-0 RUN_POD_NAMESPACE=coder-ns RUN_POD_INSTANCE=coder
+    set -- env -i PATH="$PATH" ADAM_PROFILE=coder ROLE="$role" WORKER_ID=coder-0 RUN_POD_NAMESPACE=coder-ns RUN_POD_INSTANCE=coder
     for v in $refs; do set -- "$@" "$v=$(dummy "$v")"; done
     out=$("$@" "$ADAM_CHECK_BIN" config check --config "$file" 2>&1) && rc=0 || rc=$?
   else
-    set -- docker run --rm -e ROLE="$role" -e WORKER_ID=coder-0 -e RUN_POD_NAMESPACE=coder-ns -e RUN_POD_INSTANCE=coder
+    set -- docker run --rm -e ADAM_PROFILE=coder -e ROLE="$role" -e WORKER_ID=coder-0 -e RUN_POD_NAMESPACE=coder-ns -e RUN_POD_INSTANCE=coder
     for v in $refs; do set -- "$@" -e "$v=$(dummy "$v")"; done
     for p in $paths; do
       # One counter for the whole script: each file is made once, read-only (0444, below), and never written again.
@@ -103,9 +103,9 @@ check_file() {
     out=$("$@" -v "$file:/etc/adam/adam.yaml:ro" "$image" config check 2>&1) && rc=0 || rc=$?
   fi
   if [ "$rc" -eq 0 ]; then
-    echo "ok   $label: adam-coder config check exits 0 ($(grep -c . "$file") lines, $(printf '%s' "$refs" | grep -c .) references)"
+    echo "ok   $label: adam-agent config check (profile coder) exits 0 ($(grep -c . "$file") lines, $(printf '%s' "$refs" | grep -c .) references)"
   else
-    echo "FAIL $label: adam-coder config check exits $rc"
+    echo "FAIL $label: adam-agent config check (profile coder) exits $rc"
     printf '%s\n' "$out" | sed 's/^/     /'
     fail=1
   fi

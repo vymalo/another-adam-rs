@@ -7,7 +7,7 @@ The conformance cases every implementation of [`adam-code-tools`](../adam-code-t
 ## Where it sits
 
 The **testkit** of the workspace ports of the file and search tools and of the commands. An implementation lists it as a
-dev-dependency and runs the same cases: the coder's `ToolEnv` in `bin/adam-coder/tests/code_workspace.rs` (both sets),
+dev-dependency and runs the same cases: the coder's `ToolEnv` in `crates/adam-coder/tests/code_workspace.rs` (both sets),
 `DirWorkspace` in this crate's `tests/dir.rs` and `tests/commands.rs`. It turns on `adam-code-tools`'s `test-util` (for
 `GitAt::plain`), so it is a library for tests, never a runtime dependency.
 
@@ -67,4 +67,4 @@ output kept, read back), or `(no output)`; `full` and a failure show the output;
 
 ## See also
 
-[`adam-code-tools`](../adam-code-tools/README.md), [`adam-coder`](../../bin/adam-coder/README.md).
+[`adam-code-tools`](../adam-code-tools/README.md), [`adam-coder`](../../crates/adam-coder/README.md).

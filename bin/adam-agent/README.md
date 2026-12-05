@@ -18,12 +18,28 @@ configuration is read; every other invocation is configured by its environment a
 A laptop needs the folder, a model endpoint, a bearer token, a `PUBLIC_URL` and `DATABASE_URL=sqlite://<file>` (no
 database server): [the quick start](../../README.md#install-adam-agent).
 
-It is the second binary over [`adam-service`](../../crates/adam-service/README.md), the first being
-[`adam-coder`](../adam-coder/README.md); the process (the store, the roles, the notifications, the exit
-codes) is the same code. What is different is the agent: `adam-coder` has an embedded one and nine tools of its own
-written in Rust (a worktree, its files, checks, a pull request); `adam-agent` has **none of its own**, and the
+It is the one binary over [`adam-service`](../../crates/adam-service/README.md), with two [profiles](#profiles); the
+process (the store, the roles, the notifications, the exit codes) is the same code. What is different is the agent: the
+`coder` profile ([`adam-coder`](../../crates/adam-coder/README.md)) has an embedded one and nine tools of its own
+written in Rust (a worktree, its files, checks, a pull request); the `chat` profile has **none of its own**, and the
 only tools it brings are the person's screen and a plan: `ask_user`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`
 ([`adam-ui`](../../crates/adam-ui/README.md)). Everything else an agent can do comes from its folder.
+
+## Profiles
+
+`ADAM_PROFILE` picks one profile when the process starts (ADR 0109, decision 7). It is read from the environment, before the
+configuration file, because it decides which table of settings the file is read against.
+
+| Profile | Agent folder | Tools | Tiers | Settings |
+|---|---|---|---|---|
+| `chat` (default) | `ADAM_AGENT_DIR`, required | the built-in tools, and the folder's `mcp.json` | none | the shared settings and `A2A_ALLOW_INSECURE_REMOTES` |
+| `coder` | the folder embedded in the binary, or the one `ADAM_AGENT_DIR` names | the coder's tools (worktree, files, commands, checks, git, pull request) | the access tiers of ADR 0106, from `auto` | the shared settings and [the coder's](../../docs/reference/environment/06-the-coder.md) |
+
+Any other value of `ADAM_PROFILE` is exit 78. So is a setting that belongs only to the other profile (for example
+`GITHUB_TOKEN` under `chat`, or `A2A_ALLOW_INSECURE_REMOTES` under `coder`): the message names the variable and never its
+value. Variables other programs read too (`GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`) never count. `adam-egress` and the
+git sandbox stay separate processes; the coder runs with them as sidecars. The `adam-coder` binary and its image no longer exist: an
+`AgentConfig` with `binary: adam-agent` keeps working, and the coder is the same binary with `ADAM_PROFILE=coder`.
 
 ## MCP servers from the folder
 
@@ -54,7 +70,7 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
 [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-agent/README.md#tests)); a server that streams its answers or keeps sessions works as well (`adam-mcp`'s own tests).
 
 * **The process is non-dumpable.** At startup `adam-agent` calls `adam_service::harden::make_non_dumpable` (`prctl(PR_SET_DUMPABLE, 0)`,
-  Linux), as `adam-coder` does: the command of a `stdio` MCP server (when the deployment allows one) is a process of the same user, and
+  Linux), as the `coder` profile does: the command of a `stdio` MCP server (when the deployment allows one) is a process of the same user, and
   without it `cat /proc/<agent pid>/environ` would give it the model key, the database URL and every variable of the process. A failure is a
   warning in the log and not fatal.
 * **Environment variables in `headers`**: `${SEARCH_TOKEN}` and `${VAR:-default}` read the process environment.
@@ -67,7 +83,7 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
   `https` and loopback need nothing. `type: sse` is not supported.
 * **Files from a server: `"files": true`.** A server whose answers are pictures or documents (a headless
   browser's screenshot and PDF tools) says so in its entry. Each image, audio clip and embedded blob of its
-  results is then a **file artifact of the run**, the shape `share_file` gives in `adam-coder` (one A2A `raw`
+  results is then a **file artifact of the run**, the shape `share_file` gives in the `coder` profile (one A2A `raw`
   part with `mediaType` and `filename`), named after the tool and a hash of its bytes (`browser_screenshot-3fa2c19b.png`:
   two screenshots never share a name), and the model reads
   one line,
@@ -128,10 +144,10 @@ stateDiagram-v2
 ```
 
 Startup logs one `agent files` line (`source=folder`, `path`: the directory that holds `agent/`, `digest`:
-`sha256:...`, `agent`, `warnings`) and each warning as `path:line: warning: ...`; the same line `adam-coder`
+`sha256:...`, `agent`, `warnings`) and each warning as `path:line: warning: ...`; the same line the coder profile
 logs. A mistake in the files stops the process before it connects to anything, exit code 78, with every finding
 as `path:line: error: ...` in the one `adam-agent failed` line. A folder that declares `references:` logs one more
-warning: this binary reads them and serves none (only `adam-coder` reads references).
+warning: this binary reads them and serves none (only the `coder` profile reads references).
 
 Exit codes are `adam-service`'s: 0 after a clean shutdown, 78 configuration (including the folder and the files),
 69 a dependency is unreachable (Postgres, an MCP server), 71 the OS refused something (a port), 70 internal (a

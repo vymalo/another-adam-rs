@@ -15,6 +15,7 @@ pub mod hooks;
 mod keys;
 pub mod logging;
 pub mod metrics;
+pub mod profile;
 pub mod promotion;
 #[cfg(feature = "mcp")]
 mod prompt_commands;
@@ -41,6 +42,7 @@ pub use exit::{
 };
 pub use hooks::{HOOKS_ALLOW, HOOKS_FILE, HooksSettings, Program};
 pub use keys::{DEPRECATED_ALIASES, KEYS, RETIRED_PREFIXES};
+pub use profile::{AgentFolder, PROFILE_ENV, Profile, ToolBundle};
 pub use promotion::{PromotionRun, with_promotion};
 #[cfg(feature = "mcp")]
 pub use prompt_commands::{card_with_commands, refuse_prompt_commands, with_prompt_commands};

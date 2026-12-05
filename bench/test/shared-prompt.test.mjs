@@ -9,7 +9,7 @@ import { normalizeConfig } from '../lib/config.mjs';
 import { localGit } from '../lib/grade.mjs';
 import { PINS } from '../lib/pins.mjs';
 import { NAMES, NO_COUNTERPART, SPANS, applyMap, withoutSubstitutions } from '../lib/prompt-map.mjs';
-import { INSTRUCTIONS_PATH, PREAMBLE, SECTIONS, adamToolNames, frontMatterVars, namedTools, readInstructionsAt, sectionsOf, sharedPrompt } from '../lib/shared-prompt.mjs';
+import { PREAMBLE, SECTIONS, adamToolNames, frontMatterVars, namedTools, readInstructionsAt, sectionsOf, sharedPrompt } from '../lib/shared-prompt.mjs';
 import { benchDocs, decision0048, rawConfig, tmp } from './helpers.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -233,7 +233,7 @@ test('the README and ADR 0048 show every replaced or dropped phrase, so the owne
 });
 
 test("the shared prompt builds from adam's instructions as they are in this checkout, so a change to them fails here before the pin moves", () => {
-  const instructions = fs.readFileSync(path.join(REPO, INSTRUCTIONS_PATH), 'utf8');
+  const instructions = fs.readFileSync(path.join(REPO, 'crates', 'adam-coder', 'agent', 'instructions.md'), 'utf8') // the checkout; INSTRUCTIONS_PATH is where the pinned revision has it;
   const shared = sharedPrompt(instructions);
   assert.ok(shared.text.length > 0);
   // This checkout has `after_previous` (ADR 0049) and `read_files` (#184), and OpenCode gets neither. A span that

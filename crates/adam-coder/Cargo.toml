@@ -1,6 +1,6 @@
 [package]
 name = "adam-coder"
-description = "Coder agent over A2A: takes a coding task to a verified pull request (worktree, file edits, checks, push, PR)"
+description = "The coder profile of adam-agent, over A2A: takes a coding task to a verified pull request (worktree, file edits, checks, push, PR)"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -12,12 +12,8 @@ rust-version.workspace = true
 name = "adam_coder"
 path = "src/lib.rs"
 
-[[bin]]
-name = "adam-coder"
-path = "src/main.rs"
-
 # A scripted language server for the tests of the language server tools. Not shipped: the coder image
-# builds the named binaries (`--bin adam-coder`, ...) and never this one.
+# builds the named binaries (`--bin adam-agent`, ...) and never this one.
 [[bin]]
 name = "adam-lsp-script"
 path = "src/bin/adam-lsp-script.rs"
@@ -84,8 +80,6 @@ adam-confine.workspace = true
 adam-agent-fs = { workspace = true, features = ["build"] }
 
 [dev-dependencies]
-# The reference page lists both binaries' variables: its names must be in the two tables.
-adam-agent = { path = "../adam-agent" }
 adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true

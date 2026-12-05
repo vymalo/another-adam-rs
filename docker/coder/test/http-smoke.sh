@@ -1,5 +1,5 @@
 #!/bin/sh
-# HTTP-level smoke test of a running adam-coder (or adam-agent): liveness, the public agent
+# HTTP-level smoke test of a running adam-agent (either profile): liveness, the public agent
 # card, Swagger UI and the OpenAPI document (public, ADR 0031), fail-closed authentication on
 # both bindings (JSON-RPC and HTTP+JSON) and one task whose model answers in text. Works against the
 # container (container-smoke.sh, agent-smoke.sh) or a locally started binary.

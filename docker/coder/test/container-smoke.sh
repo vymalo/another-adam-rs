@@ -62,6 +62,7 @@ until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$mcp_port/"; do
   sleep 1
 done
 docker run -d --name "$name" --network host \
+  -e ADAM_PROFILE=coder \
   -e DATABASE_URL="$database_url" \
   -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
   -e MODEL_API_KEY=smoke-key \
@@ -79,8 +80,8 @@ sh "$here/http-smoke.sh" "http://127.0.0.1:$coder_port" "$token" || fail=1
 # The runtime user and the tools the agent shells out to.
 uid=$(docker exec "$name" id -u)
 if [ "$uid" = 10001 ]; then ok "runs as uid 10001"; else bad "runs as uid $uid, want 10001"; fi
-if docker exec "$name" bash -lc 'git --version && opencode --version && github-mcp-server --version && command -v tini adam-coder' >/dev/null; then
-  ok "git, opencode, github-mcp-server, tini and adam-coder are on PATH in a login shell"
+if docker exec "$name" bash -lc 'git --version && opencode --version && github-mcp-server --version && command -v tini adam-agent' >/dev/null; then
+  ok "git, opencode, github-mcp-server, tini and adam-agent are on PATH in a login shell"
 else
   bad "a tool is missing from PATH in a login shell"
 fi
@@ -93,7 +94,7 @@ else
 fi
 # ADR 0052: the image carries no devcontainer CLI and no container engine's client, and nothing
 # needs them: the coder runs a repository's commands in this container or in a run pod.
-for binary in adam-coder adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git github-mcp-server; do
+for binary in adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git github-mcp-server; do
   if docker exec "$name" test -x "/usr/local/bin/$binary"; then
     ok "$binary is in /usr/local/bin"
   else

@@ -2,7 +2,7 @@
 The configuration of the coder, as a file (ADR 0099, slice C4).
 
 The chart used to put every setting in the container's `env`. The binaries read an `adam.yaml` too
-(`adam-coder config print`), and the environment still beats it. So the chart renders each setting that is not
+(`adam-agent config print` with `ADAM_PROFILE=coder`), and the environment still beats it. So the chart renders each setting that is not
 a secret and not per pod into a ConfigMap, `adam.yaml`, mounted at /etc/adam/adam.yaml (the path the binaries
 read without being told), and leaves in `env` only:
 
@@ -17,7 +17,7 @@ used to render, in the same order and under the same conditions. Nothing else de
 */}}
 
 {{/*
-The table: one row for each variable of adam-coder, "VARIABLE key kind". The kind is s (a string), i (an
+The table: one row for each variable of the coder profile of adam-agent, "VARIABLE key kind". The kind is s (a string), i (an
 integer), b (a boolean), l (a list: the variable's comma-separated text) and j (a JSON value). It is the
 schema's table (docs/reference/adam-coder.config.schema.json: `x-adam-env`, the path, the type);
 render-check.sh generates it again from the schema and fails when the two differ.
@@ -293,6 +293,9 @@ the values.
 {{- define "coder.workerEnvRaw" -}}
 {{- $split := eq .Values.topology "split" -}}
 {{- $githubApp := include "coder.githubApp" . -}}
+{{- /* The image's binary is `adam-agent`, which serves the profile this names (ADR 0109). It has no key: the profile decides which table the file is read against. */}}
+- name: ADAM_PROFILE
+  value: "coder"
 - name: LISTEN_ADDR
   value: "0.0.0.0:8080"
 {{- if include "coder.runsWorkers" . }}
@@ -622,6 +625,8 @@ the values.
 {{- end -}}
 
 {{- define "coder.frontEnvRaw" -}}
+- name: ADAM_PROFILE
+  value: "coder"
 - name: LISTEN_ADDR
   value: "0.0.0.0:8080"
 - name: ROLE

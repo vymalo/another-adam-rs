@@ -1,6 +1,6 @@
 #!/bin/sh
-# Container smoke test of adam-agent inside the coder image (the image carries both binaries; the
-# entrypoint is adam-coder, so this runs `tini -- adam-agent` instead): it refuses to start without an
+# Container smoke test of adam-agent inside the coder image (the image's one binary, in its default
+# `chat` profile: the coder profile is `ADAM_PROFILE=coder`, container-smoke.sh): it refuses to start without an
 # agent folder (exit 78), and with the example folder mounted it starts as uid 10001 under tini, serves
 # that folder's card with fail-closed auth, completes a task against a stub model, and exits 0 on
 # SIGTERM within 15 s.

@@ -5,8 +5,9 @@
 #
 #   docker buildx build -f docker/agent/Dockerfile .
 #
-# The coder image (docker/coder/Dockerfile) stays as it is and still carries `adam-agent`; this image is for the
-# agents that need no toolchain, no git and no workspace. The entrypoint is `tini -- adam-agent`, the folder is
+# The coder image (docker/coder/Dockerfile) carries the same binary with the toolchains the `coder` profile needs
+# (ADR 0109: one binary with profiles); this image is for the agents that need no toolchain, no git and no workspace,
+# and runs the default profile, `chat`. The entrypoint is `tini -- adam-agent`, the folder is
 # mounted at ADAM_AGENT_DIR (default /etc/adam/agent in the examples) and the optional file at /etc/adam/adam.yaml.
 #
 # Stage 1 compiles the one binary for `x86_64-unknown-linux-musl`, statically linked with mimalloc, as in the coder

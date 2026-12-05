@@ -1,6 +1,6 @@
 # Environment variables
 
-Both agents are configured by the environment, and optionally by a file under it
+The one binary, `adam-agent`, is configured by the environment (the profile `ADAM_PROFILE=chat|coder` picks which settings it reads, ADR 0109: a setting of the other profile is exit 78, and so is any other profile name), and optionally by a file under it
 ([ADR 0099](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0099-adam-is-configured-by-a-file-and-the-environment-overrides-it-and-carries-the-secrets.md)).
 `--config <path>`, else `ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it exists, names a YAML or JSON file; each variable
 below is also a key in it (dotted snake_case, `MAX_PROCESSES` is `limits.max_processes`), the environment wins, a blank
@@ -9,12 +9,12 @@ the table `adam_coder::config::keys()` and `adam_agent::config::keys()` (the sha
 a test keeps this page and those tables listing the same names; the other binaries (`adam-egress`,
 `adam-git-sandbox`) stay environment only. A value that is a number or a word (`RUN_RETENTION_DAYS`, `COMMAND_MEMORY_MAX`,
 `MODEL_PARK_LIMIT`) is a string in the file: write `"30"`. Problems are reported all at once at startup
-(`invalid configuration`, exit 78). `adam-coder config print` and `adam-agent config print` show what is in force
+(`invalid configuration`, exit 78). `adam-agent config print` shows what is in force for the profile `ADAM_PROFILE` names (`chat` by default, or `coder`)
 (`--sources` names each value's layer, every secret is `<redacted>`), `config print --emit-file` writes a file from the
 environment with `${VAR}` references, and `config check` validates without serving (exit 0 or 78). The JSON Schema of the
 file is [`adam-coder.config.schema.json`](adam-coder.config.schema.json) and [`adam-agent.config.schema.json`](adam-agent.config.schema.json),
 generated from the same tables, with examples in `config-examples/` ([coder, minimal](config-examples/adam-coder.minimal.yaml) (also [as JSON](config-examples/adam-coder.minimal.json)), [coder, full](config-examples/adam-coder.full.yaml), [agent, minimal](config-examples/adam-agent.minimal.yaml), [agent, full](config-examples/adam-agent.full.yaml)). Sources of truth: `crates/adam-service/src/config.rs` (the common ones),
-`bin/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
+`crates/adam-coder/src/config.rs`, `bin/adam-agent/src/config.rs`, `crates/adam-env-kubernetes/src/settings.rs`,
 `bin/adam-egress/src/config.rs`, `crates/adam-git-sandbox/src/config.rs`, and for the one
 row below `crates/adam-notify-postgres/src/lib.rs`.
 The chart sets these from its values: it renders every setting that is not a secret into the `adam.yaml` ConfigMap it mounts at `/etc/adam/adam.yaml`, and the pod's environment keeps the secrets (each named in the file as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which still wins over the file ([chart README](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#settings-are-a-file)). Secrets are never in

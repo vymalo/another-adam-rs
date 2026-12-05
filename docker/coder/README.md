@@ -12,7 +12,7 @@ docker buildx build -f docker/coder/Dockerfile .
 and its binding travel with each call and the gateway checks them. The binaries exit 78 on any `TURN_SIGNING_*`,
 `TURN_VERIFY_*` or `RUN_CERT_*` setting, naming it. The `coder-signed` image and the `run-signer` sidecar no longer exist.
 
-Stage 1 compiles six binaries for `x86_64-unknown-linux-musl` on the pinned `rust:1.98-trixie` (with
+Stage 1 compiles five binaries for `x86_64-unknown-linux-musl` on the pinned `rust:1.98-trixie` (with
 `musl-tools`), so each is **statically linked** and starts in any x86-64 Linux image whatever its C library
 ([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md)
 decision 11). Every one sets `mimalloc` as its global allocator (`#[global_allocator]`), because musl's own
@@ -20,8 +20,7 @@ is slow under many threads:
 
 | Binary | What it is |
 |---|---|
-| `adam-coder` | the entrypoint: the coder agent over A2A |
-| `adam-agent` | any agent folder over A2A (`--entrypoint tini -- adam-agent`) |
+| `adam-agent` | the entrypoint: one binary with profiles (ADR 0109). `ADAM_PROFILE=coder` is the coder agent over A2A (the chart and compose set it); the default, `chat`, is any agent folder over A2A |
 | `adam-kube-exec` | runs one command in a run pod, for the coder |
 | `adam-egress` | the HTTPS-only egress proxy of the run pods |
 | `adam-git-sandbox` | the server that runs the coder's git where no secret is readable |
@@ -30,10 +29,10 @@ is slow under many threads:
 Stage 2 is the workspace image
 (`ghcr.io/vymalo/another-agentic-images/workspace:${WORKSPACE_TAG}`) with the binaries in
 `/usr/local/bin` and the pinned `github-mcp-server` (no devcontainer CLI and no container engine's client: ADR 0052). It runs as
-uid 10001, keeps its files in `/work` and its entrypoint is `tini -- adam-coder`. The base stays a glibc
+uid 10001, keeps its files in `/work` and its entrypoint is `tini -- adam-agent`. The base stays a glibc
 image because the tools in it need one; the binaries do not.
 
-Static linking brings no certificates: the binaries that speak HTTPS (`adam-coder`, `adam-agent`,
+Static linking brings no certificates: the binaries that speak HTTPS (`adam-agent`,
 `adam-kube-exec`) read the system's CA bundle, so an image that runs them without one cannot reach an HTTPS
 gateway, GitHub or a git remote.
 

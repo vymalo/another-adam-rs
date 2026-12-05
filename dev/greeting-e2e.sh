@@ -16,7 +16,7 @@
 # Steps:
 #   1. SendStreamingMessage "Hi": the task ends TASK_STATE_INPUT_REQUIRED (it waits for the
 #      person), and the question it asks is a greeting that says the agent's name and the
-#      one-sentence summary, both read here from the folder the stack mounts (bin/adam-coder/agent),
+#      one-sentence summary, both read here from the folder the stack mounts (crates/adam-coder/agent),
 #      and asks what it can help with. No tool ran: there is no artifact. The greeting
 #      was written as it arrived (`text-stream/v1`, which the script activates): at least two `reply`
 #      chunks that add up to the question, and the question names the stream of the chunks. The
@@ -38,7 +38,7 @@
 # Environment (defaults match compose.yaml on one machine):
 #   CODER_URL     http://127.0.0.1:${CODER_PORT:-8080}
 #   CODER_TOKEN   dev-token
-#   AGENT_DIR     bin/adam-coder/agent   the folder the stack mounts; the name and the summary are read from it
+#   AGENT_DIR     crates/adam-coder/agent   the folder the stack mounts; the name and the summary are read from it
 #   TIMEOUT       300   seconds to wait for a task to stop
 #   NO_RESTART    unset 1 = skip step 3
 #
@@ -52,7 +52,7 @@ coder=${CODER_URL:-http://127.0.0.1:${CODER_PORT:-8080}}
 coder=${coder%/}
 token=${CODER_TOKEN:-dev-token}
 timeout=${TIMEOUT:-300}
-agent_dir=${AGENT_DIR:-bin/adam-coder/agent}
+agent_dir=${AGENT_DIR:-crates/adam-coder/agent}
 repo_url=http://git-server:8080/local/sandbox.git
 # The extension that makes the coder send its answer as it is written (its card lists it).
 text_stream=https://agents.vymalo.com/a2a/extensions/text-stream/v1

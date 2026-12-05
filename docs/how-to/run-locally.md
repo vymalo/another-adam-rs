@@ -73,7 +73,7 @@ Kubernetes a repository's own environment is a run pod of its image ([ADR 0052](
 ## Change what an agent says
 
 Both agents read their folder (instructions, card, skills, `mcp.json`) once, at startup, from
-`ADAM_AGENT_DIR`. Compose mounts `bin/adam-coder/agent` for the coder and `dev/agents/assistant/agent` for the
+`ADAM_AGENT_DIR`. Compose mounts `crates/adam-coder/agent` for the coder and `dev/agents/assistant/agent` for the
 general agent, read-only. Edit `instructions.md`, or copy the folder and set `CODER_AGENT_DIR` or
 `AGENT_FOLDER`, then restart without a rebuild:
 
@@ -95,7 +95,7 @@ export DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_test
 export MODEL_BASE_URL=http://127.0.0.1:8081/v1 MODEL_API_KEY=mock-api-key MODEL=mock-model
 export GITHUB_API_URL=http://127.0.0.1:8082 GITHUB_TOKEN=dev-github-token
 export A2A_BEARER_TOKENS=dev-token PUBLIC_URL=http://127.0.0.1:8080/
-cargo run -p adam-coder
+ADAM_PROFILE=coder cargo run -p adam-agent
 ```
 
 `MODEL=mock-model` gives canned text answers (no tool call, so no pull request); use `mock-coder` for the script.

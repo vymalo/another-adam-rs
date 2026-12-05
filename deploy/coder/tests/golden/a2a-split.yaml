@@ -199,6 +199,8 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            - name: ADAM_PROFILE
+              value: "coder"
             - name: ROLE
               value: "control-plane"
             - name: DATABASE_URL
@@ -344,6 +346,8 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
+            - name: ADAM_PROFILE
+              value: "coder"
             - name: ROLE
               value: "worker"
             - name: DATABASE_URL

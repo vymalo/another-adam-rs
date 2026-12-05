@@ -2,7 +2,7 @@
 
 For agents: [the invariants, the gates and the evidence](../../.agents/docs/how-to/export-runs-for-training.md)
 
-`adam-coder export` and `adam-agent export` write the runs in the store as training records. A record is one JSON line
+`adam-agent export` (with `ADAM_PROFILE=coder` for the coder's runs) writes the runs in the store as training records. A record is one JSON line
 per run (or per assistant turn), in the chat shape most fine-tuning tools read. Use them to train a small model on what a
 strong model did with adam as its harness. An example is an instruct model that knows Rust and CrateStack and drives
 adam's tools well. The decision is
@@ -15,7 +15,7 @@ It starts no server and no worker: it reads the store, writes the records and ex
 first: one process holds the file.
 
 ```sh
-EXPORT_PSEUDONYM_KEY=... adam-coder export --require lang=rust --require dep=cratestack --out coder-runs.jsonl
+EXPORT_PSEUDONYM_KEY=... ADAM_PROFILE=coder adam-agent export --require lang=rust --require dep=cratestack --out coder-runs.jsonl
 ```
 
 | Flag | Default | What it does |
@@ -54,7 +54,7 @@ training split without its name leaving the store. `--verified-only` keeps only 
 `verified`:
 
 ```sh
-EXPORT_PSEUDONYM_KEY=... adam-coder export --verified-only --require lang=rust --out verified.jsonl
+EXPORT_PSEUDONYM_KEY=... ADAM_PROFILE=coder adam-agent export --verified-only --require lang=rust --out verified.jsonl
 ```
 
 Any agent can fill these fields. They are read from two artifacts, `pull_request` and `checks`, whose shape is the
@@ -76,7 +76,7 @@ tools, the history before it) and its answer as the last message. Train on the l
 `train_on: "last"`.
 
 ```sh
-EXPORT_PSEUDONYM_KEY=... adam-coder export --samples turn --max-tokens 16000 --require lang=rust --out turns.jsonl
+EXPORT_PSEUDONYM_KEY=... ADAM_PROFILE=coder adam-agent export --samples turn --max-tokens 16000 --require lang=rust --out turns.jsonl
 ```
 
 | What | How it is exported |
@@ -116,7 +116,7 @@ none and is not exported. Without `--agent`, the subagents (`coder/reviewer`) ar
 flowchart LR
     tasks["tasks: real ones and generated ones"] -->|A2A| teacher["adam-coder on a strong model"]
     teacher --> store[("run store")]
-    store -->|"adam-coder export"| records["records, JSONL"]
+    store -->|"adam-agent export"| records["records, JSONL"]
     records --> curate["curate"]
     corpus["general corpus and instruct data"] --> mix["mix"]
     curate --> mix
