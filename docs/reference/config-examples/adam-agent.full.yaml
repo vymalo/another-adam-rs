@@ -22,6 +22,8 @@ a2a:
   docs: true
   # the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated**.
   listen_addr: "0.0.0.0:8080"
+  # the highest access tier a person may pick for a message: `plan`, `edits`, `auto` or `bypass`
+  max_access_tier: "auto"
   # where clients reach the JSON-RPC endpoint (goes in the agent card)
   public_url: "https://agent.example.com/"
   # the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`.

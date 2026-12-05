@@ -32,8 +32,14 @@ configuration file, because it decides which table of settings the file is read 
 
 | Profile | Agent folder | Tools | Tiers | Settings |
 |---|---|---|---|---|
-| `chat` (default) | `ADAM_AGENT_DIR`, required | the built-in tools, and the folder's `mcp.json` | none | the shared settings and `A2A_ALLOW_INSECURE_REMOTES` |
+| `chat` (default) | `ADAM_AGENT_DIR`, required | the built-in tools, and the folder's `mcp.json` | up to `MAX_ACCESS_TIER` (default `auto`): the card lists `access-tier/v1` and the agent's tools keep to the tier of the message ([`adam_assembly::tier`](../../crates/adam-assembly/README.md)) | the shared settings, `MAX_ACCESS_TIER` and `A2A_ALLOW_INSECURE_REMOTES` |
 | `coder` | the folder embedded in the binary, or the one `ADAM_AGENT_DIR` names | the coder's tools (worktree, files, commands, checks, git, pull request) | the access tiers of ADR 0106, from `auto` | the shared settings and [the coder's](../../docs/reference/environment/06-the-coder.md) |
+
+Under `chat` a tool needs the tier its name says: the file tools that write need `edits`, the tools that look, read or ask need `plan`, a tool of an MCP
+server is `plan` when its name starts with a reading word (`get_`, `list_`, `search_`, `read_`) and `auto` otherwise, and a tool nobody knows needs `auto`.
+So with the default cap a message that names no tier changes nothing, and a person who picks `plan` or `edits` has every other call refused with the reason.
+`WorkerParts` has a new field, `max_access_tier` (`adam_a2a::AccessTier`, `Auto` by default in the binary): a host that builds it by hand adds it. The card lists `uploads/v1`
+under both profiles ([the setting](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md)).
 
 Any other value of `ADAM_PROFILE` is exit 78. So is a setting that belongs only to the other profile (for example
 `GITHUB_TOKEN` under `chat`, or `A2A_ALLOW_INSECURE_REMOTES` under `coder`): the message names the variable and never its
