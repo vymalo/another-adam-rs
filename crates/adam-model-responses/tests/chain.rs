@@ -270,6 +270,104 @@ async fn a_response_the_provider_forgot_is_recovered_with_the_whole_history_once
     assert_eq!(sent[3]["input"].as_array().unwrap().len(), 1);
 }
 
+/// A gateway that answers `429` with `Retry-After` to the calls whose (1-based) number is listed,
+/// and is the [`Gateway`] for the others. A refused call issues no response id.
+struct RateLimited {
+    refuse: Vec<usize>,
+    calls: Cell<usize>,
+    inner: Gateway,
+}
+
+impl Respond for RateLimited {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let call = self.calls.with(|calls| {
+            *calls += 1;
+            *calls
+        });
+        if self.refuse.contains(&call) {
+            return ResponseTemplate::new(429)
+                .insert_header("Retry-After", "2")
+                .set_body_json(json!({"error": {
+                    "message": "slow down", "type": "rate_limit_exceeded",
+                }}));
+        }
+        self.inner.respond(request)
+    }
+}
+
+#[tokio::test]
+async fn a_rate_limited_call_is_retried_by_the_caller_on_the_same_chain() {
+    // Call 1 answers, call 2 (chained to it) is refused with 429, call 3 is the caller's retry. The
+    // refusal leaves no state, so the retry carries the same body and chains to the last response
+    // the provider issued.
+    let issued = Arc::new(Cell::new(BTreeSet::new()));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(RateLimited {
+            refuse: vec![2],
+            calls: Cell::new(0),
+            inner: Gateway::new(issued),
+        })
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let mut chat = Chat::new();
+    chat.turn(&client).await; // resp_1
+    chat.tool_result();
+
+    let error = client.complete(request(&chat.messages)).await.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::RateLimited, "{error}");
+    assert_eq!(
+        error.retry_after(),
+        Some(std::time::Duration::from_secs(2)),
+        "the hint reaches the caller"
+    );
+    // The caller sends the same request again: it completes, and it is chained to resp_1, never to
+    // the refused attempt (which issued nothing), nor with the whole history.
+    chat.turn(&client).await; // resp_2
+
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 3, "the first call, the refused one, the retry");
+    assert_eq!(sent[1], sent[2], "a retry is the same request");
+    assert_eq!(sent[2]["previous_response_id"], "resp_1");
+    assert_eq!(sent[2]["input"].as_array().unwrap().len(), 1);
+
+    // And the answer to the retry heads the chain: the next turn follows it.
+    chat.user("and tomorrow?");
+    chat.turn(&client).await;
+    let sent = bodies(&server).await;
+    assert_eq!(sent[3]["previous_response_id"], "resp_2");
+}
+
+#[tokio::test]
+async fn a_rate_limited_first_call_is_retried_whole_and_chains_after() {
+    let issued = Arc::new(Cell::new(BTreeSet::new()));
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/responses"))
+        .respond_with(RateLimited {
+            refuse: vec![1],
+            calls: Cell::new(0),
+            inner: Gateway::new(issued),
+        })
+        .mount(&server)
+        .await;
+    let client = client(&server);
+    let mut chat = Chat::new();
+    let error = client.complete(request(&chat.messages)).await.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::RateLimited);
+    chat.turn(&client).await; // resp_1
+    chat.tool_result();
+    chat.turn(&client).await;
+
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 3);
+    assert!(sent[1].get("previous_response_id").is_none());
+    assert_eq!(sent[1]["input"], sent[0]["input"]);
+    assert_eq!(sent[2]["previous_response_id"], "resp_1");
+}
+
 #[tokio::test]
 async fn a_not_found_on_a_request_that_chains_to_nothing_is_the_answer() {
     // A `response_not_found` on a request that names no previous response is not ours to fix: it
