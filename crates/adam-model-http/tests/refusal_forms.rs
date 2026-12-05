@@ -164,3 +164,58 @@ async fn the_signed_wires_form_names_its_code_in_details_error_code() {
         Park::OnTimer(Duration::from_secs(90)),
     );
 }
+
+/// A model that degenerates inside a tool call: the upstream's 500 names the broken arguments, with tens of
+/// kilobytes of the model's own output. The call is final (one request, no park) and the error keeps none of it.
+#[tokio::test]
+async fn a_degenerate_tool_call_is_one_request_and_a_final_error_without_the_upstream_text() {
+    let junk = "\u{fe0f}".repeat(8000);
+    let body = serde_json::json!({"error": {"code": 500, "type": "server_error",
+        "message": format!("Failed to parse tool call arguments as JSON: {junk}")}})
+    .to_string();
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500).set_body_raw(body, "application/json"))
+        .mount(&server)
+        .await;
+    let extra = BTreeMap::new();
+    let endpoint = HttpEndpoint::new(
+        &Settings {
+            base_url: &format!("{}/v1", server.uri()),
+            path: "/responses",
+            endpoint_prefix: "test",
+            user_agent: "adam-model-http-test",
+            timeout: Duration::from_secs(5),
+            extra_headers: &extra,
+        },
+        Arc::new(adam_model::StaticBearer::new("k".to_owned().into())),
+    )
+    .unwrap();
+    let headers = BTreeMap::new();
+    let post = || Post {
+        body: b"{}",
+        streaming: false,
+        model: "m",
+        run: None,
+        prompt_statement: None,
+        headers: &headers,
+    };
+    let error = endpoint.post(post()).await.expect_err("a refusal");
+    assert!(matches!(error, ModelError::OutputInvalid), "{error:?}");
+    assert!(!adam_error::Classify::is_retryable(&error));
+    let text = error.to_string();
+    assert!(
+        text.chars().count() <= 300 && !text.contains('\u{fe0f}'),
+        "{text}"
+    );
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+    // The gateway's own code, in the stream form's header.
+    let error = refused_with(
+        ResponseTemplate::new(502)
+            .insert_header("Error-Code", "model_output_invalid")
+            .set_body_raw(b"\x80".to_vec(), "application/cbor-seq"),
+    )
+    .await;
+    assert!(matches!(error, ModelError::OutputInvalid), "{error:?}");
+}

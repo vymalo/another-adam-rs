@@ -192,6 +192,10 @@ pub const MODEL_LOCKED_SLUG: &str = "model_locked";
 /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const OVER_LIMIT_SLUG: &str = "over_limit";
 
+/// The gateway's code for a model whose output cannot be used (tool-call arguments that are not valid
+/// JSON): [`ModelError::OutputInvalid`], never a park and never sent again unchanged.
+pub const MODEL_OUTPUT_INVALID_SLUG: &str = "model_output_invalid";
+
 /// The headers of one call. Names are plain; values are secrets, never shown by `Debug`.
 #[derive(Default, Clone)]
 pub struct CredentialHeaders {

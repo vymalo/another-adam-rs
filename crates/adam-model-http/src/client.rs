@@ -448,6 +448,9 @@ impl HttpEndpoint {
                     park,
                 });
             }
+            if refusal.slug() == Some(adam_model::MODEL_OUTPUT_INVALID_SLUG) {
+                return Err(ModelError::OutputInvalid);
+            }
             if refusal.slug() == Some(MODEL_LOCKED_SLUG) {
                 return Err(ModelError::ModelLocked {
                     model: post.model.to_owned(),

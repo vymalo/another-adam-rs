@@ -41,7 +41,7 @@
 //! | `MODEL_WIRE` | the protocol the gateway is spoken to in (ADR 0097): `responses` (`POST /responses`) or `chat` (`POST /chat/completions`); `anthropic` is not built yet and, like any other word, is a startup error. A setting that only fits `chat` (`MODEL_ECHO_REASONING`, a chat-only member of `MODEL_EXTRA_BODY`, a profile's `thinking_budget`) is a startup error on `responses`, never ignored ([`ModelConfig::wire`]). **Breaking:** the default flipped from Chat Completions to `responses`; a gateway that speaks only Chat Completions needs `MODEL_WIRE=chat` | `responses` |
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device`, `injector` or `leaf` |
 //! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). or `leaf` (ADR 0109): the process signs the body of every model call with the leaf it holds in memory ([`ModelConfig::leaf_signed`], [`crate::leaf::LeafSigned`]) and sends no key. With `device`, `injector` or `leaf`, `MODEL_API_KEY` must be unset or empty. Unset, it is `leaf` when `LEAF_SOURCE` is set and `key` otherwise; `leaf` without a leaf source is a startup error | `leaf` with a leaf source, else `key` |
-//! | `LEAF_SOURCE` | where the process gets the leaf it signs with (ADR 0109, [`LeafConfig`]): `issuer` (a CSR and the pod's projected service-account token to the deployment's issuer, renewed at two thirds of the leaf's life), `files` (a PEM chain and its PKCS#8 key, for tests and operators with their own tooling) or `none` (no leaf: the process signs nothing and its readiness does not depend on one). Any other word is a startup error | `none` |
+//! | `LEAF_SOURCE` | where the process gets the leaf it signs with (ADR 0109, [`LeafConfig`](crate::LeafConfig)): `issuer` (a CSR and the pod's projected service-account token to the deployment's issuer, renewed at two thirds of the leaf's life), `files` (a PEM chain and its PKCS#8 key, for tests and operators with their own tooling) or `none` (no leaf: the process signs nothing and its readiness does not depend on one). Any other word is a startup error | `none` |
 //! | `LEAF_ISSUER_URL` | with `LEAF_SOURCE=issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL | required with `issuer` |
 //! | `LEAF_ISSUER_AUDIENCE` | with `LEAF_SOURCE=issuer`: the issuer's name, the audience of the projected token | `another-idp` |
 //! | `LEAF_TOKEN_PATH` | with `LEAF_SOURCE=issuer`: where the kubelet projects the service-account token (read at every request) | `/var/run/secrets/another/issuer/token` |
@@ -414,7 +414,7 @@ pub struct ServiceConfig {
     /// for it.
     pub prompt_statement: bool,
     /// `LEAF_SOURCE` and its settings, read by every role and every profile (ADR 0109): where the
-    /// process gets the leaf it signs with. [`LeafConfig::None`] (the default) holds no leaf.
+    /// process gets the leaf it signs with. [`LeafConfig::None`](crate::LeafConfig::None) (the default) holds no leaf.
     pub leaf: crate::leaf::LeafConfig,
 }
 

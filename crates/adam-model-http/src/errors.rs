@@ -15,10 +15,22 @@ const UNKNOWN_RESPONSE_CODES: [&str; 2] = ["response_not_found", "previous_respo
 /// Map a non-2xx response.
 pub fn from_http(status: StatusCode, retry_after: Option<Duration>, body: &str) -> ModelError {
     let parsed: Option<Value> = serde_json::from_str(body).ok();
-    let detail = parsed
-        .as_ref()
-        .and_then(error_message)
-        .unwrap_or_else(|| snippet(body));
+    // The model's own output was unusable (tool-call arguments that are not JSON): the same request
+    // degenerates the same way, so this is final, and no upstream text is kept (a degenerate answer
+    // can be tens of kilobytes of one character).
+    if status.as_u16() >= 400
+        && !matches!(status.as_u16(), 401 | 403 | 429)
+        && is_output_invalid(parsed.as_ref(), body)
+    {
+        return ModelError::OutputInvalid;
+    }
+    let detail = clip(
+        &parsed
+            .as_ref()
+            .and_then(error_message)
+            .unwrap_or_else(|| snippet(body)),
+        MAX_DETAIL,
+    );
     let message = format!("HTTP {}: {detail}", status.as_u16());
     let context_length = parsed.as_ref().is_some_and(is_context_length) || {
         // Servers that do not send a structured code (vLLM, some gateways).
@@ -278,6 +290,32 @@ fn error_message(value: &Value) -> Option<String> {
     }
 }
 
+/// The most characters of an upstream's own words an error keeps: with the status and the framing of
+/// the runtime it stays under the 300 characters an event may carry.
+pub const MAX_DETAIL: usize = 160;
+
+/// `text` cut to `max` characters, with `...` when it was cut, on a character boundary.
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+        None => text.to_owned(),
+    }
+}
+
+/// Whether an answer says the model's tool-call arguments are not valid JSON: the gateway's code
+/// `model_output_invalid`, or llama.cpp's "Failed to parse tool call arguments as JSON".
+fn is_output_invalid(parsed: Option<&Value>, body: &str) -> bool {
+    if parsed
+        .and_then(|value| error_field(value, "code"))
+        .is_some_and(|code| code == adam_model::MODEL_OUTPUT_INVALID_SLUG)
+    {
+        return true;
+    }
+    let head = &body[..body.floor_char_boundary(body.len().min(4096))];
+    head.to_ascii_lowercase()
+        .contains("failed to parse tool call arguments")
+}
+
 /// A string-ish field (`code` may be a string or a number) of the error object.
 fn error_field(value: &Value, name: &str) -> Option<String> {
     match error_object(value)?.get(name)? {
@@ -393,6 +431,47 @@ mod tests {
             refusal_code(None, Some("application/cbor-seq"), &body),
             ProblemType::Absent
         );
+    }
+
+    #[test]
+    fn unusable_tool_call_arguments_are_final_and_keep_no_upstream_text() {
+        // llama.cpp: a 500 whose message is the degenerate output itself.
+        let junk = "\u{fe0f}".repeat(8000);
+        let body = json!({"error": {"code": 500, "type": "server_error",
+            "message": format!("Failed to parse tool call arguments as JSON: {junk}")}})
+        .to_string();
+        let error = map(500, &body);
+        assert!(matches!(error, ModelError::OutputInvalid), "{error:?}");
+        assert!(!adam_error::Classify::is_retryable(&error));
+        let text = error.to_string();
+        assert!(
+            text.chars().count() <= 300 && !text.contains('\u{fe0f}'),
+            "{text}"
+        );
+        // The gateway's own code, on any status.
+        let gateway = r#"{"error":{"code":"model_output_invalid","message":"x"}}"#;
+        assert!(matches!(map(502, gateway), ModelError::OutputInvalid));
+        // A plain 500 is still a transient failure.
+        assert!(matches!(
+            map(500, r#"{"error":{"message":"boom"}}"#),
+            ModelError::Transient { .. }
+        ));
+    }
+
+    #[test]
+    fn an_upstream_message_is_clipped_in_the_error() {
+        let junk = "x".repeat(23_000);
+        for body in [
+            json!({"error": {"message": junk}}).to_string(),
+            junk.clone(),
+        ] {
+            let text = map(500, &body).to_string();
+            assert!(
+                text.chars().count() <= 300,
+                "{} characters",
+                text.chars().count()
+            );
+        }
     }
 
     #[test]
