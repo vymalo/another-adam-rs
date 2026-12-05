@@ -1,5 +1,5 @@
 //! The generated server of `schema/a2a.cstack`, and the registry that answers each procedure with the same
-//! [`BackendHandler`] the JSON-RPC and HTTP+JSON bindings use, so a call gives the same result on every binding
+//! `BackendHandler` the JSON-RPC and HTTP+JSON bindings use, so a call gives the same result on every binding
 //! (ADR 0108, slice W1).
 //!
 //! Each procedure turns its typed input into the SDK's request, calls the handler, and turns the SDK's answer back into
