@@ -357,6 +357,29 @@ impl Folder {
     }
 }
 
+impl Folder {
+    /// Delete the problem file of `root_cause`, when the file holds that problem of this scope.
+    fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        scope.validate()?;
+        self.gate.with(|_gate| {
+            let path = self.problem_path(scope, root_cause);
+            let Some(stored) = self.read_stored(&path)? else {
+                return Ok(false);
+            };
+            self.owned(&stored, scope, &path)?;
+            // The file name is the root cause cut short, so another root cause can share it.
+            if stored.problem.root_cause != root_cause {
+                return Ok(false);
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(MemoryError::backend(error)),
+            }
+        })
+    }
+}
+
 #[async_trait]
 impl SiMemory for FolderSiMemory {
     async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
@@ -384,6 +407,12 @@ impl SiMemory for FolderSiMemory {
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         let scope = scope.clone();
         self.blocking(move |folder| folder.sweep(&scope, before))
+            .await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        let (scope, root_cause) = (scope.clone(), root_cause.to_owned());
+        self.blocking(move |folder| folder.forget(&scope, &root_cause))
             .await
     }
 }

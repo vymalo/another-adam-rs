@@ -32,6 +32,8 @@
 //! * `recall` is one `find` of the audience document, projecting `lessons` only.
 //! * `retire` is one `findOneAndUpdate` with a pipeline that maps the one lesson to `retired`
 //!   unless it is, and returns the document.
+//! * `forget` is one `findOneAndUpdate` with a pipeline that filters the one lesson out of the
+//!   array, whatever its state; the document it returns (before the update) says whether there was one.
 //!
 //! There is **no second collection, no grace period and no window between two calls**, so a writer
 //! that stalls, or a crash between two operations, can leave nothing behind: each operation either
@@ -316,5 +318,30 @@ impl Memory for MongoMemory {
             .into_iter()
             .find(|lesson| lesson.root_cause == root_cause)
             .ok_or_else(|| MemoryError::LessonNotFound(root_cause.to_owned()))
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        // One atomic update of the audience document: the lesson leaves the array, whatever its
+        // state. The filter matches only a document that holds it, so the document before the
+        // update says whether there was a lesson to forget.
+        let pipeline = vec![doc! { "$set": { "lessons": { "$filter": {
+            "input": "$lessons",
+            "cond": { "$ne": [ "$$this.root_cause", { "$literal": root_cause } ] },
+        } } } }];
+        let before = self
+            .collection
+            .find_one_and_update(
+                doc! {
+                    "_id": self.audience_key(audience),
+                    "lessons.root_cause": root_cause,
+                },
+                UpdateModifications::Pipeline(pipeline),
+            )
+            .return_document(ReturnDocument::Before)
+            .await
+            .map_err(MemoryError::backend)?;
+        Ok(before.is_some())
     }
 }
