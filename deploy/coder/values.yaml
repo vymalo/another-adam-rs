@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-c3f0b71
+  tag: sha-d1f70d9
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -241,9 +241,9 @@ config:
   # The promotion pass between L1 and L2 (adam ADR 0096): a scheduled run that sends L1's problems to L2 as
   # evidence and records the approved ones as lessons. Empty `mode` (the default) renders nothing, and the binary's
   # default is `off`. Roles that run workers only. `builtin` and `a2a` need config.memory.urlSecret (the L2) and
-  # config.siMemoryDir (the L1), or the coder stops at startup (exit 78). Neither adapter is built in the coder yet
-  # (ADR 0096 slices P2 to P3): a deployment that sets `builtin` or `a2a` is refused at startup, on purpose, rather
-  # than served with the pass silently off.
+  # config.siMemoryDir (the L1), or the coder stops at startup (exit 78). The coder builds the pass and schedules
+  # it. Its evidence is held by the process alone for now (no durable evidence store yet), so one process finds no
+  # candidate under the default policy of two L1 scopes.
   memoryPromotion:
     # MEMORY_PROMOTION: `off`, `builtin` or `a2a`. Empty: not set (off).
     mode: ""

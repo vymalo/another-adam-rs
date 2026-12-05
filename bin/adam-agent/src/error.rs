@@ -57,10 +57,10 @@ pub enum AgentError {
     /// folder.
     #[error("opening the self-improvement memory's folder (SI_MEMORY_DIR)")]
     Memory(#[source] adam_memory::MemoryError),
-    /// The deployment asked for the promotion pass (`MEMORY_PROMOTION`, ADR 0096) and this build has
-    /// no adapter to run it yet. The deployment's mistake, not a silent no-op: exit 78.
+    /// The deployment asked for the promotion pass (`MEMORY_PROMOTION`, ADR 0096) and it cannot be
+    /// built: the delegate's URL or token is refused. The deployment's mistake: exit 78.
     #[error("starting the promotion pass MEMORY_PROMOTION asks for")]
-    Promotion(#[source] adam_service::ConfigError),
+    Promotion(#[source] adam_memory_a2a::BuildError),
     /// The service stopped or could not start: Postgres, the listen address, a component.
     #[error("running the service")]
     Serve(#[source] ServeError),

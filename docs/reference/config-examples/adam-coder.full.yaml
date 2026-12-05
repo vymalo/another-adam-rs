@@ -204,6 +204,15 @@ memory:
     label_key: "${MEMORY_PROMOTION_LABEL_KEY}"
     # the promotion pass between L1 and L2 (ADR 0096 decision 7): `off`, `builtin` or `a2a`, case ignored.
     mode: "off"
+    reviewer:
+      # the reviewer model's bearer token; required with `MEMORY_PROMOTION_REVIEWER_MODEL` and may be set empty for a gateway without auth, never the deployment's `MODEL_API_KEY` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
+      api_key: "${MEMORY_PROMOTION_REVIEWER_API_KEY}"
+      # the reviewer model's gateway, with its `/v1` prefix; required with `MEMORY_PROMOTION_REVIEWER_MODEL`, never the deployment's `MODEL_BASE_URL`
+      base_url: "example"
+      # `builtin` only: the alias of the model that judges a candidate, **configured apart from the deployment's own** (the owner's rule: a reviewer is another configurable agent or model, with its own configuration)
+      model: "example"
+      # the reviewer model's wire, `responses` or `chat`, as `MODEL_WIRE`
+      wire: "responses"
     # a five-field cron expression for the pass, evaluated in UTC (the syntax of a schedule's `cron:`, ADR 0060 decision 7); a bad one is exit 78.
     schedule: "example"
     # how long one pass may take before it is abandoned and counted as failed (the watermark does not move; the next due time tries again): whole numbers with a unit, largest first (`30s`, `10m`, `1h30m`); a bad value is exit 78.
