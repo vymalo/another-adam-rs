@@ -90,7 +90,7 @@ async fn serve(with_catalog: bool) -> Served {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let mut options = ServerOptions::default();
+    let mut options = ServerOptions::default().with_standard(true);
     if with_catalog {
         options = options.with_catalog(catalog());
     }

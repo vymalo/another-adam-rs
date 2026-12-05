@@ -74,8 +74,8 @@
               "$ref": "#/$defs/reference"
             }
           ],
-          "default": true,
-          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` (or `0`) turns them off.",
+          "default": false,
+          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` (exit 78 without)",
           "x-adam-env": "A2A_DOCS"
         },
         "listen_addr": {
@@ -145,6 +145,19 @@
             }
           },
           "type": "object"
+        },
+        "standard": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "$ref": "#/$defs/reference"
+            }
+          ],
+          "default": false,
+          "description": "the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`",
+          "x-adam-env": "A2A_STANDARD"
         }
       },
       "type": "object"

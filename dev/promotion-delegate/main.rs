@@ -223,7 +223,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             tasks: Cell::new(BTreeMap::new()),
         }),
         AuthConfig::BearerTokens(vec![SecretString::from(token)]),
-        ServerOptions::default().with_docs(false),
+        ServerOptions::default().with_standard(true),
     );
     println!("promotion-delegate listening on http://{addr}");
     axum::serve(listener, app).await?;
