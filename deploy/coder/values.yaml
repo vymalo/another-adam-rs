@@ -47,6 +47,10 @@ config:
   # A2A_BEARER_TOKENS, for callers that are not ours. Off by default: the agent then serves its API on /rpc, on the compact
   # signed wire (`verify.enabled`), and the card lists no standard interface.
   a2aStandard: false
+  # The `schedules/v1` extension (A2A_SCHEDULES): a caller creates, lists and deletes schedules of their own, and each firing is a
+  # task of that caller's. Off by default: the card lists nothing and the calls are refused. The limits are
+  # A2A_SCHEDULES_MAX_PER_CALLER, A2A_SCHEDULES_MIN_INTERVAL_SECS and A2A_SCHEDULES_MAX_PROMPT_BYTES, set through extraEnv.
+  a2aSchedules: false
   # What the process runs: all, control-plane or worker (ROLE). Empty leaves ROLE
   # unset, and the binary runs `all`: the A2A server and the workers in one
   # process. With topology=combined a role other than `all` only changes what

@@ -2810,6 +2810,13 @@ helm_leaf_off --set config.a2aStandard=false > "$out"
 check "a2aStandard off: no A2A_STANDARD is rendered" [ "$(grep -c 'A2A_STANDARD' "$out")" = 0 ]
 check "a2aStandard: a value that is not a boolean is refused" fails helm_leaf_off --set-string config.a2aStandard=yes
 
+# `schedules/v1` is an opt-in: off by default, so no render above has A2A_SCHEDULES.
+helm_leaf_off --set config.a2aSchedules=true > "$out"
+check "a2aSchedules: A2A_SCHEDULES is a setting" setting_is worker A2A_SCHEDULES true
+helm_leaf_off --set config.a2aSchedules=false > "$out"
+check "a2aSchedules off: no A2A_SCHEDULES is rendered" [ "$(grep -c 'A2A_SCHEDULES' "$out")" = 0 ]
+check "a2aSchedules: a value that is not a boolean is refused" fails helm_leaf_off --set-string config.a2aSchedules=yes
+
 # The check of a call on /rpc (adam ADRs 0108 and 0110): off by default, so no render above moves. On, the URL is a secret
 # reference, the key and the mode are settings.
 helm_verify() {

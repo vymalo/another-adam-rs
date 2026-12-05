@@ -92,6 +92,15 @@ of the task that brings one replaces it, and every model call of the run sends i
 `Prompt-Binding`. Tests: `tests/prompt_statement.rs`. The entry and its refusals:
 [Extensions](../../docs/reference/extensions.md#the-prompt-statement-entry).
 
+## Schedules (`schedules/v1`)
+
+`RuntimeTaskBackend::with_schedules(Schedules::new(runtime, agent, OwnedLimits))` serves it; the card must list
+`ExtensionConfig::schedules(&schedules.info())`. A message that activates the extension and carries
+`metadata[URI] = {"op": "create" | "list" | "delete", ...}` starts no run: the answer is a `completed` task (not stored)
+with a `schedules` artifact. A call the backend cannot honour (setting off, extension not activated, anonymous caller) is
+`InvalidParams`, never a message to the agent. The runtime needs `adam_schedule::SchedulerAgent::new(agent)` registered.
+Tests: `tests/schedules.rs`. This crate now depends on `adam-schedule`.
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-a2a-runtime/README.md):

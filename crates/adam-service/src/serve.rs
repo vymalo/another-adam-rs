@@ -1020,19 +1020,21 @@ async fn run(
     let component_store = store.clone();
     let agent_name = name.clone();
     let listed_tiers = access_tiers.clone();
-    let service = Service::new_with(
-        register(Runtime::builder(store)),
-        name,
-        &options,
-        chosen.live.clone(),
-    )
-    .with_inbound(inbound)
-    .with_access_tiers(access_tiers)
-    .with_model_choices(model_choices)
-    .with_reasoning_efforts(reasoning_efforts)
-    .with_commands(commands)
-    .with_agent_modes(agent_modes)
-    .with_child_sessions(child_sessions.clone());
+    // `schedules/v1` needs the scheduler of the agent on the runtime (a worker steps it; the control plane
+    // starts its runs): add it unless the binary registered it already.
+    let scheduler = adam_schedule::scheduler_agent_name(&name);
+    let mut builder = register(Runtime::builder(store));
+    if config.a2a.schedules.is_some() && !builder.is_registered(&scheduler) {
+        builder = builder.agent(adam_schedule::SchedulerAgent::new(&name));
+    }
+    let service = Service::new_with(builder, name, &options, chosen.live.clone())
+        .with_inbound(inbound)
+        .with_access_tiers(access_tiers)
+        .with_model_choices(model_choices)
+        .with_reasoning_efforts(reasoning_efforts)
+        .with_commands(commands)
+        .with_agent_modes(agent_modes)
+        .with_child_sessions(child_sessions.clone());
     // The card lists the extension if and only if this process serves it.
     let mut card = card;
     if let (Some(card), Some(locale)) = (card.as_mut(), &config.default_locale) {
@@ -1123,6 +1125,26 @@ async fn run(
             card.extensions.push(extension);
         }
     }
+
+    // `schedules/v1`, only when the deployment turned it on and this process serves A2A: the card
+    // lists it and the backend honours it, or neither does.
+    let service = match (&config.a2a.schedules, role.runs_control_plane()) {
+        (Some(settings), true) => {
+            let schedules = adam_a2a_runtime::Schedules::new(
+                service.runtime.clone(),
+                service.backend.agent().to_owned(),
+                settings.limits,
+            );
+            if let (Some(card), Some(extension)) = (
+                card.as_mut(),
+                adam_a2a::ExtensionConfig::schedules(&schedules.info()),
+            ) {
+                card.extensions.push(extension);
+            }
+            service.with_schedules(schedules)
+        }
+        _ => service,
+    };
 
     // The process's own configuration is checked; now the store may connect (Postgres) and
     // migrate. SQLite and MongoDB were opened and migrated when they were chosen.

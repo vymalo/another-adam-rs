@@ -20,6 +20,14 @@ a2a:
   catalog: {"max_age_secs": 300}
   # Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` (exit 78 without)
   docs: true
+  # lists the `schedules/v1` extension and lets a caller create, list and delete schedules of their own; each firing is a task of that caller's
+  schedules: true
+  # the most open schedules one caller may have (1 to 1000)
+  schedules_max_per_caller: 20
+  # the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400)
+  schedules_min_interval_secs: 60
+  # the most bytes of a caller's schedule prompt (1 to 1048576)
+  schedules_max_prompt_bytes: 16384
   # the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated**.
   listen_addr: "0.0.0.0:8080"
   # the highest access tier a person may pick for a message: `plan`, `edits`, `auto` or `bypass`

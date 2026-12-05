@@ -35,6 +35,14 @@ with `adam_assembly::LiveAssembly::schedules()`.
 | `reconcile_store(store, agent, schedules)` | `reconcile` on a runtime of its own over `store`, with only `agent`'s scheduler registered: what a binary's worker component calls at start (`adam-agent`'s `schedules` component). That runtime has no notifier and the system clock: what it starts and cancels reaches the workers at their next poll, and a new scheduler's anchor is this process's time. `ReconcileError` is `Classify`: a schedule that does not evaluate is `Invalid`, the runtime's errors keep their class, so a caller retries what is retryable |
 | `reconcile_until_stopped(store, agent, schedules, stop)` | a binary's `schedules` worker component: `reconcile_store` once at start, a retryable failure (the store not reachable yet) tried again with a backoff of up to a minute, then wait for `stop`; a stop ends it at once, a failure no retry mends is its error (which stops the process). Logs `schedules reconciled` |
 
+## Schedules a caller made (`schedules/v1`)
+
+| Item | What |
+|---|---|
+| `OwnedSchedules::new(runtime, agent, OwnedLimits)` | `create(subject, &NewSchedule)`, `list(subject)`, `delete(subject, id)` over a runtime with `SchedulerAgent::new(agent)` registered. A schedule is a scheduler run in `adam.schedule:~<subject>/<id>` (`owned_schedule_conversation_id`), a conversation no `reconcile` lists or cancels; the `id` is its run id. No `Store` method: the runs are the store. `OwnedError` is `Classify` (`Invalid`, `Rejected` at the cap, `NotFound` for another caller's id) |
+| `validate(agent, id, &NewSchedule, &OwnedLimits, now)` | exactly one of `cron`, `at`, `after`; the zone known; `at` after `now`; a `cron` whose next 64 gaps are all at least `min_interval`; an `after` at least that long; a prompt not empty, no NUL, within `max_prompt_bytes` |
+| `Owner { subject, id }` in `SchedulerState` | when set, each firing starts in `owned_firing_conversation_id` = `<subject>:schedule/<id>@<due>` through `RunStarter::start_owned_firing`: a task of that caller (`adam-a2a-runtime` reads `<subject>:<context>` as ownership). A folder schedule has none and fires unowned as before |
+
 ## More
 
 These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md):

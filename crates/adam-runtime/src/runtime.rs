@@ -1157,6 +1157,11 @@ impl RuntimeBuilder {
         self.register(name, Registered::Starter(Arc::new(StarterOnly(starter))))
     }
 
+    /// Whether an agent or a starter of `name` is registered already.
+    pub fn is_registered(&self, name: &str) -> bool {
+        self.agents.contains_key(name)
+    }
+
     fn register(mut self, name: String, entry: Registered) -> Self {
         if self.agents.insert(name.clone(), entry).is_some() {
             tracing::warn!(agent = %name, "agent registered twice, keeping the last");

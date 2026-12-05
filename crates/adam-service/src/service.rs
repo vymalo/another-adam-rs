@@ -216,6 +216,13 @@ impl Service {
         self
     }
 
+    /// Serve `schedules/v1` ([`RuntimeTaskBackend::with_schedules`]); the caller lists the extension on the card.
+    #[must_use]
+    pub fn with_schedules(mut self, schedules: adam_a2a_runtime::Schedules) -> Self {
+        self.backend = self.backend.with_schedules(schedules);
+        self
+    }
+
     /// Serve `agent-mode/v1` for an agent whose card declares `modes`
     /// ([`RuntimeTaskBackend::with_agent_modes`]); `None` changes nothing.
     #[must_use]

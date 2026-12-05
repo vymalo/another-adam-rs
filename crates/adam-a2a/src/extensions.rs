@@ -23,6 +23,7 @@
 //! | `promotion/v1` | [`PROMOTION_EXTENSION`] | a **delegate's** extension, not an agent's own: the card of an agent that can judge a promotion pass declares it, and a deployment's `A2aPass` (`adam-memory-a2a`) reads the card first and sends a request (`adam.promotion.request/v1`) only to a card that does; the answer is `adam.promotion.verdicts/v1` (ADR 0096) |
 //! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the person's envelope and its binding; every model call of the run carries them as headers to the gateway in front of the model (ADR 0104) |
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
+//! | `schedules/v1` | [`SCHEDULES_EXTENSION`] | the card lists the timetable kinds and limits; a client that activates it creates, lists and deletes schedules owned by the caller, and each firing is a task of the caller's |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
 //!
 //! The contracts are the orchestration layer's (`docs/api/ui-catalog-v2.md`,
@@ -114,6 +115,26 @@ pub const COMMANDS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/c
 /// is this repository's side.
 pub const CHILD_SESSIONS_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/child-sessions/v1";
+
+/// The URI of the `schedules/v1` extension: the card lists the timetable kinds an agent accepts
+/// and the limits (`params`: `{"kinds": ["cron","at","after"], "maxPerCaller", "minIntervalSecs",
+/// "maxPromptBytes"}`), and a message that activates it carries `{"op": "create"|"list"|"delete",
+/// ..}` in its metadata under this URI to manage the **caller's own** schedules. Each firing is a
+/// task in a context of the caller's. Optional, and off unless the deployment turns it on
+/// (`A2A_SCHEDULES`); the contract is this repository's (`docs/reference/extensions.md`).
+pub const SCHEDULES_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/schedules/v1";
+
+/// The limits the card of `schedules/v1` announces ([`ExtensionConfig::schedules`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulesInfo {
+    /// The most open schedules one caller may have.
+    pub max_per_caller: u32,
+    /// The fewest seconds between two firings of a `cron` schedule, and the fewest an `after` may
+    /// wait.
+    pub min_interval_secs: u64,
+    /// The most bytes of a schedule's prompt.
+    pub max_prompt_bytes: u32,
+}
 
 /// The URI of the `locale/v1` extension: a message that activates it names the person's interface
 /// language, in its metadata under this URI, as `{"locale": "<BCP 47 tag>"}` — the client's hint,
@@ -602,6 +623,31 @@ impl ExtensionConfig {
         Some(extension)
     }
 
+    /// The `schedules/v1` extension: `params` are `{"kinds": ["cron", "at", "after"],
+    /// "maxPerCaller", "minIntervalSecs", "maxPromptBytes"}`. `None` when `max_per_caller` is 0
+    /// (nobody could create one): such an agent does not list the extension.
+    pub fn schedules(info: &SchedulesInfo) -> Option<Self> {
+        if info.max_per_caller == 0 {
+            return None;
+        }
+        let mut extension = Self::new(SCHEDULES_EXTENSION);
+        extension.description =
+            Some("Runs a prompt on the caller's own timetable (cron, at, after).".into());
+        extension
+            .params
+            .insert("kinds".into(), json!(["cron", "at", "after"]));
+        extension
+            .params
+            .insert("maxPerCaller".into(), json!(info.max_per_caller));
+        extension
+            .params
+            .insert("minIntervalSecs".into(), json!(info.min_interval_secs));
+        extension
+            .params
+            .insert("maxPromptBytes".into(), json!(info.max_prompt_bytes));
+        Some(extension)
+    }
+
     /// The `locale/v1` extension: `params` are `{"locale": "<tag>"}`, one tag, the agent's
     /// **default** language — the one it answers in when a message names none. It is the
     /// deployment's own tag ([`Locale`], already validated): this repository names no language, and
@@ -847,6 +893,27 @@ mod tests {
         assert_eq!(e.uri, PROMOTION_EXTENSION);
         assert!(e.params.is_empty());
         assert!(!e.required);
+    }
+
+    #[test]
+    fn the_schedules_entry_lists_the_kinds_and_the_limits_or_nothing() {
+        let info = SchedulesInfo {
+            max_per_caller: 20,
+            min_interval_secs: 60,
+            max_prompt_bytes: 16384,
+        };
+        let e = ExtensionConfig::schedules(&info).unwrap();
+        assert_eq!(e.uri, SCHEDULES_EXTENSION);
+        assert_eq!(
+            serde_json::Value::Object(e.params.clone().into_iter().collect()),
+            json!({"kinds": ["cron", "at", "after"], "maxPerCaller": 20,
+                   "minIntervalSecs": 60, "maxPromptBytes": 16384})
+        );
+        let none = SchedulesInfo {
+            max_per_caller: 0,
+            ..info
+        };
+        assert!(ExtensionConfig::schedules(&none).is_none());
     }
 
     #[test]

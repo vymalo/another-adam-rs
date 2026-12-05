@@ -171,6 +171,7 @@ dependencies = [
  "adam-model",
  "adam-model-responses",
  "adam-runtime",
+ "adam-schedule",
  "adam-store-postgres",
  "adam-store-testkit",
  "async-trait",

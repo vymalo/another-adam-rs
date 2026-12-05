@@ -47,6 +47,7 @@ mod prompt_statement;
 #[cfg(feature = "push")]
 mod push;
 mod reasoning;
+mod schedules;
 mod session_events;
 mod steps;
 mod subscribe;
@@ -81,6 +82,7 @@ pub use prompt_statement::PAYLOAD_PROMPT_STATEMENT;
 #[cfg(feature = "push")]
 pub use push::StorePushStore;
 pub use reasoning::CONTEXT_REASONING_EFFORT;
+pub use schedules::Schedules;
 pub use tier::CONTEXT_ACCESS_TIER;
 pub use uploads::CONTEXT_UPLOADS;
 pub use usage::MAX_TOKEN_COUNT;

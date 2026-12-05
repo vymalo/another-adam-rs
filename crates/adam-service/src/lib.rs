@@ -34,9 +34,9 @@ pub use adam_model_openai::{OpenAiConfigError, endpoint_for_logs};
 pub use config::McpSettings;
 pub use config::{
     A2aSettings, ActivitySettings, CardSigning, ConfigError, MAX_CONTEXT_WINDOW, MEMORY_URL_ENV,
-    MemoryStore, ModelConfig, PromptCacheKey, PushSettings, ServiceConfig, SessionSettings,
-    WorkerSettings, default_si_memory_dir, is_worker_id, parse_access_tier, parse_dir, parse_file,
-    parse_flag, parse_memory_url, parse_or,
+    MemoryStore, ModelConfig, PromptCacheKey, PushSettings, SchedulesSettings, ServiceConfig,
+    SessionSettings, WorkerSettings, default_si_memory_dir, is_worker_id, parse_access_tier,
+    parse_dir, parse_file, parse_flag, parse_memory_url, parse_or,
 };
 pub use evidence::promotion_evidence;
 pub use exit::{

@@ -179,3 +179,5 @@ These sections left this page on 2026-12-03 to keep it short. Read them in [the 
 - [Environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#environment)
 - [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#tests)
 - [`GET /internal/activity`](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#get-internalactivity)
+
+`A2A_SCHEDULES` (`a2a.schedules`, off by default), with `A2A_SCHEDULES_MAX_PER_CALLER`, `A2A_SCHEDULES_MIN_INTERVAL_SECS` and `A2A_SCHEDULES_MAX_PROMPT_BYTES` (`SchedulesSettings`): `serve` registers the agent's scheduler if the binary did not, serves `schedules/v1` on the backend and lists it on the card (a role that runs the control plane).

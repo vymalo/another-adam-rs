@@ -18,6 +18,10 @@
 //! | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file): `base_url`, `apis`, `catalogs`, `max_age_secs` ([`A2aSettings::catalog`]) | unset: the A2A endpoint at the origin of `PUBLIC_URL` |
 //! | `A2A_STANDARD` | the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`. Without it the agent serves neither, only `/rpc`, the probes and the discovery documents. The aliases of earlier drafts are served in neither case ([`A2aSettings::standard`]) | `false` |
 //! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` ([`A2aSettings::docs`]) | `false` |
+//! | `A2A_SCHEDULES` | lists the `schedules/v1` extension and lets a caller create, list and delete schedules of their own; each firing is a task of that caller's ([`SchedulesSettings`]) | `false` |
+//! | `A2A_SCHEDULES_MAX_PER_CALLER` | the most open schedules one caller may have (1 to 1000) | `20` |
+//! | `A2A_SCHEDULES_MIN_INTERVAL_SECS` | the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400) | `60` |
+//! | `A2A_SCHEDULES_MAX_PROMPT_BYTES` | the most bytes of a caller's schedule prompt (1 to 1048576) | `16384` |
 //! | `LISTEN_ADDR` | bind address: the A2A server, or for `worker` its `/healthz` listener | `0.0.0.0:8080` |
 //! | `ACTIVITY_LISTEN_ADDR` | turns on the **activity listener**: a bind address that serves `GET /internal/activity` and nothing else, behind `ACTIVITY_BEARER_TOKENS`; the A2A port then stops serving the route ([`ActivitySettings`]). Read by every role; it must differ from `LISTEN_ADDR` | unset: the route stays on `LISTEN_ADDR` behind `A2A_BEARER_TOKENS` (**deprecated**) |
 //! | `ACTIVITY_BEARER_TOKENS` | comma-separated tokens the activity listener accepts, none of them an A2A token; required with `ACTIVITY_LISTEN_ADDR` (fail closed: exit 78), refused without it | unset |
@@ -837,9 +841,44 @@ pub struct A2aSettings {
     /// `A2A_STANDARD` (`a2a.standard`, ADR 0108): the standard A2A bindings (JSON-RPC and HTTP+JSON, behind the bearer token).
     /// **Off** unless the variable says `true`.
     pub standard: bool,
+    /// `A2A_SCHEDULES` (`a2a.schedules`): `schedules/v1`. `None` (the default): the card lists nothing and the calls are
+    /// refused.
+    pub schedules: Option<SchedulesSettings>,
     /// `A2A_CATALOG` (`a2a.catalog`): the public API catalogue's section, as JSON. `None`: the catalogue lists the A2A endpoint
     /// at the origin of `PUBLIC_URL` (ADR 0103).
     pub catalog: Option<adam_a2a::CatalogSection>,
+}
+
+/// `schedules/v1` as the deployment turned it on (`A2A_SCHEDULES*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SchedulesSettings {
+    /// What a caller may do.
+    pub limits: adam_schedule::OwnedLimits,
+}
+
+impl SchedulesSettings {
+    /// `None` unless `A2A_SCHEDULES` is true; a bound out of range is a problem and the default.
+    fn parse(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Option<Self> {
+        let on = parse_flag(get, "A2A_SCHEDULES", problems);
+        let mut bounded = |name: &str, default: u64, max: u64| {
+            let n = parse_or(get, name, default, problems);
+            if on && (n == 0 || n > max) {
+                problems.push(format!("{name} must be between 1 and {max}, got {n}"));
+                return default;
+            }
+            n
+        };
+        let per_caller = bounded("A2A_SCHEDULES_MAX_PER_CALLER", 20, 1000);
+        let interval = bounded("A2A_SCHEDULES_MIN_INTERVAL_SECS", 60, 86_400);
+        let prompt = bounded("A2A_SCHEDULES_MAX_PROMPT_BYTES", 16_384, 1_048_576);
+        on.then(|| Self {
+            limits: adam_schedule::OwnedLimits {
+                max_per_caller: usize::try_from(per_caller).unwrap_or(20),
+                min_interval: std::time::Duration::from_secs(interval),
+                max_prompt_bytes: usize::try_from(prompt).unwrap_or(16_384),
+            },
+        })
+    }
 }
 
 /// Push notifications the deployment turned on (`A2A_PUSH_*`): which webhooks they may reach and
@@ -1056,6 +1095,7 @@ impl A2aSettings {
             card_signing: CardSigning::parse(lookup, problems),
             docs,
             standard,
+            schedules: SchedulesSettings::parse(&get, problems),
             catalog,
         }
     }
@@ -3791,6 +3831,36 @@ mod tests {
         vars.insert("A2A_CARD_SIGNING_KEY_FILE", "/nonexistent");
         let config = parse(&vars).unwrap();
         assert!(config.a2a.push.is_none() && config.a2a.card_signing.is_none());
+    }
+
+    #[test]
+    fn schedules_are_off_unless_asked_for_and_their_limits_are_checked() {
+        assert!(
+            parse(&full()).unwrap().a2a.schedules.is_none(),
+            "off by default"
+        );
+        let mut vars = full();
+        vars.insert("A2A_SCHEDULES", "true");
+        let on = parse(&vars).unwrap().a2a.schedules.unwrap();
+        assert_eq!(on.limits, adam_schedule::OwnedLimits::default());
+        vars.insert("A2A_SCHEDULES_MAX_PER_CALLER", "3");
+        vars.insert("A2A_SCHEDULES_MIN_INTERVAL_SECS", "5");
+        let tuned = parse(&vars).unwrap().a2a.schedules.unwrap();
+        assert_eq!(tuned.limits.max_per_caller, 3);
+        assert_eq!(tuned.limits.min_interval.as_secs(), 5);
+        for (name, value) in [
+            ("A2A_SCHEDULES_MAX_PER_CALLER", "0"),
+            ("A2A_SCHEDULES_MIN_INTERVAL_SECS", "999999"),
+            ("A2A_SCHEDULES_MAX_PROMPT_BYTES", "lots"),
+        ] {
+            let mut vars = full();
+            vars.insert("A2A_SCHEDULES", "true");
+            vars.insert(name, value);
+            assert!(mentions(&problems_of(&vars), name), "{name}={value}");
+        }
+        let mut vars = full();
+        vars.insert("A2A_SCHEDULES", "maybe");
+        assert!(mentions(&problems_of(&vars), "A2A_SCHEDULES"));
     }
 
     #[test]
