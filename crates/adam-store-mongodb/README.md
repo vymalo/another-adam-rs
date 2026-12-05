@@ -36,12 +36,33 @@ accept the poll latency.
 * `MongoStore::new(database)`: reuse your application's `Database` handle.
 * `MongoStore::with_collection_prefix(prefix)`: collection-name prefix
   (default `adam_`; alphanumerics, `_` and `-`, at most 40 characters).
-* `MongoStore::database()`, `SCHEMA_VERSION` (5, parts 1 and 2).
+* `MongoStore::database()`, `SCHEMA_VERSION` (6).
 * `MongoStore::gc_body(run, keep, before)`: delete the superseded body generations of `run` written before
   `before` (the commit path calls it with a one-hour grace; a test or an operator can pass its own
   cutoff). The generation the run's head names is never collected, whatever `keep` is.
 * `Store::blob_stored(id)`: one `find_one` on `_id` in `adam_blob`, so a split that names a file an
   earlier commit uploaded does not send its bytes again.
+* `Store::purge_blobs(before)` (and the sweep inside `purge_finished`) reads the blobs that **may be
+  orphans**, not every blob (schema version 6). A blob document carries a token `gc` while it is a
+  *candidate*: it is set when the blob is stored and whenever a reference to it goes away (a purge, a
+  lost commit's cleanup); the sweep clears it for a candidate some run still names, and deletes the
+  rest. The candidates eligible before the cutoff are read in `(gc_after, _id)` order from the partial
+  index `adam_blob_candidate` (keyed by `gc_after`, below), so a sweep costs the candidates, not the
+  database. The sweep is three steps: read a page with each token, check which digests a run names,
+  delete the unreferenced ones **conditional on the token it read**. A commit that names blobs
+  reads which of them are stored, inserts its references, re-tokens the candidates among them and
+  reads again that every blob stored at the start still is. If the sweep's delete came before the
+  re-token the commit sees the blob gone, removes its references and rows, writes no run and returns
+  an error of class `Conflict` (retryable): store the blob again (`blob_stored` is false) and
+  retry. If it came after, the token no longer matches and the delete removes nothing. So a commit
+  never names a blob a sweep took. A digest that was not stored when the commit began (never
+  uploaded) is not checked. `gc_after` is when a candidate becomes eligible: the first write, or
+  the last `put_blob` of the same digest, which also re-tokens it, so a blob that was just put again
+  is not taken by a cutoff older than the put (`created_at` stays the first write). Each commit
+  with blobs costs two reads and one write more. `migrate()` marks every blob a version 5
+  database holds, once, so the first sweep after the upgrade examines them all. A version 5 binary
+  running beside a version 6 one does not mark the blobs it stores: the new sweep never reads them,
+  so they stay (a leak, never a loss) until a version 5 sweep collects them; upgrade every writer.
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and returning it would convert the document back on every transition. `load_run`,
   `load_head`, the claim, `open_run_for_conversation` and the listings answer the **contract
