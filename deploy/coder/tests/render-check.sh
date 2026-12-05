@@ -2806,7 +2806,7 @@ check "leaf: modelAuth=leaf without the leaf is refused" fails helm_leaf_off --s
 # The standard A2A bindings are an opt-in (adam ADR 0108): off by default, so no render above has A2A_STANDARD.
 helm_leaf_off --set config.a2aStandard=true > "$out"
 check "a2aStandard: A2A_STANDARD is a setting" setting_is worker A2A_STANDARD true
-helm_leaf_off > "$out"
+helm_leaf_off --set config.a2aStandard=false > "$out"
 check "a2aStandard off: no A2A_STANDARD is rendered" [ "$(grep -c 'A2A_STANDARD' "$out")" = 0 ]
 check "a2aStandard: a value that is not a boolean is refused" fails helm_leaf_off --set-string config.a2aStandard=yes
 
@@ -2817,7 +2817,7 @@ helm_verify() {
     --set verify.redisUrlSecret.name=idp-redis --set verify.redisUrlSecret.key=url \
     --set-string verify.idpKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "$@"
 }
-helm_leaf_off > "$out"
+helm_leaf_off --set verify.enabled=false > "$out"
 check "verify off: no VERIFY_ or IDENTITY_ setting is rendered" [ "$(grep -c 'VERIFY_\|IDENTITY_' "$out")" = 0 ]
 helm_verify > "$out"
 check "verify: the key is a setting" setting_is worker VERIFY_IDP_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA

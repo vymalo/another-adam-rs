@@ -275,10 +275,29 @@ async fn what_the_injector_does_not_park_is_todays_error() {
     assert!(matches!(err, ModelError::Transient { .. }), "{err:?}");
 }
 
+/// A golden of before with its upstream part cut as every error now cuts it (`errors::MAX_DETAIL`
+/// characters, then `...`): the words up to the cut are still the ones of before.
+fn bounded(golden: &str) -> String {
+    let Some(at) = golden
+        .find("HTTP ")
+        .and_then(|i| golden[i..].find(": ").map(|j| i + j + 2))
+    else {
+        return golden.to_owned();
+    };
+    let (head, detail) = golden.split_at(at);
+    match detail
+        .char_indices()
+        .nth(adam_model_http::errors::MAX_DETAIL)
+    {
+        Some((cut, _)) => format!("{head}{}...", &detail[..cut]),
+        None => golden.to_owned(),
+    }
+}
+
 /// A deployment with its own key fails as before (ADR 0058 decision 3): every answer of the table
 /// but `model_locked` is the error it was. The goldens are what `errors::from_http` and
 /// `ModelError`'s `Display` gave before this change (at `9f40a3b`): `HTTP <status>: <body>` for a
-/// body with no `error` member, `(empty body)` for none.
+/// body with no `error` member, `(empty body)` for none; the body is now cut to `errors::MAX_DETAIL` characters.
 #[tokio::test]
 async fn a_static_key_fails_as_before() {
     let body = |slug| problem_body(slug);
@@ -348,7 +367,7 @@ async fn a_static_key_fails_as_before() {
                 _ => unreachable!(),
             };
             assert!(variant, "{status} {slug} (streaming {streaming}): {err:?}");
-            assert_eq!(&err.to_string(), golden, "streaming {streaming}");
+            assert_eq!(&err.to_string(), &bounded(golden), "streaming {streaming}");
         }
     }
 }
