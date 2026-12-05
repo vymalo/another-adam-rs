@@ -70,6 +70,8 @@
 
 pub mod codec;
 #[cfg(feature = "memory")]
+pub mod evidence;
+#[cfg(feature = "memory")]
 pub mod memory;
 
 use std::collections::HashSet;
