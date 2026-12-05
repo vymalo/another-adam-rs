@@ -17,7 +17,7 @@
 //!     "echo", "Echoes what it is told", "http://127.0.0.1:8080/".parse().unwrap(), "0.1.0",
 //! );
 //! let auth = AuthConfig::BearerTokens(vec![SecretString::from("s3cret")]);
-//! let app = A2aServer::router(card, Arc::new(InMemoryBackend::new()), auth);
+//! let app = A2aServer::standard_router(card, Arc::new(InMemoryBackend::new()), auth);
 //! let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
 //! // axum::serve(listener, app).await
 //! # Ok(()) }

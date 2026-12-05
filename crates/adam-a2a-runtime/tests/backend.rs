@@ -1383,7 +1383,7 @@ async fn round_trip_with_the_official_client_over_http() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
@@ -1490,7 +1490,7 @@ async fn an_init_rejection_is_a_32602_over_http() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
@@ -2578,7 +2578,7 @@ async fn reference_task_ids_travel_over_http_and_continue() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
@@ -3196,7 +3196,9 @@ mod push {
                 card,
                 Arc::new(rig.backend.clone()),
                 AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
-                ServerOptions::default().with_push(push.clone()),
+                ServerOptions::default()
+                    .with_standard(true)
+                    .with_push(push.clone()),
             );
             let server = tokio::spawn(async move {
                 axum::serve(listener, app).await.unwrap();

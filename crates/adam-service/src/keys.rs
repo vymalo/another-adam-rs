@@ -353,7 +353,8 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     ),
     k("a2a.card_signing.jku", "A2A_CARD_SIGNING_JKU", Kind::String),
-    k("a2a.docs", "A2A_DOCS", Kind::Bool).default_value("true"),
+    k("a2a.standard", "A2A_STANDARD", Kind::Bool).default_value("false"),
+    k("a2a.docs", "A2A_DOCS", Kind::Bool).default_value("false"),
     k("notify.local_only", "NOTIFY_LOCAL_ONLY", Kind::Bool).default_value("false"),
     k(
         "uploads.inline_max_bytes",

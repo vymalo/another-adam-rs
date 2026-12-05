@@ -289,10 +289,16 @@ impl Service {
     }
 }
 
-/// The A2A router (agent card, JSON-RPC, `/healthz`) over `backend`, for a composition that holds
-/// the runtime and the backend itself.
+/// The A2A router (agent card, JSON-RPC, HTTP+JSON, `/healthz`) over `backend`, for a composition that holds
+/// the runtime and the backend itself, and for a test: the **standard bindings are on** here (`a2a.standard`). A process that
+/// is configured (`serve`) has them off unless `A2A_STANDARD` says so.
 pub fn router(backend: &RuntimeTaskBackend, card: AgentCardConfig, auth: AuthConfig) -> Router {
-    router_with_options(backend, card, auth, ServerOptions::default())
+    router_with_options(
+        backend,
+        card,
+        auth,
+        ServerOptions::default().with_standard(true),
+    )
 }
 
 /// [`router`] with [`ServerOptions`]: push notifications
