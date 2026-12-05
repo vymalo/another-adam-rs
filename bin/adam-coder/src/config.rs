@@ -466,9 +466,13 @@ pub struct WorkerConfig {
     pub si_memory_dir: Option<PathBuf>,
     /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
     /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
-    /// folder, and for `a2a` a URL and a token), but this build has no adapter to run it yet, so
-    /// [`serve`](crate::serve) refuses it (exit 78) rather than serve with the pass silently off.
+    /// folder, and for `a2a` a URL and a token); [`serve`](crate::serve) builds the pass from it
+    /// (`adam_memory_a2a::build_pass`) and schedules it.
     pub promotion: Option<adam_schedule::PromotionSettings>,
+    /// `MEMORY_PROMOTION_REVIEWER_*`: the model of its own that the built-in pass's reviewer asks
+    /// (ADR 0096), all or nothing; `None` is the deployment's model (`model`). Read only when
+    /// `promotion` is `builtin`; beside `a2a` it is a problem.
+    pub promotion_reviewer: Option<ModelConfig>,
     /// `RUN_ENVIRONMENT` and `RUN_POD_*`: this container, or a pod of its own for each run.
     pub run_environment: RunEnvironment,
     /// `ALLOW_COMMANDS_NEXT_TO_SECRETS`: the deployment accepts that a command can read a secret
@@ -997,6 +1001,7 @@ impl std::fmt::Debug for WorkerConfig {
             .field("si_memory_dir", &self.si_memory_dir)
             // Its `Debug` prints the mode and never the URL, the token or the label key.
             .field("promotion", &self.promotion)
+            .field("promotion_reviewer", &self.promotion_reviewer)
             .field("run_environment", &self.run_environment)
             .field(
                 "allow_commands_next_to_secrets",
@@ -1311,6 +1316,8 @@ impl WorkerConfig {
             si_memory_dir.is_some() || si_memory == adam::SiMemoryCeiling::On,
             problems,
         );
+        // The built-in pass's own judge; with the pass off nothing is read.
+        let promotion_reviewer = adam_service::parse_reviewer_model(lookup, problems);
         let create_repo_owners: Vec<String> = get("CREATE_REPO_OWNERS")
             .unwrap_or_default()
             .split(|c: char| c == ',' || c.is_whitespace())
@@ -1414,6 +1421,7 @@ impl WorkerConfig {
             si_memory,
             si_memory_dir,
             promotion,
+            promotion_reviewer,
         };
         // The default is the safe deployment: a key a command can read is a configuration error
         // (exit 78) that the deployment accepts by name, not a line in a log that somebody may read.
@@ -1746,6 +1754,49 @@ mod tests {
         vars.insert("ROLE", "control-plane");
         vars.insert("MEMORY_URL", "memcached://localhost");
         assert!(parse(&vars).is_ok());
+    }
+
+    /// `MEMORY_PROMOTION_REVIEWER_*`: the built-in pass's judge is a model of its own, all or
+    /// nothing; with none the coder's model judges; beside `a2a` it is refused.
+    #[test]
+    fn the_promotion_reviewer_has_its_own_model_or_the_coders() {
+        let reviewer = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = full();
+            vars.extend(extra.iter().copied());
+            parse(&vars).map(|c| c.worker.unwrap().promotion_reviewer)
+        };
+        let builtin = [
+            ("MEMORY_URL", "redis://cache:6379"),
+            ("MEMORY_PROMOTION", "builtin"),
+        ];
+        assert!(reviewer(&builtin).unwrap().is_none());
+        let mut own = builtin.to_vec();
+        own.push(("MEMORY_PROMOTION_REVIEWER_MODEL", "judge-large"));
+        let error = reviewer(&own).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("MEMORY_PROMOTION_REVIEWER_API_KEY")),
+            "{error}"
+        );
+        own.push((
+            "MEMORY_PROMOTION_REVIEWER_BASE_URL",
+            "https://judge.example/v1",
+        ));
+        own.push(("MEMORY_PROMOTION_REVIEWER_API_KEY", "judge-key"));
+        assert_eq!(
+            reviewer(&own).unwrap().expect("a model of its own").alias,
+            "judge-large"
+        );
+        let a2a = [
+            ("MEMORY_URL", "redis://cache:6379"),
+            ("MEMORY_PROMOTION", "a2a"),
+            ("MEMORY_PROMOTION_URL", "https://judge.example/a2a"),
+            ("MEMORY_PROMOTION_TOKEN", "judge-token"),
+            ("MEMORY_PROMOTION_REVIEWER_MODEL", "judge-large"),
+        ];
+        assert!(reviewer(&a2a).is_err());
     }
 
     /// `SI_MEMORY` is the deployment's ceiling on the self-improvement memory (ADR 0081): `on` by

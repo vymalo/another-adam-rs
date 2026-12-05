@@ -22,6 +22,7 @@ adam-cell.workspace = true
 # The L1 self-improvement memory's folder adapter (ADR 0081 decision 2).
 adam-memory.workspace = true
 # L2's adapters, chosen by `MEMORY_URL` (ADR 0081 decisions 4 and 11).
+adam-memory-a2a.workspace = true
 adam-memory-redis.workspace = true
 adam-store-mongodb = { workspace = true, features = ["memory"] }
 adam-store-postgres = { workspace = true, features = ["memory"] }

@@ -92,6 +92,10 @@ MCP_ALLOW_URL_VARS mcp.allow_url_vars b
 MCP_MAX_CALL_SECS mcp.max_call_secs i
 MEMORY_PROMOTION memory.promotion.mode s
 MEMORY_PROMOTION_LABEL_KEY memory.promotion.label_key s
+MEMORY_PROMOTION_REVIEWER_API_KEY memory.promotion.reviewer.api_key s
+MEMORY_PROMOTION_REVIEWER_BASE_URL memory.promotion.reviewer.base_url s
+MEMORY_PROMOTION_REVIEWER_MODEL memory.promotion.reviewer.model s
+MEMORY_PROMOTION_REVIEWER_WIRE memory.promotion.reviewer.wire s
 MEMORY_PROMOTION_SCHEDULE memory.promotion.schedule s
 MEMORY_PROMOTION_TIMEOUT memory.promotion.timeout s
 MEMORY_PROMOTION_TOKEN memory.promotion.token s

@@ -46,13 +46,29 @@ pub fn with_si_memory(
     redactor: &Redactor,
     l2: Option<&LessonMemory>,
 ) -> Result<AgentDef, adam_memory::MemoryError> {
+    with_si_memory_parts(def, ceiling, dir, redactor, l2).map(|(def, _)| def)
+}
+
+/// [`with_si_memory`], and the L1 it opened: what the promotion pass reads (ADR 0096). `None` when
+/// the run holds no L1 (off, no folder, or a folder that did not open).
+///
+/// # Errors
+///
+/// [`adam_memory::MemoryError::Locked`] when another process holds the folder.
+pub fn with_si_memory_parts(
+    def: AgentDef,
+    ceiling: SiMemoryCeiling,
+    dir: Option<&Path>,
+    redactor: &Redactor,
+    l2: Option<&LessonMemory>,
+) -> Result<(AgentDef, Option<adam_memory::DynSiMemory>), adam_memory::MemoryError> {
     let def = def.si_memory_ceiling(ceiling);
     if !def.si_memory().is_on() {
-        return Ok(def);
+        return Ok((def, None));
     }
     let Some(dir) = dir else {
         tracing::info!("no folder for the self-improvement memory (L1): runs go on without it");
-        return Ok(def);
+        return Ok((def, None));
     };
     let scrub = {
         let redactor = redactor.clone();
@@ -63,9 +79,10 @@ pub fn with_si_memory(
         Err(error @ adam_memory::MemoryError::Locked { .. }) => return Err(error),
         Err(error) => {
             tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
-            return Ok(def);
+            return Ok((def, None));
         }
     };
+    let l1: adam_memory::DynSiMemory = memory.clone();
     // The outcome observer (ADR 0081 decision 7): `run_checks` reports each check it runs, and the
     // attempts the run recorded before it are stamped from that, never from the model's words.
     let mut handle = adam_llm_agent::SiMemoryHandle::new(
@@ -84,5 +101,5 @@ pub fn with_si_memory(
         handle = handle.with_l2(l2.memory(), adam_memory::Audience::new(AGENT_NAME));
     }
     tracing::info!(dir = %dir.display(), l2 = l2.is_some(), "the self-improvement memory (L1) is on");
-    Ok(def.si_memory_handle(handle))
+    Ok((def.si_memory_handle(handle), Some(l1)))
 }
