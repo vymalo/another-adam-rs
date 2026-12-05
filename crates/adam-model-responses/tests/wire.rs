@@ -1,5 +1,5 @@
 //! What is particular to the Responses wire (the shared suite is `tests/conformance.rs`): the
-//! stateless request, the items that go back to their own binding and to no other, `incomplete`,
+//! first request, the items that go back to their own binding and to no other, `incomplete`,
 //! failures in a stream, reasoning, images and a stable request. Against a local mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
@@ -126,7 +126,7 @@ fn followup(turn: Message) -> ModelRequest {
 }
 
 #[tokio::test]
-async fn a_request_is_stateless_and_names_its_tools_non_strict() {
+async fn a_first_request_is_kept_at_the_provider_and_names_its_tools_non_strict() {
     let server = serve(vec![json_reply(
         vec![message_item("hi")],
         &Usage::new(1, 1),
@@ -137,7 +137,11 @@ async fn a_request_is_stateless_and_names_its_tools_non_strict() {
     client(&server).complete(req).await.unwrap();
     let body = &bodies(&server).await[0];
     assert_eq!(body["model"], MODEL);
-    assert_eq!(body["store"], json!(false));
+    assert_eq!(
+        body["store"],
+        json!(true),
+        "kept, so the next turn can chain to it"
+    );
     assert_eq!(body["include"], json!(["reasoning.encrypted_content"]));
     assert!(body.get("previous_response_id").is_none());
     assert!(body.get("stream").is_none());
@@ -170,7 +174,13 @@ async fn an_encrypted_reasoning_item_goes_into_the_next_request_byte_for_byte() 
     // The journal holds the turn as JSON: the round trip through it must not change a byte.
     let journaled: Message = serde_json::from_str(&serde_json::to_string(&turn).unwrap()).unwrap();
     assert_eq!(journaled, turn);
-    client(&server).complete(followup(journaled)).await.unwrap();
+    // Not chained: the items go back in a request that carries the whole history (what a recovery,
+    // a compaction or another binding sends).
+    client(&server)
+        .with_chaining(false)
+        .complete(followup(journaled))
+        .await
+        .unwrap();
 
     let sent = bodies(&server).await;
     let input = sent[1]["input"].as_array().unwrap();

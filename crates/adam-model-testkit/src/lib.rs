@@ -309,7 +309,9 @@ pub mod cases {
     }
 
     /// The model asks for a tool; the result goes back; the second request carries the call (its
-    /// id, its name, its arguments) and its result, and the model answers.
+    /// id, its name, its arguments) and its result, and the model answers. A wire that chains a
+    /// request to the provider's copy of the conversation (`previous_response_id`) carries the
+    /// result only: the question and the call are the provider's.
     pub async fn a_tool_call_survives_a_round_trip(fixture: &dyn WireFixture) {
         let replies = vec![
             fixture.completion(&tool_answer()),
@@ -335,13 +337,19 @@ pub mod cases {
         let sent = bodies(&server).await;
         assert_eq!(sent.len(), 2);
         let second_body = String::from_utf8(sent[1].clone()).expect("a JSON body");
-        for needle in [
-            QUESTION,
-            "call_conformance_1",
-            "weather",
-            "Paris",
-            "sunny, 21C",
-        ] {
+        let chained = second_body.contains("\"previous_response_id\"");
+        let needles: &[&str] = if chained {
+            &["call_conformance_1", "sunny, 21C"]
+        } else {
+            &[
+                QUESTION,
+                "call_conformance_1",
+                "weather",
+                "Paris",
+                "sunny, 21C",
+            ]
+        };
+        for needle in needles {
             assert!(
                 second_body.contains(needle),
                 "the second request lacks `{needle}`: {second_body}"

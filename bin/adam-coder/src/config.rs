@@ -461,8 +461,8 @@ pub struct WorkerConfig {
     /// but `on` or `off` is a problem (exit 78, decision 12).
     pub si_memory: adam::SiMemoryCeiling,
     /// `SI_MEMORY_DIR`: the folder L1 keeps its problems in (ADR 0081 decision 2, one folder per
-    /// process), an existing directory. No default: memory on with no directory means L1 is absent,
-    /// and `serve` says so once.
+    /// process), an existing directory. `None` when unset: `serve` then uses the default, a `memory`
+    /// folder of the state directory ([`adam_service::default_si_memory_dir`]).
     pub si_memory_dir: Option<PathBuf>,
     /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
     /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
@@ -1303,10 +1303,12 @@ impl WorkerConfig {
         // can check that the deployment named them.
         let memory = adam_service::parse_memory_url(get, problems);
         let si_memory_dir = adam_service::parse_dir(get, SI_MEMORY_DIR_ENV, problems);
+        let si_memory = parse_si_memory(get, problems);
+        // L1 is on by default, so it has a folder unless the deployment switched it off.
         let promotion = adam_schedule::parse_promotion(
             get,
             memory.is_some(),
-            si_memory_dir.is_some(),
+            si_memory_dir.is_some() || si_memory == adam::SiMemoryCeiling::On,
             problems,
         );
         let create_repo_owners: Vec<String> = get("CREATE_REPO_OWNERS")
@@ -1409,7 +1411,7 @@ impl WorkerConfig {
             // The same shared parse `adam-agent` uses; a bad scheme is a problem naming
             // `MEMORY_URL`, and a non-empty problem list is exit 78 (ADR 0081 decision 12).
             memory,
-            si_memory: parse_si_memory(get, problems),
+            si_memory,
             si_memory_dir,
             promotion,
         };
@@ -1636,16 +1638,22 @@ mod tests {
         );
         assert_eq!(adam_service::exit_code(&err), 78);
 
+        // L1 is on by default, so only the L2 is missing; switched off, the L1 is too.
         let err = with(&[("MEMORY_PROMOTION", "builtin")]).unwrap_err();
         assert!(
             err.problems.iter().any(|p| p.contains("needs an L2")),
             "{err}"
         );
         assert!(
-            err.problems.iter().any(|p| p.contains("needs an L1")),
+            err.problems.iter().all(|p| !p.contains("needs an L1")),
             "{err}"
         );
         assert_eq!(adam_service::exit_code(&err), 78);
+        let err = with(&[("MEMORY_PROMOTION", "builtin"), ("SI_MEMORY", "off")]).unwrap_err();
+        assert!(
+            err.problems.iter().any(|p| p.contains("needs an L1")),
+            "{err}"
+        );
 
         let both = [
             ("MEMORY_URL", "redis://cache:6379"),
@@ -1742,8 +1750,8 @@ mod tests {
 
     /// `SI_MEMORY` is the deployment's ceiling on the self-improvement memory (ADR 0081): `on` by
     /// default and for a blank value, `off` narrows it, anything else is exit 78 (decision 12).
-    /// `SI_MEMORY_DIR` is the folder L1 keeps its problems in: unset is absent (no default), and a
-    /// path that is not a directory is exit 78. A control plane reads neither.
+    /// `SI_MEMORY_DIR` is the folder L1 keeps its problems in: unset is `None` here (`serve` then
+    /// uses the default state directory), and a path that is not a directory is exit 78. A control plane reads neither.
     #[test]
     fn the_memory_ceiling_and_folder_are_read_and_a_bad_one_stops_the_start() {
         use adam::SiMemoryCeiling::{Off, On};
@@ -1770,7 +1778,7 @@ mod tests {
         assert_eq!(
             parse(&full()).unwrap().worker.unwrap().si_memory_dir,
             None,
-            "no default folder"
+            "unset stays unset: the default folder is `serve`'s"
         );
         let dir = tempfile::tempdir().unwrap();
         let path: &'static str = Box::leak(dir.path().display().to_string().into_boxed_str());

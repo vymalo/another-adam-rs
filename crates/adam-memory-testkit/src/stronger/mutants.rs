@@ -113,6 +113,10 @@ impl Memory for MutantMemory {
     async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
         self.inner.retire(audience, root_cause).await
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(audience, root_cause).await
+    }
 }
 
 /// An L1 memory that checks the scope's problem bound wrongly ([`Mutation`]).
@@ -177,6 +181,10 @@ impl SiMemory for MutantSiMemory {
 
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
     }
 }
 

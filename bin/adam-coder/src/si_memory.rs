@@ -25,7 +25,11 @@ use crate::tools::LessonMemory;
 /// and the folder's own `si_memory:` key leave it on and `dir` names a folder that opens, the
 /// handle that offers the two tools.
 ///
-/// Fail closed on the side of the run (ADR 0081 decision 12): no folder, or a ceiling of `off`,
+/// L1 is on by default: `serve` passes the folder `SI_MEMORY_DIR` names or else the default state
+/// directory's ([`adam_service::default_si_memory_dir`]), which this opens and creates when it is
+/// missing.
+///
+/// Fail closed on the side of the run (ADR 0081 decision 12): `None`, or a ceiling of `off`,
 /// leaves the definition without a handle, so the tool list is what it was; a folder that cannot be
 /// opened is a warning and the run goes on without a memory, except a folder another process holds
 /// ([`adam_memory::MemoryError::Locked`]): an agent is a single main process, so that is an error
@@ -47,9 +51,7 @@ pub fn with_si_memory(
         return Ok(def);
     }
     let Some(dir) = dir else {
-        tracing::info!(
-            "SI_MEMORY_DIR is unset: the self-improvement memory (L1) is absent and runs go on without it"
-        );
+        tracing::info!("no folder for the self-improvement memory (L1): runs go on without it");
         return Ok(def);
     };
     let scrub = {

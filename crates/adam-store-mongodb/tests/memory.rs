@@ -186,6 +186,46 @@ async fn retire_takes_the_stored_root_cause() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_empty_key_is_refused() {
+    let plan = LessonPlan::default();
+    let Some(m0) = memory(&plan, &scope("empty-key")).await else {
+        return;
+    };
+    adam_memory_testkit::lesson_cases::an_empty_key_is_refused(m0, plan).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forget_deletes_the_lesson_not_merely_retires_it() {
+    let plan = LessonPlan::default();
+    let Some(m0) = memory(&plan, &scope("forget")).await else {
+        return;
+    };
+    adam_memory_testkit::lesson_cases::forget_deletes_the_lesson_not_merely_retires_it(m0, plan)
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forget_reaches_only_its_audience_and_frees_its_place() {
+    let plan = LessonPlan::default();
+    let Some(m0) = memory(&plan, &scope("forget-audience")).await else {
+        return;
+    };
+    adam_memory_testkit::lesson_cases::forget_reaches_only_its_audience_and_frees_its_place(
+        m0, plan,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forget_takes_the_stored_root_cause() {
+    let plan = LessonPlan::default();
+    let Some(m0) = memory(&plan, &scope("forget-stored")).await else {
+        return;
+    };
+    adam_memory_testkit::lesson_cases::forget_takes_the_stored_root_cause(m0, plan).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn sixteen_writers_share_one_audience() {
     let plan = LessonPlan::default();
     let Some(m0) = memory(&plan, &scope("writers")).await else {
@@ -239,6 +279,12 @@ async fn an_empty_configured_scope_is_refused_by_every_method() {
             .retire(&audience, "the lockfile is stale")
             .await
             .expect_err("retire refuses an empty scope"),
+    );
+    refused(
+        memory
+            .forget(&audience, "the lockfile is stale")
+            .await
+            .expect_err("forget refuses an empty scope"),
     );
 }
 

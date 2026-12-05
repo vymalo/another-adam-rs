@@ -63,6 +63,7 @@ fn folder_inline_upload_limit(files: &AgentFiles) -> Option<u64> {
 /// model or GitHub until a worker steps a run. `redactor` is built from the whole configuration, so
 /// it also knows the database password and the A2A tokens, which a step's error text must not carry
 /// either.
+#[allow(clippy::too_many_arguments)] // the parts of one assembly, each a setting of the process
 async fn build_agent(
     worker: &WorkerConfig,
     max_access_tier: AccessTier,
@@ -71,6 +72,7 @@ async fn build_agent(
     sessions: adam_service::SessionSettings,
     inline_upload_threshold: u64,
     hooks: &adam_service::HooksSettings,
+    agent_dir: Option<&std::path::Path>,
 ) -> anyhow::Result<(CoderAgent, Janitor, CommandsSweep)> {
     // The deployment's hook programs that apply to the coder (ADR 0050, slice P2b), started now
     // and before anything connects: a program that cannot start is a mistake in the deployment's
@@ -192,10 +194,13 @@ async fn build_agent(
     // The deployment's L1 (`SI_MEMORY`, `SI_MEMORY_DIR`, ADR 0081): the folder opened and given to the
     // definition with the L2 store built above, so `si_recall`/`si_record` load as the `memory`
     // group when the ceiling and the folder's `si_memory:` key allow it.
+    let si_memory_dir = worker.si_memory_dir.clone().unwrap_or_else(|| {
+        adam_service::default_si_memory_dir(&|name| std::env::var(name).ok(), agent_dir)
+    });
     let def = crate::si_memory::with_si_memory(
         def,
         worker.si_memory,
-        worker.si_memory_dir.as_deref(),
+        Some(&si_memory_dir),
         &redactor,
         settings.memory.as_ref(),
     )?;
@@ -578,6 +583,7 @@ pub async fn serve(
                     config.service.uploads_inline_max_bytes,
                 ),
                 &config.service.hooks,
+                config.agent_dir.as_deref(),
             )
             .await?;
             // The prompts of the MCP servers the deployment adds (`ADAM_EXTRA_MCP_FILE`) are

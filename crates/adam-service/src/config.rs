@@ -188,6 +188,45 @@ pub fn parse_dir(
     }
 }
 
+/// The folder L1 keeps its problems in when `SI_MEMORY_DIR` names none (ADR 0081 decision 2, as
+/// amended for on-by-default memory): a `memory` folder inside the process's state directory.
+///
+/// The state directory is the first of, read through `get` (blank is unset):
+///
+/// 1. `STATE_DIRECTORY`, which systemd sets for a unit with `StateDirectory=` (the first of its
+///    colon-separated list when there are several, and only an absolute path);
+/// 2. `$XDG_STATE_HOME/adam`, when `XDG_STATE_HOME` is an absolute path;
+/// 3. `.adam` under `agent_dir`, the folder the agent's files are read from, and `.adam` in the
+///    working directory when the process has none (the coder runs the files embedded in its binary).
+///
+/// Pure: it reads no file system and creates nothing. The folder adapter creates the directory when
+/// it opens it, and a directory it cannot create is a warning there, not a refusal to serve.
+#[must_use]
+pub fn default_si_memory_dir(
+    get: &impl Fn(&str) -> Option<String>,
+    agent_dir: Option<&std::path::Path>,
+) -> std::path::PathBuf {
+    let absolute = |name: &str| {
+        get(name)
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let state = get("STATE_DIRECTORY")
+        .and_then(|raw| raw.split(':').next().map(|first| first.trim().to_owned()))
+        .filter(|first| !first.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| absolute("XDG_STATE_HOME").map(|home| home.join("adam")))
+        .unwrap_or_else(|| {
+            agent_dir
+                .unwrap_or_else(|| std::path::Path::new(""))
+                .join(".adam")
+        });
+    state.join("memory")
+}
+
 /// Read a variable that names an **existing file**, or report a problem and answer `None`.
 ///
 /// Unset or blank is `None`: a setting with no default is absent, not an error.
@@ -2775,6 +2814,59 @@ fn parse_max_call_secs(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec
 
 #[cfg(test)]
 mod tests {
+    /// L1's default folder (ADR 0081, on by default): the first state directory that is set, with a
+    /// `memory` folder in it; a relative or blank value is not one.
+    #[test]
+    fn the_default_l1_folder_follows_the_state_directory() {
+        use std::path::{Path, PathBuf};
+        let dir = |vars: &[(&str, &str)], agent: Option<&Path>| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            default_si_memory_dir(
+                &|name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
+                agent,
+            )
+        };
+        let agent = Path::new("/srv/agent");
+        assert_eq!(
+            dir(&[], Some(agent)),
+            PathBuf::from("/srv/agent/.adam/memory"),
+            "no variable: under the agent folder"
+        );
+        assert_eq!(
+            dir(&[], None),
+            PathBuf::from(".adam/memory"),
+            "no agent folder: the working directory's"
+        );
+        assert_eq!(
+            dir(&[("XDG_STATE_HOME", "/home/a/.local/state")], Some(agent)),
+            PathBuf::from("/home/a/.local/state/adam/memory")
+        );
+        assert_eq!(
+            dir(
+                &[
+                    ("STATE_DIRECTORY", "/var/lib/adam:/var/lib/other"),
+                    ("XDG_STATE_HOME", "/home/a/.local/state"),
+                ],
+                Some(agent)
+            ),
+            PathBuf::from("/var/lib/adam/memory"),
+            "systemd's wins, and its first entry"
+        );
+        for blank_or_relative in [
+            &[("STATE_DIRECTORY", "  "), ("XDG_STATE_HOME", "state")][..],
+            &[("STATE_DIRECTORY", "relative"), ("XDG_STATE_HOME", "")][..],
+        ] {
+            assert_eq!(
+                dir(blank_or_relative, Some(agent)),
+                PathBuf::from("/srv/agent/.adam/memory"),
+                "{blank_or_relative:?}"
+            );
+        }
+    }
+
     use adam_cell::Cell;
     use std::collections::HashMap;
 
