@@ -176,7 +176,7 @@ impl From<ScheduleError> for OwnedError {
 ///
 /// [`OwnedError::Invalid`] for none or more than one of `cron`, `at` and `after`, a value that does
 /// not parse, an unknown zone, an `at` that is not after `now`, a `cron` that fires closer than
-/// `min_interval` (the next [`GAP_WALK`] due times are walked), an `after` shorter than it, and a
+/// `min_interval` (the next 64 due times are walked), an `after` shorter than it, and a
 /// prompt that is empty, holds a NUL or is longer than `max_prompt_bytes`.
 pub fn validate(
     agent: &str,
