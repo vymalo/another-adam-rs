@@ -2,10 +2,12 @@
 //! so a test can exercise [`Runtime::state`](adam_runtime::Runtime::state)'s re-read.
 //!
 //! The wrapper is armed with the run's current head record and the generation that head names. On
-//! its first `load_head` of that run it either commits a **compaction** (a new generation with the
-//! old rows, a new head, one version up) and collects the old generation, or it collects the old
-//! generation alone; either way it returns the **old** record, so the `body_list` the caller makes
-//! next finds the set short. The second `load_head` passes through to the inner store.
+//! its first `load_head` of that run it commits a **compaction** (a new generation with the old
+//! rows, a new head, one version up) and collects the old generation (a head's own generation is
+//! never collected, so the old one is no longer the head's), and returns the **old**
+//! record, so the `body_list` the caller makes next finds the set short. The second `load_head`
+//! passes through to the inner store; a wrapper built without `compact` makes it name one row more
+//! than the generation holds (the store keeps `len` equal to its rows), so the set is short again.
 //!
 //! [`MovingHead::appending`] is the other direction: it **appends** to the generation on each of
 //! the first two `load_head` calls and answers the record from before the append, so the
@@ -152,55 +154,62 @@ impl Store for MovingHead {
             return self.grow(id, extra).await;
         }
         if call > 0 {
-            return self.inner.load_head(id).await;
+            let mut head = self.inner.load_head(id).await?;
+            if !self.compact
+                && let Some(record) = head.as_mut()
+                && let Some(len) = record.state["body"]["len"].as_u64()
+            {
+                // The head names one row more than the generation holds.
+                record.state["body"]["len"] = json!(len + 1);
+            }
+            return Ok(head);
         }
         let Some((first, generation)) = self.first() else {
             return self.inner.load_head(id).await;
         };
         let cutoff = Timestamp::now() + jiff::SignedDuration::from_hours(1);
-        if self.compact {
-            let rec = self.inner.load_run(id).await?.expect("the run");
-            let rows = self.inner.body_list(id, generation).await?;
-            let head = json!({
-                "v": 5,
-                "agent": first.state["agent"].clone(),
-                "body": {"generation": null, "len": rows.len()},
-            });
-            // The v4 state beside the head is not read by `Runtime::state`; a minimal envelope is
-            // enough for the store, which only needs it to be JSON.
-            let state = json!({
-                "v": 1,
-                "agent": first.state["agent"].clone(),
-                "inbox": [], "seq": 0, "attempt": 0, "rev": 0,
-                "output": null, "error": null, "artifacts": [],
-            });
-            self.inner
-                .commit_run(
-                    id,
-                    rec.version,
-                    RunUpdate::new(rec.status, state)
-                        .head(head)
-                        .body(BodyWrite {
-                            generation: Some(Uuid::new_v4()),
-                            rows,
-                            writer: Uuid::new_v4(),
-                        }),
-                )
-                .await?;
-            // Keep the new generation and collect the old one, so the head this call answers
-            // names a set that is gone.
-            let current = self.inner.load_head(id).await?.expect("the run");
-            let new_generation = Uuid::parse_str(
-                current.state["body"]["generation"]
-                    .as_str()
-                    .expect("the store resolved the generation"),
+        // Either way a new generation is committed and the old one collected (a head's own
+        // generation is never collected, `gc_body` keeps it), so the record this call answers names
+        // a set that is gone. A compaction is what the re-read finds. The other mode (see
+        // `load_head`) makes the re-read answer a head whose `len` is one more than the rows, since
+        // the store itself keeps a head's `len` equal to its rows.
+        let rec = self.inner.load_run(id).await?.expect("the run");
+        let rows = self.inner.body_list(id, generation).await?;
+        let len = rows.len();
+        let head = json!({
+            "v": 5,
+            "agent": first.state["agent"].clone(),
+            "body": {"generation": null, "len": len},
+        });
+        // The v4 state beside the head is not read by `Runtime::state`; a minimal envelope is
+        // enough for the store, which only needs it to be JSON.
+        let state = json!({
+            "v": 1,
+            "agent": first.state["agent"].clone(),
+            "inbox": [], "seq": 0, "attempt": 0, "rev": 0,
+            "output": null, "error": null, "artifacts": [],
+        });
+        self.inner
+            .commit_run(
+                id,
+                rec.version,
+                RunUpdate::new(rec.status, state)
+                    .head(head)
+                    .body(BodyWrite {
+                        generation: Some(Uuid::new_v4()),
+                        rows,
+                        writer: Uuid::new_v4(),
+                    }),
             )
-            .expect("a uuid");
-            self.inner.gc_body(id, new_generation, cutoff).await?;
-        } else {
-            // Keep no generation: the head still names the old one, which is now gone.
-            self.inner.gc_body(id, Uuid::nil(), cutoff).await?;
-        }
+            .await?;
+        let current = self.inner.load_head(id).await?.expect("the run");
+        let new_generation = Uuid::parse_str(
+            current.state["body"]["generation"]
+                .as_str()
+                .expect("the store resolved the generation"),
+        )
+        .expect("a uuid");
+        self.inner.gc_body(id, new_generation, cutoff).await?;
         Ok(Some(first))
     }
 
