@@ -36,12 +36,25 @@ accept the poll latency.
 * `MongoStore::new(database)`: reuse your application's `Database` handle.
 * `MongoStore::with_collection_prefix(prefix)`: collection-name prefix
   (default `adam_`; alphanumerics, `_` and `-`, at most 40 characters).
-* `MongoStore::database()`, `SCHEMA_VERSION` (5, parts 1 and 2).
+* `MongoStore::database()`, `SCHEMA_VERSION` (6).
 * `MongoStore::gc_body(run, keep, before)`: delete the superseded body generations of `run` written before
   `before` (the commit path calls it with a one-hour grace; a test or an operator can pass its own
   cutoff). The generation the run's head names is never collected, whatever `keep` is.
 * `Store::blob_stored(id)`: one `find_one` on `_id` in `adam_blob`, so a split that names a file an
   earlier commit uploaded does not send its bytes again.
+* `Store::purge_blobs(before)` (and the sweep inside `purge_finished`) reads the blobs that **may be
+  orphans**, not every blob (schema version 6). A blob document carries a token `gc` while it is a
+  *candidate*: it is set when the blob is stored and whenever a reference to it goes away (a purge, a
+  lost commit's cleanup); the sweep clears it for a candidate some run still names, and deletes the
+  rest. The candidates older than the cutoff are read in `(created_at, _id)` order from the partial
+  index `adam_blob_candidate`, so a sweep costs the candidates, not the database. The delete (and the
+  clear) is conditional on the token the sweep read, and a commit re-tokens the candidates it
+  references after it inserts its references, so a sweep that checked the references just before a
+  commit added one cannot delete the blob unless it lands between the commit's two statements (the
+  window the page-wide delete had before, shortened). `migrate()` marks every blob a version 5
+  database holds, once, so the first sweep after the upgrade examines them all. A version 5 binary
+  running beside a version 6 one does not mark the blobs it stores: the new sweep never reads them,
+  so they stay (a leak, never a loss) until a version 5 sweep collects them; upgrade every writer.
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and returning it would convert the document back on every transition. `load_run`,
   `load_head`, the claim, `open_run_for_conversation` and the listings answer the **contract

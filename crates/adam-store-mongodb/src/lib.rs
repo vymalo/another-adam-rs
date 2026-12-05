@@ -15,7 +15,9 @@
 //!   far delivery got. Deleted with its run by the purge.
 //! * `adam_blob` (schema version 5, part 1): file bytes out of the run. `_id` is the digest (64
 //!   lower-case hex), `bytes` the content, `size` its length, `created_at` when it was first
-//!   written. Global and content-addressed: every run that names a digest shares it.
+//!   written. Global and content-addressed: every run that names a digest shares it. `gc`
+//!   (schema version 6) is the **sweep candidate marker**: a token that is present while the blob
+//!   may be unreferenced and absent once a sweep has seen a run name it (see `sweep_blobs`).
 //! * `adam_run_blob` (schema version 5, part 1): the append-only set of digests one run
 //!   references, `_id` = `"<run>:<digest>"`, deleted with its run by the purge.
 //! * `adam_body` (schema version 5, part 2): one document per transcript row, `_id` =
@@ -119,12 +121,20 @@ use codec::{bson_to_json, json_to_bson};
 /// * 5, part 2: the shadow. `head` and `head_version` on a run document, and `adam_body` (one
 ///   document per transcript row). Nothing is rewritten either: a version 4 document has neither
 ///   field, and a commit that writes no head leaves the stored one alone.
-pub const SCHEMA_VERSION: i32 = 5;
+/// * 6: the sweep candidate marker `gc` on a blob (`adam_blob_candidate`, a partial index on it).
+///   `migrate()` marks every blob an earlier version stored, once, so the first sweep examines
+///   them all and clears the referenced ones; from then on a sweep reads the candidates only.
+pub const SCHEMA_VERSION: i32 = 6;
 
 const DUPLICATE_KEY: i32 = 11000;
 const OPEN_CONVERSATION_INDEX: &str = "adam_open_conversation";
 /// Purge deletes in batches of this many runs.
 const PURGE_BATCH: i64 = 500;
+
+/// The field of a blob document that marks it a sweep candidate (schema version 6), and the
+/// partial index over the marked blobs.
+const BLOB_MARK: &str = "gc";
+const BLOB_CANDIDATE_INDEX: &str = "adam_blob_candidate";
 
 /// The write concern of every collection: the database handle's (the URI's `w`, `wtimeoutMS`, `journal`), with `j: true`
 /// added, never removed.
@@ -378,8 +388,80 @@ impl MongoStore {
             .ordered(false)
             .await
             .map_err(classify)?;
+        // A sweep that read one of these blobs as a candidate and found no reference before the
+        // insert above must not delete it: changing the token (after the insert, in a separate
+        // statement) makes that sweep's conditional delete match nothing. Blobs that are not
+        // candidates need no pin: no sweep reads them.
+        self.mark_blobs(fresh.iter().map(|(_, digest)| digest.as_str()), true)
+            .await?;
         Ok(fresh)
     }
+
+    /// Give each of `digests` a new candidate token. With `only_candidates` a blob that is not a
+    /// candidate is left alone (a commit's pin: nothing reads it); without it the blob becomes a
+    /// candidate (a reference is going away, or just went: the sweep must look at it again).
+    ///
+    /// A new token on every call is what fences the sweep: it deletes or clears a blob only if the
+    /// token is still the one it read (`sweep_blobs`).
+    async fn mark_blobs<'a>(
+        &self,
+        digests: impl IntoIterator<Item = &'a str>,
+        only_candidates: bool,
+    ) -> StoreResult<()> {
+        let digests: Vec<&str> = digests.into_iter().collect();
+        for chunk in digests.chunks(MARK_CHUNK) {
+            let mut filter = doc! { "_id": { "$in": chunk } };
+            if only_candidates {
+                filter.insert(BLOB_MARK, doc! { "$exists": true });
+            }
+            self.blobs
+                .update_many(filter, doc! { "$set": { BLOB_MARK: mark_token() } })
+                .await
+                .map_err(classify)?;
+        }
+        Ok(())
+    }
+
+    /// Delete the references matching `filter` (each one a document of `run_blobs`), and mark the
+    /// blobs they named as sweep candidates. `digests` are the digests of the references that go
+    /// (read by the caller before the delete).
+    ///
+    /// The mark is written **before and after** the delete. After: the digest may now be
+    /// unreferenced, and a sweep that cleared it while the references stood must see it again.
+    /// Before: a crash between the delete and the second mark would leave an unreferenced blob
+    /// unmarked for ever, and the references that could name it again are gone; with the first mark
+    /// the blob stays a candidate unless a sweep cleared it in that one gap.
+    async fn drop_refs(&self, filter: Document, digests: &[String]) -> StoreResult<()> {
+        self.mark_blobs(digests.iter().map(String::as_str), false)
+            .await?;
+        self.run_blobs.delete_many(filter).await.map_err(classify)?;
+        self.mark_blobs(digests.iter().map(String::as_str), false)
+            .await
+    }
+
+    /// The distinct digests of the references matching `filter`.
+    async fn ref_digests(&self, filter: Document) -> StoreResult<Vec<String>> {
+        Ok(self
+            .run_blobs
+            .distinct("digest", filter)
+            .await
+            .map_err(classify)?
+            .into_iter()
+            .filter_map(|digest| match digest {
+                Bson::String(digest) => Some(digest),
+                _ => None,
+            })
+            .collect())
+    }
+}
+
+/// How many digests one marking statement names.
+const MARK_CHUNK: usize = 1000;
+
+/// A fresh candidate token. Unique per marking, so a sweep that read a blob before a later marking
+/// can tell it changed.
+fn mark_token() -> String {
+    Uuid::new_v4().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -892,10 +974,24 @@ impl Store for MongoStore {
         // Schema version 5, part 1: the blob sweep asks "which blobs were written before the
         // cutoff", its reference check asks "does any run name this digest", and a purge (or a
         // lost-CAS cleanup) asks "which digests does this run name".
-        let blob_indexes = [IndexModel::builder()
-            .keys(doc! { "created_at": 1 })
-            .options(named("adam_blob_gc"))
-            .build()];
+        // Schema version 6: the sweep reads the candidates, in `(created_at, _id)` order, from a
+        // partial index that holds only the marked blobs, so its cost follows the blobs that may be
+        // orphans and not every blob stored.
+        let blob_indexes = [
+            IndexModel::builder()
+                .keys(doc! { "created_at": 1 })
+                .options(named("adam_blob_gc"))
+                .build(),
+            IndexModel::builder()
+                .keys(doc! { "created_at": 1, "_id": 1 })
+                .options(
+                    mongodb::options::IndexOptions::builder()
+                        .name(BLOB_CANDIDATE_INDEX.to_string())
+                        .partial_filter_expression(doc! { BLOB_MARK: { "$exists": true } })
+                        .build(),
+                )
+                .build(),
+        ];
         let run_blob_indexes = [
             IndexModel::builder()
                 .keys(doc! { "digest": 1 })
@@ -929,6 +1025,27 @@ impl Store for MongoStore {
         // The earlier S2a shape indexed `commit_id`; `ensure_indexes` matches by name, so drop it
         // if it is there. A fresh database has no such index and the error is ignored.
         let _ = self.body.drop_index("adam_body_run").await;
+        // Version 6: a blob stored by an earlier version has no candidate marker, so no sweep would
+        // ever read it. Mark them all once, before the version is raised (a crash reruns this, and
+        // the update is idempotent). A database with no version row has no blobs: version 5 wrote
+        // the row in its first `migrate()`, before any blob.
+        let stored = self
+            .meta
+            .find_one(doc! { "_id": "schema_version" })
+            .await
+            .map_err(classify)?;
+        if let Some(stored) = stored
+            && let Ok(version) = stored.get_i32("value")
+            && version < 6
+        {
+            self.blobs
+                .update_many(
+                    doc! { BLOB_MARK: { "$exists": false } },
+                    doc! { "$set": { BLOB_MARK: "migrated" } },
+                )
+                .await
+                .map_err(classify)?;
+        }
         self.meta
             .update_one(
                 doc! { "_id": "schema_version" },
@@ -1288,10 +1405,8 @@ impl Store for MongoStore {
                 None => {
                     // The run was purged between the rows/refs and the CAS: no head can ever name
                     // them, and nothing else would collect them.
-                    self.run_blobs
-                        .delete_many(doc! { "run_id": uuid(id) })
-                        .await
-                        .map_err(classify)?;
+                    let named = self.ref_digests(doc! { "run_id": uuid(id) }).await?;
+                    self.drop_refs(doc! { "run_id": uuid(id) }, &named).await?;
                     self.body
                         .delete_many(doc! { "run_id": uuid(id) })
                         .await
@@ -1846,10 +1961,11 @@ impl Store for MongoStore {
                 .delete_many(doc! { "run_id": { "$in": &doomed } })
                 .await
                 .map_err(classify)?;
-            self.run_blobs
-                .delete_many(doc! { "run_id": { "$in": &doomed } })
-                .await
-                .map_err(classify)?;
+            let named = self
+                .ref_digests(doc! { "run_id": { "$in": &doomed } })
+                .await?;
+            self.drop_refs(doc! { "run_id": { "$in": &doomed } }, &named)
+                .await?;
             // The transcript goes with the run, as its journal and references do.
             self.body
                 .delete_many(doc! { "run_id": { "$in": &doomed } })
@@ -1917,6 +2033,8 @@ impl Store for MongoStore {
             }),
             "size": to_i64(bytes.len() as u64, "blob size")?,
             "created_at": date(now()),
+            // A blob is stored before any run names it: it starts as a sweep candidate.
+            BLOB_MARK: mark_token(),
         };
         // Idempotent: the bytes behind a digest never change, so a duplicate key is the row that is
         // already there.
@@ -2024,10 +2142,13 @@ impl MongoStore {
             .map(|(id, _)| id.as_str())
             .collect();
         if !doomed.is_empty() {
-            self.run_blobs
-                .delete_many(doc! { "_id": { "$in": doomed } })
-                .await
-                .map_err(classify)?;
+            let digests: Vec<String> = refs
+                .iter()
+                .filter(|(_, digest)| !keep_digests.contains(digest))
+                .map(|(_, digest)| digest.as_str().to_owned())
+                .collect();
+            self.drop_refs(doc! { "_id": { "$in": doomed } }, &digests)
+                .await?;
         }
         Ok(())
     }
@@ -2200,22 +2321,57 @@ impl MongoStore {
 
     /// Delete unreferenced blobs written before `before`, in batches; returns how many.
     ///
-    /// Candidates are paged by `_id` (the digest) so a batch that is entirely referenced still
+    /// **The sweep reads the candidates, not every blob** (schema version 6). A blob is a
+    /// *candidate* while its document carries the marker `gc` (a token): it is marked when it is
+    /// stored (no run names it yet) and whenever a reference to it goes away (a purge, a lost
+    /// commit's cleanup), and the sweep clears the marker of a candidate it finds a run still
+    /// names. So the unreferenced blobs are always among the candidates, and a sweep costs what
+    /// the candidates cost, not what the database holds (nightly deep run, issue #784: the cost of
+    /// a sweep followed every blob stored, a deep MongoDB run took over 54 minutes).
+    ///
+    /// Candidates older than `before` are read in `(created_at, _id)` order from the partial index
+    /// `adam_blob_candidate` and paged by that key, so a page that is entirely referenced still
     /// moves the cursor: a digest a surviving run names is kept, however old it is, and a shared
     /// digest is deleted only with the last run that references it.
+    ///
+    /// **Races** (there is no transaction). The sweep reads a page with each blob's token, asks
+    /// which digests any run names, then deletes the unreferenced ones with a **conditional**
+    /// delete: `{_id, gc: <the token it read>}`, evaluated by the server on the one document. Every
+    /// writer that changes what a sweep concluded changes the token: a commit adds its references
+    /// and then re-tokens the blobs that are candidates (`insert_run_blobs`); a purge or a cleanup
+    /// re-tokens the blobs it released. A blob whose token moved since the page was read is left
+    /// for the next sweep, and so is the clearing of a referenced blob (`$unset` is conditional the
+    /// same way), so a reference removed after the sweep saw it cannot leave an unreferenced blob
+    /// unmarked. The window that remains is the one the page-wide delete had before this change,
+    /// shortened to the two statements of a commit: a reference inserted after the sweep's
+    /// reference check and before the commit's re-tokening, with the delete between them.
     async fn sweep_blobs(&self, before: Timestamp) -> StoreResult<u64> {
         let mut total = 0;
-        let mut last: Option<String> = None;
+        let mut after: Option<(bson::DateTime, String)> = None;
         loop {
-            let mut filter = doc! { "created_at": { "$lt": date(before) } };
-            if let Some(last) = &last {
-                filter.insert("_id", doc! { "$gt": last });
+            let mut filter = doc! { BLOB_MARK: { "$exists": true } };
+            match &after {
+                None => {
+                    filter.insert("created_at", doc! { "$lt": date(before) });
+                }
+                Some((at, id)) => {
+                    filter.insert(
+                        "$or",
+                        vec![
+                            doc! { "created_at": { "$gt": *at, "$lt": date(before) } },
+                            doc! { "created_at": *at, "_id": { "$gt": id } },
+                        ],
+                    );
+                }
             }
-            let candidates: Vec<String> = self
+            let docs = self
                 .blobs
                 .find(filter)
-                .projection(doc! { "_id": 1 })
-                .sort(doc! { "_id": 1 })
+                .projection(doc! { "_id": 1, "created_at": 1, BLOB_MARK: 1 })
+                .sort(doc! { "created_at": 1, "_id": 1 })
+                .hint(mongodb::options::Hint::Name(
+                    BLOB_CANDIDATE_INDEX.to_string(),
+                ))
                 .limit(PURGE_BATCH)
                 // One round trip for the page: the default first batch is 101 documents.
                 .batch_size(PURGE_BATCH as u32)
@@ -2223,44 +2379,63 @@ impl MongoStore {
                 .map_err(classify)?
                 .try_collect::<Vec<Document>>()
                 .await
-                .map_err(classify)?
-                .into_iter()
-                .filter_map(|doc| doc.get_str("_id").ok().map(str::to_owned))
-                .collect();
-            let Some(page_end) = candidates.last().cloned() else {
+                .map_err(classify)?;
+            let Some(last) = docs.last() else {
                 return Ok(total);
             };
-            last = Some(page_end);
+            let last_page = (docs.len() as i64) < PURGE_BATCH;
+            after = Some((
+                *last
+                    .get_datetime("created_at")
+                    .map_err(|_| StoreError::Corrupt("a blob has no `created_at`".into()))?,
+                last.get_str("_id")
+                    .map_err(|_| StoreError::Corrupt("a blob has no string `_id`".into()))?
+                    .to_owned(),
+            ));
+            let page: Vec<(String, String)> = docs
+                .iter()
+                .filter_map(|doc| {
+                    Some((
+                        doc.get_str("_id").ok()?.to_owned(),
+                        doc.get_str(BLOB_MARK).ok()?.to_owned(),
+                    ))
+                })
+                .collect();
             // Which of the page's digests does any run still name? `distinct` over the
             // `adam_run_blob_digest` index answers with one value per digest. A `find` returned
             // one row per *reference* instead (a digest shared by many runs is many rows), so
-            // a sweep read, and the client decoded, every reference in the database: the cost of
-            // a sweep grew with the references, not the page (nightly deep run, issue #784).
+            // a sweep read, and the client decoded, every reference in the database.
+            let ids: Vec<&str> = page.iter().map(|(id, _)| id.as_str()).collect();
             let referenced: HashSet<String> = self
-                .run_blobs
-                .distinct("digest", doc! { "digest": { "$in": candidates.clone() } })
-                .await
-                .map_err(classify)?
+                .ref_digests(doc! { "digest": { "$in": &ids } })
+                .await?
                 .into_iter()
-                .filter_map(|digest| match digest {
-                    Bson::String(digest) => Some(digest),
-                    _ => None,
-                })
                 .collect();
-            let doomed: Vec<String> = candidates
-                .iter()
-                .filter(|digest| !referenced.contains(*digest))
-                .cloned()
-                .collect();
+            let fenced = |wanted: bool| -> Vec<Document> {
+                page.iter()
+                    .filter(|(id, _)| referenced.contains(id) == wanted)
+                    .map(|(id, token)| doc! { "_id": id, BLOB_MARK: token })
+                    .collect()
+            };
+            let doomed = fenced(false);
             if !doomed.is_empty() {
                 let deleted = self
                     .blobs
-                    .delete_many(doc! { "_id": { "$in": doomed } })
+                    .delete_many(doc! { "$or": doomed })
                     .await
                     .map_err(classify)?;
                 total += deleted.deleted_count;
             }
-            if (candidates.len() as i64) < PURGE_BATCH {
+            // A candidate a run names is no candidate: clear it, unless it was re-tokened since
+            // the page was read (a reference may have gone in between).
+            let named = fenced(true);
+            if !named.is_empty() {
+                self.blobs
+                    .update_many(doc! { "$or": named }, doc! { "$unset": { BLOB_MARK: "" } })
+                    .await
+                    .map_err(classify)?;
+            }
+            if last_page {
                 return Ok(total);
             }
         }
@@ -4057,6 +4232,283 @@ mod body_loser_tests {
         assert_eq!(state, None, "state is never asked for");
         assert_eq!(head, Some(1));
         assert_eq!(head_version, Some(1));
+        clean(&store, &prefix).await;
+    }
+}
+
+#[cfg(test)]
+mod blob_sweep_tests {
+    use std::sync::Arc;
+
+    use mongodb::event::EventHandler;
+    use mongodb::event::command::CommandEvent;
+    use mongodb::options::ClientOptions;
+    use serde_json::json;
+
+    use super::*;
+
+    /// A store over its own collections whose client records every command it starts.
+    async fn recorded() -> Option<(MongoStore, String, Arc<adam_cell::Cell<Vec<Document>>>)> {
+        let uri = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI")?;
+        let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
+        let prefix = format!("sweep_{}_", &Uuid::new_v4().simple().to_string()[..12]);
+        let seen: Arc<adam_cell::Cell<Vec<Document>>> = Arc::default();
+        let recorder = seen.clone();
+        let mut options = ClientOptions::parse(&uri).await.expect("options");
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(started) = event {
+                recorder.with(|state| state.push(started.command));
+            }
+        }));
+        let client = Client::with_options(options).expect("client");
+        let store = MongoStore::new(client.database(&db))
+            .with_collection_prefix(&prefix)
+            .expect("prefix");
+        store.migrate().await.expect("migrate");
+        Some((store, prefix, seen))
+    }
+
+    async fn clean(store: &MongoStore, prefix: &str) {
+        for name in [
+            "runs", "journal", "push", "blob", "run_blob", "body", "meta",
+        ] {
+            let _ = store
+                .database()
+                .collection::<Document>(&format!("{prefix}{name}"))
+                .drop()
+                .await;
+        }
+    }
+
+    fn digest(n: u32) -> BlobId {
+        BlobId::from_hex(&format!("{n:064x}")).expect("a digest")
+    }
+
+    fn later() -> Timestamp {
+        now() + SignedDuration::from_secs(3600)
+    }
+
+    async fn marked(store: &MongoStore) -> u64 {
+        store
+            .blobs
+            .count_documents(doc! { BLOB_MARK: { "$exists": true } })
+            .await
+            .expect("count")
+    }
+
+    /// The point of the marker: a sweep reads the blobs that may be orphans, not every blob. After
+    /// one sweep has cleared the referenced blobs the next reads nothing (one `find`, no reference
+    /// check, no write), however many blobs are stored; releasing the references (a purge) makes
+    /// exactly those blobs candidates again.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_sweep_reads_only_the_candidates() {
+        let Some((store, prefix, seen)) = recorded().await else {
+            return;
+        };
+        let blobs: Vec<BlobId> = (0..40).map(digest).collect();
+        for blob in &blobs {
+            store.put_blob(blob, b"bytes").await.expect("put");
+        }
+        assert_eq!(marked(&store).await, 40, "a stored blob is a candidate");
+        let run = store
+            .create_run(NewRun::new("sweep-agent", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Done, json!({})).blobs(blobs[..30].to_vec()),
+            )
+            .await
+            .expect("commit");
+
+        assert_eq!(
+            store.purge_blobs(later()).await.expect("sweep"),
+            10,
+            "the ten blobs no run names went"
+        );
+        assert_eq!(marked(&store).await, 0, "the referenced blobs are cleared");
+        assert_eq!(store.blobs.count_documents(doc! {}).await.expect("n"), 30);
+
+        seen.with(|state| state.clear());
+        assert_eq!(store.purge_blobs(later()).await.expect("sweep"), 0);
+        let commands = seen.with(std::mem::take);
+        let names: Vec<&str> = commands
+            .iter()
+            .filter_map(|command| command.keys().next().map(String::as_str))
+            .filter(|name| !matches!(*name, "hello" | "isMaster" | "ismaster" | "ping"))
+            .collect();
+        assert_eq!(
+            names,
+            vec!["find"],
+            "a sweep with no candidate is one read of the candidates: no reference check, no write"
+        );
+        assert!(
+            commands.iter().any(|command| command.contains_key("hint")),
+            "the candidates are read through their own index"
+        );
+
+        // Releasing the references makes their blobs candidates, and only them.
+        assert_eq!(
+            store
+                .purge_finished("sweep-agent", later())
+                .await
+                .expect("purge"),
+            1
+        );
+        assert_eq!(store.blobs.count_documents(doc! {}).await.expect("n"), 0);
+        clean(&store, &prefix).await;
+    }
+
+    /// A blob a surviving run still names is never deleted, however it is marked: another run's
+    /// reference keeps it when one run is purged.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_shared_blob_survives_the_purge_of_one_run() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let (shared, own) = (digest(1), digest(2));
+        for blob in [&shared, &own] {
+            store.put_blob(blob, b"bytes").await.expect("put");
+        }
+        let finished = store
+            .create_run(NewRun::new("sweep-finished", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                finished.id,
+                finished.version,
+                RunUpdate::new(RunStatus::Done, json!({})).blobs(vec![shared.clone(), own.clone()]),
+            )
+            .await
+            .expect("commit");
+        let live = store
+            .create_run(NewRun::new("sweep-live", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                live.id,
+                live.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![shared.clone()]),
+            )
+            .await
+            .expect("commit");
+        assert_eq!(store.purge_blobs(later()).await.expect("sweep"), 0);
+
+        assert_eq!(
+            store
+                .purge_finished("sweep-finished", later())
+                .await
+                .expect("purge"),
+            1
+        );
+        assert!(store.blob_stored(&shared).await.expect("stored"));
+        assert!(!store.blob_stored(&own).await.expect("stored"));
+        // The shared blob is a candidate again (its reference went) and the sweep cleared it
+        // once more because the live run names it.
+        assert_eq!(marked(&store).await, 0);
+        clean(&store, &prefix).await;
+    }
+
+    /// A blob stored by version 5 has no marker; `migrate` marks it, so the first sweep examines it:
+    /// the referenced one is kept and cleared, the orphan is deleted.
+    #[tokio::test(flavor = "current_thread")]
+    async fn blobs_of_the_previous_schema_are_swept_after_migrate() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let (kept, orphan) = (digest(10), digest(11));
+        for blob in [&kept, &orphan] {
+            store.put_blob(blob, b"bytes").await.expect("put");
+        }
+        let run = store
+            .create_run(NewRun::new("sweep-legacy", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![kept.clone()]),
+            )
+            .await
+            .expect("commit");
+        // Make the database look as version 5 left it: no marker, an older version.
+        store
+            .blobs
+            .update_many(doc! {}, doc! { "$unset": { BLOB_MARK: "" } })
+            .await
+            .expect("unmark");
+        store
+            .meta
+            .update_one(
+                doc! { "_id": "schema_version" },
+                doc! { "$set": { "value": 5 } },
+            )
+            .await
+            .expect("version");
+        assert_eq!(
+            store.purge_blobs(later()).await.expect("sweep"),
+            0,
+            "an unmarked blob is invisible to the sweep: that is why migrate marks them"
+        );
+
+        store.migrate().await.expect("migrate");
+        assert_eq!(marked(&store).await, 2, "migrate marked both");
+        assert_eq!(store.purge_blobs(later()).await.expect("sweep"), 1);
+        assert!(store.blob_stored(&kept).await.expect("stored"));
+        assert!(!store.blob_stored(&orphan).await.expect("stored"));
+        assert_eq!(marked(&store).await, 0);
+        clean(&store, &prefix).await;
+    }
+
+    /// The sweep's delete is conditional on the token it read: a blob re-tokened in between (a
+    /// commit pinning it, a purge releasing it) is left for the next sweep.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_commit_pins_the_candidates_it_references() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(20);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let read = |store: &MongoStore| {
+            let store = store.clone();
+            async move {
+                store
+                    .blobs
+                    .find_one(doc! { "_id": digest(20).as_str() })
+                    .await
+                    .expect("find")
+                    .and_then(|doc| doc.get_str(BLOB_MARK).ok().map(str::to_owned))
+            }
+        };
+        let before = read(&store).await.expect("a candidate");
+        let run = store
+            .create_run(NewRun::new("sweep-pin", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect("commit");
+        let after = read(&store).await.expect("still a candidate");
+        assert_ne!(before, after, "the commit re-tokened the candidate");
+
+        // A delete fenced by the stale token removes nothing.
+        let stale = store
+            .blobs
+            .delete_many(doc! { "$or": [ { "_id": blob.as_str(), BLOB_MARK: &before } ] })
+            .await
+            .expect("delete");
+        assert_eq!(stale.deleted_count, 0);
+        assert!(store.blob_stored(&blob).await.expect("stored"));
         clean(&store, &prefix).await;
     }
 }
