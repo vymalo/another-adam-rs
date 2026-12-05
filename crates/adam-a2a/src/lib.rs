@@ -109,6 +109,10 @@ mod activation;
 #[cfg(feature = "server")]
 mod auth;
 mod backend;
+#[cfg(feature = "server")]
+pub mod call;
+#[cfg(feature = "server")]
+mod call_verify;
 mod card;
 #[cfg(feature = "server")]
 pub mod catalog;
@@ -117,6 +121,8 @@ mod docs;
 mod extensions;
 #[cfg(feature = "server")]
 mod handler;
+#[cfg(feature = "server")]
+pub mod identity;
 mod locale;
 #[cfg(feature = "test-util")]
 mod memory;
@@ -145,6 +151,10 @@ pub use auth::AuthConfig;
 pub use backend::{
     BackendError, Caller, DynTaskBackend, RESUME_METADATA_KEY, TaskBackend, TaskEvent, is_resume,
 };
+#[cfg(feature = "server")]
+pub use call::{CallVerifier, Signer, VerifiedCall};
+#[cfg(feature = "server")]
+pub use call_verify::RequestVerifier;
 pub use card::{AgentCardConfig, ExtendedCardConfig, ExtensionConfig, SkillConfig};
 pub use extensions::{
     A2UI_BASIC_CATALOG_V1_0, A2UI_EXTENSION_V1_0, A2UI_MEDIA_TYPE, ACCESS_TIER_EXTENSION,
@@ -157,6 +167,8 @@ pub use extensions::{
     UI_CATALOG_EXTENSION, UNKNOWN_REVISION, UPLOADS_EXTENSION, UPLOADS_INLINE_MAX_BYTES_CEILING,
     USAGE_EXTENSION, build_version, revision_of,
 };
+#[cfg(feature = "server")]
+pub use identity::{IdentityMode, IdentityPolicy};
 pub use locale::{LOCALE_MEMBER, Locale, MAX_LOCALE_BYTES, NotALocale};
 #[cfg(feature = "test-util")]
 pub use memory::{InMemoryBackend, InMemoryConfig};

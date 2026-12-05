@@ -61,6 +61,10 @@ pub struct ServerOptions {
     /// The public API catalogue at `/.well-known/api-catalog` ([`crate::catalog`], RFC 9727): public, for every method. `None`
     /// (the default): no such route, and the path asks for a credential like any unknown one.
     pub catalog: Option<crate::catalog::Catalog>,
+    /// The procedures of `schema/a2a.cstack` on `POST /rpc/{op_id}` (ADR 0108): on the compact signed wire only, checked by
+    /// the policy's [`CallVerifier`](crate::CallVerifier), the user decided by its `identity.mode` (ADR 0110). `None`: no
+    /// `/rpc` is served. The bearer token is not a credential on `/rpc`.
+    pub rpc: Option<crate::identity::IdentityPolicy>,
 }
 
 impl Default for ServerOptions {
@@ -72,6 +76,7 @@ impl Default for ServerOptions {
             docs: true,
             protected_routes: None,
             catalog: None,
+            rpc: None,
         }
     }
 }
@@ -112,6 +117,13 @@ impl ServerOptions {
     #[must_use]
     pub fn with_catalog(mut self, catalog: crate::catalog::Catalog) -> Self {
         self.catalog = Some(catalog);
+        self
+    }
+
+    /// Serve `POST /rpc/{op_id}` on the compact signed wire, with the check and the identity rule `identity` holds.
+    #[must_use]
+    pub fn with_signed_rpc(mut self, identity: crate::identity::IdentityPolicy) -> Self {
+        self.rpc = Some(identity);
         self
     }
 
@@ -224,6 +236,9 @@ impl A2aServer {
         if options.catalog.is_some() {
             authenticator = authenticator.with_public_catalog();
         }
+        if options.rpc.is_some() {
+            authenticator = authenticator.with_signed_rpc();
+        }
         let authenticator = Arc::new(authenticator);
 
         let declared: Arc<[String]> = card.extension_uris().into();
@@ -235,7 +250,9 @@ impl A2aServer {
         );
         // The procedures of `schema/a2a.cstack` (`POST /rpc/{op_id}`) over the same handler: a call gives the same
         // result on every binding (ADR 0108).
-        let procedures = crate::rpc::server::router(handler.clone(), Arc::new(agent_card.clone()));
+        let procedures = options.rpc.clone().map(|identity| {
+            crate::rpc::server::router(handler.clone(), Arc::new(agent_card.clone()), identity)
+        });
         // Both bindings over the same handler, each with the same layers: the extensions echoed,
         // malformed requests answered in the binding's own envelope, idle streams kept alive.
         let mut rpc = jsonrpc_router(handler.clone())
@@ -258,11 +275,13 @@ impl A2aServer {
         let mut router = Router::new()
             .merge(rpc)
             .merge(rest)
-            .merge(procedures)
             .merge(agent_card_router(Arc::new(StaticAgentCard::new(
                 agent_card,
             ))))
             .merge(Self::health_router());
+        if let Some(procedures) = procedures {
+            router = router.merge(procedures);
+        }
         if let Some(signer) = &options.card_signer {
             let jwks = Arc::new(signer.jwks());
             router = router.route(

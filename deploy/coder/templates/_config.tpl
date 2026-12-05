@@ -74,6 +74,8 @@ GIT_AUTHOR_EMAIL coder.git_author.email s
 GIT_AUTHOR_NAME coder.git_author.name s
 GIT_SANDBOX_SOCKET git_sandbox.socket s
 HOOKS_ALLOW_PROGRAMS hooks.allow_programs b
+IDENTITY_MODE identity.mode s
+IDENTITY_PROMPT_AUDIENCE identity.prompt_audience s
 LANGUAGE_SERVERS coder.language_servers.enabled s
 LANGUAGE_SERVERS_MAX coder.language_servers.max i
 LANGUAGE_SERVER_IDLE_SECS coder.language_servers.idle_secs i
@@ -174,6 +176,12 @@ SI_MEMORY memory.si s
 SI_MEMORY_DIR memory.si_dir s
 THREAD_TOOLS_MAX_CALL_SECS limits.thread_tools_max_call_secs i
 UPLOADS_INLINE_MAX_BYTES uploads.inline_max_bytes i
+VERIFY_IDP_KEY verify.idp_key s
+VERIFY_RECORDS_PREFIX verify.records_prefix s
+VERIFY_REDIS_CA_FILE verify.redis.ca_file s
+VERIFY_REDIS_CLUSTER verify.redis.cluster b
+VERIFY_REDIS_URL verify.redis.url s
+VERIFY_REPLAY_PREFIX verify.replay_prefix s
 WORKERS workers i
 WORKER_ID worker_id s
 WORKSPACE_PLACEMENT coder.workspace.placement s
@@ -314,6 +322,47 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
 {{- end }}
 {{- end -}}
 
+{{/*
+The check of a call on /rpc and who the user is (adam ADRs 0108 and 0110, values `verify` and `identity`): the identity provider's
+Redis (its URL from a Secret, never a value), the key that seals its records, the prefixes and the identity mode. Every role that
+serves A2A reads them, so both lists below include it. Nothing is rendered while `verify.enabled` is off: the agent then serves no /rpc.
+*/}}
+{{- define "coder.verifyEnv" -}}
+{{- if .Values.verify.enabled }}
+- name: VERIFY_REDIS_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.verify.redisUrlSecret.name }}
+      key: {{ .Values.verify.redisUrlSecret.key }}
+- name: VERIFY_IDP_KEY
+  value: {{ .Values.verify.idpKey | quote }}
+{{- if .Values.verify.cluster }}
+- name: VERIFY_REDIS_CLUSTER
+  value: "true"
+{{- end }}
+{{- with .Values.verify.caFile }}
+- name: VERIFY_REDIS_CA_FILE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.verify.recordsPrefix }}
+- name: VERIFY_RECORDS_PREFIX
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.verify.replayPrefix }}
+- name: VERIFY_REPLAY_PREFIX
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.identity.mode }}
+- name: IDENTITY_MODE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.identity.promptAudience }}
+- name: IDENTITY_PROMPT_AUDIENCE
+  value: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "coder.workerEnvRaw" -}}
 {{- $split := eq .Values.topology "split" -}}
 {{- $githubApp := include "coder.githubApp" . -}}
@@ -362,6 +411,9 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
   value: {{ . | quote }}
 {{- end }}
 {{- with (include "coder.leafEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
+{{- with (include "coder.verifyEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
 {{- if include "coder.runsWorkers" . }}
@@ -676,6 +728,9 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
   value: {{ . | quote }}
 {{- end }}
 {{- with (include "coder.leafEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
+{{- with (include "coder.verifyEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
 {{- with (include "coder.sessionEnv" . | trim) }}

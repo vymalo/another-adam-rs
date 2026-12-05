@@ -159,6 +159,12 @@ hooks:
   # the deployment's hook programs (ADR 0050, slices P2a and P2b): a JSON file with `programs`, each `{name, command, args?, env?, agents?, points?, deadlineMs?}`
   file: "/etc/adam/hooks.json"
 
+identity:
+  # `stamp` or `envelope`: who the user of a call is, below.
+  mode: "stamp"
+  # the origin a person's envelope names (the API origin their device signed for), such as `https://api.example.com`
+  prompt_audience: "https://api.example.com"
+
 leaf:
   # with `LEAF_SOURCE=files`: the PEM chain, leaf first
   chain_file: "/etc/adam/leaf/chain.pem"
@@ -388,6 +394,21 @@ uploads:
   # the largest file the agent sends inline (`uploads/v1`: a larger one asks the orchestrator for an upload slot), a whole number of bytes from 1 to 268435456 (256 MiB); set it to the orchestrator's `artifacts.maxFileBytes`
   inline_max_bytes: 60
 # lease identity: 1 to 128 of letters, digits, `.`, `_`, `-`, not starting with `.`
+verify:
+  # the Ed25519 public key that seals the records, 32 bytes in base64url.
+  idp_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  # where the identity provider writes its records and deny lists; the same prefix the edge reads.
+  records_prefix: "edge:"
+  redis:
+    # the PEM CA of a `rediss://` server under a private CA.
+    ca_file: "/etc/adam/verify/ca.pem"
+    # the URL is a seed node of a Redis cluster.
+    cluster: false
+    # the identity provider's Redis, `redis://` or `rediss://`
+    url: "${VERIFY_REDIS_URL}"
+  # where this process writes its replay claims and rate counters, so its Redis user writes only there.
+  replay_prefix: "agent:chat:"
+
 worker_id: "worker-0"
 # runs advanced concurrently.
 workers: 4

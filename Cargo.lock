@@ -1183,6 +1183,7 @@ dependencies = [
  "ciborium",
  "futures-util",
  "hex",
+ "redis",
  "ring",
  "schemars 1.2.2",
  "serde",
@@ -1277,6 +1278,7 @@ dependencies = [
  "adam-otel",
  "adam-plugin",
  "adam-postgres",
+ "adam-request-verify",
  "adam-runtime",
  "adam-schedule",
  "adam-store-mongodb",
@@ -1861,6 +1863,15 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+]
+
+[[package]]
+name = "backon"
+version = "1.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa51bf3329e243b4ceebb25fddaa797b3e2d225c733b215548ffd1fa99294d5d"
+dependencies = [
+ "fastrand",
 ]
 
 [[package]]
@@ -2543,6 +2554,12 @@ dependencies = [
  "url",
  "web-transport-quinn",
 ]
+
+[[package]]
+name = "crc16"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "338089f42c427b86394a5ee60ff321da23a5c89c9d89514c829687b26359fcff"
 
 [[package]]
 name = "crc32fast"
@@ -5548,15 +5565,21 @@ version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c85db9332bbc47e826283f0a6058d747c478ed2278976279cefd22154d541b98"
 dependencies = [
+ "arc-swap",
  "arcstr",
  "async-lock",
+ "backon",
  "bytes",
  "cfg-if",
  "combine",
+ "crc16",
+ "futures-channel",
  "futures-util",
  "itoa",
+ "log",
  "percent-encoding",
  "pin-project-lite",
+ "rand 0.10.3",
  "rustls",
  "rustls-native-certs",
  "ryu",

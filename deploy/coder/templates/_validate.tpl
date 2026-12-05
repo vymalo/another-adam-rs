@@ -543,6 +543,33 @@ from service.yaml, which every render contains, so they always run.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* verify and identity (adam ADRs 0108 and 0110): the check of a call on /rpc and who the user is. */ -}}
+{{- if not (kindIs "bool" .Values.verify.enabled) -}}
+{{- fail (printf "verify.enabled must be true or false, got %q" (toString .Values.verify.enabled)) -}}
+{{- end -}}
+{{- if .Values.verify.enabled -}}
+{{- if or (not .Values.verify.redisUrlSecret.name) (not .Values.verify.redisUrlSecret.key) -}}
+{{- fail "verify.enabled needs verify.redisUrlSecret.name and .key: the Secret and the key that hold VERIFY_REDIS_URL (a URL is never a value)" -}}
+{{- end -}}
+{{- if or (not (kindIs "string" .Values.verify.idpKey)) (not (trim .Values.verify.idpKey)) -}}
+{{- fail "verify.enabled needs verify.idpKey: the identity provider's Ed25519 public key that seals the records (base64url)" -}}
+{{- end -}}
+{{- if not (has .Values.identity.mode (list "" "stamp" "envelope")) -}}
+{{- fail (printf "identity.mode must be stamp or envelope (or empty for the binary's default, stamp), got %q" (toString .Values.identity.mode)) -}}
+{{- end -}}
+{{- if and (eq .Values.identity.mode "envelope") (not .Values.identity.promptAudience) -}}
+{{- fail "identity.mode=envelope needs identity.promptAudience: the origin the person's device signed for" -}}
+{{- end -}}
+{{- range $name := list "VERIFY_REDIS_URL" "VERIFY_IDP_KEY" "VERIFY_REDIS_CLUSTER" "VERIFY_REDIS_CA_FILE" "VERIFY_RECORDS_PREFIX" "VERIFY_REPLAY_PREFIX" "IDENTITY_MODE" "IDENTITY_PROMPT_AUDIENCE" -}}
+{{- if hasKey $.Values.config.extraEnv $name -}}
+{{- fail (printf "verify.enabled is set and config.extraEnv sets %s: set the verify and identity values (the chart renders these variables from them)" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- if or .Values.identity.mode .Values.identity.promptAudience .Values.verify.idpKey .Values.verify.caFile .Values.verify.recordsPrefix .Values.verify.replayPrefix .Values.verify.cluster -}}
+{{- fail "verify.enabled is off and a verify or identity value is set: turn verify.enabled on, or unset them (the agent serves no /rpc without it)" -}}
+{{- end -}}
+{{- end -}}
 {{- if and (eq $modelAuth "leaf") (not .Values.leaf.enabled) -}}
 {{- fail "config.modelAuth=leaf needs leaf.enabled=true: the process signs with a leaf it gets from the issuer (the coder exits 78 without a leaf source)" -}}
 {{- end -}}

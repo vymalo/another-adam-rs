@@ -417,6 +417,9 @@ pub struct ServiceConfig {
     /// `LEAF_SOURCE` and its settings, read by every role and every profile (ADR 0109): where the
     /// process gets the leaf it signs with. [`LeafConfig::None`](crate::LeafConfig::None) (the default) holds no leaf.
     pub leaf: crate::leaf::LeafConfig,
+    /// `VERIFY_REDIS_URL` and its settings, `IDENTITY_MODE` and `IDENTITY_PROMPT_AUDIENCE`, read by every role and every
+    /// profile (ADR 0108 and 0110): the check of a call on `/rpc` and who the user is. Without `VERIFY_REDIS_URL`, no `/rpc`.
+    pub rpc: crate::verify::RpcConfig,
 }
 
 impl std::fmt::Debug for ServiceConfig {
@@ -440,6 +443,7 @@ impl std::fmt::Debug for ServiceConfig {
             .field("sessions", &self.sessions)
             .field("prompt_statement", &self.prompt_statement)
             .field("leaf", &self.leaf)
+            .field("rpc", &self.rpc)
             .field("hooks", &self.hooks.programs().len())
             .finish()
     }
@@ -569,6 +573,7 @@ impl ServiceConfig {
             // ADR 0109): the card lists `prompt-statement/v1` for either.
             prompt_statement: is_injector(lookup) || is_leaf(lookup),
             leaf: crate::leaf::LeafConfig::parse(lookup, problems),
+            rpc: crate::verify::RpcConfig::parse(lookup, problems),
         };
         // Every role reads the names of the retired signing settings and refuses them.
         check_retired_settings(lookup, problems);

@@ -1,61 +1,51 @@
 //! ADR 0108, slice W1: every A2A call gives the same result over `/rpc` (the generated client) and over the HTTP+JSON
 //! binding (the official client), and a refusal is the same refusal.
 //!
-//! The server is the real router over `InMemoryBackend`, with the bearer check as before: this slice puts the
-//! procedures on the router, the signed wire comes in the next one.
+//! The server is the real router over `InMemoryBackend`. The HTTP+JSON binding is reached with the bearer token; `/rpc` is
+//! reached on the signed wire, by a leaf of kind `orchestrator` that stamps the person the bearer token stands for.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
 mod support;
-
-use std::sync::Arc;
 
 use a2a::{
     CancelTaskRequest, ListTasksRequest, Message, Part, Role, SendMessageResponse, StreamResponse,
     SubscribeToTaskRequest, Task, TaskState,
 };
+use adam_a2a::IdentityMode;
 use adam_a2a::rpc::client::schema::{self, procedures};
 use adam_a2a::rpc::convert;
-use async_trait::async_trait;
-use cratestack::client_rust::{
-    AuthorizationRequest, CborCodec, ClientConfig, ClientError, CratestackClient, RequestAuthorizer,
-};
 use futures::StreamExt;
 use serde_json::{Value, json};
+use support::signed::{Idp, now, signing_client};
 use support::{
     OTHER_TOKEN, Setup, TOKEN, TestServer, Webhook, local_push, send, stream_label, task_of,
     wait_for_state,
 };
 
-/// Puts the bearer token on every call of the generated client.
-struct Bearer(&'static str);
-
-#[async_trait]
-impl RequestAuthorizer for Bearer {
-    async fn authorize(
-        &self,
-        _request: &AuthorizationRequest,
-    ) -> Result<Vec<(String, String)>, ClientError> {
-        Ok(vec![(
-            "authorization".to_owned(),
-            format!("Bearer {}", self.0),
-        )])
-    }
+/// A server whose `/rpc` is on the signed wire (stamp mode), and the orchestrator's client for it.
+async fn started(setup: Setup) -> (TestServer, schema::client::Client) {
+    let idp = Idp::new();
+    let server = TestServer::start(Setup {
+        rpc: Some(idp.policy(IdentityMode::Stamp)),
+        ..setup
+    })
+    .await;
+    let holder = idp.leaf("orchestrator", "orchestrator", "chat").await;
+    let client = signing_client(&server.base(), holder);
+    (server, client)
 }
 
-fn rpc(server: &TestServer, token: &'static str) -> schema::client::Client {
-    let base = format!("{}/", server.base()).parse().unwrap();
-    let runtime = CratestackClient::new(ClientConfig::new(base), CborCodec)
-        .with_request_authorizer(Arc::new(Bearer(token)));
-    schema::client::Client::new(runtime)
-}
+/// The bearer subject of `TOKEN` and `OTHER_TOKEN`: the REST client's person, which the orchestrator stamps for `/rpc`.
+const PERSON: &str = "token-0";
+const OTHER_PERSON: &str = "token-1";
 
-fn stamp() -> Value {
-    json!({"sub": "ignored-in-this-slice", "device": "d", "kind": "web"})
-}
-
-/// An input of the schema from the SDK's request and what every call carries.
-fn input<S: serde::de::DeserializeOwned>(request: &impl serde::Serialize) -> S {
-    let call = json!({"caller": stamp(), "thread": "thread-1", "iat": 1_800_000_000});
+/// An input of the schema from the SDK's request and what every call carries, for the person `sub`.
+fn input_as<S: serde::de::DeserializeOwned>(request: &impl serde::Serialize, sub: &str) -> S {
+    let call = json!({
+        "caller": {"sub": sub, "device": "d", "kind": "web"},
+        "thread": "thread-1",
+        "iat": now(),
+    });
     convert::input(request, call.as_object().unwrap().clone()).unwrap()
 }
 
@@ -65,8 +55,12 @@ fn sdk<R: serde::de::DeserializeOwned>(result: &impl serde::Serialize) -> R {
 }
 
 fn task_args<A: serde::de::DeserializeOwned>(request: &impl serde::Serialize) -> A {
+    task_args_as(request, PERSON)
+}
+
+fn task_args_as<A: serde::de::DeserializeOwned>(request: &impl serde::Serialize, sub: &str) -> A {
     serde_json::from_value(
-        json!({ "args": serde_json::to_value(input::<Value>(request)).unwrap() }),
+        json!({ "args": serde_json::to_value(input_as::<Value>(request, sub)).unwrap() }),
     )
     .unwrap()
 }
@@ -97,9 +91,8 @@ async fn rpc_send(client: &schema::client::Client, text: &str, context: Option<&
 
 #[tokio::test]
 async fn send_get_list_and_cancel_give_the_same_result_on_both_bindings() {
-    let server = TestServer::start(Setup::default()).await;
+    let (server, rpc_client) = started(Setup::default()).await;
     let (rest, _) = server.rest_client(Some(TOKEN)).await;
-    let rpc_client = rpc(&server, TOKEN);
 
     // SendMessage: the same message, one task each; the tasks are the same but for their ids.
     let by_rest = task_of(rest.send_message(&send("hello", None)).await.unwrap());
@@ -163,9 +156,8 @@ async fn send_get_list_and_cancel_give_the_same_result_on_both_bindings() {
 
 #[tokio::test]
 async fn the_streams_give_the_same_events_on_both_bindings() {
-    let server = TestServer::start(Setup::default()).await;
+    let (server, rpc_client) = started(Setup::default()).await;
     let (rest, _) = server.rest_client(Some(TOKEN)).await;
-    let rpc_client = rpc(&server, TOKEN);
 
     // SendStreamingMessage.
     let request = send("stream me", None);
@@ -221,13 +213,12 @@ async fn the_streams_give_the_same_events_on_both_bindings() {
 async fn the_push_configs_give_the_same_result_on_both_bindings() {
     let hook = Webhook::start().await;
     let (push, _store) = local_push(&[&hook]);
-    let server = TestServer::start(Setup {
+    let (server, rpc_client) = started(Setup {
         push: Some(push),
         ..Setup::default()
     })
     .await;
     let (rest, _) = server.rest_client(Some(TOKEN)).await;
-    let rpc_client = rpc(&server, TOKEN);
     let held = task_of(rest.send_message(&send("hold", None)).await.unwrap());
 
     let config = |id: &str| a2a::TaskPushNotificationConfig {
@@ -312,19 +303,18 @@ fn task_args_of<A: serde::de::DeserializeOwned>(
     _task: &str,
     config: &a2a::TaskPushNotificationConfig,
 ) -> A {
-    let call = json!({"caller": stamp(), "thread": "thread-1", "iat": 1_800_000_000, "extensions": [], "config": config});
+    let call = json!({"caller": {"sub": PERSON, "device": "d", "kind": "web"}, "thread": "thread-1", "iat": now(), "extensions": [], "config": config});
     serde_json::from_value(json!({ "args": call })).unwrap()
 }
 
 #[tokio::test]
 async fn the_card_is_the_same_on_both_bindings() {
-    let server = TestServer::start(Setup {
+    let (server, rpc_client) = started(Setup {
         extended: Some(adam_a2a::ExtendedCardConfig::new().with_description("The longer story")),
         ..Setup::default()
     })
     .await;
     let (rest, _) = server.rest_client(Some(TOKEN)).await;
-    let rpc_client = rpc(&server, TOKEN);
     let request = a2a::GetExtendedAgentCardRequest { tenant: None };
     let args: procedures::get_agent_card::Args = task_args(&request);
     let by_rpc = rpc_client.procedures().get_agent_card(&args).await.unwrap();
@@ -334,9 +324,9 @@ async fn the_card_is_the_same_on_both_bindings() {
     assert_eq!(card.description, "The longer story");
 
     // Without an extended card the agent's card is the public one.
-    let plain = TestServer::start(Setup::default()).await;
+    let (_plain, plain_client) = started(Setup::default()).await;
     let args: procedures::get_agent_card::Args = task_args(&request);
-    let by_rpc = rpc(&plain, TOKEN)
+    let by_rpc = plain_client
         .procedures()
         .get_agent_card(&args)
         .await
@@ -348,21 +338,24 @@ async fn the_card_is_the_same_on_both_bindings() {
 
 #[tokio::test]
 async fn a_refusal_is_the_same_refusal_on_both_bindings() {
-    let server = TestServer::start(Setup::default()).await;
+    let (server, rpc_client) = started(Setup::default()).await;
     let (rest, _) = server.rest_client(Some(TOKEN)).await;
     let (other_rest, _) = server.rest_client(Some(OTHER_TOKEN)).await;
-    let rpc_client = rpc(&server, TOKEN);
-    let other_rpc = rpc(&server, OTHER_TOKEN);
     let task = task_of(rest.send_message(&send("hello", None)).await.unwrap());
 
     // A task of another caller is not found, whichever binding asks, and the person is the bearer's.
     let request = support::get(&task.id);
     let args: procedures::get_task::Args = task_args(&request);
+    let other_args: procedures::get_task::Args = task_args_as(&request, OTHER_PERSON);
     assert_eq!(
         other_rest.get_task(&request).await.unwrap_err().code,
         a2a::error_code::TASK_NOT_FOUND
     );
-    let err = other_rpc.procedures().get_task(&args).await.unwrap_err();
+    let err = rpc_client
+        .procedures()
+        .get_task(&other_args)
+        .await
+        .unwrap_err();
     assert!(
         format!("{err:?}").contains("not found")
             || format!("{err:?}").to_lowercase().contains("notfound"),
@@ -387,12 +380,4 @@ async fn a_refusal_is_the_same_refusal_on_both_bindings() {
     agent.message = Message::new(Role::Agent, vec![Part::text("x")]);
     let args: procedures::send_message::Args = task_args(&agent);
     assert!(rpc_client.procedures().send_message(&args).await.is_err());
-
-    // A call with no bearer token never reaches a procedure.
-    let anonymous = {
-        let base = format!("{}/", server.base()).parse().unwrap();
-        schema::client::Client::new(CratestackClient::new(ClientConfig::new(base), CborCodec))
-    };
-    let args: procedures::get_task::Args = task_args(&request);
-    assert!(anonymous.procedures().get_task(&args).await.is_err());
 }
