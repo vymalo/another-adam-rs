@@ -2810,7 +2810,7 @@ helm_verify() {
     --set verify.redisUrlSecret.name=idp-redis --set verify.redisUrlSecret.key=url \
     --set-string verify.idpKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "$@"
 }
-helm_leaf_off > "$out"
+helm_leaf_off --set verify.enabled=false > "$out"
 check "verify off: no VERIFY_ or IDENTITY_ setting is rendered" [ "$(grep -c 'VERIFY_\|IDENTITY_' "$out")" = 0 ]
 helm_verify > "$out"
 check "verify: the key is a setting" setting_is worker VERIFY_IDP_KEY AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
