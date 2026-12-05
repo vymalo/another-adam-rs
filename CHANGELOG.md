@@ -1,5 +1,67 @@
 # Changelog
 
+## [0.17.0](https://github.com/vymalo/another-adam-rs/compare/v0.16.0...v0.17.0) (2026-12-05)
+
+
+### ⚠ BREAKING CHANGES
+
+* **adam-service:** every profile holds its own leaf in memory and signs its model calls with it (ADR 0109) ([#805](https://github.com/vymalo/another-adam-rs/issues/805))
+* **adam-agent:** the `adam-coder` binary no longer exists. Run `adam-agent` with `ADAM_PROFILE=coder`. Settings of the coder are exit 78 under the `chat` profile and the reverse.
+* **memory:** Evidence gains a required method, forget, so an implementer outside this repository must add it.
+* **memory:** PromotionSettings::unbuilt is removed, and adam_coder::serve no longer refuses MEMORY_PROMOTION.
+* **memory:** SiMemory and Memory each gain a required method, forget, so an implementer outside this repository must add it.
+
+### Features
+
+* **adam-a2a:** the A2A methods as CrateStack procedures on /rpc, a generated client and a signing transport (ADR 0108, W1) ([#808](https://github.com/vymalo/another-adam-rs/issues/808)) ([fe6c2fc](https://github.com/vymalo/another-adam-rs/commit/fe6c2fc1c38c8c8ea556f30b6c9b61e12aaa79e9))
+* **adam-agent:** one binary with profiles, adam-coder merges in as ADAM_PROFILE=coder (ADR 0109) ([#802](https://github.com/vymalo/another-adam-rs/issues/802)) ([03723bf](https://github.com/vymalo/another-adam-rs/commit/03723bf0049641b7935258d7563ae4adccbe7833))
+* **adam-mcp:** trust a private CA for MCP servers and the thread tools (MCP_CA_FILE) ([#804](https://github.com/vymalo/another-adam-rs/issues/804)) ([a2f5c7f](https://github.com/vymalo/another-adam-rs/commit/a2f5c7ff670bcae4cf597716edbd16a8d362df5f))
+* **adam-service:** every profile holds its own leaf in memory and signs its model calls with it (ADR 0109) ([#805](https://github.com/vymalo/another-adam-rs/issues/805)) ([791bf94](https://github.com/vymalo/another-adam-rs/commit/791bf9420ef384212e9c4124c60d6324eceb0175))
+* **memory:** durable evidence adapters for PostgreSQL, MongoDB and Redis ([#793](https://github.com/vymalo/another-adam-rs/issues/793)) ([d1f70d9](https://github.com/vymalo/another-adam-rs/commit/d1f70d9f68f58ddaf69d923816a8e26593ea47fc))
+* **memory:** forget an L1 problem or an L2 lesson through the port ([#788](https://github.com/vymalo/another-adam-rs/issues/788)) ([f8e0246](https://github.com/vymalo/another-adam-rs/commit/f8e024669bb95a3508a4ac18bde298f7dc0fb231))
+* **memory:** forgetting leaves a tombstone, so a forgotten lesson is not promoted again ([#794](https://github.com/vymalo/another-adam-rs/issues/794)) ([7549ac1](https://github.com/vymalo/another-adam-rs/commit/7549ac16d3663370862d2ec7f7df6933ebf13e1d))
+* **memory:** L1 is on by default for adam-agent and adam-coder ([#787](https://github.com/vymalo/another-adam-rs/issues/787)) ([a662ef8](https://github.com/vymalo/another-adam-rs/commit/a662ef878b24aee0e9a8177847b2694015c57207))
+* **memory:** the promotion pass files its evidence in the store MEMORY_URL names ([#801](https://github.com/vymalo/another-adam-rs/issues/801)) ([6a0baa8](https://github.com/vymalo/another-adam-rs/commit/6a0baa8b8ab9cca09602aa7d0937e3a24fb755dd))
+* **memory:** wire the promotion pass into adam-agent and adam-coder, off by default ([#790](https://github.com/vymalo/another-adam-rs/issues/790)) ([cb6ac33](https://github.com/vymalo/another-adam-rs/commit/cb6ac3360484c9b62ec96dfb7b1b594b6810b8bc))
+
+
+### Bug Fixes
+
+* **adam-runtime:** an agent's own failure keeps its findings, and the refusal goldens are cut as errors now are ([#807](https://github.com/vymalo/another-adam-rs/issues/807)) ([8c1ed7c](https://github.com/vymalo/another-adam-rs/commit/8c1ed7c4a98042a22a683572e12e5774f7cc0187))
+* **adam-store-mongodb:** sweep only the blobs that may be orphans, and fence commits against the sweep ([#806](https://github.com/vymalo/another-adam-rs/issues/806)) ([75e05fd](https://github.com/vymalo/another-adam-rs/commit/75e05fda359df1dbc537e1ba5e71f657f963eb1b))
+* **docker:** leave WORKSPACE_ROOT out of the image environment; regenerate the config schemas ([#803](https://github.com/vymalo/another-adam-rs/issues/803)) ([8f53942](https://github.com/vymalo/another-adam-rs/commit/8f53942eef53fa2242fc23384af6c7f8ac51be69))
+* **memory:** the shipped chat example keeps no memory, and the binary tests expect L1 on elsewhere ([#799](https://github.com/vymalo/another-adam-rs/issues/799)) ([6c80983](https://github.com/vymalo/another-adam-rs/commit/6c80983e85a6006d44c6351224fc0299a6014f97))
+* **store-mongodb:** read digests, not references, in the blob sweep; deep gets an hour ([#798](https://github.com/vymalo/another-adam-rs/issues/798)) ([c3f0b71](https://github.com/vymalo/another-adam-rs/commit/c3f0b712327119d3b38f535f3ebd0709f54edda7))
+
+
+### Documentation
+
+* **roadmap:** name the open question of which L1 problems the promotion pass reads ([#796](https://github.com/vymalo/another-adam-rs/issues/796)) ([44fbe64](https://github.com/vymalo/another-adam-rs/commit/44fbe64e0d047aa14028012a46546cedf5f747a1))
+
+
+### Tests
+
+* **compose:** carry the scratch project's name in the mock's response ids ([#800](https://github.com/vymalo/another-adam-rs/issues/800)) ([2f97fd9](https://github.com/vymalo/another-adam-rs/commit/2f97fd98cb8b19cc40dac44e188917e45917cfba))
+* fix three stale tests that have kept main red, and cover a 429 on a chained call ([#797](https://github.com/vymalo/another-adam-rs/issues/797)) ([a015f2e](https://github.com/vymalo/another-adam-rs/commit/a015f2e22addba7327fed17ba961e7f2742cfa69))
+* **store-mongodb:** run the forget and empty-audience cases against MongoDB ([#792](https://github.com/vymalo/another-adam-rs/issues/792)) ([ce7d695](https://github.com/vymalo/another-adam-rs/commit/ce7d695d7b08e4d572f9574d0a7de9ae94977efe))
+* **store-sqlite:** spike the local code index's FTS5 on the bundled SQLite ([#791](https://github.com/vymalo/another-adam-rs/issues/791)) ([7666106](https://github.com/vymalo/another-adam-rs/commit/76661067851eec720d2dc738ad69e536a4b98a33))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-6a0baa8 ([102b041](https://github.com/vymalo/another-adam-rs/commit/102b0415b3724acd82cb30eb7799687d0eef3efc))
+* **deploy:** bump coder to sha-6c80983 ([7f52f67](https://github.com/vymalo/another-adam-rs/commit/7f52f6726a5b431a319372683186aea3095201ad))
+* **deploy:** bump coder to sha-75e05fd ([4bf9726](https://github.com/vymalo/another-adam-rs/commit/4bf972645ef926aec4b659963cdc269f37f8e7d2))
+* **deploy:** bump coder to sha-791bf94 ([0f3e170](https://github.com/vymalo/another-adam-rs/commit/0f3e170fdc7437dc682d14bbdeabb22f919904ab))
+* **deploy:** bump coder to sha-807a045 ([5c3824f](https://github.com/vymalo/another-adam-rs/commit/5c3824f7408a892beb1dd2ebc45082f029938844))
+* **deploy:** bump coder to sha-8f53942 ([0b4851d](https://github.com/vymalo/another-adam-rs/commit/0b4851d46486409bc3c9bcf9c1d110e80ca5863f))
+* **deploy:** bump coder to sha-a2f5c7f ([27835d7](https://github.com/vymalo/another-adam-rs/commit/27835d748b6ac6946c37e9722a6b3ec8f27153ed))
+* **deploy:** bump coder to sha-a662ef8 ([3ad8897](https://github.com/vymalo/another-adam-rs/commit/3ad8897970660129b3aa3fc62b5b98d7384a62cb))
+* **deploy:** bump coder to sha-c3f0b71 ([b5b3f4a](https://github.com/vymalo/another-adam-rs/commit/b5b3f4a6013a23e346a627e8f5089ab32c657acf))
+* **deploy:** bump coder to sha-c8999f7 ([5ddbfef](https://github.com/vymalo/another-adam-rs/commit/5ddbfef3153011676260ebf6fcc5380e4b35eb80))
+* **deploy:** bump coder to sha-cb6ac33 ([5f02750](https://github.com/vymalo/another-adam-rs/commit/5f02750b2ca1942a679d74627038004c36a03855))
+* **deploy:** bump coder to sha-d1f70d9 ([b210923](https://github.com/vymalo/another-adam-rs/commit/b210923c202814501c96ca5b70cc34ea4c399d90))
+
 ## [0.16.0](https://github.com/vymalo/another-adam-rs/compare/v0.15.0...v0.16.0) (2026-12-05)
 
 
