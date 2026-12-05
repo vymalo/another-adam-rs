@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-6a0baa8
+  tag: sha-8f53942
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -66,12 +66,13 @@ config:
   # The URL is not a credential and still shows in the pod's environment and the startup log.
   modelBaseUrlFromSecret: false
   # MODEL_AUTH: how the workers authenticate to the model. Empty (default): nothing is rendered, and the
-  # binary's own default, `key`, sends MODEL_API_KEY. `key` renders it explicitly; `device` signs in to an
+  # binary's own default sends MODEL_API_KEY (`key`), or signs with the leaf when `leaf.enabled`. `key` renders it explicitly; `device` signs in to an
   # OAuth 2.0 issuer with the device grant, and MODEL_OAUTH_ISSUER, MODEL_OAUTH_CLIENT_ID and
   # MODEL_OAUTH_SCOPE come from config.extraEnv (the chart has no value for them; the first two are
   # required on the workers, and the chart refuses `device` without them); `injector` (ADR 0067) sends X-Run-Id
   # and no Authorization, for an injector in front of the model that adds the run's credential, and, on the
-  # workers, refuses any MODEL_OAUTH_* beside it (exit 78). With `device` or `injector`, MODEL_API_KEY must be
+  # workers, refuses any MODEL_OAUTH_* beside it (exit 78); `leaf` (ADR 0109) signs each call with the process's own
+  # leaf and needs `leaf.enabled`. With `device`, `injector` or `leaf`, MODEL_API_KEY must be
   # empty: the ExternalSecret still creates the key, so set that property's value in AWS to an empty string
   # (the chart cannot read it; NOTES.txt says so). MODEL_CA_FILE is not modelled yet (ADR 0067 decision 9: the
   # first cut is plain HTTP). Roles that run workers only; a control plane renders none.
@@ -293,6 +294,22 @@ otel:
   serviceName: ""
 
 # The access tiers a person may pick for each message (access-tier/v1, ADR 0036). Every role.
+# The process's own signing leaf (adam ADR 0109). Off by default, so a render without it does not move. On: the pod
+# projects a service-account token for the issuer (audience `leaf.audience`, 600 s, rotated by the kubelet) at
+# /var/run/secrets/another/issuer/token, the coder gets LEAF_SOURCE=issuer, LEAF_ISSUER_URL, LEAF_ISSUER_AUDIENCE and
+# LEAF_TOKEN_PATH, makes its key in memory, asks the issuer for a leaf, and signs its model calls with it
+# (MODEL_AUTH=leaf, the binary's default with a leaf source). Readiness follows the leaf: the readiness probe is
+# GET /readyz, which is 503 until the first leaf and again when the last one ended; liveness and startup stay on
+# /healthz. With the leaf, MODEL_API_KEY must be empty (set that property's value in AWS to an empty string) unless
+# config.modelAuth=key, and the injector and the device grant are other modes. automountServiceAccountToken stays
+# false: the projected token is a volume of its own, mounted in the coder container alone.
+leaf:
+  enabled: false
+  # The issuer's in-cluster address, an absolute http or https URL. Required when enabled: the chart names no default.
+  issuerUrl: ""
+  # The issuer's name, the audience of the projected token.
+  audience: another-idp
+
 accessTiers:
   # The highest tier the deployment allows (MAX_ACCESS_TIER): plan, edits, auto or bypass. The card
   # lists the tiers up to it, a message that names a higher one is refused, and the tools check it

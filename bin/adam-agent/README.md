@@ -99,13 +99,29 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
 * A **control plane** serves the card and starts runs, which needs no tools, so it connects no server and
   validates no MCP variable; only `all` and `worker` do.
 
-## The person signs, not the binary
+## Signing: the process's own leaf, and the person's envelope
 
-`adam-agent` signs no model call. The binary exits 78 on any `TURN_*` or `RUN_CERT_*` setting (env, or `signing.turn.*` and
-`run_cert.*` in the file), naming it. With `MODEL_AUTH=injector`, every model call carries the person's
-`Prompt-User-Signature` and `Prompt-Binding` from the message's `prompt-statement/v1` entry
-([the calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#model-calls-carry-the-persons-signature-not-adams)).
-`tests/config_table.rs` proves the refusal on every role (`a_retired_signing_setting_is_refused_on_every_role`).
+Every profile (`chat` and `coder`) holds a signing leaf of its own when `LEAF_SOURCE` is `issuer` or `files` (ADR 0109).
+The key is made in memory at start and never written to disk or to the environment; the process is made non-dumpable
+first thing in `main` (the result is logged once the logger exists). `LEAF_SOURCE=none`, the default, holds no leaf, for
+a local run. The settings, the readiness route and the wire are on
+[the signing page](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-processs-own-leaf-and-the-signature-of-a-model-call).
+
+* **Readiness.** `GET /readyz` is 503 until the first leaf and again once the last one ended, 200 between; `/healthz` stays
+  liveness. With no leaf source it is 200.
+* **`MODEL_AUTH=leaf`**, the default with a leaf source, signs the body of each model call in process: one signed message
+  up to 4,096 bytes, else a signed stream with a `Stream-Header`; the claims carry the method and the request's path;
+  the call is valid for 60 s. No key and no bearer is sent, and `X-Run-Id`, `Prompt-User-Signature` and `Prompt-Binding`
+  pass unchanged. A process with no valid leaf fails the call with a transient error and sends nothing. `key`, `device`
+  and `injector` stay as other modes. `MODEL_AUTH=leaf` without a leaf source is exit 78.
+* **The person's envelope** still says who pays: every model call carries the person's `Prompt-User-Signature` and
+  `Prompt-Binding` from the message's `prompt-statement/v1` entry
+  ([the calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)).
+* The binary exits 78 on any `TURN_*` or `RUN_CERT_*` setting (env, or `signing.turn.*` and `run_cert.*` in the file),
+  naming it. `tests/config_table.rs` proves the refusal on every role (`a_retired_signing_setting_is_refused_on_every_role`).
+* Tests: `crates/adam-service/tests/leaf_signing.rs` (readiness before and after the first leaf, no key on disk or in the
+  environment, a signed message and a signed stream that verify with `adam-cose-stream`, an expired leaf sends nothing)
+  and `tests/leaf_config.rs` (`MODEL_AUTH=leaf` without a leaf source is exit 78).
 
 ## The process
 

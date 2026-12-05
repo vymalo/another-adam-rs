@@ -21,11 +21,42 @@ problem (exit 78). [ADR 0030](https://github.com/vymalo/another-adam-rs/blob/1b3
 | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file) holding `base_url`, `apis`, `catalogs` and `max_age_secs`; without it the A2A endpoint is listed at the origin of `PUBLIC_URL` | unset |
 | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` (or `0`) turns them off | `true` |
 
-### Model calls carry the person's signature, not adam's
+### The process's own leaf and the signature of a model call
 
-adam does not sign model calls, and no variable turns signing on (the owner's decision of 2026-12-03). The person's
-device signs each prompt; the agent passes that signature to the model gateway on every model call of the run, byte
-for byte, as two headers beside `X-Run-Id` (which is for correlation only):
+Every profile can hold a signing leaf of its own (ADR 0109): a key made in memory at start, never written to disk or to
+the environment, and a short certificate for it. The process is not dumpable (`PR_SET_DUMPABLE` 0, first thing in
+`main`, logged), so a command run by the process cannot read the key. `LEAF_SOURCE` says where the leaf comes from. The
+settings are shared by both profiles and read by every role.
+
+| Variable | What it does | Default |
+|---|---|---|
+| `LEAF_SOURCE` | `issuer`: a CSR and the pod's projected service-account token go to the deployment's issuer (`leaf/v1`), and a new key and leaf are asked for at two thirds of each leaf's life. `files`: a PEM chain and its PKCS#8 key from files, for tests and for operators with their own tooling. `none`: no leaf, nothing is signed, readiness depends on no leaf. Any other word is exit 78 | `none` |
+| `LEAF_ISSUER_URL` | with `issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL. Without it, exit 78. Set with another source, exit 78 | unset (required with `issuer`) |
+| `LEAF_ISSUER_AUDIENCE` | with `issuer`: the issuer's name, the audience of the projected token | `another-idp` |
+| `LEAF_TOKEN_PATH` | with `issuer`: where the kubelet projects the token; read at every request, because it rotates | `/var/run/secrets/another/issuer/token` |
+| `LEAF_CHAIN_FILE`, `LEAF_KEY_FILE` | with `files`: the PEM chain, leaf first, and the leaf's PKCS#8 PEM key; read again at each renewal. Without them, exit 78. Set with another source, exit 78 | unset (required with `files`) |
+
+`none` is the default because a local run has no issuer and the issuer's address has no safe default. The chart sets
+`issuer`. Where a deployment holds a leaf, the default of `MODEL_AUTH` is `leaf`.
+
+**Readiness follows the leaf.** `GET /readyz` answers 200 while the process holds a leaf that has not ended, and 503
+before the first leaf and after the last one ended (the process stops signing then). The route is public and is on the
+listener of `/healthz`, which stays liveness. With `LEAF_SOURCE=none`, `/readyz` answers 200.
+
+**`MODEL_AUTH=leaf`.** Each model call is signed in process with the current leaf, on the compact signed wire of
+`adam-cose-stream` (`application/vnd.another.cose+cbor-seq; v=1`). The claims name the method, the request's path
+(without the query) and the body's content type (`application/json`); `exp` is 60 s from the signature and never past
+the leaf's end. A body of at most 4,096 bytes is one signed message. A larger body is a signed stream of 16 KiB
+chunks, and the request carries `Stream-Header`, the base64url of the head. A call is signed again at each attempt,
+with a new nonce. No key and no bearer is sent. `X-Run-Id`, `Prompt-User-Signature` and `Prompt-Binding` are sent
+unchanged beside the signature. With no valid leaf the call fails with a transient error and nothing is sent. The
+gateway's refusals park the run as they do for the injector (`missing_identity` and `signature_refused` on a timer,
+`prompt_expired` until the person's next message).
+
+### The person's signature
+
+The person's device signs each prompt; the agent passes that signature to the model gateway on every model call of the
+run, byte for byte, as two headers beside `X-Run-Id`:
 
 | Header | Content |
 |---|---|
@@ -36,13 +67,15 @@ The agent checks only their shape. The gateway recomputes the payload from the b
 signature. A newer message of the run brings a new pair that replaces the old one. A run with no pair sends neither
 header, and the gateway refuses the call. The gateway's refusals map to a run state: `prompt_expired` parks the run
 until the person's next message, `prompt_signature_invalid` and `prompt_signature_required` do not park it
-([the gateway page](02-the-model-gateway.md), [the extension](../extensions.md)).
+([the gateway page](02-the-model-gateway.md), [the extension](../extensions.md)). The card lists
+`prompt-statement/v1` with `MODEL_AUTH=injector` and with `MODEL_AUTH=leaf`. The leaf alone bills no one: the person's
+envelope still says who pays.
 
 **Retired settings.** These are exit 78 on every role, from the environment or from `adam.yaml`, with a line that
 names the setting: every `TURN_*` variable (`TURN_SIGNING_KEY_FILE`, `TURN_SIGNING_KEY_ID`, `TURN_VERIFY_KEYS_FILE`),
 every `RUN_CERT_*` variable (`RUN_CERT_ISSUER` and the rest), and their file keys `signing.turn.*` and `run_cert.*`.
-The `coder-signed` image and the `run-signer` sidecar are gone. A deployment that sets one removes it. The card's key
-(`A2A_CARD_SIGNING_*`) is a different thing and stays.
+The `coder-signed` image and the `run-signer` sidecar are gone. A deployment that sets one removes it and sets
+`LEAF_SOURCE`. The card's key (`A2A_CARD_SIGNING_*`) is a different thing and stays.
 
 ## Traces (`adam-otel`)
 

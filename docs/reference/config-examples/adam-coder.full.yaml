@@ -159,6 +159,21 @@ hooks:
   # the deployment's hook programs (ADR 0050, slices P2a and P2b): a JSON file with `programs`, each `{name, command, args?, env?, agents?, points?, deadlineMs?}`
   file: "/etc/adam/hooks.json"
 
+leaf:
+  # with `LEAF_SOURCE=files`: the PEM chain, leaf first
+  chain_file: "/etc/adam/leaf/chain.pem"
+  issuer:
+    # with `LEAF_SOURCE=issuer`: the issuer's name, the audience of the projected token
+    audience: "another-idp"
+    # with `LEAF_SOURCE=issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL
+    url: "http://issuer.example.svc:8091"
+  # with `LEAF_SOURCE=files`: the leaf's PKCS#8 PEM key
+  key_file: "/etc/adam/leaf/key.pem"
+  # where the process gets the leaf it signs with: `issuer`, `files` or `none` (no leaf)
+  source: "none"
+  # with `LEAF_SOURCE=issuer`: where the kubelet projects the service-account token
+  token_path: "/var/run/secrets/another/issuer/token"
+
 limits:
   # the CPU one command may use: cores (`2`, `1.5`) or millicores (`500m`), at least `100m`, anything else is exit 78.
   command_cpu_max: "2"

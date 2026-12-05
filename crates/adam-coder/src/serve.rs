@@ -73,6 +73,7 @@ async fn build_agent(
     inline_upload_threshold: u64,
     hooks: &adam_service::HooksSettings,
     agent_dir: Option<&std::path::Path>,
+    signing: Option<adam_service::Signing>,
 ) -> anyhow::Result<(
     CoderAgent,
     Janitor,
@@ -91,7 +92,13 @@ async fn build_agent(
             })
             .context("starting a hook program of ADAM_HOOKS_FILE")?
     };
-    let model: DynModel = worker.model.client().context("building the model client")?;
+    // `MODEL_AUTH=leaf` signs with the process's leaf (ADR 0109); a client without one is not built.
+    let model: DynModel = worker
+        .model
+        .clone()
+        .with_signing(signing)
+        .client()
+        .context("building the model client")?;
     if worker.commands_can_read_the_app_key() {
         tracing::warn!(
             "GitHub App mode with the private key in a file (GITHUB_APP_PRIVATE_KEY_PATH), and the commands of a run \
@@ -147,10 +154,10 @@ async fn build_agent(
     settings.language_server_idle = worker.language_server_idle;
     settings.language_servers_max = worker.language_servers_max;
     settings.max_parallel_tool_calls = worker.max_parallel_tool_calls;
-    // A refused model call parks the run (ADR 0067); behind the injector, so does a gateway that
-    // cannot be reached.
+    // A refused model call parks the run (ADR 0067); behind the injector or a gateway that checks the
+    // process's own leaf, so does a gateway that cannot be reached.
     settings.model_parking = adam_llm_agent::ModelParking::new(worker.model.park_limit)
-        .when_unreachable(worker.model.injected_run);
+        .when_unreachable(worker.model.parks_when_unreachable());
     settings.model_switch_confirm = worker.model.switch_confirm;
     settings.model_urgency = worker.model.urgency;
     settings.draft_pull_requests = worker.pr_draft;
@@ -608,6 +615,9 @@ pub async fn serve(
     // in it stops the process (exit 78) with every diagnostic, whether or not the database is up.
     let files = AgentFiles::load(config.agent_dir.as_deref()).context("reading the agent files")?;
     files.log();
+    // The process's own leaf (ADR 0109): asked for at once, so it is there by the first run; the model
+    // client signs with it and `/readyz` follows it.
+    let signing = adam_service::Signing::start(&config.service.leaf)?;
     // The removed variables (ADR 0038's OpenCode, ADR 0052's devcontainer): ignored, and said once,
     // by name only.
     for name in &config.ignored {
@@ -651,6 +661,7 @@ pub async fn serve(
                 ),
                 &config.service.hooks,
                 config.agent_dir.as_deref(),
+                signing.clone(),
             )
             .await?;
             // The prompts of the MCP servers the deployment adds (`ADAM_EXTRA_MCP_FILE`) are
@@ -763,7 +774,12 @@ pub async fn serve(
         None => None,
     };
 
-    adam_service::serve(&config.service, agents.card_if(card), shutdown).await?;
+    adam_service::serve(
+        &config.service,
+        agents.card_if(card).signing(signing),
+        shutdown,
+    )
+    .await?;
     Ok(())
 }
 

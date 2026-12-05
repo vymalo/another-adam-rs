@@ -115,7 +115,7 @@ plane starts runs without them (see docs/architecture.md, "Roles").
 {{- end -}}
 
 {{/*
-config.modelAuth (MODEL_AUTH): `key`, `device` or `injector`. The chart normalises it before rendering
+config.modelAuth (MODEL_AUTH): `key`, `device`, `injector` or `leaf`. The chart normalises it before rendering
 (trim and lower case), so the binary sees one of the three words; the binary folds case but not
 whitespace. Empty means nothing is rendered and the binary's own default, `key`, applies.
 */}}
@@ -643,3 +643,15 @@ change at all.
   value: {{ $.Values.otel.serviceName | default (include "coder.fullname" $) | quote }}
 {{- end }}
 {{- end }}
+
+{{/*
+The process's own signing leaf (adam ADR 0109, values `leaf`). `coder.leaf` renders "true" when it is on, else nothing.
+The token is projected into its own volume, a directory of its own, and read by the coder container alone.
+*/}}
+{{- define "coder.leaf" -}}
+{{- if .Values.leaf.enabled -}}true{{- end -}}
+{{- end -}}
+{{- define "coder.leafTokenDir" -}}/var/run/secrets/another/issuer{{- end -}}
+{{- define "coder.leafTokenPath" -}}{{ include "coder.leafTokenDir" . }}/token{{- end -}}
+{{/* The readiness route: it follows the leaf when there is one; without one, /healthz is what it always was. */}}
+{{- define "coder.readinessPath" -}}{{ if include "coder.leaf" . }}/readyz{{ else }}/healthz{{ end }}{{- end -}}

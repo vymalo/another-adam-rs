@@ -110,7 +110,9 @@ COPY --from=github-mcp /server/github-mcp-server /usr/local/bin/github-mcp-serve
 # source); the pod's image need not carry it. Nothing else is there: the coder brings no agent binary into a run
 # (ADR 0038). The OpenCode CLI of the base image stays on PATH, for people and for repositories that want it.
 COPY --chmod=0755 crates/adam-env-kubernetes/src/adam-exec.sh /opt/adam/bin/adam-exec
-# /work holds mirrors and worktrees; the deployment mounts a volume there. The
+# /work holds mirrors and worktrees; the deployment mounts a volume there. WORKSPACE_ROOT is not set here: it is a
+# `coder` setting, so the default profile, `chat`, would refuse the image's own environment (ADR 0109), and the
+# coder's default for it is /work. The
 # base image already creates it owned by uid 10001, as does this line for a
 # base that does not.
 RUN install -d -o 10001 -g 10001 /work
@@ -120,8 +122,7 @@ RUN install -d -o 10001 -g 10001 /work
 # shipped mcp.json no longer starts one: it reads `github-mcp-server http`, which the deployment runs as a
 # sidecar from this same image (the chart's `githubMcp`, the `github-mcp` service of compose.yaml) and which
 # holds no credential (ADR 0017, D4). The binary stays in the image for that, and for the stdio listing test.
-ENV WORKSPACE_ROOT=/work \
-    LISTEN_ADDR=0.0.0.0:8080 \
+ENV LISTEN_ADDR=0.0.0.0:8080 \
     RUST_LOG=info \
     OPENCODE_DISABLE_AUTOUPDATE=1
 

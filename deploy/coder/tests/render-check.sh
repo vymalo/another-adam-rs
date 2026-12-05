@@ -348,7 +348,7 @@ for bad in bogus oauth true false 0 null; do
 done
 message=$(helm_auth --set config.modelAuth=bogus 2>&1 || true)
 check "... the error names the value and the accepted words" \
-  auth_says "$message" 'must be key, device or injector.*"bogus"'
+  auth_says "$message" 'must be key, device, injector or leaf.*"bogus"'
 for bad in false 0 null; do
   message=$(helm_auth --set "config.modelAuth=$bad" 2>&1 || true)
   check "modelAuth $bad is not a string, and the error says so" auth_says "$message" 'must be a string'
@@ -2760,5 +2760,47 @@ check "urgency: the same variable in extraEnv is refused" \
   fails helm_urg --set config.modelUrgencyCeiling=bulk --set-string config.extraEnv.MODEL_URGENCY_CEILING=bulk
 message=$(helm_urg --set-string config.modelUrgencyCeiling=lazy 2>&1 || true)
 check "urgency: the error names the value and the variable" auth_says "$message" 'modelUrgencyCeiling.*MODEL_URGENCY_CEILING'
+
+# The process's own leaf (adam ADR 0109): off by default, so no render above moves. On, the pod projects a token for the
+# issuer into a volume of its own, the settings say `issuer`, readiness follows the leaf, and the token is mounted in the
+# coder container alone. automountServiceAccountToken stays false.
+helm_leaf() { helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set leaf.enabled=true --set leaf.issuerUrl=http://idp.example.svc:8091 "$@"; }
+helm_leaf_off() { helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 "$@"; }
+leaf_probes_ok() { [ "$(rawdoc StatefulSet | grep -c 'path: /readyz')" = 1 ] && [ "$(rawdoc StatefulSet | grep -c 'path: /healthz')" = 2 ]; }
+leaf_account_ok() { rdhas StatefulSet '^      serviceAccountName: coder$' && rdhas ServiceAccount '^  name: coder$'; }
+leaf_front_ok() {
+  rdhas Deployment '^      serviceAccountName: coder-front$' && rdhas Deployment 'path: /readyz' && rdhas Deployment 'name: leaf-token'
+}
+leaf_volumes_ok() { [ "$(pod_volumes | grep -c 'leaf-token')" = 1 ] && [ "$(pod_volumes | grep -c 'kube-api-access')" = 1 ]; }
+c4 > "$out"
+check "leaf off: no LEAF_ setting, no leaf volume, readiness on /healthz" \
+  [ "$(grep -c 'LEAF_\|leaf-token\|readyz' "$out")" = 0 ]
+helm_leaf > "$out"
+check "leaf: LEAF_SOURCE is issuer" setting_is worker LEAF_SOURCE issuer
+check "leaf: the issuer's address is the value" setting_is worker LEAF_ISSUER_URL http://idp.example.svc:8091
+check "leaf: the audience defaults to another-idp" setting_is worker LEAF_ISSUER_AUDIENCE another-idp
+check "leaf: the token path is the default of the binary" setting_is worker LEAF_TOKEN_PATH /var/run/secrets/another/issuer/token
+check "leaf: no key file and no key variable is rendered" lacks 'LEAF_KEY|LEAF_CHAIN'
+check "leaf: the pod projects a token for the issuer" rdhas StatefulSet '^                  audience: "another-idp"$'
+check "leaf: ... valid for 600 seconds" rdhas StatefulSet '^                  expirationSeconds: 600$'
+check "leaf: ... mounted read-only in the directory of the default token path, in the coder container" \
+  rdhas StatefulSet '^              mountPath: /var/run/secrets/another/issuer$'
+check "leaf: the readiness probe is /readyz, liveness and startup stay on /healthz" leaf_probes_ok
+check "leaf: the pod still does not automount a token" rdhas StatefulSet '^      automountServiceAccountToken: false$'
+check "leaf: the pod runs as a ServiceAccount of its own, not default" leaf_account_ok
+helm_leaf --set topology=split > "$out"
+check "leaf, split: the front holds one too, with its own ServiceAccount and the readiness route" leaf_front_ok
+check "leaf, split: LEAF_SOURCE is in the front's settings" setting_is front LEAF_SOURCE issuer
+helm_leaf --set runPods.enabled=true > "$out"
+check "leaf with run pods: the coder pod keeps the ServiceAccount of the run pods" \
+  rdhas StatefulSet '^      serviceAccountName: coder$'
+check "leaf with run pods: the leaf token is a volume of its own, beside the API's" leaf_volumes_ok
+check "leaf: the issuer's address is required" fails helm_leaf_off --set leaf.enabled=true
+check "leaf: an issuer address that is not http(s) is refused" fails helm_leaf --set leaf.issuerUrl=idp.example.svc
+check "leaf: an empty audience is refused" fails helm_leaf --set leaf.audience=
+check "leaf: LEAF_ISSUER_URL in extraEnv is refused" fails helm_leaf --set-string config.extraEnv.LEAF_ISSUER_URL=http://x
+helm_leaf --set config.modelAuth=leaf > "$out"
+check "leaf: modelAuth=leaf renders MODEL_AUTH=leaf" setting_is worker MODEL_AUTH leaf
+check "leaf: modelAuth=leaf without the leaf is refused" fails helm_leaf_off --set config.modelAuth=leaf
 
 if [ "$fail" -eq 0 ]; then echo "render checks passed"; else echo "render checks FAILED"; exit 1; fi
