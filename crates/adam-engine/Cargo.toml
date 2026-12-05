@@ -14,6 +14,12 @@ rust-version.workspace = true
 # and a phone build are unchanged; the host's policy, not the agent's files, allows each kind.
 mcp = ["adam-assembly/mcp", "dep:adam-mcp"]
 
+# Remote (`a2a:`) subagents: the A2A client, an HTTP client and TLS of `adam-assembly/remote`, the
+# one implementation `adam-agent` runs. Off by default, so the embedded tree (and the phone
+# targets) carry none; the bearer comes from `EngineBuilder::secrets`, plain http needs
+# `EngineBuilder::allow_insecure_remotes`.
+remote = ["adam-assembly/remote"]
+
 # The embedded set (ADR 0047 decision 2): every crate below with its server parts turned off.
 # tools/embedded-deps/check.sh fails when this tree holds an HTTP server or client, a database
 # driver, the Kubernetes client, a TLS stack or the MCP client.
@@ -66,6 +72,14 @@ tokio = { workspace = true }
 
 # The durable store of the resume proof (`tests/resume_process.rs`, Unix only, as the store's `flock`
 # is): a dev-dependency, so the embedded check (normal dependencies) never sees SQLite.
+# The in-process A2A server the remote-subagent tests talk to (`tests/remote.rs`, feature `remote`).
+adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
+axum.workspace = true
+
+[[test]]
+name = "remote"
+required-features = ["remote"]
+
 [target.'cfg(unix)'.dev-dependencies]
 adam-store-sqlite.workspace = true
 

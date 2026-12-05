@@ -257,7 +257,10 @@ let engine = Engine::builder(store, agent, model, "m").secrets(my_secrets).mcp_p
 ## Not there yet
 
 * **Reading a file an agent made**: `RunInfo` carries no artifacts yet, and an event withholds a file's bytes.
-* Remote (`a2a:`) subagents: `start` refuses an agent that names them.
 * MCP servers only when the host allows them (below): build the engine with the feature `mcp`.
+* Remote (`a2a:`) subagents: refused unless you turn on the Cargo feature `remote` of `adam-engine`, which brings the A2A
+  client, an HTTP client and TLS (the same client `adam-agent` runs). The bearer of `auth: bearer:VAR` comes from
+  `EngineBuilder::secrets`, a missing one refuses `start`, and plain `http` to a host that is not this machine is refused
+  unless you call `EngineBuilder::allow_insecure_remotes(true)`.
 
 For an AI assistant doing this, use the `adam-embed` skill (`npx skills add vymalo/another-adam-rs --skill adam-embed`).

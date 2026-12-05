@@ -8,7 +8,7 @@
 #   tools/embedded-deps/check.sh self-test    the tree check fails on a planted crate (axum, then rustls):
 #                                             it adds each to adam-engine's manifest in this working tree,
 #                                             expects a failure naming it, and puts the files back; and on
-#                                             a gate turned back on (adam-ui/thread-tools, adam-a2a-runtime/push,
+#                                             a gate turned back on (adam-ui/thread-tools, adam-a2a-runtime/push, adam-engine/remote,
 #                                             adam-assembly/remote); and on the fixture taking adam with its
 #                                             defaults, which turns adam-assembly/remote on in its own tests
 #
@@ -137,7 +137,7 @@ self_test() {
   done
   # A gate turned back on brings its crates back: the features are what keeps them out.
   cp "$backup/Cargo.toml" "$manifest"
-  for gate in adam-ui/thread-tools:rmcp adam-a2a-runtime/push:axum adam-assembly/remote:reqwest adam-engine/mcp:rmcp; do
+  for gate in adam-ui/thread-tools:rmcp adam-a2a-runtime/push:axum adam-assembly/remote:reqwest adam-engine/mcp:rmcp remote:reqwest; do
     local feature=${gate%%:*} crate=${gate#*:} out
     if out=$(tree adam-engine --features "$feature" 2>&1); then
       echo "embedded-deps self-test: $feature turned on was not found" >&2

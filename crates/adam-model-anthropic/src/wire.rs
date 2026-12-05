@@ -132,7 +132,10 @@ fn system_value(system: &str, cache: Option<CacheTtl>) -> Value {
 
 /// `thinking` and `output_config.effort`, from the typed level of the request, the profile's
 /// `thinking_budget` wire and the client's own `thinking`. The typed members replace what the extra
-/// body holds of `thinking`; `output_config`'s other members stay.
+/// body holds of `thinking`; `output_config`'s other members stay. The one exception is the
+/// `thinking_budget` wire, which writes only `thinking.type` and `thinking.budget_tokens` into the
+/// extra body's `thinking` object and keeps its other members (a gateway's `clear_thinking`; ADR 0063,
+/// amended 2026-11-28); a `thinking` that is not an object is replaced.
 fn reasoning_members(
     req: &ModelRequest,
     options: RequestOptions<'_>,
@@ -141,6 +144,7 @@ fn reasoning_members(
 ) -> Result<(), ModelError> {
     let mut thinking = options.thinking.map(thinking_value);
     let mut effort: Option<&'static str> = None;
+    let mut merge_siblings = false;
     if let Some(level) = req.reasoning_effort {
         let budget_wire = options
             .profile
@@ -166,6 +170,7 @@ fn reasoning_members(
             thinking = Some(thinking_value(Thinking::Enabled {
                 budget_tokens: budget,
             }));
+            merge_siblings = true;
         } else {
             match level {
                 ReasoningEffort::None => thinking = Some(thinking_value(Thinking::Disabled)),
@@ -186,6 +191,15 @@ fn reasoning_members(
             return Err(ModelError::invalid_request(
                 "the thinking budget must be below max_tokens",
             ));
+        }
+        let mut thinking = thinking;
+        if merge_siblings
+            && let (Some(Value::Object(mut existing)), Value::Object(wire)) =
+                (members.remove("thinking"), thinking.clone())
+        {
+            // The wire's two members overwrite the extra body's; its other members stay.
+            existing.extend(wire);
+            thinking = Value::Object(existing);
         }
         members.insert("thinking".into(), thinking);
     }

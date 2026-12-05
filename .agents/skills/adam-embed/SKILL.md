@@ -200,7 +200,10 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   (`EngineError::Invalid`); a kind the policy does not allow fails `start` (`EngineError::Agent`). `${VAR}` and
   tokens come from `.secrets(..)`; a server with `when` loads through `load__group__<server>`. The feature is off by
   default: it brings the MCP client, TLS and (with `allow_stdio`) process spawning, so not for a phone build.
-* **Not yet**: remote subagents (`start` refuses an agent that names them).
+* **Remote subagents**: off by default (`start` refuses an `a2a:` subagent). Turn on the feature `remote` of
+  `adam-engine`: it brings the A2A client, an HTTP client and TLS, the same client `adam-agent` runs. The bearer of
+  `auth: bearer:VAR` comes from `EngineBuilder::secrets` (a missing one refuses `start`), and plain `http` to a host that
+  is not this machine needs `EngineBuilder::allow_insecure_remotes(true)`.
 
 ## Verify
 

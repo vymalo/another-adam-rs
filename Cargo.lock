@@ -607,6 +607,7 @@ dependencies = [
  "adam-store-testkit",
  "adam-ui",
  "async-trait",
+ "axum",
  "futures",
  "secrecy",
  "serde_json",

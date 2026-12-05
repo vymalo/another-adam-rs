@@ -730,6 +730,60 @@ async fn the_reasoning_level_is_the_effort_and_a_budget_wire_is_the_thinking_mem
     assert_eq!(sent(&server).await.len(), 6, "nothing was sent");
 }
 
+/// The `thinking_budget` wire writes `thinking.type` and `thinking.budget_tokens` into the extra
+/// body's `thinking` object and keeps its other members; a `thinking` that is not an object is replaced.
+#[tokio::test]
+async fn a_budget_wire_keeps_the_extra_bodys_other_thinking_members() {
+    let server = serve(
+        "/v1/messages",
+        vec![
+            common::json_reply(
+                vec![common::text_block("ok")],
+                "end_turn",
+                &Usage::new(1, 1),
+            ),
+            common::json_reply(
+                vec![common::text_block("ok")],
+                "end_turn",
+                &Usage::new(1, 1),
+            ),
+        ],
+    )
+    .await;
+    let profiles: adam_model::ModelProfiles = serde_json::from_value(json!({
+        "profiles": {MODEL: {
+            "reasoningEfforts": ["low"],
+            "reasoningWire": "thinking_budget",
+            "reasoningBudgets": {"low": 1024},
+        }}
+    }))
+    .unwrap();
+    for thinking in [
+        json!({"type": "enabled", "budget_tokens": 999, "clear_thinking": false}),
+        json!("enabled"),
+    ] {
+        let mut extra = serde_json::Map::new();
+        extra.insert("thinking".into(), thinking);
+        let client = client_at(&server)
+            .with_profiles(profiles.clone())
+            .with_extra_body(extra)
+            .unwrap();
+        let mut req = request(&[]);
+        req.reasoning_effort = Some(ReasoningEffort::Low);
+        req.max_output_tokens = Some(8192);
+        client.complete(req).await.unwrap();
+    }
+    let bodies = sent(&server).await;
+    assert_eq!(
+        bodies[0]["thinking"],
+        json!({"type": "enabled", "budget_tokens": 1024, "clear_thinking": false})
+    );
+    assert_eq!(
+        bodies[1]["thinking"],
+        json!({"type": "enabled", "budget_tokens": 1024})
+    );
+}
+
 #[tokio::test]
 async fn usage_adds_the_cache_parts_to_the_input_and_keeps_them_as_parts() {
     let body = json!({
