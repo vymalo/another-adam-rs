@@ -11,6 +11,13 @@ decisions 4, 5 and 10; slices M1 and M2a: a double that answers another scope, o
 one key, fails the suite. The evidence suite is slice S2, and the promotion suite slice S3, and the reviewer suite and test reviewers S4, of
 [ADR 0093](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
+Forgetting (a deletion through the port, not a retirement) has its own cases in both suites:
+L1 `forget_deletes_the_problem_and_only_that_one`, `forget_reaches_only_its_scope` and
+`forget_takes_the_stored_root_cause_and_frees_its_place`; L2 `forget_deletes_the_lesson_not_merely_retires_it`,
+`forget_reaches_only_its_audience_and_frees_its_place` and `forget_takes_the_stored_root_cause`, and
+the two-scope, empty-audience and empty-scope cases also forget. The doubles `ForgetAnyScopeSiMemory`
+(a forget that deletes in every scope) and `RetiringForgetMemory` (a forget that only retires) must fail them.
+
 ## Using it
 
 For L1:

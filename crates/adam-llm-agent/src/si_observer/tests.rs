@@ -64,6 +64,10 @@ impl SiMemory for Counting {
     async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
         self.inner.sweep(scope, before).await
     }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        self.inner.forget(scope, root_cause).await
+    }
 }
 
 fn scope() -> Scope {

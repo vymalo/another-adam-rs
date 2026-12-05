@@ -11,7 +11,8 @@
 //! `pg_advisory_xact_lock` over the scope and the audience, refuses `AudienceFull` when a new or revived served
 //! lesson would exceed the bound (the check is inside the function, so sixteen writers on one audience stay within
 //! the limit), and upserts keeping the stored creation time; `recall` (`memory_recall`) serves only `active` lessons,
-//! the freshest first; `retire` (`memory_retire`) keeps the lesson and stops serving it.
+//! the freshest first; `retire` (`memory_retire`) keeps the lesson and stops serving it; `forget` is one `DELETE` of the
+//! lesson's row, in any state (a single statement is atomic, so it needs no function of the schema).
 //!
 //! # No bridge
 //!
@@ -62,6 +63,7 @@ struct MemSql {
     record: Arc<str>,
     recall: Arc<str>,
     retire: Arc<str>,
+    forget: Arc<str>,
 }
 
 impl MemSql {
@@ -80,6 +82,10 @@ impl MemSql {
             )),
             retire: Arc::from(format!(
                 "SELECT {LESSON_COLUMNS} FROM {p}memory_retire($1, $2, $3, $4)"
+            )),
+            // A plain delete: one statement is atomic, so it needs no function of the schema.
+            forget: Arc::from(format!(
+                "DELETE FROM {p}memory_lesson WHERE scope = $1 AND audience = $2 AND root_cause = $3"
             )),
         }
     }
@@ -291,6 +297,24 @@ impl PgMemory {
     }
 }
 
+impl PgMemory {
+    async fn forget_stored(&self, audience: &str, root_cause: &str) -> MemoryResult<bool> {
+        let client = self.pool.get().await.map_err(MemoryError::backend)?;
+        let scope = self.scope.as_str().to_owned();
+        let audience = audience.to_owned();
+        let root_cause = root_cause.to_owned();
+        let stmt = client
+            .prepare_cached(&self.sql.forget)
+            .await
+            .map_err(MemoryError::backend)?;
+        let deleted = client
+            .execute(&stmt, &[&scope, &audience, &root_cause])
+            .await
+            .map_err(MemoryError::backend)?;
+        Ok(deleted > 0)
+    }
+}
+
 #[async_trait]
 impl Memory for PgMemory {
     async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
@@ -309,6 +333,12 @@ impl Memory for PgMemory {
         self.scope.validate()?;
         audience.validate()?;
         self.retire_stored(audience.as_str(), root_cause).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        self.scope.validate()?;
+        audience.validate()?;
+        self.forget_stored(audience.as_str(), root_cause).await
     }
 }
 

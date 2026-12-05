@@ -132,4 +132,13 @@ impl SiMemory for InProcessSiMemory {
             Ok(removed)
         })
     }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        scope.validate()?;
+        self.scopes.with(|scopes| {
+            Ok(scopes
+                .get_mut(&scope.key())
+                .is_some_and(|problems| problems.remove(root_cause).is_some()))
+        })
+    }
 }
