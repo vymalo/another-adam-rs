@@ -170,7 +170,7 @@
           "x-adam-env": "ADAM_EXTRA_MCP_FILE"
         },
         "references_file": {
-          "description": "`adam-coder`, roles that run workers: a file `{\"references\": [{\"name\", \"url\", \"branch\"?, \"description\"}]}` of repositories the coder may **read** beside the one it works on and never write, **added** to the `references:` of the agent's f...",
+          "description": "`coder` profile, roles that run workers: a file `{\"references\": [{\"name\", \"url\", \"branch\"?, \"description\"}]}` of repositories the coder may **read** beside the one it works on and never write, **added** to the `references:` of the agent'...",
           "type": "string",
           "x-adam-env": "ADAM_REFERENCES_FILE"
         }
