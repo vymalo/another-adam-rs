@@ -124,7 +124,7 @@ pub async fn serve(
     // L1 and L2 and the model its reviewer asks, before `parts` is spent by the assembly.
     let promotion = match (&config.worker, &parts, memories) {
         (Some(worker), Some(parts), Some(memories)) => {
-            promotion_of(worker, &agent_name, memories, &parts.model, parts.alias)?
+            promotion_of(worker, &agent_name, memories, &parts.model, parts.alias).await?
         }
         (Some(worker), _, None) if worker.promotion.is_some() => {
             tracing::error!(
@@ -146,7 +146,7 @@ pub async fn serve(
 /// The promotion pass `worker.promotion` asks for, over this process's stores and the model its
 /// reviewer asks (ADR 0096). `None` when the deployment did not switch it on, and, with one error
 /// line, when it did and the L2 could not be reached at start (a restart schedules it).
-fn promotion_of(
+async fn promotion_of(
     worker: &crate::config::WorkerConfig,
     name: &str,
     memories: Memories,
@@ -166,6 +166,19 @@ fn promotion_of(
     let (model, alias) =
         adam_service::reviewer_model(worker.promotion_reviewer.as_ref(), model, alias)
             .map_err(AgentError::Model)?;
+    // The evidence goes in the store `MEMORY_URL` names, so the evidence of several processes can
+    // agree on a candidate; with none that is reachable it stays in this process.
+    let evidence = adam_service::promotion_evidence(
+        worker.memory.as_ref(),
+        adam_memory::MemoryScope::new(name),
+        adam_memory::EvidenceSettings::new(memories.lesson_settings.scrubber.clone()),
+    )
+    .await;
+    let held_by = if evidence.is_some() {
+        "the L2 store"
+    } else {
+        "this process alone"
+    };
     let pass = adam_memory_a2a::build_pass(
         settings,
         adam_memory_a2a::PassParts {
@@ -174,7 +187,7 @@ fn promotion_of(
             l2,
             lesson_settings: memories.lesson_settings,
             memory_scope: adam_memory::MemoryScope::new(name),
-            evidence: None,
+            evidence,
             reviewer: std::sync::Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
         },
     )
@@ -182,7 +195,8 @@ fn promotion_of(
     tracing::info!(
         schedule = %settings.schedule,
         mode = ?settings.mode,
-        "the promotion pass is on; its evidence is held by this process alone"
+        evidence = held_by,
+        "the promotion pass is on"
     );
     Ok(Some(adam_service::PromotionRun {
         pass,

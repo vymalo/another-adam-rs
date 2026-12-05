@@ -242,7 +242,7 @@ config:
   # evidence and records the approved ones as lessons. Empty `mode` (the default) renders nothing, and the binary's
   # default is `off`. Roles that run workers only. `builtin` and `a2a` need config.memory.urlSecret (the L2) and
   # config.siMemoryDir (the L1), or the coder stops at startup (exit 78). The coder builds the pass and schedules
-  # it. Its evidence is held by the process alone for now (no durable evidence store yet), so one process finds no
+  # it. Its evidence goes in the L2 store (`config.memory.urlSecret`), so the evidence of several pods can agree on a
   # candidate under the default policy of two L1 scopes.
   memoryPromotion:
     # MEMORY_PROMOTION: `off`, `builtin` or `a2a`. Empty: not set (off).

@@ -1206,6 +1206,7 @@ dependencies = [
  "adam-llm-agent",
  "adam-mcp",
  "adam-memory",
+ "adam-memory-redis",
  "adam-model",
  "adam-model-anthropic",
  "adam-model-oauth",

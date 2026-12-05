@@ -13,12 +13,12 @@ rust-version.workspace = true
 # `postgres` arm brings the notification listener, the `sqlite` and `mongodb` arms poll or use the
 # in-process notifier (ADR 0053, decision 3).
 default = ["store-postgres", "store-sqlite", "store-mongodb"]
-store-postgres = ["dep:adam-notify-postgres", "dep:adam-postgres", "dep:adam-store-postgres"]
+store-postgres = ["dep:adam-notify-postgres", "dep:adam-postgres", "dep:adam-store-postgres", "adam-store-postgres/memory"]
 # `ADAM_STORE_WRITE_PATH=queue`: the pgmq write path of the Postgres store (ADR 0094 decision 3). Off
 # by default: without it, `queue` is refused at start.
 pgmq = ["store-postgres", "adam-store-postgres/pgmq"]
 store-sqlite = ["dep:adam-store-sqlite"]
-store-mongodb = ["dep:adam-store-mongodb"]
+store-mongodb = ["dep:adam-store-mongodb", "adam-store-mongodb/memory"]
 # `McpSettings`: the deployment's policy for the MCP servers of an agent folder (`MCP_ALLOW_*`).
 mcp = ["dep:adam-mcp", "dep:adam-agent-fs"]
 # `export`: the `export` command of a binary (ADR 0087): its arguments, `EXPORT_PSEUDONYM_KEY` and
@@ -51,6 +51,8 @@ adam-notify-postgres = { workspace = true, optional = true }
 adam-plugin.workspace = true
 # `with_promotion`: the promotion run of ADR 0096, registered and scheduled the same in both binaries.
 adam-memory.workspace = true
+# `promotion_evidence`: the evidence store `MEMORY_URL` names, for the redis scheme.
+adam-memory-redis.workspace = true
 adam-schedule.workspace = true
 adam-postgres = { workspace = true, optional = true }
 adam-runtime.workspace = true
