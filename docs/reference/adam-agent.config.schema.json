@@ -84,6 +84,12 @@
           "type": "string",
           "x-adam-env": "LISTEN_ADDR"
         },
+        "max_access_tier": {
+          "default": "auto",
+          "description": "the highest access tier a person may pick for a message: `plan`, `edits`, `auto` or `bypass`",
+          "type": "string",
+          "x-adam-env": "MAX_ACCESS_TIER"
+        },
         "public_url": {
           "description": "where clients reach the JSON-RPC endpoint (goes in the agent card)",
           "type": "string",

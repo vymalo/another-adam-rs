@@ -103,6 +103,12 @@ never depends on a notification. With a worker it stops only after the worker ha
 still queued, so the last step's events normally still reach other processes (best effort, like any
 notification).
 
+`Agents::access_tiers` (`access-tier/v1`) makes the backend read, check and say the tier of a message, and `serve` lists the extension on the
+card with those tiers unless the card lists it already (the coder lists its own, the same tiers). `parse_access_tier` reads a `MAX_ACCESS_TIER`-style variable
+the same way for every binary. The agent keeping to the tier is its own: the coder's `TierSource`, or `adam_assembly::AccessTierSource` for a folder agent.
+`serve` lists `uploads/v1` on every card too (no params); the largest inline upload is `limits.max_inline_upload_bytes`, else `UPLOADS_INLINE_MAX_BYTES`
+([`inline_upload_threshold`]), and a tool that holds a file reads it from there.
+
 The service backend serves one agent, `Agents::name`: a task is a run of that agent. Several services
 may share one database, each under its own name, because a run of another agent is refused
 (`RuntimeTaskBackend`) and a worker claims only the agents it registered.

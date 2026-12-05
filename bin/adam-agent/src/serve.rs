@@ -124,6 +124,7 @@ pub async fn serve(
                 .when_unreachable(worker.model.parks_when_unreachable()),
             switch_confirm: worker.model.switch_confirm,
             urgency: worker.model.urgency,
+            max_access_tier: config.max_access_tier,
         }),
         _ => None,
     };
@@ -142,7 +143,16 @@ pub async fn serve(
         }
         _ => None,
     };
-    let agents = agents(folder.def, card, parts).await?.signing(signing);
+    // `access-tier/v1`: every role that serves A2A declares the tiers up to the cap and refuses a
+    // higher one (the card lists the entry when `serve` is given them); the workers' agents keep to
+    // the tier of the message (`WorkerParts::max_access_tier`).
+    let agents = agents(folder.def, card, parts)
+        .await?
+        .access_tiers(adam_a2a::AccessTiers::up_to(
+            config.max_access_tier,
+            crate::config::DEFAULT_ACCESS_TIER,
+        ))
+        .signing(signing);
     let agents = match promotion {
         Some(run) => adam_service::with_promotion(agents, run),
         None => agents,

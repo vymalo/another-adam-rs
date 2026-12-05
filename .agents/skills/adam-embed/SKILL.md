@@ -149,7 +149,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   flight; without it nothing is admitted), and with
   `.reasoning_effort(..)` the root's level when its file sets none — the folder's own key wins, the builder's level
   wins over the agent's `model_preset` and the profile, and it is validated when it applies (a file's own level is
-  validated instead). `Say::with_model(alias)` asks that a message's run be answered by a model that has a
+  validated instead). `Say::with_tier(tier)` (`adam_engine::adam_a2a::AccessTier`) works that message's run under an access tier (`access-tier/v1`): the agents refuse a call to a tool above it, and `.max_access_tier(..)` caps it (default `auto`; a tool a folder agent has needs at most `auto`: `adam_assembly::tier::needs`). `Say::with_model(alias)` asks that a message's run be answered by a model that has a
   profile there (anything else is `EngineError::Invalid`, nothing written; the choice holds for the run until
   a later message names another), and a folder's `model_fallback:` is the alias a run continues on, once, when
   the endpoint refuses its model as locked (ADR 0064, amended 2026-11-23). The engine reads no environment variable.

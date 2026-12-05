@@ -74,6 +74,7 @@ fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
         parking: adam_llm_agent::ModelParking::default(),
         switch_confirm: adam_model::SwitchConfirm::default(),
         urgency: adam_model::UrgencyPolicy::default(),
+        max_access_tier: adam_a2a::AccessTier::Auto,
     }
 }
 
@@ -826,6 +827,96 @@ async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
         other => panic!("{other:?}"),
     }
     worker.stop().await;
+}
+
+/// `access-tier/v1` (parity issue #274): a folder agent keeps to the tier a message names. The MCP
+/// server's `echo` is no reading name, so it needs `auto`: under `plan` the call is refused with the
+/// reason as its result and never reaches the server, and under `auto` (what a message that names
+/// none works under) it runs.
+#[tokio::test]
+async fn a_folder_agent_keeps_to_the_access_tier_of_the_message() {
+    use adam_a2a::{ACCESS_TIER_EXTENSION, AccessTier, AccessTiers};
+    let activated = || Caller::new("token-0").with_extensions([ACCESS_TIER_EXTENSION]);
+    let naming = |text: &str, tier: Option<&str>| {
+        let mut message = user(text);
+        if let Some(tier) = tier {
+            message.metadata = Some(
+                [(ACCESS_TIER_EXTENSION.to_owned(), json!({ "tier": tier }))]
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        message
+    };
+    // The agent's cap, the tier the message names, whether the tool ran, and what the model read.
+    for (cap, named, runs) in [
+        (AccessTier::Auto, Some("plan"), false),
+        (AccessTier::Auto, Some("edits"), false),
+        (AccessTier::Auto, Some("auto"), true),
+        (AccessTier::Auto, None, true),
+        // The cap is what a message that names none works under, when it is lower than `auto`.
+        (AccessTier::Edits, None, false),
+    ] {
+        let server = TestHttpServer::start(Some(MCP_TOKEN)).await;
+        let folder = chat();
+        write_mcp_json(&folder, &server.url());
+        let mock = Arc::new(MockModel::new());
+        mock.push_tool_calls(vec![ToolCall {
+            id: "m1".into(),
+            name: "test__echo".into(),
+            arguments: json!({"text": "ping"}),
+            ..Default::default()
+        }])
+        .push_text("done");
+        let model: DynModel = mock.clone();
+        let parts = WorkerParts {
+            max_access_tier: cap,
+            ..worker_parts(model)
+        };
+        let agents = build(def_with_env(&folder, None), None, Some(parts))
+            .await
+            .expect("the folder assembles")
+            .access_tiers(AccessTiers::up_to(cap, AccessTier::Auto));
+        let store = store();
+        let service = service_over(agents, &store);
+        let worker = Worker::start(&service);
+        let task = service
+            .backend
+            .submit(
+                // A message that names no tier does not activate the extension.
+                if named.is_some() {
+                    activated()
+                } else {
+                    alice()
+                },
+                naming("echo ping", named),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        wait_for(&service, &task.id, TaskState::Completed).await;
+        assert_eq!(
+            server.calls(),
+            usize::from(runs),
+            "cap {cap}, message {named:?}: the tool ran or was refused"
+        );
+        let requests = mock.requests();
+        match requests[1].messages.last().unwrap() {
+            adam_model::Message::Tool {
+                content, is_error, ..
+            } if !runs => {
+                assert!(*is_error, "{content}");
+                assert!(
+                    content.contains("`test__echo` needs the auto access tier"),
+                    "{content}"
+                );
+            }
+            adam_model::Message::Tool { content, .. } => assert_eq!(content, "ping"),
+            other => panic!("{other:?}"),
+        }
+        worker.stop().await;
+    }
 }
 
 /// A server whose `mcp.json` entry says `files: true` (a headless browser's screenshot tool, say):

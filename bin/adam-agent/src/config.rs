@@ -16,6 +16,7 @@
 //! | `MODEL_BASE_URL` | OpenAI-compatible gateway, with its `/v1` prefix | required for `all` and `worker` |
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker` |
 //! | `MODEL` | model alias of the agent | required for `all` and `worker` |
+//! | `MAX_ACCESS_TIER` | the highest access tier a person may pick for a message (`access-tier/v1`): `plan`, `edits`, `auto` or `bypass`, lower case. The card lists the tiers up to it, a higher one is refused, and the agent's tools keep to the tier of the message (`adam_assembly::tier`). Read by every role | `auto` |
 //! | `MCP_ALLOW_STDIO` | let the folder's `mcp.json` start local processes (`command` servers) | `false` |
 //! | `MCP_ALLOW_INSECURE` | let it reach plain-`http` MCP servers on other machines (development only) | `false` |
 //! | `MCP_CA_FILE` | a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots: the way to reach `https` servers of a private CA | unset |
@@ -32,6 +33,7 @@
 use std::path::PathBuf;
 
 use adam::{AGENT_DIR_ENV, SiMemoryCeiling};
+use adam_a2a::AccessTier;
 use adam_cell::Lazy;
 use adam_config::{Key, Kind, Settings};
 pub use adam_service::{ConfigError, McpSettings};
@@ -45,6 +47,10 @@ pub struct Config {
     pub service: ServiceConfig,
     /// `ADAM_AGENT_DIR`: the folder the agent's files are read from, an existing directory.
     pub agent_dir: PathBuf,
+    /// `MAX_ACCESS_TIER`: the highest access tier a message may name (`access-tier/v1`). Every role
+    /// reads it: the control plane declares the tiers up to it and refuses a higher one, the workers'
+    /// agents keep to the tier of the message, never above it.
+    pub max_access_tier: AccessTier,
     /// What stepping a run needs besides the files. `Some` exactly when
     /// [`Role::runs_workers`](adam_service::ServiceConfig::role); a control plane holds none of it.
     pub worker: Option<WorkerConfig>,
@@ -101,12 +107,22 @@ pub const ALLOW_INSECURE_REMOTES_ENV: &str = "A2A_ALLOW_INSECURE_REMOTES";
 
 /// The rows `adam-agent` adds to [`adam_service::KEYS`] (ADR 0099): the one variable only this binary
 /// reads.
-const AGENT_KEYS: &[Key] = &[Key::new(
-    "a2a.allow_insecure_remotes",
-    ALLOW_INSECURE_REMOTES_ENV,
-    Kind::Bool,
-)
-.default_value("false")];
+const AGENT_KEYS: &[Key] = &[
+    Key::new(
+        "a2a.allow_insecure_remotes",
+        ALLOW_INSECURE_REMOTES_ENV,
+        Kind::Bool,
+    )
+    .default_value("false"),
+    Key::new("a2a.max_access_tier", MAX_ACCESS_TIER_ENV, Kind::String).default_value("auto"),
+];
+
+/// The variable that is the highest access tier a message may name.
+pub const MAX_ACCESS_TIER_ENV: &str = "MAX_ACCESS_TIER";
+
+/// The tier an agent works under when a message names none, and the cap when none is set: `auto`
+/// (`bypass` is the deployment's opt-in).
+pub const DEFAULT_ACCESS_TIER: AccessTier = AccessTier::Auto;
 
 /// Where the committed JSON Schema of this binary's file is published (its `$id`; the first line of a file
 /// that `config print --emit-file` writes names it).
@@ -124,6 +140,7 @@ impl std::fmt::Debug for Config {
         f.debug_struct("Config")
             .field("service", &self.service)
             .field("agent_dir", &self.agent_dir)
+            .field("max_access_tier", &self.max_access_tier)
             .field("worker", &self.worker)
             .finish()
     }
@@ -177,6 +194,12 @@ impl Config {
         let service = ServiceConfig::parse(&lookup, &mut problems);
 
         let agent_dir = parse_agent_dir(&lookup, &mut problems);
+        let max_access_tier = adam_service::parse_access_tier(
+            &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+            MAX_ACCESS_TIER_ENV,
+            DEFAULT_ACCESS_TIER,
+            &mut problems,
+        );
 
         // The workers' variables: a control plane neither needs nor validates them.
         let worker = service.worker.is_some().then(|| {
@@ -219,6 +242,7 @@ impl Config {
         Ok(Self {
             service,
             agent_dir,
+            max_access_tier,
             worker,
         })
     }
@@ -321,6 +345,34 @@ mod tests {
         assert_eq!(worker.model.alias, "large");
         assert_eq!(worker.model.api_key.expose_secret(), "sk-secret");
         assert_eq!(worker.mcp, McpSettings::default());
+    }
+
+    /// `MAX_ACCESS_TIER` caps the tiers a person may pick: `auto` unless the deployment says more or
+    /// less, read by every role, and a word that is not one of the four is a startup problem.
+    #[test]
+    fn the_cap_of_the_access_tiers_is_auto_unless_the_deployment_says_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = full(dir.path());
+        assert_eq!(parse(&vars).unwrap().max_access_tier, AccessTier::Auto);
+        for tier in AccessTier::ALL {
+            vars.insert("MAX_ACCESS_TIER".into(), tier.as_str().into());
+            assert_eq!(parse(&vars).unwrap().max_access_tier, tier);
+            // A control plane declares the tiers too: it reads the cap.
+            vars.insert("ROLE".into(), "control-plane".into());
+            assert_eq!(parse(&vars).unwrap().max_access_tier, tier);
+            vars.remove("ROLE");
+        }
+        vars.insert("MAX_ACCESS_TIER".into(), "  ".into());
+        assert_eq!(parse(&vars).unwrap().max_access_tier, AccessTier::Auto);
+        for bad in ["root", "Plan", "plan,edits", "4"] {
+            vars.insert("MAX_ACCESS_TIER".into(), bad.into());
+            assert!(
+                problems_of(&vars)
+                    .iter()
+                    .any(|p| p.starts_with("MAX_ACCESS_TIER") && p.contains(&format!("{bad:?}"))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
