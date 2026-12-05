@@ -75,7 +75,7 @@ async fn server() -> String {
         "0.1.0",
     );
     let auth = AuthConfig::BearerTokens(vec![TOKEN.to_owned().into()]);
-    let app = A2aServer::router(card, Arc::new(InMemoryBackend::new()), auth);
+    let app = A2aServer::standard_router(card, Arc::new(InMemoryBackend::new()), auth);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
