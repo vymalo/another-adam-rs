@@ -118,14 +118,14 @@ the bearer token's `token-<index>` on `/rpc`. Every refusal happens before a tas
 | | `stamp` (default) | `envelope` |
 |---|---|---|
 | Signed by | kind `orchestrator` | an in-house workload (`orchestrator`, `agent`) or the person's own device (`phone`, `desktop`, `web`; its owner must be the envelope's) |
-| Reads | `caller.sub`, `thread`, `iat` (at most 300 s old, 60 s ahead) | the person's `envelope`: current, not denied `prompt` key; `p` recomputed from the message equals the binding; `iat` at most 300 s old, 60 s ahead |
+| Reads | `caller.sub`, `thread`, `iat` (at most 300 s old, 60 s ahead) | the person's `envelope`: current, not denied `prompt` key; the binding's hashes equal the hashes of the envelope's `content` and `forwardedProps`; `iat` at most 300 s old, 60 s ahead |
 | User | `caller.sub` | the owner of the envelope's key; a `caller.sub` that names another person is refused |
 | Envelope | goes on to the model gateway unread | goes on to the model gateway unchanged |
 
 A call signed by kind `agent` is checked as `envelope` whatever the mode, because only the orchestrator stamps. What the orchestrator
 sends: in `stamp` mode, a call signed with its own leaf, `caller` (the edge's stamp), `thread`, `iat` of the moment it signs, and the
 person's `envelope` for the gateway; in `envelope` mode, the same signature and the envelope, with `caller.sub` empty or the same person.
-The binding of an envelope is `[agent, content_sha256, msg, props_sha256, thread]`; the environment page says how each is recomputed.
+The binding of an envelope is `[agent, content_sha256, msg, props_sha256, thread]`, as the orchestrator signs it; the `envelope` of the input carries the person's `content` and `forwardedProps` so the agent can recompute it (the environment page has the order of the checks).
 
 ## The document, as a file
 

@@ -92,6 +92,7 @@ unless `verify.enabled`**: then the agent has no `/rpc`.
 | `verify.cluster`, `verify.caFile` | `false`, `""` | `VERIFY_REDIS_CLUSTER`, `VERIFY_REDIS_CA_FILE` |
 | `verify.recordsPrefix`, `verify.replayPrefix` | `""` | `VERIFY_RECORDS_PREFIX` (the binary's `edge:`), `VERIFY_REPLAY_PREFIX` (the binary's `agent:<name>:`). The pod's Redis user reads the first and writes only the second |
 | `identity.mode` | `""` | `stamp` (the binary's default) or `envelope` (adam ADR 0110) |
+| `identity.agentNames` | `""` | `IDENTITY_AGENT_NAMES`, comma-separated: the ids the orchestrator knows this agent by (empty: the card's name) |
 | `identity.promptAudience` | `""` | `IDENTITY_PROMPT_AUDIENCE`; **required** with `envelope` |
 
 A `verify` or `identity` value without `verify.enabled` is refused, and `config.extraEnv` may not set these variables when it is on.

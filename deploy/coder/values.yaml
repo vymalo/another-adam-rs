@@ -339,6 +339,9 @@ identity:
   mode: ""
   # IDENTITY_PROMPT_AUDIENCE: the origin the person's device signed for. Required with mode `envelope`.
   promptAudience: ""
+  # IDENTITY_AGENT_NAMES: the names an envelope's binding may carry as its agent, a comma-separated string: the id the
+  # orchestrator knows this agent by. Empty: the card's name.
+  agentNames: ""
 
 accessTiers:
   # The highest tier the deployment allows (MAX_ACCESS_TIER): plan, edits, auto or bypass. The card

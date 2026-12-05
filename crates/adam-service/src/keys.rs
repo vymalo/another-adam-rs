@@ -317,6 +317,7 @@ pub const KEYS: &[Key] = &[
         "IDENTITY_PROMPT_AUDIENCE",
         Kind::String,
     ),
+    k("identity.agent_names", "IDENTITY_AGENT_NAMES", Kind::List),
     // Logs and traces. A blank `RUST_LOG` is a value (the empty filter), as it always was.
     k("log.filter", "RUST_LOG", Kind::String).allow_empty(),
     k("otel.endpoint", "OTEL_EXPORTER_OTLP_ENDPOINT", Kind::String),

@@ -74,6 +74,7 @@ GIT_AUTHOR_EMAIL coder.git_author.email s
 GIT_AUTHOR_NAME coder.git_author.name s
 GIT_SANDBOX_SOCKET git_sandbox.socket s
 HOOKS_ALLOW_PROGRAMS hooks.allow_programs b
+IDENTITY_AGENT_NAMES identity.agent_names l
 IDENTITY_MODE identity.mode s
 IDENTITY_PROMPT_AUDIENCE identity.prompt_audience s
 LANGUAGE_SERVERS coder.language_servers.enabled s
@@ -354,6 +355,10 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 {{- end }}
 {{- with .Values.identity.mode }}
 - name: IDENTITY_MODE
+  value: {{ . | quote }}
+{{- end }}
+{{- with .Values.identity.agentNames }}
+- name: IDENTITY_AGENT_NAMES
   value: {{ . | quote }}
 {{- end }}
 {{- with .Values.identity.promptAudience }}

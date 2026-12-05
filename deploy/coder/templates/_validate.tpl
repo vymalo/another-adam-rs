@@ -560,13 +560,13 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (eq .Values.identity.mode "envelope") (not .Values.identity.promptAudience) -}}
 {{- fail "identity.mode=envelope needs identity.promptAudience: the origin the person's device signed for" -}}
 {{- end -}}
-{{- range $name := list "VERIFY_REDIS_URL" "VERIFY_IDP_KEY" "VERIFY_REDIS_CLUSTER" "VERIFY_REDIS_CA_FILE" "VERIFY_RECORDS_PREFIX" "VERIFY_REPLAY_PREFIX" "IDENTITY_MODE" "IDENTITY_PROMPT_AUDIENCE" -}}
+{{- range $name := list "VERIFY_REDIS_URL" "VERIFY_IDP_KEY" "VERIFY_REDIS_CLUSTER" "VERIFY_REDIS_CA_FILE" "VERIFY_RECORDS_PREFIX" "VERIFY_REPLAY_PREFIX" "IDENTITY_MODE" "IDENTITY_PROMPT_AUDIENCE" "IDENTITY_AGENT_NAMES" -}}
 {{- if hasKey $.Values.config.extraEnv $name -}}
 {{- fail (printf "verify.enabled is set and config.extraEnv sets %s: set the verify and identity values (the chart renders these variables from them)" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- else -}}
-{{- if or .Values.identity.mode .Values.identity.promptAudience .Values.verify.idpKey .Values.verify.caFile .Values.verify.recordsPrefix .Values.verify.replayPrefix .Values.verify.cluster -}}
+{{- if or .Values.identity.mode .Values.identity.promptAudience .Values.identity.agentNames .Values.verify.idpKey .Values.verify.caFile .Values.verify.recordsPrefix .Values.verify.replayPrefix .Values.verify.cluster -}}
 {{- fail "verify.enabled is off and a verify or identity value is set: turn verify.enabled on, or unset them (the agent serves no /rpc without it)" -}}
 {{- end -}}
 {{- end -}}

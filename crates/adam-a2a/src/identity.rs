@@ -11,17 +11,18 @@
 //! **Only the orchestrator stamps.** A call signed by kind `agent` (another in-house agent) never carries a user of its own: it
 //! is checked as in `envelope` mode, whatever the setting. In `stamp` mode a signer of any other kind is refused.
 //!
-//! The binding of an envelope is `[agent, content_sha256, msg, props_sha256, thread]`. For a send, `agent` is this agent's name,
-//! `msg` the message's id, `thread` the call's, `content_sha256` the SHA-256 of the RFC 8785 form of the message's `parts` as
-//! sent, and `props_sha256` that of the message's `metadata` without its `prompt-statement/v1` entry (`{}` when it has none).
-//! A call that carries no message (`getTask`, ...) is checked for its thread and its agent.
+//! The binding of an envelope is what the orchestrator signs for the person's AG-UI request: `p = SHA-256(CBOR[agent,
+//! content_sha256, msg, props_sha256, thread])`. `agent` is the name the orchestrator knows this agent by (one of
+//! `IDENTITY_AGENT_NAMES`, the card name by default), `thread` is the call's, `content_sha256` is the SHA-256 of the RFC 8785
+//! form of the envelope's `content` (the person's AG-UI message content, verbatim) and `props_sha256` that of its
+//! `forwardedProps` (`{}` when absent or null). `msg` is the AG-UI message id, which the agent has no copy of to compare.
+//! A call that carries no message (`getTask`, ...) is checked for its thread and its agent only.
 
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::call::{CallVerifier, PromptRefused, Signer};
-use crate::extensions::PROMPT_STATEMENT_EXTENSION;
 
 /// How long a stamp is good for, seconds: the same window as a request's.
 pub const STAMP_MAX_AGE_SECS: i64 = 300;
@@ -65,18 +66,20 @@ impl std::str::FromStr for IdentityMode {
     }
 }
 
-/// The message of a send, as the binding of an envelope reads it.
+/// The person's envelope as the input carries it.
 #[derive(Clone, Debug)]
-pub struct Sent {
-    /// `messageId`.
-    pub message_id: String,
-    /// `parts`, as the JSON the A2A binding writes.
-    pub parts: Value,
-    /// `metadata`, if any.
-    pub metadata: Option<Value>,
+pub struct EnvelopeRef<'a> {
+    /// `user`: the envelope, base64url.
+    pub user: &'a str,
+    /// `binding`: the preimage of `p`, base64url.
+    pub binding: &'a str,
+    /// `content`: the person's AG-UI content, verbatim.
+    pub content: Value,
+    /// `forwardedProps`, verbatim.
+    pub forwarded_props: Option<Value>,
 }
 
-/// The members every input starts with, and the message of a send.
+/// The members every input starts with.
 #[derive(Clone, Debug)]
 pub struct Call<'a> {
     /// `caller.sub`: the person the orchestrator names (empty: none).
@@ -85,10 +88,10 @@ pub struct Call<'a> {
     pub thread: &'a str,
     /// `iat`.
     pub iat: i64,
-    /// `envelope`: the person's prompt (`user`) and its binding.
-    pub envelope: Option<(&'a str, &'a str)>,
-    /// The message, for a send.
-    pub sent: Option<Sent>,
+    /// `envelope`.
+    pub envelope: Option<EnvelopeRef<'a>>,
+    /// Whether the call carries a message (a send): the binding's content and props are then checked too.
+    pub carries_message: bool,
 }
 
 /// Why a call is not accepted. It happens before a task exists.
@@ -110,7 +113,7 @@ pub enum IdentityRefused {
 pub struct IdentityPolicy {
     mode: IdentityMode,
     prompt_audience: Option<String>,
-    agent: String,
+    agents: Vec<String>,
     verifier: Arc<dyn CallVerifier>,
 }
 
@@ -118,7 +121,7 @@ impl std::fmt::Debug for IdentityPolicy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("IdentityPolicy")
             .field("mode", &self.mode)
-            .field("agent", &self.agent)
+            .field("agents", &self.agents)
             .finish_non_exhaustive()
     }
 }
@@ -129,20 +132,20 @@ fn usable(id: &str) -> bool {
 }
 
 impl IdentityPolicy {
-    /// The policy of `mode` for the agent named `agent` (the name an envelope's binding must carry), over `verifier`.
+    /// The policy of `mode` for an agent known by `agents` (a name an envelope's binding must carry), over `verifier`.
     /// `prompt_audience` is what a person's envelope names: the API origin their device signed for; with none, no envelope is
     /// accepted.
     #[must_use]
     pub fn new(
         mode: IdentityMode,
-        agent: impl Into<String>,
+        agents: impl IntoIterator<Item = impl Into<String>>,
         prompt_audience: Option<String>,
         verifier: Arc<dyn CallVerifier>,
     ) -> Self {
         Self {
             mode,
             prompt_audience,
-            agent: agent.into(),
+            agents: agents.into_iter().map(Into::into).collect(),
             verifier,
         }
     }
@@ -196,7 +199,7 @@ impl IdentityPolicy {
     }
 
     async fn envelope(&self, signer: &Signer, call: &Call<'_>) -> Result<String, IdentityRefused> {
-        let Some((user, binding)) = call.envelope else {
+        let Some(envelope) = &call.envelope else {
             return Err(IdentityRefused::Unauthorized(
                 "prompt_signature_required: the call carries no envelope of the person",
             ));
@@ -211,7 +214,7 @@ impl IdentityPolicy {
         };
         let prompt = self
             .verifier
-            .prompt(user, binding, audience)
+            .prompt(envelope.user, envelope.binding, audience)
             .await
             .map_err(|refused| match refused {
                 PromptRefused::Invalid => IdentityRefused::Forbidden(
@@ -223,18 +226,17 @@ impl IdentityPolicy {
                 PromptRefused::Unavailable => IdentityRefused::Unavailable,
             })?;
         let bound = &prompt.binding;
-        if bound.agent != self.agent || bound.thread != call.thread {
+        if !self.agents.contains(&bound.agent) || bound.thread != call.thread {
             return Err(IdentityRefused::Forbidden(
                 "prompt_signature_invalid: the envelope was signed for another agent or thread",
             ));
         }
-        if let Some(sent) = &call.sent
-            && (bound.msg != sent.message_id
-                || bound.content_sha256 != hash(&sent.parts)
-                || bound.props_sha256 != hash(&props(sent.metadata.as_ref())))
+        if call.carries_message
+            && (bound.content_sha256 != hash(&envelope.content)
+                || bound.props_sha256 != props_hash(envelope.forwarded_props.as_ref()))
         {
             return Err(IdentityRefused::Forbidden(
-                "prompt_signature_invalid: the envelope does not match the message",
+                "prompt_signature_invalid: the envelope does not match its content",
             ));
         }
         // A stamp, if there is one, must name the person the envelope names: two people are not one call.
@@ -258,21 +260,16 @@ impl IdentityPolicy {
     }
 }
 
-/// The message's props: its `metadata` without the entry of `prompt-statement/v1` (which is the envelope itself), `{}` for none.
-fn props(metadata: Option<&Value>) -> Value {
-    match metadata {
-        Some(Value::Object(map)) => Value::Object(
-            map.iter()
-                .filter(|(name, _)| name.as_str() != PROMPT_STATEMENT_EXTENSION)
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-        ),
-        _ => Value::Object(serde_json::Map::new()),
+/// The hash of the run's `forwardedProps`: of `{}` when it is absent or null.
+fn props_hash(props: Option<&Value>) -> Vec<u8> {
+    match props {
+        None | Some(Value::Null) => hash(&Value::Object(serde_json::Map::new())),
+        Some(props) => hash(props),
     }
 }
 
 /// The SHA-256 of the RFC 8785 form of `value`.
-fn hash(value: &Value) -> Vec<u8> {
+pub fn hash(value: &Value) -> Vec<u8> {
     use sha2::Digest as _;
     sha2::Sha256::digest(crate::canonicalize(value)).to_vec()
 }
@@ -290,10 +287,11 @@ mod tests {
     }
 
     #[test]
-    fn the_props_leave_out_the_envelope() {
-        let metadata = serde_json::json!({PROMPT_STATEMENT_EXTENSION: {"user": "u"}, "a": 1});
-        assert_eq!(props(Some(&metadata)), serde_json::json!({"a": 1}));
-        assert_eq!(props(None), serde_json::json!({}));
+    fn absent_and_null_props_are_the_hash_of_an_empty_object() {
+        let empty = hash(&serde_json::json!({}));
+        assert_eq!(props_hash(None), empty);
+        assert_eq!(props_hash(Some(&Value::Null)), empty);
+        assert_ne!(props_hash(Some(&serde_json::json!({"a": 1}))), empty);
     }
 
     #[test]

@@ -71,7 +71,7 @@ fn send_input(
         "configuration": {"returnImmediately": true, "acceptedOutputModes": []},
     });
     if let Some((user, binding)) = envelope {
-        input["envelope"] = json!({"user": user, "binding": binding});
+        input["envelope"] = json!({"user": user, "binding": binding, "content": parts(text)});
     }
     input
 }
@@ -92,7 +92,7 @@ fn get_args(
         "thread": thread, "iat": iat, "extensions": [], "id": id,
     });
     if let Some((user, binding)) = envelope {
-        input["envelope"] = json!({"user": user, "binding": binding});
+        input["envelope"] = json!({"user": user, "binding": binding, "content": "x"});
     }
     serde_json::from_value(json!({"args": input})).unwrap()
 }
@@ -364,11 +364,6 @@ async fn a_p_that_does_not_match_the_message_is_refused_before_any_task() {
             "content",
             send_input("", "t", now(), "m1", "goodbye", Some(good("m1", "hello"))),
         ),
-        // the message id is not
-        (
-            "msg",
-            send_input("", "t", now(), "m9", "hello", Some(good("m1", "hello"))),
-        ),
         // the thread is not
         (
             "thread",
@@ -397,7 +392,7 @@ async fn a_p_that_does_not_match_the_message_is_refused_before_any_task() {
         // the props are not
         ("props", {
             let mut input = send_input("", "t", now(), "m1", "hello", Some(good("m1", "hello")));
-            input["message"]["metadata"] = json!({"model": "x"});
+            input["envelope"]["forwardedProps"] = json!({"model": "x"});
             input
         }),
         // the audience is not
@@ -427,7 +422,7 @@ async fn a_p_that_does_not_match_the_message_is_refused_before_any_task() {
         assert!(sent(&agent, input).await.is_err(), "{name}");
     }
     assert_eq!(w.tasks(), 0);
-    // The props that were signed are the ones sent.
+    // The forwarded props that were signed are the ones sent; the message id of the person's request is not the agent's to check.
     let mut input = send_input(
         "",
         "t",
@@ -444,7 +439,7 @@ async fn a_p_that_does_not_match_the_message_is_refused_before_any_task() {
             now(),
         )),
     );
-    input["message"]["metadata"] = json!({"model": "x"});
+    input["envelope"]["forwardedProps"] = json!({"model": "x"});
     sent(&agent, input).await.unwrap();
 }
 
@@ -768,4 +763,108 @@ async fn a_large_call_is_a_stream_and_is_accepted() {
     .await
     .unwrap();
     assert_eq!(w.tasks(), 1);
+}
+
+// ------------------------------------------------------------------------------- the orchestrator's vectors
+
+/// The vectors of the orchestrator's `orch-prompt-envelope` (`tests/vectors/envelope-p.json`, test-only keys and data): the hash
+/// of the content and of the props, the CBOR preimage and `p` that the orchestrator computes are the ones this side computes.
+#[test]
+fn the_orchestrators_vectors_give_the_same_hashes_binding_and_p() {
+    use sha2::{Digest as _, Sha256};
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let hash = |value: &Value| Sha256::digest(adam_a2a::canonicalize(value)).to_vec();
+    let vectors: Value = serde_json::from_str(include_str!("vectors/envelope-p.json")).unwrap();
+    for case in vectors["cases"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap();
+        let content = &case["content"];
+        if let Some(jcs) = case.get("content_jcs") {
+            assert_eq!(
+                adam_a2a::canonicalize(content),
+                jcs.as_str().unwrap().as_bytes(),
+                "{id}"
+            );
+        }
+        let props = match case.get("forwardedProps") {
+            None | Some(Value::Null) => json!({}),
+            Some(props) => props.clone(),
+        };
+        if let Some(jcs) = case.get("props_jcs") {
+            assert_eq!(
+                adam_a2a::canonicalize(&props),
+                jcs.as_str().unwrap().as_bytes(),
+                "{id}"
+            );
+        }
+        assert_eq!(
+            hex(&hash(content)),
+            case["content_sha256"].as_str().unwrap(),
+            "{id}"
+        );
+        assert_eq!(
+            hex(&hash(&props)),
+            case["props_sha256"].as_str().unwrap(),
+            "{id}"
+        );
+        let binding = adam_request_verify::sign::prompt_binding(
+            case["agent"].as_str().unwrap(),
+            &hash(content),
+            case["msg"].as_str().unwrap(),
+            &hash(&props),
+            case["thread"].as_str().unwrap(),
+        );
+        assert_eq!(hex(&binding), case["cbor"].as_str().unwrap(), "{id}");
+        assert_eq!(
+            hex(&Sha256::digest(&binding)),
+            case["p"].as_str().unwrap(),
+            "{id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_binding_may_name_any_of_the_agents_names() {
+    let idp = Idp::new();
+    let policy = adam_a2a::IdentityPolicy::new(
+        IdentityMode::Envelope,
+        ["agent-a", "agent-b"],
+        Some(AUDIENCE.to_owned()),
+        idp.verifier(),
+    );
+    let server = TestServer::start(Setup {
+        rpc: Some(policy),
+        ..Setup::default()
+    })
+    .await;
+    let w = World { idp, server };
+    let alice = w.idp.person("alice", "web").await;
+    let agent = w.client(w.idp.leaf("agent", "agent-x", "chat").await);
+    let for_name = |name: &str| {
+        alice.envelope(
+            AUDIENCE,
+            name,
+            "t",
+            "m1",
+            &parts("hello"),
+            &json!({}),
+            now(),
+        )
+    };
+    for name in ["agent-a", "agent-b"] {
+        sent(
+            &agent,
+            send_input("", "t", now(), "m1", "hello", Some(for_name(name))),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+    assert!(
+        sent(
+            &agent,
+            send_input("", "t", now(), "m1", "hello", Some(for_name(AGENT)))
+        )
+        .await
+        .is_err(),
+        "the card's name is not one of the listed names"
+    );
 }

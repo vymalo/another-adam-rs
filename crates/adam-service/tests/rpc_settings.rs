@@ -178,6 +178,19 @@ fn a_bad_setting_is_a_problem_for_each() {
 }
 
 #[test]
+fn the_agent_names_are_a_list_and_default_to_none() {
+    let k = key();
+    let (config, problems) = parse(&[
+        ("VERIFY_REDIS_URL", "redis://x"),
+        ("VERIFY_IDP_KEY", &k),
+        ("IDENTITY_AGENT_NAMES", "chat, orchestrator-chat"),
+    ]);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(config.identity.agent_names, ["chat", "orchestrator-chat"]);
+    assert!(parse(&[]).0.identity.agent_names.is_empty());
+}
+
+#[test]
 fn the_envelope_mode_with_its_audience_is_valid() {
     let k = key();
     let (config, problems) = parse(&[

@@ -60,7 +60,7 @@ impl Idp {
 
     /// The identity rule of `mode`, for the agent [`AGENT`].
     pub fn policy(&self, mode: IdentityMode) -> IdentityPolicy {
-        IdentityPolicy::new(mode, AGENT, Some(AUDIENCE.to_owned()), self.verifier())
+        IdentityPolicy::new(mode, [AGENT], Some(AUDIENCE.to_owned()), self.verifier())
     }
 
     /// A leaf of `kind` for `sub` and `device`, with its record sealed into the store.

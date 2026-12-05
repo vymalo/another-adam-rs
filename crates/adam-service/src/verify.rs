@@ -2,7 +2,7 @@
 //! read from, and the rule of `identity.mode`.
 //!
 //! - [`VerifyConfig`]: `VERIFY_REDIS_URL` and its settings, shared by both profiles. Unset, the process serves no `/rpc`.
-//! - [`IdentityConfig`]: `IDENTITY_MODE` and `IDENTITY_PROMPT_AUDIENCE`.
+//! - [`IdentityConfig`]: `IDENTITY_MODE`, `IDENTITY_PROMPT_AUDIENCE` and `IDENTITY_AGENT_NAMES`.
 //!
 //! The Redis user of the agent reads the identity provider's records and deny lists (`VERIFY_RECORDS_PREFIX`) and writes only
 //! its own replay claims and rate counters (`VERIFY_REPLAY_PREFIX`).
@@ -69,6 +69,9 @@ pub struct IdentityConfig {
     /// `IDENTITY_PROMPT_AUDIENCE`: what a person's envelope names: the API origin their device signed for. Required with
     /// `envelope`; without it, a call of an in-house agent (which is checked as an envelope call) is refused.
     pub prompt_audience: Option<String>,
+    /// `IDENTITY_AGENT_NAMES`: the names an envelope's binding may carry as its `agent`: the id the orchestrator knows this
+    /// agent by. Empty: the card's name.
+    pub agent_names: Vec<String>,
 }
 
 impl Default for IdentityConfig {
@@ -76,6 +79,7 @@ impl Default for IdentityConfig {
         Self {
             mode: IdentityMode::Stamp,
             prompt_audience: None,
+            agent_names: Vec::new(),
         }
     }
 }
@@ -118,6 +122,7 @@ impl RpcConfig {
         let idp = get("VERIFY_IDP_KEY");
         let mode = get("IDENTITY_MODE");
         let audience = get("IDENTITY_PROMPT_AUDIENCE");
+        let names = get("IDENTITY_AGENT_NAMES");
 
         let identity = {
             let mode = match mode.as_deref() {
@@ -135,9 +140,26 @@ impl RpcConfig {
                         .into(),
                 );
             }
+            let agent_names: Vec<String> = names
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if agent_names
+                .iter()
+                .any(|n| n.len() > 128 || n.chars().any(char::is_control))
+            {
+                problems.push(
+                    "IDENTITY_AGENT_NAMES must be a comma-separated list of names of at most 128 characters".into(),
+                );
+            }
             IdentityConfig {
                 mode,
                 prompt_audience: audience.clone(),
+                agent_names,
             }
         };
         if identity.mode == IdentityMode::Envelope && identity.prompt_audience.is_none() {
@@ -167,6 +189,7 @@ impl RpcConfig {
                 ("VERIFY_REPLAY_PREFIX", replay.is_some()),
                 ("VERIFY_IDP_KEY", idp.is_some()),
                 ("IDENTITY_PROMPT_AUDIENCE", audience.is_some()),
+                ("IDENTITY_AGENT_NAMES", names.is_some()),
             ] {
                 if set {
                     problems.push(format!(
@@ -292,9 +315,14 @@ impl VerifyConfig {
             Limits::default(),
         )
         .with_extra_seal_keys(keys.map(key).collect());
+        let names = if identity.agent_names.is_empty() {
+            vec![agent.to_owned()]
+        } else {
+            identity.agent_names.clone()
+        };
         Ok(IdentityPolicy::new(
             identity.mode,
-            agent,
+            names,
             identity.prompt_audience.clone(),
             Arc::new(RequestVerifier::new(verifier)),
         ))

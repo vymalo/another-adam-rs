@@ -34,7 +34,7 @@ use crate::auth::CALLER_HEADER;
 use crate::call::{Signer, VerifiedCall};
 use crate::extensions::PROMPT_STATEMENT_EXTENSION;
 use crate::handler::BackendHandler;
-use crate::identity::{Call, IdentityPolicy, IdentityRefused, Sent};
+use crate::identity::{Call, EnvelopeRef, IdentityPolicy, IdentityRefused};
 use schema::procedures::{self, ProcedureRegistry};
 
 /// Answers the procedures of `a2a.cstack` from a handler.
@@ -111,23 +111,19 @@ fn call_of<'a>(
     thread: &'a str,
     iat: i64,
     envelope: Option<&'a schema::Envelope>,
-    sent: Option<Sent>,
+    carries_message: bool,
 ) -> Call<'a> {
     Call {
         stamp_sub: &caller.sub,
         thread,
         iat,
-        envelope: envelope.map(|e| (e.user.as_str(), e.binding.as_str())),
-        sent,
-    }
-}
-
-/// The message of a send, for the binding of an envelope.
-fn sent_of(message: &schema::Message) -> Sent {
-    Sent {
-        message_id: message.messageId.clone(),
-        parts: message.parts.0.to_plain_json(),
-        metadata: message.metadata.as_ref().map(|m| m.0.to_plain_json()),
+        envelope: envelope.map(|e| EnvelopeRef {
+            user: &e.user,
+            binding: &e.binding,
+            content: e.content.0.to_plain_json(),
+            forwarded_props: e.forwardedProps.as_ref().map(|p| p.0.to_plain_json()),
+        }),
+        carries_message,
     }
 }
 
@@ -228,7 +224,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    Some(sent_of(&input.message)),
+                    true,
                 ),
             )
             .await?;
@@ -261,7 +257,7 @@ impl ProcedureRegistry for A2aProcedures {
                 &input.thread,
                 input.iat,
                 input.envelope.as_ref(),
-                Some(sent_of(&input.message)),
+                true,
             );
             let subject = user_of(&identity, signer?, &call).await?;
             let mut request: a2a::SendMessageRequest = request(&input)?;
@@ -290,7 +286,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -318,7 +314,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -346,7 +342,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -375,7 +371,7 @@ impl ProcedureRegistry for A2aProcedures {
                 &input.thread,
                 input.iat,
                 input.envelope.as_ref(),
-                None,
+                false,
             );
             let subject = user_of(&identity, signer?, &call).await?;
             let request = request(&input)?;
@@ -401,7 +397,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -429,7 +425,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -457,7 +453,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -485,7 +481,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;
@@ -512,7 +508,7 @@ impl ProcedureRegistry for A2aProcedures {
                     &input.thread,
                     input.iat,
                     input.envelope.as_ref(),
-                    None,
+                    false,
                 ),
             )
             .await?;

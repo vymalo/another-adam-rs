@@ -325,6 +325,18 @@
     "identity": {
       "additionalProperties": false,
       "properties": {
+        "agent_names": {
+          "description": "the names an envelope's binding may carry as its `agent`: the id the orchestrator knows this agent by.",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "IDENTITY_AGENT_NAMES"
+        },
         "mode": {
           "default": "stamp",
           "description": "`stamp` or `envelope`: who the user of a call is, below.",

@@ -160,6 +160,8 @@ hooks:
   file: "/etc/adam/hooks.json"
 
 identity:
+  # the names an envelope's binding may carry as its `agent`: the id the orchestrator knows this agent by. Comma-separated
+  agent_names: ["chat"]
   # `stamp` or `envelope`: who the user of a call is, below.
   mode: "stamp"
   # the origin a person's envelope names (the API origin their device signed for), such as `https://api.example.com`
