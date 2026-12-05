@@ -41,6 +41,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub use adam_a2a;
 pub use adam_a2a_runtime;
 pub use adam_agent_fs;
 pub use adam_assembly;

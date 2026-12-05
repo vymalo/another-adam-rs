@@ -158,6 +158,7 @@ pub struct EngineBuilder {
     limits: Limits,
     profiles: ModelProfiles,
     reasoning_effort: Option<ReasoningEffort>,
+    max_access_tier: adam_a2a::AccessTier,
     tools: ToolSet,
     admission: Option<DynAdmission>,
     device: Option<DynDeviceState>,
@@ -178,6 +179,7 @@ impl std::fmt::Debug for EngineBuilder {
             .field("secrets", &self.secrets)
             .field("limits", &self.limits)
             .field("reasoning_effort", &self.reasoning_effort)
+            .field("max_access_tier", &self.max_access_tier)
             .field("hooks", &self.hooks)
             .field("step_io", &self.step_io)
             .field(
@@ -348,6 +350,21 @@ impl EngineBuilder {
         self
     }
 
+    /// The highest access tier a message may work under (`access-tier/v1`, ADR 0036): a
+    /// [`Say::with_tier`] above it works under it, so a host that passes a person's pick through
+    /// can cap what that person may ask of the agent. Default `auto`, as the served agents'
+    /// (`MAX_ACCESS_TIER`); `bypass` is the host's opt-in. A tool a folder agent has needs at most
+    /// `auto` ([`adam_assembly::tier::needs`]), so the cap matters from `edits` down.
+    ///
+    /// Every agent of the engine keeps to the tier of the message that started its run (its
+    /// subagents', too): the tools above it are not shown and a call to one is refused
+    /// ([`AccessTierSource`](adam_assembly::AccessTierSource)). A message that names no tier runs
+    /// under the default, `auto`, capped by this.
+    pub fn max_access_tier(mut self, tier: adam_a2a::AccessTier) -> Self {
+        self.max_access_tier = tier;
+        self
+    }
+
     /// Migrate the store, release the leases a fixed [`Limits::worker_id`] holds in it (a restarted
     /// engine claims its old runs at once), build the agent, register its scheduler and make the
     /// store's scheduler runs match the folder's `schedules/` (ADR 0060), and start the worker on
@@ -388,6 +405,7 @@ impl EngineBuilder {
             limits,
             profiles,
             reasoning_effort,
+            max_access_tier,
             tools,
             admission,
             device,
@@ -479,6 +497,9 @@ impl EngineBuilder {
                 .model_profiles(profiles)
                 .allow_model_choice()
         };
+        // The access tier of each message (`Say::with_tier`): tools above it are not shown and a
+        // call to one is refused, for the root and every subagent.
+        let bound = bound.tool_source(adam_assembly::AccessTierSource::new(max_access_tier));
         // The host's hooks reach every agent, before the plugins its file names (ADR 0047 slice 5:
         // the hook that asks the person is the host's).
         let bound = if hooks.is_empty() {
@@ -924,6 +945,7 @@ impl Engine {
             limits: Limits::default(),
             profiles: ModelProfiles::default(),
             reasoning_effort: None,
+            max_access_tier: adam_a2a::AccessTier::Auto,
             tools: ToolSet::new(),
             admission: None,
             device: None,
