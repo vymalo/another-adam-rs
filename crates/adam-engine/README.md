@@ -53,6 +53,26 @@ engine.approve(run, &request.call_id, Decision::Approve).await?;          // or 
 * **Not an A2A extension yet.** The engine is the host's; announcing approvals to A2A clients is a new extension (ADR
   0047's confirmed decision 4), not built.
 
+## Parts: data and files
+
+A message may carry data and file ids beside its text (ADR 0112). A message of parts only is valid.
+
+```rust
+let say = Say::new("").with_parts(vec![
+    SayPart::Data { media_type: "application/json".into(), value: json!({"page": "Pricing"}) },
+    SayPart::File { file_id: id, media_type: "application/pdf".into(), name: Some("plan.pdf".into()), size: 1_048_576 },
+]);
+engine.send(None, say).await?;
+```
+
+* **`SayPart::Data`** reaches the agent as one marked line, `[data <media type>: <JSON>]`, at most 4 KiB of JSON: data, never
+  the person's words.
+* **`SayPart::File`** names a file the person uploaded by id. The engine builds the same A2A message a server receives, one
+  data part of `application/vnd.vymalo.file-ref+json` (`fileId`, `mediaType`, `size`, `filename`), so one inbound conversion
+  serves both. The engine never reads the file. Until the agent reads file references, the line is `[attached: ...]`.
+* **`Say::check`** refuses a message with no text and no parts, a data part with no media type, and a file with no id or no
+  type (`EngineError::Invalid`). `Debug` of a part shows its kind and size, never the data, an id or a name.
+
 ## Access tier
 
 `access-tier/v1` ([ADR 0036](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0036-the-coder-keeps-to-the-access-tier-the-person-picks.md)),
