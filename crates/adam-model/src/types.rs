@@ -159,7 +159,7 @@ impl ModelRequest {
     }
 
     /// Refuse the request when any message names a file by id, for a client whose wire cannot send
-    /// one: [`ModelError::InvalidRequest`], class `Invalid`. A client that cannot send a file calls
+    /// one: [`ModelError::InvalidRequest`](crate::ModelError::InvalidRequest), class `Invalid`. A client that cannot send a file calls
     /// this first, so a file is never dropped without a word. `wire` names the client in the
     /// error, which never holds an id or a name.
     ///
