@@ -51,6 +51,8 @@ fn valid_env(database_url: &str, agent_dir: &std::path::Path) -> Vec<(String, St
         pair("MODEL_API_KEY", ""),
         pair("MODEL", "test-model"),
         pair("A2A_BEARER_TOKENS", A2A_TOKEN),
+        // The tests talk the standard bindings with the SDK client; they are an opt-in (ADR 0108).
+        pair("A2A_BINDINGS", "standard"),
         pair("PUBLIC_URL", PUBLIC_URL),
         pair("LISTEN_ADDR", "127.0.0.1:0"),
         pair("ADAM_AGENT_DIR", agent_dir.to_string_lossy()),

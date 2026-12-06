@@ -982,7 +982,7 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Without the variables, none of it is on: no push, no signature, no key set.
+/// Without the variables, none of it is on: no push, no signature, no key set, no docs.
 #[tokio::test]
 async fn nothing_optional_is_on_unless_the_environment_says_so() {
     use a2a_client::agent_card::AgentCardResolver;
@@ -1005,9 +1005,9 @@ async fn nothing_optional_is_on_unless_the_environment_says_so() {
     assert_eq!(card.capabilities.extended_agent_card, Some(false));
     assert!(card.signatures.is_none());
     assert_eq!(status_of(addr, "/.well-known/jwks.json").await, Some(401));
-    // The docs are the exception: on, and public, unless `A2A_DOCS=false`.
-    assert_eq!(status_of(addr, "/openapi.json").await, Some(200));
-    assert_eq!(status_of(addr, "/docs").await, Some(303));
+    // The docs too: off unless `A2A_DOCS=true` (ADR 0108 W3), so their routes are closed like any other.
+    assert_eq!(status_of(addr, "/openapi.json").await, Some(401));
+    assert_eq!(status_of(addr, "/docs").await, Some(401));
     running.finish().await;
 }
 
