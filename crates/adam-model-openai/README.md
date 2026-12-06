@@ -125,6 +125,13 @@ These sections left this page on 2026-12-03 to keep it short. Read them in [the 
 - [Features and environment](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#features-and-environment)
 - [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-model-openai/README.md#tests)
 
+## The gateway's billing id
+
+`usage.billing_id` (a string, in a completion or in the last chunk of a stream, `stream_options.include_usage`) is `Usage::billing_id`,
+at most 128 bytes (`MAX_BILLING_ID_BYTES`; an empty or longer one is not kept). The Responses and Messages wires read it the same way (in
+`response.usage` of the final event, in the last `message_delta`), and a sum of calls (`saturating_add`, the task's totals) has none. It is absent when the call was not debited, and a value that is not a string is ignored, not an error. Test: `src/wire.rs`
+`the_gateways_billing_id_is_kept_when_present_and_absent_otherwise`.
+
 ## Batch (ADR 0098, slice D12)
 
 `OpenAiCompatible::with_batch(BatchOptions)` (**off until called**; `MODEL_BATCH` on `MODEL_WIRE=chat`) makes the client a

@@ -90,7 +90,7 @@ JSON becomes `ToolCall::invalid_arguments`, as on the other wires); `thinking` t
 `refusal` is `ContentFilter` (the words it said are the text), `pause_turn` is `Other("pause_turn")`
 (a server-tool loop that hit its limit: not resumed here). Usage: `input_tokens` of the API counts
 only what no cache served or took, so the client's `input_tokens` is that plus `cache_read_input_tokens`
-plus `cache_creation_input_tokens`, which are `cached_input_tokens` and `cache_write_input_tokens`.
+plus `cache_creation_input_tokens`, which are `cached_input_tokens` and `cache_write_input_tokens`. A gateway's `usage.billing_id` (a string, in the message or in the last `message_delta`) is `Usage::billing_id`; absent when the call was not debited.
 
 A stream is read by its events (`message_start`, `content_block_start`, `content_block_delta` with
 `text_delta`, `thinking_delta`, `signature_delta` and `input_json_delta`, `content_block_stop`,

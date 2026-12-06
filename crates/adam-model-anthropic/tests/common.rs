@@ -10,12 +10,16 @@ use adam_model_testkit::{Answer, Reply};
 pub fn usage(usage: &Usage) -> Value {
     let cached = usage.cached_input_tokens.unwrap_or(0);
     let written = usage.cache_write_input_tokens.unwrap_or(0);
-    json!({
+    let mut out = json!({
         "input_tokens": usage.input_tokens - cached - written,
         "cache_read_input_tokens": cached,
         "cache_creation_input_tokens": written,
         "output_tokens": usage.output_tokens,
-    })
+    });
+    if let Some(id) = &usage.billing_id {
+        out["billing_id"] = json!(id);
+    }
+    out
 }
 
 pub fn text_block(text: &str) -> Value {
@@ -57,6 +61,8 @@ pub fn stream_of(blocks: &[(Value, Vec<Value>)], stop_reason: &str, u: &Usage) -
     let start_usage = {
         let mut v = usage(u);
         v["output_tokens"] = json!(1);
+        // The gateway names the debit in the last `message_delta`, not at the start.
+        v.as_object_mut().unwrap().remove("billing_id");
         v
     };
     let mut events = vec![json!({
@@ -83,10 +89,14 @@ pub fn stream_of(blocks: &[(Value, Vec<Value>)], stop_reason: &str, u: &Usage) -
         events.push(json!({"type": "content_block_stop", "index": index}));
     }
     events.push(json!({"type": "ping"}));
+    let mut delta_usage = json!({"output_tokens": u.output_tokens});
+    if let Some(id) = &u.billing_id {
+        delta_usage["billing_id"] = json!(id);
+    }
     events.push(json!({
         "type": "message_delta",
         "delta": {"stop_reason": stop_reason, "stop_sequence": null},
-        "usage": {"output_tokens": u.output_tokens},
+        "usage": delta_usage,
     }));
     events.push(json!({"type": "message_stop"}));
     sse(&events)

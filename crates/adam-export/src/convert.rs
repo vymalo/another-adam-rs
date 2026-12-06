@@ -263,7 +263,7 @@ pub(crate) fn head_of(
         updated_at: run.updated_at.to_string(),
         turns: conversation.turns,
         tool_calls: conversation.tool_calls,
-        usage: conversation.usage,
+        usage: conversation.usage.clone(),
         models: models_of(conversation),
         compacted: is_compacted(conversation),
         facets: facets_of(&conversation.messages),

@@ -789,6 +789,7 @@ fn usage(value: Option<&Value>) -> Usage {
     usage.cached_input_tokens = count("/input_tokens_details/cached_tokens");
     usage.cache_write_input_tokens = count("/input_tokens_details/cache_write_tokens");
     usage.reasoning_tokens = count("/output_tokens_details/reasoning_tokens");
+    usage.billing_id = Usage::billing_id_of(value);
     // A gateway that counts a part beside its total, not in it, has the part added in.
     usage.accounted()
 }

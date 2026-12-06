@@ -84,6 +84,13 @@ wire with no change here. An interactive call has no member and its report is th
 (the extension URI stays `usage/v1`; a reader that names the members it knows ignores it). Tests: `src/usage.rs`
 (`an_interactive_call_has_no_urgency_member_*`, `a_downgraded_call_says_the_note_*`, `the_event_round_trips_*`).
 
+## Usage: the billing id of a call
+
+A `usage/v1` call report has an optional `billingId` member: the model gateway's `billing_id` for the call, an opaque string of
+at most 128 bytes. It is there only when the gateway sent one (a call that was not debited has none, and the key is left out,
+never `null`). The task's `totals` never carry it: a total is a sum of calls and has no one debit. The member is additive, as
+`urgency` is. Test: `src/usage.rs` `a_call_report_carries_the_billing_id_only_when_there_is_one`.
+
 ## The prompt statement (`prompt-statement/v1`)
 
 A message that activated the extension may carry `{"user": "<envelope>", "binding": "<preimage>"}` in its metadata (both
