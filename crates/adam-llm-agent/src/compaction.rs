@@ -291,7 +291,7 @@ pub(crate) fn projected(messages: &[Message], at: usize, fixed_chars: usize) -> 
             content.first().map_or(0, |p| p.as_text().chars().count())
                 + content
                     .iter()
-                    .filter(|p| matches!(p, ContentPart::Image(_)))
+                    .filter(|p| matches!(p, ContentPart::Image(_) | ContentPart::File(_)))
                     .count()
                     * crate::history::IMAGE_CHARS
         }
@@ -824,13 +824,13 @@ pub(crate) fn apply(
         _ => None,
     }
     .unwrap_or_else(|| ContentPart::text(""));
-    // The pictures that came with the task stay with it, after everything else of the message, so
+    // The pictures and files that came with the task stay with it, after everything else of the message, so
     // that the marker is still its second part. The pictures of the turns that are dropped are
     // summarised away with their words.
     let task_images: Vec<ContentPart> = match dropped.first() {
         Some(Message::User { content }) => content
             .iter()
-            .filter(|p| matches!(p, ContentPart::Image(_)))
+            .filter(|p| matches!(p, ContentPart::Image(_) | ContentPart::File(_)))
             .cloned()
             .collect(),
         _ => Vec::new(),

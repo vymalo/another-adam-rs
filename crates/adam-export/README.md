@@ -47,6 +47,7 @@ the training pipeline around it is the guide
 | `Scrub`, `NoSecrets`, `scrub_known_shapes` | What removes secrets. A closure `Fn(&str) -> String` is a `Scrub`. |
 | `Pseudonyms`, `NoRandomness` | HMAC-SHA256 pseudonyms; `Pseudonyms::new(key)` or `Pseudonyms::random()`. |
 | `IMAGE_PLACEHOLDER` | `[image]`, what an image part becomes. |
+| `FILE_PLACEHOLDER` | `[file]`, what a file part (named by id) becomes: never its id, its name or its bytes. |
 
 ## Facets
 

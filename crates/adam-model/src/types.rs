@@ -157,6 +157,24 @@ impl ModelRequest {
             ..Self::default()
         }
     }
+
+    /// Refuse the request when any message names a file by id, for a client whose wire cannot send
+    /// one: [`ModelError::InvalidRequest`], class `Invalid`. A client that cannot send a file calls
+    /// this first, so a file is never dropped without a word. `wire` names the client in the
+    /// error, which never holds an id or a name.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRequest` when a message holds a [`ContentPart::File`].
+    pub fn refuse_files(&self, wire: &str) -> Result<(), crate::ModelError> {
+        let files: usize = self.messages.iter().map(|m| m.files().len()).sum();
+        if files == 0 {
+            return Ok(());
+        }
+        Err(crate::ModelError::invalid_request(format!(
+            "the {wire} client cannot send a file by id ({files} in this request)"
+        )))
+    }
 }
 
 /// How the model may use the tools of a request.
@@ -543,11 +561,26 @@ impl Message {
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Image(image) => Some(image),
-                    ContentPart::Text { .. } => None,
+                    ContentPart::Text { .. } | ContentPart::File(_) => None,
                 })
                 .collect(),
             Self::Tool { images, .. } => images.iter().collect(),
             Self::ToolsAdded { .. } | Self::WordsAdded { .. } => Vec::new(),
+        }
+    }
+
+    /// The files of the message, named by id: the file parts of a user message, in order; empty for
+    /// every other role.
+    pub fn files(&self) -> Vec<&FileRef> {
+        match self {
+            Self::User { content } => content
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::File(file) => Some(file),
+                    ContentPart::Text { .. } | ContentPart::Image(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -581,6 +614,10 @@ pub enum ContentPart {
     /// An image, by reference. The bytes are not here: they are kept by the agent and reach the
     /// model through [`ModelRequest::image_data`].
     Image(ImageRef),
+    /// A file the person uploaded, named by its id. No byte of it is here or anywhere in adam: the
+    /// model gateway reads the file by id, for the person's own account only. Closed on purpose:
+    /// every client handles it or refuses it with a class ([`FileRef`]).
+    File(FileRef),
 }
 
 impl ContentPart {
@@ -589,12 +626,64 @@ impl ContentPart {
         Self::Text { text: text.into() }
     }
 
-    /// The text of this part: empty for an image.
+    /// The text of this part: empty for an image or a file.
     pub fn as_text(&self) -> &str {
         match self {
             Self::Text { text } => text,
-            Self::Image(_) => "",
+            Self::Image(_) | Self::File(_) => "",
         }
+    }
+}
+
+/// A file a message names by id: no byte of it, no link and no path.
+///
+/// An id is the gateway's word for a file the person uploaded; it means nothing outside the
+/// person's own account. A client that can send a file (the Responses client) names it to the
+/// gateway by `file_id`; a client that cannot refuses the request with a classed error and never
+/// drops the part. `Debug` shows the type and never the id or the name.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    /// The file's id.
+    pub file_id: String,
+    /// The file's media type, such as `image/png` or `application/pdf`.
+    pub media_type: String,
+    /// The file's name, for the gateway to quote: a file name, never a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl FileRef {
+    /// A file `file_id` of `media_type`, with no name.
+    pub fn new(file_id: impl Into<String>, media_type: impl Into<String>) -> Self {
+        Self {
+            file_id: file_id.into(),
+            media_type: media_type.into(),
+            name: None,
+        }
+    }
+
+    /// This file with a name.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Whether the file is an image, by its media type: the Responses wire names an image as
+    /// `input_image` and any other file as `input_file`.
+    pub fn is_image(&self) -> bool {
+        self.media_type
+            .split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().to_ascii_lowercase().starts_with("image/"))
+    }
+}
+
+impl std::fmt::Debug for FileRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileRef")
+            .field("media_type", &self.media_type)
+            .finish_non_exhaustive()
     }
 }
 
@@ -1152,11 +1241,70 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::Classify;
 
     fn roundtrip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: T) {
         let json = serde_json::to_string(&value).expect("serialize");
         let back: T = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(value, back, "via {json}");
+    }
+
+    #[test]
+    fn a_file_part_is_named_by_id_and_says_nothing_else() {
+        let file = FileRef::new("file-t-abc", "application/pdf").named("plan.pdf");
+        roundtrip(ContentPart::File(file.clone()));
+        assert_eq!(
+            serde_json::to_value(ContentPart::File(file.clone())).unwrap(),
+            json!({"type": "file", "file_id": "file-t-abc", "media_type": "application/pdf", "name": "plan.pdf"})
+        );
+        // A part with no name writes none, and one written without a name reads back.
+        let bare = ContentPart::File(FileRef::new("f", "image/png"));
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({"type": "file", "file_id": "f", "media_type": "image/png"})
+        );
+        roundtrip(bare);
+        assert_eq!(ContentPart::File(file.clone()).as_text(), "");
+        let shown = format!("{file:?}");
+        assert!(shown.contains("application/pdf"), "{shown}");
+        assert!(
+            !shown.contains("file-t-abc") && !shown.contains("plan"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn an_image_type_is_read_whatever_its_case_or_parameters() {
+        for (kind, image) in [
+            ("image/png", true),
+            ("IMAGE/WEBP", true),
+            ("image/jpeg; q=1", true),
+            ("application/pdf", false),
+            ("text/plain", false),
+            ("images", false),
+        ] {
+            assert_eq!(FileRef::new("f", kind).is_image(), image, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_request_with_a_file_is_refused_for_a_client_that_cannot_send_one() {
+        let mut req = ModelRequest::new("m");
+        assert!(req.refuse_files("chat completions").is_ok());
+        std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
+        assert!(req.refuse_files("chat completions").is_ok());
+        std::sync::Arc::make_mut(&mut req.messages).push(Message::User {
+            content: vec![ContentPart::File(FileRef::new("file-secret", "image/png"))],
+        });
+        let error = req.refuse_files("chat completions").unwrap_err();
+        assert_eq!(error.class(), crate::ErrorClass::Invalid);
+        let shown = error.to_string();
+        assert!(
+            shown.contains("chat completions") && !shown.contains("secret"),
+            "{shown}"
+        );
+        assert_eq!(req.messages[1].files().len(), 1);
+        assert!(req.messages[0].files().is_empty());
     }
 
     /// Re-order every object's keys the way PostgreSQL `jsonb` does: shorter keys first, then by

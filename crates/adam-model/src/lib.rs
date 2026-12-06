@@ -129,8 +129,8 @@ pub use provider::{
 };
 pub use switch::SwitchConfirm;
 pub use types::{
-    ADAM_MAKER, ContentPart, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData, ImageLimits,
-    ImageOrigin, ImageRef, InputModalities, MAX_BILLING_ID_BYTES, Message, ModelDelta,
+    ADAM_MAKER, ContentPart, FileRef, FinishReason, INVALID_ARGUMENTS_MARKER, ImageData,
+    ImageLimits, ImageOrigin, ImageRef, InputModalities, MAX_BILLING_ID_BYTES, Message, ModelDelta,
     ModelRequest, ModelResponse, ProviderTurn, RESERVED_BODY_KEYS, ResponseLink, ToolCall,
     ToolChoice, ToolSpec, Usage, Wire, human_bytes, is_credential_header, stored_tools,
     strip_adam_member, type_word,

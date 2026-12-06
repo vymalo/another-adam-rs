@@ -49,6 +49,9 @@ pub(crate) fn build_request(
     stream: bool,
     options: RequestOptions<'_>,
 ) -> Result<Vec<u8>, ModelError> {
+    // A file is named by id to the gateway, which only the Responses wire can do: refuse it with a
+    // class, never drop it (ADR 0112).
+    req.refuse_files("Messages")?;
     if let Some(t) = req.temperature
         && !t.is_finite()
     {
@@ -340,6 +343,8 @@ fn messages(req: &ModelRequest, options: RequestOptions<'_>) -> Result<Vec<Value
                         ContentPart::Text { text } if text.is_empty() => None,
                         ContentPart::Text { text } => Some(json!({"type": "text", "text": text})),
                         ContentPart::Image(image) => Some(image_block(image, &req.image_data)),
+                        // `build_request` refused a request with a file before it got here.
+                        ContentPart::File(_) => None,
                     })
                     .collect();
                 push_turn(&mut turns, "user", blocks);
@@ -440,7 +445,7 @@ fn joined_text(parts: &[ContentPart]) -> String {
         .iter()
         .map(|part| match part {
             ContentPart::Text { text } => text.as_str(),
-            ContentPart::Image(_) => "",
+            ContentPart::Image(_) | ContentPart::File(_) => "",
         })
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()

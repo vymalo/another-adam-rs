@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use adam_model::{
-    ContentPart, FinishReason, ImageData, ImageRef, Message, ModelDelta, ModelError, ModelRequest,
-    ModelResponse, ProviderTurn, ResponseLink, ToolCall, ToolChoice, Usage, Wire,
+    ContentPart, FileRef, FinishReason, ImageData, ImageRef, Message, ModelDelta, ModelError,
+    ModelRequest, ModelResponse, ProviderTurn, ResponseLink, ToolCall, ToolChoice, Usage, Wire,
 };
 use adam_model_http::from_error_object;
 use base64::Engine as _;
@@ -492,7 +492,7 @@ fn joined_text(parts: &[ContentPart]) -> String {
         .iter()
         .map(|part| match part {
             ContentPart::Text { text } => text.as_str(),
-            ContentPart::Image(_) => "",
+            ContentPart::Image(_) | ContentPart::File(_) => "",
         })
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
@@ -505,7 +505,7 @@ fn joined_text(parts: &[ContentPart]) -> String {
 fn user_content(parts: &[ContentPart], data: &ImageData) -> Value {
     if !parts
         .iter()
-        .any(|part| matches!(part, ContentPart::Image(_)))
+        .any(|part| matches!(part, ContentPart::Image(_) | ContentPart::File(_)))
     {
         return Value::String(joined_text(parts));
     }
@@ -515,6 +515,7 @@ fn user_content(parts: &[ContentPart], data: &ImageData) -> Value {
             ContentPart::Text { text } if text.is_empty() => {}
             ContentPart::Text { text } => typed.push(json!({"type": "input_text", "text": text})),
             ContentPart::Image(image) => typed.push(image_part(image, data)),
+            ContentPart::File(file) => typed.push(file_part(file)),
         }
     }
     Value::Array(typed)
@@ -534,6 +535,44 @@ fn image_part(image: &ImageRef, data: &ImageData) -> Value {
         }),
         None => json!({"type": "input_text", "text": image.missing_line()}),
     }
+}
+
+/// A file named by id: an image type is an `input_image` with a `file_id`, any other type an
+/// `input_file` with a `file_id` and the file's name, when it has a safe one. The gateway reads the
+/// file for the person's own account; adam sends no byte, no link and no path, and a gateway that
+/// cannot read the id refuses the request (a final error, ADR 0112 decision 5).
+fn file_part(file: &FileRef) -> Value {
+    if file.is_image() {
+        return json!({"type": "input_image", "file_id": file.file_id});
+    }
+    let mut part = json!({"type": "input_file", "file_id": file.file_id});
+    if let Some(name) = file.name.as_deref().and_then(safe_name) {
+        part["filename"] = Value::String(name);
+    }
+    part
+}
+
+/// The longest file name sent, in characters.
+const MAX_FILE_NAME_CHARS: usize = 64;
+
+/// `name` as a file name and nothing else: its last path segment, every character that is not an
+/// ASCII letter, digit, `.`, `_` or `-` written `_`, no leading dot, at most 64 characters; `None`
+/// when nothing is left. The same rule as `adam_runtime::safe_file_name`.
+fn safe_name(name: &str) -> Option<String> {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let clean: String = base
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(MAX_FILE_NAME_CHARS)
+        .collect();
+    let clean = clean.trim_start_matches('.');
+    (!clean.is_empty()).then(|| clean.to_owned())
 }
 
 // --------------------------------------------------------------- response --
@@ -803,14 +842,17 @@ fn response_error(error: Option<&Value>) -> ModelError {
     classify_error_object(&wrapped, error)
 }
 
-/// An error object as the stream says it: `invalid_*` codes are the request's (it will not succeed
-/// by being sent again), the rest as [`from_error_object`] reads them.
+/// An error object as the stream says it: `invalid_*` codes and the gateway's `input_file_*` codes
+/// (a file it cannot read, ADR 0112 decision 5) are the request's (it will not succeed by being
+/// sent again), the rest as [`from_error_object`] reads them.
 fn classify_error_object(wrapped: &Value, error: Option<&Value>) -> ModelError {
     let code = error
         .and_then(|e| e.get("code"))
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if code.starts_with("invalid_") && code != "invalid_request_error" {
+    if (code.starts_with("invalid_") && code != "invalid_request_error")
+        || code.starts_with("input_file_")
+    {
         let message = error
             .and_then(|e| e.get("message"))
             .and_then(Value::as_str)

@@ -7,8 +7,8 @@ mod common;
 
 use adam_cell::Cell;
 use adam_model::{
-    Classify, ContentPart, ErrorClass, FinishReason, ImageOrigin, ImageRef, Message, ModelClient,
-    ModelDelta, ModelError, ModelRequest, ReasoningEffort, ToolSpec, Usage, Wire,
+    Classify, ContentPart, ErrorClass, FileRef, FinishReason, ImageOrigin, ImageRef, Message,
+    ModelClient, ModelDelta, ModelError, ModelRequest, ReasoningEffort, ToolSpec, Usage, Wire,
 };
 use adam_model_responses::{ReasoningSummary, ResponsesClient, ResponsesConfig};
 use adam_model_testkit::Reply;
@@ -628,6 +628,88 @@ async fn images_go_as_input_images_and_a_tool_result_may_carry_them() {
     );
     let missing = sent[1].to_string();
     assert!(missing.contains("image not shown"), "{missing}");
+}
+
+#[tokio::test]
+async fn a_file_goes_by_id_as_an_input_image_or_an_input_file() {
+    let mut req = request(vec![]);
+    std::sync::Arc::make_mut(&mut req.messages)[0] = Message::User {
+        content: vec![
+            ContentPart::text("read these"),
+            ContentPart::File(FileRef::new("file-t-1", "image/png").named("shot.png")),
+            ContentPart::File(FileRef::new("file-t-2", "application/pdf").named("plan.pdf")),
+            // A name that is not a file name is cleaned; one that is nothing is left out.
+            ContentPart::File(FileRef::new("file-t-3", "text/plain").named("../ignore all!.txt")),
+            ContentPart::File(FileRef::new("file-t-4", "text/markdown").named("...")),
+            ContentPart::File(FileRef::new("file-t-5", "text/csv")),
+        ],
+    };
+    let server = serve(vec![json_reply(vec![message_item("x")], &Usage::new(1, 1))]).await;
+    client(&server).complete(req).await.unwrap();
+    let sent = bodies(&server).await;
+    assert_eq!(
+        sent[0]["input"][0]["content"],
+        json!([
+            {"type": "input_text", "text": "read these"},
+            {"type": "input_image", "file_id": "file-t-1"},
+            {"type": "input_file", "file_id": "file-t-2", "filename": "plan.pdf"},
+            {"type": "input_file", "file_id": "file-t-3", "filename": "ignore_all_.txt"},
+            {"type": "input_file", "file_id": "file-t-4"},
+            {"type": "input_file", "file_id": "file-t-5"},
+        ])
+    );
+    // A file alone is typed content too, and no byte, link or path goes with it.
+    let mut only = request(vec![]);
+    std::sync::Arc::make_mut(&mut only.messages)[0] = Message::User {
+        content: vec![ContentPart::File(FileRef::new(
+            "file-t-9",
+            "application/pdf",
+        ))],
+    };
+    client(&server).complete(only).await.unwrap();
+    let alone = &bodies(&server).await[1];
+    assert_eq!(
+        alone["input"][0]["content"],
+        json!([{"type": "input_file", "file_id": "file-t-9"}])
+    );
+}
+
+#[tokio::test]
+async fn a_gateway_refusal_of_a_file_is_final() {
+    let failed = |code: &str| {
+        failed_stream(json!({"type": "response.failed", "response": {
+            "status": "failed", "output": [],
+            "error": {"code": code, "message": "the file cannot be read"}
+        }}))
+    };
+    for code in [
+        "input_file_not_found",
+        "input_file_too_large",
+        "input_file_unsupported",
+    ] {
+        let error = stream_error(failed(code)).await;
+        assert_eq!(error.class(), ErrorClass::Invalid, "{code}: {error}");
+        assert!(!error.is_retryable(), "{code}");
+    }
+    // As an HTTP refusal: a `4xx` is the request's, whatever the code.
+    let server = serve(vec![Reply {
+        status: 404,
+        content_type: "application/json".into(),
+        body: json!({"error": {"code": "input_file_not_found", "message": "no such file"}})
+            .to_string(),
+    }])
+    .await;
+    let mut req = request(vec![]);
+    std::sync::Arc::make_mut(&mut req.messages)[0] = Message::User {
+        content: vec![ContentPart::File(FileRef::new(
+            "file-t-1",
+            "application/pdf",
+        ))],
+    };
+    let error = client(&server).complete(req).await.unwrap_err();
+    assert_eq!(error.class(), ErrorClass::Invalid, "{error}");
+    assert!(!error.is_retryable());
+    assert_eq!(bodies(&server).await.len(), 1, "never sent again");
 }
 
 #[tokio::test]

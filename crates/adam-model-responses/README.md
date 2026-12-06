@@ -58,6 +58,7 @@ let model: DynModel = Arc::new(ResponsesClient::new(ResponsesConfig::new(
 | `Message::Assistant` of this binding | the turn's **raw items**, in order (`reasoning` with `encrypted_content`, `message`, `function_call`) |
 | `Message::Assistant`, any other binding | `{"role":"assistant","content":text}` and one `function_call` (`call_id`, `name`, `arguments` text) per call; the reasoning is not sent |
 | `Message::WordsAdded` | `{"type":"message","role":"developer","content":[{"type":"input_text","text"}]}` at its place: `instructions` keeps the bytes of the first call and the cache of the whole input holds (ADR 0097, W3b) |
+| `ContentPart::File` | `input_image` with a `file_id` for an image type, else `input_file` with a `file_id` and a cleaned `filename`; a gateway code `input_file_*` is class `Invalid`, not retried. [Message parts](../../docs/reference/message-parts.md) |
 | `Message::Tool` | `function_call_output` (`call_id`, `output`: the text, or `[input_text, input_image...]` when the tool returned images); `is_error` has no counterpart and is not sent |
 | `tools` | `{"type":"function","name","description","parameters","strict":false}`; `strict` is written because omitting it makes Responses try to turn the schema strict |
 | `tool_choice` | `auto`, `none`, `required`, `{"type":"function","name"}`, and `ToolChoice::Allowed(names)` as `{"type":"allowed_tools","mode":"auto","tools":[{"type":"function","name"}]}` (*verified 2026-11-29*, function-calling guide): the tier narrows the choice and `tools` stays whole. A `Message::ToolsAdded` is an `{"type":"additional_tools","role":"developer","tools":[...]}` input item at its place (*verified 2026-11-29*, tool-search guide) |
@@ -150,16 +151,7 @@ by the request's `urgency` (`Bulk` a batch, `Deferred` background); one for a me
 URL, bound to the run in `JobScope`, so `InjectedRun` sends `X-Run-Id`, `Prompt-User-Signature` and `Prompt-Binding` with the
 upload, the create, each poll, the download and the cancel. adam signs nothing. `tests/batch.rs` checks that each request names the run.
 
-*Verified 2026-12-03* against the [batch guide](https://developers.openai.com/api/docs/guides/batch), the
-[batches](https://developers.openai.com/api/reference/resources/batches) and
-[files](https://developers.openai.com/api/reference/resources/files) references: the eight statuses above; the line and
-output line shapes, `custom_id` unique, output in no promised order; an unrun request at expiry is a line with
-`response: null` and `error.code` `batch_expired`, completed ones stay in the output file; `24h` is the only window;
-`metadata` 16 pairs, values to 512 characters; 50,000 requests and 200 MB; output and error files kept 30 days;
-`multipart/form-data` with `purpose=batch`; `GET /files/{id}/content`; a cancel leaves the batch `cancelling` up to ten
-minutes; `GET /batches` takes `after` and `limit`, with no documented metadata filter or order (so no `find`: a lost
-answer to a submit may make one duplicate batch). *Unverified*: `/` and `:` in a `custom_id`; the codes of a `failed` batch; a `409` for cancelling an ended batch; a
-gateway returning `metadata`; `store` and `include` in a batch line.
+What was *verified* of OpenAI's batch API on 2026-12-03, and what is *unverified*: [the agent page](../../.agents/docs/reference/openai-batch.md).
 
 ## Mixed batches (ADR 0098, slice D11)
 

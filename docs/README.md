@@ -53,7 +53,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Errors | [Errors](reference/errors.md) | error classes, the variant-to-class tree, A2A codes and exit codes |
 | Mixed batches | [Mixed batches](reference/mixed-batches.md) | what a gateway checks of an upload that carries several runs' batch lines |
 | Chained responses | [Chained responses](reference/chained-responses.md) | what a Responses request sends, how it recovers when the provider forgot a response, and what it saves |
-| Message parts | [Message parts](reference/message-parts.md) | how a data part and a `Say` of parts reach the agent, and what is never the person's words |
+| Message parts | [Message parts](reference/message-parts.md) | how a data part, a file and a `Say` of parts reach the model, and which model clients can send a file |
 | Rust API | [Rustdoc of the library crates](rust/adam/index.html){target="_self"} | the generated API of every library crate (published with the site); [the crate map](architecture/05-building-block-view.md#the-crate-map) says which crate does what, and each crate's README is its guide |
 | Behaviour | [The coder agent](reference/coder-agent.md) | its flow and states, the rules its tools enforce, how a run ends |
 | Behaviour | [Child runs and remote tasks](reference/child-runs.md) | how a subagent waits, and every failure interleaving |

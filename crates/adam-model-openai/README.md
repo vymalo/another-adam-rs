@@ -69,7 +69,8 @@ Behaviour (details in the crate docs, `src/lib.rs`):
 * A message whose content has several text parts (a continued conversation merges adjacent
   user messages) goes out as **one string**, the parts joined with a blank line (`\n\n`); the
   parts stay in the stored state. An array of typed parts is for a part that is not text
-  (`ContentPart` has only `Text` today), so a chat template that wants a string content always gets one.
+  (`ContentPart::Image`; a `ContentPart::File` is refused, see below), so a chat template that wants a string content always gets one.
+* A request with a file named by id (`ContentPart::File`) is refused before any call, with `InvalidRequest` (class `Invalid`): this wire cannot send a file by id, and a file is never dropped (ADR 0112).
 * Tool-call arguments that are not JSON do not fail the call: the response carries the call with `ToolCall::invalid_arguments` set to the raw text (cut at 8 KiB, with a marker saying how much) and `arguments` the JSON string `INVALID_ARGUMENTS_MARKER`, and the agent answers it with an error. A call like that is sent back to the provider with `{}` as its arguments. A call with no name is still `Protocol`.
 * A tool call whose arguments are complete is announced while the stream goes on: `ModelDelta::ToolCallComplete` with
   the call the assembled response holds (the same id, name and arguments), once per call, the first time the accumulated

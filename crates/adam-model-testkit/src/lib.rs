@@ -173,6 +173,7 @@ macro_rules! model_client_conformance {
             a_streamed_refusal_is_its_text_and_a_content_filter_finish,
             each_failing_status_has_its_class,
             the_same_input_is_the_same_bytes,
+            a_file_is_sent_by_id_or_refused_with_a_class,
         );
     };
     (@cases $make:path; $($case:ident),+ $(,)?) => {
@@ -192,8 +193,8 @@ pub mod cases {
     use std::time::Duration;
 
     use adam_model::{
-        Classify, ErrorClass, FinishReason, Message, ModelDelta, ModelError, ModelRequest,
-        ModelResponse, ToolChoice, ToolSpec, Usage,
+        Classify, ContentPart, ErrorClass, FileRef, FinishReason, Message, ModelDelta, ModelError,
+        ModelRequest, ModelResponse, ToolChoice, ToolSpec, Usage,
     };
     use futures::StreamExt;
     use serde_json::json;
@@ -482,6 +483,49 @@ pub mod cases {
                 2,
                 "no retry of status {status}"
             );
+        }
+    }
+
+    /// A file named by id is sent, with its id, or the request is refused with class `Invalid`
+    /// and no call; it is never dropped. A wire that can send a file shows it in the body, one that
+    /// cannot refuses the call and the stream alike, and neither retries.
+    pub async fn a_file_is_sent_by_id_or_refused_with_a_class(fixture: &dyn WireFixture) {
+        let with_file = || {
+            let mut req = request(fixture);
+            Arc::make_mut(&mut req.messages).push(Message::User {
+                content: vec![
+                    ContentPart::text("read this"),
+                    ContentPart::File(FileRef::new("file-conformance-1", "application/pdf")),
+                ],
+            });
+            req
+        };
+        let (server, client) = serve(fixture, vec![fixture.completion(&text_answer())]).await;
+        let complete = client.complete(with_file()).await;
+        let stream = client.stream(with_file()).await.map(|_| ());
+        let sent = bodies(&server).await;
+        match (complete, stream) {
+            (Ok(_), Ok(())) => {
+                assert_eq!(sent.len(), 2);
+                for body in &sent {
+                    assert!(
+                        String::from_utf8_lossy(body).contains("file-conformance-1"),
+                        "a wire that takes the call sends the file's id"
+                    );
+                }
+            }
+            (complete, stream) => {
+                let error = complete.expect_err("a refused call is refused whole");
+                assert_eq!(error.class(), ErrorClass::Invalid, "{error}");
+                assert!(!error.is_retryable());
+                assert!(
+                    !error.to_string().contains("file-conformance-1"),
+                    "an error never holds the id"
+                );
+                let refused = stream.expect_err("a refused stream is refused whole");
+                assert_eq!(refused.class(), ErrorClass::Invalid, "{refused}");
+                assert!(sent.is_empty(), "refused before any call: {}", sent.len());
+            }
         }
     }
 
