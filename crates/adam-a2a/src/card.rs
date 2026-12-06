@@ -12,6 +12,10 @@ use a2a::{
 };
 use url::Url;
 
+/// The protocol binding of the agent's own API: CrateStack procedures on `/rpc`, on the compact signed wire
+/// (`application/vnd.another.cose+cbor-seq; v=1`, ADR 0108). It is not one of the specification's bindings.
+pub const TRANSPORT_PROTOCOL_COMPACT: &str = "COMPACT-COSE";
+
 /// Name under which the bearer scheme is advertised in the card.
 #[cfg(feature = "server")]
 const BEARER_SCHEME_NAME: &str = "bearer";
@@ -221,6 +225,8 @@ pub(crate) struct Flags {
     /// The standard A2A bindings (JSON-RPC at the base URL, HTTP+JSON) are served (`a2a.standard`, ADR 0108). Without them the
     /// card lists no interface of the standard bindings: the agent's own API is on `/rpc`.
     pub standard: bool,
+    /// The agent's own API is served: CrateStack procedures on `/rpc`, on the compact signed wire (ADR 0108), so the card lists it.
+    pub signed: bool,
 }
 
 #[cfg(feature = "server")]
@@ -314,15 +320,29 @@ pub(crate) fn build_card(config: &AgentCardConfig, flags: Flags) -> AgentCard {
         name: config.name.clone(),
         description: config.description.clone(),
         version: config.version.clone(),
-        // JSON-RPC first: a client that takes the first interface (the specification's preferred
-        // one) is unchanged. HTTP+JSON is at the same base URL (its paths are relative to it).
-        supported_interfaces: if flags.standard {
-            vec![
-                AgentInterface::new(config.url.as_str(), TRANSPORT_PROTOCOL_JSONRPC),
-                AgentInterface::new(config.url.as_str(), TRANSPORT_PROTOCOL_HTTP_JSON),
-            ]
-        } else {
-            Vec::new()
+        // Exactly the interfaces the server serves (ADR 0108). JSON-RPC first: a client that takes the first interface (the
+        // specification's preferred one) is unchanged. HTTP+JSON is at the same base URL (its paths are relative to it). The
+        // agent's own API, the compact signed wire on `/rpc`, comes last: an in-house caller reads the agent's address from it, and
+        // a standard client skips a binding it does not know. None enabled: the card lists none.
+        supported_interfaces: {
+            let mut interfaces = Vec::new();
+            if flags.standard {
+                interfaces.push(AgentInterface::new(
+                    config.url.as_str(),
+                    TRANSPORT_PROTOCOL_JSONRPC,
+                ));
+                interfaces.push(AgentInterface::new(
+                    config.url.as_str(),
+                    TRANSPORT_PROTOCOL_HTTP_JSON,
+                ));
+            }
+            if flags.signed {
+                interfaces.push(AgentInterface::new(
+                    config.url.as_str(),
+                    TRANSPORT_PROTOCOL_COMPACT,
+                ));
+            }
+            interfaces
         },
         capabilities: AgentCapabilities {
             streaming: Some(true),
@@ -357,17 +377,38 @@ mod tests {
     }
 
     #[test]
-    fn without_the_standard_bindings_the_card_lists_no_interface_of_them() {
-        let card = build_card(&config(), Flags::default());
-        assert!(card.supported_interfaces.is_empty());
-        let card = build_card(
-            &config(),
-            Flags {
+    fn the_card_lists_exactly_the_interfaces_that_are_served() {
+        let bindings = |flags: Flags| -> Vec<String> {
+            build_card(&config(), flags)
+                .supported_interfaces
+                .iter()
+                .map(|i| i.protocol_binding.clone())
+                .collect()
+        };
+        // none, standard alone, signed alone, both: JSON-RPC first and the compact interface last
+        assert!(bindings(Flags::default()).is_empty());
+        assert_eq!(
+            bindings(Flags {
                 standard: true,
                 ..Flags::default()
-            },
+            }),
+            ["JSONRPC", "HTTP+JSON"]
         );
-        assert_eq!(card.supported_interfaces.len(), 2);
+        assert_eq!(
+            bindings(Flags {
+                signed: true,
+                ..Flags::default()
+            }),
+            [TRANSPORT_PROTOCOL_COMPACT]
+        );
+        assert_eq!(
+            bindings(Flags {
+                standard: true,
+                signed: true,
+                ..Flags::default()
+            }),
+            ["JSONRPC", "HTTP+JSON", TRANSPORT_PROTOCOL_COMPACT]
+        );
     }
 
     #[test]

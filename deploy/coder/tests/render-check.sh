@@ -2820,13 +2820,6 @@ check "mcp CA: a name that is not a ConfigMap name is refused" fails helm_mcpca 
 check "mcp CA: a key with a slash is refused" fails helm_mcpca --set mcp.caConfigMap.key=a/b.pem
 check "mcp CA: MCP_CA_FILE in extraEnv beside it is refused" fails helm_mcpca --set-string config.extraEnv.MCP_CA_FILE=/x
 
-# The standard A2A bindings are an opt-in (adam ADR 0108): off by default, so no render above has A2A_STANDARD.
-helm_leaf_off --set config.a2aStandard=true > "$out"
-check "a2aStandard: A2A_STANDARD is a setting" setting_is worker A2A_STANDARD true
-helm_leaf_off --set config.a2aStandard=false > "$out"
-check "a2aStandard off: no A2A_STANDARD is rendered" [ "$(grep -c 'A2A_STANDARD' "$out")" = 0 ]
-check "a2aStandard: a value that is not a boolean is refused" fails helm_leaf_off --set-string config.a2aStandard=yes
-
 # `schedules/v1` is an opt-in: off by default, so no render above has A2A_SCHEDULES.
 helm_leaf_off --set config.a2aSchedules=true > "$out"
 check "a2aSchedules: A2A_SCHEDULES is a setting" setting_is worker A2A_SCHEDULES true
@@ -2837,10 +2830,25 @@ check "a2aSchedules: a value that is not a boolean is refused" fails helm_leaf_o
 # The check of a call on /rpc (adam ADRs 0108 and 0110): off by default, so no render above moves. On, the URL is a secret
 # reference, the key and the mode are settings.
 helm_verify() {
-  helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set verify.enabled=true \
+  helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set verify.enabled=true --set 'config.a2aBindings={signed}' \
     --set verify.redisUrlSecret.name=idp-redis --set verify.redisUrlSecret.key=url \
     --set-string verify.idpKey=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "$@"
 }
+
+# The A2A bindings are chosen (adam ADR 0108, amended 2026-12-06): none by default, so no render above has A2A_BINDINGS.
+check "a2aBindings: none by default, none rendered" [ "$(helm_leaf_off | grep -c 'A2A_BINDINGS')" = 0 ]
+helm_leaf_off --set 'config.a2aBindings={standard}' > "$out"
+check "a2aBindings: standard alone is a setting" setting_is worker A2A_BINDINGS standard
+check "a2aBindings: signed needs verify.enabled" fails helm_leaf_off --set 'config.a2aBindings={signed}'
+check "a2aBindings: verify.enabled needs signed" fails helm_verify --set 'config.a2aBindings={standard}'
+helm_verify --set 'config.a2aBindings={signed,standard}' > "$out"
+check "a2aBindings: signed and standard together are one list" setting_is worker A2A_BINDINGS signed,standard
+helm_verify --set 'config.a2aBindings={signed}' > "$out"
+check "a2aBindings: signed alone with the verify settings" setting_is worker A2A_BINDINGS signed
+check "a2aBindings: a word that is no binding is refused" fails helm_leaf_off --set 'config.a2aBindings={standard,rest}'
+check "a2aBindings: a binding twice is refused" fails helm_leaf_off --set 'config.a2aBindings={standard,standard}'
+check "a2aBindings: the old boolean is refused by name" fails helm_leaf_off --set config.a2aStandard=true
+
 helm_leaf_off --set verify.enabled=false > "$out"
 check "verify off: no VERIFY_ or IDENTITY_ setting is rendered" [ "$(grep -c 'VERIFY_\|IDENTITY_' "$out")" = 0 ]
 helm_verify > "$out"

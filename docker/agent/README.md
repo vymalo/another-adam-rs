@@ -26,5 +26,5 @@ The image has no shell: to look inside, use `docker create` and `docker cp`. A f
 local-process server (`MCP_ALLOW_STDIO=true`) needs that server's runtime, which is not here: use an MCP server over
 HTTP, or build an image `FROM` this one.
 
-`test/smoke.sh <image>` is the container smoke test (needs docker, python3, curl, jq and a Postgres); it starts the image with the defaults (no standard A2A binding, no docs) and again with `A2A_STANDARD=true` and `A2A_DOCS=true`; CI runs it in
+`test/smoke.sh <image>` is the container smoke test (needs docker, python3, curl, jq and a Postgres); it starts the image with the defaults (no standard A2A binding, no docs) and again with `A2A_BINDINGS=standard` and `A2A_DOCS=true`; CI runs it in
 `.github/workflows/agent.yml`, and a release runs it on the pushed digest.

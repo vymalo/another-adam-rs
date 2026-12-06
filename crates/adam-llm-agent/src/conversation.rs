@@ -1614,7 +1614,7 @@ impl Conversation {
             tools_appended: self.tools_appended.clone(),
             turns: self.turns,
             tool_calls: self.tool_calls,
-            usage: self.usage,
+            usage: self.usage.clone(),
             spent: self.spent,
             usage_totals: self.usage_totals.clone(),
             sandbox_usage: self.sandbox_usage.clone(),

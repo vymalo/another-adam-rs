@@ -1144,6 +1144,7 @@ mod tests {
                 push: false,
                 extended: false,
                 standard: true,
+                signed: false,
             },
             false,
         );

@@ -37,7 +37,7 @@ A2A_SCHEDULES a2a.schedules b
 A2A_SCHEDULES_MAX_PER_CALLER a2a.schedules_max_per_caller i
 A2A_SCHEDULES_MAX_PROMPT_BYTES a2a.schedules_max_prompt_bytes i
 A2A_SCHEDULES_MIN_INTERVAL_SECS a2a.schedules_min_interval_secs i
-A2A_STANDARD a2a.standard b
+A2A_BINDINGS a2a.bindings l
 ACTIVITY_BEARER_TOKENS activity.bearer_tokens l
 ACTIVITY_LISTEN_ADDR activity.listen_addr s
 ADAM_AGENT_DIR agent.dir s
@@ -440,10 +440,10 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 {{- with (include "coder.verifyEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
-{{- /* config.a2aStandard: the standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) for callers that are not ours (adam ADR 0108). Off by default: nothing is rendered. */}}
-{{- if .Values.config.a2aStandard }}
-- name: A2A_STANDARD
-  value: "true"
+{{- /* config.a2aBindings: the A2A bindings the agent serves, `signed` (its own API on /rpc) and `standard` (JSON-RPC at `/`, HTTP+JSON, for callers that are not ours), any, both or none (adam ADR 0108, amended 2026-12-06). Empty by default: nothing is rendered. */}}
+{{- with .Values.config.a2aBindings }}
+- name: A2A_BINDINGS
+  value: {{ join "," . | quote }}
 {{- end }}
 {{- /* config.a2aSchedules: the `schedules/v1` extension (a caller's own schedules). Off by default: nothing is rendered. The limits are A2A_SCHEDULES_* in config.extraEnv. */}}
 {{- if .Values.config.a2aSchedules }}
@@ -770,10 +770,10 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
 {{- with (include "coder.verifyEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
-{{- /* config.a2aStandard: the standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) for callers that are not ours (adam ADR 0108). Off by default: nothing is rendered. */}}
-{{- if .Values.config.a2aStandard }}
-- name: A2A_STANDARD
-  value: "true"
+{{- /* config.a2aBindings: the A2A bindings the agent serves, `signed` (its own API on /rpc) and `standard` (JSON-RPC at `/`, HTTP+JSON, for callers that are not ours), any, both or none (adam ADR 0108, amended 2026-12-06). Empty by default: nothing is rendered. */}}
+{{- with .Values.config.a2aBindings }}
+- name: A2A_BINDINGS
+  value: {{ join "," . | quote }}
 {{- end }}
 {{- /* config.a2aSchedules: the `schedules/v1` extension (a caller's own schedules). Off by default: nothing is rendered. The limits are A2A_SCHEDULES_* in config.extraEnv. */}}
 {{- if .Values.config.a2aSchedules }}

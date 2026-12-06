@@ -818,6 +818,38 @@ async fn usage_adds_the_cache_parts_to_the_input_and_keeps_them_as_parts() {
     assert_eq!(finished.usage, usage);
 }
 
+/// The gateway's `billing_id` is in `usage` of a message and in the last `message_delta` of a
+/// stream; a call that was not debited has none.
+#[tokio::test]
+async fn the_gateways_billing_id_is_kept_when_present_and_absent_otherwise() {
+    for billed in [true, false] {
+        let sent = if billed {
+            Usage::new(20, 5).with_billing_id("0b8c1f5e-4d1a-4a0e-9a53-1f6f3a7d2c11")
+        } else {
+            Usage::new(20, 5)
+        };
+        let want = sent.billing_id.clone();
+        assert_eq!(want.is_some(), billed);
+
+        let reply = common::json_reply(vec![common::text_block("ok")], "end_turn", &sent);
+        let server = serve("/v1/messages", vec![reply]).await;
+        let whole = client_at(&server).complete(request(&[])).await.unwrap();
+        assert_eq!(
+            whole.usage.billing_id, want,
+            "a whole message, billed {billed}"
+        );
+
+        let reply = common::stream_of(
+            &[(common::text_block("ok"), vec![common::text_delta("ok")])],
+            "end_turn",
+            &sent,
+        );
+        let server = serve("/v1/messages", vec![reply]).await;
+        let (_, finished) = streamed(&client_at(&server), request(&[])).await;
+        assert_eq!(finished.usage.billing_id, want, "a stream, billed {billed}");
+    }
+}
+
 #[tokio::test]
 async fn the_stop_reasons_are_finishes() {
     let cases = [

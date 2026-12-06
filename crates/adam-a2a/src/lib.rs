@@ -155,7 +155,9 @@ pub use backend::{
 pub use call::{CallVerifier, Signer, VerifiedCall};
 #[cfg(feature = "server")]
 pub use call_verify::RequestVerifier;
-pub use card::{AgentCardConfig, ExtendedCardConfig, ExtensionConfig, SkillConfig};
+pub use card::{
+    AgentCardConfig, ExtendedCardConfig, ExtensionConfig, SkillConfig, TRANSPORT_PROTOCOL_COMPACT,
+};
 pub use extensions::{
     A2UI_BASIC_CATALOG_V1_0, A2UI_EXTENSION_V1_0, A2UI_MEDIA_TYPE, ACCESS_TIER_EXTENSION,
     AGENT_MODE_EXTENSION, BUILD_EXTENSION, CHILD_SESSIONS_EXTENSION, COMMANDS_EXTENSION,

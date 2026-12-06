@@ -2,7 +2,7 @@
 # Container smoke test of the coder image: it starts as uid 10001 under tini
 # with the tools on PATH, serves A2A with fail-closed auth, takes a task to
 # completed against a stub model, and exits 0 on SIGTERM within 15 s. It starts the coder twice: with the defaults
-# (no standard A2A binding, no docs) and with A2A_STANDARD=true and A2A_DOCS=true (ADR 0108).
+# (no standard A2A binding, no docs) and with A2A_BINDINGS=standard and A2A_DOCS=true (ADR 0108).
 #
 #   container-smoke.sh <image>
 #
@@ -85,7 +85,7 @@ start
 EXPECT_STANDARD=false sh "$here/http-smoke.sh" "http://127.0.0.1:$coder_port" "$token" || fail=1
 
 # Opted in (A2A_STANDARD, A2A_DOCS): both bindings, the docs, fail-closed auth, and a task that the stub model answers.
-start -e A2A_STANDARD=true -e A2A_DOCS=true
+start -e A2A_BINDINGS=standard -e A2A_DOCS=true
 EXPECT_STANDARD=true sh "$here/http-smoke.sh" "http://127.0.0.1:$coder_port" "$token" || fail=1
 
 # The runtime user and the tools the agent shells out to.

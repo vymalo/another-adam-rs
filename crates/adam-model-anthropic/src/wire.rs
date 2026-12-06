@@ -588,6 +588,7 @@ fn usage(value: Option<&Value>) -> Usage {
     let mut usage = Usage::new(input, count("output_tokens").unwrap_or(0));
     usage.cached_input_tokens = read;
     usage.cache_write_input_tokens = write;
+    usage.billing_id = Usage::billing_id_of(value);
     usage.accounted()
 }
 
@@ -704,7 +705,8 @@ impl Assembler {
     fn merge_usage(&mut self, usage: Option<&Value>) {
         if let Some(Value::Object(fields)) = usage {
             for (key, value) in fields {
-                if value.is_number() {
+                // `billing_id` is the gateway's debit id (a string); the rest are counts.
+                if value.is_number() || (key == "billing_id" && value.is_string()) {
                     self.usage.insert(key.clone(), value.clone());
                 }
             }

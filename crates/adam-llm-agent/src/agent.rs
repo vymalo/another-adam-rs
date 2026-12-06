@@ -3672,7 +3672,7 @@ impl LlmAgent {
     ///
     /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn count_tokens(state: &mut Conversation, usage: adam_model::Usage) {
-        state.usage = state.usage.saturating_add(usage);
+        state.usage = std::mem::take(&mut state.usage).saturating_add(usage.clone());
         // A run that is nobody's round has no session to spend for: it keeps `0`, so its state is
         // the bytes it always was.
         if let Some(header) = &mut state.session {
@@ -5011,14 +5011,14 @@ impl LlmAgent {
         // cancelled turn's call is reported too: it was made, though the turn is not kept.
         let usage = match &recorded {
             Ok(r) => {
-                let usage = r.response.usage.accounted();
+                let usage = r.response.usage.clone().accounted();
                 let call = r.call.clone().unwrap_or_else(|| old_call_id(run, turn));
                 self.report_usage(
                     ctx,
                     state,
                     call,
                     &live_alias,
-                    usage,
+                    usage.clone(),
                     (call_effort, call_urgency),
                 )
                 .await;
@@ -5217,7 +5217,7 @@ impl LlmAgent {
             reasoning: _,
         } = response;
         // The call's tokens count whatever its answer was: the provider took them.
-        Self::count_tokens(state, usage);
+        Self::count_tokens(state, usage.clone());
         state.last_call = Some(LastCall {
             binding: call_binding,
             input_tokens: usage.input_tokens,
@@ -5225,7 +5225,7 @@ impl LlmAgent {
         });
         state
             .usage_totals
-            .add(self.model.provider(), &live_alias, usage);
+            .add(self.model.provider(), &live_alias, usage.clone());
         // What the provider counted of the prompt this call sent: the next estimate starts from it.
         state.last_prompt = (usage.input_tokens > 0).then_some(PromptSize {
             input_tokens: usage.input_tokens,
@@ -5906,14 +5906,14 @@ impl LlmAgent {
                     state,
                     done.call.clone(),
                     &live_alias,
-                    done.usage,
+                    done.usage.clone(),
                     (None, None),
                 )
                 .await;
-                Self::count_tokens(state, done.usage);
+                Self::count_tokens(state, done.usage.clone());
                 state
                     .usage_totals
-                    .add(self.model.provider(), &live_alias, done.usage);
+                    .add(self.model.provider(), &live_alias, done.usage.clone());
                 (done.summary, done.cut, state.overflow_message.take())
             }
             Err(f) if f.retryable => {

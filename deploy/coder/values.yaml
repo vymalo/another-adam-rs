@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-f5b1844
+  tag: sha-2abb071
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -43,10 +43,11 @@ replicaCount: 1
 # Environment of the binary (see crates/adam-coder/src/config.rs). Secrets are
 # not here: they come from the ExternalSecret below.
 config:
-  # The standard A2A bindings (A2A_STANDARD, adam ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind the bearer token of
-  # A2A_BEARER_TOKENS, for callers that are not ours. Off by default: the agent then serves its API on /rpc, on the compact
-  # signed wire (`verify.enabled`), and the card lists no standard interface.
-  a2aStandard: false
+  # The A2A bindings the agent serves (A2A_BINDINGS, adam ADR 0108 amended 2026-12-06): `signed`, its own API on /rpc on the compact
+  # signed wire (needs `verify.enabled`, which needs `signed`), and `standard`, JSON-RPC at `POST /` and HTTP+JSON behind the bearer
+  # token of A2A_BEARER_TOKENS for callers that are not ours. Any of them, both or none, each independent of the other; the card lists
+  # exactly the interfaces served. Empty by default: none.
+  a2aBindings: []
   # The `schedules/v1` extension (A2A_SCHEDULES): a caller creates, lists and deletes schedules of their own, and each firing is a
   # task of that caller's. Off by default: the card lists nothing and the calls are refused. The limits are
   # A2A_SCHEDULES_MAX_PER_CALLER, A2A_SCHEDULES_MIN_INTERVAL_SECS and A2A_SCHEDULES_MAX_PROMPT_BYTES, set through extraEnv.

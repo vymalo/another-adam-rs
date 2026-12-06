@@ -555,8 +555,26 @@ from service.yaml, which every render contains, so they always run.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if not (kindIs "bool" .Values.config.a2aStandard) -}}
-{{- fail (printf "config.a2aStandard must be true or false, got %q" (toString .Values.config.a2aStandard)) -}}
+{{- /* config.a2aBindings: the bindings the agent serves (adam ADR 0108, amended 2026-12-06): `signed` and `standard`, each at most once; `signed` and `verify.enabled` go together. */ -}}
+{{- if hasKey .Values.config "a2aStandard" -}}
+{{- fail "config.a2aStandard is gone (the owner, 2026-12-06): set config.a2aBindings to a list of `signed` and `standard`, any, both or none" -}}
+{{- end -}}
+{{- if not (kindIs "slice" .Values.config.a2aBindings) -}}
+{{- fail (printf "config.a2aBindings must be a list of `signed` and `standard`, got %q" (toString .Values.config.a2aBindings)) -}}
+{{- end -}}
+{{- range $word := .Values.config.a2aBindings -}}
+{{- if not (has $word (list "signed" "standard")) -}}
+{{- fail (printf "config.a2aBindings names %q: the words are `signed` (the agent's own API on /rpc) and `standard` (the standard A2A bindings)" (toString $word)) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len .Values.config.a2aBindings) (len (uniq .Values.config.a2aBindings)) -}}
+{{- fail "config.a2aBindings names a binding twice" -}}
+{{- end -}}
+{{- if and (has "signed" .Values.config.a2aBindings) (not .Values.verify.enabled) -}}
+{{- fail "config.a2aBindings names `signed`, which needs verify.enabled: the signed API is checked against the identity provider's records" -}}
+{{- end -}}
+{{- if and .Values.verify.enabled (not (has "signed" .Values.config.a2aBindings)) -}}
+{{- fail "verify.enabled needs `signed` in config.a2aBindings: the verify settings serve the signed API" -}}
 {{- end -}}
 {{- if not (kindIs "bool" .Values.config.a2aSchedules) -}}
 {{- fail (printf "config.a2aSchedules must be true or false, got %q" (toString .Values.config.a2aSchedules)) -}}
