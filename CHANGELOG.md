@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.22.0](https://github.com/vymalo/another-adam-rs/compare/v0.21.0...v0.22.0) (2026-12-06)
+
+
+### Features
+
+* **a2a-runtime:** write a data part as a marked line, not raw JSON ([#845](https://github.com/vymalo/another-adam-rs/issues/845)) ([afe650b](https://github.com/vymalo/another-adam-rs/commit/afe650be39af9371c9d2483a367beb7e2294311d))
+* **a2a:** keep the thread the person's binding names beside the prompt source ([#841](https://github.com/vymalo/another-adam-rs/issues/841)) ([fe19792](https://github.com/vymalo/another-adam-rs/commit/fe19792cd992f1cfdf3fce190e97d9787144b661))
+* **adam-a2a:** CompactTransport, the SDK client's Transport over the compact signed wire (W4, part 1) ([#839](https://github.com/vymalo/another-adam-rs/issues/839)) ([efb3a89](https://github.com/vymalo/another-adam-rs/commit/efb3a8914cf7abd3546512a252dbadb249fc99f0))
+* **adam-a2a:** features signed and standard, so a build holds either binding or both ([#837](https://github.com/vymalo/another-adam-rs/issues/837)) ([6e5bd5f](https://github.com/vymalo/another-adam-rs/commit/6e5bd5ff8638cb7841b9184a8f153995a68a2fed))
+* **adam-model:** the prompt pair keeps what its binding covers, so a run can pass the person's envelope on (W4, part 2a) ([#840](https://github.com/vymalo/another-adam-rs/issues/840)) ([bbd5e28](https://github.com/vymalo/another-adam-rs/commit/bbd5e287629e7a57f8f52ebcf7b40d8ba75b6aac))
+* **assembly:** call a remote subagent on the compact wire and pass the person's envelope on ([#842](https://github.com/vymalo/another-adam-rs/issues/842)) ([841f3b4](https://github.com/vymalo/another-adam-rs/commit/841f3b4c5678e662a5742a719619f2eb32845545))
+* **engine:** let a Say carry data parts and file ids ([#846](https://github.com/vymalo/another-adam-rs/issues/846)) ([87d43a6](https://github.com/vymalo/another-adam-rs/commit/87d43a6179834cca2ee260bbb8db97862a11a2fb))
+* **model:** name a file by id in a message, and write it on the Responses wire ([#847](https://github.com/vymalo/another-adam-rs/issues/847)) ([8b7060a](https://github.com/vymalo/another-adam-rs/commit/8b7060a3747c51157aa5b93bd9b3be979ee2b730))
+
+
+### Bug Fixes
+
+* **assembly:** never call an agent that lists the compact wire on a standard binding ([#843](https://github.com/vymalo/another-adam-rs/issues/843)) ([fca2e71](https://github.com/vymalo/another-adam-rs/commit/fca2e71a7ae5249280d0ab9d46345800569bebbd))
+* **model-responses:** do not chain to a response the provider did not store ([#844](https://github.com/vymalo/another-adam-rs/issues/844)) ([b9076ff](https://github.com/vymalo/another-adam-rs/commit/b9076ff32e765f9070855ef64c7da624d15fa409))
+
+
+### Tests
+
+* the binary tests use A2A_BINDINGS=standard, and the serve test expects the docs off by default ([#831](https://github.com/vymalo/another-adam-rs/issues/831)) ([915f44c](https://github.com/vymalo/another-adam-rs/commit/915f44cd65afce5ce2f04872facc6936f77478d9))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-095249d ([2231e13](https://github.com/vymalo/another-adam-rs/commit/2231e13ab19dcdf9269f2b46d77b990592e20a23))
+* **deploy:** bump coder to sha-6e5bd5f ([b69cdd4](https://github.com/vymalo/another-adam-rs/commit/b69cdd4afedcdc343f3237869d21f5332f2abcac))
+* **deploy:** bump coder to sha-b9076ff ([4a803f1](https://github.com/vymalo/another-adam-rs/commit/4a803f146c86d517f628f6722b27d6ac96c3330a))
+* **deploy:** bump coder to sha-f3bcfc7 ([40f8b30](https://github.com/vymalo/another-adam-rs/commit/40f8b3076def80dfe50a6d1f647783840cf3343d))
+* **deploy:** bump coder to sha-fca2e71 ([eecd670](https://github.com/vymalo/another-adam-rs/commit/eecd670774a75b1788c9805fd6fa8ed3a002c1a8))
+
 ## [0.21.0](https://github.com/vymalo/another-adam-rs/compare/v0.20.0...v0.21.0) (2026-12-06)
 
 
