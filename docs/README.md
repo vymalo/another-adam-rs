@@ -34,6 +34,7 @@ tutorials teach, how-to guides finish a task, reference describes, explanation g
 | Operate | [Troubleshooting a local run](how-to/run-locally.md#troubleshooting), [the chart's known risks](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#known-risks) | something does not work on your machine, or you want to know what can go wrong in a cluster |
 | Extend | [Embed adam](how-to/embed-adam.md) | you host adam agents inside your own Rust program, a server |
 | Extend | [Embed adam in an application](how-to/embed-in-an-app.md) | adam runs inside your application (a desktop or a phone), with no server and nothing on the network of its own |
+| Extend | [Embed a local agent over the person's directory](how-to/embed-a-local-agent.md) | the embedded agent works over a directory of the person's, asking before each write or command |
 | Extend | [Store adapters](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#adding-a-backend) | you add a database behind the `Store` trait |
 
 ## Reference
