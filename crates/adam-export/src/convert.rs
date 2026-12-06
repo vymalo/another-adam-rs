@@ -19,6 +19,8 @@ use crate::{
 
 /// What an image part becomes: no image bytes are exported.
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
+/// What stands in an export for a file named by id: never the id, the name or the bytes.
+pub const FILE_PLACEHOLDER: &str = "[file]";
 
 /// The system prompt and tools an agent's model is sent, as the export passes them
 /// ([`ToolsSource::Current`]).
@@ -384,13 +386,14 @@ pub(crate) fn chat_message(message: &Message, options: &ExportOptions) -> ChatMe
     }
 }
 
-/// The text of a message's parts, an image as [`IMAGE_PLACEHOLDER`].
+/// The text of a message's parts, an image as [`IMAGE_PLACEHOLDER`], a file as [`FILE_PLACEHOLDER`].
 fn text_of(content: &[ContentPart]) -> String {
     content
         .iter()
         .map(|part| match part {
             ContentPart::Text { .. } => part.as_text().to_owned(),
             ContentPart::Image(_) => IMAGE_PLACEHOLDER.to_owned(),
+            ContentPart::File(_) => FILE_PLACEHOLDER.to_owned(),
         })
         .collect()
 }

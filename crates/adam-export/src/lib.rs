@@ -33,7 +33,8 @@ mod sink;
 mod source;
 
 pub use convert::{
-    ExportOptions, IMAGE_PLACEHOLDER, RequestShape, RunMeta, record_of, record_with,
+    ExportOptions, FILE_PLACEHOLDER, IMAGE_PLACEHOLDER, RequestShape, RunMeta, record_of,
+    record_with,
 };
 pub use export::{ExportError, Exporter, Summary, export_runs, write_record};
 pub use filter::Filter;

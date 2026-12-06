@@ -151,7 +151,9 @@ pub(crate) const IMAGE_CHARS: usize = 4_000;
 fn part_chars(p: &ContentPart) -> usize {
     match p {
         ContentPart::Text { text } => text.chars().count(),
-        ContentPart::Image(_) => IMAGE_CHARS,
+        // A file by id counts as an image does: what it costs is the gateway's and the provider's
+        // to say (*unverified*), and the estimate only decides when to compact.
+        ContentPart::Image(_) | ContentPart::File(_) => IMAGE_CHARS,
     }
 }
 

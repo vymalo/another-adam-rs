@@ -119,6 +119,9 @@ pub(crate) fn build_request(
     stream: bool,
     options: RequestOptions<'_>,
 ) -> Result<Vec<u8>, ModelError> {
+    // A file is named by id to the gateway, which only the Responses wire can do: refuse it with a
+    // class, never drop it (ADR 0112).
+    req.refuse_files("chat completions")?;
     let max_tokens_field = options.max_tokens_field;
     if let Some(t) = req.temperature
         && !t.is_finite()
@@ -416,7 +419,8 @@ fn content_value(parts: &[ContentPart], data: &ImageData) -> Option<Value> {
             .iter()
             .map(|part| match part {
                 ContentPart::Text { text } => text.as_str(),
-                ContentPart::Image(_) => "",
+                // `build_request` refused a request with a file before it got here.
+                ContentPart::Image(_) | ContentPart::File(_) => "",
             })
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -428,6 +432,8 @@ fn content_value(parts: &[ContentPart], data: &ImageData) -> Option<Value> {
             ContentPart::Text { text } if text.is_empty() => {}
             ContentPart::Text { text } => typed.push(json!({"type": "text", "text": text})),
             ContentPart::Image(image) => typed.push(image_part(image, data)),
+            // `build_request` refused a request with a file before it got here.
+            ContentPart::File(_) => {}
         }
     }
     Some(Value::Array(typed))

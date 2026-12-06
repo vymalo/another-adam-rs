@@ -1,4 +1,4 @@
-# Message parts: data, files and what the agent reads
+# Message parts: data, files and what a model reads
 
 For embedders and for whoever sends adam a message. A person's message is words, and it can carry more: a block of
 data, or a file named by id. This page says what adam does with each. The decision is ADR 0112. The agent's side, with the tests,
@@ -39,3 +39,19 @@ let say = Say::new("").with_parts(vec![
 * The engine builds the same A2A message a server gets, so one reading serves both. A file is one data part of
   `application/vnd.vymalo.file-ref+json` with `fileId`, `mediaType`, `size` and `filename`.
 * The engine never reads a file. `Debug` of a part shows its kind and size, never the data, an id or a name.
+
+## A file named by id
+
+A model message may hold `ContentPart::File(FileRef { file_id, media_type, name })`. It holds no byte, link or path.
+The model gateway reads the file by id, for the person's own account only. Nothing builds the part yet.
+
+| Client | What it does with a file part |
+|---|---|
+| Responses | an image type is `{"type":"input_image","file_id":...}`; any other type is `{"type":"input_file","file_id":...,"filename":...}` |
+| Chat completions, Messages | refuses the request before any call, class `Invalid`. It never drops the file |
+
+* The `filename` is the name cleaned to letters, digits, `.`, `_` and `-`, at most 64 characters. It is left out
+  when nothing is left.
+* A gateway refusal with a code that starts `input_file_`, or any `4xx` answer, is class `Invalid`. adam does not
+  retry it.
+* A training export writes `[file]` for a file part, never its id, name or bytes.

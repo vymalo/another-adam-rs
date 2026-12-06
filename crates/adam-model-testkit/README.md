@@ -40,6 +40,7 @@ the testkit" means "does what the agent loop relies on", whatever the dialect. T
 | `usage_says_the_cached_tokens` | `cached_input_tokens` is a part of `input_tokens`, complete and streamed |
 | `a_refusal_is_its_text_and_a_content_filter_finish`, `a_streamed_refusal_...` | a refusal is the model's words with `FinishReason::ContentFilter`, not an error |
 | `each_failing_status_has_its_class` | `429` (with `Retry-After`) rate limited, `500` and `503` transient and retryable, `401` unauthenticated, `400` invalid; by class, complete and streamed; the client never retries |
+| `a_file_is_sent_by_id_or_refused_with_a_class` | a user message with a file named by id (`ContentPart::File`) is sent with its id (call and stream), or refused whole with class `Invalid`, no retry, no call and no id in the error: never dropped |
 | `the_same_input_is_the_same_bytes` | a request built twice from one input is the same bytes (the cache's prefix rule, [ADR 0044](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md)) |
 
 Still to come with the wires that need them: parallel calls, a reasoning round trip, an image in, the
