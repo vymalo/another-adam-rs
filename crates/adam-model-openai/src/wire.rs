@@ -807,6 +807,9 @@ struct WireUsage {
     prompt_tokens_details: Option<Value>,
     #[serde(default)]
     completion_tokens_details: Option<Value>,
+    /// The model gateway's debit id; a value that is not a string is ignored, not an error.
+    #[serde(default)]
+    billing_id: Option<Value>,
 }
 
 impl From<WireUsage> for Usage {
@@ -821,6 +824,9 @@ impl From<WireUsage> for Usage {
         usage.reasoning_tokens = detail(&u.completion_tokens_details, "reasoning_tokens");
         usage.cached_input_tokens = detail(&u.prompt_tokens_details, "cached_tokens");
         usage.cache_write_input_tokens = detail(&u.prompt_tokens_details, "cache_write_tokens");
+        usage.billing_id = u
+            .billing_id
+            .and_then(|id| Usage::billing_id_of(&json!({ "billing_id": id })));
         // A gateway that counts a part beside its total, not in it, has the part added in.
         usage.accounted()
     }
@@ -2843,6 +2849,60 @@ mod tests {
         .unwrap();
         assert_eq!(cached.usage.input_tokens, 450);
         assert_eq!(cached.usage.cached_input_tokens, Some(400));
+    }
+
+    /// `usage.billing_id` is read from a whole completion and from the last chunk of a stream; it is
+    /// absent for a call that was not debited, and a value that is not a string is ignored.
+    #[test]
+    fn the_gateways_billing_id_is_kept_when_present_and_absent_otherwise() {
+        let id = "0b8c1f5e-4d1a-4a0e-9a53-1f6f3a7d2c11";
+        let whole = |usage: &str| {
+            parse_completion(
+                format!(
+                    r#"{{"choices":[{{"message":{{"content":"hi"}},"finish_reason":"stop"}}],"usage":{usage}}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let billed = whole(&format!(
+            r#"{{"prompt_tokens":3,"completion_tokens":4,"billing_id":"{id}"}}"#
+        ));
+        assert_eq!(billed.usage, Usage::new(3, 4).with_billing_id(id));
+        assert_eq!(
+            whole(r#"{"prompt_tokens":3,"completion_tokens":4}"#)
+                .usage
+                .billing_id,
+            None
+        );
+        assert_eq!(
+            whole(r#"{"prompt_tokens":3,"completion_tokens":4,"billing_id":7}"#).usage,
+            Usage::new(3, 4)
+        );
+
+        let mut asm = Assembler::default();
+        feed(
+            &mut asm,
+            &[
+                r#"{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}],"usage":null}"#,
+                &format!(
+                    r#"{{"choices":[],"usage":{{"prompt_tokens":3,"completion_tokens":4,"billing_id":"{id}"}}}}"#
+                ),
+            ],
+        );
+        assert_eq!(
+            asm.finish().unwrap().usage,
+            Usage::new(3, 4).with_billing_id(id)
+        );
+        let mut plain = Assembler::default();
+        feed(
+            &mut plain,
+            &[
+                r#"{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}"#,
+                r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}"#,
+            ],
+        );
+        assert_eq!(plain.finish().unwrap().usage.billing_id, None);
     }
 
     /// The last chunk of a stream (`stream_options.include_usage`: empty `choices`, the usage of the

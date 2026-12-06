@@ -180,7 +180,7 @@ impl UsageTotals {
 
     /// Count a call of `model` served by `provider`. The labels are cut to 128 bytes. A provider and
     /// model that would be a 33rd entry is not counted (and logged): the contract keeps 32.
-    pub fn add(&mut self, provider: Option<&str>, model: &str, usage: Usage) {
+    pub fn add(&mut self, provider: Option<&str>, model: &str, mut usage: Usage) {
         let provider = provider.map(|p| cut(p, MAX_USAGE_LABEL_BYTES));
         let model = cut(model, MAX_USAGE_LABEL_BYTES);
         if let Some(entry) = self
@@ -188,7 +188,7 @@ impl UsageTotals {
             .iter_mut()
             .find(|e| e.provider == provider && e.model == model)
         {
-            entry.usage = entry.usage.saturating_add(usage);
+            entry.usage = std::mem::take(&mut entry.usage).saturating_add(usage);
             return;
         }
         if self.0.len() >= MAX_USAGE_TOTALS {
@@ -199,6 +199,8 @@ impl UsageTotals {
             );
             return;
         }
+        // A debit belongs to one call, so a total keeps none.
+        usage.billing_id = None;
         self.0.push(UsageTotal {
             provider,
             model,
@@ -208,13 +210,13 @@ impl UsageTotals {
 
     /// Count the call `event` reports.
     pub fn add_event(&mut self, event: &UsageEvent) {
-        self.add(event.provider.as_deref(), &event.model, event.usage);
+        self.add(event.provider.as_deref(), &event.model, event.usage.clone());
     }
 
     /// Count every call of `other` (a child run's totals, when the child answers).
     pub fn merge(&mut self, other: &UsageTotals) {
         for entry in &other.0 {
-            self.add(entry.provider.as_deref(), &entry.model, entry.usage);
+            self.add(entry.provider.as_deref(), &entry.model, entry.usage.clone());
         }
     }
 }

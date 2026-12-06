@@ -11,6 +11,10 @@
 //!   "reasoningTokens": 300, "cachedInputTokens": 38000, "contextWindow": 131072}}
 //! ```
 //!
+//! A call the model gateway debited carries `billingId`, the gateway's `billing_id` for it, an opaque
+//! string of at most 128 bytes. It is left out when the gateway sent none. Only a call report has
+//! it: the task's `totals` are sums, and a sum has no one debit.
+//!
 //! A call that asked for more than an interactive stream (a deferred or bulk call, served by a
 //! background request, a tier, off-peak hours or a batch, or served more immediately than asked)
 //! carries an `urgency` member (ADR 0098): `asked`, the `mechanism` that served it, and, only when adam
@@ -93,7 +97,7 @@ pub(crate) fn call_report(task_id: &str, context_id: &str, call: &UsageEvent) ->
 }
 
 /// The members of a call report: `call`, `stepId` when the call ran under a subagent's step, the
-/// `TokenUsage` members, and `contextWindow` when the deployment said one.
+/// `TokenUsage` members, `billingId` when the model gateway named the debit, and `contextWindow` when the deployment said one.
 pub(crate) fn report(call: &UsageEvent) -> Value {
     let mut report = Map::new();
     report.insert("call".into(), cut(&call.call, MAX_USAGE_CALL_BYTES).into());
@@ -104,8 +108,12 @@ pub(crate) fn report(call: &UsageEvent) -> Value {
         &mut report,
         call.provider.as_deref(),
         &call.model,
-        call.usage,
+        &call.usage,
     );
+    // The gateway's debit id, for the call only: a total of calls has none (ADR 0032).
+    if let Some(id) = &call.usage.billing_id {
+        report.insert("billingId".into(), cut(id, MAX_USAGE_LABEL_BYTES).into());
+    }
     if let Some(window) = call.context_window {
         report.insert("contextWindow".into(), window.min(MAX_TOKEN_COUNT).into());
     }
@@ -169,7 +177,7 @@ pub(crate) fn totals_metadata(view: &RunView) -> Option<HashMap<String, Value>> 
                 &mut members,
                 entry.provider.as_deref(),
                 &entry.model,
-                entry.usage,
+                &entry.usage,
             );
             Value::Object(members)
         })
@@ -247,7 +255,7 @@ fn token_usage(
     members: &mut Map<String, Value>,
     provider: Option<&str>,
     model: &str,
-    usage: Usage,
+    usage: &Usage,
 ) {
     if let Some(provider) = provider {
         members.insert(
@@ -256,7 +264,7 @@ fn token_usage(
         );
     }
     members.insert("model".into(), cut(model, MAX_USAGE_LABEL_BYTES).into());
-    let usage = usage.accounted();
+    let usage = usage.clone().accounted();
     let input = usage.input_tokens.min(MAX_TOKEN_COUNT);
     let output = usage.output_tokens.min(MAX_TOKEN_COUNT - input);
     members.insert("inputTokens".into(), input.into());
@@ -289,6 +297,33 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    /// `billingId` is the gateway's debit id, in the report of a call and nowhere else: absent when
+    /// the call has none, cut to nothing when it is not within the contract, and never in a total.
+    #[test]
+    fn a_call_report_carries_the_billing_id_only_when_there_is_one() {
+        let id = "0b8c1f5e-4d1a-4a0e-9a53-1f6f3a7d2c11";
+        let billed = UsageEvent::new("c", "m", Usage::new(10, 2).with_billing_id(id));
+        assert_eq!(report(&billed)["billingId"], json!(id));
+        let TaskEvent::Status(update) = call_report("t", "x", &billed) else {
+            panic!("a call report is a status update")
+        };
+        let metadata = update.metadata.unwrap();
+        assert_eq!(metadata[USAGE_EXTENSION]["billingId"], json!(id));
+
+        let plain = report(&UsageEvent::new("c", "m", Usage::new(10, 2)));
+        assert!(plain.get("billingId").is_none(), "{plain}");
+        assert!(!plain.to_string().contains("billing"), "{plain}");
+
+        // A total is a sum of calls: it has no one debit, even when a call was billed.
+        let mut totals = UsageTotals::default();
+        totals.add_event(&billed);
+        totals.add_event(&billed);
+        assert_eq!(totals.entries()[0].usage.billing_id, None);
+        let mut members = Map::new();
+        token_usage(&mut members, None, "m", &totals.entries()[0].usage);
+        assert!(members.get("billingId").is_none());
+    }
 
     #[test]
     fn a_report_is_the_contracts_members_and_only_what_is_known() {
@@ -477,7 +512,7 @@ mod tests {
             &mut members,
             Some(&"é".repeat(100)),
             &"x".repeat(300),
-            Usage::default(),
+            &Usage::default(),
         );
         assert_eq!(members["provider"].as_str().unwrap().len(), 128);
         assert_eq!(members["model"].as_str().unwrap().len(), 128);

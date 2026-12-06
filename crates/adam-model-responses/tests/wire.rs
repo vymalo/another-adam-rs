@@ -402,6 +402,42 @@ async fn usage_says_the_cached_and_the_reasoning_tokens() {
     assert_eq!(usage.reasoning_tokens, Some(50));
 }
 
+/// The gateway's `billing_id` is in `usage` of a response, and so in the final streamed event's
+/// `response.usage`; a call that was not debited has none.
+#[tokio::test]
+async fn the_gateways_billing_id_is_kept_when_present_and_absent_otherwise() {
+    for billed in [true, false] {
+        let sent = if billed {
+            Usage::new(20, 5).with_billing_id("0b8c1f5e-4d1a-4a0e-9a53-1f6f3a7d2c11")
+        } else {
+            Usage::new(20, 5)
+        };
+        let want = sent.billing_id.clone();
+        assert_eq!(want.is_some(), billed);
+
+        let server = serve(vec![json_reply(vec![message_item("ok")], &sent)]).await;
+        let whole = client(&server).complete(request(vec![])).await.unwrap();
+        assert_eq!(
+            whole.usage.billing_id, want,
+            "a whole response, billed {billed}"
+        );
+
+        let done = response("completed", vec![message_item("ok")], &sent);
+        let reply = stream_of(&[(message_item("ok"), vec![])], "response.completed", done);
+        let server = serve(vec![reply]).await;
+        let mut stream = client(&server).stream(request(vec![])).await.unwrap();
+        let mut finished = None;
+        while let Some(item) = stream.next().await {
+            if let ModelDelta::Finished(r) = item.unwrap() {
+                finished = Some(r);
+            }
+        }
+        let finished = finished.unwrap();
+        assert_eq!(finished.usage.billing_id, want, "a stream, billed {billed}");
+        assert_eq!(finished.usage, sent);
+    }
+}
+
 fn failed_stream(event: Value) -> Reply {
     sse(&[
         json!({"type": "response.created", "response": {"status": "in_progress", "output": []}}),

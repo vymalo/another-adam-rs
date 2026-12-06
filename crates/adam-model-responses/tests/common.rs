@@ -18,6 +18,9 @@ pub fn usage(usage: &Usage) -> Value {
     if let Some(reasoning) = usage.reasoning_tokens {
         out["output_tokens_details"] = json!({"reasoning_tokens": reasoning});
     }
+    if let Some(id) = &usage.billing_id {
+        out["billing_id"] = json!(id);
+    }
     out
 }
 

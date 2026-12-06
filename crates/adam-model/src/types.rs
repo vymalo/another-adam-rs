@@ -954,7 +954,7 @@ pub enum FinishReason {
 /// Build one with [`Usage::new`] and the `with_*` methods; the struct is `#[non_exhaustive]`, so a
 /// later count is not a breaking change. Every member but the two totals is left out of the JSON
 /// while it is `None`, so a usage recorded before the parts existed reads the same.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Usage {
     /// Tokens in the prompt: every prompt token the call was charged for, cached ones included.
@@ -977,7 +977,16 @@ pub struct Usage {
     /// decision 4). `None` when it ran as asked, and then left out of the JSON.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub urgency: Option<crate::UrgencyNote>,
+    /// The model gateway's `billing_id` for the call: an opaque string of at most
+    /// [`MAX_BILLING_ID_BYTES`] bytes that says which debit paid for it. `None` when the gateway
+    /// sent none (the call was not debited, or the provider is not a gateway). It belongs to one
+    /// call, so a sum of calls has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing_id: Option<String>,
 }
+
+/// The most bytes of a gateway's `billing_id` that [`Usage`] keeps.
+pub const MAX_BILLING_ID_BYTES: usize = 128;
 
 impl Usage {
     /// `input` prompt tokens and `output` generated ones, no parts.
@@ -1015,6 +1024,24 @@ impl Usage {
     pub fn with_urgency(mut self, note: crate::UrgencyNote) -> Self {
         self.urgency = Some(note);
         self
+    }
+
+    /// With the gateway's `billing_id`. An empty one, or one longer than [`MAX_BILLING_ID_BYTES`]
+    /// bytes, is not kept: the contract bounds it, and a cut id would name another debit.
+    #[must_use]
+    pub fn with_billing_id(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        self.billing_id = (!id.is_empty() && id.len() <= MAX_BILLING_ID_BYTES).then_some(id);
+        self
+    }
+
+    /// `billing_id` of a provider's `usage` object, when it is a string [`with_billing_id`]
+    /// keeps.
+    ///
+    /// [`with_billing_id`]: Self::with_billing_id
+    pub fn billing_id_of(usage: &serde_json::Value) -> Option<String> {
+        let id = usage.get("billing_id")?.as_str()?;
+        Self::default().with_billing_id(id).billing_id
     }
 
     /// `input_tokens + output_tokens`, saturating.
@@ -1067,6 +1094,8 @@ impl Usage {
             } else {
                 None
             },
+            // A debit belongs to one call: a sum of calls has no one id.
+            billing_id: None,
         }
     }
 }
@@ -1658,7 +1687,7 @@ mod tests {
         assert_eq!(beside.reasoning_tokens, Some(300));
         // Within the total: a part, nothing changes.
         let within = Usage::new(10, 500).with_reasoning_tokens(300);
-        assert_eq!(within.accounted(), within);
+        assert_eq!(within.clone().accounted(), within);
         // Cache reads and writes beside a smaller input are added in, together.
         let cached = Usage::new(100, 1)
             .with_cached_input_tokens(80)
@@ -1666,10 +1695,10 @@ mod tests {
             .accounted();
         assert_eq!(cached.input_tokens, 220);
         let fits = Usage::new(100, 1).with_cached_input_tokens(80);
-        assert_eq!(fits.accounted(), fits);
+        assert_eq!(fits.clone().accounted(), fits);
         // Twice is once.
-        assert_eq!(beside.accounted(), beside);
-        assert_eq!(cached.accounted(), cached);
+        assert_eq!(beside.clone().accounted(), beside);
+        assert_eq!(cached.clone().accounted(), cached);
     }
 
     #[test]
@@ -1683,9 +1712,55 @@ mod tests {
         assert_eq!(sum.cached_input_tokens, Some(5));
         assert_eq!(sum.cache_write_input_tokens, None);
         let full = Usage::new(u64::MAX, u64::MAX).with_reasoning_tokens(u64::MAX);
-        let over = full.saturating_add(full);
+        let over = full.clone().saturating_add(full);
         assert_eq!(over.input_tokens, u64::MAX);
         assert_eq!(over.reasoning_tokens, Some(u64::MAX));
+    }
+
+    #[test]
+    fn billing_id_is_bounded_serialised_only_when_set_and_not_summed() {
+        let plain = Usage::new(3, 4);
+        assert_eq!(plain.billing_id, None);
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("billing_id")
+                .is_none()
+        );
+        let billed = Usage::new(3, 4).with_billing_id("b-1");
+        assert_eq!(billed.billing_id.as_deref(), Some("b-1"));
+        assert_eq!(serde_json::to_value(&billed).unwrap()["billing_id"], "b-1");
+        let old: Usage =
+            serde_json::from_value(serde_json::json!({"input_tokens": 3, "output_tokens": 4}))
+                .unwrap();
+        assert_eq!(old, plain);
+        // Empty and over-long ids are not kept; 128 bytes is.
+        assert_eq!(Usage::new(1, 1).with_billing_id("").billing_id, None);
+        assert_eq!(
+            Usage::new(1, 1).with_billing_id("x".repeat(129)).billing_id,
+            None
+        );
+        assert!(
+            Usage::new(1, 1)
+                .with_billing_id("x".repeat(128))
+                .billing_id
+                .is_some()
+        );
+        // `accounted` keeps it; a sum of calls has none.
+        assert_eq!(
+            billed.clone().accounted().billing_id.as_deref(),
+            Some("b-1")
+        );
+        assert_eq!(billed.clone().saturating_add(billed).billing_id, None);
+        // Read from a provider's usage object: strings only.
+        let read = |v: serde_json::Value| Usage::billing_id_of(&v);
+        assert_eq!(
+            read(serde_json::json!({"billing_id": "u"})).as_deref(),
+            Some("u")
+        );
+        assert_eq!(read(serde_json::json!({"billing_id": 7})), None);
+        assert_eq!(read(serde_json::json!({"billing_id": null})), None);
+        assert_eq!(read(serde_json::json!({})), None);
     }
 
     #[test]
