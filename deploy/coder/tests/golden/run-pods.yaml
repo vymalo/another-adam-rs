@@ -10,9 +10,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 value: 0
 preemptionPolicy: Never
 globalDefault: false
@@ -29,9 +29,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   podSelector:
     matchLabels:
@@ -64,9 +64,9 @@ metadata:
     app.kubernetes.io/name: coder-egress
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: egress-proxy
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   podSelector:
     matchLabels:
@@ -129,9 +129,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   podSelector:
     matchLabels:
@@ -177,9 +177,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   hard:
     limits.memory: "8Gi"
@@ -202,9 +202,9 @@ metadata:
     app.kubernetes.io/name: coder-egress
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: egress-proxy
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   minAvailable: 1
   selector:
@@ -228,9 +228,9 @@ metadata:
     app.kubernetes.io/name: coder-egress
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: egress-proxy
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 automountServiceAccountToken: false
 
 ---
@@ -244,9 +244,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 automountServiceAccountToken: false
 
 ---
@@ -261,9 +261,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 data:
   adam.yaml: |
     # yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
@@ -321,9 +321,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 data:
   pod.yaml: |
     apiVersion: v1
@@ -433,9 +433,9 @@ metadata:
     app.kubernetes.io/name: coder-egress
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: egress-proxy
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 data:
   allow.txt: |
     # The hosts a run pod may reach through the egress proxy: runPods.egressProxy.allow and extraAllow.
@@ -465,9 +465,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 rules:
   - apiGroups: [""]
     resources: ["pods"]
@@ -485,9 +485,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -509,9 +509,9 @@ metadata:
     app.kubernetes.io/name: coder-egress
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: egress-proxy
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   type: ClusterIP
   selector:
@@ -535,9 +535,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   type: ClusterIP
   selector:
@@ -559,9 +559,9 @@ metadata:
     app.kubernetes.io/name: coder-egress
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: egress-proxy
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   replicas: 2
   strategy:
@@ -581,7 +581,7 @@ spec:
         app.kubernetes.io/instance: coder
         app.kubernetes.io/component: egress-proxy
       annotations:
-        checksum/egress-allow: 55778a201b47f273d0da0b916b70c23b705f6061850f86df7ac86ee1085e1db2
+        checksum/egress-allow: 127569198a76abad348ae3f9a120f6e25d39632185df009a8b11fd4fb92b5120
     spec:
       serviceAccountName: coder-egress
       automountServiceAccountToken: false
@@ -659,9 +659,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   replicas: 1
   serviceName: coder
@@ -678,8 +678,8 @@ spec:
         app.kubernetes.io/name: coder
         app.kubernetes.io/instance: coder
       annotations:
-        checksum/config: bf272a827aef343e8576d24430dcc87cafcf12091432f9208bd62e0a18589e14
-        checksum/run-pod: 33723cb255959a1ebc2c0d51f280efb2423045a157885c77fe657daf89d7eb5c
+        checksum/config: 1b9f5311bd6af739cc1f16b79f7a956c59ae887a03060bc9a9b74f0aa45797b0
+        checksum/run-pod: 2ea09c61bdcc490bf905a66d159b8b09ac875e80796a451b0139ae6182c89b0f
     spec:
       serviceAccountName: coder
       automountServiceAccountToken: false
@@ -916,9 +916,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   instances: 1
   imageName: "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c437b7c6c00aa7e66f5d6de1dd83602391fdebd4ff776ffb1ab7aaba5e7351ad"
@@ -941,9 +941,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   refreshInterval: 1h
   secretStoreRef:
@@ -982,9 +982,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -1030,9 +1030,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.17.0"
+    app.kubernetes.io/version: "0.18.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.17.0
+    helm.sh/chart: coder-0.18.0
 spec:
   policyName: coder-coder-ns-run-pods
   validationActions: ["Deny"]

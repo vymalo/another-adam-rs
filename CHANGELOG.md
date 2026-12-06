@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.18.0](https://github.com/vymalo/another-adam-rs/compare/v0.17.0...v0.18.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **adam-a2a:** the standard A2A bindings are an opt-in, the legacy aliases are removed, and the docs are off by default (ADR 0108 W3) ([#810](https://github.com/vymalo/another-adam-rs/issues/810))
+* **adam-a2a:** /rpc takes the compact signed wire only, and the user comes from the orchestrator's stamp or the person's envelope (ADR 0108 W2, ADR 0110) ([#809](https://github.com/vymalo/another-adam-rs/issues/809))
+
+### Features
+
+* **a2a:** schedules/v1, a caller's own schedules whose firings are the caller's tasks ([#820](https://github.com/vymalo/another-adam-rs/issues/820)) ([85b1b9e](https://github.com/vymalo/another-adam-rs/commit/85b1b9e257c2eeb6d394d150ae444b12b30afb89))
+* **adam-a2a:** /rpc takes the compact signed wire only, and the user comes from the orchestrator's stamp or the person's envelope (ADR 0108 W2, ADR 0110) ([#809](https://github.com/vymalo/another-adam-rs/issues/809)) ([ccc2d9e](https://github.com/vymalo/another-adam-rs/commit/ccc2d9ecc93e60e73b1be56b706105cb24cdb550))
+* **adam-a2a:** the standard A2A bindings are an opt-in, the legacy aliases are removed, and the docs are off by default (ADR 0108 W3) ([#810](https://github.com/vymalo/another-adam-rs/issues/810)) ([dcb32fa](https://github.com/vymalo/another-adam-rs/commit/dcb32fa23cdbd9986f1bb4b59cf075cf97782681))
+* **adam-agent:** the chat profile and the engine keep to the access tier, with a cap ([#819](https://github.com/vymalo/another-adam-rs/issues/819)) ([efa693d](https://github.com/vymalo/another-adam-rs/commit/efa693d0d5eee3ad46af07f1ecc05ed11ed9b69e))
+* **adam-engine:** run remote (a2a:) subagents behind the feature remote ([#813](https://github.com/vymalo/another-adam-rs/issues/813)) ([55ca6c8](https://github.com/vymalo/another-adam-rs/commit/55ca6c81f4a6800758e1831dfd44c27153a2596e))
+* **engine:** run an agent's MCP servers under the host's policy ([#814](https://github.com/vymalo/another-adam-rs/issues/814)) ([60695fe](https://github.com/vymalo/another-adam-rs/commit/60695fe6096221f31e6122011f235136789cb60a)), closes [#277](https://github.com/vymalo/another-adam-rs/issues/277)
+* **uploads:** folder agents and MCP files send large files by reference ([#822](https://github.com/vymalo/another-adam-rs/issues/822)) ([8598155](https://github.com/vymalo/another-adam-rs/commit/859815545038ab4db04a75002ee4c6832e392fed))
+
+
+### Bug Fixes
+
+* **adam-agent:** --version and --help answer before the profile checks ([#817](https://github.com/vymalo/another-adam-rs/issues/817)) ([222b796](https://github.com/vymalo/another-adam-rs/commit/222b796dc4a2438c04928584186c8c115246b75c))
+* **adam-model-anthropic:** the thinking_budget wire keeps the extra body's other thinking members ([#330](https://github.com/vymalo/another-adam-rs/issues/330)) ([#812](https://github.com/vymalo/another-adam-rs/issues/812)) ([7171971](https://github.com/vymalo/another-adam-rs/commit/7171971f11181002508c972fb6acb95b4d57da8c))
+* **tests:** the image smoke tests prove the defaults and the opted-in standard bindings (ADR 0108 W3) ([#815](https://github.com/vymalo/another-adam-rs/issues/815)) ([0fff66b](https://github.com/vymalo/another-adam-rs/commit/0fff66b069ea08ca622dcd41ba9df9c37d0925df))
+
+
+### Documentation
+
+* **how-to:** the embedded local agent is a page of its own ([#821](https://github.com/vymalo/another-adam-rs/issues/821)) ([4b0a628](https://github.com/vymalo/another-adam-rs/commit/4b0a62891afdf1654caaceee1decce3ccb51b2b3))
+
+
+### Tests
+
+* **adam-engine:** the remote-subagent test serves the standard A2A bindings ([#818](https://github.com/vymalo/another-adam-rs/issues/818)) ([b13cd01](https://github.com/vymalo/another-adam-rs/commit/b13cd018585ae50d887f39aeaf3d30a165f7145f))
+* **adam-schedule,adam-a2a:** cron tests start at half past the hour; a large body waits for 100 Continue ([#816](https://github.com/vymalo/another-adam-rs/issues/816)) ([c9a4b5f](https://github.com/vymalo/another-adam-rs/commit/c9a4b5fdca0ea6e4f9a223ffe05b2d75e043d98f))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-c600748 ([a33db17](https://github.com/vymalo/another-adam-rs/commit/a33db17f5147342a549a7307cc24c0dd291f82ee))
+* **deploy:** bump coder to sha-ccc2d9e ([e7c2578](https://github.com/vymalo/another-adam-rs/commit/e7c25785ea760a8b8ed202b8b8739db40cafb5e7))
+
 ## [0.17.0](https://github.com/vymalo/another-adam-rs/compare/v0.16.0...v0.17.0) (2026-12-05)
 
 
