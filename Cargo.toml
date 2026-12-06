@@ -115,6 +115,8 @@ clap = { version = "4", default-features = false, features = ["std", "derive"] }
 deadpool-postgres = "0.14"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize", "pkcs8", "alloc"] }
 futures = "0.3"
+# The type of an SSE event in `adam-mcp`'s signing client (rmcp's own dependency, so no new crate in the tree).
+sse-stream = "0.2"
 # The seed of an ephemeral turn key (adam-core, ADR 0068): already in the tree under uuid.
 getrandom = "0.4"
 # `find_files` (adam-coder): a glob compiled to the same linear-time regex engine.

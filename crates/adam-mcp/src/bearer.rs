@@ -108,6 +108,7 @@ impl PerCall {
             redactor: Arc::new(redactor),
             connect_timeout: self.connect_timeout,
             roots: self.roots.clone(),
+            signer: self.bearer.signer(),
         })
     }
 

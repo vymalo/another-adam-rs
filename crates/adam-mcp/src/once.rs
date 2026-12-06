@@ -233,10 +233,19 @@ impl Endpoint {
                 redactor: Arc::new(redactor),
                 connect_timeout: policy.connect_timeout_value(),
                 roots: policy.roots().clone(),
+                signer: None,
             },
             call_timeout: policy.call_timeout_value(),
             result_bytes: policy.result_bytes_value(),
         })
+    }
+
+    /// The same endpoint, with every request signed by `signer` (a `Request-Signature` header: see [`RequestSigner`]). The thread tools
+    /// of the orchestration layer check it beside the token.
+    #[must_use]
+    pub fn with_signer(mut self, signer: std::sync::Arc<dyn crate::RequestSigner>) -> Self {
+        self.recipe.signer = Some(signer);
+        self
     }
 
     /// The tools the endpoint lists now (every page), in its order.

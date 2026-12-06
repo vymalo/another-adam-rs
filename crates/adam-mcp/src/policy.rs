@@ -87,6 +87,12 @@ pub trait CallBearer: Send + Sync + 'static {
         tool: &str,
         arguments: &Map<String, Value>,
     ) -> Result<SecretString, ToolError>;
+
+    /// The signer of every request to this server, beside the token: a `Request-Signature` over the audience, the method, the path, the
+    /// query and the body ([`RequestSigner`]). `None` (the default): requests are not signed.
+    fn signer(&self) -> Option<Arc<dyn crate::RequestSigner>> {
+        None
+    }
 }
 
 /// A server name bound to an origin and a [`CallBearer`].

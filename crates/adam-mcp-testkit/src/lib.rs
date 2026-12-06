@@ -49,7 +49,7 @@ mod thread_tools;
 
 pub use http::TestHttpServer;
 pub use logs::{LogCapture, wait_until};
-pub use thread_tools::{Call, GET_UI_CATALOG, TURN_OUTPUT, ThreadToolsServer};
+pub use thread_tools::{Call, GET_UI_CATALOG, SignedRequest, TURN_OUTPUT, ThreadToolsServer};
 
 /// The image the `screenshot` tool answers with: a 1x1 PNG.
 pub const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0\x1f\x15\xc4\x89\0\0\0\nIDATx\x9cc\0\x01\0\0\x05\0\x01\r\n-\xb4\0\0\0\0IEND\xaeB`\x82";
