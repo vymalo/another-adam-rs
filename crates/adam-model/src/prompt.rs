@@ -64,6 +64,9 @@ pub struct PromptSource {
     content: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     forwarded_props: Option<serde_json::Value>,
+    /// The thread the binding names: what a call that passes the envelope on must name as its own `thread`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
 }
 
 impl PromptSource {
@@ -86,7 +89,20 @@ impl PromptSource {
         Ok(Self {
             content,
             forwarded_props,
+            thread: None,
         })
+    }
+
+    /// The same source with the thread the binding names.
+    #[must_use]
+    pub fn with_thread(mut self, thread: impl Into<String>) -> Self {
+        self.thread = Some(thread.into());
+        self
+    }
+
+    /// The thread the binding names, when the call that brought the pair said it.
+    pub fn thread(&self) -> Option<&str> {
+        self.thread.as_deref()
     }
 
     /// The message's `content`, verbatim.
@@ -184,6 +200,10 @@ impl<'de> Deserialize<'de> for PromptStatement {
         // the source is checked as it is built, and a stored one is checked again
         match raw.source {
             Some(source) => PromptSource::new(source.content, source.forwarded_props)
+                .map(|checked| match source.thread {
+                    Some(thread) => checked.with_thread(thread),
+                    None => checked,
+                })
                 .map(|source| pair.with_source(source))
                 .map_err(serde::de::Error::custom),
             None => Ok(pair),

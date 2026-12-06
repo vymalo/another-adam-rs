@@ -38,6 +38,10 @@ pub const PROMPT_CONTENT_MEMBER: &str = "content";
 /// The member of the entry that carries the run's `forwardedProps` that the binding covers, verbatim. Part of the wire.
 pub const PROMPT_FORWARDED_PROPS_MEMBER: &str = "forwardedProps";
 
+/// The member of the entry that carries the thread the binding names, so that a call passing the envelope on can name it. Only a call on
+/// `/rpc` writes it. Part of the wire.
+pub const PROMPT_THREAD_MEMBER: &str = "thread";
+
 /// The pair `metadata` carries under [`PROMPT_STATEMENT_EXTENSION`].
 ///
 /// `Ok(None)` for no entry under the URI. Activation is the caller's to check, as for every
@@ -70,6 +74,7 @@ pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptSt
             PROMPT_BINDING_MEMBER,
             PROMPT_CONTENT_MEMBER,
             PROMPT_FORWARDED_PROPS_MEMBER,
+            PROMPT_THREAD_MEMBER,
         ]
         .contains(&k.as_str())
     }) {
@@ -95,6 +100,15 @@ pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptSt
                 props.filter(|p| !p.is_null()).cloned(),
             )
             .map_err(|why| format!("prompt-statement/v1: {why}"))?;
+            let source = match entry.get(PROMPT_THREAD_MEMBER) {
+                None | Some(Value::Null) => source,
+                Some(Value::String(thread)) if thread.len() <= 256 => source.with_thread(thread),
+                Some(_) => {
+                    return Err(format!(
+                        "prompt-statement/v1: `{PROMPT_THREAD_MEMBER}` is not a string of at most 256 bytes"
+                    ));
+                }
+            };
             Ok(Some(pair.with_source(source)))
         }
         (None, Some(_)) => Err(
@@ -163,7 +177,7 @@ mod tests {
         // what a call on `/rpc` writes: the pair and what its binding covers
         let entry = json!({
             "user": user(), "binding": B,
-            "content": "my words", "forwardedProps": {"mode": "plan"}
+            "content": "my words", "forwardedProps": {"mode": "plan"}, "thread": "t-1"
         });
         let read = statement_of_request(&activated(), &with(entry))
             .unwrap()
@@ -171,6 +185,10 @@ mod tests {
         let source = read.source().expect("the source is kept");
         assert_eq!(source.content(), &json!("my words"));
         assert_eq!(source.forwarded_props(), Some(&json!({"mode": "plan"})));
+        assert_eq!(source.thread(), Some("t-1"));
+        // a thread that is not a string is refused
+        let bad = json!({"user": user(), "binding": B, "content": "w", "thread": 7});
+        assert!(statement_of_request(&activated(), &with(bad)).is_err());
         // no `forwardedProps` is no props, and a null one too
         for entry in [
             json!({"user": user(), "binding": B, "content": "w"}),
