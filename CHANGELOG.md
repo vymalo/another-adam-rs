@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/vymalo/another-adam-rs/compare/v0.22.0...v0.23.0) (2026-12-06)
+
+
+### Features
+
+* **a2a:** read a file reference as a file part and list file-refs/v1 on the card ([#848](https://github.com/vymalo/another-adam-rs/issues/848)) ([09ad14d](https://github.com/vymalo/another-adam-rs/commit/09ad14db65c85af9cfd1967f0a0880828bc68307))
+
 ## [0.22.0](https://github.com/vymalo/another-adam-rs/compare/v0.21.0...v0.22.0) (2026-12-06)
 
 
