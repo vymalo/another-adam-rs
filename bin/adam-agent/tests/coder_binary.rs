@@ -76,6 +76,8 @@ fn valid_env(database_url: &str, workspace: &Path) -> Vec<(String, String)> {
         // The fakes of these tests answer Chat Completions; the default wire is Responses (ADR 0097).
         env("GITHUB_TOKEN", GITHUB_TOKEN.to_owned()),
         env("A2A_BEARER_TOKENS", A2A_TOKEN.to_owned()),
+        // The tests talk the standard bindings with the SDK client; they are an opt-in (ADR 0108).
+        env("A2A_STANDARD", "true".to_owned()),
         env("PUBLIC_URL", PUBLIC_URL.to_owned()),
         env("LISTEN_ADDR", "127.0.0.1:0".to_owned()),
         env("WORKSPACE_ROOT", workspace.to_string_lossy().into_owned()),
