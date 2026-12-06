@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.19.0](https://github.com/vymalo/another-adam-rs/compare/v0.18.0...v0.19.0) (2026-12-06)
+
+
+### Features
+
+* **adam-mcp:** sign every request of an HTTP connection with the agent's own signer (W5, part 1) ([#825](https://github.com/vymalo/another-adam-rs/issues/825)) ([efd7ec6](https://github.com/vymalo/another-adam-rs/commit/efd7ec689b77e99d0352d3f803208b697e497e15))
+* **adam-service:** the process's leaf signs its requests to the thread tools (W5, part 2) ([#826](https://github.com/vymalo/another-adam-rs/issues/826)) ([407ae2d](https://github.com/vymalo/another-adam-rs/commit/407ae2d1be4181c1dbd3d0409f9ab85eae630c54))
+* **deploy:** mount a CA ConfigMap for the MCP servers and set MCP_CA_FILE ([#823](https://github.com/vymalo/another-adam-rs/issues/823)) ([b6e8afd](https://github.com/vymalo/another-adam-rs/commit/b6e8afd366fa80e9d417509c254f2e98a1ab12be))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-8598155 ([1c9fe86](https://github.com/vymalo/another-adam-rs/commit/1c9fe86c339c26e98f4cb29f8fbdf51c949bd98f))
+* **deploy:** bump coder to sha-b6e8afd ([e767c4a](https://github.com/vymalo/another-adam-rs/commit/e767c4af7995a956ba3af0b11e64b66b552d469d))
+* **deploy:** bump coder to sha-d1e942e ([f541f28](https://github.com/vymalo/another-adam-rs/commit/f541f28e6d491553403ecb6359a9da037c2cf432))
+
 ## [0.18.0](https://github.com/vymalo/another-adam-rs/compare/v0.17.0...v0.18.0) (2026-12-06)
 
 
