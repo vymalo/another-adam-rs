@@ -109,33 +109,33 @@ mod activation;
 #[cfg(feature = "server")]
 mod auth;
 mod backend;
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 pub mod call;
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 mod call_verify;
 mod card;
 #[cfg(feature = "server")]
 pub mod catalog;
-#[cfg(feature = "server")]
+#[cfg(feature = "standard")]
 mod docs;
 mod extensions;
 #[cfg(feature = "server")]
 mod handler;
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 pub mod identity;
 mod locale;
 #[cfg(feature = "test-util")]
 mod memory;
 mod model_pick;
 mod modes;
-#[cfg(feature = "server")]
+#[cfg(feature = "standard")]
 mod openapi;
 mod page;
 mod prompt_statement;
 #[cfg(feature = "server")]
 pub mod push;
 mod reasoning;
-#[cfg(feature = "server")]
+#[cfg(feature = "standard")]
 mod rest;
 pub mod rpc;
 #[cfg(feature = "server")]
@@ -151,9 +151,9 @@ pub use auth::AuthConfig;
 pub use backend::{
     BackendError, Caller, DynTaskBackend, RESUME_METADATA_KEY, TaskBackend, TaskEvent, is_resume,
 };
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 pub use call::{CallVerifier, Signer, VerifiedCall};
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 pub use call_verify::RequestVerifier;
 pub use card::{
     AgentCardConfig, ExtendedCardConfig, ExtensionConfig, SkillConfig, TRANSPORT_PROTOCOL_COMPACT,
@@ -170,7 +170,7 @@ pub use extensions::{
     UPLOADS_EXTENSION, UPLOADS_INLINE_MAX_BYTES_CEILING, USAGE_EXTENSION, build_version,
     revision_of,
 };
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 pub use identity::{IdentityMode, IdentityPolicy};
 pub use locale::{LOCALE_MEMBER, Locale, MAX_LOCALE_BYTES, NotALocale};
 #[cfg(feature = "test-util")]

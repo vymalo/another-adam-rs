@@ -12,23 +12,30 @@ rust-version.workspace = true
 # The A2A server (axum, the SDK's server, Swagger UI), card signing and push delivery (reqwest, rustls). On
 # by default; an embedded build (adam ADR 0047) turns it off and keeps the backend port, the card and the
 # extensions, which are data.
-default = ["server"]
+default = ["server", "signed", "standard"]
 server = [
   "dep:a2a-server-lf",
   "dep:axum",
   "dep:aws-lc-rs",
   "dep:reqwest",
   "dep:rustls-pki-types",
-  "dep:utoipa-swagger-ui",
   "dep:memchr",
   "dep:subtle",
   "dep:uuid",
+  "tokio/net",
+]
+# The agent's own API, `/rpc` on the compact signed wire (ADR 0108): the check of a signed call, the identity rule and the generated
+# server. A server built without it serves no `/rpc` and links none of the signed wire's crates.
+signed = [
+  "server",
   "dep:cratestack",
   "dep:adam-cose-stream",
   "dep:adam-request-verify",
   "dep:bytes",
-  "tokio/net",
 ]
+# The standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) and the Swagger UI that documents them (ADR 0108). A server built without it
+# serves neither and links no Swagger UI.
+standard = ["server", "dep:utoipa-swagger-ui"]
 # The generated client of `schema/a2a.cstack` and the signing transport that carries it on the compact signed wire (ADR 0108),
 # for a caller of an in-house agent (the orchestrator, another agent). It needs no server.
 client = [

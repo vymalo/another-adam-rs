@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 use crate::backend::Caller;
+#[cfg(feature = "standard")]
 use crate::docs;
 
 /// Header the auth layer uses to hand the authenticated subject to the
@@ -133,6 +134,7 @@ impl Authenticator {
     }
 
     /// Serve Swagger UI and the OpenAPI document ([`docs::is_docs_path`]) without a credential.
+    #[cfg(feature = "standard")]
     #[must_use]
     pub(crate) fn with_public_docs(mut self) -> Self {
         self.public_docs = true;
@@ -158,8 +160,20 @@ impl Authenticator {
             || (self.public_catalog && path == crate::catalog::WELL_KNOWN_PATH)
             || is_public(method, path)
             || (method == Method::GET
-                && ((self.public_jwks && path == JWKS_PATH)
-                    || (self.public_docs && docs::is_docs_path(path))))
+                && ((self.public_jwks && path == JWKS_PATH) || self.is_public_docs(path)))
+    }
+
+    /// Whether `path` is the docs (Swagger UI or the OpenAPI document) and they are served without a credential.
+    fn is_public_docs(&self, path: &str) -> bool {
+        #[cfg(feature = "standard")]
+        {
+            self.public_docs && docs::is_docs_path(path)
+        }
+        #[cfg(not(feature = "standard"))]
+        {
+            let _ = (path, self.public_docs);
+            false
+        }
     }
 
     /// Whether requests carry credentials (drives the card's security scheme).
@@ -261,6 +275,19 @@ pub(crate) async fn authenticate(
     }
 }
 
+/// The body of a 401 outside the JSON-RPC endpoint: a `google.rpc.Status` (the HTTP+JSON binding's envelope) with the standard
+/// bindings compiled in, a plain JSON message without.
+fn unauthorized_status_body() -> Result<Vec<u8>, serde_json::Error> {
+    #[cfg(feature = "standard")]
+    {
+        serde_json::to_vec(&crate::rest::unauthorized_body(UNAUTHORIZED_MESSAGE))
+    }
+    #[cfg(not(feature = "standard"))]
+    {
+        serde_json::to_vec(&serde_json::json!({"error": UNAUTHORIZED_MESSAGE}))
+    }
+}
+
 const UNAUTHORIZED_MESSAGE: &str = "unauthorized: missing or invalid bearer token";
 
 /// 401 with `WWW-Authenticate: Bearer` and the error envelope of the binding the path belongs to,
@@ -277,7 +304,7 @@ fn unauthorized(path: &str) -> Response {
             },
         ))
     } else {
-        serde_json::to_vec(&crate::rest::unauthorized_body(UNAUTHORIZED_MESSAGE))
+        unauthorized_status_body()
     }
     .unwrap_or_default();
     let mut response = Response::new(Body::from(body));
