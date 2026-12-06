@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.20.0](https://github.com/vymalo/another-adam-rs/compare/v0.19.1...v0.20.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* **adam-service:** A2A_STANDARD is gone (set A2A_BINDINGS=standard), and VERIFY_REDIS_URL alone no longer serves /rpc (add `signed`).
+
+### Features
+
+* **adam-a2a:** the card lists exactly the interfaces the server serves, the compact /rpc one included ([#833](https://github.com/vymalo/another-adam-rs/issues/833)) ([a817b76](https://github.com/vymalo/another-adam-rs/commit/a817b7695c7f061100a83b7ab71ba01f6fa4dd28))
+* **adam-service:** A2A_BINDINGS replaces A2A_STANDARD, the signed API and the standard bindings chosen one by one ([#834](https://github.com/vymalo/another-adam-rs/issues/834)) ([07fa710](https://github.com/vymalo/another-adam-rs/commit/07fa710cab858fba5e9ba534248ed34ef8bcafad))
+
+
+### Bug Fixes
+
+* unbreak main's docs site and embedded jobs (RequestSigner links, share_text gate) ([#829](https://github.com/vymalo/another-adam-rs/issues/829)) ([2abb071](https://github.com/vymalo/another-adam-rs/commit/2abb0716a88c75e09705e279bbb8de1ccb24ddb7))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-efd7ec6 ([96e0544](https://github.com/vymalo/another-adam-rs/commit/96e0544d9cb4f7516e277f4ac45e41dcca184359))
+* **deploy:** bump coder to sha-f5b1844 ([8f87504](https://github.com/vymalo/another-adam-rs/commit/8f87504ab54bd5a67ddac2648a5574b6f2657ffc))
+
 ## [0.19.1](https://github.com/vymalo/another-adam-rs/compare/v0.19.0...v0.19.1) (2026-12-06)
 
 
