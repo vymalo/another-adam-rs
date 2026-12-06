@@ -129,6 +129,30 @@ async fn visible(client: &schema::client::Client, stamp_sub: &str, id: &str) -> 
 // ------------------------------------------------------------------------------------------------ stamp mode
 
 #[tokio::test]
+async fn the_card_lists_the_compact_interface_when_rpc_is_served_and_the_standard_ones_only_when_they_are()
+ {
+    // `/rpc` served, the standard bindings off (the default of `Setup` here): the card lists the compact interface alone, at the
+    // base URL, so an in-house caller can read the agent's address from it (the orchestrator's compact client does).
+    let w = world(IdentityMode::Stamp).await;
+    let card: Value = reqwest::get(format!("{}/.well-known/agent-card.json", w.server.base()))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let listed: Vec<&str> = card["supportedInterfaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["protocolBinding"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        listed,
+        ["JSONRPC", "HTTP+JSON", adam_a2a::TRANSPORT_PROTOCOL_COMPACT]
+    );
+}
+
+#[tokio::test]
 async fn in_stamp_mode_the_user_is_the_stamp_and_it_scopes_the_tasks() {
     let w = world(IdentityMode::Stamp).await;
     let orchestrator = w.client(w.idp.leaf("orchestrator", "orchestrator", "chat").await);
