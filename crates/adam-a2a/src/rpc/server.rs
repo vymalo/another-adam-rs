@@ -129,7 +129,7 @@ fn call_of<'a>(
 
 /// The person's pair, in the message's metadata under `prompt-statement/v1`, activated: the agent keeps it with the run and
 /// every model call carries it, byte for byte (ADR 0104). The envelope of the input replaces what the message held.
-fn attach(request: &mut a2a::SendMessageRequest, envelope: &schema::Envelope) {
+fn attach(request: &mut a2a::SendMessageRequest, envelope: &schema::Envelope, thread: &str) {
     request
         .message
         .metadata
@@ -141,6 +141,7 @@ fn attach(request: &mut a2a::SendMessageRequest, envelope: &schema::Envelope) {
                 "user": envelope.user,
                 "binding": envelope.binding,
                 "content": envelope.content.0.to_plain_json(),
+                "thread": thread,
             });
             if let (Some(props), Some(map)) = (&envelope.forwardedProps, entry.as_object_mut()) {
                 map.insert("forwardedProps".to_owned(), props.0.to_plain_json());
@@ -239,7 +240,7 @@ impl ProcedureRegistry for A2aProcedures {
             .await?;
         let mut request: a2a::SendMessageRequest = request(&input)?;
         if let Some(envelope) = &input.envelope {
-            attach(&mut request, envelope);
+            attach(&mut request, envelope, &input.thread);
         }
         let sent = self
             .handler
@@ -271,7 +272,7 @@ impl ProcedureRegistry for A2aProcedures {
             let subject = user_of(&identity, signer?, &call).await?;
             let mut request: a2a::SendMessageRequest = request(&input)?;
             if let Some(envelope) = &input.envelope {
-                attach(&mut request, envelope);
+                attach(&mut request, envelope, &input.thread);
             }
             Ok(handler
                 .send_streaming_message(&params(&subject, &input.extensions), request)
