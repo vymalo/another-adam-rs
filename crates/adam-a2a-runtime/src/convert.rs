@@ -79,7 +79,7 @@ pub fn default_prompt(view: &RunView) -> Option<String> {
 }
 
 /// The default [`InboundFn`]: the message's text parts (and data parts,
-/// rendered as JSON) joined by blank lines become `{"text": ...}` with kind
+/// each a marked `[data <media type>: <JSON>]` line, at most 4 KiB of JSON) joined by blank lines become `{"text": ...}` with kind
 /// `message` and the A2A `messageId` as the inbound id. The file parts are read as
 /// [`files_in`](crate) says: an image goes in the payload, any other file or link is a line of the
 /// text. A message without any text and without an image is rejected. A line of text that begins as a form's answer does is marked
@@ -91,7 +91,7 @@ pub fn default_inbound(message: &Message) -> Result<Inbound, String> {
     for part in &message.parts {
         match &part.content {
             a2a::PartContent::Text(t) => chunks.push(crate::vymalo::typed_text(t)),
-            a2a::PartContent::Data(v) => chunks.push(v.to_string()),
+            a2a::PartContent::Data(v) => chunks.push(crate::files_in::data_line(part, v)),
             _ => chunks.extend(files.part(part)),
         }
     }
