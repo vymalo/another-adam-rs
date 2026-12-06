@@ -69,7 +69,7 @@ let model: DynModel = Arc::new(ResponsesClient::new(ResponsesConfig::new(
 
 A request sends only the items after the last turn the provider holds, with its `previous_response_id`,
 while the history still matches it (`ProviderTurn::response`); a provider that forgot the response gets
-the whole history once. Rules, recovery, signed prompts: [Chained responses](../../docs/reference/chained-responses.md).
+the whole history once. A response saying `"store": false` is no chaining point. Rules, recovery, signed prompts: [Chained responses](../../docs/reference/chained-responses.md).
 
 The binding of a turn is **model alias, wire and endpoint**. The endpoint id is `responses:` and a
 fingerprint of the base URL (the chat wire's is `openai:`), so one URL on two wires is two bindings.
@@ -199,10 +199,8 @@ about 0.8 KiB.
 ## Tests
 
 `cargo test -p adam-model-responses`: `tests/background.rs` (background mode against a mock), `tests/conformance.rs` and
-`tests/jobs_conformance.rs` (shared suites), `tests/batch.rs` (OpenAI Batch: the flow, statuses, expiry, cancel and
-the request signature over every request), `tests/batch_conformance.rs` (the job suite against a mock of files and batches,
-also with mixing), `tests/mixed.rs` (mixed batches), `tests/wire.rs` (the first request, encrypted items replayed byte
-for byte, failures in a stream, images, the journal bound), `tests/chain.rs` (chained turns, recovery) and unit tests of the client. No network.
+`tests/jobs_conformance.rs` (shared suites), `tests/batch.rs` (OpenAI Batch: flow, statuses, expiry, cancel, request signature), `tests/batch_conformance.rs` (the job suite against a mock of files and batches,
+also with mixing), `tests/mixed.rs` (mixed batches), `tests/wire.rs` (the first request, replayed items, stream failures, images, the journal bound), `tests/chain.rs` (chained turns, recovery) and unit tests of the client. No network.
 `tests/wiremock_compose.rs` is the client against the `mock-openai` WireMock of `compose.yaml` (answers streamed or
 not, the error scenarios) and every scripted model (`mock-coder`, `mock-assistant`, `mock-researcher`, `mock-painter`)
 played as a completion and as a stream, which must say the same. It

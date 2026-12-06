@@ -33,13 +33,16 @@ const MODEL: &str = "gw-model";
 struct Gateway {
     issued: Arc<Cell<BTreeSet<String>>>,
     count: Cell<usize>,
+    /// What the response objects say in `store`; `None` leaves the member out.
+    store: Option<bool>,
 }
 
 impl Gateway {
-    fn new(issued: Arc<Cell<BTreeSet<String>>>) -> Self {
+    fn new(issued: Arc<Cell<BTreeSet<String>>>, store: Option<bool>) -> Self {
         Self {
             issued,
             count: Cell::new(0),
+            store,
         }
     }
 }
@@ -70,10 +73,13 @@ impl Respond for Gateway {
         } else {
             call_item("call_1", "weather", &json!({"city": "Paris"}))
         };
-        let object = json!({
+        let mut object = json!({
             "id": id, "object": "response", "status": "completed", "error": null,
             "incomplete_details": null, "output": [item], "usage": usage(&Usage::new(3, 2)),
         });
+        if let Some(store) = self.store {
+            object["store"] = json!(store);
+        }
         let reply = if body["stream"] == true {
             stream_of(&[(item_of(&object), vec![])], "response.completed", object)
         } else {
@@ -93,11 +99,16 @@ async fn serve() -> MockServer {
 
 /// The server, and the set of ids it knows: clear it and the gateway has forgotten them all.
 async fn serve_forgetting() -> (MockServer, Arc<Cell<BTreeSet<String>>>) {
+    serve_storing(None).await
+}
+
+/// As [`serve_forgetting`], with `store` in every response object (`None`: left out).
+async fn serve_storing(store: Option<bool>) -> (MockServer, Arc<Cell<BTreeSet<String>>>) {
     let issued = Arc::new(Cell::new(BTreeSet::new()));
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v1/responses"))
-        .respond_with(Gateway::new(Arc::clone(&issued)))
+        .respond_with(Gateway::new(Arc::clone(&issued), store))
         .mount(&server)
         .await;
     (server, issued)
@@ -307,7 +318,7 @@ async fn a_rate_limited_call_is_retried_by_the_caller_on_the_same_chain() {
         .respond_with(RateLimited {
             refuse: vec![2],
             calls: Cell::new(0),
-            inner: Gateway::new(issued),
+            inner: Gateway::new(issued, None),
         })
         .mount(&server)
         .await;
@@ -349,7 +360,7 @@ async fn a_rate_limited_first_call_is_retried_whole_and_chains_after() {
         .respond_with(RateLimited {
             refuse: vec![1],
             calls: Cell::new(0),
-            inner: Gateway::new(issued),
+            inner: Gateway::new(issued, None),
         })
         .mount(&server)
         .await;
@@ -497,4 +508,71 @@ async fn a_signed_prompt_goes_with_every_call_of_a_chained_run() {
             "{body}"
         );
     }
+}
+
+/// A provider that keeps no responses says so in the body, even though the request asked for
+/// `store: true`: the next call must not name an id it will refuse.
+#[tokio::test]
+async fn a_response_the_provider_did_not_store_is_not_chained_to() {
+    let (server, _) = serve_storing(Some(false)).await;
+    let client = client(&server);
+    let mut chat = Chat::new();
+    let call = chat.turn(&client).await;
+    chat.tool_result();
+    chat.turn(&client).await;
+    chat.user("and tomorrow?");
+    chat.turn(&client).await;
+    let sent = bodies(&server).await;
+    assert_eq!(sent.len(), 3);
+    for body in &sent {
+        assert!(body.get("previous_response_id").is_none());
+    }
+    assert_eq!(
+        sent[1]["input"].as_array().unwrap().len(),
+        3,
+        "the whole history"
+    );
+    assert_eq!(
+        sent[2]["input"].as_array().unwrap().len(),
+        5,
+        "the whole history"
+    );
+    let Message::Assistant { provider, .. } = call else {
+        panic!("an answer is an assistant message")
+    };
+    assert!(provider.unwrap().response.is_none(), "no chaining point");
+}
+
+#[tokio::test]
+async fn a_streamed_response_the_provider_did_not_store_is_not_chained_to() {
+    let (server, _) = serve_storing(Some(false)).await;
+    let client = client(&server);
+    let mut req = request(&[Message::user_text("weather in Paris?")]);
+    let mut stream = client.stream(req.clone()).await.unwrap();
+    let mut answer = None;
+    while let Some(delta) = stream.next().await {
+        if let ModelDelta::Finished(response) = delta.unwrap() {
+            answer = Some(response.message);
+        }
+    }
+    let mut messages = vec![Message::user_text("weather in Paris?"), answer.unwrap()];
+    messages.push(Message::tool_result("call_1", "sunny"));
+    req = request(&messages);
+    client.complete(req).await.unwrap();
+    let sent = bodies(&server).await;
+    assert!(sent[1].get("previous_response_id").is_none());
+    assert_eq!(sent[1]["input"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn a_response_the_provider_stored_is_chained_to() {
+    let (server, _) = serve_storing(Some(true)).await;
+    let client = client(&server);
+    let mut chat = Chat::new();
+    chat.turn(&client).await;
+    chat.tool_result();
+    chat.turn(&client).await;
+    let sent = bodies(&server).await;
+    assert_eq!(sent[1]["previous_response_id"], "resp_1");
+    assert_eq!(sent[1]["input"].as_array().unwrap().len(), 1);
 }

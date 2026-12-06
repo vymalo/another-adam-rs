@@ -32,6 +32,18 @@ adam-gateway keeps a response for its `responses.retention` (60 days in producti
 code when an older response of the chain is missing, because it rebuilds the history of a chain from every
 stored response in it.
 
+## A provider that stores nothing
+
+A provider that keeps no responses can answer `"store": false` in the response object, whatever the request
+asked. The client then keeps no id for that turn: it is no chaining point, and the next request sends the whole
+history, with no `previous_response_id`. A response without a `store` member, or with `true`, chains as before.
+
+The client does not retry a refused `previous_response_id` in full unless the endpoint says the response is
+unknown (the codes above). A `400` with another code, such as an endpoint that lists `previous_response_id` as an
+unsupported parameter, stays an `InvalidRequest`: no verified error shape for it exists, and matching the message
+text would be a guess. DeepInfra's Responses docs say it does not store responses and does not support
+`previous_response_id` (*verified* 2026-12-06 from https://docs.deepinfra.com/apis/responses.md, no live call).
+
 ## Signed prompts
 
 The person's envelope (`Prompt-User-Signature`, `Prompt-Binding`) goes in headers, never in the body. The
