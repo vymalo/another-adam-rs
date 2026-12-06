@@ -135,7 +135,7 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("MEMORY_PROMOTION", "off"),
         ("A2A_PUSH_ALLOWED_URLS", "https://hooks.example/a2a/"),
         ("A2A_DOCS", "false"),
-        ("A2A_STANDARD", "true"),
+        ("A2A_BINDINGS", "standard"),
         ("UPLOADS_INLINE_MAX_BYTES", "1048576"),
         ("DEFAULT_LOCALE", "fr-FR"),
         ("EXPORT_PSEUDONYM_KEY", "a-key"),

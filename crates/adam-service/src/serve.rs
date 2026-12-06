@@ -653,7 +653,9 @@ async fn a2a_features(
         options = options.with_card_signer(signing.signer.clone());
     }
     // `/rpc` on the compact signed wire (ADR 0108): served only where the identity provider's records can be read.
-    if let Some(verify) = &config.rpc.verify {
+    if config.a2a.signed
+        && let Some(verify) = &config.rpc.verify
+    {
         let policy = verify
             .policy(&config.rpc.identity, agent)
             .await

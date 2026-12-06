@@ -130,7 +130,7 @@ start_agent() {
     export LISTEN_ADDR="127.0.0.1:$port"
     export PUBLIC_URL="$agent_url/"
     export A2A_BEARER_TOKENS="$token"
-    export A2A_STANDARD=true # the probe calls the standard JSON-RPC binding with the bearer token (ADR 0108)
+    export A2A_BINDINGS=standard # the probe calls the standard JSON-RPC binding with the bearer token (ADR 0108)
     export MODEL_WIRE="$wire"
     export MODEL_BASE_URL="$base"
     export MODEL_API_KEY="$key"

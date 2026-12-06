@@ -17,6 +17,8 @@ use adam_config::{Key, Kind};
 /// it always did (a warning at startup names the new variable); a retired variable is refused at
 /// startup, naming it (ADR 0104).
 pub const DEPRECATED_ALIASES: &[&str] = &[
+    // Retired by the owner (2026-12-06): `A2A_BINDINGS` names the bindings; setting this is refused by name (config.rs).
+    "A2A_STANDARD",
     "MODEL_CONTEXT_WINDOW",
     "ADAM_PG_POOL_SIZE",
     "ADAM_PG_STATEMENT_TIMEOUT_MS",
@@ -353,7 +355,7 @@ pub const KEYS: &[Key] = &[
         Kind::String,
     ),
     k("a2a.card_signing.jku", "A2A_CARD_SIGNING_JKU", Kind::String),
-    k("a2a.standard", "A2A_STANDARD", Kind::Bool).default_value("false"),
+    k("a2a.bindings", "A2A_BINDINGS", Kind::List),
     k("a2a.docs", "A2A_DOCS", Kind::Bool).default_value("false"),
     k("a2a.schedules", "A2A_SCHEDULES", Kind::Bool).default_value("false"),
     k(

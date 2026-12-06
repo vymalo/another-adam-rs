@@ -16,8 +16,8 @@
 //! | `A2A_CARD_SIGNING_KEY_ID` | the `kid` of the signature | the key's RFC 7638 thumbprint |
 //! | `A2A_CARD_SIGNING_JKU` | the `jku` (URL of the key set) in the signature header; the server serves the key set at `/.well-known/jwks.json` | unset: no `jku` |
 //! | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file): `base_url`, `apis`, `catalogs`, `max_age_secs` ([`A2aSettings::catalog`]) | unset: the A2A endpoint at the origin of `PUBLIC_URL` |
-//! | `A2A_STANDARD` | the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`. Without it the agent serves neither, only `/rpc`, the probes and the discovery documents. The aliases of earlier drafts are served in neither case ([`A2aSettings::standard`]) | `false` |
-//! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` ([`A2aSettings::docs`]) | `false` |
+//! | `A2A_BINDINGS` | the A2A bindings this agent serves, a comma-separated list of `signed` (its own API: CrateStack procedures on `/rpc`, on the compact signed wire, checked against the identity provider's records, so it needs `VERIFY_REDIS_URL` and `VERIFY_IDP_KEY`) and `standard` (the standard A2A bindings for callers that are not ours: JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`); either, both or none, each independent of the other, and the card lists exactly the interfaces served. The aliases of earlier drafts are served in no case. Replaces `A2A_STANDARD` (ADR 0108, amended 2026-12-06), which is refused ([`A2aSettings::signed`], [`A2aSettings::standard`]) | empty: none |
+//! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `standard` in `A2A_BINDINGS` ([`A2aSettings::docs`]) | `false` |
 //! | `A2A_SCHEDULES` | lists the `schedules/v1` extension and lets a caller create, list and delete schedules of their own; each firing is a task of that caller's ([`SchedulesSettings`]) | `false` |
 //! | `A2A_SCHEDULES_MAX_PER_CALLER` | the most open schedules one caller may have (1 to 1000) | `20` |
 //! | `A2A_SCHEDULES_MIN_INTERVAL_SECS` | the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400) | `60` |
@@ -356,6 +356,35 @@ pub fn parse_flag(
     }
 }
 
+/// `A2A_BINDINGS`: a comma-separated list of `signed` and `standard`, each at most once, in any order; empty or unset is none.
+/// Returns `(signed, standard)`. Any other word is a problem naming the variable and the two words.
+pub fn parse_bindings(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> (bool, bool) {
+    let (mut signed, mut standard) = (false, false);
+    let Some(raw) = get("A2A_BINDINGS") else {
+        return (false, false);
+    };
+    for word in raw.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        let seen = match word {
+            "signed" => &mut signed,
+            "standard" => &mut standard,
+            other => {
+                problems.push(format!(
+                    "A2A_BINDINGS names {other:?}: the words are `signed` (the agent's own API on /rpc) and `standard` (the standard A2A bindings)"
+                ));
+                continue;
+            }
+        };
+        if *seen {
+            problems.push(format!("A2A_BINDINGS names `{word}` twice"));
+        }
+        *seen = true;
+    }
+    (signed, standard)
+}
+
 /// `MAX_ACCESS_TIER` and the like: the highest `access-tier/v1` tier a deployment lets a message
 /// name, exactly one of `plan`, `edits`, `auto` or `bypass` in lower case. `default` when it is
 /// unset or blank; anything else adds a problem naming the variable.
@@ -604,6 +633,23 @@ impl ServiceConfig {
             leaf: crate::leaf::LeafConfig::parse(lookup, problems),
             rpc: crate::verify::RpcConfig::parse(lookup, problems),
         };
+        // The signed API and the settings it is checked with go together (ADR 0108): naming one without the other is a mistake the
+        // start refuses, not a silent absence of `/rpc`.
+        if front {
+            let verified = config.rpc.verify.is_some();
+            if config.a2a.signed && !verified {
+                problems.push(
+                    "A2A_BINDINGS names `signed`, which needs VERIFY_REDIS_URL and VERIFY_IDP_KEY: the signed API is checked against the identity provider's records"
+                        .into(),
+                );
+            }
+            if verified && !config.a2a.signed {
+                problems.push(
+                    "VERIFY_REDIS_URL is set but A2A_BINDINGS does not name `signed`: add it, or remove the VERIFY_* settings"
+                        .into(),
+                );
+            }
+        }
         // Every role reads the names of the retired signing settings and refuses them.
         check_retired_settings(lookup, problems);
         // The catalogue's rules are the configuration's, so a bad `a2a.catalog` stops the start with the others.
@@ -838,9 +884,12 @@ pub struct A2aSettings {
     /// `A2A_DOCS`: Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, public. **Off** unless the variable says
     /// `true`, and then only with [`standard`](Self::standard).
     pub docs: bool,
-    /// `A2A_STANDARD` (`a2a.standard`, ADR 0108): the standard A2A bindings (JSON-RPC and HTTP+JSON, behind the bearer token).
-    /// **Off** unless the variable says `true`.
+    /// `standard` in `A2A_BINDINGS` (`a2a.bindings`, ADR 0108): the standard A2A bindings (JSON-RPC and HTTP+JSON, behind the
+    /// bearer token). **Off** unless `A2A_BINDINGS` names it.
     pub standard: bool,
+    /// `signed` in `A2A_BINDINGS`: the agent's own API on `/rpc`, on the compact signed wire. **Off** unless `A2A_BINDINGS` names
+    /// it; it needs the `VERIFY_*` settings ([`crate::RpcConfig`]).
+    pub signed: bool,
     /// `A2A_SCHEDULES` (`a2a.schedules`): `schedules/v1`. `None` (the default): the card lists nothing and the calls are
     /// refused.
     pub schedules: Option<SchedulesSettings>,
@@ -1072,10 +1121,16 @@ impl A2aSettings {
     pub fn parse(lookup: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Self {
         let get = |name: &str| not_blank(lookup, name);
         let docs = parse_flag(&get, "A2A_DOCS", problems);
-        let standard = parse_flag(&get, "A2A_STANDARD", problems);
+        if get("A2A_STANDARD").is_some() {
+            problems.push(
+                "A2A_STANDARD is retired (ADR 0108, amended 2026-12-06): name the bindings in A2A_BINDINGS, `signed`, `standard`, both or none"
+                    .into(),
+            );
+        }
+        let (signed, standard) = parse_bindings(&get, problems);
         if docs && !standard {
             problems.push(
-                "A2A_DOCS=true needs A2A_STANDARD=true: the docs describe the standard bindings"
+                "A2A_DOCS=true needs `standard` in A2A_BINDINGS: the docs describe the standard bindings"
                     .into(),
             );
         }
@@ -1095,6 +1150,7 @@ impl A2aSettings {
             card_signing: CardSigning::parse(lookup, problems),
             docs,
             standard,
+            signed,
             schedules: SchedulesSettings::parse(&get, problems),
             catalog,
         }
@@ -3864,20 +3920,27 @@ mod tests {
     }
 
     #[test]
-    fn the_docs_and_the_standard_bindings_are_off_unless_asked_for() {
+    fn the_docs_and_the_bindings_are_off_unless_asked_for() {
         let config = parse(&full()).unwrap();
-        assert!(!config.a2a.docs && !config.a2a.standard, "off by default");
-        for (value, on) in [("false", false), ("0", false), ("true", true), ("1", true)] {
+        assert!(
+            !config.a2a.docs && !config.a2a.standard && !config.a2a.signed,
+            "none by default"
+        );
+        // Any, both or none (ADR 0108, amended 2026-12-06): `signed` needs the VERIFY settings, so it is tried apart.
+        for (value, standard) in [("", false), ("standard", true), (" standard ", true)] {
             let mut vars = full();
-            vars.insert("A2A_STANDARD", value);
+            vars.insert("A2A_BINDINGS", value);
             assert_eq!(
                 parse(&vars).unwrap().a2a.standard,
-                on,
-                "A2A_STANDARD={value:?}"
+                standard,
+                "A2A_BINDINGS={value:?}"
             );
         }
         let mut vars = full();
-        vars.insert("A2A_STANDARD", "true");
+        vars.insert("A2A_BINDINGS", "standard,standard");
+        assert!(problems_of(&vars).iter().any(|p| p.contains("twice")));
+        let mut vars = full();
+        vars.insert("A2A_BINDINGS", "standard");
         vars.insert("A2A_DOCS", "true");
         assert!(parse(&vars).unwrap().a2a.docs);
         // The docs describe the standard bindings.
@@ -3886,18 +3949,57 @@ mod tests {
         assert!(
             problems_of(&vars)
                 .iter()
-                .any(|p| p.contains("needs A2A_STANDARD=true"))
+                .any(|p| p.contains("needs `standard` in A2A_BINDINGS"))
         );
         let mut vars = full();
         vars.insert("A2A_DOCS", "maybe");
         assert!(mentions(&problems_of(&vars), "A2A_DOCS"));
+        // A word that is no binding, and the variable this replaces, are refused by name.
         let mut vars = full();
-        vars.insert("A2A_STANDARD", "maybe");
-        assert!(mentions(&problems_of(&vars), "A2A_STANDARD"));
+        vars.insert("A2A_BINDINGS", "standard,rest");
+        assert!(mentions(&problems_of(&vars), "A2A_BINDINGS"));
+        let mut vars = full();
+        vars.insert("A2A_STANDARD", "true");
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("A2A_STANDARD is retired"))
+        );
         // A role that serves no A2A reads none of it.
         let mut vars = with_role("worker");
         vars.insert("A2A_DOCS", "maybe");
         assert!(parse(&vars).is_ok());
+    }
+
+    #[test]
+    fn the_signed_binding_and_the_verify_settings_go_together() {
+        let mut vars = full();
+        vars.insert("A2A_BINDINGS", "signed");
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("`signed`, which needs VERIFY_REDIS_URL")),
+            "signed with no VERIFY settings"
+        );
+        let mut vars = full();
+        vars.insert("VERIFY_REDIS_URL", "redis://localhost:6379");
+        vars.insert(
+            "VERIFY_IDP_KEY",
+            "KGqrXh_xrtPcJ_3nBd_TIJ9WeHGZ_E2yK9yi6A5SKLc",
+        );
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("does not name `signed`")),
+            "VERIFY settings with no signed"
+        );
+        vars.insert("A2A_BINDINGS", "signed,standard");
+        let config = parse(&vars).unwrap();
+        assert!(config.a2a.signed && config.a2a.standard);
+        assert!(config.rpc.verify.is_some());
+        vars.insert("A2A_BINDINGS", "signed");
+        let config = parse(&vars).unwrap();
+        assert!(config.a2a.signed && !config.a2a.standard);
     }
 
     #[test]

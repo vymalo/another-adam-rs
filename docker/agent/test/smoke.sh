@@ -6,7 +6,7 @@
 #
 # It checks that the image refuses to start without an agent folder (exit 78), that with the example folder mounted
 # it starts as uid 10001 under tini and serves that folder's card with fail-closed auth: by default no standard A2A
-# binding and no docs, and with A2A_STANDARD=true and A2A_DOCS=true (ADR 0108) both bindings, the docs and a task
+# binding and no docs, and with A2A_BINDINGS=standard and A2A_DOCS=true (ADR 0108) both bindings, the docs and a task
 # completed against a stub model (two starts, docker/coder/test/http-smoke.sh), runs `adam-agent` as the child of tini, and exits 0 on SIGTERM
 # within 15 s. It also checks that the image holds no shell and no toolchain, and that its binaries are static.
 #
@@ -107,7 +107,7 @@ EXPECT_STANDARD=false EXPECT_NAME=Assistant EXPECT_SKILL=conversation \
   sh "$coder_tests/http-smoke.sh" "http://127.0.0.1:$agent_port" "$token" || fail=1
 
 # Opted in (A2A_STANDARD, A2A_DOCS): both bindings, the docs, fail-closed auth, and a task the agent answers.
-start -e A2A_STANDARD=true -e A2A_DOCS=true
+start -e A2A_BINDINGS=standard -e A2A_DOCS=true
 EXPECT_STANDARD=true EXPECT_NAME=Assistant EXPECT_SKILL=conversation EXPECT_STATE=TASK_STATE_COMPLETED \
   sh "$coder_tests/http-smoke.sh" "http://127.0.0.1:$agent_port" "$token" || fail=1
 

@@ -4,7 +4,7 @@
 #   EXPECT_STANDARD=false (the default, what the image serves with no opt-in): the card lists no interface, and none of
 #     the standard bindings, Swagger UI, the OpenAPI document or the aliases of earlier drafts is served, with a token
 #     or without; a bearer token is no credential on /rpc.
-#   EXPECT_STANDARD=true (the agent started with A2A_STANDARD=true and A2A_DOCS=true): the card lists JSONRPC then
+#   EXPECT_STANDARD=true (the agent started with A2A_BINDINGS=standard and A2A_DOCS=true): the card lists JSONRPC then
 #     HTTP+JSON at one URL, Swagger UI and the OpenAPI document are public (ADR 0031), both bindings fail closed, the
 #     aliases are 404, and one task whose model answers in text completes.
 # Works against the container (container-smoke.sh, agent-smoke.sh, docker/agent/test/smoke.sh start it in each mode)
@@ -19,7 +19,7 @@
 # (adam-agent) answers the same way.
 #
 # What the agent is says what is expected (the defaults are the coder's):
-#   EXPECT_STANDARD  false                     true when the agent was started with A2A_STANDARD=true and A2A_DOCS=true
+#   EXPECT_STANDARD  false                     true when the agent was started with A2A_BINDINGS=standard and A2A_DOCS=true
 #   EXPECT_NAME   Adam                         the name on the agent card
 #   EXPECT_SKILL  coding-task                  a skill id the card lists
 #   EXPECT_STATE  TASK_STATE_COMPLETED         the state the task reaches

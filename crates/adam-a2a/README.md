@@ -67,7 +67,7 @@ answered as described under *Protocol notes*, not through `BackendError`.
 | `client` | no | the generated client of `schema/a2a.cstack` (`rpc::client`), the signing transport (`signed`: `SigningTransport`, `SignerSource`) and the conversion of SDK values (`rpc::convert`); pulls in `cratestack-api`, `adam-leaf`, `adam-cose-stream`, `reqwest` and `http`; needs no server |
 | `test-util` | no | ships `InMemoryBackend`, `InMemoryPushStore` and `generate_signing_key_pem` (pulls in `tokio-stream`; the last two need `server`); also useful to other repositories' tests |
 
-No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_CATALOG`, `A2A_STANDARD` and `A2A_DOCS` in
+No environment variables (the binaries read `A2A_PUSH_*`, `A2A_CARD_SIGNING_*`, `A2A_CATALOG`, `A2A_BINDINGS` and `A2A_DOCS` in
 [`adam-service`](../adam-service/README.md) and pass them in `ServerOptions`).
 
 ## Tests
