@@ -39,6 +39,9 @@ const MAX_CARD_BYTES: usize = 1024 * 1024;
 /// test holds the two equal).
 pub(crate) const STEER_EXTENSION_URI: &str = "https://agents.vymalo.com/a2a/extensions/steer/v1";
 
+/// The card's name of the compact signed wire (`adam_a2a::TRANSPORT_PROTOCOL_COMPACT`).
+const COMPACT_BINDING: &str = "COMPACT-COSE";
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -111,6 +114,8 @@ pub(crate) struct RemoteEndpoint {
     client: RwLock<Option<Arc<Client>>>,
     /// One dial at a time, so a dial does not hold the lock the other sessions read the client under.
     dialing: tokio::sync::Mutex<()>,
+    /// The card, at the last dial, lists the compact signed wire: every call goes on it, or is refused.
+    compact_listed: std::sync::atomic::AtomicBool,
     /// The process's own leaf, when the deployment gave one.
     #[cfg(feature = "compact")]
     leaf: Option<Arc<adam_leaf::LeafHolder>>,
@@ -189,6 +194,7 @@ impl RemoteEndpoint {
             allow_insecure: settings.allow_insecure,
             client: RwLock::new(None),
             dialing: tokio::sync::Mutex::new(()),
+            compact_listed: std::sync::atomic::AtomicBool::new(false),
             #[cfg(feature = "compact")]
             leaf: settings.leaf.clone(),
             #[cfg(feature = "compact")]
@@ -222,12 +228,22 @@ impl RemoteEndpoint {
         person: Option<&adam_model::PromptStatement>,
     ) -> Result<Arc<Client>, ToolError> {
         let shared = self.client().await?;
-        #[cfg(feature = "compact")]
-        if let Some(client) = self.compact_client(person).await {
-            return Ok(client);
+        if self
+            .compact_listed
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            #[cfg(feature = "compact")]
+            if let Some(client) = self.compact_client(person).await {
+                return Ok(client);
+            }
+            #[cfg(not(feature = "compact"))]
+            let _ = person;
+            return Err(ToolError::Permanent(format!(
+                "the remote agent `{}` is called on the compact signed wire, which passes on the person's own signed envelope, and this \
+                 round has none (the message did not carry it): the call is refused, not made on a standard binding",
+                self.name()
+            )));
         }
-        #[cfg(not(feature = "compact"))]
-        let _ = person;
         Ok(shared)
     }
 
@@ -290,37 +306,49 @@ impl RemoteEndpoint {
         let mut card = self.fetch_card(&http).await?;
         let steers = lists_steer(&card);
         let offered = card.supported_interfaces.len();
+        // A card that lists the compact signed wire is called on it and on nothing else: no silent fallback to the standard bindings
+        // or a bearer (the owner's "no back doors"). The standard bindings are for an agent that offers only those.
+        let listed = card
+            .supported_interfaces
+            .iter()
+            .any(|i| i.protocol_binding.as_str() == COMPACT_BINDING);
+        self.compact_listed
+            .store(listed, std::sync::atomic::Ordering::Relaxed);
         #[cfg(feature = "compact")]
         let compact = self.take_compact(&mut card, &http);
+        if listed {
+            #[cfg(feature = "compact")]
+            if let Some(dial) = &compact
+                && let Some(leaf) = &self.leaf
+            {
+                // The shared client has no person, so a call it makes carries no envelope: a call is made through `client_for`.
+                let transport = adam_a2a::compact::CompactTransport::new(
+                    &dial.base,
+                    leaf.clone(),
+                    dial.http.clone(),
+                    "",
+                    adam_a2a::compact::Caller {
+                        sub: String::new(),
+                        device: None,
+                        kind: None,
+                    },
+                    None,
+                )
+                .map_err(|e| self.failure("connect to", &e))?;
+                let client = Arc::new(A2AClient::new(Box::new(transport) as Box<dyn Transport>));
+                *self.compact.write().await = compact;
+                return Ok((client, steers));
+            }
+            return Err(ToolError::Permanent(format!(
+                "the agent card of the remote agent `{}` ({}) lists the compact signed wire, which is the only way this agent is called, \
+                 and this process cannot use it: it needs its own leaf and an interface it may reach (the standard bindings are not \
+                 used instead)",
+                self.name(),
+                shown(&self.card_url),
+            )));
+        }
         card.supported_interfaces
             .retain(|interface| self.interface_is_safe(&interface.url));
-        #[cfg(feature = "compact")]
-        if card.supported_interfaces.is_empty()
-            && let Some(dial) = &compact
-            && let Some(leaf) = &self.leaf
-        {
-            // The card lists only the compact signed wire: the shared client has no person, so a call it makes carries no envelope.
-            let transport = adam_a2a::compact::CompactTransport::new(
-                &dial.base,
-                leaf.clone(),
-                dial.http.clone(),
-                "",
-                adam_a2a::compact::Caller {
-                    sub: String::new(),
-                    device: None,
-                    kind: None,
-                },
-                None,
-            )
-            .map_err(|e| self.failure("connect to", &e))?;
-            let client = Arc::new(A2AClient::new(Box::new(transport) as Box<dyn Transport>));
-            *self.compact.write().await = compact;
-            return Ok((client, steers));
-        }
-        #[cfg(feature = "compact")]
-        {
-            *self.compact.write().await = compact;
-        }
         if card.supported_interfaces.is_empty() {
             return Err(ToolError::Permanent(format!(
                 "the agent card of the remote agent `{}` ({}) offers no interface that can be used: \
@@ -1075,5 +1103,90 @@ mod tests {
     #[test]
     fn the_steer_uri_is_the_one_the_agents_declare() {
         assert_eq!(STEER_EXTENSION_URI, adam_a2a::STEER_EXTENSION);
+    }
+
+    /// Serve `card` at any path of a local port, once per connection, and give the card's URL.
+    async fn serve_card(card: serde_json::Value) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = card.to_string();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let _ = socket.read(&mut buf).await;
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = socket.write_all(head.as_bytes()).await;
+                    let _ = socket.write_all(body.as_bytes()).await;
+                });
+            }
+        });
+        format!("http://{addr}/card")
+    }
+
+    fn card_listing(addr_url: &str, bindings: &[&str]) -> serde_json::Value {
+        let base = addr_url.trim_end_matches("/card");
+        serde_json::json!({
+            "name": "billing",
+            "description": "Answers billing questions.",
+            "version": "1.0.0",
+            "supportedInterfaces": bindings.iter().map(|b| serde_json::json!({
+                "url": base, "protocolBinding": b, "protocolVersion": "1.0"
+            })).collect::<Vec<_>>(),
+            "capabilities": {},
+            "defaultInputModes": ["text/plain"],
+            "defaultOutputModes": ["text/plain"],
+            "skills": [],
+        })
+    }
+
+    /// No silent fallback: a card that lists the compact signed wire is called on it or not at all. A process with no leaf, or a round with
+    /// no envelope, is refused with a plain error, never sent on the standard bindings the same card also lists; an agent that offers
+    /// only the standard bindings is called as before.
+    #[tokio::test]
+    async fn a_card_that_lists_the_compact_wire_is_never_called_on_a_standard_binding() {
+        // both listed, no leaf: refused at the dial
+        let url = serve_card(card_listing(
+            "http://127.0.0.1:1/card",
+            &["JSONRPC", "COMPACT-COSE"],
+        ))
+        .await;
+        let endpoint = RemoteEndpoint::bind(
+            &origin(),
+            &agent(&url, None),
+            &RemoteSettings {
+                allow_insecure: true,
+                ..RemoteSettings::default()
+            },
+            &Secrets::default(),
+        )
+        .unwrap();
+        let error = endpoint.client_for(None).await.err().expect("refused");
+        assert!(error.to_string().contains("compact signed wire"), "{error}");
+
+        // standard only: dials as before
+        let url = serve_card(card_listing("http://127.0.0.1:1/card", &["JSONRPC"])).await;
+        let endpoint = RemoteEndpoint::bind(
+            &origin(),
+            &agent(&url, None),
+            &RemoteSettings {
+                allow_insecure: true,
+                ..RemoteSettings::default()
+            },
+            &Secrets::default(),
+        )
+        .unwrap();
+        endpoint
+            .client_for(None)
+            .await
+            .expect("a standard-only card is called as before");
     }
 }
