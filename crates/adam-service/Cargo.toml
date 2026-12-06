@@ -45,6 +45,7 @@ adam-leaf.workspace = true
 # The check of a call on `/rpc` (ADR 0108): the identity provider's records in its Redis.
 adam-request-verify = { workspace = true, features = ["redis"] }
 base64.workspace = true
+ciborium.workspace = true
 jiff.workspace = true
 adam-host.workspace = true
 adam-mcp = { workspace = true, optional = true }
