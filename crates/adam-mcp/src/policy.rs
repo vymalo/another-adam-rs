@@ -89,7 +89,7 @@ pub trait CallBearer: Send + Sync + 'static {
     ) -> Result<SecretString, ToolError>;
 
     /// The signer of every request to this server, beside the token: a `Request-Signature` over the audience, the method, the path, the
-    /// query and the body ([`RequestSigner`]). `None` (the default): requests are not signed.
+    /// query and the body ([`RequestSigner`](crate::RequestSigner)). `None` (the default): requests are not signed.
     fn signer(&self) -> Option<Arc<dyn crate::RequestSigner>> {
         None
     }
