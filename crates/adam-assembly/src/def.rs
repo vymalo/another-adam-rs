@@ -122,6 +122,9 @@ pub(crate) struct RemoteSettings {
     pub(crate) allow_insecure: bool,
     /// How long a parent waits for a remote task.
     pub(crate) max_wait: Duration,
+    /// The process's own leaf: with it, a remote subagent whose card lists the compact signed wire is called on it.
+    #[cfg(feature = "compact")]
+    pub(crate) leaf: Option<Arc<adam_leaf::LeafHolder>>,
 }
 
 impl Default for RemoteSettings {
@@ -129,6 +132,8 @@ impl Default for RemoteSettings {
         Self {
             allow_insecure: false,
             max_wait: DEFAULT_MAX_WAIT,
+            #[cfg(feature = "compact")]
+            leaf: None,
         }
     }
 }
@@ -453,6 +458,16 @@ impl AgentDef {
     #[must_use]
     pub fn allow_insecure_remotes(mut self, allow: bool) -> Self {
         self.remote.allow_insecure = allow;
+        self
+    }
+
+    /// Give the assembly the process's own leaf (ADR 0109): a remote subagent whose card lists `COMPACT-COSE` is then called on the
+    /// compact signed wire, signed with it, and a round that has the person's envelope (kept with the run, ADR 0110 decision 3) passes
+    /// it on unchanged. A card without the interface, or a round without an envelope, uses the interfaces and the bearer as before.
+    #[cfg(feature = "compact")]
+    #[must_use]
+    pub fn remote_leaf(mut self, leaf: Arc<adam_leaf::LeafHolder>) -> Self {
+        self.remote.leaf = Some(leaf);
         self
     }
 

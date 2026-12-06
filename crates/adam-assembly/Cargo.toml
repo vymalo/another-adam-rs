@@ -29,6 +29,9 @@ mcp = ["dep:adam-mcp"]
 # default; an application that embeds adam (ADR 0047) turns it off, and `bind` then refuses an
 # `a2a:` subagent (`Error::RemoteNotEnabled`).
 remote = ["dep:a2a-client-lf", "dep:a2a-lf", "dep:reqwest", "dep:url"]
+# A remote subagent that lists `COMPACT-COSE` is called on the compact signed wire (ADR 0108) with the process's own leaf, passing on the
+# person's envelope the run kept (ADR 0110, decision 3), when the deployment gives the assembly a leaf (`AgentDef::remote_leaf`).
+compact = ["remote", "dep:adam-a2a", "adam-a2a/client", "dep:adam-leaf"]
 
 [dependencies]
 # The A2A client behind remote subagents (`a2a:`): the feature `remote`, which the feature `a2a` (the
@@ -40,6 +43,7 @@ a2a-lf = { workspace = true, optional = true }
 adam-a2a = { workspace = true, optional = true }
 adam-budget.workspace = true
 adam-a2a-runtime = { workspace = true, optional = true }
+adam-leaf = { workspace = true, optional = true }
 adam-agent-fs.workspace = true
 adam-cell.workspace = true
 adam-core.workspace = true

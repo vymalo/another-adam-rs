@@ -111,6 +111,20 @@ pub(crate) struct RemoteEndpoint {
     client: RwLock<Option<Arc<Client>>>,
     /// One dial at a time, so a dial does not hold the lock the other sessions read the client under.
     dialing: tokio::sync::Mutex<()>,
+    /// The process's own leaf, when the deployment gave one.
+    #[cfg(feature = "compact")]
+    leaf: Option<Arc<adam_leaf::LeafHolder>>,
+    /// Where the card says the compact signed wire is, read at the last dial.
+    #[cfg(feature = "compact")]
+    compact: RwLock<Option<CompactDial>>,
+}
+
+/// The compact signed wire of the agent, as its card listed it.
+#[cfg(feature = "compact")]
+#[derive(Clone)]
+struct CompactDial {
+    base: String,
+    http: reqwest::Client,
 }
 
 pub(crate) type Client = A2AClient<Box<dyn Transport>>;
@@ -175,6 +189,10 @@ impl RemoteEndpoint {
             allow_insecure: settings.allow_insecure,
             client: RwLock::new(None),
             dialing: tokio::sync::Mutex::new(()),
+            #[cfg(feature = "compact")]
+            leaf: settings.leaf.clone(),
+            #[cfg(feature = "compact")]
+            compact: RwLock::new(None),
         })
     }
 
@@ -194,6 +212,59 @@ impl RemoteEndpoint {
         let (client, _) = self.dial().await?;
         *self.client.write().await = Some(client.clone());
         Ok(client)
+    }
+
+    /// The client for a call made for the person `person` stands for: on the compact signed wire, passing on the person's envelope
+    /// unchanged, when the deployment gave a leaf, the card lists the interface and the run kept the envelope with the content and
+    /// thread its binding covers (ADR 0110, decision 3); else the shared client.
+    pub(crate) async fn client_for(
+        &self,
+        person: Option<&adam_model::PromptStatement>,
+    ) -> Result<Arc<Client>, ToolError> {
+        let shared = self.client().await?;
+        #[cfg(feature = "compact")]
+        if let Some(client) = self.compact_client(person).await {
+            return Ok(client);
+        }
+        #[cfg(not(feature = "compact"))]
+        let _ = person;
+        Ok(shared)
+    }
+
+    #[cfg(feature = "compact")]
+    async fn compact_client(
+        &self,
+        person: Option<&adam_model::PromptStatement>,
+    ) -> Option<Arc<Client>> {
+        let leaf = self.leaf.clone()?;
+        let dial = self.compact.read().await.clone()?;
+        let person = person?;
+        let source = person.source()?;
+        let thread = source.thread()?;
+        let envelope = adam_a2a::compact::Envelope {
+            user: person.user().to_owned(),
+            binding: person.binding().to_owned(),
+            content: source.content().clone(),
+            forwarded_props: source.forwarded_props().cloned(),
+        };
+        // The person is the envelope's; the stamp names nobody (only the orchestrator stamps).
+        let caller = adam_a2a::compact::Caller {
+            sub: String::new(),
+            device: None,
+            kind: None,
+        };
+        let transport = adam_a2a::compact::CompactTransport::new(
+            &dial.base,
+            leaf,
+            dial.http,
+            thread,
+            caller,
+            Some(envelope),
+        )
+        .ok()?;
+        Some(Arc::new(A2AClient::new(
+            Box::new(transport) as Box<dyn Transport>
+        )))
     }
 
     /// Fetch the card again and rebuild the client from it, so a card that changed is read. Says
@@ -219,8 +290,37 @@ impl RemoteEndpoint {
         let mut card = self.fetch_card(&http).await?;
         let steers = lists_steer(&card);
         let offered = card.supported_interfaces.len();
+        #[cfg(feature = "compact")]
+        let compact = self.take_compact(&mut card, &http);
         card.supported_interfaces
             .retain(|interface| self.interface_is_safe(&interface.url));
+        #[cfg(feature = "compact")]
+        if card.supported_interfaces.is_empty()
+            && let Some(dial) = &compact
+            && let Some(leaf) = &self.leaf
+        {
+            // The card lists only the compact signed wire: the shared client has no person, so a call it makes carries no envelope.
+            let transport = adam_a2a::compact::CompactTransport::new(
+                &dial.base,
+                leaf.clone(),
+                dial.http.clone(),
+                "",
+                adam_a2a::compact::Caller {
+                    sub: String::new(),
+                    device: None,
+                    kind: None,
+                },
+                None,
+            )
+            .map_err(|e| self.failure("connect to", &e))?;
+            let client = Arc::new(A2AClient::new(Box::new(transport) as Box<dyn Transport>));
+            *self.compact.write().await = compact;
+            return Ok((client, steers));
+        }
+        #[cfg(feature = "compact")]
+        {
+            *self.compact.write().await = compact;
+        }
         if card.supported_interfaces.is_empty() {
             return Err(ToolError::Permanent(format!(
                 "the agent card of the remote agent `{}` ({}) offers no interface that can be used: \
@@ -251,6 +351,25 @@ impl RemoteEndpoint {
             .map_err(|e| self.failure("connect to", &e))?;
         tracing::debug!(tool = %self.name(), card = %shown(&self.card_url), "connected to a remote subagent");
         Ok((Arc::new(client), steers))
+    }
+
+    /// The compact interface of the card, when the deployment has a leaf and the interface is one the client may use, and take the
+    /// interface out of the card: the SDK's client knows no such binding.
+    #[cfg(feature = "compact")]
+    fn take_compact(&self, card: &mut AgentCard, http: &reqwest::Client) -> Option<CompactDial> {
+        let listed = card
+            .supported_interfaces
+            .iter()
+            .find(|i| i.protocol_binding.as_str() == adam_a2a::TRANSPORT_PROTOCOL_COMPACT)
+            .map(|i| i.url.clone());
+        card.supported_interfaces
+            .retain(|i| i.protocol_binding.as_str() != adam_a2a::TRANSPORT_PROTOCOL_COMPACT);
+        self.leaf.as_ref()?;
+        let base = listed.filter(|url| self.interface_is_safe(url))?;
+        Some(CompactDial {
+            base,
+            http: http.clone(),
+        })
     }
 
     /// Whether the client may talk to the interface at `url`: no credentials in it; this machine only

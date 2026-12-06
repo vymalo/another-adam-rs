@@ -119,6 +119,10 @@ pub struct RoundState {
     /// expired, a run parked until then ends the remote task of a session nobody reads again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reap: Option<Reap>,
+    /// The person's envelope the run kept (`prompt-statement/v1`), which a call to a remote that speaks the compact signed wire passes
+    /// on unchanged (ADR 0110, decision 3). Kept as long as the round is, never logged (its `Debug` holds no value).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    person: Option<adam_model::PromptStatement>,
     /// What the remote answered, in order.
     #[serde(default)]
     answers: Vec<String>,
@@ -463,9 +467,18 @@ impl RemoteRoundAgent {
     async fn cancel_prior(&self, ctx: &mut Ctx, st: &mut RoundState) -> Result<(), AgentError> {
         let (endpoint, name) = (self.endpoint.clone(), self.name.clone());
         let (task, probe) = (st.prior_open_task.clone(), st.prior_sending.clone());
+        let person = st.person.clone();
         let sent: Result<(), CallFailure> = ctx
             .step("cancel-prior", move || async move {
-                stop_tasks(&endpoint, &name, task, probe, "the round before").await;
+                stop_tasks(
+                    &endpoint,
+                    &name,
+                    task,
+                    probe,
+                    person.as_ref(),
+                    "the round before",
+                )
+                .await;
                 Ok(())
             })
             .await?;
@@ -493,8 +506,12 @@ impl RemoteRoundAgent {
         steer.extensions = Some(vec![STEER_EXTENSION_URI.to_owned()]);
         let request = request_of(steer);
         let endpoint = self.endpoint.clone();
+        let person = st.person.clone();
         let sent = Self::remote_step(ctx, &format!("steer:{}", message.id), move || async move {
-            let client = endpoint.client().await.map_err(CallFailure::of)?;
+            let client = endpoint
+                .client_for(person.as_ref())
+                .await
+                .map_err(CallFailure::of)?;
             client
                 .send_message(&request)
                 .await
@@ -529,8 +546,12 @@ impl RemoteRoundAgent {
             return Ok(None);
         };
         let endpoint = self.endpoint.clone();
+        let person = st.person.clone();
         let seen = Self::remote_step(ctx, &format!("send:{}", st.sent), move || async move {
-            let client = endpoint.client().await.map_err(CallFailure::of)?;
+            let client = endpoint
+                .client_for(person.as_ref())
+                .await
+                .map_err(CallFailure::of)?;
             let response = client
                 .send_message(&request)
                 .await
@@ -550,11 +571,24 @@ impl RemoteRoundAgent {
     }
 
     /// The round has worked past its limit: stop the task and fail.
-    async fn give_up(&self, ctx: &mut Ctx, task: String) -> Result<String, AgentError> {
+    async fn give_up(
+        &self,
+        ctx: &mut Ctx,
+        task: String,
+        person: Option<adam_model::PromptStatement>,
+    ) -> Result<String, AgentError> {
         let (endpoint, name) = (self.endpoint.clone(), self.name.clone());
         let sent: Result<(), CallFailure> = ctx
             .step("cancel-limit", move || async move {
-                stop_tasks(&endpoint, &name, Some(task), None, "the time limit").await;
+                stop_tasks(
+                    &endpoint,
+                    &name,
+                    Some(task),
+                    None,
+                    person.as_ref(),
+                    "the time limit",
+                )
+                .await;
                 Ok(())
             })
             .await?;
@@ -574,11 +608,15 @@ impl RemoteRoundAgent {
     ) -> Result<Option<String>, AgentError> {
         let endpoint = self.endpoint.clone();
         let id = task.clone();
+        let person = st.person.clone();
         let seen = Self::remote_step(
             ctx,
             &format!("poll:{task}:{}", st.looks),
             move || async move {
-                let client = endpoint.client().await.map_err(CallFailure::of)?;
+                let client = endpoint
+                    .client_for(person.as_ref())
+                    .await
+                    .map_err(CallFailure::of)?;
                 let found = client
                     .get_task(&GetTaskRequest {
                         id,
@@ -761,7 +799,7 @@ impl RemoteRoundAgent {
             Action::Send => self.send(ctx, &mut st).await?,
             Action::Poll(task) if past_limit(ctx.now(), started, self.max_wait) => {
                 st.task = None;
-                Some(self.give_up(ctx, task).await?)
+                Some(self.give_up(ctx, task, st.person.clone()).await?)
             }
             Action::Poll(task) => {
                 let failed = self.poll(ctx, &mut st, task).await?;
@@ -862,9 +900,18 @@ fn seen_of_task(endpoint: &RemoteEndpoint, task: &Task) -> Seen {
 
 /// Ask the remote to stop `task`: best effort, bounded, and said in the log either way (never the
 /// token, never the remote's words).
-async fn cancel_task(endpoint: &RemoteEndpoint, agent: &str, task: &str, why: &str) {
+async fn cancel_task(
+    endpoint: &RemoteEndpoint,
+    agent: &str,
+    task: &str,
+    person: Option<&adam_model::PromptStatement>,
+    why: &str,
+) {
     let attempt = async {
-        let client: Arc<Client> = endpoint.client().await.map_err(|e| format!("{e}"))?;
+        let client: Arc<Client> = endpoint
+            .client_for(person)
+            .await
+            .map_err(|e| format!("{e}"))?;
         client
             .cancel_task(&CancelTaskRequest {
                 id: task.to_owned(),
@@ -887,9 +934,13 @@ async fn cancel_task(endpoint: &RemoteEndpoint, agent: &str, task: &str, why: &s
 /// Repeat a send that may have been made, under its own message id: a remote that deduplicates
 /// returns the task it made, and its id is what to cancel. A remote that made none now makes one,
 /// which is then cancelled.
-async fn find_task(endpoint: &RemoteEndpoint, request: &SendMessageRequest) -> Option<String> {
+async fn find_task(
+    endpoint: &RemoteEndpoint,
+    request: &SendMessageRequest,
+    person: Option<&adam_model::PromptStatement>,
+) -> Option<String> {
     let attempt = async {
-        let client = endpoint.client().await.ok()?;
+        let client = endpoint.client_for(person).await.ok()?;
         match client.send_message(request).await.ok()? {
             SendMessageResponse::Task(task) => Some(task.id),
             SendMessageResponse::Message(_) => None,
@@ -907,14 +958,15 @@ async fn stop_tasks(
     agent: &str,
     task: Option<String>,
     probe: Option<SendMessageRequest>,
+    person: Option<&adam_model::PromptStatement>,
     why: &str,
 ) {
     let found = match (&task, &probe) {
-        (None, Some(request)) => find_task(endpoint, request).await,
+        (None, Some(request)) => find_task(endpoint, request, person).await,
         _ => None,
     };
     for task in task.into_iter().chain(found) {
-        cancel_task(endpoint, agent, &task, why).await;
+        cancel_task(endpoint, agent, &task, person, why).await;
     }
 }
 
@@ -951,6 +1003,9 @@ fn start_round(input: &Inbound) -> Result<RoundState, AgentError> {
         session: header,
         queues_messages: true,
         editing: edits,
+        person: payload
+            .get(adam_llm_agent::PROMPT_STATEMENT_KEY)
+            .and_then(|value| serde_json::from_value(value.clone()).ok()),
         ..RoundState::default()
     };
     if !closes && !edits {
@@ -974,6 +1029,9 @@ fn carry_round(input: &Inbound, prior: &RoundState) -> Result<RoundState, AgentE
     let mut state = start_round(input)?;
     if state.session.is_none() {
         state.session.clone_from(&prior.session);
+    }
+    if state.person.is_none() {
+        state.person.clone_from(&prior.person);
     }
     state.context_id.clone_from(&prior.context_id);
     state.last_task.clone_from(&prior.last_task);
@@ -1079,12 +1137,22 @@ impl Agent for RemoteRoundAgent {
         };
         tracing::debug!(agent = %self.name, %run, "the round was cancelled");
         let why = "the round was cancelled";
-        stop_tasks(&self.endpoint, &self.name, state.task, state.sending, why).await;
+        let person = state.person.as_ref();
+        stop_tasks(
+            &self.endpoint,
+            &self.name,
+            state.task,
+            state.sending,
+            person,
+            why,
+        )
+        .await;
         stop_tasks(
             &self.endpoint,
             &self.name,
             state.prior_open_task,
             state.prior_sending,
+            person,
             why,
         )
         .await;
@@ -1140,6 +1208,37 @@ mod tests {
             text: "first".into(),
         });
         state
+    }
+
+    /// The person's envelope the run kept (ADR 0110, decision 3) is the round's, and a later round of the session keeps it until a newer
+    /// message brings another. A message that carries none leaves a round with none, and nothing prints it.
+    #[test]
+    fn a_round_keeps_the_envelope_of_the_run_that_started_it() {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        let kept = adam_model::PromptStatement::new(user, "hGFhYWJj")
+            .unwrap()
+            .with_source(
+                adam_model::PromptSource::new(json!([{"text": "hello"}]), None)
+                    .unwrap()
+                    .with_thread("t-1"),
+            );
+        let mut payload = json!({"text": "invoice 7"});
+        payload[adam_llm_agent::PROMPT_STATEMENT_KEY] = serde_json::to_value(&kept).unwrap();
+        let first = start_round(&Inbound::new("start", payload)).unwrap();
+        assert_eq!(first.person.as_ref(), Some(&kept));
+        assert_eq!(
+            first.person.as_ref().unwrap().source().unwrap().thread(),
+            Some("t-1")
+        );
+
+        let next = carry_round(&Inbound::new("start", json!({"text": "next"})), &first).unwrap();
+        assert_eq!(next.person.as_ref(), Some(&kept), "the session keeps it");
+        let bare = start_round(&Inbound::new("start", json!({"text": "x"}))).unwrap();
+        assert!(bare.person.is_none());
+        assert!(
+            !format!("{first:?}").contains("hello"),
+            "its Debug holds no value"
+        );
     }
 
     #[test]
