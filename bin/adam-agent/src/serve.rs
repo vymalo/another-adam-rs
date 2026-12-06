@@ -112,7 +112,14 @@ pub async fn serve(
                 .map_err(AgentError::Model)?,
             alias: &worker.model.alias,
             profiles: worker.model.profiles.clone(),
-            mcp: worker.mcp.policy(),
+            // The requests to the thread tools carry the leaf's `Request-Signature` beside the grant's token (ADR 0108): the
+            // orchestration layer's agents' listener may check which agent calls. A process with no leaf signs nothing.
+            mcp: match &signing {
+                Some(signing) => worker.mcp.policy().thread_tools_signer(std::sync::Arc::new(
+                    adam_service::LeafRequestSigner::new(signing.clone()),
+                )),
+                None => worker.mcp.policy(),
+            },
             options: settings.options(),
             // What a call was given and what it answered go into its step: the secrets of this
             // process (the configuration's and the environment's) are scrubbed from both.

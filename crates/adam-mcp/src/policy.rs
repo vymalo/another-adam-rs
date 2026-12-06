@@ -142,6 +142,7 @@ pub struct McpPolicy {
     roots: ExtraRoots,
     bindings: BTreeMap<String, Binding>,
     uploads: Option<crate::DynFileUploads>,
+    thread_tools_signer: Option<Arc<dyn crate::RequestSigner>>,
 }
 
 impl std::fmt::Debug for McpPolicy {
@@ -184,6 +185,7 @@ impl Default for McpPolicy {
             roots: ExtraRoots::default(),
             bindings: BTreeMap::new(),
             uploads: None,
+            thread_tools_signer: None,
         }
     }
 }
@@ -338,6 +340,20 @@ impl McpPolicy {
     /// Whether local processes are allowed.
     pub fn stdio_allowed(&self) -> bool {
         self.allow_stdio
+    }
+
+    /// Sign every request to the thread-tools endpoint ([`Endpoint`](crate::Endpoint)) with `signer`: a `Request-Signature` the
+    /// orchestration layer's agents' listener checks beside the token. It is for that endpoint alone, never for the servers of an
+    /// `mcp.json`. None by default.
+    #[must_use]
+    pub fn thread_tools_signer(mut self, signer: Arc<dyn crate::RequestSigner>) -> Self {
+        self.thread_tools_signer = Some(signer);
+        self
+    }
+
+    /// The signer of the thread-tools endpoint, if the deployment gave one.
+    pub fn thread_tools_signer_value(&self) -> Option<&Arc<dyn crate::RequestSigner>> {
+        self.thread_tools_signer.as_ref()
     }
 
     /// The extra roots remote servers are trusted with: none by default.
