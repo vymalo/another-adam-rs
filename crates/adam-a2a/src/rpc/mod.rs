@@ -3,6 +3,7 @@
 
 #[cfg(feature = "client")]
 pub mod client;
+#[cfg(any(feature = "signed", feature = "client"))]
 pub mod convert;
-#[cfg(feature = "server")]
+#[cfg(feature = "signed")]
 pub mod server;
