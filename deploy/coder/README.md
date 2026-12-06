@@ -48,6 +48,13 @@ are release-please's, and move with the crates' version
 Production pins `image.tag: X.Y.Z@sha256:<digest>`. `tests/render-goldens.sh` writes the five goldens again, which a
 release does on its branch (the chart's version is in two labels of every object).
 
+## A private CA for the MCP servers and the thread tools
+
+`mcp.caConfigMap.name` (default empty) names a ConfigMap of the release's namespace; its key `mcp.caConfigMap.key` (default `ca.pem`) is
+mounted read-only at `/etc/adam/ca/<key>` on every pod that runs the agent, and the chart renders `MCP_CA_FILE` with that path. adam then
+trusts it for its MCP servers and the thread-tools endpoint, beside the default roots. Put the public certificate only, never a key.
+`config.extraEnv` may not set `MCP_CA_FILE` beside it. Empty, nothing is mounted and nothing is rendered.
+
 ## Signing: the person's envelope, and the pod's own leaf
 
 The image is one: `image.repository` and `image.tag`. The chart **refuses to render** the values that used to turn the

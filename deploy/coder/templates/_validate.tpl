@@ -523,6 +523,18 @@ from service.yaml, which every render contains, so they always run.
 {{- if not (has $modelAuth (list "" "key" "device" "injector" "leaf")) -}}
 {{- fail (printf "config.modelAuth must be key, device, injector or leaf (or empty for the binary's default, leaf with leaf.enabled, else key), got %q" $modelAuth) -}}
 {{- end -}}
+{{- /* mcp.caConfigMap: the private CA of the MCP servers and the thread-tools endpoint, a ConfigMap key mounted for MCP_CA_FILE. */ -}}
+{{- if .Values.mcp.caConfigMap.name -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" (toString .Values.mcp.caConfigMap.name)) -}}
+{{- fail (printf "mcp.caConfigMap.name must be the name of a ConfigMap, got %q" (toString .Values.mcp.caConfigMap.name)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[-._a-zA-Z0-9]+$" (toString .Values.mcp.caConfigMap.key)) -}}
+{{- fail (printf "mcp.caConfigMap.key must be a key of the ConfigMap (letters, digits, - _ .), got %q" (toString .Values.mcp.caConfigMap.key)) -}}
+{{- end -}}
+{{- if hasKey .Values.config.extraEnv "MCP_CA_FILE" -}}
+{{- fail "mcp.caConfigMap is set and config.extraEnv sets MCP_CA_FILE: set only the ConfigMap (the chart renders the variable from it)" -}}
+{{- end -}}
+{{- end -}}
 {{- /* leaf (adam ADR 0109): the process's own signing leaf. */ -}}
 {{- if not (kindIs "bool" .Values.leaf.enabled) -}}
 {{- fail (printf "leaf.enabled must be true or false, got %q" (toString .Values.leaf.enabled)) -}}

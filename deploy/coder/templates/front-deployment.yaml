@@ -91,6 +91,11 @@ spec:
               mountPath: {{ include "coder.a2aCardSigningDir" . }}
               readOnly: true
             {{- end }}
+            {{- if include "coder.mcpCa" . }}
+            - name: mcp-ca
+              mountPath: {{ include "coder.mcpCaDir" . }}
+              readOnly: true
+            {{- end }}
             {{- if include "coder.leaf" . }}
             - name: leaf-token
               mountPath: {{ include "coder.leafTokenDir" . }}
@@ -102,6 +107,14 @@ spec:
             name: {{ include "coder.frontConfigMapName" . }}
             # The deployment's settings: no secret in it, only ${VAR} references.
             defaultMode: 0444
+        {{- if include "coder.mcpCa" . }}
+        - name: mcp-ca
+          configMap:
+            name: {{ .Values.mcp.caConfigMap.name }}
+            items:
+              - key: {{ .Values.mcp.caConfigMap.key }}
+                path: {{ .Values.mcp.caConfigMap.key }}
+        {{- end }}
         {{- if include "coder.leaf" . }}
         {{- /* The service-account token for the leaf's issuer (ADR 0109): its own audience, the shortest lifetime the kubelet allows a rotation for. automountServiceAccountToken stays false. */}}
         - name: leaf-token

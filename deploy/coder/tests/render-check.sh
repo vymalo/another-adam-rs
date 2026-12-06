@@ -2803,6 +2803,23 @@ helm_leaf --set config.modelAuth=leaf > "$out"
 check "leaf: modelAuth=leaf renders MODEL_AUTH=leaf" setting_is worker MODEL_AUTH leaf
 check "leaf: modelAuth=leaf without the leaf is refused" fails helm_leaf_off --set config.modelAuth=leaf
 
+# The private CA of the MCP servers and the thread-tools endpoint (adam MCP_CA_FILE, values mcp.caConfigMap): off by default, so no
+# render above moves. On, a ConfigMap key is mounted read-only in a directory of its own and the setting names the file.
+helm_mcpca() { helm template coder "$chart" --namespace coder-ns --set image.tag=sha-abc1234 --set mcp.caConfigMap.name=cluster-ca "$@"; }
+helm_leaf_off > "$out"
+check "mcp CA off: no MCP_CA_FILE and no mcp-ca volume" [ "$(grep -c 'ca_file\|mcp-ca' "$out")" = 0 ]
+helm_mcpca > "$out"
+check "mcp CA: the setting names the mounted file" setting_is worker MCP_CA_FILE /etc/adam/ca/ca.pem
+check "mcp CA: the volume is the named ConfigMap" rdhas StatefulSet '^            name: cluster-ca$'
+check "mcp CA: ... mounted read-only at /etc/adam/ca" rdhas StatefulSet '^              mountPath: /etc/adam/ca$'
+helm_mcpca --set mcp.caConfigMap.key=root.pem > "$out"
+check "mcp CA: the key is the file's name" setting_is worker MCP_CA_FILE /etc/adam/ca/root.pem
+helm_mcpca --set topology=split > "$out"
+check "mcp CA, split: the front reads it too" setting_is front MCP_CA_FILE /etc/adam/ca/ca.pem
+check "mcp CA: a name that is not a ConfigMap name is refused" fails helm_mcpca --set mcp.caConfigMap.name=Not_A_Name
+check "mcp CA: a key with a slash is refused" fails helm_mcpca --set mcp.caConfigMap.key=a/b.pem
+check "mcp CA: MCP_CA_FILE in extraEnv beside it is refused" fails helm_mcpca --set-string config.extraEnv.MCP_CA_FILE=/x
+
 # The standard A2A bindings are an opt-in (adam ADR 0108): off by default, so no render above has A2A_STANDARD.
 helm_leaf_off --set config.a2aStandard=true > "$out"
 check "a2aStandard: A2A_STANDARD is a setting" setting_is worker A2A_STANDARD true
