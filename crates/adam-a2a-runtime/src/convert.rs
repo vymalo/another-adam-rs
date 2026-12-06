@@ -91,6 +91,9 @@ pub fn default_inbound(message: &Message) -> Result<Inbound, String> {
     for part in &message.parts {
         match &part.content {
             a2a::PartContent::Text(t) => chunks.push(crate::vymalo::typed_text(t)),
+            a2a::PartContent::Data(v) if crate::files_in::is_file_ref(part) => {
+                chunks.extend(files.reference(v)?);
+            }
             a2a::PartContent::Data(v) => chunks.push(crate::files_in::data_line(part, v)),
             _ => chunks.extend(files.part(part)),
         }

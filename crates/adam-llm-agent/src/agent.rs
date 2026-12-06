@@ -3358,14 +3358,15 @@ impl LlmAgent {
                 }
             }
         }
-        for (text, _, items, _) in texts {
-            let message = if items.is_empty() {
+        for (text, payload, items, _) in texts {
+            let mut message = if items.is_empty() {
                 Message::user_text(text)
             } else {
                 Message::User {
                     content: parts_of(&text, &items),
                 }
             };
+            crate::files::attach_files(&mut message, crate::files::parse_inbound_files(&payload));
             if state.pending_calls.is_empty() && !defer {
                 Arc::make_mut(&mut state.messages).push(message);
             } else {
@@ -8922,11 +8923,28 @@ fn skills_of(state: &Conversation) -> Option<Arc<[String]>> {
         .map(|names| Arc::from(names.to_vec()))
 }
 
+/// Put the file references of `payload` on the last user message of `conversation`: the message the
+/// run starts with, or the one that continues another run.
+fn attach_to_last_user(conversation: &mut Conversation, payload: &Value) {
+    let files = crate::files::parse_inbound_files(payload);
+    if files.is_empty() {
+        return;
+    }
+    if let Some(message) = Arc::make_mut(&mut conversation.messages)
+        .iter_mut()
+        .rev()
+        .find(|message| matches!(message, Message::User { .. }))
+    {
+        crate::files::attach_files(message, files);
+    }
+}
+
 /// The first user message of a run, as a fresh [`Conversation`]. Shared by
 /// [`LlmAgent::init`] and [`LlmStarter::init`], so they cannot drift apart.
-fn start_conversation(input: Inbound) -> Result<Conversation, AgentError> {
+pub(crate) fn start_conversation(input: Inbound) -> Result<Conversation, AgentError> {
     let text = start_text(&input)?;
     let mut conversation = Conversation::new(text);
+    attach_to_last_user(&mut conversation, &input.payload);
     conversation.pending_images = parse_inbound_images(&input.payload);
     conversation.root_run = parse_root_run(&input.payload);
     conversation.model_run = parse_model_run(&input.payload);
@@ -9248,6 +9266,7 @@ fn continue_conversation(
     }
     let text = start_text(input)?;
     let mut conversation = prior.continued(text, prior_run);
+    attach_to_last_user(&mut conversation, &input.payload);
     // A carried row was signed under the run it came from, at its place in that run's chain. The
     // runtime verified it there before handing it over (`prior_state`); this run signs every row
     // again at its first commit, under its own id (ADR 0068 decision 5).

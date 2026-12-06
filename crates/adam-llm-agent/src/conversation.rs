@@ -137,7 +137,11 @@ pub(crate) fn parse_user_text(payload: &Value) -> Result<String, String> {
         Value::Object(o) => match o.get("text") {
             Some(Value::String(s)) => Ok(s.clone()),
             // A message that is only an image has no words.
-            None if !crate::images::parse_inbound_images(payload).is_empty() => Ok(String::new()),
+            None if !crate::images::parse_inbound_images(payload).is_empty()
+                || !crate::files::parse_inbound_files(payload).is_empty() =>
+            {
+                Ok(String::new())
+            }
             _ => Err("payload object has no string field \"text\"".into()),
         },
         _ => Err("payload must be {\"text\": \"...\"} or a JSON string".into()),
