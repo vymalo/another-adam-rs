@@ -24,6 +24,8 @@ mcp = ["adam-assembly/mcp", "dep:adam-mcp"]
 # Remote subagents (`adam-assembly/remote`): `a2a:` in a subagent file, with the A2A client, an
 # HTTP client and TLS. On by default; an application that embeds adam (ADR 0047) turns it off.
 remote = ["adam-assembly/remote"]
+# Remote subagents on the compact signed wire (`AgentDef::remote_leaf`), signed with the process's own leaf.
+compact = ["adam-assembly/compact"]
 
 [dependencies]
 adam-agent-fs.workspace = true

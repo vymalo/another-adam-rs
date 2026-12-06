@@ -78,7 +78,13 @@ pub async fn serve(
     }
     let mut memories = None;
     if config.worker.is_some() {
-        let workers = for_workers(folder.def, &config)
+        // A remote subagent that lists the compact signed wire is called on it with the process's own leaf, passing on the
+        // person's envelope the run kept (ADR 0108, ADR 0110 decision 3). A process with no leaf calls as before.
+        let def = match &signing {
+            Some(signing) => folder.def.remote_leaf(signing.holder().clone()),
+            None => folder.def,
+        };
+        let workers = for_workers(def, &config)
             .await
             .map_err(AgentError::Memory)?;
         folder.def = workers.def;

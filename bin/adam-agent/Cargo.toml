@@ -28,7 +28,7 @@ adam-memory-a2a.workspace = true
 adam-memory-redis.workspace = true
 adam-store-mongodb = { workspace = true, features = ["memory"] }
 adam-store-postgres = { workspace = true, features = ["memory"] }
-adam = { workspace = true, default-features = true, features = ["a2a", "mcp"] }
+adam = { workspace = true, default-features = true, features = ["a2a", "compact", "mcp"] }
 adam-a2a = { workspace = true, default-features = true }
 adam-a2a-runtime = { workspace = true, default-features = true }
 adam-error.workspace = true
