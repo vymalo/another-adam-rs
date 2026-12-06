@@ -103,9 +103,10 @@ impl Files {
     }
 }
 
-/// The media type of a file reference, which is not a data line (the file is read by its id, not
+/// The media type of a file reference: one data part per file, naming it by id (`fileId`,
+/// `mediaType`, `size`, `filename`). It is not a data line (the file is read by its id, not
 /// quoted).
-pub(crate) const FILE_REF_TYPE: &str = "application/vnd.vymalo.file-ref+json";
+pub const FILE_REF_TYPE: &str = "application/vnd.vymalo.file-ref+json";
 /// The media type of a data part that names none.
 const DEFAULT_DATA_TYPE: &str = "application/json";
 /// The most bytes of JSON a data line quotes. Past it the JSON is cut and ends with `...`.

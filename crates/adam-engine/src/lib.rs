@@ -75,8 +75,8 @@ pub use local_agent::AsksBeforeWritingOrCommand;
 pub use resources::ResourceReport;
 pub use types::{
     ApprovalRequest, ConversationId, DEFAULT_PAGE_SIZE, Decision, Delivered, Firing, FiringQuery,
-    ListQuery, MAX_PAGE_SIZE, Page, RunFile, RunInfo, RunState, Say, SessionHelper, SessionInfo,
-    SessionState, StartSession, Turn,
+    ListQuery, MAX_PAGE_SIZE, Page, RunFile, RunInfo, RunState, Say, SayPart, SessionHelper,
+    SessionInfo, SessionState, StartSession, Turn,
 };
 
 use std::sync::Arc;
