@@ -134,10 +134,19 @@ fn attach(request: &mut a2a::SendMessageRequest, envelope: &schema::Envelope) {
         .message
         .metadata
         .get_or_insert_with(Default::default)
-        .insert(
-            PROMPT_STATEMENT_EXTENSION.to_owned(),
-            serde_json::json!({"user": envelope.user, "binding": envelope.binding}),
-        );
+        .insert(PROMPT_STATEMENT_EXTENSION.to_owned(), {
+            // The person's pair, and what its binding covers (`content`, `forwardedProps`): kept with the run, so that an agent
+            // that calls another passes the person's envelope on whole (ADR 0110, decision 3). Never logged.
+            let mut entry = serde_json::json!({
+                "user": envelope.user,
+                "binding": envelope.binding,
+                "content": envelope.content.0.to_plain_json(),
+            });
+            if let (Some(props), Some(map)) = (&envelope.forwardedProps, entry.as_object_mut()) {
+                map.insert("forwardedProps".to_owned(), props.0.to_plain_json());
+            }
+            entry
+        });
     let extensions = request.message.extensions.get_or_insert_with(Vec::new);
     if !extensions.iter().any(|e| e == PROMPT_STATEMENT_EXTENSION) {
         extensions.push(PROMPT_STATEMENT_EXTENSION.to_owned());

@@ -31,6 +31,13 @@ pub const PROMPT_USER_MEMBER: &str = "user";
 /// Part of the wire.
 pub const PROMPT_BINDING_MEMBER: &str = "binding";
 
+/// The member of the entry that carries the message's `content` that the binding covers, verbatim: only a call on `/rpc` writes it
+/// (ADR 0110), so that the run can pass the person's envelope on to another agent. Part of the wire.
+pub const PROMPT_CONTENT_MEMBER: &str = "content";
+
+/// The member of the entry that carries the run's `forwardedProps` that the binding covers, verbatim. Part of the wire.
+pub const PROMPT_FORWARDED_PROPS_MEMBER: &str = "forwardedProps";
+
 /// The pair `metadata` carries under [`PROMPT_STATEMENT_EXTENSION`].
 ///
 /// `Ok(None)` for no entry under the URI. Activation is the caller's to check, as for every
@@ -57,10 +64,15 @@ pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptSt
                 .to_owned(),
         );
     }
-    if let Some(other) = entry
-        .keys()
-        .find(|k| ![PROMPT_USER_MEMBER, PROMPT_BINDING_MEMBER].contains(&k.as_str()))
-    {
+    if let Some(other) = entry.keys().find(|k| {
+        ![
+            PROMPT_USER_MEMBER,
+            PROMPT_BINDING_MEMBER,
+            PROMPT_CONTENT_MEMBER,
+            PROMPT_FORWARDED_PROPS_MEMBER,
+        ]
+        .contains(&k.as_str())
+    }) {
         return Err(format!("prompt-statement/v1: unknown member `{other}`"));
     }
     let text = |member: &str| match entry.get(member) {
@@ -69,9 +81,27 @@ pub fn statement_of(metadata: &HashMap<String, Value>) -> Result<Option<PromptSt
         Some(_) => Err(format!("prompt-statement/v1: `{member}` is not a string")),
     };
     let (user, binding) = (text(PROMPT_USER_MEMBER)?, text(PROMPT_BINDING_MEMBER)?);
-    PromptStatement::new(user, binding)
-        .map(Some)
-        .map_err(|why| format!("prompt-statement/v1: {why}"))
+    let pair =
+        PromptStatement::new(user, binding).map_err(|why| format!("prompt-statement/v1: {why}"))?;
+    // What the binding covers, when the call carried it: `forwardedProps` only beside `content`.
+    match (
+        entry.get(PROMPT_CONTENT_MEMBER),
+        entry.get(PROMPT_FORWARDED_PROPS_MEMBER),
+    ) {
+        (None, None) => Ok(Some(pair)),
+        (Some(content), props) => {
+            let source = adam_model::PromptSource::new(
+                content.clone(),
+                props.filter(|p| !p.is_null()).cloned(),
+            )
+            .map_err(|why| format!("prompt-statement/v1: {why}"))?;
+            Ok(Some(pair.with_source(source)))
+        }
+        (None, Some(_)) => Err(
+            "prompt-statement/v1: `forwardedProps` comes with `content`, which the binding covers"
+                .to_owned(),
+        ),
+    }
 }
 
 /// The values a request carries: those of `message`, when the request **activated**
@@ -126,6 +156,53 @@ mod tests {
         assert_eq!((read.user(), read.binding()), (user().as_str(), B));
         let bare = Message::new(Role::User, vec![Part::text("hi")]);
         assert_eq!(statement_of_request(&activated(), &bare), Ok(None));
+    }
+
+    #[test]
+    fn the_source_a_call_carries_is_read_with_the_pair_and_only_in_whole() {
+        // what a call on `/rpc` writes: the pair and what its binding covers
+        let entry = json!({
+            "user": user(), "binding": B,
+            "content": "my words", "forwardedProps": {"mode": "plan"}
+        });
+        let read = statement_of_request(&activated(), &with(entry))
+            .unwrap()
+            .unwrap();
+        let source = read.source().expect("the source is kept");
+        assert_eq!(source.content(), &json!("my words"));
+        assert_eq!(source.forwarded_props(), Some(&json!({"mode": "plan"})));
+        // no `forwardedProps` is no props, and a null one too
+        for entry in [
+            json!({"user": user(), "binding": B, "content": "w"}),
+            json!({"user": user(), "binding": B, "content": "w", "forwardedProps": null}),
+        ] {
+            let read = statement_of_request(&activated(), &with(entry))
+                .unwrap()
+                .unwrap();
+            assert_eq!(read.source().unwrap().forwarded_props(), None);
+        }
+        // the pair alone has none (the orchestrator's calls)
+        let bare = statement_of_request(&activated(), &with(json!({"user": user(), "binding": B})))
+            .unwrap()
+            .unwrap();
+        assert!(bare.source().is_none());
+        // props without the content they go with, and a source over the bound, are refused without their value
+        let err = statement_of_request(
+            &activated(),
+            &with(json!({"user": user(), "binding": B, "forwardedProps": {"secret": 1}})),
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("comes with `content`") && !err.contains("secret"),
+            "{err}"
+        );
+        let big = "x".repeat(adam_model::MAX_PROMPT_SOURCE_BYTES);
+        let err = statement_of_request(
+            &activated(),
+            &with(json!({"user": user(), "binding": B, "content": big})),
+        )
+        .unwrap_err();
+        assert!(err.contains("over") && !err.contains("xxxx"), "{err}");
     }
 
     #[test]

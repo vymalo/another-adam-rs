@@ -119,8 +119,9 @@ pub use profiles::{
     resolve_context_window,
 };
 pub use prompt::{
-    MAX_PROMPT_BINDING_BYTES, MAX_PROMPT_SIGNATURE_BYTES, NotAPromptStatement,
-    PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement,
+    MAX_PROMPT_BINDING_BYTES, MAX_PROMPT_SIGNATURE_BYTES, MAX_PROMPT_SOURCE_BYTES,
+    NotAPromptStatement, PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptSource,
+    PromptStatement,
 };
 pub use provider::{
     Api, DEEPINFRA, OPENROUTER, Offer, Provider, ProviderClient, ProviderOffers, Source, TOGETHER,
