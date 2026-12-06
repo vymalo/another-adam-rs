@@ -329,6 +329,17 @@ them, so both lists below include it. Nothing is rendered when `leaf.enabled` is
 {{- end -}}
 
 {{/*
+The private CA file of the MCP servers and the thread-tools endpoint (adam MCP_CA_FILE, values `mcp.caConfigMap`). Every role that
+runs the agent reads it, so both lists below include it. Nothing is rendered without a named ConfigMap.
+*/}}
+{{- define "coder.mcpCaEnv" -}}
+{{- if include "coder.mcpCa" . }}
+- name: MCP_CA_FILE
+  value: {{ include "coder.mcpCaPath" . | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
 The check of a call on /rpc and who the user is (adam ADRs 0108 and 0110, values `verify` and `identity`): the identity provider's
 Redis (its URL from a Secret, never a value), the key that seals its records, the prefixes and the identity mode. Every role that
 serves A2A reads them, so both lists below include it. Nothing is rendered while `verify.enabled` is off: the agent then serves no /rpc.
@@ -421,6 +432,9 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
   value: {{ . | quote }}
 {{- end }}
 {{- with (include "coder.leafEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
+{{- with (include "coder.mcpCaEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
 {{- with (include "coder.verifyEnv" . | trim) }}
@@ -748,6 +762,9 @@ serves A2A reads them, so both lists below include it. Nothing is rendered while
   value: {{ . | quote }}
 {{- end }}
 {{- with (include "coder.leafEnv" . | trim) }}
+{{- . | nindent 0 }}
+{{- end }}
+{{- with (include "coder.mcpCaEnv" . | trim) }}
 {{- . | nindent 0 }}
 {{- end }}
 {{- with (include "coder.verifyEnv" . | trim) }}

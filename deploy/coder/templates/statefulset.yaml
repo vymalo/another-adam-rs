@@ -236,6 +236,11 @@ spec:
             - name: si-memory
               mountPath: {{ include "coder.siMemoryDir" . }}
             {{- end }}
+            {{- if include "coder.mcpCa" . }}
+            - name: mcp-ca
+              mountPath: {{ include "coder.mcpCaDir" . }}
+              readOnly: true
+            {{- end }}
             {{- if include "coder.leaf" . }}
             {{- /* The projected token for the issuer: this container alone mounts it. */}}
             - name: leaf-token
@@ -304,6 +309,14 @@ spec:
             name: {{ include "coder.modelProfilesConfigMapName" . }}
             # The deployment's profiles file: no secret in it (a key never belongs in a model profile).
             defaultMode: 0444
+        {{- end }}
+        {{- if include "coder.mcpCa" . }}
+        - name: mcp-ca
+          configMap:
+            name: {{ .Values.mcp.caConfigMap.name }}
+            items:
+              - key: {{ .Values.mcp.caConfigMap.key }}
+                path: {{ .Values.mcp.caConfigMap.key }}
         {{- end }}
         {{- if include "coder.leaf" . }}
         {{- /* The service-account token for the leaf's issuer (ADR 0109): its own audience, the shortest lifetime the kubelet allows a rotation for. automountServiceAccountToken stays false. */}}

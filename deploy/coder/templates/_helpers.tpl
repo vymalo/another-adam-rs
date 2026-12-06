@@ -653,5 +653,14 @@ The token is projected into its own volume, a directory of its own, and read by 
 {{- end -}}
 {{- define "coder.leafTokenDir" -}}/var/run/secrets/another/issuer{{- end -}}
 {{- define "coder.leafTokenPath" -}}{{ include "coder.leafTokenDir" . }}/token{{- end -}}
+{{/*
+The private CA of the MCP servers and the thread-tools endpoint (values `mcp.caConfigMap`): a ConfigMap key mounted read-only in a
+directory of its own, and MCP_CA_FILE names the file. `coder.mcpCa` renders "true" when a ConfigMap is named.
+*/}}
+{{- define "coder.mcpCa" -}}
+{{- if .Values.mcp.caConfigMap.name -}}true{{- end -}}
+{{- end -}}
+{{- define "coder.mcpCaDir" -}}/etc/adam/ca{{- end -}}
+{{- define "coder.mcpCaPath" -}}{{ include "coder.mcpCaDir" . }}/{{ .Values.mcp.caConfigMap.key }}{{- end -}}
 {{/* The readiness route: it follows the leaf when there is one; without one, /healthz is what it always was. */}}
 {{- define "coder.readinessPath" -}}{{ if include "coder.leaf" . }}/readyz{{ else }}/healthz{{ end }}{{- end -}}

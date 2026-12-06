@@ -506,6 +506,12 @@ githubMcp:
 # missing in AWS fails the whole ExternalSecret sync, a key missing from the Secret keeps new pods in
 # CreateContainerConfigError, and an empty value is refused by the binary).
 mcp:
+  # The private CA the MCP servers and the thread-tools endpoint present (adam MCP_CA_FILE, beside the default roots): a key of a
+  # ConfigMap of the release's namespace, mounted read-only at /etc/adam/ca/<key>. Empty `name`: nothing is mounted and
+  # MCP_CA_FILE is not set. Public certificate only, never a key.
+  caConfigMap:
+    name: ""
+    key: ca.pem
   # Our web search server (Brave behind our own MCP pod, deployed by the another-agentic-system
   # chart). On when `url` is set; empty (default) is off. The Service of that release, in cluster, for
   # example http://<service>.<namespace>.svc.cluster.local:<port>/mcp.
