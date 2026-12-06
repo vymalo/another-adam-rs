@@ -109,5 +109,9 @@ required-features = ["thread-tools"]
 name = "duplicate_tools"
 required-features = ["thread-tools"]
 
+[[test]]
+name = "share_text"
+required-features = ["thread-tools"]
+
 [lints]
 workspace = true
