@@ -116,6 +116,8 @@ mod call_verify;
 mod card;
 #[cfg(feature = "server")]
 pub mod catalog;
+#[cfg(feature = "client")]
+pub mod compact;
 #[cfg(feature = "standard")]
 mod docs;
 mod extensions;
