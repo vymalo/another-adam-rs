@@ -23,6 +23,7 @@ mod bearer;
 mod connection;
 mod error;
 mod expand;
+mod file_uploads;
 mod once;
 mod policy;
 mod prompts;
@@ -36,6 +37,7 @@ mod url;
 
 pub use error::{Error, UrlProblem, VarProblem};
 pub use expand::Env;
+pub use file_uploads::{DynFileUploads, FileUploads, send_by_reference};
 pub use once::{CallOptions, Endpoint, EndpointError, RemoteResult, RemoteTool};
 pub use policy::{
     CallBearer, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_CALL,

@@ -23,7 +23,8 @@ use std::time::Duration;
 use adam_llm_agent::{StepStyle, Tool, ToolAccess, ToolCtx, ToolError, ToolOutput, keep_image};
 use adam_model::{ImageOrigin, ToolSpec};
 use adam_runtime::{
-    MAX_ARTIFACT_FILE_BYTES, ReceivedFiles, SystemLine, checked_media_type, extension_of,
+    MAX_ARTIFACT_FILE_BYTES, MAX_FILES_PER_RESULT, ReceivedFiles, SystemLine, checked_media_type,
+    extension_of,
 };
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -35,6 +36,7 @@ use serde_json::{Map, Value};
 
 use crate::bearer::{CLOSE_GRACE, PerCall, UnusableBearer};
 use crate::connection::Connection;
+use crate::file_uploads::{DynFileUploads, send_by_reference};
 use crate::redact::Redactor;
 use adam_llm_agent::MAX_KEPT_BYTES;
 
@@ -68,6 +70,9 @@ pub(crate) struct McpTool {
     result_bytes: usize,
     /// `files: true` on its server: the files of a result are shared, not described.
     files: bool,
+    /// Where a file over the inline threshold goes (`uploads/v1`); `None`: every file is inline, at
+    /// most 4 MiB.
+    uploads: Option<DynFileUploads>,
     /// Its calls may run beside the turn's other calls (`parallel` of the server's entry, on by
     /// default); off, they run alone.
     parallel: bool,
@@ -112,6 +117,7 @@ impl McpTool {
         connect_timeout: Duration,
         result_bytes: usize,
         files: bool,
+        uploads: Option<DynFileUploads>,
         parallel: bool,
     ) -> Self {
         Self {
@@ -124,6 +130,7 @@ impl McpTool {
             connect_timeout,
             result_bytes,
             files,
+            uploads,
             parallel,
         }
     }
@@ -162,7 +169,7 @@ impl McpTool {
             }
             _ => Vec::new(),
         };
-        let (mut output, broken) = self.describe_whole(ctx, redactor, outcome);
+        let (mut output, broken) = self.describe_whole(ctx, redactor, outcome).await;
         if !images.is_empty() && !output.is_error {
             output = self.admit_images(ctx, images, output).await;
         }
@@ -224,7 +231,7 @@ impl McpTool {
     }
 
     /// [`describe`](Self::describe) before a long text is kept.
-    fn describe_whole(
+    async fn describe_whole(
         &self,
         ctx: &ToolCtx,
         redactor: &Redactor,
@@ -232,15 +239,25 @@ impl McpTool {
     ) -> (ToolOutput, bool) {
         let scrub = |text: &str| cap_text(redactor.scrub(text), MAX_MESSAGE_BYTES);
         let mut output = match outcome {
-            Ok(CallToolResponse::Complete(result)) => map_result(
-                &result,
-                redactor,
-                self.result_bytes,
-                self.files.then(|| ShareAs {
-                    stem: &self.remote,
-                    budget: ctx.files_left(),
-                }),
-            ),
+            Ok(CallToolResponse::Complete(result)) => {
+                // The files over the inline threshold go to the bucket first (async); the mapping
+                // that follows is told which blocks were sent and which were refused.
+                let sent = if self.files {
+                    self.send_large_files(ctx, redactor, &result).await
+                } else {
+                    Vec::new()
+                };
+                map_result(
+                    &result,
+                    redactor,
+                    self.result_bytes,
+                    self.files.then(|| ShareAs {
+                        stem: &self.remote,
+                        budget: ctx.files_left(),
+                        sent,
+                    }),
+                )
+            }
             Ok(CallToolResponse::InputRequired(_)) => ToolOutput::error(format!(
                 "the MCP server `{}` needs more input for `{}` (input_required), which this \
                  client cannot give: nobody is there to answer",
@@ -281,6 +298,103 @@ impl McpTool {
         // The files it shares count against the room the turn's other calls read (ADR 0049).
         ctx.spend_files_of(&mut output);
         (output, false)
+    }
+
+    /// The blocks of `result` that are files over the inline threshold, sent by reference
+    /// (`uploads/v1`) when the deployment gave this tool an uploader ([`McpPolicy::file_uploads`]):
+    /// one entry per block, `None` for a block the usual mapping handles (text, and a file within
+    /// the inline limit).
+    ///
+    /// Fail closed: with no uploader, nothing here runs and a file is inline, at most 4 MiB, as it
+    /// always was. With one, a file over the threshold that the run **cannot** send (no message
+    /// activated `uploads/v1`, no grant) is refused when the threshold is under the 4 MiB an
+    /// artifact holds, and left to the usual mapping otherwise (which refuses it at 4 MiB). A file
+    /// is never put inline because its upload failed. The bytes of a file sent by reference are
+    /// in no text, line or log.
+    async fn send_large_files(
+        &self,
+        ctx: &ToolCtx,
+        redactor: &Redactor,
+        result: &CallToolResult,
+    ) -> Vec<Option<Sent>> {
+        let Some(uploads) = &self.uploads else {
+            return Vec::new();
+        };
+        let threshold = uploads.threshold();
+        let inline_max = threshold.min(MAX_ARTIFACT_FILE_BYTES as u64);
+        let names = ReceivedFiles::new(self.remote.as_str(), 0);
+        let mut sent: Vec<Option<Sent>> = Vec::with_capacity(result.content.len());
+        let mut uploaded = 0usize;
+        for block in &result.content {
+            let Some((data, claimed)) = file_block(block) else {
+                sent.push(None);
+                continue;
+            };
+            let len = base64_len(data);
+            if len as u64 <= inline_max {
+                sent.push(None);
+                continue;
+            }
+            let max = match uploads.available(ctx.context_map()) {
+                Ok(max) => max,
+                Err(why) if threshold < MAX_ARTIFACT_FILE_BYTES as u64 => {
+                    sent.push(Some(Sent::Refused(format!(
+                        "of {len} bytes is too large to share inline (over {threshold} bytes) \
+                         and uploads are not available ({why}): ask for a smaller one, or tell \
+                         the person it is too big to share"
+                    ))));
+                    continue;
+                }
+                // Over 4 MiB: the usual mapping refuses it, as it always did.
+                Err(_) => {
+                    sent.push(None);
+                    continue;
+                }
+            };
+            let ceiling = max.map_or(MAX_UPLOADED_FILE_BYTES, |m| m.min(MAX_UPLOADED_FILE_BYTES));
+            if len as u64 > ceiling {
+                sent.push(Some(Sent::Refused(format!(
+                    "of {len} bytes is over the {ceiling} bytes an upload may be here: ask for a \
+                     smaller one, or tell the person it is too big to share"
+                ))));
+                continue;
+            }
+            if uploaded >= MAX_FILES_PER_RESULT {
+                sent.push(Some(Sent::Refused(format!(
+                    "is past the first {MAX_FILES_PER_RESULT} files of this result, and one \
+                     result shares no more"
+                ))));
+                continue;
+            }
+            let Some(mut bytes) = decode(data) else {
+                sent.push(Some(Sent::Refused("is not valid base64".to_owned())));
+                continue;
+            };
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                let scrubbed = redactor.scrub(text);
+                if scrubbed != text {
+                    bytes = scrubbed.into_bytes();
+                }
+            }
+            let (media_type, filename) = names.plan(claimed, &bytes);
+            let outcome = send_by_reference(
+                uploads.as_ref(),
+                ctx,
+                filename.clone(),
+                media_type,
+                filename,
+                bytes,
+            )
+            .await;
+            sent.push(Some(match outcome {
+                Ok(artifact) => {
+                    uploaded += 1;
+                    Sent::Uploaded(Box::new(artifact))
+                }
+                Err(why) => Sent::Refused(why),
+            }));
+        }
+        sent
     }
 
     fn cancelled(&self) -> ToolOutput {
@@ -524,9 +638,9 @@ pub(crate) fn map_result(
 ) -> ToolOutput {
     let mut sharing = files.map(|share| Sharing::new(share, redactor));
     let mut blocks: Vec<String> = Vec::with_capacity(result.content.len());
-    for block in &result.content {
+    for (index, block) in result.content.iter().enumerate() {
         blocks.push(match sharing.as_mut() {
-            Some(sharing) => sharing.block(block),
+            Some(sharing) => sharing.block(index, block),
             None => block_text(block),
         });
     }
@@ -618,6 +732,49 @@ fn block_text(block: &ContentBlock) -> String {
 pub(crate) struct ShareAs<'a> {
     pub(crate) stem: &'a str,
     pub(crate) budget: u64,
+    /// What became of each block of the result that a tool sent by reference
+    /// ([`McpTool::send_large_files`]), by index; empty when none was.
+    pub(crate) sent: Vec<Option<Sent>>,
+}
+
+/// What became of one file block that was over the inline threshold.
+pub(crate) enum Sent {
+    /// It is at the bucket: the artifact names it and holds no bytes.
+    Uploaded(Box<adam_runtime::Artifact>),
+    /// It was not sent, and is not shared: the end of the sentence that says why.
+    Refused(String),
+}
+
+/// The most a file sent by reference may be: the 256 MiB ceiling of the inline threshold.
+const MAX_UPLOADED_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The base64 and the media type a block claims, for a block that is a file (an image, an audio
+/// clip or a blob resource).
+fn file_block(block: &ContentBlock) -> Option<(&str, Option<&str>)> {
+    match block {
+        ContentBlock::Image(image) => Some((image.data.as_str(), Some(image.mime_type.as_str()))),
+        ContentBlock::Audio(audio) => Some((audio.data.as_str(), Some(audio.mime_type.as_str()))),
+        ContentBlock::Resource(embedded) => match &embedded.resource {
+            ResourceContents::BlobResourceContents {
+                blob, mime_type, ..
+            } => Some((blob.as_str(), mime_type.as_deref())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The bytes `data` decodes to, from its length alone: four characters of base64 are three bytes,
+/// less the padding, whitespace ignored.
+fn base64_len(data: &str) -> usize {
+    let chars = data.bytes().filter(|b| !b.is_ascii_whitespace()).count();
+    let padding = data
+        .bytes()
+        .rev()
+        .filter(|b| !b.is_ascii_whitespace())
+        .take_while(|b| *b == b'=')
+        .count();
+    (chars - padding) * 3 / 4
 }
 
 /// The files of one result of a server with `files: true`, shared as they are met
@@ -633,6 +790,7 @@ pub(crate) struct ShareAs<'a> {
 struct Sharing<'a> {
     redactor: &'a Redactor,
     files: ReceivedFiles,
+    sent: Vec<Option<Sent>>,
 }
 
 impl<'a> Sharing<'a> {
@@ -640,32 +798,30 @@ impl<'a> Sharing<'a> {
         Self {
             redactor,
             files: ReceivedFiles::new(share.stem, share.budget),
+            sent: share.sent,
         }
     }
 
-    /// The text of `block`: a file's line once it is shared (or not), the usual text otherwise.
-    fn block(&mut self, block: &ContentBlock) -> String {
-        let (data, claimed) = match block {
-            ContentBlock::Image(image) => (image.data.as_str(), Some(image.mime_type.as_str())),
-            ContentBlock::Audio(audio) => (audio.data.as_str(), Some(audio.mime_type.as_str())),
-            ContentBlock::Resource(embedded) => match &embedded.resource {
-                ResourceContents::BlobResourceContents {
-                    blob, mime_type, ..
-                } => (blob.as_str(), mime_type.as_deref()),
-                _ => return block_text(block),
-            },
-            _ => return block_text(block),
+    /// The text of the block at `index`: a file's line once it is shared (or not), the usual text
+    /// otherwise.
+    fn block(&mut self, index: usize, block: &ContentBlock) -> String {
+        let Some((data, claimed)) = file_block(block) else {
+            return block_text(block);
         };
+        // A file over the inline threshold was sent by reference (or refused) before this runs.
+        match self.sent.get_mut(index).and_then(Option::take) {
+            Some(Sent::Uploaded(artifact)) => {
+                return match self.files.admit_upload(claimed) {
+                    Ok(()) => self.files.share_upload(*artifact),
+                    Err(line) => line,
+                };
+            }
+            Some(Sent::Refused(why)) => return self.files.refuse(claimed, &why),
+            None => {}
+        }
         // Four characters of base64 are three bytes, less the padding: the file's length, checked
         // against every cap before anything is decoded.
-        let chars = data.bytes().filter(|b| !b.is_ascii_whitespace()).count();
-        let padding = data
-            .bytes()
-            .rev()
-            .filter(|b| !b.is_ascii_whitespace())
-            .take_while(|b| *b == b'=')
-            .count();
-        if let Err(line) = self.files.admit(claimed, (chars - padding) * 3 / 4) {
+        if let Err(line) = self.files.admit(claimed, base64_len(data)) {
             return line;
         }
         let Some(mut bytes) = decode(data) else {
@@ -782,6 +938,7 @@ mod tests {
         Some(ShareAs {
             stem,
             budget: MAX_RUN_FILE_BYTES as u64,
+            sent: Vec::new(),
         })
     }
 
@@ -1017,6 +1174,7 @@ mod tests {
             Some(ShareAs {
                 stem: "shot",
                 budget: 1024,
+                sent: Vec::new(),
             }),
         );
         assert!(tight.artifacts.is_empty() && tight.is_error);

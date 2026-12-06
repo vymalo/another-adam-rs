@@ -146,7 +146,11 @@ before you rely on a detail here.
      inline by its file name (tell an agent that shows images to use the file's name, never a path) and its
      SHA-256, which names it as the picture of an `ask_user` option and in a `show` `Image` block.
      At most 4 MiB a file, 6 MiB a run; a subagent's
-     files stay on its own run. Without the key a file is described and dropped. Rules:
+     files stay on its own run. Without the key a file is described and dropped. Over the inline threshold
+     (`limits.max_inline_upload_bytes`, else `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB) a file goes **by reference** to the
+     conversation's file store (`uploads/v1`, up to 256 MiB) when the person's message activated it; otherwise it is
+     refused, never inlined. To give the person a text file the agent wrote (or a long result it kept), put `share_text`
+     in `tools:` (opt-in: it is not a default tool; `name` and `content` or `output_id`). Rules:
      `crates/adam-mcp/README.md` ("Files"), `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md`.
    * Pictures for the model are the **deployment's** word, not a key of `mcp.json`: with
      `MODEL_INPUT_MODALITIES=text,image` and `mcp` in `MODEL_IMAGE_SOURCES` (default `person,workspace`: a server's

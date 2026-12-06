@@ -74,6 +74,7 @@ fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
         parking: adam_llm_agent::ModelParking::default(),
         switch_confirm: adam_model::SwitchConfirm::default(),
         urgency: adam_model::UrgencyPolicy::default(),
+        inline_upload_threshold: adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
         max_access_tier: adam_a2a::AccessTier::Auto,
     }
 }
@@ -543,6 +544,51 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
         .collect();
     assert_eq!(offered, ["ask_user", "plan_work", "plan_check"]);
     worker.stop().await;
+}
+
+/// `share_text` (a text file the agent gives the person, by reference over the `uploads/v1`
+/// threshold) is not one of the lean default tools: it is offered only when a folder's `tools:` names
+/// it, and the others are unchanged.
+#[tokio::test]
+async fn share_text_is_offered_only_when_a_folder_names_it() {
+    for (tools, expected) in [
+        (
+            "tools: [ask_user, share_text]\nlimits:",
+            vec!["ask_user", "share_text"],
+        ),
+        // `*` is every default tool, which does not include it.
+        (
+            "tools: \"*\"\nlimits:",
+            vec![
+                "ask_user",
+                "show",
+                "ui_catalog",
+                "plan_work",
+                "plan_check",
+                "plan_add",
+            ],
+        ),
+    ] {
+        let folder = chat();
+        edit_instructions(&folder, |t| t.replacen("limits:", tools, 1));
+        let mock = Arc::new(MockModel::new());
+        mock.push_text("Hi.");
+        let model: DynModel = mock.clone();
+        let store = self::store();
+        let agents = build(def_of(&folder), None, Some(worker_parts(model)))
+            .await
+            .unwrap();
+        let service = service_over(agents, &store);
+        let worker = Worker::start(&service);
+        ask(&service, "hi").await;
+        let offered: Vec<String> = mock.requests()[0]
+            .tools
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(offered, expected, "{tools}");
+        worker.stop().await;
+    }
 }
 
 /// A subscription taken after the run finished starts with the snapshot of the task, already final,
