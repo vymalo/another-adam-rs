@@ -30,6 +30,7 @@ mod prompts;
 mod redact;
 mod roots;
 mod servers;
+mod sign;
 mod text;
 mod tool;
 mod upload;
@@ -46,6 +47,7 @@ pub use policy::{
 pub use prompts::{PromptCommand, PromptError};
 pub use roots::{ExtraRoots, MAX_CA_FILE_BYTES, RootsError};
 pub use servers::{MAX_INSTRUCTIONS_BYTES, MAX_SERVER_INSTRUCTIONS_BYTES, McpServers};
+pub use sign::{RequestSigner, SIGNATURE_HEADER, SignError, SigningInput};
 #[allow(deprecated)] // the old name, kept for the consumers that still read it
 pub use text::MAX_RESULT_BYTES;
 pub use upload::{

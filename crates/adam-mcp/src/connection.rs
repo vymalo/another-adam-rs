@@ -35,6 +35,7 @@ use url::Url;
 use crate::error::Error;
 use crate::redact::Redactor;
 use crate::roots::ExtraRoots;
+use crate::sign::{RequestSigner, SigningClient};
 use crate::text::{MAX_MESSAGE_BYTES, cap_text};
 
 pub(crate) type Service = RunningService<RoleClient, ClientConfig>;
@@ -85,6 +86,8 @@ pub(crate) struct Recipe {
     pub(crate) connect_timeout: Duration,
     /// The roots an `https` server is trusted with, beside the default ones (`MCP_CA_FILE`).
     pub(crate) roots: ExtraRoots,
+    /// Signs every request of an HTTP server's connection (the thread tools of the orchestration layer); `None`: unsigned.
+    pub(crate) signer: Option<Arc<dyn RequestSigner>>,
 }
 
 impl Recipe {
@@ -155,18 +158,31 @@ impl Recipe {
                         self.connect_error(&format!("cannot build an HTTP client: {e}"))
                     })?;
                 let custom = sensitive_headers(headers);
-                let transport = StreamableHttpClientTransport::with_client(
-                    client,
+                let transport_config =
                     StreamableHttpClientTransportConfig::with_uri(url.to_string())
                         .custom_headers(custom)
                         // We reconnect ourselves, once per call and never inside a request, so a
                         // request is not sent twice behind our back.
-                        .reinit_on_expired_session(false),
-                );
-                config
-                    .serve(transport)
-                    .await
-                    .map_err(|e| self.connect_error(&adam_error::report(&e)))
+                        .reinit_on_expired_session(false);
+                match &self.signer {
+                    Some(signer) => config
+                        .serve(StreamableHttpClientTransport::with_client(
+                            SigningClient {
+                                inner: client,
+                                signer: Arc::clone(signer),
+                            },
+                            transport_config,
+                        ))
+                        .await
+                        .map_err(|e| self.connect_error(&adam_error::report(&e))),
+                    None => config
+                        .serve(StreamableHttpClientTransport::with_client(
+                            client,
+                            transport_config,
+                        ))
+                        .await
+                        .map_err(|e| self.connect_error(&adam_error::report(&e))),
+                }
             }
         }
     }

@@ -575,6 +575,7 @@ impl Plan {
                 redactor: Arc::new(redactor),
                 connect_timeout,
                 roots: policy.roots().clone(),
+                signer: None,
             },
             allow,
             call_timeout,

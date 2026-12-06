@@ -85,6 +85,21 @@ pub struct Call {
     pub meta: Option<Value>,
 }
 
+/// One request that carried a `Request-Signature`, as it arrived: what a verifier needs to check it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedRequest {
+    /// `GET`, `POST` or `DELETE`.
+    pub method: String,
+    /// The path.
+    pub path: String,
+    /// The query, if any.
+    pub query: Option<String>,
+    /// The body (empty for a `GET` and a `DELETE`).
+    pub body: Vec<u8>,
+    /// The `Request-Signature` value.
+    pub signature: String,
+}
+
 /// Counts a call as in flight until the handler's future is dropped or ends.
 struct InFlight(Arc<AtomicUsize>);
 
@@ -126,6 +141,8 @@ struct Shared {
     authorizations: Cell<Vec<String>>,
     /// Every request that was refused with 401.
     refused: AtomicUsize,
+    /// Every request that carried a `Request-Signature`, accepted or not.
+    signed: Cell<Vec<SignedRequest>>,
 }
 
 #[derive(Clone)]
@@ -326,6 +343,31 @@ impl Endpoint {
 }
 
 async fn guard(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
+    // A signed request is recorded whole, its body too (a message is small), and passed on unchanged.
+    let request = match request
+        .headers()
+        .get("request-signature")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+    {
+        Some(signature) => {
+            let (parts, body) = request.into_parts();
+            let bytes = axum::body::to_bytes(body, 1 << 20)
+                .await
+                .unwrap_or_default();
+            shared.signed.with(|state| {
+                state.push(SignedRequest {
+                    method: parts.method.to_string(),
+                    path: parts.uri.path().to_owned(),
+                    query: parts.uri.query().map(str::to_owned),
+                    body: bytes.to_vec(),
+                    signature,
+                });
+            });
+            Request::from_parts(parts, axum::body::Body::from(bytes))
+        }
+        None => request,
+    };
     let given = request
         .headers()
         .get(header::AUTHORIZATION)
@@ -546,6 +588,11 @@ impl ThreadToolsServer {
                 })
                 .collect()
         })
+    }
+
+    /// Every request that carried a `Request-Signature`, in order, accepted or not.
+    pub fn signed_requests(&self) -> Vec<SignedRequest> {
+        self.shared.signed.get()
     }
 
     /// Every `Authorization` header that came in, accepted or not.
