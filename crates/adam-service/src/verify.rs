@@ -25,6 +25,15 @@ use crate::config::{not_blank, parse_file, parse_flag};
 /// The prefix of the identity provider's records and deny lists, unless `VERIFY_RECORDS_PREFIX` says another: the edge's.
 pub const DEFAULT_RECORDS_PREFIX: &str = "edge:";
 
+/// Install `aws-lc-rs` as the process's default rustls provider unless one is installed. The Redis client builds its TLS configuration
+/// from the default and panics without one.
+pub(crate) fn install_default_crypto_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Another thread may install one between the check and here: then theirs stays.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+}
+
 /// How long the store may take to answer, and to connect.
 pub const STORE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -286,6 +295,9 @@ impl VerifyConfig {
             .replay_prefix
             .clone()
             .unwrap_or_else(|| format!("agent:{agent}:"));
+        // `rediss://`: the Redis client takes the process's default crypto provider and panics when there is none (it is not
+        // told one by reqwest's `rustls-no-provider`). 0.18.0 crashed here, in production, on its first connect.
+        install_default_crypto_provider();
         let store = RedisStore::connect(
             self.redis_url.expose_secret(),
             &self.records_prefix,
