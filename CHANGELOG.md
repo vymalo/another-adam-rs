@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.1](https://github.com/vymalo/another-adam-rs/compare/v0.19.0...v0.19.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **adam-service:** install a rustls crypto provider before the check of calls connects to Redis ([#827](https://github.com/vymalo/another-adam-rs/issues/827)) ([b0f0556](https://github.com/vymalo/another-adam-rs/commit/b0f0556d546ca038a326a3bf4293ef57604cee91))
+
 ## [0.19.0](https://github.com/vymalo/another-adam-rs/compare/v0.18.0...v0.19.0) (2026-12-06)
 
 
