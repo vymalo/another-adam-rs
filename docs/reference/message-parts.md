@@ -1,7 +1,7 @@
 # Message parts: data, files and what a model reads
 
 For embedders and for whoever sends adam a message. A person's message is words, and it can carry more: a block of
-data, or a file. This page says what adam does with each. The decision is ADR 0112. The agent's side, with the tests,
+data, or a file named by id. This page says what adam does with each. The decision is ADR 0112. The agent's side, with the tests,
 is [the agent page](../../.agents/docs/reference/message-parts.md).
 
 ## A data part is a marked line
