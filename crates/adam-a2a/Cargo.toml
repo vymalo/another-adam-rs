@@ -39,6 +39,7 @@ standard = ["server", "dep:utoipa-swagger-ui"]
 # The generated client of `schema/a2a.cstack` and the signing transport that carries it on the compact signed wire (ADR 0108),
 # for a caller of an in-house agent (the orchestrator, another agent). It needs no server.
 client = [
+  "dep:a2a-client-lf",
   "dep:cratestack",
   "dep:adam-cose-stream",
   "dep:adam-leaf",
@@ -74,6 +75,8 @@ rustls-pki-types = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true, features = ["rustls"] }
 uuid = { workspace = true, optional = true }
 a2a-server-lf = { workspace = true, optional = true }
+# The SDK's client, whose `Transport` the compact wire implements (`compact`).
+a2a-client-lf = { workspace = true, optional = true }
 async-trait.workspace = true
 axum = { workspace = true, optional = true }
 chrono.workspace = true
@@ -97,7 +100,6 @@ utoipa-swagger-ui = { workspace = true, optional = true }
 jiff.workspace = true
 # Turns on `test-util` for this crate's own tests.
 adam-a2a = { workspace = true, default-features = true, features = ["test-util", "client"] }
-a2a-client-lf.workspace = true
 tokio = { workspace = true }
 wiremock.workspace = true
 # The tests of the signing transport: a key and a certificate written by hand, and the files a leaf is read from.
