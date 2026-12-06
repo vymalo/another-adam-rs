@@ -12,6 +12,7 @@ the extended card, the card's signature, and the three live streams (steps, text
 * [Two bindings, one handler](#two-bindings-one-handler)
 * [The procedures on `/rpc`](#the-procedures-on-rpc)
 * [Who the user is](#who-the-user-is)
+* [An agent that calls another agent](#an-agent-that-calls-another-agent)
 * [Push notifications](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#push-notifications)
 * [ListTasks](#listtasks)
 * [The extended card](#the-extended-card)
@@ -131,6 +132,22 @@ A call signed by kind `agent` is checked as `envelope` whatever the mode, becaus
 sends: in `stamp` mode, a call signed with its own leaf, `caller` (the edge's stamp), `thread`, `iat` of the moment it signs, and the
 person's `envelope` for the gateway; in `envelope` mode, the same signature and the envelope, with `caller.sub` empty or the same person.
 The binding of an envelope is `[agent, content_sha256, msg, props_sha256, thread]`, as the orchestrator signs it; the `envelope` of the input carries the person's `content` and `forwardedProps` so the agent can recompute it (the environment page has the order of the checks).
+
+## An agent that calls another agent
+
+A remote subagent (`a2a:` in a subagent file) whose card lists `COMPACT-COSE` is called on the compact signed wire with the caller's own
+leaf (`adam-agent` gives its leaf to the assembly), and the call passes on the person's envelope unchanged: `user`, `binding`, and the
+`content`, `forwardedProps` and `thread` the run kept from the call that brought it (ADR 0110, decision 3). There is **no silent
+fallback**: such a card is called on that wire or the call is refused with a plain error, when the process has no leaf or the round has no
+envelope. The standard bindings and the bearer are used only for an agent whose card offers only those.
+
+Two limits to know when you deploy:
+
+* **The envelope has a validity window** (`iat` at most 300 s old). A poll or a cancel of a long task, made after the window, is
+  refused by the receiver. A cancel is best effort; the round still ends at its own time limit.
+* **The receiver must list the agent the person addressed first** in its `identity.agents` (the names an envelope's binding may carry).
+  The binding names that agent, not the one that forwards the call; a receiver that lists only its own name refuses the call with
+  `prompt_signature_invalid`.
 
 ## The document, as a file
 
