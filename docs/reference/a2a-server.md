@@ -38,7 +38,7 @@ the extended card, the card's signature, and the three live streams (steps, text
 
 ## Methods
 
-All of A2A 1.0's methods are served on `/rpc` ([below](#the-procedures-on-rpc)) and, with `A2A_STANDARD=true`, over JSON-RPC and HTTP+JSON (`crates/adam-a2a/src/handler.rs`); what is optional is off
+All of A2A 1.0's methods are served on `/rpc` ([below](#the-procedures-on-rpc)) and, with `A2A_BINDINGS=standard`, over JSON-RPC and HTTP+JSON (`crates/adam-a2a/src/handler.rs`); what is optional is off
 until a deployment turns it on, and says so in the card (*verified 2026-10-07* against
 <https://a2a-protocol.org/latest/specification/>, §3.3.4: a capability that is false or absent makes its operations
 answer with the matching error).
@@ -51,15 +51,16 @@ answer with the matching error).
 | `GetExtendedAgentCard` | an extended card (`card.extended` of the agent folder) **and** bearer authentication | `UnsupportedOperation`; `capabilities.extendedAgentCard` is false |
 | the card's `signatures` and `GET /.well-known/jwks.json` | `A2A_CARD_SIGNING_KEY_FILE` | no signature, no key set |
 | The API catalogue at `GET` and `HEAD /.well-known/api-catalog` ([the reference](api-catalog.md)); any other method is `405` | always, by the service | `405` or `200`, no token |
-| Swagger UI at `GET /docs` and the OpenAPI document at `GET /openapi.json`, both public | `A2A_DOCS=true` and `A2A_STANDARD=true` | `401` without a token, `404` with one |
+| Swagger UI at `GET /docs` and the OpenAPI document at `GET /openapi.json`, both public | `A2A_DOCS=true` and `A2A_BINDINGS=standard` | `401` without a token, `404` with one |
 
 ## Two bindings, one handler
 
-**The standard bindings are an opt-in** (`A2A_STANDARD`, off by default, ADR 0108), for callers that are not ours. Off, the router has no
-`POST /` and none of the paths below, the card lists no interface of them, and the docs are off. The probes, the discovery documents
+**The bindings are chosen, one by one** (`A2A_BINDINGS`: `signed`, `standard`, both or none; ADR 0108, amended 2026-12-06 by the owner). `standard`
+is for callers that are not ours. Without it, the router has no `POST /` and none of the paths below, the card lists no interface of them, and the
+docs are off. The card lists exactly the interfaces served: `JSONRPC` and `HTTP+JSON` with `standard`, then `COMPACT-COSE` (`/rpc`) with `signed`. The probes, the discovery documents
 (`/.well-known/agent-card.json`, `jwks.json`, `api-catalog`) and `/internal/activity` stay. The aliases of earlier drafts are `404` in both cases.
 
-With `A2A_STANDARD=true`, every method is served over JSON-RPC (`POST /`, the method in the body) and over HTTP+JSON (A2A 1.0 §11, *verified
+With `A2A_BINDINGS=standard`, every method is served over JSON-RPC (`POST /`, the method in the body) and over HTTP+JSON (A2A 1.0 §11, *verified
 2026-10-07* against <https://a2a-protocol.org/latest/specification/>), by the SDK's `rest_router` over the same handler
 ([ADR 0031](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0031-swagger-ui-and-the-a2a-rest-binding.md)). The card lists `JSONRPC` first, then `HTTP+JSON`,
 at the same URL (`PUBLIC_URL`): the REST paths are relative to it.

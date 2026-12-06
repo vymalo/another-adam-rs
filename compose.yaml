@@ -241,7 +241,7 @@ services:
       # Dummy bearer token for the A2A endpoint; never reuse it anywhere real.
       A2A_BEARER_TOKENS: dev-token
       # The standard bindings (JSON-RPC, HTTP+JSON) for the dev scripts, which call them with curl and a bearer token (ADR 0108).
-      A2A_STANDARD: "true"
+      A2A_BINDINGS: "standard"
       PUBLIC_URL: http://127.0.0.1:${CODER_PORT:-8080}/
       WORKSPACE_ROOT: /work
       # Repositories may live only on git-server, and plain http is accepted:
@@ -354,7 +354,7 @@ services:
       # Dummy bearer token for the A2A endpoint; never reuse it anywhere real.
       A2A_BEARER_TOKENS: dev-token
       # The standard bindings (JSON-RPC, HTTP+JSON) for the dev scripts, which call them with curl and a bearer token (ADR 0108).
-      A2A_STANDARD: "true"
+      A2A_BINDINGS: "standard"
       PUBLIC_URL: http://127.0.0.1:${AGENT_PORT:-8084}/
       # The mounted folder below: what the agent says and offers, read at startup.
       ADAM_AGENT_DIR: /etc/adam/agent

@@ -253,7 +253,7 @@ sh docker/coder/test/agent-smoke.sh coder:smoke
 The smoke tests start the image twice (`docker/coder/test/http-smoke.sh`,
 https://github.com/vymalo/another-adam-rs/blob/main/docker/coder/test/http-smoke.sh): with the defaults they check that
 the card lists no interface and that the standard bindings, `/docs` and `/openapi.json` are not served; with
-`A2A_STANDARD=true` and `A2A_DOCS=true` (ADR 0108) they check that `/docs` and `/openapi.json` are public and that `GET /tasks`
+`A2A_BINDINGS=standard` and `A2A_DOCS=true` (ADR 0108) they check that `/docs` and `/openapi.json` are public and that `GET /tasks`
 (the HTTP+JSON binding) needs the token.
 
 **Swagger UI on the cluster.** The chart has no Ingress and adds no route to the docs; reach them with a port-forward

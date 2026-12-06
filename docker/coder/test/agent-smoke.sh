@@ -3,7 +3,7 @@
 # `chat` profile: the coder profile is `ADAM_PROFILE=coder`, container-smoke.sh): it refuses to start without an
 # agent folder (exit 78), and with the example folder mounted it starts as uid 10001 under tini and serves
 # that folder's card with fail-closed auth. By default it serves no standard binding and no docs; started again with
-# A2A_STANDARD=true and A2A_DOCS=true (ADR 0108) it serves both bindings and the docs and completes a task against a
+# A2A_BINDINGS=standard and A2A_DOCS=true (ADR 0108) it serves both bindings and the docs and completes a task against a
 # stub model. It exits 0 on SIGTERM within 15 s.
 #
 #   agent-smoke.sh <image>
@@ -85,7 +85,7 @@ EXPECT_STANDARD=false EXPECT_NAME=Assistant EXPECT_SKILL=conversation \
   sh "$here/http-smoke.sh" "http://127.0.0.1:$agent_port" "$token" || fail=1
 
 # Opted in (A2A_STANDARD, A2A_DOCS): both bindings, the docs, fail-closed auth, and a task the agent answers.
-start -e A2A_STANDARD=true -e A2A_DOCS=true
+start -e A2A_BINDINGS=standard -e A2A_DOCS=true
 EXPECT_STANDARD=true EXPECT_NAME=Assistant EXPECT_SKILL=conversation EXPECT_STATE=TASK_STATE_COMPLETED \
   sh "$here/http-smoke.sh" "http://127.0.0.1:$agent_port" "$token" || fail=1
 

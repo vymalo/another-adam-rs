@@ -27,6 +27,18 @@
           "x-adam-env": "A2A_BEARER_TOKENS",
           "x-adam-secret": "reference"
         },
+        "bindings": {
+          "description": "the A2A bindings this agent serves, a comma-separated list of `signed` (its own API: CrateStack procedures on `/rpc`, on the compact signed wire, checked against the identity provider's records, so it needs `VERIFY_REDIS_URL` and `VERIFY...",
+          "items": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "type": "array",
+          "x-adam-env": "A2A_BINDINGS"
+        },
         "card_signing": {
           "additionalProperties": false,
           "properties": {
@@ -62,7 +74,7 @@
             }
           ],
           "default": false,
-          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_STANDARD=true` (exit 78 without)",
+          "description": "Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_BINDINGS=standard` (exit 78 without)",
           "x-adam-env": "A2A_DOCS"
         },
         "listen_addr": {
@@ -184,19 +196,6 @@
           "default": 60,
           "description": "the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400)",
           "x-adam-env": "A2A_SCHEDULES_MIN_INTERVAL_SECS"
-        },
-        "standard": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "$ref": "#/$defs/reference"
-            }
-          ],
-          "default": false,
-          "description": "the standard A2A bindings for callers that are not ours (ADR 0108): JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`",
-          "x-adam-env": "A2A_STANDARD"
         }
       },
       "type": "object"

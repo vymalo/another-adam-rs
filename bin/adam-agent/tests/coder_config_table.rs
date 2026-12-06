@@ -214,7 +214,7 @@ fn each_key_alone_in_a_file_equals_its_variable_alone() {
         ("RUN_ENVIRONMENT", "local"),
         ("A2A_PUSH_ALLOWED_URLS", "https://hooks.example/a2a/"),
         ("A2A_DOCS", "false"),
-        ("A2A_STANDARD", "true"),
+        ("A2A_BINDINGS", "standard"),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel:4318"),
         ("UPLOADS_INLINE_MAX_BYTES", "1048576"),
         ("DEFAULT_LOCALE", "fr-FR"),
