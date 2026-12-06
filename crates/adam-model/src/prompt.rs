@@ -44,6 +44,72 @@ pub const MAX_PROMPT_BINDING_BYTES: usize = 1024_usize.div_ceil(3) * 4;
 pub struct PromptStatement {
     user: String,
     binding: String,
+    /// What the binding covers, kept so that the run can pass the person's envelope on (ADR 0110, decision 3): only when the call that
+    /// brought the pair carried it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<PromptSource>,
+}
+
+/// The longest source kept: the message's `content` and the run's `forwardedProps` together, serialized. A larger one is refused,
+/// never cut: a cut `content` would not hash to the binding.
+pub const MAX_PROMPT_SOURCE_BYTES: usize = 128 * 1024;
+
+/// What the person's binding covers beside the pair itself: the AG-UI message's `content` and the run's `forwardedProps`, verbatim. The
+/// binding is the hash of the thread, the message and these (`p`), so an agent that passes the person's envelope to another agent
+/// has to pass them too, unchanged, for the receiver to recompute `p`. Kept with the run, as the pair is, and never printed: `Debug`
+/// says only that a value is there.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PromptSource {
+    content: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forwarded_props: Option<serde_json::Value>,
+}
+
+impl PromptSource {
+    /// The `content` and the `forwardedProps`, verbatim.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAPromptStatement::Source`] when the two together serialize to more than [`MAX_PROMPT_SOURCE_BYTES`].
+    pub fn new(
+        content: serde_json::Value,
+        forwarded_props: Option<serde_json::Value>,
+    ) -> Result<Self, NotAPromptStatement> {
+        let size = serde_json::to_vec(&content).map_or(usize::MAX, |b| b.len())
+            + forwarded_props
+                .as_ref()
+                .map_or(0, |p| serde_json::to_vec(p).map_or(usize::MAX, |b| b.len()));
+        if size > MAX_PROMPT_SOURCE_BYTES {
+            return Err(NotAPromptStatement::Source);
+        }
+        Ok(Self {
+            content,
+            forwarded_props,
+        })
+    }
+
+    /// The message's `content`, verbatim.
+    pub fn content(&self) -> &serde_json::Value {
+        &self.content
+    }
+
+    /// The run's `forwardedProps`, verbatim.
+    pub fn forwarded_props(&self) -> Option<&serde_json::Value> {
+        self.forwarded_props.as_ref()
+    }
+}
+
+impl fmt::Debug for PromptSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PromptSource")
+            .field("content", &"[REDACTED]")
+            .field(
+                "forwarded_props",
+                &self.forwarded_props.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 impl PromptStatement {
@@ -63,7 +129,23 @@ impl PromptStatement {
         if !is_binding(&binding) {
             return Err(NotAPromptStatement::Binding);
         }
-        Ok(Self { user, binding })
+        Ok(Self {
+            user,
+            binding,
+            source: None,
+        })
+    }
+
+    /// The same pair with what its binding covers, for the run to pass the person's envelope on.
+    #[must_use]
+    pub fn with_source(mut self, source: PromptSource) -> Self {
+        self.source = Some(source);
+        self
+    }
+
+    /// What the binding covers, when the call that brought the pair carried it.
+    pub fn source(&self) -> Option<&PromptSource> {
+        self.source.as_ref()
     }
 
     /// The person's envelope, byte for byte as it came.
@@ -82,6 +164,7 @@ impl fmt::Debug for PromptStatement {
         f.debug_struct("PromptStatement")
             .field("user", &"[REDACTED]")
             .field("binding", &"[REDACTED]")
+            .field("source", &self.source.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
@@ -93,9 +176,18 @@ impl<'de> Deserialize<'de> for PromptStatement {
         struct Raw {
             user: String,
             binding: String,
+            #[serde(default)]
+            source: Option<PromptSource>,
         }
         let raw = Raw::deserialize(deserializer)?;
-        Self::new(raw.user, raw.binding).map_err(serde::de::Error::custom)
+        let pair = Self::new(raw.user, raw.binding).map_err(serde::de::Error::custom)?;
+        // the source is checked as it is built, and a stored one is checked again
+        match raw.source {
+            Some(source) => PromptSource::new(source.content, source.forwarded_props)
+                .map(|source| pair.with_source(source))
+                .map_err(serde::de::Error::custom),
+            None => Ok(pair),
+        }
     }
 }
 
@@ -114,6 +206,11 @@ pub enum NotAPromptStatement {
         "the prompt binding is not base64url without padding of 1 to {MAX_PROMPT_BINDING_BYTES} characters"
     )]
     Binding,
+    /// What the binding covers.
+    #[error(
+        "what the binding covers (content and forwardedProps) is over {MAX_PROMPT_SOURCE_BYTES} bytes"
+    )]
+    Source,
 }
 
 /// Whether `value` is an envelope adam keeps: a `COSE_Sign1` of the form
@@ -144,6 +241,45 @@ mod tests {
     }
 
     const BINDING: &str = "hGFhYWJj";
+
+    #[test]
+    fn the_source_rides_with_the_pair_through_the_run_and_is_never_printed() {
+        let source = PromptSource::new(
+            serde_json::json!("my words"),
+            Some(serde_json::json!({"mode": "plan"})),
+        )
+        .unwrap();
+        let pair = PromptStatement::new(envelope(), BINDING)
+            .unwrap()
+            .with_source(source.clone());
+        assert_eq!(pair.source(), Some(&source));
+        // stored with the run and read back: the same
+        let stored = serde_json::to_value(&pair).unwrap();
+        assert_eq!(stored["source"]["content"], "my words");
+        assert_eq!(stored["source"]["forwardedProps"]["mode"], "plan");
+        let back: PromptStatement = serde_json::from_value(stored).unwrap();
+        assert_eq!(back, pair);
+        // a pair with no source stores none
+        let bare =
+            serde_json::to_value(PromptStatement::new(envelope(), BINDING).unwrap()).unwrap();
+        assert!(bare.get("source").is_none());
+        // nothing of it in a Debug
+        let shown = format!("{pair:?}");
+        assert!(
+            !shown.contains("my words") && !shown.contains("plan"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_source_over_the_bound_is_refused_and_never_cut() {
+        let big = serde_json::json!("x".repeat(MAX_PROMPT_SOURCE_BYTES));
+        assert_eq!(
+            PromptSource::new(big, None).unwrap_err(),
+            NotAPromptStatement::Source
+        );
+        assert!(PromptSource::new(serde_json::json!("ok"), None).is_ok());
+    }
 
     #[test]
     fn a_pair_is_kept_as_it_came() {
