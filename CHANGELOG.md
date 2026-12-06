@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/vymalo/another-adam-rs/compare/v0.20.0...v0.21.0) (2026-12-06)
+
+
+### Features
+
+* **usage:** keep the gateway's billing_id and report it as billingId ([#835](https://github.com/vymalo/another-adam-rs/issues/835)) ([f3bcfc7](https://github.com/vymalo/another-adam-rs/commit/f3bcfc7e43703c20bb96837f67c1a45f84a63c1b))
+
 ## [0.20.0](https://github.com/vymalo/another-adam-rs/compare/v0.19.1...v0.20.0) (2026-12-06)
 
 
