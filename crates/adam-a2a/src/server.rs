@@ -235,6 +235,7 @@ impl A2aServer {
             push: push.is_some(),
             extended: extended_config.is_some(),
             standard: options.standard,
+            signed: options.rpc.is_some(),
         };
         let mut agent_card = build_card(&card, flags);
         let mut extended_card = extended_config.map(|e| build_extended_card(&card, e, flags));
