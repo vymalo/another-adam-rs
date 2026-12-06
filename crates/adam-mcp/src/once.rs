@@ -240,7 +240,7 @@ impl Endpoint {
         })
     }
 
-    /// The same endpoint, with every request signed by `signer` (a `Request-Signature` header: see [`RequestSigner`]). The thread tools
+    /// The same endpoint, with every request signed by `signer` (a `Request-Signature` header: see [`RequestSigner`](crate::RequestSigner)). The thread tools
     /// of the orchestration layer check it beside the token.
     #[must_use]
     pub fn with_signer(mut self, signer: std::sync::Arc<dyn crate::RequestSigner>) -> Self {
