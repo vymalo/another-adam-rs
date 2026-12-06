@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.1](https://github.com/vymalo/another-adam-rs/compare/v0.23.0...v0.23.1) (2026-12-06)
+
+
+### Tests
+
+* **engine:** a file of a Say reaches the model as a file part named by its id ([#850](https://github.com/vymalo/another-adam-rs/issues/850)) ([526a386](https://github.com/vymalo/another-adam-rs/commit/526a3866f507d38132ebd9dcabb015c3e65373c9))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-f1cfc77 ([f4d8dab](https://github.com/vymalo/another-adam-rs/commit/f4d8daba8f9c7d7e39bd3ae93882e359bd562587))
+
 ## [0.23.0](https://github.com/vymalo/another-adam-rs/compare/v0.22.0...v0.23.0) (2026-12-06)
 
 
