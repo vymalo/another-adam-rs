@@ -145,7 +145,7 @@ Two limits to know when you deploy:
 
 * **The envelope has a validity window** (`iat` at most 300 s old). A poll or a cancel of a long task, made after the window, is
   refused by the receiver. A cancel is best effort; the round still ends at its own time limit.
-* **The receiver must list the agent the person addressed first** in its `identity.agents` (the names an envelope's binding may carry).
+* **The receiver must list the agent the person addressed first** in its `identity.agent_names` (`IDENTITY_AGENT_NAMES`; the names an envelope's binding may carry).
   The binding names that agent, not the one that forwards the call; a receiver that lists only its own name refuses the call with
   `prompt_signature_invalid`.
 
