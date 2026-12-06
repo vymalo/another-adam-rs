@@ -15,6 +15,8 @@ change how the Responses wire builds a request or reads an answer.
 * **Recovery is once.** `send_interactive` in `crates/adam-model-responses/src/lib.rs` resends in full only when the
   refused request was chained. `from_http` in `crates/adam-model-http/src/errors.rs` maps `response_not_found` and
   `previous_response_not_found` (400 or 404) to `ModelError::NotFound`.
+* **A response with `"store": false` is not a chaining point.** `parse_response` in `wire.rs` leaves the
+  `ResponseLink` off it. A `400` with another code than the two above is not retried.
 * **The prompt pair is not in the body**, so a chained body leaves it alone.
 
 ## Tests

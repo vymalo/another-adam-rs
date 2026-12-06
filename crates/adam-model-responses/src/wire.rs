@@ -684,11 +684,14 @@ pub(crate) fn parse_response(value: &Value) -> Result<ModelResponse, ModelError>
             .with_wire(Wire::Responses)
             .with_items(output.to_vec());
         // The provider's id, unchecked beyond being safe to send back; the client sets the
-        // fingerprint ([`link`]) or takes the link off ([`unlink`]).
+        // fingerprint ([`link`]) or takes the link off ([`unlink`]). A response that says
+        // `"store": false` was not kept (a provider that stores nothing answers so, whatever the
+        // request asked): it is no chaining point, so the next request sends the whole history.
+        let kept = value.get("store").and_then(Value::as_bool) != Some(false);
         match value
             .get("id")
             .and_then(Value::as_str)
-            .filter(|id| valid_id(id))
+            .filter(|id| kept && valid_id(id))
         {
             Some(id) => turn.with_response(ResponseLink::new(id, "")),
             None => turn,
