@@ -21,8 +21,8 @@ A data part of an A2A message reaches the model as one line that says it is data
 
 The default reading (`default_inbound`) and the screen's reading (`vymalo_inbound`) both write it.
 
-A data part of `application/vnd.vymalo.file-ref+json` names a file and is not a data line. Until the agent reads file
-references, it becomes an `[attached: ...]` line that names the file and never shows its id.
+A data part of `application/vnd.vymalo.file-ref+json` names a file and is never a data line. See
+[a file reference](#a-file-reference-in-a-message).
 
 ## A `Say` of parts
 
@@ -40,10 +40,35 @@ let say = Say::new("").with_parts(vec![
   `application/vnd.vymalo.file-ref+json` with `fileId`, `mediaType`, `size` and `filename`.
 * The engine never reads a file. `Debug` of a part shows its kind and size, never the data, an id or a name.
 
+## A file reference in a message
+
+The extension `https://agents.vymalo.com/a2a/extensions/file-refs/v1` (no `params`, no activation) lets a sender name a
+person's file by id. The sender puts one data part of `application/vnd.vymalo.file-ref+json` per file:
+
+```json
+{ "fileId": "file-<thread>-<sha256>", "mediaType": "application/pdf", "size": 2048.0, "filename": "plan.pdf" }
+```
+
+* `fileId` is `file-<thread>-<sha256>`: visible ASCII, at most 300 bytes, ending in `-` and 64 lower-case hex digits.
+  `size` is a whole, non-negative JSON number; A2A holds a data part as a protobuf `Struct`, so `2048.0` is read as 2048.
+  `filename` is optional.
+* The inbound conversion (`default_inbound` and `vymalo_inbound`) turns a reference into a **file part** of the
+  person's message, after the words. A message of only references is a message.
+* It does so when the type is one the agent takes (`FILE_INPUT_TYPES`: PNG, JPEG, WebP, GIF, PDF, plain text,
+  Markdown, CSV and JSON) and the message holds at most 10 references. Any other reference is the line
+  `[attached: ... ; this agent does not read this type of file]` (or `; a message carries at most 10 files`). The id is
+  never written in a line.
+* **A malformed reference is refused**, not dropped: the whole message is `invalid params` (class `Invalid`), and the
+  text names the member (`fileId`, `mediaType`, `size`, `filename`), never its value.
+* **The card.** A process whose model client sends a file by id lists `file-refs/v1` and lists the types of
+  `FILE_INPUT_TYPES` after `text/plain` in `defaultInputModes`. That is `MODEL_WIRE=responses` (the default). On `chat` or
+  `anthropic` the client refuses a file, so the card lists neither. A sender sends a file only to a card that lists
+  both its type and the extension.
+
 ## A file named by id
 
 A model message may hold `ContentPart::File(FileRef { file_id, media_type, name })`. It holds no byte, link or path.
-The model gateway reads the file by id, for the person's own account only. Nothing builds the part yet.
+The model gateway reads the file by id, for the person's own account only. The inbound conversion above builds it.
 
 | Client | What it does with a file part |
 |---|---|

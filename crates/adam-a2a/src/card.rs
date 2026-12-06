@@ -350,7 +350,7 @@ pub(crate) fn build_card(config: &AgentCardConfig, flags: Flags) -> AgentCard {
             extensions,
             extended_agent_card: Some(flags.extended),
         },
-        default_input_modes: vec!["text/plain".to_owned()],
+        default_input_modes: input_modes(config),
         default_output_modes: vec!["text/plain".to_owned()],
         skills: config.skills.iter().map(skill_entry).collect(),
         provider: None,
@@ -362,9 +362,49 @@ pub(crate) fn build_card(config: &AgentCardConfig, flags: Flags) -> AgentCard {
     }
 }
 
+/// `text/plain`, and the types of [`FILE_INPUT_TYPES`] when the card lists `file-refs/v1`: the
+/// orchestrator sends a file only to a card that lists both its type and the extension.
+#[cfg(feature = "server")]
+fn input_modes(config: &AgentCardConfig) -> Vec<String> {
+    let mut modes = vec!["text/plain".to_owned()];
+    if config
+        .extensions
+        .iter()
+        .any(|e| e.uri == crate::FILE_REFS_EXTENSION)
+    {
+        modes.extend(
+            crate::FILE_INPUT_TYPES
+                .iter()
+                .filter(|kind| **kind != "text/plain")
+                .map(|kind| (*kind).to_owned()),
+        );
+    }
+    modes
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_input_modes_list_the_file_types_only_with_the_extension() {
+        let card = build_card(&config(), Flags::default());
+        assert_eq!(card.default_input_modes, ["text/plain"]);
+        let card = build_card(
+            &config().with_extension(ExtensionConfig::file_refs()),
+            Flags::default(),
+        );
+        assert_eq!(
+            card.default_input_modes.len(),
+            crate::FILE_INPUT_TYPES.len()
+        );
+        assert_eq!(card.default_input_modes[0], "text/plain");
+        assert!(
+            card.default_input_modes
+                .iter()
+                .any(|m| m == "application/pdf")
+        );
+    }
 
     fn config() -> AgentCardConfig {
         AgentCardConfig::new(

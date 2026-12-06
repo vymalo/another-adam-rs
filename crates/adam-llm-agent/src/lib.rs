@@ -144,6 +144,7 @@ mod compaction;
 mod conversation;
 mod early;
 mod events;
+mod files;
 mod fn_tool;
 mod gate;
 mod history;
@@ -222,6 +223,7 @@ pub use conversation::{
     SESSION_TOOLS_CONTEXT_KEY, STOPPED_BY_THE_PERSON, loaded_note, user_message,
 };
 pub use events::{EmitError, RecordedEvent};
+pub use files::{FILES_KEY, MAX_INBOUND_FILES};
 pub use fn_tool::FnTool;
 #[cfg(feature = "schema")]
 pub use fn_tool::{FnToolBuilder, TypedFnToolBuilder};

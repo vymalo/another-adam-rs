@@ -150,6 +150,10 @@ hours. With a client that serves both a tier and off-peak hours, `UrgencyPolicy:
 
 ## Parallel tool calls
 
+## Files by id
+
+An inbound payload's `files` (`FILES_KEY`, at most `MAX_INBOUND_FILES`, each `{fileId, mediaType, name?}`) become `ContentPart::File` parts of the user message that carries them (start, continuing run, delivered message). Nothing is kept and no byte is here (`src/files.rs`).
+
 ## Features and environment
 
 | Feature | Default | What |

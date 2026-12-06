@@ -19,6 +19,7 @@
 //! | `child-sessions/v1` | [`CHILD_SESSIONS_EXTENSION`] | the card lists the helpers a person may start a session with; a client that activates it sees the agent's sessions, follows their rounds as tasks, and starts, talks to and closes one |
 //! | `locale/v1` | [`LOCALE_EXTENSION`] | a message names the person's interface language (a BCP 47 tag) and the agent answers in it, unless the person writes in another; a hint for the agent's own words, never a translation layer (ADR 0069) |
 //! | `reasoning/v1` | [`REASONING_EXTENSION`] | the card lists the root model's reasoning levels and the resolved default, and an activated message names one (`effort`); a level the model does not take is refused (ADR 0063, decision 5) |
+//! | `file-refs/v1` | [`FILE_REFS_EXTENSION`] | the card lists it with no `params` and lists the types of [`FILE_INPUT_TYPES`] in `defaultInputModes`; a message carries one data part of [`FILE_REF_MEDIA_TYPE`] per file |
 //! | `uploads/v1` | [`UPLOADS_EXTENSION`] | the card lists it with no `params`; a message that activates it carries the orchestrator's limits |
 //! | `promotion/v1` | [`PROMOTION_EXTENSION`] | a **delegate's** extension, not an agent's own: the card of an agent that can judge a promotion pass declares it, and a deployment's `A2aPass` (`adam-memory-a2a`) reads the card first and sends a request (`adam.promotion.request/v1`) only to a card that does; the answer is `adam.promotion.verdicts/v1` (ADR 0096) |
 //! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the person's envelope and its binding; every model call of the run carries them as headers to the gateway in front of the model (ADR 0104) |
@@ -181,6 +182,31 @@ pub const AGENT_MODE_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions
 /// repository's side.
 pub const PROMPT_STATEMENT_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1";
+
+/// The URI of the `file-refs/v1` extension: a sender names a person's file by id in a data part of
+/// [`FILE_REF_MEDIA_TYPE`] (`{fileId, mediaType, size, filename?}`), and the agent hands the id to
+/// its model gateway. The contract is the orchestration layer's (`docs/api/file-refs-v1.md` of
+/// `vymalo/another-agentic-system`); the card entry has no `params`. Needs no activation. A process
+/// lists it only when its model client can send a file by id.
+pub const FILE_REFS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/file-refs/v1";
+
+/// The media type of the data part that names one file.
+pub const FILE_REF_MEDIA_TYPE: &str = "application/vnd.vymalo.file-ref+json";
+
+/// The media types of the files an agent that lists `file-refs/v1` takes: the card lists them in
+/// `defaultInputModes`, and the inbound conversion makes a file part of a reference of one of them
+/// (any other is a line that says the file was not read).
+pub const FILE_INPUT_TYPES: [&str; 9] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "application/json",
+];
 
 /// The URI of the `uploads/v1` extension: a message that activates it carries the orchestrator's
 /// limits (`{"maxBytes", "ttlSecs"}`) and the agent may ask the thread tools for a presigned `PUT`
@@ -709,6 +735,17 @@ impl ExtensionConfig {
         extension.description = Some(
             "Judges the candidate lessons of a promotion pass and answers with a verdict for each."
                 .into(),
+        );
+        extension
+    }
+
+    /// The `file-refs/v1` extension: the agent reads a person's file named by id. The entry has no
+    /// `params`. Optional. A card that lists it also lists [`FILE_INPUT_TYPES`] in
+    /// `defaultInputModes` (the card builder does).
+    pub fn file_refs() -> Self {
+        let mut extension = Self::new(FILE_REFS_EXTENSION);
+        extension.description = Some(
+            "Reads a person's file named by id in a data part; the model gateway reads it.".into(),
         );
         extension
     }
@@ -1314,6 +1351,18 @@ mod tests {
             ),
             json!({"efforts": ["low", "max"]})
         );
+    }
+
+    #[test]
+    fn the_file_refs_entry_carries_no_params() {
+        let e = ExtensionConfig::file_refs();
+        assert_eq!(e.uri, FILE_REFS_EXTENSION);
+        assert_eq!(
+            FILE_REFS_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/file-refs/v1"
+        );
+        assert!(e.params.is_empty());
+        assert!(!e.required);
     }
 
     #[test]

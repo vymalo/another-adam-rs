@@ -72,7 +72,8 @@ pub use convert::{
     InboundFn, PromptFn, artifact_id, artifact_of, default_inbound, default_prompt, task_state,
 };
 pub use files_in::{
-    FILE_REF_TYPE, MAX_DATA_LINE_BYTES, MAX_INBOUND_IMAGE_BYTES, MAX_INBOUND_IMAGES,
+    FILE_REF_TYPE, MAX_DATA_LINE_BYTES, MAX_INBOUND_FILE_REFS, MAX_INBOUND_IMAGE_BYTES,
+    MAX_INBOUND_IMAGES,
 };
 pub use ids::task_id_for;
 pub use list::MAX_SCAN;

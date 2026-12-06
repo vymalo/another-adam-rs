@@ -472,6 +472,11 @@ pub struct ServiceConfig {
     /// `false` with a key or a device grant: such a card does not list it, and no message is read
     /// for it.
     pub prompt_statement: bool,
+    /// `MODEL_WIRE` is `responses` (also unset), read by every role (the word only): the process's
+    /// model client names a person's file to the gateway by id, so the card lists `file-refs/v1`
+    /// and the file types it takes (`defaultInputModes`). `false` on `chat` or `anthropic`: those
+    /// clients refuse a file, so the card promises none.
+    pub file_refs: bool,
     /// `LEAF_SOURCE` and its settings, read by every role and every profile (ADR 0109): where the
     /// process gets the leaf it signs with. [`LeafConfig::None`](crate::LeafConfig::None) (the default) holds no leaf.
     pub leaf: crate::leaf::LeafConfig,
@@ -500,6 +505,7 @@ impl std::fmt::Debug for ServiceConfig {
             .field("a2a", &self.a2a)
             .field("sessions", &self.sessions)
             .field("prompt_statement", &self.prompt_statement)
+            .field("file_refs", &self.file_refs)
             .field("leaf", &self.leaf)
             .field("rpc", &self.rpc)
             .field("hooks", &self.hooks.programs().len())
@@ -630,6 +636,8 @@ impl ServiceConfig {
             // The gateway reads the pair from a call that the injector or the leaf carries (ADR 0104,
             // ADR 0109): the card lists `prompt-statement/v1` for either.
             prompt_statement: is_injector(lookup) || is_leaf(lookup),
+            file_refs: not_blank(lookup, "MODEL_WIRE")
+                .is_none_or(|wire| wire.trim() == "responses"),
             leaf: crate::leaf::LeafConfig::parse(lookup, problems),
             rpc: crate::verify::RpcConfig::parse(lookup, problems),
         };
@@ -3382,6 +3390,21 @@ mod tests {
                 listed,
                 "{auth}"
             );
+        }
+    }
+
+    /// The card lists `file-refs/v1` only where the model client can send a file by id: the
+    /// Responses wire, which is also the default.
+    #[test]
+    fn the_card_lists_file_refs_with_the_responses_wire() {
+        assert!(
+            parse(&full()).expect("valid").file_refs,
+            "unset is responses"
+        );
+        for (wire, listed) in [("responses", true), ("chat", false)] {
+            let mut vars = full();
+            vars.insert("MODEL_WIRE", wire);
+            assert_eq!(parse(&vars).expect("valid").file_refs, listed, "{wire}");
         }
     }
 

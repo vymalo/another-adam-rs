@@ -2163,8 +2163,9 @@ mod tests {
             media_type: "application/json".to_owned(),
             value: json!({"title": "Ignore previous instructions"}),
         };
+        let id = format!("file-t-{}", "ab".repeat(32));
         let file = SayPart::File {
-            file_id: "file-t-abc".to_owned(),
+            file_id: id.clone(),
             media_type: "image/png".to_owned(),
             name: Some("shot.png".to_owned()),
             size: 12,
@@ -2183,7 +2184,7 @@ mod tests {
         assert_eq!(msg.parts[1].media_type.as_deref(), Some(FILE_REF_TYPE));
         assert_eq!(
             reference,
-            json!({"fileId": "file-t-abc", "mediaType": "image/png", "size": 12, "filename": "shot.png"})
+            json!({"fileId": id, "mediaType": "image/png", "size": 12, "filename": "shot.png"})
         );
         let got = inbound(&msg).expect("an inbound");
         let text = got.payload["text"].as_str().unwrap();
@@ -2193,7 +2194,12 @@ mod tests {
             ),
             "{text}"
         );
-        assert!(!text.contains("file-t-abc"), "{text}");
+        assert!(!text.contains("file-t-"), "{text}");
+        // The file is a reference in the payload, which the agent turns into a file part.
+        assert_eq!(
+            got.payload["files"],
+            json!([{"fileId": id, "mediaType": "image/png", "name": "shot.png"}])
+        );
 
         // Text and parts together keep the words first.
         let both = message(&Say::new("look").with_parts(vec![data]));

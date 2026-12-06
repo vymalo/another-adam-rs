@@ -190,6 +190,9 @@ pub fn vymalo_inbound(message: &Message) -> Result<Inbound, String> {
     for part in &message.parts {
         match &part.content {
             PartContent::Text(text) => chunks.push(typed_text(text)),
+            PartContent::Data(data) if crate::files_in::is_file_ref(part) => {
+                chunks.extend(files.reference(data)?);
+            }
             PartContent::Data(data) if claims_a2ui(part) => {
                 let actions = action_texts(data);
                 if actions.is_empty() && !says_current_version(data) {

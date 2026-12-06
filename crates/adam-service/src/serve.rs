@@ -1055,6 +1055,19 @@ async fn run(
         card.extensions
             .push(adam_a2a::ExtensionConfig::prompt_statement());
     }
+    // `file-refs/v1`: a process whose model client sends a file by id (the Responses wire) lists it,
+    // and the card builder then lists the file types in `defaultInputModes`. Another wire refuses a
+    // file, so its card promises none. The inbound conversion reads a reference whatever the card
+    // says; the orchestrator sends one only to a card that lists the extension.
+    if let Some(card) = card.as_mut()
+        && config.file_refs
+        && !card
+            .extensions
+            .iter()
+            .any(|listed| listed.uri == adam_a2a::FILE_REFS_EXTENSION)
+    {
+        card.extensions.push(adam_a2a::ExtensionConfig::file_refs());
+    }
     // `access-tier/v1`: listed exactly when the process serves it (the backend reads and says the
     // tier). A card that already lists it, the coder's, keeps its own entry.
     if let (Some(card), Some(tiers)) = (card.as_mut(), &listed_tiers) {
