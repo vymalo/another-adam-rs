@@ -154,11 +154,17 @@ https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/embed-in-an-app.
   a later message names another), and a folder's `model_fallback:` is the alias a run continues on, once, when
   the endpoint refuses its model as locked (ADR 0064, amended 2026-11-23). The engine reads no environment variable.
   [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
-* **Then** `start().await?`, `send`, `steer`, `answer`, `approve`, `cancel`, `list`, `get`, `events`, `commands` (the folder's
+* **Then** `start().await?`, `send`, `steer`, `answer`, `answer_questions`, `approve`, `cancel`, `list`, `get`, `events`, `commands` (the folder's
   `/name` commands, which a message expands), `files` and `file` (what a tool handed over, by SHA-256), `firings` (the runs
   `schedules/` fired, which `get`, `events` and `cancel` reach too), `helpers`, `start_session`, `sessions` and
   `close_session` (child sessions of the local subagents, `child-sessions/v1`) and `shutdown`; decide from `EngineError`'s class
   (`adam_error::Classify`), and match `RunState` and `EngineEvent` with a `_` arm (both `#[non_exhaustive]`). `events(run)` is bounded: a slow reader gets `Behind`, then a `Snapshot` read from the store.
+* **Question sets** (`questions/v1`): a run parked on the `questions` tool is `Waiting` with `RunInfo::questions: Option<QuestionSet>`
+  (the typed set; `question` is the same as text), and the stream says `EngineEvent::QuestionsAsked(set)` once per set.
+  Answer with `engine.answer_questions(run, &set.ask_id, Answers)` (`adam_engine::adam_questions`), and
+  `answer_questions_with_files` for a `file` question. The answer is checked first with the contract's checks: a refusal
+  is `EngineError::Questions`, `e.answer_code()` is the closed `AnswerCode`, nothing is delivered and the run keeps
+  waiting. `skipped: Some(true)` is Not now. It resumes the run as the A2A answer data part does (same journal).
 * **Approvals** (ADR 0047 slice 5): install a `Plugin` whose `before_tool` returns `Decision::Ask(question)` with
   `EngineBuilder::plugin` (or a `HookSet` with `.hooks(..)`); it runs in every agent the engine runs. The run then
   waits in `RunState::AwaitingApproval` (not `Waiting`), `RunInfo::approval` is the `ApprovalRequest` (`call_id`, `tool`,

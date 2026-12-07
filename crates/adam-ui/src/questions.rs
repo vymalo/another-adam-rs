@@ -27,7 +27,9 @@ use adam_llm_agent::{
     parse_args,
 };
 use adam_model::ToolSpec;
-use adam_questions::{Answers, FileLookup, QuestionSet, limits, validate_answers_with};
+use adam_questions::{
+    AnswerCode, AnswerError, Answers, FileLookup, QuestionSet, limits, validate_answers_with,
+};
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -263,31 +265,28 @@ enum Checked {
     Refused(Refusal),
 }
 
-/// Check the answer in `payload` against the pending set `ui`.
-fn check_answer(ui: Option<&Value>, payload: &Value) -> Checked {
-    let Some(set) = ui.and_then(|ui| serde_json::from_value::<QuestionSet>(ui.clone()).ok()) else {
-        return Checked::Words;
-    };
+/// Read the answer in the inbound `payload` against `set`, with the checks of section 7 of the
+/// contract: `Ok(None)` when the payload holds no answer data (the person's words),
+/// `Ok(Some(answers))` for a good answer or Not now, and the code that refuses it otherwise.
+///
+/// The one reader of an answer: the tool's [`read_answer`](Tool::read_answer) calls it for an answer
+/// that came as a data part, and `adam-engine`'s `answer_questions` calls it before it delivers a
+/// typed one, so both refuse with the same code. The files an answer names are the ones the payload's
+/// `files` carry, with their media types.
+///
+/// # Errors
+///
+/// The [`AnswerError`] of the rule the answer breaks.
+pub fn read_answers(set: &QuestionSet, payload: &Value) -> Result<Option<Answers>, AnswerError> {
     // Words typed in the composer answer the set as words: the model reads them as they are.
     let Some(raw) = payload.get(ANSWER_KEY) else {
-        return Checked::Words;
-    };
-    let again = |detail: String, rule: &str, question: Option<&str>| {
-        let text = format!(
-            "I could not use that answer ({rule}): {detail}\n\n{}",
-            readable(&set)
-        );
-        let mut refusal = Refusal::new(text, serde_json::to_value(&set).ok(), rule.to_owned());
-        if let Some(question) = question {
-            refusal = refusal.about(question.to_owned());
-        }
-        Checked::Refused(refusal)
+        return Ok(None);
     };
     if payload.get("answerParts").is_some() {
-        return again("send one answer at a time".to_owned(), "not_offered", None);
+        return Err(not_offered("send one answer at a time"));
     }
     let Ok(answers) = serde_json::from_value::<Answers>(raw.clone()) else {
-        return again("the answer is not readable".to_owned(), "not_offered", None);
+        return Err(not_offered("the answer is not readable"));
     };
     let sent: Vec<(String, String)> = payload
         .get("files")
@@ -305,17 +304,44 @@ fn check_answer(ui: Option<&Value>, payload: &Value) -> Checked {
         Some((_, media)) => FileLookup::InThreadAs(media.clone()),
         None => FileLookup::NotInThread,
     };
-    if let Err(error) = validate_answers_with(&set, &answers, lookup) {
-        return again(
-            error.detail.clone(),
-            error.code.as_str(),
-            error.question.as_deref(),
-        );
+    validate_answers_with(set, &answers, lookup)?;
+    Ok(Some(answers))
+}
+
+/// An answer that is not one the contract takes.
+fn not_offered(detail: &str) -> AnswerError {
+    AnswerError {
+        code: AnswerCode::NotOffered,
+        question: None,
+        detail: detail.to_owned(),
     }
-    if answers.skipped == Some(true) {
-        return Checked::Summary(summary::skipped(&set));
+}
+
+/// Check the answer in `payload` against the pending set `ui`.
+fn check_answer(ui: Option<&Value>, payload: &Value) -> Checked {
+    let Some(set) = ui.and_then(|ui| serde_json::from_value::<QuestionSet>(ui.clone()).ok()) else {
+        return Checked::Words;
+    };
+    match read_answers(&set, payload) {
+        Ok(None) => Checked::Words,
+        Ok(Some(answers)) if answers.skipped == Some(true) => {
+            Checked::Summary(summary::skipped(&set))
+        }
+        Ok(Some(answers)) => Checked::Summary(summary::answered(&set, &answers)),
+        Err(error) => {
+            let rule = error.code.as_str();
+            let text = format!(
+                "I could not use that answer ({rule}): {}\n\n{}",
+                error.detail,
+                readable(&set)
+            );
+            let mut refusal = Refusal::new(text, serde_json::to_value(&set).ok(), rule.to_owned());
+            if let Some(question) = error.question {
+                refusal = refusal.about(question);
+            }
+            Checked::Refused(refusal)
+        }
     }
-    Checked::Summary(summary::answered(&set, &answers))
 }
 
 /// [`Tool::read_answer`] for a tool whose question is a set of its own writing (the coder's consent

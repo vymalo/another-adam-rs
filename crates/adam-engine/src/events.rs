@@ -75,6 +75,13 @@ pub enum EngineEvent {
         /// Whether the person approved it.
         approved: bool,
     },
+    /// The run waits on a `questions/v1` set ([`RunInfo::questions`]): what the host draws a step
+    /// at a time and answers with
+    /// [`Engine::answer_questions`](crate::Engine::answer_questions). Read from the store, once
+    /// per set (by its `ask_id`) in a stream, and a stream opened on a run that already waits
+    /// starts with it, so a reader that fell behind still hears it. The answer has no event of its
+    /// own: the run's next state says it.
+    QuestionsAsked(adam_questions::QuestionSet),
 }
 
 /// The events of one run, from [`Engine::events`]: a [`Stream`] of
@@ -86,13 +93,14 @@ pub enum EngineEvent {
 ///   worker has stopped with the run unfinished ([`Engine::shutdown`], the last [`Engine`]
 ///   dropped, or the worker failed: nothing would step the run), or the store's error when a read
 ///   fails.
+/// * It says the question set the run waits on as [`EngineEvent::QuestionsAsked`], read from the store.
 /// * It says a hook's approval as [`EngineEvent::ApprovalAsked`], and its answer as
 ///   [`EngineEvent::ApprovalAnswered`], both read from the store.
 /// * It is bounded in memory whatever the reader does: the engine's ring holds
 ///   [`Limits::event_capacity`](crate::Limits::event_capacity) events, shared by every reader,
 ///   and a reader that does not keep up loses the oldest instead of holding more. A stream holds
 ///   besides only the run's recent events it started with (at most
-///   [`REPLAY_EVENTS_PER_RUN`](adam_runtime::REPLAY_EVENTS_PER_RUN)) and at most four items.
+///   [`REPLAY_EVENTS_PER_RUN`](adam_runtime::REPLAY_EVENTS_PER_RUN)) and at most five items.
 /// * It does not keep the engine alive: drop every [`Engine`] and the worker stops, whatever
 ///   streams are open.
 pub struct RunEvents {
@@ -123,14 +131,18 @@ impl RunEvents {
             subscription,
             engine,
             worker,
-            queue: VecDeque::with_capacity(4),
+            queue: VecDeque::with_capacity(5),
             ended: false,
             report_at: Instant::now() + REPORT_INTERVAL,
             asked: None,
             owed: None,
+            set: None,
         };
         if info.state.is_terminal() {
             follow.end(EngineEvent::Ended(info));
+        } else if let Some(set) = info.questions {
+            follow.set = Some(set.ask_id.clone());
+            follow.queue.push_back(Ok(EngineEvent::QuestionsAsked(set)));
         } else if let Some(approval) = info.approval {
             follow.asked = Some(approval.call_id.clone());
             follow.owed = Some(approval.call_id.clone());
@@ -167,8 +179,8 @@ struct Follow {
     engine: Weak<Shared>,
     /// Says when the worker has stopped: then nothing steps the run any more.
     worker: watch::Receiver<Option<Ended>>,
-    /// What is ready to be handed out: at most four items (`Live` or `Behind`, then an approval's
-    /// answer, a new approval, and `Snapshot` or `Ended`).
+    /// What is ready to be handed out: at most five items (`Live` or `Behind`, then a question
+    /// set, an approval's answer, a new approval, and `Snapshot` or `Ended`).
     queue: VecDeque<Result<EngineEvent, EngineError>>,
     /// Nothing more is received once the queue is empty.
     ended: bool,
@@ -181,6 +193,8 @@ struct Follow {
     /// one the agent's `input_required` event named, which a reader that reads late may find
     /// answered already.
     owed: Option<String>,
+    /// The `ask_id` of the question set this stream said ([`EngineEvent::QuestionsAsked`]).
+    set: Option<String>,
 }
 
 impl Follow {
@@ -263,12 +277,27 @@ impl Follow {
                     self.fail(error);
                 } else if info.state.is_terminal() {
                     self.end(EngineEvent::Ended(info));
-                } else if snapshot {
-                    self.queue.push_back(Ok(EngineEvent::Snapshot(info)));
+                } else {
+                    // The set follows the snapshot: a reader that fell behind reads the run first.
+                    let set = info.questions.clone();
+                    if snapshot {
+                        self.queue.push_back(Ok(EngineEvent::Snapshot(info)));
+                    }
+                    self.question_set(set);
                 }
             }
             Ok(None) => self.fail(EngineError::NotFound(format!("run {}", self.run))),
             Err(error) => self.fail(error),
+        }
+    }
+
+    /// Say the question set the run waits on, once, when the store shows one this stream has not said.
+    fn question_set(&mut self, set: Option<adam_questions::QuestionSet>) {
+        if let Some(set) = set
+            && self.set.as_deref() != Some(set.ask_id.as_str())
+        {
+            self.set = Some(set.ask_id.clone());
+            self.queue.push_back(Ok(EngineEvent::QuestionsAsked(set)));
         }
     }
 

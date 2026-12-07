@@ -46,6 +46,9 @@ adam-device-state.workspace = true
 adam-error.workspace = true
 adam-llm-agent = { workspace = true, features = ["schema"] }
 adam-model.workspace = true
+# The typed set and answer of `questions/v1` (`RunInfo::questions`, `Engine::answer_questions`): pure,
+# serde only, so the embedded set stays as it was.
+adam-questions.workspace = true
 adam-runtime.workspace = true
 # A folder's `schedules/` (ADR 0060): the scheduler agent and the reconcile at start.
 adam-schedule = { workspace = true }

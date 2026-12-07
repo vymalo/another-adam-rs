@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.25.0](https://github.com/vymalo/another-adam-rs/compare/v0.24.0...v0.25.0) (2026-12-07)
+
+
+### Features
+
+* **engine:** typed questions/v1 set and answers for hosts ([#861](https://github.com/vymalo/another-adam-rs/issues/861)) ([5150168](https://github.com/vymalo/another-adam-rs/commit/5150168d70fffa3719e2bd3f5ff1d4f31e1a7288))
+* **session-link:** the SessionLink port, its types, the in-process adapter and the testkit (ANR-1721) ([#860](https://github.com/vymalo/another-adam-rs/issues/860)) ([4150be4](https://github.com/vymalo/another-adam-rs/commit/4150be492c9d32a3f47d727f3c244434ce948c1f))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-9a78e28 ([19eec98](https://github.com/vymalo/another-adam-rs/commit/19eec9864473fffc5ccdcce5cd777e439eed7f64))
+* **deploy:** bump coder to sha-cd4ea32 ([fcdbe57](https://github.com/vymalo/another-adam-rs/commit/fcdbe57b65d86bea0349c35fac0c47e257a45a10))
+
 ## [0.24.0](https://github.com/vymalo/another-adam-rs/compare/v0.23.1...v0.24.0) (2026-12-07)
 
 
