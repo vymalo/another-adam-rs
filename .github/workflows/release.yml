@@ -201,6 +201,14 @@ jobs:
           set -eu
           docker pull "$IMAGE@$DIGEST"
           docker tag "$IMAGE@$DIGEST" coder:release
+      # The digest is pushed untagged and unsigned. A fixable HIGH or CRITICAL vulnerability fails this job, and
+      # `publish` needs it: the digest is never named X.Y.Z or signed (tools/scan-image.sh).
+      - name: Scan the image with Trivy
+        timeout-minutes: 15
+        run: |
+          set -eu
+          docker save coder:release -o "${RUNNER_TEMP}/image.tar"
+          sh tools/scan-image.sh "${RUNNER_TEMP}/image.tar"
       - name: The six binaries are static and start in a foreign image
         run: sh docker/coder/test/static-smoke.sh coder:release
       - name: Container smoke test
@@ -394,6 +402,13 @@ jobs:
           set -eu
           docker pull "$AGENT_IMAGE@$DIGEST"
           docker tag "$AGENT_IMAGE@$DIGEST" agent:release
+      # As for the coder: a failing scan means `agent-image-publish` never names or signs the digest.
+      - name: Scan the image with Trivy
+        timeout-minutes: 15
+        run: |
+          set -eu
+          docker save agent:release -o "${RUNNER_TEMP}/image.tar"
+          sh tools/scan-image.sh "${RUNNER_TEMP}/image.tar"
       - name: Container smoke test of the agent image
         env:
           EXPECT_REVISION: ${{ github.sha }}

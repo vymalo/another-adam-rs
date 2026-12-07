@@ -405,6 +405,15 @@ jobs:
         env:
           EXPECT_REVISION: ${{ github.sha }}
         run: sh docker/coder/test/agent-smoke.sh coder:smoke
+      # A fixable HIGH or CRITICAL vulnerability fails this job, and `image-push` needs it: nothing is pushed
+      # (tools/scan-image.sh).
+      - name: Scan the image with Trivy
+        if: steps.guard.outputs.ready == 'true'
+        timeout-minutes: 15
+        run: |
+          set -eu
+          docker save coder:smoke -o "${RUNNER_TEMP}/image.tar"
+          sh tools/scan-image.sh "${RUNNER_TEMP}/image.tar"
       # ADR 0099, slice C4: the adam.yaml the chart renders (default, split, control plane, run pods, database
       # pool, the model's reasoning, the production example) is accepted by the binary of this image:
       # `adam-agent config check` (ADAM_PROFILE=coder) exits 0 on each, with the file at /etc/adam/adam.yaml and a fake value for

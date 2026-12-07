@@ -87,6 +87,13 @@ jobs:
         env:
           EXPECT_REVISION: ${{ github.sha }}
         run: sh docker/agent/test/smoke.sh agent:smoke
+      # A fixable HIGH or CRITICAL vulnerability fails the job here, before the push below (tools/scan-image.sh).
+      - name: Scan the image with Trivy
+        timeout-minutes: 15
+        run: |
+          set -eu
+          docker save agent:smoke -o "${RUNNER_TEMP}/image.tar"
+          sh tools/scan-image.sh "${RUNNER_TEMP}/image.tar"
       - name: The image's size
         run: |
           docker image inspect agent:smoke --format 'uncompressed {{.Size}} bytes' | tee -a "$GITHUB_STEP_SUMMARY"

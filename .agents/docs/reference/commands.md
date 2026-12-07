@@ -62,6 +62,10 @@ the next version (ADR 0084). There is no pull request template (*verified 2026-1
 Work on a branch and open a pull request against `main`. Never edit `deploy/coder/values.yaml` `image.tag` by hand: the
 coder workflow bumps it.
 
+## The image scan
+
+* `sh tools/scan-image.sh IMAGE.tar|REF`: Trivy 0.70.0 (the release binary, its sha256 checked) on an image saved with `docker save`, or on a published reference. A fixable HIGH or CRITICAL finding exits 1; the table goes to the job summary. `coder.yml`, `agent.yml` and `release.yml` run it on the image before it is pushed (`coder.yml`, `agent.yml`) or named and signed (`release.yml`). Change the pin in the script only.
+
 ## The stronger tests (ADR 0095, T5)
 
 * `sh tools/stronger-tests.sh [--quick|--full|--deep] [--only memory|sqlite|postgres|mongodb|redis|budgets|faults]`: one `cargo nextest run --profile stronger --locked -p <crates>
