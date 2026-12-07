@@ -11,7 +11,8 @@
 //! read a previous run's lessons.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use adam_memory::{DynMemory, MemoryScope};
@@ -20,8 +21,8 @@ use adam_memory_testkit::LessonPlan;
 /// The key prefix of this test process: fresh keys per run, so the suite never reads a previous
 /// run's lessons.
 fn prefix() -> &'static str {
-    static PREFIX: OnceLock<String> = OnceLock::new();
-    PREFIX.get_or_init(|| {
+    static PREFIX: OnceCell<String> = OnceCell::const_new();
+    adam_cell::get_or_init(&PREFIX, || {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|since| since.as_nanos())
@@ -35,7 +36,7 @@ fn available() -> bool {
     adam_core::testing::test_env("ADAM_TEST_REDIS_URL").is_some()
 }
 
-fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
+async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
     let url = adam_core::testing::test_env("ADAM_TEST_REDIS_URL")
         .expect("the suite checked the variable");
     Arc::new(

@@ -24,9 +24,10 @@
 //! # }
 //! ```
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -35,6 +36,7 @@ use adam_core::{
     PushRecord, RunId, RunQuery, RunRecord, RunUpdate, Store, StoreActivity, StoreError,
     StoreResult,
 };
+use adam_error::Classify;
 use async_trait::async_trait;
 use uuid::Uuid;
 
@@ -115,6 +117,32 @@ pub enum Mode {
     /// connection dropped after the write but before the acknowledgement. The
     /// nastiest case for a caller, which cannot know whether it happened.
     After,
+    /// The fault is on the **wire**, between the store and its server (a [`Cut`], ADR 0095, T3b), and
+    /// nobody knows whether the call was performed: the server may or may not have received the
+    /// request. A sweep reads the state back to find out which of the two states it is, and fails on
+    /// a third. Never scripted with [`FaultyStore::fail_nth`]; [`FaultyStore::cut_nth`] sets it.
+    Wire,
+}
+
+/// A fault on the wire between a store and its server (ADR 0095, T3b, layer 2): a proxy that cuts the
+/// connection, or holds the reply, for the length of one call. [`FaultyStore::cut_nth`] arms it before
+/// the n-th call and disarms it when the call has come back.
+#[async_trait]
+pub trait Cut: Send + Sync {
+    /// Put the fault on the wire. Returns when it is in place.
+    async fn arm(&self);
+    /// Take the fault off the wire, so the next call (a retry, a read of the state) goes through.
+    async fn disarm(&self);
+    /// What the cut guarantees about the call: `Some(Mode::Before)` when the request can never reach
+    /// the server (the call was **not** performed), `None` when it may have (the reply was cut).
+    fn lands(&self) -> Option<Mode> {
+        None
+    }
+    /// How long the call may take while the cut is armed: a stall is a call that does not come back,
+    /// and the store has no deadline of its own, so the caller's is this one. `None`: no deadline.
+    fn deadline(&self) -> Option<Duration> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -131,19 +159,48 @@ struct Plan {
     /// before the rule of the method.
     run_rules: HashMap<(Method, RunId), Rule>,
     calls: HashMap<Method, u64>,
+    /// Calls that name a run, per method and run (see `FaultyStore::calls_about`).
+    run_calls: HashMap<(Method, RunId), u64>,
     injected: HashMap<Method, u64>,
     /// Times `claim_due` handed each run to its caller.
     claimed: HashMap<RunId, u64>,
+    /// Calls of every method, failed ones included (see `FaultyStore::total_calls`).
+    total: u64,
+    /// The one call, by its index in `total`, that fails and how (see `FaultyStore::fail_nth`).
+    nth: Option<(u64, Mode)>,
+    /// The wire fault of the `nth` call, when it is one (see `FaultyStore::cut_nth`).
+    cut: Option<Arc<dyn Cut>>,
+    /// What the last `fail_nth` fault struck.
+    struck: Option<Strike>,
+}
+
+/// The call a [`FaultyStore::fail_nth`] fault struck: what a sweep prints when the state after it
+/// is wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Strike {
+    /// The index of the call among all calls the wrapper saw (1 is the first), failed ones included.
+    pub call: u64,
+    /// The method it called.
+    pub method: Method,
+    /// Whether the operation was performed before the error.
+    pub mode: Mode,
+    /// The run the call was about, for the methods that take one.
+    pub run: Option<RunId>,
 }
 
 /// The error a fault produces: the source of a transient [`StoreError::Backend`], with the
-/// message `injected store fault in <method>`.
+/// message `injected store fault in <method>`, and for a wire fault the error the store really
+/// returned.
 #[derive(Debug)]
-struct Injected(Method);
+struct Injected(Method, Option<String>);
 
 impl fmt::Display for Injected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "injected store fault in {:?}", self.0)
+        write!(f, "injected store fault in {:?}", self.0)?;
+        if let Some(real) = &self.1 {
+            write!(f, " (on the wire: {real})")?;
+        }
+        Ok(())
     }
 }
 
@@ -163,7 +220,7 @@ pub fn is_injected(err: &StoreError) -> bool {
 /// code under test holds the same store.
 pub struct FaultyStore {
     inner: DynStore,
-    plan: Mutex<Plan>,
+    plan: Cell<Plan>,
 }
 
 impl FaultyStore {
@@ -171,12 +228,8 @@ impl FaultyStore {
     pub fn new(inner: DynStore) -> Self {
         Self {
             inner,
-            plan: Mutex::default(),
+            plan: Cell::default(),
         }
-    }
-
-    fn plan(&self) -> MutexGuard<'_, Plan> {
-        self.plan.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Fail the next `n` calls of `method` before they reach the store
@@ -196,8 +249,55 @@ impl FaultyStore {
         self.script(method, Some(n), Mode::After);
     }
 
+    /// Fail the `n`-th call from now (1 is the next call), whatever its method, once: before it
+    /// reaches the store ([`Mode::Before`], a request lost) or after it is performed
+    /// ([`Mode::After`], an acknowledgement lost). Replaces an earlier `fail_nth` that has not
+    /// struck. The fault sweep of ADR 0095 walks `n` over every call of a scripted run.
+    ///
+    /// `migrate` is not a call: it is neither counted nor failed.
+    ///
+    /// # Panics
+    ///
+    /// On [`Mode::Wire`]: a wire fault needs its [`Cut`], see [`cut_nth`](Self::cut_nth).
+    pub fn fail_nth(&self, n: u64, mode: Mode) {
+        assert_ne!(mode, Mode::Wire, "a wire fault is armed with cut_nth");
+        self.plan.with(|plan| {
+            plan.nth = Some((plan.total + n.max(1), mode));
+            plan.cut = None;
+            plan.struck = None;
+        });
+    }
+
+    /// Put `cut` on the wire for the `n`-th call from now (1 is the next call), whatever its method,
+    /// once: armed before the call, disarmed when it has come back (ADR 0095, T3b). The wrapped store
+    /// is the one that talks to the server **through** the cut. A call that fails with a retryable
+    /// error is reported as an injected fault ([`is_injected`]), with [`Mode::Before`] when the cut
+    /// guarantees the request was lost ([`Cut::lands`]) and [`Mode::Wire`] when it may have landed. A call
+    /// that comes back **Ok** under the cut, or with an error that is not retryable, was not
+    /// cut: [`struck`](Self::struck) is `None` and the caller sees what the store answered.
+    pub fn cut_nth(&self, n: u64, cut: Arc<dyn Cut>) {
+        self.plan.with(|plan| {
+            plan.nth = Some((plan.total + n.max(1), cut.lands().unwrap_or(Mode::Wire)));
+            plan.cut = Some(cut);
+            plan.struck = None;
+        });
+    }
+
+    /// How many calls of any method have been made (failed ones included): the length of a
+    /// scripted run, which a sweep reads once without faults to know how far `n` goes.
+    pub fn total_calls(&self) -> u64 {
+        self.plan.with(|plan| plan.total)
+    }
+
+    /// The call the last [`fail_nth`](Self::fail_nth) struck, or `None` when it has not reached
+    /// its call yet (the run was shorter than `n`).
+    pub fn struck(&self) -> Option<Strike> {
+        self.plan.with(|plan| plan.struck)
+    }
+
     fn script(&self, method: Method, remaining: Option<u64>, mode: Mode) {
-        self.plan().rules.insert(method, Rule { remaining, mode });
+        self.plan
+            .with(|state| state.rules.insert(method, Rule { remaining, mode }));
     }
 
     /// Fail the next `n` calls of `method` that are about `run` (the ones that take a run id:
@@ -216,53 +316,89 @@ impl FaultyStore {
     }
 
     fn script_run(&self, method: Method, run: RunId, remaining: Option<u64>, mode: Mode) {
-        self.plan()
-            .run_rules
-            .insert((method, run), Rule { remaining, mode });
+        self.plan.with(|state| {
+            state
+                .run_rules
+                .insert((method, run), Rule { remaining, mode })
+        });
     }
 
     /// Stop failing `method`: its method-scoped script and every run-scoped script for it
     /// ([`fail_run`](Self::fail_run)). Other methods' scripts and the counters are kept.
     pub fn heal(&self, method: Method) {
-        let mut plan = self.plan();
-        plan.rules.remove(&method);
-        plan.run_rules.retain(|(m, _), _| *m != method);
+        self.plan.with(|plan| {
+            plan.rules.remove(&method);
+            plan.run_rules.retain(|(m, _), _| *m != method);
+        })
     }
 
     /// Stop failing every method, run-scoped faults included. Counters are kept.
     pub fn heal_all(&self) {
-        let mut plan = self.plan();
-        plan.rules.clear();
-        plan.run_rules.clear();
+        self.plan.with(|plan| {
+            plan.rules.clear();
+            plan.run_rules.clear();
+        })
     }
 
     /// How many calls of `method` have been made (failed ones included).
     pub fn calls(&self, method: Method) -> u64 {
-        self.plan().calls.get(&method).copied().unwrap_or(0)
+        self.plan
+            .with(|state| state.calls.get(&method).copied().unwrap_or(0))
+    }
+
+    /// How many calls of `method` about `run` have been made (failed ones included): the calls
+    /// that take a run id, as for [`fail_run`](Self::fail_run). A test that must tell the reads of
+    /// one run from those of another counts with this, not with [`calls`](Self::calls).
+    pub fn calls_about(&self, method: Method, run: RunId) -> u64 {
+        self.plan
+            .with(|state| state.run_calls.get(&(method, run)).copied().unwrap_or(0))
     }
 
     /// How many calls of `method` were failed by a fault.
     pub fn injected(&self, method: Method) -> u64 {
-        self.plan().injected.get(&method).copied().unwrap_or(0)
+        self.plan
+            .with(|state| state.injected.get(&method).copied().unwrap_or(0))
     }
 
     /// How many times [`Store::claim_due`] returned `run` to its caller: a worker that is told
     /// "the run is yours" counts, whether or not it then steps it. A claim reported as failed
     /// ([`Mode::After`]) does not count, its caller never learned of it.
     pub fn claimed(&self, run: RunId) -> u64 {
-        self.plan().claimed.get(&run).copied().unwrap_or(0)
+        self.plan
+            .with(|state| state.claimed.get(&run).copied().unwrap_or(0))
     }
 
     /// Count the call and decide whether it fails, and how. A call about a run meets the rule
     /// scoped to that run first, and the rule of the method after it.
-    fn strike(&self, method: Method, run: Option<RunId>) -> Option<Mode> {
-        let mut plan = self.plan();
-        *plan.calls.entry(method).or_default() += 1;
-        let mode = run
-            .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
-            .or_else(|| Self::spend(&mut plan.rules, method))?;
-        *plan.injected.entry(method).or_default() += 1;
-        Some(mode)
+    fn strike(&self, method: Method, run: Option<RunId>) -> Option<Fired> {
+        self.plan.with(|plan| {
+            plan.total += 1;
+            *plan.calls.entry(method).or_default() += 1;
+            if let Some(run) = run {
+                *plan.run_calls.entry((method, run)).or_default() += 1;
+            }
+            if let Some((target, mode)) = plan.nth
+                && target == plan.total
+            {
+                plan.nth = None;
+                plan.struck = Some(Strike {
+                    call: target,
+                    method,
+                    mode,
+                    run,
+                });
+                *plan.injected.entry(method).or_default() += 1;
+                return Some(match plan.cut.take() {
+                    Some(cut) => Fired::Cut(cut),
+                    None => Fired::Mode(mode),
+                });
+            }
+            let mode = run
+                .and_then(|run| Self::spend(&mut plan.run_rules, (method, run)))
+                .or_else(|| Self::spend(&mut plan.rules, method))?;
+            *plan.injected.entry(method).or_default() += 1;
+            Some(Fired::Mode(mode))
+        })
     }
 
     /// Use one fault of the rule under `key`, dropping the rule when none is left.
@@ -290,13 +426,46 @@ impl FaultyStore {
     ) -> StoreResult<T> {
         match self.strike(method, run) {
             None => op.await,
-            Some(Mode::Before) => Err(StoreError::unavailable(Injected(method))),
-            Some(Mode::After) => {
+            Some(Fired::Mode(Mode::Before | Mode::Wire)) => {
+                Err(StoreError::unavailable(Injected(method, None)))
+            }
+            Some(Fired::Mode(Mode::After)) => {
                 let _ = op.await;
-                Err(StoreError::unavailable(Injected(method)))
+                Err(StoreError::unavailable(Injected(method, None)))
+            }
+            Some(Fired::Cut(cut)) => {
+                cut.arm().await;
+                let result = match cut.deadline() {
+                    Some(limit) => match tokio::time::timeout(limit, op).await {
+                        Ok(result) => result,
+                        Err(_) => Err(StoreError::unavailable(Injected(
+                            method,
+                            Some(format!("no answer within {limit:?}")),
+                        ))),
+                    },
+                    None => op.await,
+                };
+                cut.disarm().await;
+                match result {
+                    Err(real) if real.is_retryable() => Err(StoreError::unavailable(Injected(
+                        method,
+                        Some(real.to_string()),
+                    ))),
+                    // The call came back whole, or with an answer a cut cannot give: it was not cut.
+                    other => {
+                        self.plan.with(|plan| plan.struck = None);
+                        other
+                    }
+                }
             }
         }
     }
+}
+
+/// What a call met: a scripted mode, or a wire fault to arm.
+enum Fired {
+    Mode(Mode),
+    Cut(Arc<dyn Cut>),
 }
 
 impl fmt::Debug for FaultyStore {
@@ -435,11 +604,12 @@ impl Store for FaultyStore {
                     .claim_due(agents, worker, scope, busy, now, ttl, limit),
             )
             .await?;
-        let mut plan = self.plan();
-        for lease in &leases {
-            *plan.claimed.entry(lease.run.id).or_default() += 1;
-        }
-        Ok(leases)
+        self.plan.with(|plan| {
+            for lease in &leases {
+                *plan.claimed.entry(lease.run.id).or_default() += 1;
+            }
+            Ok(leases)
+        })
     }
 
     async fn renew_lease(
@@ -629,6 +799,49 @@ mod tests {
 
     async fn create(store: &FaultyStore) -> StoreResult<RunRecord> {
         store.create_run(NewRun::new("fault-test", json!({}))).await
+    }
+
+    /// `fail_nth` strikes exactly the n-th call from now, whatever its method, once; before
+    /// the call is performed or after, and `struck` says which call it was.
+    #[tokio::test]
+    async fn fail_nth_strikes_one_call_by_its_index_in_either_mode() {
+        for (mode, applied) in [(Mode::Before, false), (Mode::After, true)] {
+            let store = faulty();
+            let run = create(&store).await.unwrap();
+            assert_eq!(store.total_calls(), 1);
+            store.fail_nth(2, mode);
+            assert!(
+                store.load_run(run.id).await.unwrap().is_some(),
+                "call 1 passes"
+            );
+            assert!(store.struck().is_none(), "it has not struck yet");
+            let failed = store
+                .commit_run(
+                    run.id,
+                    run.version,
+                    RunUpdate::new(RunStatus::Done, json!({})),
+                )
+                .await
+                .expect_err("call 2 fails");
+            assert!(is_injected(&failed));
+            let strike = store.struck().expect("it struck");
+            assert_eq!(
+                (strike.call, strike.method, strike.mode, strike.run),
+                (3, Method::CommitRun, mode, Some(run.id))
+            );
+            let loaded = store.load_run(run.id).await.unwrap().unwrap();
+            assert_eq!(
+                loaded.status == RunStatus::Done,
+                applied,
+                "{mode:?}: the commit is {} the fault",
+                if applied { "applied by" } else { "lost to" }
+            );
+            assert_eq!(store.injected(Method::CommitRun), 1);
+            assert!(
+                store.load_run(run.id).await.is_ok(),
+                "once: the next call works"
+            );
+        }
     }
 
     /// The wrapper must not swallow `release_worker_leases`: a wrapped store that answers the trait

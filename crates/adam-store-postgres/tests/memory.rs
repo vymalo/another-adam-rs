@@ -6,11 +6,10 @@
 //!   cargo nextest run -p adam-store-postgres --features memory
 //! ```
 //!
-//! The URL is read through [`test_env`]: with `ADAM_TEST_REQUIRE_DB=1` a missing URL is a failure.
-//! Without the flag `test_env` notes the skip, but `memory_conformance!` has no skip hook (`make`
-//! must return a `DynMemory`), so a feature-enabled run without a database fails loudly rather
-//! than passing silently. The suite is behind the `memory` feature anyway, so `cargo test
-//! --workspace` on a bare machine compiles none of it.
+//! The URL is read through [`test_env`]: with `ADAM_TEST_REQUIRE_DB=1` a missing URL is a failure,
+//! and without the flag every test notes the skip and returns (`memory_conformance!`'s second
+//! argument is the hook, `available`). The suite is behind the `memory` feature anyway, so `cargo
+//! test --workspace` on a bare machine compiles none of it.
 //!
 //! Every run is clean whatever a previous one left behind: the table is the suite's own, created
 //! idempotently, and the scope the kit hands `make` gains a per-process suffix (so the kit's two
@@ -20,7 +19,8 @@
 #![cfg(feature = "memory")]
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 
 use adam_core::testing::test_env;
 use adam_memory::{DynMemory, Memory, MemoryScope};
@@ -32,8 +32,8 @@ use deadpool_postgres::Pool;
 /// One identity per test process (the pid, plus a random suffix so a recycled pid on a re-run is
 /// still a fresh set of scopes): the tail of every scope name.
 fn identity() -> &'static str {
-    static ID: OnceLock<String> = OnceLock::new();
-    ID.get_or_init(|| {
+    static ID: OnceCell<String> = OnceCell::const_new();
+    adam_cell::get_or_init(&ID, || {
         format!(
             "{}_{}",
             std::process::id(),
@@ -46,17 +46,21 @@ fn identity() -> &'static str {
 /// migration lock, so a run leaves one table behind and not one schema per test process.
 const TABLE_PREFIX: &str = "adam_mem_test_";
 
+/// Whether a database is configured: `test_env` skips, or fails under `ADAM_TEST_REQUIRE_DB=1`.
+fn available() -> bool {
+    test_env("ADAM_TEST_POSTGRES_URL").is_some()
+}
+
 fn url() -> String {
     test_env("ADAM_TEST_POSTGRES_URL").expect(
-        "ADAM_TEST_POSTGRES_URL: the memory suite needs a server (ADAM_TEST_REQUIRE_DB=1 makes a \
-         missing URL this failure; without it test_env only notes the skip and the suite cannot \
-         skip from inside make)",
+        "ADAM_TEST_POSTGRES_URL: the memory suite needs a server (`available` skips the \
+         suite without it, or fails under ADAM_TEST_REQUIRE_DB=1)",
     )
 }
 
-/// A small pool per adapter: a [`PgMemory`] owns its runtime, and a connection's driver task lives
-/// on the runtime that opened it, so two adapters never share a pool across two runtimes. Two
-/// connections are enough for the suite, and the two-scope case gets two pools on one database.
+/// A small pool per adapter: a connection's driver task lives on the runtime that opened it, and
+/// every test is its own runtime, so no pool is shared between tests. Two connections are enough
+/// for the suite, and the two-scope case gets two pools on one database.
 fn pool() -> Pool {
     PgConfig::parse(&url())
         .expect("ADAM_TEST_POSTGRES_URL")
@@ -66,17 +70,18 @@ fn pool() -> Pool {
 
 /// Create the memory table once per process, through the adapter's own door (`PgMemory::migrate`,
 /// the memory DDL alone; the run store's migration creates the same table at schema version 10).
-fn migrate_once() {
-    static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
+async fn migrate_once() {
+    static DONE: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    DONE.get_or_init(|| async {
         let plan = LessonPlan::default();
         PgMemory::from_pool(pool(), plan.settings.clone(), MemoryScope::new("migrate"))
-            .expect("a PgMemory")
             .with_table_prefix(TABLE_PREFIX)
             .expect("prefix")
             .migrate()
+            .await
             .expect("the memory DDL, once per process");
-    });
+    })
+    .await;
 }
 
 /// The scope the kit hands `make`, with this process's suffix, so a re-run is clean and the kit's
@@ -91,22 +96,24 @@ fn scoped(scope: &MemoryScope) -> MemoryScope {
     MemoryScope::new(format!("{}-{}", scope.as_str(), identity()))
 }
 
-fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
-    migrate_once();
+async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
+    migrate_once().await;
     Arc::new(
         PgMemory::from_pool(pool(), plan.settings.clone(), scoped(scope))
-            .expect("a PgMemory over its own pool")
             .with_table_prefix(TABLE_PREFIX)
             .expect("prefix"),
     )
 }
 
-adam_memory_testkit::memory_conformance!(crate::make);
+adam_memory_testkit::memory_conformance!(crate::make, crate::available);
 
 /// The kit's decisive case, spelled out on its own: two `PgMemory` values with two scopes over one
 /// database never see each other's lessons, though both share the table.
-#[test]
-fn two_scopes_on_one_database_never_see_each_other() {
+#[tokio::test]
+async fn two_scopes_on_one_database_never_see_each_other() {
+    if !available() {
+        return;
+    }
     let plan = LessonPlan::default();
     // Each adapter has its own pool, on purpose: they share the database and the table, not a
     // pool. A scope-blind adapter over this pair fails the kit's `two_scopes_never_see_each_other`.
@@ -115,7 +122,6 @@ fn two_scopes_on_one_database_never_see_each_other() {
         plan.settings.clone(),
         scoped(&memory_scope("explicit-a")),
     )
-    .expect("the first memory")
     .with_table_prefix(TABLE_PREFIX)
     .expect("prefix");
     let second = PgMemory::from_pool(
@@ -123,42 +129,50 @@ fn two_scopes_on_one_database_never_see_each_other() {
         plan.settings.clone(),
         scoped(&memory_scope("explicit-b")),
     )
-    .expect("the second memory")
     .with_table_prefix(TABLE_PREFIX)
     .expect("prefix");
     // The memory's own door: `PgMemory::migrate` runs the memory DDL alone (idempotent — the kit
     // cases migrate it once per process; this proves it works on its own).
-    first.migrate().expect("the memory DDL");
+    first.migrate().await.expect("the memory DDL");
     let audience = audience("explicit-isolation");
     first
         .record(lesson_draft(&audience, "the lockfile is stale").remedy("regenerate the lockfile"))
+        .await
         .expect("the first scope records");
     assert!(
         second
             .recall(&audience)
+            .await
             .expect("a readable memory")
             .is_empty(),
         "the second scope saw the first scope's lesson"
     );
     second
         .record(lesson_draft(&audience, "the lockfile is stale").remedy("delete the lockfile"))
+        .await
         .expect("the second scope records its own");
     assert_eq!(
-        first.recall(&audience).expect("a readable memory")[0].remedy,
+        first.recall(&audience).await.expect("a readable memory")[0].remedy,
         "regenerate the lockfile",
         "the second scope's record overwrote the first scope's lesson"
     );
     second
         .retire(&audience, "the lockfile is stale")
+        .await
         .expect("the second scope retires its own lesson");
     assert_eq!(
-        first.recall(&audience).expect("a readable memory").len(),
+        first
+            .recall(&audience)
+            .await
+            .expect("a readable memory")
+            .len(),
         1,
         "retiring in one scope retired the other scope's lesson"
     );
     assert!(
         second
             .recall(&audience)
+            .await
             .expect("a readable memory")
             .is_empty()
     );

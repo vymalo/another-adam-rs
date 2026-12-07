@@ -1,455 +1,551 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
+    "aa-arc42": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-arc42/SKILL.md",
+      "computedHash": "b13850eb83b5deeccd08dc9907a3b01623733cef34c75933d88119301f960175"
+    },
+    "aa-c4": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-c4/SKILL.md",
+      "computedHash": "d37ad63a7b1502f68b3faa360e8186ff7d05870b9ca4370b7c13a400294cd6af"
+    },
+    "aa-change-record": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-change-record/SKILL.md",
+      "computedHash": "96bc7799a1b4b63120833c8eca1c3a74890954c3c90b18fa0b6ac5101462dc9e"
+    },
+    "aa-context-budget": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-context-budget/SKILL.md",
+      "computedHash": "ee40d68c1148a2dd1517b7e95fe7a3f02fcf543f02232a2a346f5af28aee4d2a"
+    },
+    "aa-diataxis": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-diataxis/SKILL.md",
+      "computedHash": "bb173a9f5705a37cb3b04370b88504012ca5ea323e3b4d7c42c4589cae9c1c5c"
+    },
+    "aa-docs-revamp": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-docs-revamp/SKILL.md",
+      "computedHash": "7ae72980002664bf68b5b0650b5b264a3da10718012cbef5b79bebc310a15284"
+    },
+    "aa-guardrails": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-guardrails/SKILL.md",
+      "computedHash": "2b99c77a570755d48384e660b48f0e0d2f0f4d64efdb1c1be68ddac9c1fcef53"
+    },
+    "aa-kpis": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-kpis/SKILL.md",
+      "computedHash": "99ebf8ff90cf9e398f9b2fd21e5b731c46a2d88dacb3f244dc40d68710107df7"
+    },
+    "aa-madr": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-madr/SKILL.md",
+      "computedHash": "8e16d4b14a592125bb2c6d269a5d38c4d3cfe8a2775e27dffdef0b9c22d8dbe8"
+    },
+    "aa-plain-language": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-plain-language/SKILL.md",
+      "computedHash": "37f286fe692da85b57684fa07e90b36aa0b36c56f53f6cb5bf066adf3f30580c"
+    },
+    "aa-ssdlc": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-ssdlc/SKILL.md",
+      "computedHash": "36f522c3b46478b910736d5bd47f3216cc00e1e7aa67210a31fd5d60571d8fb2"
+    },
+    "aa-threat-note": {
+      "source": "vaam-apps/aa-ssdlc",
+      "ref": "claude-waff/peaceful-ramanujan-ao4lwd",
+      "commit": "1f8bd3fac7e68bc270d00ad935939deb2d73b160",
+      "sourceType": "github",
+      "skillPath": "skills/aa-threat-note/SKILL.md",
+      "computedHash": "8ba99a3f26293f99a791ede947347e150a6632069e6496b7d651f28b5866de31"
+    },
     "api-and-interface-design": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/api-and-interface-design/SKILL.md",
-      "computedHash": "8bdbf1fca81bef9258d7e0d9726f933f25677ec8537792e084a3fb7c54acf2ba"
+      "computedHash": "e0b01afd4e2e445ec31d1b083bd0b81a9d1665d5a7f961a1bf57e521625fef27"
     },
     "browser-testing-with-devtools": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/browser-testing-with-devtools/SKILL.md",
-      "computedHash": "639950ea71851d9c4919608cba8b6276cd1ba30cd82acdc4949c701537eed661"
+      "computedHash": "faada493db081854d597976b3b11421f1176d81caadadf53e8312745d29eb20a"
     },
     "ci-cd-and-automation": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/ci-cd-and-automation/SKILL.md",
-      "computedHash": "578b098a7d2352ccdac8b8abdc40eb6803538e81cf8382f138da6188a655087c"
+      "computedHash": "80b7002a828a0ab619364172eb9cbcd7ff08ec39dc5a2fc2794fb3acc6c02cf3"
     },
     "code-review-and-quality": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/code-review-and-quality/SKILL.md",
-      "computedHash": "0667c7af98996c0bec4fb0eb444680bdbf1da1d6a3cfdf5dbe8cbd350d9d2752"
+      "computedHash": "863d871e7b8c00ed4d0f38e36497f5febda0f5b17150dedebf6ebbcf31a35ad6"
     },
     "code-simplification": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/code-simplification/SKILL.md",
-      "computedHash": "7973e746e8e2ea5004d520da970c15a106824b8d6be1bcff48908aec021f3677"
+      "computedHash": "2fcb05c8539171b51d3ac967b3bb8e25a65d765036d8a9f3c295a7d73cf1da90"
     },
     "coding-guidelines": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/coding-guidelines/SKILL.md",
-      "computedHash": "0742312a0de5eb6bd84e093c1815b1db98126130b92713ea5fc2cf902338aa3b"
+      "computedHash": "ba0a5f9bf6b89da76fee85bcc92d6dbd34c5e92098d0d8b6fd732ee198b09068"
     },
     "constraint-driven-development": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/constraint-driven-development/SKILL.md",
-      "computedHash": "7cdf20ff7d27eb3103b206033a1d87af7afe4a648162f09cd382fc8e3cb9a42b"
+      "computedHash": "4ba46d6b7b0fd1a50779e019a13d277bb6062b7fa1c0d940d433b3a7d71489f9"
     },
     "context-engineering": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/context-engineering/SKILL.md",
-      "computedHash": "807434a4b178635a5539a1da241815ba7228f00b71f8e3ccd529472ce3bcaf80"
+      "computedHash": "2a94634d9b648c733d6c25723a48784d8a5da0e55c3a743398eb3b22ea4dc329"
     },
     "core-actionbook": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/core-actionbook/SKILL.md",
-      "computedHash": "52f2dc1a62a5a9fe071265e14cd29dc2e6a01492fe7e434af21bcd833d84d541"
+      "computedHash": "a16b3724e179c1b316b4c709f8e9d4ce3c844c10710fda95be254b53d474c353"
     },
     "core-agent-browser": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/core-agent-browser/SKILL.md",
-      "computedHash": "e373a42fc0a9b586463bc26c0416b64b43a62bd9e064215fa82ee19c116b9d27"
+      "computedHash": "08fc800249d6cd16eaad6370a3ee7f588c533639b30044cbe9b6504163de313b"
     },
     "core-dynamic-skills": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/core-dynamic-skills/SKILL.md",
-      "computedHash": "7663df4de3177c4ec2395afdb2c5b769cf35b05711040bec1b745c5f94f53fe5"
+      "computedHash": "5e41f86f7bd8dffc76cb41e846aeb87a097961759cf35ea3deeb59c115e1031b"
     },
     "core-fix-skill-docs": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/core-fix-skill-docs/SKILL.md",
-      "computedHash": "3794d89554650ac94bc9eef7330bc0806a17b1c907fac9508a1caafbdb7f0d2c"
+      "computedHash": "61b261dd3adf594e73cf364b03dcda07775253771a67a046c915975e308a67dc"
     },
     "debugging-and-error-recovery": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/debugging-and-error-recovery/SKILL.md",
-      "computedHash": "6f437bc609eb8d0dc7f4768c17c9aeb85c9c7632bc36703af9f1367ffb47237a"
+      "computedHash": "493f4a0759a468ad963a7cd45713d28b23f4f9893ec7765f91f7c612ef5265b5"
     },
     "deprecation-and-migration": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/deprecation-and-migration/SKILL.md",
-      "computedHash": "0d7b2002e250c02a260f6bc502d7a798ab8e8ca0c020c54d7b0f16053935c72c"
+      "computedHash": "749bcd3b8a31fbe2f59d1dd27ab36909b3f9d3bc5a4e7057fc7fecad14f32e87"
     },
     "docker-agent-config": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-agent-config/SKILL.md",
-      "computedHash": "e0948c9b549c9173f0670156fd98bd3e0aeace92f635528ec120c3d9bf10bab5"
+      "computedHash": "559d64232eef396564bca598993e221174e2e5d791c349962bf5f04433174f5c"
     },
     "docker-agent-deploy": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-agent-deploy/SKILL.md",
-      "computedHash": "5872dc7aaffbb4928e2e88f9488a338c2f70065fdb77067599f898d24b1db44e"
+      "computedHash": "5bd5a88c55cd15d6af4133dc303b3e97a9968af3dbc2702aabd3182143fe0c4a"
     },
     "docker-agent-run": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-agent-run/SKILL.md",
-      "computedHash": "d91d58413581bba710346799761a319854b6e5c51fe2d24a0c95f2f8c18783be"
+      "computedHash": "146deb191a8da82686f348590e90e1ee6c42b22013a9e00a4348d5570a257af1"
     },
     "docker-build-strategies": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-build-strategies/SKILL.md",
-      "computedHash": "e6a297d613873cf74b030655ee8405ca4434980cfb0dfd412ac5aa4e213d3d5c"
+      "computedHash": "f6376cf97e353c4ec469f3037486603e6ade3b4642f65fee14f389f9f0bbc613"
     },
     "docker-compose-patterns": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-compose-patterns/SKILL.md",
-      "computedHash": "391f366bb0e60f5c7c48ecc814b917e7dae797edbb58625d228cb951d7a538ee"
+      "computedHash": "ab8353137a2f7054f113b7aa565eff12248bca7b41518a4d4183f7da522af2c3"
     },
     "docker-destructive-guardrails": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-destructive-guardrails/SKILL.md",
-      "computedHash": "f6c72f2ba003b2d6dc480f97beb0e166a61b5acfb1f0f6f31af2fa21a66bd9f2"
+      "computedHash": "3a5445d2104a05d8f57b5f9fa7274e83c4e3c84571b7ff8aeecad304afeef016"
     },
     "docker-project-foundations": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-project-foundations/SKILL.md",
-      "computedHash": "6b2334b2c24910d177e1f80a0cc1f5135f2a9b33b722673873435736de36128f"
+      "computedHash": "67b9b39419c68097af89fc5188bf1574a7cd925991ebf795b724da56804bf829"
     },
     "docker-sandboxes-env": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-sandboxes-env/SKILL.md",
-      "computedHash": "3a8f7fcb3b555e7573e6d5f8958a99e388a6676c0cb425bfa44d3d6c78d68536"
+      "computedHash": "cc47cce4da07f402bfe2fbc7cad5e45842e80b0a5f293cbd008d62e9089d182b"
     },
     "docker-sandboxes-kits": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-sandboxes-kits/SKILL.md",
-      "computedHash": "d47d99b4f71c0dc39313164f35248d327a2725ab06db97e300e70aa9610b3bdb"
+      "computedHash": "3454d9216db0548202431568358ff50606be90b32a332ec0a57008836560c560"
     },
     "docker-sandboxes-lifecycle": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-sandboxes-lifecycle/SKILL.md",
-      "computedHash": "551fb87ea0e47c632a5cb23cb2f8c06c680226cd49699bc19c999fc820f5633f"
+      "computedHash": "7349051e58070736341c1386bb69f2cebab53f23a5023e4e13c34d36bf7c0853"
     },
     "docker-sandboxes-network-credentials": {
       "source": "docker/skills",
       "sourceType": "github",
       "skillPath": "skills/docker-sandboxes-network-credentials/SKILL.md",
-      "computedHash": "a74622051cc1f6fae30d0adfc2dbd33f5a3d83b484929772ee9a8a298ca2586a"
+      "computedHash": "b762858602550d1ecd753b93f45ea6b61738c41bffce25362f4af9e26129f749"
     },
     "documentation-and-adrs": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/documentation-and-adrs/SKILL.md",
-      "computedHash": "2ed98ee303c23d228c76c7bfe6a5f0e5c0571df81670e5eb099f14929eac47e9"
+      "computedHash": "b16fa4f6ab44b4c52b1392a9d8e466fc3c802f32c2865847470694c1178c0152"
     },
     "domain-cli": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-cli/SKILL.md",
-      "computedHash": "88a6efe282b5105161c8ddb320f09ca0ffed19323fe403dfa7adb4aaa708b8dc"
+      "computedHash": "4fab5f15aca943d231bc76827e5525edb48bddca3a1583737e22bccbe9ad4613"
     },
     "domain-cloud-native": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-cloud-native/SKILL.md",
-      "computedHash": "10a6e60e8d2a1b977fc5d5935976c17b498335ee2f19255438e45fd15a8811bc"
+      "computedHash": "4cb339fbe570bbd55508953e3a75a1a6e4753c6749cf02943a966388f3de2fbb"
     },
     "domain-embedded": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-embedded/SKILL.md",
-      "computedHash": "3d32e5d2d602f775f4a3d6bc0222d56526ec0dbc882771c80430dffdc2be6dd2"
+      "computedHash": "a3110c1eab0c60be75586c1657f96e57f1059d4f68e5f9a94e78492cdc679af8"
     },
     "domain-fintech": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-fintech/SKILL.md",
-      "computedHash": "c2fbfc41eafd81d828dead9f6988e63a544697d6961e673e563d08d47b7a17f5"
+      "computedHash": "f2f7b7843999895885a1628e59e02d87d4f47681d89a233d523ee7ae53f43a22"
     },
     "domain-iot": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-iot/SKILL.md",
-      "computedHash": "4a8aaf6e1bebbd1984faf04e6dc0cb3b309409628b090ce72b63c807e9b76e4e"
+      "computedHash": "865fa335d77c7c0ca12dc8bc17bd72f7acb33dc08a9d7bb544555b145bb07056"
     },
     "domain-ml": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-ml/SKILL.md",
-      "computedHash": "e53c7de1916555fe903c40270208a88e2350f8e5c2f81c5115059ccf4278cca1"
+      "computedHash": "83531c9a86d8863059f8d04fb73e68e5ec14c6cd83c254f31388aa86802c3827"
     },
     "domain-web": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/domain-web/SKILL.md",
-      "computedHash": "dd853ce97875f139da437df6e09eaca8b326931a98f3eb8dc02669670c12161d"
+      "computedHash": "c42407a385f5f3252ec917337b40cba1bf9802ddd38505dbafea8ab3641ecea2"
     },
     "doubt-driven-development": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/doubt-driven-development/SKILL.md",
-      "computedHash": "b13f18a68abf2a1fd0c30adeac9bec0ee551adec9f2a1dc2700f1a6e3eb48092"
+      "computedHash": "66d08630b4bcda3ddc1e26b8cc32d8056291b7f8ac102f93533eb346d8dd853b"
     },
     "frontend-ui-engineering": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/frontend-ui-engineering/SKILL.md",
-      "computedHash": "caada020b47fb51c68ba91f9bf390745e18f9d6c17e4c251b046ba74e43343d7"
+      "computedHash": "fdb2c63047d2851bd8813b4c69b799a3f701c8448793871e47764bc8eafb9ac5"
     },
     "git-workflow-and-versioning": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/git-workflow-and-versioning/SKILL.md",
-      "computedHash": "e8e0d1cc98c0a6b81d2979442ae92addae32cd5194fb5c4eac4ac5228b408770"
+      "computedHash": "3463db975b3bba5e7f9d117abfba3126b694085bdac50683072ee971fe56ae21"
     },
     "idea-refine": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/idea-refine/SKILL.md",
-      "computedHash": "9fc0ae5d8a074872a636d22f9c6fe71e041b86cddc9fe5af90ef654f5032ec5d"
+      "computedHash": "d99d88702012055f82b3d3a2174ea467dfb51a9abd7c583020f91a2b7333836b"
     },
     "incremental-implementation": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/incremental-implementation/SKILL.md",
-      "computedHash": "bb1198705f46dc9ff75fb5685a7a872de5924d743b44eb202135f5046750ab7e"
+      "computedHash": "62ef93c6389f110af49ed4fad1fe2c27d3d9dd2d8fe0d0f6db089489c3d4aac3"
     },
     "interview-me": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/interview-me/SKILL.md",
-      "computedHash": "4229002dd862e6e037c8a01c3e31d9af097465c58b2c3611912edb2af005f303"
+      "computedHash": "68615337944c1d56cd9db6b934e247ff1d67600dd9db3d41cc9bf7236b9d986c"
     },
     "m01-ownership": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m01-ownership/SKILL.md",
-      "computedHash": "69f57ede558e32e703e468ef5328f5bcc6610adff9d99b49984a5b3507d31b5b"
+      "computedHash": "22986aee2b6f155cd1c48a89b7e2384e8884852ff5e17fd0002a9ac3f4f7ce7f"
     },
     "m02-resource": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m02-resource/SKILL.md",
-      "computedHash": "b79e4a7702adb7c7622dfab7818dd81710352d448d285885946652e5dc73fd5b"
+      "computedHash": "c0242c9fa805cc3ec7b15f251d4e6c1b364f6ffde33ad55607ca4605299412f1"
     },
     "m03-mutability": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m03-mutability/SKILL.md",
-      "computedHash": "78eb8bc5e8b9bbeb5a59375b74b773c8fe824bb1644fa0fb77e99a1255a272ab"
+      "computedHash": "fc4b12c6b8c8cb35b1ef0f53649febaf9338c5a7a842a2b6d49ae1c5f1ca6e2a"
     },
     "m04-zero-cost": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m04-zero-cost/SKILL.md",
-      "computedHash": "8bc6733618b217b608fe5011f4c74b7ceb8c0765ba60702e30fa8fa4824584f2"
+      "computedHash": "14d740310429fff201f16fb83bf316e2af76e6e9dec8666282a9edb29163ce2b"
     },
     "m05-type-driven": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m05-type-driven/SKILL.md",
-      "computedHash": "06a52b0f35951cd01e21b2906917061f3994ece6b8c6b055dca65bbe14820283"
+      "computedHash": "6e510bbe776cdbc040470157ab76cbd1c9bb8356062dbd3816049d8040c14c09"
     },
     "m06-error-handling": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m06-error-handling/SKILL.md",
-      "computedHash": "e6639bd5913e63bd8315f7b36f5dd22a029cae2404135a75ac24c0627a93e4e5"
+      "computedHash": "f0a50a2dc227718bfdb3c75aaf0fee45fe6bff834932ea4527222e58c987cf1c"
     },
     "m07-concurrency": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m07-concurrency/SKILL.md",
-      "computedHash": "6ff3b31bae02e84238a75845008150122071ba449b23edb9ea8a50e3635fffb7"
+      "computedHash": "f4a7025464915bcd2549deacca49aed9761a6479e196ebfb77234d76a3941a89"
     },
     "m09-domain": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m09-domain/SKILL.md",
-      "computedHash": "ce0ed9b5b5c12775c6c04423c79c8a542638629237ad2447a3c6569accf1a15a"
+      "computedHash": "1f6afa680876f208a1f12315cf587001c9252c8cf3dc5dfe2df1dfcd7bcdaf5f"
     },
     "m10-performance": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m10-performance/SKILL.md",
-      "computedHash": "c0e093f630ec71079aa7a138af376821e3cc24dfb129f7162e82d854e26a1087"
+      "computedHash": "d936b9cbe295fb83726654a3882cf3d46fee6a0966ed672489863847cdeb51d7"
     },
     "m11-ecosystem": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m11-ecosystem/SKILL.md",
-      "computedHash": "7ac5dd7206c339379d0aafe304a473a2e54465374be269ffc97d9e615325fc69"
+      "computedHash": "b944854d395a22d69c670628321b7e61091ff11b79a0be20ecafa0fd3d47a156"
     },
     "m12-lifecycle": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m12-lifecycle/SKILL.md",
-      "computedHash": "e360c0db5b5bf8e47d418e0a4a6ce33de7725b40eb126e6266f9fedfbccff291"
+      "computedHash": "157e3d8769de497ebe74300d594b5085ecbb80e87fced2438a3b2a110174469a"
     },
     "m13-domain-error": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m13-domain-error/SKILL.md",
-      "computedHash": "fc90102a877b830f24735d649c5042ad74423e04ed64f1f1e44df776c7880932"
+      "computedHash": "07f8c10f28ed8f68155519a3ed8194c457b8355acf6182e06d9f34a0686880f5"
     },
     "m14-mental-model": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m14-mental-model/SKILL.md",
-      "computedHash": "6c53f050376c04a4abb5edce769a7052d93f605cc06299e657d9fce5b01edbab"
+      "computedHash": "719aa7326dd78c708197ad8175e0e85a68495c569a7df203b290a32f6793b941"
     },
     "m15-anti-pattern": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/m15-anti-pattern/SKILL.md",
-      "computedHash": "d9f5d80bd2ab49f063a61d90a96100298788ea0e1e5bd5e917be3c7e124078a2"
+      "computedHash": "cca1e6bdaa93e83822a52347f77a2b17a28b2b45d71ddad7a485cc1c4bc5abc5"
     },
     "meta-cognition-parallel": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/meta-cognition-parallel/SKILL.md",
-      "computedHash": "6e3006df76c15c95d64b2b52a39735ec14c6eb398192b3129aebda6fa923fd2f"
+      "computedHash": "5e07e0e9845142a3d58aed756b9e08771a40561bea08f75987338ca317a1aa86"
     },
     "observability-and-instrumentation": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/observability-and-instrumentation/SKILL.md",
-      "computedHash": "e5eba32f952a29d20c0383728a9505d0ca2a90f1d8d075603e53804b441b2dd2"
+      "computedHash": "71661b8e1558d7eed8cdf93bfb731da1c3afed9b895b049ecf92792af0d8a364"
     },
     "performance-optimization": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/performance-optimization/SKILL.md",
-      "computedHash": "c88cbe0824ce94b4bc2d2d43519dc717afc529db1672388c2a5c7d695faccb8c"
+      "computedHash": "8f0d4a7a23292ffeeef9d6b841826d4df5773a11e35a6c36ffeca2644b8de4cc"
     },
     "planning-and-task-breakdown": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/planning-and-task-breakdown/SKILL.md",
-      "computedHash": "0dc14a1402cdabd376f2d81d2225fcb4a18ee63d58b945ff83affeb024285b8f"
+      "computedHash": "11b51e8874c451ef4d0d18f4a56f9210310f5364cc1b176a7df1ff36014cef41"
     },
     "rust-call-graph": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-call-graph/SKILL.md",
-      "computedHash": "0999fbe783c81b87ba1dc1347758bd87b5880dca0d66c69be53bbac133a4c888"
+      "computedHash": "2b03ff07f54181ad56bbfd3539bc31029e22ed5e8bfd93f7804fec4eba119622"
     },
     "rust-code-navigator": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-code-navigator/SKILL.md",
-      "computedHash": "c5c5b9521be30a3b5a3d6fa122bf9df809af3b28760e06fa317d6afab5bb3939"
+      "computedHash": "33542fcf1b663ed01839d8333d0683cbe3518f896ab73203e78383e4f5d4c4e7"
     },
     "rust-daily": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-daily/SKILL.md",
-      "computedHash": "016d958078944cba2cbd3a7beff9c328abd22aebd9f3206c95fdaedac4d7103a"
+      "computedHash": "15ffb07abceea4c7b3edcae661ee1750acc921c39b6a66acd18d89d2ce94895c"
     },
     "rust-deps-visualizer": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-deps-visualizer/SKILL.md",
-      "computedHash": "b7cb6cbb693df52c43cae43149469ba44b05ad0747c5826c3d65f5e4b4ad3d74"
+      "computedHash": "779778c9133c1ea0d4c2ee582512baf045073ced8a5631b78d4f413e48691e49"
     },
     "rust-learner": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-learner/SKILL.md",
-      "computedHash": "12e6434334fc6f131f09f35cbb53871d0d4c753fd404c1337e9c48ad5a9a1dbf"
+      "computedHash": "ee848925d5faa52857e7e9ca3429d5937cf4814285940b0802cea27758ef1144"
     },
     "rust-refactor-helper": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-refactor-helper/SKILL.md",
-      "computedHash": "614d54b2b16a57965412a3fff048c6d36e6f1535fcbb9ac2cf71e7a987e5a119"
+      "computedHash": "d8617e08e5be6363b5164d4dc22509372ca0cb0716a164af5b14bf730dba32e8"
     },
     "rust-router": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-router/SKILL.md",
-      "computedHash": "787e5244b55d9d943abc49a81318bde7d1bbf88dd43bc60dc58ec74023ba3788"
+      "computedHash": "07a2d91775024525160057f9065a8fc0ec26453f0f3be06f38963cc374c9d8d4"
     },
     "rust-skill-creator": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-skill-creator/SKILL.md",
-      "computedHash": "0314bb7b61f6e7be24a498b7fb45969f78924e81c2f74723badb056724697119"
+      "computedHash": "c0c60c7210d0f9d4335227624cd8ba406dd0ba2891ac2db7fe0bd2ca62b03219"
     },
     "rust-skills": {
       "source": "leonardomso/rust-skills",
       "sourceType": "github",
       "skillPath": "SKILL.md",
-      "computedHash": "9719e9ebd94783d3436ed26156bf9bf2e4c7f63b3220d9d17ff90cba55c92bb8"
+      "computedHash": ""
     },
     "rust-symbol-analyzer": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-symbol-analyzer/SKILL.md",
-      "computedHash": "1e6b2fd668a9a9574b89cf90797bcd825636163d0f3b5fc9e678fd71ce4869b9"
+      "computedHash": "7d14f09bb5a8d0e6465e99472f4e344d1fd0c326b50153a27ec82cacd2c80fd3"
     },
     "rust-trait-explorer": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/rust-trait-explorer/SKILL.md",
-      "computedHash": "2feac2b9bb17689a7227fcae62c8a20351bb5afb271a47d49c27ba87ba9e7e26"
+      "computedHash": "3a5f06e1aa2bfd9b21469996720fa202ca7ed5e675704be21c7a234630bb143e"
     },
     "security-and-hardening": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/security-and-hardening/SKILL.md",
-      "computedHash": "1e0cd727cccd3c8c0834ce7722a8a2851e2e849f1352ee972f39311437b021d3"
+      "computedHash": "21713b2fe68eb6895a38b6d609e05a2cc91b0780fc3d0ef6305b61a7df7457e1"
     },
     "shipping-and-launch": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/shipping-and-launch/SKILL.md",
-      "computedHash": "d1997f520c069fcd351427a0e116b668ceba7b95facbc97c9ac75363d9febcfd"
+      "computedHash": "3a789cbf9ca5d6ecbfe677a6930bd5b219fd695f7113b5e8bbf518375adf57db"
     },
     "source-driven-development": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/source-driven-development/SKILL.md",
-      "computedHash": "d1923bb807f7db157a794f07a590ca639b3789b2f1a5eabef993f8df24791e2a"
+      "computedHash": "d42621fac185da1053a4a44bd967ea5783760637962c7bc77f57494479bcdabc"
     },
     "spec-driven-development": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/spec-driven-development/SKILL.md",
-      "computedHash": "90a53ee823e49fd1518a01e6cf64968d4848bce3fc0b0115b1c19b7e5a87a5ca"
+      "computedHash": "8ee02eca7b4c80150a0f0dea28faa8ad1d27eb677744901e06ef938ca7414e77"
     },
     "test-driven-development": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/test-driven-development/SKILL.md",
-      "computedHash": "efb654aa37612ab1e7470e547b06a322c5e1837b6879525e32aa432d1281692b"
+      "computedHash": "7b5b9d5a6de3719059b83ecdae6b467f2c2190973ba8eacff1e1d69cfea92183"
     },
     "unsafe-checker": {
       "source": "actionbook/rust-skills",
       "sourceType": "github",
       "skillPath": "skills/unsafe-checker/SKILL.md",
-      "computedHash": "b76d79853846ea40ad42092c61de26da4561299b176768599751d5bcc13cf5db"
+      "computedHash": ""
     },
     "using-agent-skills": {
       "source": "addyosmani/agent-skills",
       "sourceType": "github",
       "skillPath": "skills/using-agent-skills/SKILL.md",
-      "computedHash": "4221dc84c943696829025a42c7961b257afdb8f1ba20af42463434a0d9c03812"
+      "computedHash": "64ee1ea9d458df9cd5cdbf40dd0961a0322d9be6b85e45f9de8abae65b4fe7b1"
     }
   }
 }

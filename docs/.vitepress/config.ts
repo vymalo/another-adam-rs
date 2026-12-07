@@ -22,24 +22,27 @@ function pages(dir: string, skip: string[] = [], only?: string[]) {
 
 // The shared section structure: see STRUCTURE.md. The system's and the platform's sites use the same one.
 const sidebar = [
-  { text: "Overview", items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "/roadmap" }] },
+  {
+    text: "Overview",
+    items: [{ text: "adam-rs", link: "/" }, { text: "Roadmap", link: "https://github.com/vymalo/another-adam-rs/blob/main/ROADMAP.md" }],
+  },
   {
     text: "Get started",
     items: [
-      { text: "First success", link: "/getting-started" },
-      { text: "Run it locally", link: "/guides/run-locally" },
-      { text: "Try the agents", link: "/guides/try-the-agents" },
+      { text: "First success", link: "/tutorials/getting-started" },
+      { text: "Try the agents", link: "/tutorials/try-the-agents" },
+      { text: "Run it locally", link: "/how-to/run-locally" },
     ],
   },
   {
     text: "Guides",
     collapsed: true,
     items: [
-      { text: "Use", items: pages("guides", [], ["write-an-agent.md"]) },
-      { text: "Deploy", items: pages("guides", [], ["deploy-the-coder.md", "releases.md"]) },
+      { text: "Use", items: pages("how-to", [], ["write-an-agent.md"]) },
+      { text: "Deploy", items: pages("how-to", [], ["deploy-the-coder.md", "releases.md"]) },
       {
         text: "Operate",
-        items: pages("guides", [], [
+        items: pages("how-to", [], [
           "upgrade-an-adam-deployment.md",
           "egress-and-run-pod-network.md",
           "read-a-stuck-run.md",
@@ -47,7 +50,7 @@ const sidebar = [
           "export-runs-for-training.md",
         ]),
       },
-      { text: "Extend", items: pages("guides", [], ["embed-adam.md", "embed-in-an-app.md"]) },
+      { text: "Extend", items: pages("how-to", [], ["embed-adam.md", "embed-in-an-app.md", "embed-a-local-agent.md"]) },
     ],
   },
   {
@@ -59,34 +62,32 @@ const sidebar = [
       // target "_self" makes it a full page load, since the client router skips links with a target.
       { text: "Rust API", link: "/rust/adam/index.html", target: "_self" },
       ...pages("reference"),
+      { text: "Environment variables, by part", collapsed: true, items: pages("reference/environment") },
     ],
   },
   {
     text: "Architecture",
     items: [
-      { text: "Concepts", link: "/concepts" },
-      { text: "Architecture", link: "/architecture" },
+      { text: "Concepts", link: "/explanation/concepts" },
+      { text: "Architecture", link: "/architecture/" },
+      ...pages("architecture"),
     ],
   },
-  { text: "Decisions", collapsed: true, items: [{ text: "ADR index", link: "/decisions/" }, ...pages("decisions")] },
   {
     text: "Contributing",
     items: [
-      { text: "How to contribute", link: "/contributing" },
-      ...pages("guides", [], ["testing.md"]),
-      { text: "Writing docs", link: "/writing-docs" },
-      { text: "Agent skills", link: "/skills" },
+      ...pages("how-to", [], ["contribute.md", "testing.md", "write-these-docs.md", "install-the-adam-skills.md"]),
     ],
   },
 ];
 
-// A guide that no group lists would be missing from the sidebar without a word: fail the build instead.
+// A how-to page that no group lists would be missing from the sidebar without a word: fail the build instead.
 {
-  const grouped = new Set(JSON.stringify(sidebar).match(/\/guides\/[\w-]+/g));
-  const missing = readdirSync(join(root, "guides"))
+  const grouped = new Set(JSON.stringify(sidebar).match(/\/how-to\/[\w-]+/g));
+  const missing = readdirSync(join(root, "how-to"))
     .filter((f) => f.endsWith(".md") && f !== "README.md")
-    .filter((f) => !grouped.has(`/guides/${f.replace(/\.md$/, "")}`));
-  if (missing.length) throw new Error(`docs/guides: not in the sidebar (add to a group in .vitepress/config.ts): ${missing.join(", ")}`);
+    .filter((f) => !grouped.has(`/how-to/${f.replace(/\.md$/, "")}`));
+  if (missing.length) throw new Error(`docs/how-to: not in the sidebar (add to a group in .vitepress/config.ts): ${missing.join(", ")}`);
 }
 
 // Prose writes <agent> or <ThreadShare> meaning a placeholder; Vue would read it as a component and fail the build.
@@ -116,7 +117,7 @@ export function escapeUnknownTags(md: any) {
 
 const REPO = "https://github.com/vymalo/another-adam-rs";
 // The folders' README.md files that `rewrites` below serves as index pages.
-const INDEX_PAGES = new Set(["README.md", "decisions/README.md"]);
+const INDEX_PAGES = new Set(["README.md", "architecture/README.md"]);
 
 // A relative link out of docs/, or to a file in docs/ that is not a page (json, yaml, images), is the file on GitHub;
 // a link to a README.md that the site serves as an index lands on that index.
@@ -149,7 +150,7 @@ export default withMermaid(
     description: "A Rust framework for durable AI agents.",
     base: process.env.DOCS_BASE ?? "/another-adam-rs/",
     cleanUrls: true,
-    rewrites: { "README.md": "index.md", "decisions/README.md": "decisions/index.md" },
+    rewrites: { "README.md": "index.md", "architecture/README.md": "architecture/index.md" },
     // Links that leave docs/ (crate READMEs, deploy/, .agents/, ...) are rewritten to GitHub below, so every dead link
     // left fails the build. /rust/ is the rustdoc the workflow copies in after this build, so it does not exist yet
     // while links are checked; docs/.vitepress/check-links.mjs skips it for the same reason.
@@ -159,10 +160,9 @@ export default withMermaid(
       md3: { style: "expressive", seed: "#0f766e" },
       nav: [
         { text: "Overview", link: "/" },
-        { text: "Get started", link: "/guides/run-locally" },
+        { text: "Get started", link: "/tutorials/getting-started" },
         { text: "Reference", link: "/reference/a2a-server" },
-        { text: "Architecture", link: "/architecture" },
-        { text: "Decisions", link: "/decisions/" },
+        { text: "Architecture", link: "/architecture/" },
       ],
       sidebar,
       outline: { level: [2, 3] },

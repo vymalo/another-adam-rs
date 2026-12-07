@@ -20,14 +20,18 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-      {{- end }}
+        {{- end }}
+        checksum/config: {{ include (print $.Template.BasePath "/front-config-configmap.yaml") . | sha256sum }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if include "coder.leaf" . }}
+      serviceAccountName: {{ include "coder.frontName" . }}
       {{- end }}
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.front.terminationGracePeriodSeconds }}
@@ -35,7 +39,7 @@ spec:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       containers:
         - name: coder
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ include "coder.image" . }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           securityContext:
             {{- toYaml .Values.containerSecurityContext | nindent 12 }}
@@ -47,56 +51,14 @@ spec:
             {{- with (include "coder.activityPort" . | trim) }}
             {{- . | nindent 12 }}
             {{- end }}
+          {{- $env := (include "coder.frontEnvSplit" . | fromJson).env }}
           env:
-            - name: LISTEN_ADDR
-              value: "0.0.0.0:8080"
-            - name: ROLE
-              value: "control-plane"
-            - name: PUBLIC_URL
-              value: {{ include "coder.publicUrl" . | quote }}
-            {{- with include "coder.maxAccessTier" . }}
-            {{- /* accessTiers.max: the front declares the tiers up to it on the card and refuses a higher one. */}}
-            - name: MAX_ACCESS_TIER
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.uploadsInlineMaxBytes" . }}
-            {{- /* uploads.inlineMaxBytes: the largest upload the card lists (uploads/v1). Nothing is rendered for the default. */}}
-            - name: UPLOADS_INLINE_MAX_BYTES
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "coder.maxParallelToolCalls" . }}
-            {{- /* config.maxParallelToolCalls: read by every role, so the control plane holds a person's start.config to the same bound the workers apply (ADR 0054). Unset: the binary's 10. */}}
-            - name: MAX_PARALLEL_TOOL_CALLS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with (include "coder.sessionEnv" . | trim) }}
-            {{- . | nindent 12 }}
+            {{- with $env }}
+            {{- include "coder.envItems" . | trim | nindent 12 }}
             {{- end }}
             {{- range $name, $value := .Values.config.extraEnv }}
             - name: {{ $name }}
               value: {{ $value | quote }}
-            {{- end }}
-            {{- with (include "coder.otelEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- include "coder.databaseUrlEnv" . | nindent 12 }}
-            {{- with (include "coder.turnSigningEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- if .Values.externalSecrets.enabled }}
-            - name: A2A_BEARER_TOKENS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "coder.secretName" . }}
-                  key: A2A_BEARER_TOKENS
-            {{- end }}
-            {{- /* a2a.*: the optional A2A features, off by default. */}}
-            {{- with (include "coder.a2aEnv" . | trim) }}
-            {{- . | nindent 12 }}
-            {{- end }}
-            {{- /* activity.*: its listener and its own tokens, from the Secret that was named. */}}
-            {{- with (include "coder.activityEnv" . | trim) }}
-            {{- . | nindent 12 }}
             {{- end }}
           startupProbe:
             httpGet:
@@ -113,27 +75,58 @@ spec:
             failureThreshold: 4
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: {{ include "coder.readinessPath" . }}
               port: http
             periodSeconds: 5
             timeoutSeconds: 3
           resources:
             {{- toYaml .Values.front.resources | nindent 12 }}
-          {{- if or (include "coder.a2aCardSigning" .) (include "coder.turnSigning" .) }}
           volumeMounts:
+            - name: config
+              mountPath: {{ include "coder.configFile" . }}
+              subPath: adam.yaml
+              readOnly: true
             {{- if include "coder.a2aCardSigning" . }}
             - name: card-signing
               mountPath: {{ include "coder.a2aCardSigningDir" . }}
               readOnly: true
             {{- end }}
-            {{- if include "coder.turnSigning" . }}
-            - name: turn-signing
-              mountPath: {{ include "coder.turnSigningDir" . }}
+            {{- if include "coder.mcpCa" . }}
+            - name: mcp-ca
+              mountPath: {{ include "coder.mcpCaDir" . }}
               readOnly: true
             {{- end }}
-          {{- end }}
-      {{- if or (include "coder.a2aCardSigning" .) (include "coder.turnSigning" .) }}
+            {{- if include "coder.leaf" . }}
+            - name: leaf-token
+              mountPath: {{ include "coder.leafTokenDir" . }}
+              readOnly: true
+            {{- end }}
       volumes:
+        - name: config
+          configMap:
+            name: {{ include "coder.frontConfigMapName" . }}
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
+        {{- if include "coder.mcpCa" . }}
+        - name: mcp-ca
+          configMap:
+            name: {{ .Values.mcp.caConfigMap.name }}
+            items:
+              - key: {{ .Values.mcp.caConfigMap.key }}
+                path: {{ .Values.mcp.caConfigMap.key }}
+        {{- end }}
+        {{- if include "coder.leaf" . }}
+        {{- /* The service-account token for the leaf's issuer (ADR 0109): its own audience, the shortest lifetime the kubelet allows a rotation for. automountServiceAccountToken stays false. */}}
+        - name: leaf-token
+          projected:
+            # 288 is 0440, group-readable by the runtime user (fsGroup): the token is for the coder alone.
+            defaultMode: 288
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.leaf.audience | quote }}
+                  expirationSeconds: 600
+                  path: token
+        {{- end }}
         {{- if include "coder.a2aCardSigning" . }}
         - name: card-signing
           secret:
@@ -144,22 +137,6 @@ spec:
               - key: private-key.pem
                 path: private-key.pem
         {{- end }}
-        {{- if include "coder.turnSigning" . }}
-        - name: turn-signing
-          secret:
-            # The generated Secret, or the ExternalSecret's: the chart copies the key from AWS and never
-            # carries it. Generated, a one-shot Job wrote it and a PushSecret pushes it back to AWS.
-            secretName: {{ include "coder.turnKeySecretName" . }}
-            defaultMode: 0440
-            items:
-              - key: {{ include "coder.turnKeyItemKey" . }}
-                path: private-key.pem
-              {{- if include "coder.turnVerifyKeys" . }}
-              - key: TURN_VERIFY_KEYS.json
-                path: verify-keys.json
-              {{- end }}
-        {{- end }}
-      {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

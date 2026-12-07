@@ -11,6 +11,7 @@
 
 use adam_model::{ContentPart, Message};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::conversation::{Conversation, Loaded, Loader, OMITTED_MARKER_PREFIX};
 use crate::history::message_chars;
@@ -99,6 +100,11 @@ pub enum CompactionReason {
     Budget,
     /// The provider rejected the prompt as too long.
     Overflow,
+    /// A deciding hook asked for one (ADR 0050, decision 11, slice H1d): `HookAction::Compact` in
+    /// the step that asked, recorded as the next `compact:<n>:<turn>` with this reason. Within
+    /// ADR 0044's bound of compactions per run; at the bound, the existing path's cap is what the
+    /// step records.
+    Requested,
 }
 
 /// How big the last model call's prompt was, as the provider reported it, and how many messages the
@@ -217,7 +223,7 @@ fn is_true(b: &bool) -> bool {
 /// [`SessionBounds::admit`](adam_runtime::SessionBounds::admit) refuses. A model whose own window is
 /// smaller than that floor keeps its own.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn effective_window(
     model: Option<u64>,
     session: Option<u32>,
@@ -285,7 +291,7 @@ pub(crate) fn projected(messages: &[Message], at: usize, fixed_chars: usize) -> 
             content.first().map_or(0, |p| p.as_text().chars().count())
                 + content
                     .iter()
-                    .filter(|p| matches!(p, ContentPart::Image(_)))
+                    .filter(|p| matches!(p, ContentPart::Image(_) | ContentPart::File(_)))
                     .count()
                     * crate::history::IMAGE_CHARS
         }
@@ -315,6 +321,23 @@ pub(crate) struct Cut {
 /// at most a quarter of `limit` tokens, at least [`KEEP_MIN_TURNS`] and at most [`KEEP_MAX_TURNS`].
 /// `None` when fewer than two turns would leave.
 pub(crate) fn cut_point(messages: &[Message], limit: usize) -> Option<Cut> {
+    cut_point_dropping_at_least(messages, limit, 2)
+}
+
+/// The cut a **requested** compaction takes (ADR 0050, decision 11, slice H1d): the same place
+/// [`cut_point`] would cut, but a hook that asked for a compaction is answered even when fewer than
+/// two turns would drop (the empty line of the compaction is its marker, and the task stays with
+/// it). Within [`MAX_COMPACTIONS`] the bound is what stops a requested compaction, never its cut.
+/// `None` only when the history holds no turn to cut before.
+pub(crate) fn cut_point_requested(messages: &[Message], limit: usize) -> Option<Cut> {
+    cut_point_dropping_at_least(messages, limit, 0)
+}
+
+fn cut_point_dropping_at_least(
+    messages: &[Message],
+    limit: usize,
+    min_dropped: usize,
+) -> Option<Cut> {
     let starts: Vec<usize> = messages
         .iter()
         .enumerate()
@@ -341,7 +364,7 @@ pub(crate) fn cut_point(messages: &[Message], limit: usize) -> Option<Cut> {
     }
     let index = *starts.get(starts.len().checked_sub(kept)?)?;
     let dropped = starts.iter().filter(|&&s| s < index).count();
-    (dropped >= 2).then(|| Cut {
+    (dropped >= min_dropped).then(|| Cut {
         index,
         dropped_turns: u32::try_from(dropped).unwrap_or(u32::MAX),
     })
@@ -779,6 +802,12 @@ pub(crate) fn apply(
             Some(Message::User { content })
                 if content.get(1).is_some_and(|p| p.as_text().starts_with(OMITTED_MARKER_PREFIX))
         );
+    // What the model was given after the run's first call is declared once from here on, in the
+    // array: the prefix is rewritten by this compaction anyway (ADR 0097, decision 4).
+    state.fold_added_tools();
+    // The words it was given in the history, and what it was told no longer applies, are in the
+    // system prompt once, too (slice W3b).
+    state.fold_added_words();
     let dropped = &state.messages[..cut];
     let facts = facts_of(dropped, &state.pinned_calls, output_id_of);
     let sayings = kept_sayings(sayings_of(dropped, marked));
@@ -795,13 +824,13 @@ pub(crate) fn apply(
         _ => None,
     }
     .unwrap_or_else(|| ContentPart::text(""));
-    // The pictures that came with the task stay with it, after everything else of the message, so
+    // The pictures and files that came with the task stay with it, after everything else of the message, so
     // that the marker is still its second part. The pictures of the turns that are dropped are
     // summarised away with their words.
     let task_images: Vec<ContentPart> = match dropped.first() {
         Some(Message::User { content }) => content
             .iter()
-            .filter(|p| matches!(p, ContentPart::Image(_)))
+            .filter(|p| matches!(p, ContentPart::Image(_) | ContentPart::File(_)))
             .cloned()
             .collect(),
         _ => Vec::new(),
@@ -830,17 +859,20 @@ pub(crate) fn apply(
     ];
     parts.extend(sayings.into_iter().map(ContentPart::text));
     parts.extend(task_images);
-    let tail = state.messages.split_off(cut);
+    let tail = Arc::make_mut(&mut state.messages).split_off(cut);
     state.pinned_calls.retain(|id| {
         tail.iter()
             .any(|m| matches!(m, Message::Tool { call_id, .. } if call_id == id))
     });
-    state.messages = std::iter::once(Message::User { content: parts })
-        .chain(tail)
-        .collect();
+    state.messages = Arc::new(
+        std::iter::once(Message::User { content: parts })
+            .chain(tail)
+            .collect(),
+    );
+    state.drop_added_records();
     // The tail moved to other positions behind other bytes: its turn signatures no longer hold,
     // and the next commit signs those rows again (ADR 0068).
-    crate::signing::unsign_from(&mut state.messages, 1);
+    crate::signing::unsign_from(Arc::make_mut(&mut state.messages).as_mut_slice(), 1);
     state.summary = Some(body);
     state.last_prompt = None;
 }
@@ -851,6 +883,7 @@ mod tests {
     use adam_model::{ProviderTurn, ToolCall};
     use serde_json::json;
     use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     fn loaded(loader: &str, tools: &[&str], note: &str) -> Loaded {
         Loaded {
@@ -1623,11 +1656,8 @@ mod tests {
     fn history_of(n: usize) -> Conversation {
         let mut state = Conversation::new("go");
         for turn in 0..n {
-            state
-                .messages
-                .push(call(&format!("c{turn}"), "t", json!({})));
-            state
-                .messages
+            Arc::make_mut(&mut state.messages).push(call(&format!("c{turn}"), "t", json!({})));
+            Arc::make_mut(&mut state.messages)
                 .push(Message::tool_result(format!("c{turn}"), "result"));
         }
         state.turns = u32::try_from(n).unwrap();
@@ -1653,7 +1683,9 @@ mod tests {
             "extra_content".into(),
             json!({"google": {"thought_signature": "kept-sig"}}),
         )]);
-        let Message::Assistant { provider: slot, .. } = &mut state.messages[kept_at] else {
+        let Message::Assistant { provider: slot, .. } =
+            &mut Arc::make_mut(&mut state.messages)[kept_at]
+        else {
             panic!("a turn's answer");
         };
         *slot = Some(provider);
@@ -1707,16 +1739,11 @@ mod tests {
         );
         assert_eq!(state.omitted_turns, 6);
         for turn in 10..16 {
-            state
-                .messages
-                .push(call(&format!("c{turn}"), "t", json!({})));
-            state
-                .messages
+            Arc::make_mut(&mut state.messages).push(call(&format!("c{turn}"), "t", json!({})));
+            Arc::make_mut(&mut state.messages)
                 .push(Message::tool_result(format!("c{turn}"), "result"));
         }
-        state
-            .messages
-            .insert(1, user_parts(&["a later word of the person"]));
+        Arc::make_mut(&mut state.messages).insert(1, user_parts(&["a later word of the person"]));
         state.last_prompt = Some(PromptSize {
             input_tokens: 9000,
             messages: 3,

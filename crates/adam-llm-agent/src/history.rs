@@ -151,7 +151,9 @@ pub(crate) const IMAGE_CHARS: usize = 4_000;
 fn part_chars(p: &ContentPart) -> usize {
     match p {
         ContentPart::Text { text } => text.chars().count(),
-        ContentPart::Image(_) => IMAGE_CHARS,
+        // A file by id counts as an image does: what it costs is the gateway's and the provider's
+        // to say (*unverified*), and the estimate only decides when to compact.
+        ContentPart::Image(_) | ContentPart::File(_) => IMAGE_CHARS,
     }
 }
 
@@ -221,6 +223,16 @@ pub(crate) fn message_chars(m: &Message) -> usize {
         Message::Tool {
             content, images, ..
         } => content.chars().count() + images.len() * IMAGE_CHARS,
+        // Words the run was given after its first call are read each turn, as any text is.
+        Message::WordsAdded { text } => text.chars().count(),
+        // What an addition costs the prompt: its declarations (on the Responses wire they are
+        // input, on the others they are the array's suffix: either way they are read each turn).
+        Message::ToolsAdded { tools } => tools
+            .iter()
+            .map(|t| {
+                t.name.chars().count() + t.description.chars().count() + value_chars(&t.parameters)
+            })
+            .sum(),
     }
 }
 

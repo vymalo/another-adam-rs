@@ -1,6 +1,6 @@
 //! The resource report: what the process's pools hold, and what the host's device says.
 //!
-//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! decision 9: the engine emits one report and a host shows it on request. It names no person, no
 //! run and no conversation: a conversation's share is enforced, never reported. The report is
 //! assembled from the process's [`Admission`](adam_budget::Admission) and, when the host pushed

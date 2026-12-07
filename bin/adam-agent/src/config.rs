@@ -16,8 +16,10 @@
 //! | `MODEL_BASE_URL` | OpenAI-compatible gateway, with its `/v1` prefix | required for `all` and `worker` |
 //! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker` |
 //! | `MODEL` | model alias of the agent | required for `all` and `worker` |
+//! | `MAX_ACCESS_TIER` | the highest access tier a person may pick for a message (`access-tier/v1`): `plan`, `edits`, `auto` or `bypass`, lower case. The card lists the tiers up to it, a higher one is refused, and the agent's tools keep to the tier of the message (`adam_assembly::tier`). Read by every role | `auto` |
 //! | `MCP_ALLOW_STDIO` | let the folder's `mcp.json` start local processes (`command` servers) | `false` |
 //! | `MCP_ALLOW_INSECURE` | let it reach plain-`http` MCP servers on other machines (development only) | `false` |
+//! | `MCP_CA_FILE` | a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots: the way to reach `https` servers of a private CA | unset |
 //! | `MCP_ALLOW_URL_VARS` | let it write `${VAR}` in a server's `url` (headers may always) | `false` |
 //! | `A2A_ALLOW_INSECURE_REMOTES` | let a remote subagent (`a2a:`) be at a plain-`http` URL that is not this machine, such as a Kubernetes service in the same cluster; the messages and the bearer then cross the network in clear text, so protect it (a NetworkPolicy, mesh mTLS) | `false` |
 //! | `MCP_MAX_CALL_SECS` | the longest one MCP server is waited for, a call and a connection each: what `timeoutSecs` and `connectTimeoutSecs` ask for and the defaults (60 s and 30 s) are lowered to it, and a value the file asks for is at least 1 s (1 to 86400); a larger value is lowered to it, with a warning at startup | `900` |
@@ -31,6 +33,9 @@
 use std::path::PathBuf;
 
 use adam::{AGENT_DIR_ENV, SiMemoryCeiling};
+use adam_a2a::AccessTier;
+use adam_cell::Lazy;
+use adam_config::{Key, Kind, Settings};
 pub use adam_service::{ConfigError, McpSettings};
 use adam_service::{ModelConfig, ServiceConfig};
 
@@ -42,6 +47,10 @@ pub struct Config {
     pub service: ServiceConfig,
     /// `ADAM_AGENT_DIR`: the folder the agent's files are read from, an existing directory.
     pub agent_dir: PathBuf,
+    /// `MAX_ACCESS_TIER`: the highest access tier a message may name (`access-tier/v1`). Every role
+    /// reads it: the control plane declares the tiers up to it and refuses a higher one, the workers'
+    /// agents keep to the tier of the message, never above it.
+    pub max_access_tier: AccessTier,
     /// What stepping a run needs besides the files. `Some` exactly when
     /// [`Role::runs_workers`](adam_service::ServiceConfig::role); a control plane holds none of it.
     pub worker: Option<WorkerConfig>,
@@ -65,35 +74,27 @@ pub struct WorkerConfig {
     /// `si_memory:` key, never widens it.
     pub si_memory: SiMemoryCeiling,
     /// `SI_MEMORY_DIR`: the folder L1 keeps its problems in (ADR 0081 decision 2, one folder per
-    /// process). No default: memory on with no directory means L1 is absent, and the process says
-    /// so once instead of inventing a path.
+    /// process), an existing directory. `None` when unset: `serve` then uses the default, a `memory`
+    /// folder of the state directory ([`adam_service::default_si_memory_dir`]).
     pub si_memory_dir: Option<PathBuf>,
     /// `MEMORY_URL`: the deployment's L2, named by the scheme its adapter takes (`mongodb://`,
     /// `mongodb+srv://`). `None`: no L2, and L1 alone works (ADR 0081 decision 11).
     pub memory: Option<MemoryStore>,
+    /// `MEMORY_PROMOTION*`: the promotion pass between L1 and L2 (ADR 0096). `None` is `off`, the
+    /// default. `Some` has passed the checks of [`adam_schedule::parse_promotion`] (an L2, an L1
+    /// folder, and for `a2a` a URL and a token); [`serve`](crate::serve) builds the pass from it
+    /// (`adam_memory_a2a::build_pass`) and schedules it.
+    pub promotion: Option<adam_schedule::PromotionSettings>,
+    /// `MEMORY_PROMOTION_REVIEWER_*`: the model of its own that the built-in pass's reviewer asks
+    /// (ADR 0096), all or nothing; `None` is the deployment's model (`model`). Read only when
+    /// `promotion` is `builtin`; beside `a2a` it is a problem.
+    pub promotion_reviewer: Option<ModelConfig>,
 }
 
-/// The L2 store `MEMORY_URL` names.
-#[derive(Clone, PartialEq, Eq)]
-pub enum MemoryStore {
-    /// A MongoDB deployment, by its connection string.
-    Mongo(String),
-    /// A PostgreSQL database, by its connection string.
-    Postgres(String),
-}
-
-impl std::fmt::Debug for MemoryStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // The URL may carry a password: never in a log.
-        match self {
-            Self::Mongo(_) => f.write_str("MemoryStore::Mongo(<url>)"),
-            Self::Postgres(_) => f.write_str("MemoryStore::Postgres(<url>)"),
-        }
-    }
-}
-
-/// The variable that names the deployment's L2 store.
-pub const MEMORY_URL_ENV: &str = "MEMORY_URL";
+/// The L2 store `MEMORY_URL` names and its parse live in `adam-service`, so `adam-coder` and
+/// `adam-agent` read the variable the same way. Re-exported here for the name this binary always
+/// had (`crate::config::MemoryStore`, `MEMORY_URL_ENV`).
+pub use adam_service::{MEMORY_URL_ENV, MemoryStore};
 
 /// The variable that is the deployment's ceiling on the self-improvement memory.
 pub const SI_MEMORY_ENV: &str = "SI_MEMORY";
@@ -104,11 +105,42 @@ pub const SI_MEMORY_DIR_ENV: &str = "SI_MEMORY_DIR";
 /// The variable that lets a remote subagent be at a plain `http` URL on another machine.
 pub const ALLOW_INSECURE_REMOTES_ENV: &str = "A2A_ALLOW_INSECURE_REMOTES";
 
+/// The rows `adam-agent` adds to [`adam_service::KEYS`] (ADR 0099): the one variable only this binary
+/// reads.
+const AGENT_KEYS: &[Key] = &[
+    Key::new(
+        "a2a.allow_insecure_remotes",
+        ALLOW_INSECURE_REMOTES_ENV,
+        Kind::Bool,
+    )
+    .default_value("false"),
+    Key::new("a2a.max_access_tier", MAX_ACCESS_TIER_ENV, Kind::String).default_value("auto"),
+];
+
+/// The variable that is the highest access tier a message may name.
+pub const MAX_ACCESS_TIER_ENV: &str = "MAX_ACCESS_TIER";
+
+/// The tier an agent works under when a message names none, and the cap when none is set: `auto`
+/// (`bypass` is the deployment's opt-in).
+pub const DEFAULT_ACCESS_TIER: AccessTier = AccessTier::Auto;
+
+/// Where the committed JSON Schema of this binary's file is published (its `$id`; the first line of a file
+/// that `config print --emit-file` writes names it).
+pub const SCHEMA_URL: &str = "https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-agent.config.schema.json";
+
+/// The table of `adam-agent`: [`adam_service::KEYS`] and its own row, one row for each variable
+/// [`Config`] and `export` read.
+pub fn keys() -> &'static [Key] {
+    static TABLE: Lazy<Vec<Key>> = Lazy::new(|| [adam_service::KEYS, AGENT_KEYS].concat());
+    &TABLE
+}
+
 impl std::fmt::Debug for Config {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")
             .field("service", &self.service)
             .field("agent_dir", &self.agent_dir)
+            .field("max_access_tier", &self.max_access_tier)
             .field("worker", &self.worker)
             .finish()
     }
@@ -124,6 +156,8 @@ impl std::fmt::Debug for WorkerConfig {
             .field("si_memory", &self.si_memory)
             .field("si_memory_dir", &self.si_memory_dir)
             .field("memory", &self.memory)
+            .field("promotion", &self.promotion)
+            .field("promotion_reviewer", &self.promotion_reviewer)
             .finish()
     }
 }
@@ -138,6 +172,17 @@ impl Config {
         Self::from_lookup(|name| std::env::var(name).ok())
     }
 
+    /// Read the configuration in force: the file, the process environment over it and the
+    /// defaults ([`keys`], ADR 0099). The deprecated aliases, which have no key, are read from the
+    /// environment as before.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfigError`] listing every missing or malformed variable.
+    pub fn from_settings(settings: &Settings) -> Result<Self, ConfigError> {
+        Self::from_lookup(adam_service::settings::lookup(settings, &[]))
+    }
+
     /// Read variables through `lookup` (`None` = unset). Blank values count as unset, except
     /// `MODEL_API_KEY`, which may be empty.
     ///
@@ -149,40 +194,55 @@ impl Config {
         let service = ServiceConfig::parse(&lookup, &mut problems);
 
         let agent_dir = parse_agent_dir(&lookup, &mut problems);
+        let max_access_tier = adam_service::parse_access_tier(
+            &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
+            MAX_ACCESS_TIER_ENV,
+            DEFAULT_ACCESS_TIER,
+            &mut problems,
+        );
 
         // The workers' variables: a control plane neither needs nor validates them.
-        let worker = service.worker.is_some().then(|| WorkerConfig {
-            model: ModelConfig::parse(&lookup, &mut problems),
-            mcp: McpSettings::parse(&lookup, &mut problems),
-            extra_mcp_file: adam_service::parse_file(
-                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
-                adam::EXTRA_MCP_FILE_ENV,
+        let worker = service.worker.is_some().then(|| {
+            let get = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
+            let memory = adam_service::parse_memory_url(&get, &mut problems);
+            let si_memory_dir = adam_service::parse_dir(&get, SI_MEMORY_DIR_ENV, &mut problems);
+            let si_memory = parse_si_memory(&get, &mut problems);
+            // The pass needs both halves it moves between (ADR 0096 decision 7). L1 is on by
+            // default, so it has a folder unless the deployment switched it off.
+            let promotion = adam_schedule::parse_promotion(
+                &get,
+                memory.is_some(),
+                si_memory_dir.is_some() || si_memory == SiMemoryCeiling::On,
                 &mut problems,
-            ),
-            allow_insecure_remotes: adam_service::parse_flag(
-                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
-                ALLOW_INSECURE_REMOTES_ENV,
-                &mut problems,
-            ),
-            si_memory: parse_si_memory(
-                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
-                &mut problems,
-            ),
-            memory: parse_memory_url(
-                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
-                &mut problems,
-            ),
-            si_memory_dir: adam_service::parse_dir(
-                &|name: &str| lookup(name).filter(|v| !v.trim().is_empty()),
-                SI_MEMORY_DIR_ENV,
-                &mut problems,
-            ),
+            );
+            // The built-in pass's own judge; with the pass off nothing is read.
+            let promotion_reviewer = adam_service::parse_reviewer_model(&lookup, &mut problems);
+            WorkerConfig {
+                model: ModelConfig::parse(&lookup, &mut problems),
+                mcp: McpSettings::parse(&lookup, &mut problems),
+                extra_mcp_file: adam_service::parse_file(
+                    &get,
+                    adam::EXTRA_MCP_FILE_ENV,
+                    &mut problems,
+                ),
+                allow_insecure_remotes: adam_service::parse_flag(
+                    &get,
+                    ALLOW_INSECURE_REMOTES_ENV,
+                    &mut problems,
+                ),
+                si_memory,
+                memory,
+                si_memory_dir,
+                promotion,
+                promotion_reviewer,
+            }
         });
 
         ConfigError::check(problems)?;
         Ok(Self {
             service,
             agent_dir,
+            max_access_tier,
             worker,
         })
     }
@@ -215,29 +275,6 @@ pub(crate) fn parse_agent_dir(
             path
         }
     }
-}
-
-/// `MEMORY_URL`: the L2 store, by the scheme its adapter takes. A scheme no adapter in this build
-/// implements is a problem, named, because a deployment that asks for a store the process cannot
-/// reach would silently run without L2 (ADR 0081 decision 12: fail closed).
-fn parse_memory_url(
-    get: &impl Fn(&str) -> Option<String>,
-    problems: &mut Vec<String>,
-) -> Option<MemoryStore> {
-    let url = get(MEMORY_URL_ENV)?;
-    let url = url.trim();
-    if url.starts_with("mongodb://") || url.starts_with("mongodb+srv://") {
-        return Some(MemoryStore::Mongo(url.to_owned()));
-    }
-    if url.starts_with("postgres://") || url.starts_with("postgresql://") {
-        return Some(MemoryStore::Postgres(url.to_owned()));
-    }
-    problems.push(format!(
-        "{MEMORY_URL_ENV} must name a store this build has an adapter for: `mongodb://`, \
-         `mongodb+srv://`, `postgres://` or `postgresql://` (a URL is never logged; unset it for \
-         L1 alone)"
-    ));
-    None
 }
 
 /// `SI_MEMORY`: `on` (the default, and for a blank value) or `off`; anything else is a problem and
@@ -308,6 +345,34 @@ mod tests {
         assert_eq!(worker.model.alias, "large");
         assert_eq!(worker.model.api_key.expose_secret(), "sk-secret");
         assert_eq!(worker.mcp, McpSettings::default());
+    }
+
+    /// `MAX_ACCESS_TIER` caps the tiers a person may pick: `auto` unless the deployment says more or
+    /// less, read by every role, and a word that is not one of the four is a startup problem.
+    #[test]
+    fn the_cap_of_the_access_tiers_is_auto_unless_the_deployment_says_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = full(dir.path());
+        assert_eq!(parse(&vars).unwrap().max_access_tier, AccessTier::Auto);
+        for tier in AccessTier::ALL {
+            vars.insert("MAX_ACCESS_TIER".into(), tier.as_str().into());
+            assert_eq!(parse(&vars).unwrap().max_access_tier, tier);
+            // A control plane declares the tiers too: it reads the cap.
+            vars.insert("ROLE".into(), "control-plane".into());
+            assert_eq!(parse(&vars).unwrap().max_access_tier, tier);
+            vars.remove("ROLE");
+        }
+        vars.insert("MAX_ACCESS_TIER".into(), "  ".into());
+        assert_eq!(parse(&vars).unwrap().max_access_tier, AccessTier::Auto);
+        for bad in ["root", "Plan", "plan,edits", "4"] {
+            vars.insert("MAX_ACCESS_TIER".into(), bad.into());
+            assert!(
+                problems_of(&vars)
+                    .iter()
+                    .any(|p| p.starts_with("MAX_ACCESS_TIER") && p.contains(&format!("{bad:?}"))),
+                "{bad}"
+            );
+        }
     }
 
     #[test]
@@ -480,7 +545,7 @@ mod tests {
     }
 
     /// `SI_MEMORY_DIR` names the folder L1 keeps its problems in (ADR 0081 decision 2): unset is
-    /// absent — no default, so memory on with no folder means no L1 — and a path that is not an
+    /// `None` here (`serve` then uses the default state directory), and a path that is not an
     /// existing directory stops the start with 78.
     #[test]
     fn the_memory_folder_is_read_by_the_workers_and_must_be_a_directory() {
@@ -539,6 +604,14 @@ mod tests {
                 "postgresql://localhost/adam",
                 MemoryStore::Postgres("postgresql://localhost/adam".into()),
             ),
+            (
+                "redis://:hunter2@cache:6379/0",
+                MemoryStore::Redis("redis://:hunter2@cache:6379/0".into()),
+            ),
+            (
+                "rediss://cache:6380",
+                MemoryStore::Redis("rediss://cache:6380".into()),
+            ),
         ] {
             vars.insert(MEMORY_URL_ENV.into(), url.into());
             assert_eq!(
@@ -547,7 +620,7 @@ mod tests {
                 "{url}"
             );
         }
-        vars.insert(MEMORY_URL_ENV.into(), "redis://localhost".into());
+        vars.insert(MEMORY_URL_ENV.into(), "memcached://localhost".into());
         let error = parse(&vars).unwrap_err();
         assert!(
             error
@@ -559,6 +632,172 @@ mod tests {
         assert_eq!(adam_service::exit_code(&error), 78);
         vars.insert("ROLE".into(), "control-plane".into());
         assert!(parse(&vars).unwrap().worker.is_none());
+    }
+
+    /// `MEMORY_PROMOTION*` (ADR 0096 decision 7, slice P2): `off` is the default and reads nothing
+    /// else; an unknown mode, a missing L2 or L1, and `a2a` without a URL or a token are exit 78;
+    /// a valid `builtin` or `a2a` is read (and built by `serve`); a control plane does not
+    /// read it.
+    #[test]
+    fn memory_promotion_is_off_by_default_and_a_bad_one_stops_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let l1 = tempfile::tempdir().unwrap();
+        let mut vars = full(dir.path());
+        assert!(parse(&vars).unwrap().worker.unwrap().promotion.is_none());
+        // Off reads nothing else: a bad schedule beside it is not looked at.
+        vars.insert("MEMORY_PROMOTION".into(), "off".into());
+        vars.insert("MEMORY_PROMOTION_SCHEDULE".into(), "nonsense".into());
+        assert!(parse(&vars).unwrap().worker.unwrap().promotion.is_none());
+        vars.remove("MEMORY_PROMOTION_SCHEDULE");
+
+        // An unknown mode.
+        vars.insert("MEMORY_PROMOTION".into(), "sometimes".into());
+        let error = parse(&vars).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("MEMORY_PROMOTION must be"))
+        );
+        assert_eq!(adam_service::exit_code(&error), 78);
+
+        // No L2: L1 is on by default, with a folder of its own, so only the L2 is missing.
+        vars.insert("MEMORY_PROMOTION".into(), "builtin".into());
+        let error = parse(&vars).unwrap_err();
+        assert!(
+            error.problems.iter().any(|p| p.contains("needs an L2")),
+            "{error}"
+        );
+        assert!(
+            error.problems.iter().all(|p| !p.contains("needs an L1")),
+            "{error}"
+        );
+        assert_eq!(adam_service::exit_code(&error), 78);
+        // L1 switched off, with or without an L2.
+        vars.insert(SI_MEMORY_ENV.into(), "off".into());
+        let error = parse(&vars).unwrap_err();
+        assert!(
+            error.problems.iter().any(|p| p.contains("needs an L1")),
+            "{error}"
+        );
+        vars.insert(MEMORY_URL_ENV.into(), "redis://cache:6379".into());
+        let error = parse(&vars).unwrap_err();
+        assert!(
+            error.problems.iter().all(|p| !p.contains("needs an L2")),
+            "{error}"
+        );
+        assert!(
+            error.problems.iter().any(|p| p.contains("needs an L1")),
+            "{error}"
+        );
+        // An explicit folder does not undo the switch's refusal of L1 by default, but it is a folder.
+        vars.remove(SI_MEMORY_ENV);
+        vars.insert(SI_MEMORY_DIR_ENV.into(), l1.path().display().to_string());
+        let promotion = parse(&vars).unwrap().worker.unwrap().promotion.unwrap();
+        assert_eq!(promotion.schedule, "0 */6 * * *");
+
+        // `a2a` without a URL, without a token, with both.
+        vars.insert("MEMORY_PROMOTION".into(), "a2a".into());
+        let error = parse(&vars).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("MEMORY_PROMOTION_URL")),
+            "{error}"
+        );
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("MEMORY_PROMOTION_TOKEN")),
+            "{error}"
+        );
+        assert_eq!(adam_service::exit_code(&error), 78);
+        vars.insert(
+            "MEMORY_PROMOTION_URL".into(),
+            "https://judge.example/a2a".into(),
+        );
+        vars.insert("MEMORY_PROMOTION_TOKEN".into(), "judge-token-1".into());
+        let worker = parse(&vars).unwrap().worker.unwrap();
+        let shown = format!("{worker:?}");
+        assert!(
+            !shown.contains("judge-token-1") && !shown.contains("judge.example"),
+            "{shown}"
+        );
+        assert!(
+            matches!(
+                worker.promotion.unwrap().mode,
+                adam_schedule::PromotionMode::A2a { .. }
+            ),
+            "a valid a2a configuration is read, and `serve` builds it"
+        );
+
+        vars.insert("ROLE".into(), "control-plane".into());
+        assert!(parse(&vars).unwrap().worker.is_none());
+    }
+
+    /// `MEMORY_PROMOTION_REVIEWER_*`: the built-in pass's judge is a model of its own, all or
+    /// nothing, and only when the pass is `builtin`; with none the deployment's model judges.
+    #[test]
+    fn the_promotion_reviewer_has_its_own_model_or_the_deployments() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vars = full(dir.path());
+        vars.insert(MEMORY_URL_ENV.into(), "redis://cache:6379".into());
+        vars.insert("MEMORY_PROMOTION".into(), "builtin".into());
+        let reviewer = |vars: &HashMap<String, String>| {
+            parse(vars).map(|c| c.worker.unwrap().promotion_reviewer)
+        };
+        assert!(
+            reviewer(&vars).unwrap().is_none(),
+            "the deployment's model judges"
+        );
+
+        vars.insert(
+            "MEMORY_PROMOTION_REVIEWER_MODEL".into(),
+            "judge-large".into(),
+        );
+        let error = reviewer(&vars).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("MEMORY_PROMOTION_REVIEWER_BASE_URL")),
+            "{error}"
+        );
+        assert_eq!(adam_service::exit_code(&error), 78);
+
+        vars.insert(
+            "MEMORY_PROMOTION_REVIEWER_BASE_URL".into(),
+            "https://judge.example/v1".into(),
+        );
+        vars.insert(
+            "MEMORY_PROMOTION_REVIEWER_API_KEY".into(),
+            "judge-key-1".into(),
+        );
+        let own = reviewer(&vars).unwrap().expect("a model of its own");
+        assert_eq!(own.alias, "judge-large");
+        let shown = format!("{own:?}");
+        assert!(!shown.contains("judge-key-1"), "{shown}");
+
+        // Beside `a2a` the delegate judges, so a reviewer variable is refused.
+        vars.insert("MEMORY_PROMOTION".into(), "a2a".into());
+        vars.insert(
+            "MEMORY_PROMOTION_URL".into(),
+            "https://judge.example/a2a".into(),
+        );
+        vars.insert("MEMORY_PROMOTION_TOKEN".into(), "judge-token-1".into());
+        let error = reviewer(&vars).unwrap_err();
+        assert!(
+            error
+                .problems
+                .iter()
+                .any(|p| p.contains("with a2a the delegate judges")),
+            "{error}"
+        );
+        // With the pass off nothing is read.
+        vars.remove("MEMORY_PROMOTION");
+        assert!(reviewer(&vars).unwrap().is_none());
     }
 
     /// `DEFAULT_MODEL_CONTEXT_WINDOW` is read with the model: a count of tokens, or a startup error

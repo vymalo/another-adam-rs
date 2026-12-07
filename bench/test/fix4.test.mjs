@@ -17,7 +17,7 @@ import { FakeContainers } from '../lib/containers.mjs';
 import { Ledger } from '../lib/ledger.mjs';
 import { realHarness, regradeStranded } from '../lib/run-cli.mjs';
 import { normalizeConfig } from '../lib/config.mjs';
-import { rawConfig } from './helpers.mjs';
+import { benchDocs, rawConfig } from './helpers.mjs';
 import { fixture, spec } from './runnerfix.mjs';
 import { commitFiles, initRepo } from './gitfix.mjs';
 import { tmp } from './helpers.mjs';
@@ -190,7 +190,7 @@ test('S6: CI runs the tests on Node 22 and 24, and nothing needs more than 22', 
   assert.match(yml, /\$\{\{ matrix\.node-version \}\}/);
   const pkg = JSON.parse(fs.readFileSync(path.join(here, '..', 'package.json'), 'utf8'));
   assert.equal(pkg.engines.node, '>=22');
-  assert.match(fs.readFileSync(path.join(here, '..', 'README.md'), 'utf8'), /Node 22 or later/);
+  assert.match(benchDocs(), /Node 22 or later/);
 });
 
 test('R19: the same seed and locks give the same plan after a restart, so a resume matches runs by id to the same blocks', async (t) => {

@@ -1,14 +1,15 @@
 //! [`Ctx`]: what an [`Agent`](crate::Agent) sees while it steps.
 
+use adam_cell::Cell;
 use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use adam_core::time::Timestamp;
 use futures::{StreamExt, TryStreamExt};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use adam_core::{BlobId, DynStore, JournalEntry, RunId, RunRecord, StoreError};
+use adam_core::{BlobId, DynStore, JournalEntry, RunId, RunRecord, StoreError, storable_owned};
 
 use crate::agent::{AgentError, Inbound};
 use crate::blob::BlobWriter;
@@ -18,6 +19,7 @@ use crate::clock::DynClock;
 use crate::events::{Artifact, DynEventSink, RunEvent};
 use crate::retry::RetryPolicy;
 use crate::runtime::{Runtime, RuntimeError};
+use crate::seal::{Sealer, SignatureCache, refused_entry};
 
 /// Journal name of [`Ctx::now_journaled`].
 const NOW_STEP: &str = "ctx.now";
@@ -35,7 +37,7 @@ pub struct Ctx {
     run: RunId,
     /// The journal epoch the run started on ([ADR 0076]).
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     epoch: u32,
     conversation_id: Option<String>,
     attempt: u32,
@@ -56,6 +58,9 @@ pub struct Ctx {
     cancel: CancelToken,
     emitter: Emitter,
     runtime: Runtime,
+    /// The key set and the journal's signedness, read at most once per transition: a `Ctx` spans
+    /// many steps, and a key set can be remote (see [`SignatureCache`]).
+    signatures: SignatureCache,
 }
 
 /// A cloneable, owned handle for emitting [`RunEvent`]s of one run.
@@ -70,7 +75,7 @@ pub struct Emitter {
     run: RunId,
     agent: Arc<str>,
     sink: DynEventSink,
-    artifacts: Arc<Mutex<Vec<Artifact>>>,
+    artifacts: Arc<Cell<Vec<Artifact>>>,
 }
 
 impl std::fmt::Debug for Emitter {
@@ -120,10 +125,7 @@ impl Emitter {
             let mut artifact = Artifact::new(name.clone(), mime_type.clone(), data.clone());
             artifact.file.clone_from(file);
             artifact.id.clone_from(id);
-            self.artifacts
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(artifact);
+            self.artifacts.with(|state| state.push(artifact));
         }
         self.sink.emit(self.run, &self.agent, event).await;
     }
@@ -160,7 +162,7 @@ pub(crate) struct CtxParts {
     pub run: RunId,
     /// The journal epoch the run started on ([ADR 0076]); [`Ctx::epoch`].
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub epoch: u32,
     pub agent: String,
     pub conversation_id: Option<String>,
@@ -182,7 +184,7 @@ impl Ctx {
     /// against, as the agent declared it when the run began. A transition that changes its step
     /// list may read it to keep an old run replayable.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     #[must_use]
     pub fn epoch(&self) -> u32 {
         self.epoch
@@ -206,6 +208,7 @@ impl Ctx {
             clock: p.clock,
             cancel: p.cancel,
             runtime: p.runtime,
+            signatures: SignatureCache::default(),
             emitter: Emitter {
                 run: p.run,
                 agent: Arc::from(p.agent),
@@ -222,13 +225,7 @@ impl Ctx {
             reopen: self.reopen,
             read: self.read,
             blobs: self.blobs,
-            artifacts: std::mem::take(
-                &mut *self
-                    .emitter
-                    .artifacts
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner),
-            ),
+            artifacts: self.emitter.artifacts.take(),
         }
     }
 
@@ -263,7 +260,7 @@ impl Ctx {
     /// ([`MAX_CONSECUTIVE_FAILURES`](crate::MAX_CONSECUTIVE_FAILURES)).
     ///
     /// An agent that would rather wait than fail reads it before it returns such an error
-    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
     /// decision 3: an unreachable gateway parks the run once its retries are spent).
     pub fn retries_left(&self) -> u32 {
         self.retries_left
@@ -329,7 +326,8 @@ impl Ctx {
     {
         let seq = self.seq;
         let recorded = self.recorded_at(seq, name).await?;
-        let outcome = settle(&self.store, self.run, seq, name, recorded, f).await?;
+        let sealing = Sealing::of(self.runtime.inner.sealer.as_ref(), &self.signatures);
+        let outcome = settle(&self.store, sealing, self.run, seq, name, recorded, f).await?;
         self.seq = seq + 1;
         Ok(outcome)
     }
@@ -403,6 +401,8 @@ impl Ctx {
                 name: name.clone(),
                 recorded,
                 store: self.store.clone(),
+                sealer: self.runtime.inner.sealer.clone(),
+                signatures: SignatureCache::default(),
             });
         }
         self.seq += names.len() as u64;
@@ -445,7 +445,7 @@ impl Ctx {
     }
 
     /// Race `contenders`, run at the same time, as one journaled step `name`: the first `Ok` to
-    /// finish wins ([ADR 0062](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0062-a-race-of-steps-records-its-winner.md)).
+    /// finish wins ([ADR 0062](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0062-a-race-of-steps-records-its-winner.md)).
     ///
     /// The step records the winner's index and value, `Ok((index, value))` (an `ok` entry whose
     /// payload is `[index, value]`), or, when every contender failed, their errors in contender
@@ -536,7 +536,66 @@ impl Ctx {
                 "run {} step {seq}: journal has {:?}, code asked for {name:?}",
                 self.run, entry.name
             ))),
-            other => Ok(other),
+            Some(entry) => {
+                // A replay reads the store: a signed entry that does not verify was altered there
+                // (ADR 0068 decision 4), and an unsigned one is adopted only when no entry of the
+                // run is signed (decisions 5 and 11).
+                self.check_entry(&entry).await?;
+                Ok(Some(entry))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Check the signature a journal entry carries, when the runtime signs (ADR 0068): a signed
+    /// entry must verify against the key set, and an unsigned one is adopted (decision 11, release
+    /// N) **only when no entry of the run carries a signature**. A run signed once stays signed, as
+    /// decision 5 says of turns: an entry whose signature was stripped in the store would otherwise
+    /// replay a forged payload as a legacy one.
+    async fn check_entry(&self, entry: &JournalEntry) -> Result<(), AgentError> {
+        let Some(sealer) = self.runtime.inner.sealer.as_ref() else {
+            return Ok(());
+        };
+        if entry.signature.is_none() {
+            if self.run_is_signed().await? {
+                return Err(sealed(refused_entry(
+                    self.run,
+                    entry.seq,
+                    "it is unsigned over a signed run",
+                )));
+            }
+            return Ok(());
+        }
+        let set = self
+            .signatures
+            .key_set(sealer)
+            .await
+            .map_err(|e| sealed(RuntimeError::from(e)))?;
+        Sealer::check_entry_with(set, self.run, entry).map_err(sealed)?;
+        // A signed entry that verified is the run's answer: an unsigned one later in this
+        // transition may not be adopted, and no `journal_list` is needed to say so.
+        self.signatures.remember_signed();
+        Ok(())
+    }
+
+    /// Whether any entry of the run's journal carries a signature, so an unsigned one may not be
+    /// adopted. One `journal_list` per transition, and only a transition that replays an unsigned
+    /// entry pays for it: a journal written before the feature is the only one with such entries.
+    async fn run_is_signed(&self) -> Result<bool, AgentError> {
+        if let Some(signed) = self.signatures.signed() {
+            return Ok(signed);
+        }
+        let entries = self
+            .store
+            .journal_list(self.run)
+            .await
+            .map_err(store_error)?;
+        if entries.iter().any(|entry| entry.signature.is_some()) {
+            self.signatures.remember_signed();
+            Ok(true)
+        } else {
+            self.signatures.remember_listed();
+            Ok(false)
         }
     }
 
@@ -862,10 +921,25 @@ impl Ctx {
     }
 }
 
+/// The runtime's keys and the cache a transition reads them through: `Some` when the runtime signs
+/// its journal (ADR 0068), `None` when it has no turn keys.
+#[derive(Clone, Copy)]
+struct Sealing<'a> {
+    sealer: &'a Sealer,
+    cache: &'a SignatureCache,
+}
+
+impl<'a> Sealing<'a> {
+    fn of(sealer: Option<&'a Sealer>, cache: &'a SignatureCache) -> Option<Self> {
+        sealer.map(|sealer| Self { sealer, cache })
+    }
+}
+
 /// The outcome of the step `name` at `seq`: `recorded` if the journal had it, else `f`'s, written
 /// first. If two workers race, the first recording wins and both see it.
 async fn settle<T, E, F, Fut>(
     store: &DynStore,
+    sealing: Option<Sealing<'_>>,
     run: RunId,
     seq: u64,
     name: &str,
@@ -889,12 +963,46 @@ where
                 AgentError::permanent(format!("step {name:?} result is not serializable"))
                     .with_source(e)
             })?;
-            let entry = if ok {
+            let mut entry = if ok {
                 JournalEntry::ok(seq, name, payload)
             } else {
                 JournalEntry::err(seq, name, payload)
             };
-            store.journal_put(run, entry).await.map_err(store_error)?
+            if let Some(sealing) = sealing {
+                // Sign what the store will keep: it applies `storable` before it writes (ADR 0051),
+                // and a replay verifies the entry it reads.
+                entry.payload = storable_owned(entry.payload);
+                entry.signature = Some(
+                    sealing
+                        .sealer
+                        .sign_entry(run, &entry)
+                        .await
+                        .map_err(|e| sealed(RuntimeError::from(e)))?,
+                );
+            }
+            let stored = store.journal_put(run, entry).await.map_err(store_error)?;
+            if let Some(sealing) = sealing {
+                // Another writer may have won the race, so the entry decoded is the one a replay
+                // reads: a signed one must verify wherever it came from. One that came back
+                // unsigned lost its signature in the store (a dropped column, a writer that nulled
+                // it), and a run signed once stays signed (ADR 0068 decision 5): that is `Corrupt`,
+                // never an entry to adopt.
+                if stored.signature.is_none() {
+                    return Err(sealed(refused_entry(
+                        run,
+                        stored.seq,
+                        "it is unsigned over a signed run",
+                    )));
+                }
+                sealing.cache.remember_signed();
+                let set = sealing
+                    .cache
+                    .key_set(sealing.sealer)
+                    .await
+                    .map_err(|e| sealed(RuntimeError::from(e)))?;
+                Sealer::check_entry_with(set, run, &stored).map_err(sealed)?;
+            }
+            stored
         }
     };
     decode::<T, E>(entry).map_err(|e| {
@@ -903,6 +1011,17 @@ where
         ))
         .with_source(e)
     })
+}
+
+/// A signature check's failure as the agent loop's: a `Corrupt` entry fails the run (ADR 0068
+/// decision 6), and a key set that cannot be read keeps its own class (a retry when transient).
+fn sealed(e: RuntimeError) -> AgentError {
+    match e {
+        RuntimeError::Corrupt { reason, .. } => AgentError::Store(StoreError::Corrupt(reason)),
+        other => {
+            AgentError::from_classified("the journal entry's signature could not be checked", other)
+        }
+    }
 }
 
 /// Run `contenders` at the same time, each with its own child of `parent`: the first `Ok` wins and
@@ -965,6 +1084,12 @@ pub struct ReservedStep {
     name: String,
     recorded: Option<JournalEntry>,
     store: DynStore,
+    /// The runtime's keys, so the step it records is signed and a recorded one is checked
+    /// (ADR 0068); `None`: nothing is signed or required.
+    sealer: Option<Sealer>,
+    /// What this step reads once to check a signature (its own: a reserved step runs on its own,
+    /// beside the `Ctx`).
+    signatures: SignatureCache,
 }
 
 impl std::fmt::Debug for ReservedStep {
@@ -1009,8 +1134,10 @@ impl ReservedStep {
         F: FnOnce() -> Fut + Send,
         Fut: Future<Output = Result<T, E>> + Send,
     {
+        let sealing = Sealing::of(self.sealer.as_ref(), &self.signatures);
         settle(
             &self.store,
+            sealing,
             self.run,
             self.seq,
             &self.name,
@@ -1317,12 +1444,10 @@ mod tests {
         let sink = CollectingSink::new();
         let first = ctx(&sink).await;
         let (store, run) = (first.store.clone(), first.run_id());
-        let runs = Arc::new(Mutex::new(Vec::<&str>::new()));
-        let work = |name: &'static str, runs: Arc<Mutex<Vec<&'static str>>>| {
+        let runs = Arc::new(Cell::new(Vec::<&str>::new()));
+        let work = |name: &'static str, runs: Arc<Cell<Vec<&'static str>>>| {
             move || async move {
-                runs.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(name);
+                runs.with(|state| state.push(name));
                 Ok::<u8, String>(1)
             }
         };
@@ -1358,7 +1483,7 @@ mod tests {
                 .expect("ok");
         }
         assert_eq!(
-            *runs.lock().unwrap_or_else(PoisonError::into_inner),
+            runs.get(),
             vec!["b", "a", "c"],
             "`b` ran once; the replay ran the gaps"
         );
@@ -1463,15 +1588,12 @@ mod tests {
             )
             .await
             .expect("seed");
-        let started = Arc::new(Mutex::new(Vec::<usize>::new()));
+        let started = Arc::new(Cell::new(Vec::<usize>::new()));
         let steps: Vec<(String, _)> = (0..3)
             .map(|i| {
                 let started = started.clone();
                 (format!("s{i}"), move || async move {
-                    started
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .push(i);
+                    started.with(|state| state.push(i));
                     Ok::<u8, String>(1)
                 })
             })
@@ -1482,10 +1604,7 @@ mod tests {
             "{out:?}"
         );
         assert!(
-            started
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_empty(),
+            started.read(|state| state.is_empty()),
             "no later step started after the error"
         );
     }

@@ -4,6 +4,7 @@
 
 mod common;
 
+use adam_cell::Cell;
 #[cfg(feature = "remote")]
 use std::path::Path;
 use std::sync::Arc;
@@ -194,12 +195,11 @@ fn the_catalog_follows_the_prompt_and_escapes_the_descriptions() {
     assert_eq!(info(&assembly, "coder").skills, ["alpha", "beta", "gamma"]);
     assert_eq!(
         info(&assembly, "coder").tools,
-        // The skills' tools, then the tool that runs the subagent, then the six that run one in
-        // the background.
+        // The skills' tools, then the six that start and follow the subagent (no tool is named
+        // after it: ADR 0089 slice C4).
         [
             LOAD_SKILL,
             READ_SKILL_FILE,
-            "helper",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -231,11 +231,10 @@ fn without_a_skill_there_is_no_catalog_and_no_tool() {
     let assembly = assemble(def_of(&dir), Arc::new(MockModel::new()));
     let none = info(&assembly, "coder");
     assert_eq!(without_sessions(&none.prompt), "You are the coder.");
-    // No skill tools, and no catalog; the subagent's tool stays.
+    // No skill tools, and no catalog; the session tools stay.
     assert_eq!(
         none.tools,
         [
-            "helper",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -491,7 +490,6 @@ async fn the_model_loads_a_skill_then_reads_one_of_its_files() {
         [
             LOAD_SKILL,
             READ_SKILL_FILE,
-            "helper",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -692,7 +690,6 @@ async fn preloading_everything_leaves_no_loader_and_no_catalog() {
         coder.tools,
         [
             READ_SKILL_FILE,
-            "helper",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -709,7 +706,6 @@ async fn preloading_everything_leaves_no_loader_and_no_catalog() {
         tool_names(&model.requests()[0]),
         [
             READ_SKILL_FILE,
-            "helper",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -726,7 +722,6 @@ async fn preloading_everything_leaves_no_loader_and_no_catalog() {
     assert_eq!(
         coder.tools,
         [
-            "helper",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -1113,12 +1108,12 @@ async fn the_request_prefix_holds_across_load_skill() {
 /// What a run found: one skill, `src/demo`, with one file, `notes.txt`. It keeps the calls it got.
 #[derive(Default)]
 struct Found {
-    calls: std::sync::Mutex<Vec<String>>,
+    calls: Cell<Vec<String>>,
 }
 
 impl Found {
     fn calls(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
+        self.calls.get()
     }
 }
 
@@ -1132,9 +1127,7 @@ impl RunSkills for Found {
         limit: u32,
     ) -> Result<ToolOutput, ToolError> {
         self.calls
-            .lock()
-            .unwrap()
-            .push(format!("load {name} {offset} {limit}"));
+            .with(|state| state.push(format!("load {name} {offset} {limit}")));
         Ok(match name {
             "src/demo" if offset == 1 => ToolOutput::text("Found demo.\n[end: 1 lines]"),
             "src/demo" => ToolOutput::error("`src/demo` has 1 lines: offset is past the end"),
@@ -1151,9 +1144,7 @@ impl RunSkills for Found {
         limit: u32,
     ) -> Result<ToolOutput, ToolError> {
         self.calls
-            .lock()
-            .unwrap()
-            .push(format!("read {name} {path} {offset} {limit}"));
+            .with(|state| state.push(format!("read {name} {path} {offset} {limit}")));
         Ok(match (name, path) {
             ("src/demo", "notes.txt") if offset == 1 => {
                 ToolOutput::text("Found notes.\n[end: 1 lines]")

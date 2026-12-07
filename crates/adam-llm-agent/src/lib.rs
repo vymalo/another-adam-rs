@@ -139,16 +139,20 @@
 pub mod __private;
 mod access;
 mod agent;
+mod catalog;
 mod compaction;
 mod conversation;
 mod early;
 mod events;
+mod files;
 mod fn_tool;
 mod gate;
 mod history;
 mod images;
 mod kept;
 mod metrics;
+mod model_job;
+mod model_reviewer;
 mod model_wait;
 mod order;
 pub mod paging;
@@ -161,10 +165,12 @@ mod schema;
 mod session_tools;
 mod sessions;
 mod si_memory;
+mod si_observer;
 mod signing;
 mod source;
 mod state;
 mod step_io;
+pub mod switch;
 mod text_stream;
 mod tool;
 mod toolset;
@@ -175,7 +181,7 @@ pub use access::{ToolAccess, Use, UseMode, path_scope};
 /// plugin implements and what the loop installs with [`LlmAgentBuilder::plugin`] or
 /// [`LlmAgentBuilder::hooks`].
 ///
-/// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+/// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
 pub use adam_plugin::{
     COMPACTION_BEFORE, Decision, EventHeader, EventKind, EventQueue, FlushReport, HookAction,
     HookError, HookEvent, HookLimits, HookResult, HookSet, HookedCall, HookedCompaction, HookedEnd,
@@ -194,24 +200,30 @@ pub use agent::{
     BuildError, CLOSING_TURN, DEFAULT_MAX_HISTORY_TOKENS, DEFAULT_MAX_PARALLEL, DEFAULT_WAIT_POLL,
     Limits, LlmAgent, LlmAgentBuilder, LlmStarter, MAX_INTERFACE_LANGUAGE_BYTES,
     MAX_PARALLEL_LIMIT, MAX_THINKING_CUTS, ModelBinding, NOT_APPROVABLE, NOT_ASKABLE,
-    THINKING_CUT_TURN, UNATTENDED, approval_step, approves, interface_language,
+    THINKING_CUT_TURN, UNATTENDED, UNATTENDED_URGENCY, approval_step, approves, interface_language,
     interface_language_turn, is_unattended, tool_retry_key,
 };
+/// The skills section of an agent's system prompt ([ADR 0054], slice 7): what a
+/// [`SkillCatalog`] answers and the one function that composes the prompt.
+///
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+pub use catalog::{DynSkillCatalog, SkillCatalog, system_prompt};
 pub use compaction::{
     COMPACTION_TURN, Compaction, CompactionReason, MAX_COMPACTIONS, PromptSize,
     WINDOW_MARGIN_TOKENS, summary_output_tokens,
 };
 pub use conversation::{
     ACCESS_TIER_CONTEXT_KEY, Approval, ArtifactRef, CALLER_CONTEXT_KEY, CHILD_SESSIONS_CONTEXT_KEY,
-    Conversation, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded, Loader, MAX_CARRIED_BYTES,
-    MAX_CONTEXT_BYTES, MAX_LOADED_NOTE_BYTES, MAX_PROTECTED_VALUE_BYTES, MAX_READ_IDS,
-    MAX_RECORDED_REQUESTS, MAX_REPORTED_ROUNDS, MESSAGE_KIND, MODE_CONTEXT_KEY, MODEL_CONTEXT_KEY,
-    ModelSwitch, OMITTED_MARKER_PREFIX, PER_MESSAGE_CONTEXT_KEYS, PROMPT_STATEMENT_KEY,
-    PROTECTED_CONTEXT_KEYS, PendingQuestion, PendingRemote, PendingRun, PendingSession,
-    PendingWait, REASONING_EFFORT_CONTEXT_KEY, RENDERER_OFFER_CONTEXT_KEY, Repeats,
+    Conversation, FixedSystem, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded, Loader,
+    MAX_CARRIED_BYTES, MAX_CONTEXT_BYTES, MAX_LOADED_NOTE_BYTES, MAX_PROTECTED_VALUE_BYTES,
+    MAX_READ_IDS, MAX_RECORDED_REQUESTS, MAX_REPORTED_ROUNDS, MESSAGE_KIND, MODE_CONTEXT_KEY,
+    MODEL_CONTEXT_KEY, ModelSwitch, OMITTED_MARKER_PREFIX, PER_MESSAGE_CONTEXT_KEYS,
+    PROMPT_STATEMENT_KEY, PROTECTED_CONTEXT_KEYS, PendingQuestion, PendingRemote, PendingRun,
+    PendingSession, PendingWait, REASONING_EFFORT_CONTEXT_KEY, RENDERER_OFFER_CONTEXT_KEY, Repeats,
     SESSION_TOOLS_CONTEXT_KEY, STOPPED_BY_THE_PERSON, loaded_note, user_message,
 };
 pub use events::{EmitError, RecordedEvent};
+pub use files::{FILES_KEY, MAX_INBOUND_FILES};
 pub use fn_tool::FnTool;
 #[cfg(feature = "schema")]
 pub use fn_tool::{FnToolBuilder, TypedFnToolBuilder};
@@ -231,6 +243,8 @@ pub use kept::{
     output_id_of, page_of, pointer_line, prepare, read_pointer, scrub_open_end, scrub_open_start,
     scrubbed_for_keeping, unkept_view,
 };
+pub use model_job::{DEFAULT_JOB_POLL, ModelJob};
+pub use model_reviewer::ModelReviewer;
 pub use model_wait::{
     DEFAULT_MODEL_PARK_LIMIT, MAX_MODEL_BACKOFF, MODEL_RESUME_KIND, ModelPark, ModelParking,
     ModelWait,
@@ -248,6 +262,7 @@ pub use sessions::{
     SessionTools,
 };
 pub use si_memory::{SI_MEMORY_GROUP, SI_RECALL, SI_RECORD, SiMemoryHandle, SiRecall, SiRecord};
+pub use si_observer::{SI_CHECK_EVENT, SiOutcomeObserver, emit_check_outcome, si_check_event};
 pub use source::{
     Declared, DynToolSource, Listing, MAX_SOURCE_TOOLS, SourceCtx, ToolNote, ToolSource, Withheld,
 };

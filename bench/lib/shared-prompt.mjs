@@ -6,7 +6,7 @@
 // their order. Only the two numbers a section reads from the file's own front matter (`{{max_check_cycles}}` and
 // `{{scratch_check_cycles}}`) are filled in, with the defaults the file itself gives, as adam does.
 //
-// Which sections are shared is a table (`SECTIONS`), decided by a person and recorded in bench/README.md and ADR 0048. A section the
+// Which sections are shared is a table (`SECTIONS`), decided by a person and recorded in bench/docs/the-shared-system-prompt.md and ADR 0048. A section the
 // table does not know is an error: a new revision of the pin that adds or renames a section must be decided before it is run.
 import { localGit } from './grade.mjs';
 import { HELPERS_SPAN, SPANS, applyMap } from './prompt-map.mjs';
@@ -25,6 +25,7 @@ export const SECTIONS = Object.freeze({
   'Requests that are not a code change': { shared: false, why: 'names prepare_workspace, start_scratch, share_file and the scratch project: adam-only tools and features' },
   'What the person sees': { shared: false, why: "adam's working notes, turn_output, share_file and the steps panel: a product feature OpenCode does not have" },
   Tools: { shared: false, why: "the guide to adam's own tools, by name" },
+  Windows: { shared: false, why: "adam's window tools (open, look, act, close) from the orchestrator's MCP server, which the benchmark does not give OpenCode" },
   Helpers: { shared: false, why: "adam's explorer and reviewer subagents" },
   'Access tiers': { shared: false, why: "adam's access tiers (plan, edits, auto, bypass), which the benchmark does not set" },
   'How to work': { shared: true, owner: true, why: 'how to do the task: discover the checks, small steps, verify, fix, commit and open the pull request in one call' },

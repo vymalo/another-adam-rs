@@ -24,3 +24,4 @@ adam_store_testkit::blob_conformance!(make_store);
 adam_store_testkit::body_conformance!(make_store);
 adam_store_testkit::worker_leases_conformance!(make_store);
 adam_store_testkit::activity_conformance!(make_store);
+adam_store_testkit::activity_epoch_conformance!(make_store, false);

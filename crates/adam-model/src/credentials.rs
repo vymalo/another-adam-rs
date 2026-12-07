@@ -6,8 +6,9 @@
 //! the request (its method and URL are given), or a header that names the run for an injector in front
 //! of the model, with no key at all. The client never stores what it is given and never journals it.
 //!
-//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
+//! [ADR 0058]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0058-the-models-credentials-come-from-a-provider-asked-for-each-call.md
 
+use adam_cell::Cell;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -16,7 +17,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use secrecy::{ExposeSecret, SecretString};
 
-use crate::{ModelError, PROMPT_STATEMENT_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement};
+use crate::{ModelError, PROMPT_BINDING_HEADER, PROMPT_USER_SIGNATURE_HEADER, PromptStatement};
 
 /// The call a provider is asked to authorise. Its `Debug` shows the body's length, never the body.
 #[derive(Clone, Copy)]
@@ -25,21 +26,22 @@ pub struct CredentialRequest<'a> {
     pub method: &'a str,
     /// The full URL the call goes to, query included (a proof bound to the request needs it).
     pub url: &'a str,
+    /// The `Content-Type` of the body as the caller built it (`application/json`), which a provider
+    /// that signs the body names as the type of the bytes it signs.
+    pub content_type: &'a str,
     /// `0` for the first try, `1` for the one retry after [`AfterRejection::Retry`].
     pub attempt: u32,
     /// The root run the call belongs to ([`ModelRequest::run`](crate::ModelRequest::run)), when the
     /// caller named one: what [`InjectedRun`] sends ([ADR 0067]).
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub run: Option<&'a str>,
-    /// The prompt statement and the person's envelope of the call's run
+    /// The person's envelope and its binding for the call's run
     /// ([`ModelRequest::prompt_statement`](crate::ModelRequest::prompt_statement)), when it has
-    /// them: what [`InjectedRun`] sends beside the run ([ADR 0077]). Its `Debug` holds no value.
-    ///
-    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
+    /// them: what [`InjectedRun`] sends beside the run (ADR 0104). Its `Debug` holds no value.
     pub prompt_statement: Option<&'a PromptStatement>,
     /// The exact bytes of the call's body, as they are sent: what a request signature hashes
-    /// ([`SignedRequests`](crate::SignedRequests)). Empty for a call with no body.
+    /// (a proof bound to the request). Empty for a call with no body.
     pub body: &'a [u8],
 }
 
@@ -48,6 +50,7 @@ impl fmt::Debug for CredentialRequest<'_> {
         f.debug_struct("CredentialRequest")
             .field("method", &self.method)
             .field("url", &self.url)
+            .field("content_type", &self.content_type)
             .field("attempt", &self.attempt)
             .field("run", &self.run)
             .field("prompt_statement", &self.prompt_statement)
@@ -83,7 +86,7 @@ pub enum AfterRejection {
 ///
 /// `#[non_exhaustive]`: build one with [`Refusal::new`] and the `with_` methods.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Refusal {
@@ -167,31 +170,78 @@ pub enum Park {
 /// The first wait of a park on a timer, when the endpoint says no longer one: the first step of the
 /// agent's backoff ([ADR 0067] decision 4).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const FIRST_PARK: Duration = Duration::from_secs(30);
 
 /// The longest wait of a park on a timer, whatever `Retry-After` says: 24 hours, so a wake time is
 /// always one a clock can hold and a limit on parks applies ([ADR 0067] decision 4).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const MAX_PARK: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The slug of a refusal that says the model is not allowed at all
 /// ([`ModelError::ModelLocked`] for every provider, [ADR 0067] decision 7).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const MODEL_LOCKED_SLUG: &str = "model_locked";
 
 /// The slug a refusal of status `402` reads as, whatever the gateway's problem type called it: the
 /// person's usage limit is reached for the model the call named, so a run tries another model and
 /// parks until it is woken when none is left ([ADR 0067] decision 3, amended 2026-11-25).
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const OVER_LIMIT_SLUG: &str = "over_limit";
+
+/// The gateway's code for a model whose output cannot be used (tool-call arguments that are not valid
+/// JSON): [`ModelError::OutputInvalid`], never a park and never sent again unchanged.
+pub const MODEL_OUTPUT_INVALID_SLUG: &str = "model_output_invalid";
 
 /// The headers of one call. Names are plain; values are secrets, never shown by `Debug`.
 #[derive(Default, Clone)]
-pub struct CredentialHeaders(Vec<(String, SecretString)>);
+pub struct CredentialHeaders {
+    headers: Vec<(String, SecretString)>,
+    body: Option<SignedBody>,
+}
+
+/// A body a provider sent in place of the caller's: the caller's bytes inside a signature (ADR 0109),
+/// with the `Content-Type` that says so. Its bytes are the request's, so `Debug` shows the length only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct SignedBody {
+    content_type: String,
+    bytes: Vec<u8>,
+}
+
+impl SignedBody {
+    /// `bytes`, sent as `content_type`.
+    #[must_use]
+    pub fn new(content_type: impl Into<String>, bytes: Vec<u8>) -> Self {
+        Self {
+            content_type: content_type.into(),
+            bytes,
+        }
+    }
+
+    /// The `Content-Type` of the call.
+    #[must_use]
+    pub fn content_type(&self) -> &str {
+        &self.content_type
+    }
+
+    /// The bytes to send.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl fmt::Debug for SignedBody {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SignedBody")
+            .field("content_type", &self.content_type)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
+}
 
 impl CredentialHeaders {
     /// No header: the call goes out without credentials (a local server).
@@ -213,27 +263,42 @@ impl CredentialHeaders {
     #[must_use]
     pub fn with(mut self, name: impl Into<String>, value: SecretString) -> Self {
         let name = name.into();
-        self.0.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
-        self.0.push((name, value));
+        self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+        self.headers.push((name, value));
         self
+    }
+
+    /// The same headers, and `body` sent in place of the caller's bytes with its own `Content-Type`:
+    /// a provider that signs the body returns the signed bytes (ADR 0109). The client sends exactly
+    /// these bytes, so what the provider signed is what goes out.
+    #[must_use]
+    pub fn with_body(mut self, body: SignedBody) -> Self {
+        self.body = Some(body);
+        self
+    }
+
+    /// The body to send instead of the caller's, when the provider made one.
+    #[must_use]
+    pub fn body(&self) -> Option<&SignedBody> {
+        self.body.as_ref()
     }
 
     /// The headers, in the order they were added.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &SecretString)> {
-        self.0.iter().map(|(n, v)| (n.as_str(), v))
+        self.headers.iter().map(|(n, v)| (n.as_str(), v))
     }
 
     /// Whether there is no header.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.headers.is_empty()
     }
 }
 
 impl fmt::Debug for CredentialHeaders {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.0.iter().map(|(n, _)| n))
+            .entries(self.headers.iter().map(|(n, _)| n))
             .finish()
     }
 }
@@ -260,7 +325,7 @@ pub trait ModelCredentials: Send + Sync + 'static {
     }
 
     /// The endpoint refused a call (a status of 400 or above): whether the run parks on it
-    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
+    /// ([ADR 0067](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md)
     /// decision 3). The default is [`Park::No`]: the call fails as it always has, so a wrong key is
     /// a failed task, not a run that waits for ever. Only a provider whose refusals are cured
     /// outside the run ([`InjectedRun`]) parks. Asked after [`rejected`](Self::rejected) gave up.
@@ -323,25 +388,88 @@ impl ModelCredentials for StaticBearer {
     }
 }
 
-/// `headers` and the values of `prompt`: [`PROMPT_STATEMENT_HEADER`] when it has a statement,
-/// [`PROMPT_USER_SIGNATURE_HEADER`] when it has the person's envelope, each byte for byte.
+/// A fixed key sent under a header name of the wire's choice, with fixed companions: what a wire
+/// that does not speak `Authorization: Bearer` needs. Anthropic's Messages API reads the key from
+/// `x-api-key` and wants `anthropic-version` beside it (ADR 0097): `StaticKeyHeader::new("x-api-key",
+/// key).with_header("anthropic-version", "2023-06-01")`. An empty key sends no key header (a local
+/// server) but still the companions.
+///
+/// The name is the wire's, never a person's: a call's own headers cannot name a credential
+/// ([`is_credential_header`](crate::is_credential_header)).
+#[derive(Clone)]
+pub struct StaticKeyHeader {
+    name: String,
+    key: SecretString,
+    companions: Vec<(String, String)>,
+}
+
+impl StaticKeyHeader {
+    /// A provider that always sends `key` as the header `name`.
+    #[must_use]
+    pub fn new(name: impl Into<String>, key: SecretString) -> Self {
+        Self {
+            name: name.into(),
+            key,
+            companions: Vec::new(),
+        }
+    }
+
+    /// Also send `name: value` with every call (`anthropic-version`). Not a secret, so it is shown
+    /// by `Debug`; a later header of the same name replaces an earlier one.
+    #[must_use]
+    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        let name = name.into();
+        self.companions
+            .retain(|(n, _)| !n.eq_ignore_ascii_case(&name));
+        self.companions.push((name, value.into()));
+        self
+    }
+}
+
+impl fmt::Debug for StaticKeyHeader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let set = if self.key.expose_secret().is_empty() {
+            "empty"
+        } else {
+            "[REDACTED]"
+        };
+        f.debug_struct("StaticKeyHeader")
+            .field("name", &self.name)
+            .field("key", &set)
+            .field("companions", &self.companions)
+            .finish()
+    }
+}
+
+#[async_trait]
+impl ModelCredentials for StaticKeyHeader {
+    async fn headers(&self, _call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
+        let mut headers = CredentialHeaders::none();
+        if !self.key.expose_secret().is_empty() {
+            headers = headers.with(self.name.as_str(), self.key.clone());
+        }
+        for (name, value) in &self.companions {
+            headers = headers.with(name.as_str(), SecretString::from(value.clone()));
+        }
+        Ok(headers)
+    }
+}
+
+/// `headers` and the pair of `prompt`: [`PROMPT_USER_SIGNATURE_HEADER`] and
+/// [`PROMPT_BINDING_HEADER`], each byte for byte.
 pub(crate) fn with_prompt(
-    mut headers: CredentialHeaders,
+    headers: CredentialHeaders,
     prompt: &PromptStatement,
 ) -> CredentialHeaders {
-    if let Some(statement) = prompt.statement() {
-        headers = headers.with(
-            PROMPT_STATEMENT_HEADER,
-            SecretString::from(statement.to_owned()),
-        );
-    }
-    if let Some(user) = prompt.user() {
-        headers = headers.with(
-            PROMPT_USER_SIGNATURE_HEADER,
-            SecretString::from(user.to_owned()),
-        );
-    }
     headers
+        .with(
+            PROMPT_USER_SIGNATURE_HEADER,
+            SecretString::from(prompt.user().to_owned()),
+        )
+        .with(
+            PROMPT_BINDING_HEADER,
+            SecretString::from(prompt.binding().to_owned()),
+        )
 }
 
 /// The name of the header [`InjectedRun`] sends.
@@ -352,12 +480,12 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 /// credential the run was leased and adds it upstream. The run id is an opaque capability, not a
 /// secret.
 ///
-/// A call whose run has a prompt statement ([`CredentialRequest::prompt_statement`], ADR 0077) also
-/// carries [`PROMPT_STATEMENT_HEADER`] when it has a statement and [`PROMPT_USER_SIGNATURE_HEADER`]
-/// when the person's envelope is there, each byte for byte; a run without one sends neither. Of the
-/// providers here only this one and [`SignedRequests`](crate::SignedRequests) send them: a key or a
-/// device grant alone talks to the model's own endpoint, which has no use for the person's
-/// signature.
+/// A call whose run has the person's pair ([`CredentialRequest::prompt_statement`], ADR 0104) also
+/// carries [`PROMPT_USER_SIGNATURE_HEADER`] (the envelope) and [`PROMPT_BINDING_HEADER`] (its
+/// binding, at most 1 KiB decoded), each byte for byte, on **every** call; a run without a pair sends
+/// neither, and the gateway refuses the call. A newer message's pair replaces the old one for the
+/// later calls of the run. Of the providers here only this one sends them: a key or a device grant
+/// alone talks to the model's own endpoint, which has no use for the person's signature.
 ///
 /// A call that names no run is refused with [`ModelError::InvalidRequest`] before anything is sent:
 /// there is no fallback to a key.
@@ -366,7 +494,9 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 ///
 /// | Answer | Park |
 /// |---|---|
-/// | `unauthenticated`, `run_not_bound`, `lease_expired` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)` |
+/// | `unauthenticated`, `run_not_bound`, `lease_expired`, `missing_identity`, `signature_refused` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)` |
+/// | `prompt_expired` (the envelope is older than the gateway allows) | [`Park::UntilWoken`]: the person's next signed message brings a fresh one |
+/// | `prompt_signature_invalid`, `prompt_signature_required` | [`Park::No`]: waiting does not cure a bad or missing pair |
 /// | any `402` ([`OVER_LIMIT_SLUG`], `model_locked`, or no problem document) | [`Park::UntilWoken`] |
 /// | `rate_limited`, `unavailable` | [`Park::OnTimer`] of `Retry-After`, at least [`FIRST_PARK`] and at most [`MAX_PARK`] |
 /// | none ([`ProblemType::Absent`]), on a `401` or `403` | [`Park::OnTimer`]`(`[`FIRST_PARK`]`)`, as `unauthenticated` (an edge's own denial may carry no problem body, *unverified*) |
@@ -376,7 +506,7 @@ pub const RUN_HEADER: &str = "X-Run-Id";
 /// whatever the gateway named it ([ADR 0067] decision 3, amended 2026-11-25). `model_locked` is
 /// [`ModelError::ModelLocked`], which the client gives for every provider.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 #[derive(Debug, Clone, Copy, Default)]
 pub struct InjectedRun;
 
@@ -421,8 +551,13 @@ impl ModelCredentials for InjectedRun {
             ProblemType::Unreadable => Park::No,
             _ if refusal.status == 402 => Park::UntilWoken,
             ProblemType::Slug(slug) => match slug.as_str() {
-                "unauthenticated" | "run_not_bound" | "lease_expired" => Park::OnTimer(FIRST_PARK),
-                "over_limit" => Park::UntilWoken,
+                // A gateway that checks a workload's signature calls a missing or refused one
+                // `missing_identity` or `signature_refused`: a signer that restarts or a clock that
+                // drifts heals, as an unauthenticated call does.
+                "unauthenticated" | "run_not_bound" | "lease_expired" | "missing_identity"
+                | "signature_refused" => Park::OnTimer(FIRST_PARK),
+                "over_limit" | "prompt_expired" => Park::UntilWoken,
+                "prompt_signature_invalid" | "prompt_signature_required" => Park::No,
                 "rate_limited" | "unavailable" => after_retry_after(),
                 // `model_locked` is no park (the client makes it `ModelLocked`), nor a slug it does
                 // not know.
@@ -442,7 +577,7 @@ impl ModelCredentials for InjectedRun {
 pub struct RenewingCredentials {
     current: AtomicU32,
     issued: AtomicU32,
-    rejections: std::sync::Mutex<Vec<Rejection>>,
+    rejections: Cell<Vec<Rejection>>,
 }
 
 impl RenewingCredentials {
@@ -464,10 +599,7 @@ impl RenewingCredentials {
     /// The rejections it was told about, oldest first.
     #[must_use]
     pub fn rejections(&self) -> Vec<Rejection> {
-        self.rejections
-            .lock()
-            .map(|r| r.clone())
-            .unwrap_or_default()
+        self.rejections.get()
     }
 }
 
@@ -486,9 +618,9 @@ impl ModelCredentials for RenewingCredentials {
         _call: CredentialRequest<'_>,
         rejection: &Rejection,
     ) -> AfterRejection {
-        if let Ok(mut r) = self.rejections.lock() {
+        self.rejections.with(|r| {
             r.push(rejection.clone());
-        }
+        });
         self.current.fetch_add(1, Ordering::SeqCst);
         AfterRejection::Retry
     }
@@ -506,6 +638,7 @@ mod tests {
             run: None,
             prompt_statement: None,
             body: b"",
+            content_type: "application/json",
         }
     }
 
@@ -537,13 +670,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_injector_sends_the_prompt_statement_and_the_envelope_when_the_run_has_them() {
-        let (statement, user) = ("aGVhZA.cGF5.c2ln", "dXNlcg.ZW52.c2ln");
-        let both = PromptStatement::new(statement, Some(user.to_owned())).unwrap();
+    async fn the_injector_sends_the_envelope_and_its_binding_on_every_call() {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        let binding = "hGFhYWJj";
+        let pair = PromptStatement::new(user.clone(), binding).unwrap();
+        for attempt in [0, 1] {
+            let headers = InjectedRun::new()
+                .headers(CredentialRequest {
+                    run: Some("run-root-1"),
+                    attempt,
+                    prompt_statement: Some(&pair),
+                    ..call()
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                header_pairs(&headers),
+                vec![
+                    ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
+                    ("Prompt-User-Signature".to_owned(), user.clone()),
+                    ("Prompt-Binding".to_owned(), binding.to_owned()),
+                ]
+            );
+            // No `Prompt-Statement`: the statement member is gone (ADR 0104).
+            assert!(
+                !header_pairs(&headers)
+                    .iter()
+                    .any(|(n, _)| n.eq_ignore_ascii_case("Prompt-Statement"))
+            );
+            assert!(!format!("{headers:?}").contains(binding));
+        }
+        // A newer message's pair replaces the old one: the call carries what it is given.
+        let newer_user = adam_core::turn::testkit::prompt_signature([2; 8], Some(b"q"));
+        let newer = PromptStatement::new(newer_user.clone(), "AAEC").unwrap();
         let headers = InjectedRun::new()
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
-                prompt_statement: Some(&both),
+                prompt_statement: Some(&newer),
                 ..call()
             })
             .await
@@ -552,33 +715,15 @@ mod tests {
             header_pairs(&headers),
             vec![
                 ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
-                ("Prompt-Statement".to_owned(), statement.to_owned()),
-                ("Prompt-User-Signature".to_owned(), user.to_owned()),
+                ("Prompt-User-Signature".to_owned(), newer_user),
+                ("Prompt-Binding".to_owned(), "AAEC".to_owned()),
             ]
         );
-        // No envelope: the statement alone. Neither value shows in a `Debug` of the headers.
-        let only = PromptStatement::new(statement, None).unwrap();
-        let headers = InjectedRun::new()
-            .headers(CredentialRequest {
-                run: Some("run-root-1"),
-                prompt_statement: Some(&only),
-                ..call()
-            })
-            .await
-            .unwrap();
-        assert_eq!(
-            header_pairs(&headers),
-            vec![
-                ("X-Run-Id".to_owned(), "run-root-1".to_owned()),
-                ("Prompt-Statement".to_owned(), statement.to_owned()),
-            ]
-        );
-        assert!(!format!("{headers:?}").contains(statement));
         // A key never sends them.
         let headers = StaticBearer::new(SecretString::from("k"))
             .headers(CredentialRequest {
                 run: Some("run-root-1"),
-                prompt_statement: Some(&both),
+                prompt_statement: Some(&pair),
                 ..call()
             })
             .await
@@ -671,6 +816,28 @@ mod tests {
             (refusal(503, Some("unavailable"), Some(1)), timer(30)),
             (refusal(503, Some("unavailable"), Some(90)), timer(90)),
             (refusal(403, Some("model_locked"), None), Park::No),
+            // The person's envelope (ADR 0104): an expired one waits for the next signed message; a
+            // bad or missing pair is no park, whatever the status.
+            (refusal(403, Some("prompt_expired"), None), Park::UntilWoken),
+            (
+                refusal(403, Some("prompt_expired"), Some(5)),
+                Park::UntilWoken,
+            ),
+            (
+                refusal(403, Some("prompt_signature_invalid"), None),
+                Park::No,
+            ),
+            (
+                refusal(401, Some("prompt_signature_required"), None),
+                Park::No,
+            ),
+            (
+                refusal(403, Some("prompt_signature_required"), None),
+                Park::No,
+            ),
+            // A workload signature that is missing or refused heals as `unauthenticated` does.
+            (refusal(401, Some("missing_identity"), None), timer(30)),
+            (refusal(401, Some("signature_refused"), None), timer(30)),
             // A 401 or a 403 with no slug is `unauthenticated`.
             (refusal(401, None, None), timer(30)),
             (refusal(403, None, None), timer(30)),
@@ -773,6 +940,71 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    /// ADR 0097: a wire that does not send `Authorization: Bearer` names its own key header and
+    /// its fixed companions (Anthropic: `x-api-key`, `anthropic-version`).
+    #[tokio::test]
+    async fn a_key_header_of_the_wires_choice_replaces_the_bearer() {
+        let provider = StaticKeyHeader::new("x-api-key", SecretString::from("sk-ant-test"))
+            .with_header("anthropic-version", "2023-06-01");
+        let set = provider.headers(call()).await.unwrap();
+        let got: Vec<_> = set
+            .iter()
+            .map(|(n, v)| (n.to_owned(), v.expose_secret().to_owned()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("x-api-key".to_owned(), "sk-ant-test".to_owned()),
+                ("anthropic-version".to_owned(), "2023-06-01".to_owned()),
+            ]
+        );
+        assert!(
+            set.iter()
+                .all(|(n, _)| !n.eq_ignore_ascii_case("authorization")),
+            "no bearer beside it"
+        );
+
+        // A later companion of the same name replaces the earlier; an empty key sends no key
+        // header and still the companions; a fixed key gives up after a rejection; no `Debug`
+        // shows the key.
+        let again = provider
+            .clone()
+            .with_header("Anthropic-Version", "2099-01-01");
+        let version: Vec<_> = again
+            .headers(call())
+            .await
+            .unwrap()
+            .iter()
+            .filter(|(n, _)| n.eq_ignore_ascii_case("anthropic-version"))
+            .map(|(_, v)| v.expose_secret().to_owned())
+            .collect();
+        assert_eq!(version, ["2099-01-01"]);
+        let keyless = StaticKeyHeader::new("x-api-key", SecretString::from(""))
+            .with_header("anthropic-version", "2023-06-01");
+        let names: Vec<_> = keyless
+            .headers(call())
+            .await
+            .unwrap()
+            .iter()
+            .map(|(n, _)| n.to_owned())
+            .collect();
+        assert_eq!(names, ["anthropic-version"]);
+        assert_eq!(
+            provider
+                .rejected(
+                    call(),
+                    &Rejection {
+                        status: 401,
+                        ..Rejection::default()
+                    }
+                )
+                .await,
+            AfterRejection::GiveUp
+        );
+        assert!(!format!("{provider:?}").contains("sk-ant-test"));
+        assert!(format!("{provider:?}").contains("x-api-key"));
     }
 
     #[tokio::test]

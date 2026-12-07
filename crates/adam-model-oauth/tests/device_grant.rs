@@ -2,7 +2,9 @@
 //! a 401, and a person who has not answered yet. No network needed.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -17,21 +19,22 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const CLIENT: &str = "test-tools";
 
 #[derive(Default)]
-struct Shown(Mutex<Vec<SignInCode>>, Mutex<u32>);
+struct Shown(Cell<Vec<SignInCode>>, Cell<u32>);
 
 impl SignInPrompt for Shown {
     fn show(&self, code: &SignInCode) {
-        self.0.lock().unwrap().push(code.clone());
+        self.0.with(|state| state.push(code.clone()));
     }
     fn signed_in(&self) {
-        *self.1.lock().unwrap() += 1;
+        self.1.with(|state| *state += 1);
     }
 }
 
 fn call() -> CredentialRequest<'static> {
     CredentialRequest {
         method: "POST",
-        url: "https://models.example.test/v1/chat/completions",
+        url: "https://models.example.test/v1/responses",
+        content_type: "application/json",
         attempt: 0,
         run: None,
         prompt_statement: None,
@@ -164,15 +167,11 @@ async fn it_shows_the_code_waits_for_the_person_and_answers_with_the_token() {
         "a valid token is reused"
     );
 
-    let codes = shown.0.lock().unwrap().clone();
+    let codes = shown.0.get();
     assert_eq!(codes.len(), 1);
     assert_eq!(codes[0].user_code, "ABCD-1234");
     assert_eq!(codes[0].expires_in, Duration::from_secs(600));
-    assert_eq!(
-        *shown.1.lock().unwrap(),
-        1,
-        "told once that the person signed in"
-    );
+    assert_eq!(shown.1.get(), 1, "told once that the person signed in");
     assert!(grant.is_signed_in().await);
     assert_eq!(
         requests_to(&server, "/device_authorization").await,
@@ -358,9 +357,9 @@ async fn a_server_that_is_down_leaves_the_sign_in_to_be_tried_again() {
 }
 
 #[tokio::test]
-async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
+async fn with_the_responses_client_a_401_renews_and_the_call_succeeds() {
     use adam_model::{Message, ModelClient, ModelRequest};
-    use adam_model_openai::{OpenAiCompatible, OpenAiConfig};
+    use adam_model_responses::{ResponsesClient, ResponsesConfig};
     use secrecy::SecretString;
     use wiremock::matchers::header;
 
@@ -369,7 +368,7 @@ async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
     on_refresh(&idp, "rt-1", token("at-2", "rt-2", 900)).await;
     let models = MockServer::start().await;
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .and(header("authorization", "Bearer at-1"))
         .respond_with(
             ResponseTemplate::new(401).set_body_json(json!({"error": {"message": "expired"}})),
@@ -377,16 +376,18 @@ async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
         .mount(&models)
         .await;
     Mock::given(method("POST"))
-        .and(path("/v1/chat/completions"))
+        .and(path("/v1/responses"))
         .and(header("authorization", "Bearer at-2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]
+            "status": "completed",
+            "output": [{"type": "message", "role": "assistant", "status": "completed",
+                "content": [{"type": "output_text", "text": "hello", "annotations": []}]}]
         })))
         .mount(&models)
         .await;
     let grant = grant(&idp, Arc::new(Shown::default()), Duration::from_secs(60));
     grant.start();
-    let client = OpenAiCompatible::new(OpenAiConfig::new(
+    let client = ResponsesClient::new(ResponsesConfig::new(
         format!("{}/v1", models.uri()),
         SecretString::from(""),
     ))
@@ -394,7 +395,7 @@ async fn with_the_openai_client_a_401_renews_and_the_call_succeeds() {
     .with_credentials(Arc::new(grant));
 
     let mut req = ModelRequest::new("m");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     let resp = client.complete(req).await.unwrap();
 
     assert_eq!(resp.message.text(), "hello");

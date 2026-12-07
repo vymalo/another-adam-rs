@@ -1,0 +1,132 @@
+# adam-coder: the `coder` profile of `adam-agent`
+
+Adam, the general agent of adam-rs, over A2A, run by [`adam-agent`](../../bin/adam-agent/README.md) with `ADAM_PROFILE=coder`
+(ADR 0109, decision 7; this crate is a library and has no binary of its own). It answers and explains, researches with the tools it is given, writes
+documents and files, plans before it acts on a large request, and takes a coding task to a verified pull request
+([ADR 0021](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0021-the-coder-is-adam-a-general-agent-that-can-code.md)). The crate and the image keep the name `coder`; the binary is `adam-agent`.
+
+Given "in repo X, do Y" it
+
+1. prepares a git worktree of X in the run's workspace (`adam-workspace`; a workspace holds several repositories, and
+   a task that names none starts in a **scratch project** that is published to the repository the person names later),
+2. makes the change itself, call by call (`read_file`, `write_file`, `edit_file`, `apply_patch`),
+3. runs the project's own checks, at most `MAX_CHECK_CYCLES` failing cycles (`SCRATCH_CHECK_CYCLES` in a scratch project),
+4. commits, pushes and opens a pull request, and
+5. streams progress throughout and reports the check results, the branch and the pull request as artifacts.
+
+**Requirements.** `git` 2.42 or later in the coder image (and in the `git-sandbox` container, which runs the same image):
+the snapshot a command takes scans the refs with `git for-each-ref --exclude` (2.42), and an older git makes those calls
+refuse with a message that names the version.
+
+It is durable (every model and tool step is journaled by `adam-runtime`, so a
+restarted worker replays instead of repeating a side effect) and addressable
+(an A2A 1.0 server from `adam-a2a`, backed by `adam-a2a-runtime`). By default one
+process serves A2A and runs the workers; replicas share one Postgres. `ROLE` splits
+the two halves into separate processes (see [Roles](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#roles)); a control plane
+needs no model or GitHub configuration.
+
+**The tools are moving to a library.** The file and command tools become
+[`adam-code-tools`](../../crates/adam-code-tools/README.md), behind a workspace port, in steps
+([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), decision 7). Moved so far: running a
+command (`tools::shell`), its sandbox meter (`tools::sandbox`), the tools' access scopes (`tools::access`), the
+`Redactor`, `GitAt` with the file listing (`tools::gitcli`, whose git writes and restores stay here) and the paths' confinement
+(`tools::files::confine`). These paths re-export the library, so nothing that names them changes. The first tools on the
+port are `list_files`, `find_files` and `search_files`, then `read_file` and `read_files`, then `write_file` and
+`edit_file`, then `apply_patch`: `tools::find` and `tools::files` still declare them (their descriptions are what the model reads, pinned by
+`tests/tool_specs.rs`) and `adam_code_tools::find` and `adam_code_tools::files` do them. What follows a write (the check
+epoch moved, "Run the checks again before you commit.", the note of a published scratch project) is the coder's
+`CodeWorkspace::after_write` in `src/tools/workspace.rs`, pinned by `tests/write_results.rs`. The commands have their port,
+`CommandWorkspace`, which `ToolEnv` implements in the same file (the run's environment, `CHECK_TIMEOUT_SECS` and
+`CHECK_OUTPUT_TAIL_BYTES`, the kept files): `ToolEnv::run` and what a command shows and keeps (`tools::output`) are
+`adam_code_tools::commands` and `adam_code_tools::output`. `run_command` is declared in `tools::inspect` and done by
+`adam_code_tools::inspect`, and `run` is declared in `tools::make` and done by `adam_code_tools::make`; their guard is the
+coder's `SlotGuard` (`src/tools/workspace.rs`), over the worktree's `Snapshot`, which stays in `tools::inspect`: its
+refusals (the worktree cannot be read, `HEAD` off the run's branch), its verdicts after the command (unchanged, files
+changed, undone, unreadable), the note on the commands that keep running in the slot (`refusal_note`) and the answer to a
+missing tool are `ToolEnv`'s `CommandWorkspace` methods; `ToolEnv::after_run` (the check epoch moved, the note of a
+published scratch project) follows each `run` that ran, once, before its guard is settled. `tools::gitcli::status_text`
+is `adam_code_tools::git::status_text`, re-exported. Both tools are pinned by `tests/command_results.rs`. `Redactor::from_config` is the
+coder's own trait, `RedactorFromConfig`, re-exported at the crate root.
+
+```mermaid
+sequenceDiagram
+  participant O as Orchestrator (A2A client)
+  participant S as adam-coder (A2A server)
+  participant R as Runtime + workers
+  participant M as Model (OpenAI-compatible)
+  participant W as Worktree
+  participant G as Git remote + GitHub
+  O->>S: SendStreamingMessage "in repo X, do Y"
+  S->>R: start run (task id = run id)
+  loop until the model stops
+    R->>M: next turn
+    M-->>R: tool calls
+    R->>W: prepare_workspace / read_file, write_file, apply_patch / run_checks
+    R-->>O: progress (status updates)
+  end
+  R->>G: commit_and_push (with pull_request), or open_pull_request
+  R-->>O: artifacts (checks, branch, pull_request) then completed
+```
+
+## Images
+
+With `MODEL_INPUT_MODALITIES=text,image` (off by default) `read_file` of a PNG, JPEG, GIF or WebP answers `` `shot.png` is an image (image/png, 120.0 KiB, 800×600), shown to you after this result `` and the picture follows in the history; an SVG is text and a file that is not one of the four is read as before. An image over a limit, or a source (`workspace`) the deployment does not send, is a line (or the binary notice) and never an error. The bytes are `<WORKSPACE_ROOT>/images/<scope>/<sha256>.<ext>` per conversation (`FileImages`, `src/images.rs`: private, no link followed, 64 MiB a scope, **the hash checked on the first read of a file in a process**: a file changed after that is not re-read, the checked bytes are sent), never in the journal or the state after the first step; keeping an image replaces a file planted under its name that would be refused at load (the check and the write are made one at a time in a process, so two worker processes on one volume may each overshoot a scope by one image, as for kept output); the run that keeps images in a scope notes itself in it (`owner`), and the janitor sweeps scopes on their own: one whose conversation has an open run stays whatever `SCRATCH_IDLE_DAYS` is (`0` included), an idle one goes with or without a workspace, and one nobody can place goes after 30 days (`IMAGE_SCOPE_BACKSTOP`). `without_untrusted` drops the lines the system adds about a picture, a file or a link (`is_system_line`), so they name no repository and answer no form. `Sweep` gains the field `images`. **An image is not scrubbed** ([Secrets](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/coder-agent.md#secrets)). Tests: `read_file_of_a_png_is_an_image_for_a_seeing_model`, `a_rewritten_image_file_is_refused_by_its_hash`, `file_images_conformance`, `images_go_with_an_idle_conversation`.
+
+## Signing
+
+The `coder` profile of `adam-agent` signs as every profile does (ADR 0109): with `LEAF_SOURCE` set, the process holds
+a leaf of its own in memory, `/readyz` follows it, and `MODEL_AUTH=leaf` signs each model call in process
+([the settings and the wire](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-processs-own-leaf-and-the-signature-of-a-model-call)).
+The binary exits 78 on any `TURN_*` or `RUN_CERT_*` setting (env, or `signing.turn.*` and `run_cert.*` in the file),
+naming it. Every model call also carries the person's `Prompt-User-Signature` and `Prompt-Binding` from the message's
+`prompt-statement/v1` entry
+([the calls](../../docs/reference/environment/04-a2a-features-signing-traces-and-notifications.md#the-persons-signature)).
+`tests/config_table.rs` proves the refusal on every role (`a_retired_signing_setting_is_refused_on_every_role`).
+
+## Errors
+
+The library errors it composes are classified (see
+[`adam-error`](../../crates/adam-error/README.md)); this crate adds `ConfigError`
+(`Invalid`: the same environment never works; it lists every problem and never
+a secret). A component of the process that stops while still needed (the server
+or the workers) is an `adam_host::HostError`, which names the component and is
+`Internal`.
+
+A failure ends the process with one structured log line, `adam-coder failed`
+(JSON on stdout, fields `error`, the whole scrubbed cause chain, and `code`),
+and nothing on stderr. The exit code (`src/exit.rs`, `exit_code`) comes from
+walking the `anyhow` chain from the outside in and taking the first match (the walk is
+`adam_service::exit_code_with`, which knows the errors of the service; `src/exit.rs` adds the coder's own, a
+workspace, the agent files and their assembly):
+
+| Exit code | Meaning | Root cause |
+|---|---|---|
+| 0 | clean shutdown after SIGTERM or Ctrl-C | not an error |
+| 78 (`EX_CONFIG`) | configuration; do not restart | `ConfigError`, or an `Invalid` `StoreError`, `OpenAiConfigError`, `WorkspaceError` or `RuntimeError` |
+| 69 (`EX_UNAVAILABLE`) | a dependency is unreachable; restart later | a `Transient`, `RateLimited` or `Conflict` one of those, such as Postgres at boot |
+| 71 (`EX_OSERR`) | the OS refused something | an `io::Error` with no typed error above it: a listener that cannot bind |
+| 70 (`EX_SOFTWARE`) | internal | `HostError` (a component stopped, panicked or ended before shutdown, whatever its own cause), a panicked task, or a `Corrupt` or `Internal` typed error (including `OpenAiConfigError::Client`) |
+| 1 | anything else | for example `NotFound`, `Rejected`, `Unauthenticated` (a bad `GITHUB_TOKEN`, or a refused App) or an untyped error |
+
+The typed errors it looks for are `StoreError`, `OpenAiConfigError`,
+`WorkspaceError`, `RuntimeError`, `HostError`, `AgentFilesError` and the assembly's (including an MCP server
+that is down: 69). Because the walk goes
+outside in, an unreachable Postgres is 69 although an `io::Error` is at the
+bottom of its chain. The values are BSD `sysexits.h`'s, *unverified* (from
+memory).
+
+At run time, tool failures are flattened once where they cross to the model:
+a `WorkspaceError` or `AcpError` becomes `ToolError::Transient` when
+`is_retryable()` and `ToolError::Permanent` otherwise, with the chain printed
+once (`adam_error::report`) and then scrubbed.
+
+## More
+
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md):
+
+- [Tools](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#tools)
+- [Configuration](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#configuration)
+- [Export](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#export)
+- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#tests)
+- [Live smoke test (manual, not run in CI)](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#live-smoke-test-manual-not-run-in-ci)
+- [Configuration file](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/bin/adam-coder/README.md#configuration-file)

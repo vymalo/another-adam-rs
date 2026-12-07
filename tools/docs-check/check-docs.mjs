@@ -15,9 +15,14 @@
 //      records (docs/decisions, docs/reviews) cites a `path:line`, and
 //   7. every extension URI the card builder can list (the `*EXTENSION*` constants of
 //      crates/adam-a2a/src/extensions.rs, and any extension URI written as a literal in a non-test
-//      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page.
+//      Rust source) has a table row in docs/reference/extensions.md, and the constants in its agent page, and
+//   8. CLAUDE.md is within the context budget (ADR 0100): the aa-context-budget skill's script, `--strict`.
+//   9. every Markdown page is at most 2,400 words (`wc -w`), a ten-minute read (the owner, 2026-12-03). Not counted:
+//      changelogs, licences, the bench's task statements, the fixtures of tests, and the files named in NOT_PAGES,
+//      each with its reason.
 // Usage (from the repo root):  npm --prefix tools/docs-check ci && node tools/docs-check/check-docs.mjs
 // Exits 1 on any failure, listing file:line for each.
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { JSDOM } from 'jsdom';
@@ -306,7 +311,38 @@ if (fs.existsSync(path.join(root, extensionsFile))) {
   }
 }
 
-console.log(`${diagrams} diagrams, ${links} relative links, ${crates} crate READMEs, ${skills} first-party skills (${skillPaths} cited paths), ${pairs} people/agent page pairs checked, ${extensionUris} extension URIs`);
+// Rule 8: the agent guide loads on every turn, so it stays within the budget of the aa-context-budget skill.
+const budgetScript = path.join('.agents', 'skills', 'aa-context-budget', 'scripts', 'context-budget.mjs');
+if (!fs.existsSync(path.join(root, budgetScript))) {
+  failures.push(`${budgetScript}: missing (install the AA-SSDLC skills: npx skills add vaam-apps/aa-ssdlc)`);
+} else {
+  const budget = spawnSync(process.execPath, [budgetScript, '--strict'], { cwd: root, encoding: 'utf8' });
+  if (budget.status !== 0) failures.push(`context budget:\n${(budget.stdout + budget.stderr).trim()}`);
+}
+
+// Rule 9: a page is a ten-minute read at most. A file listed in NOT_PAGES is Markdown that no person reads as a page.
+const MAX_WORDS = 2400;
+const NOT_PAGES = new Map([
+  [
+    'crates/adam-coder/agent/instructions.md',
+    "the coder's runtime system prompt (its agent folder's instructions): the binary and bench/lib/shared-prompt.mjs read it, no person reads it as a page",
+  ],
+]);
+const notAPage = (rel) =>
+  NOT_PAGES.has(rel) ||
+  /(^|\/)(CHANGELOG|LICEN[CS]E)[^/]*$/.test(rel) ||
+  /^bench\/tasks\//.test(rel) ||
+  /(^|\/)(fixtures?|golden|seed)\//.test(rel);
+let pagesCounted = 0;
+for (const file of markdownFiles(root)) {
+  const rel = path.relative(root, file).split(path.sep).join('/');
+  if (notAPage(rel)) continue;
+  pagesCounted++;
+  const count = fs.readFileSync(file, 'utf8').split(/\s+/).filter(Boolean).length;
+  if (count > MAX_WORDS) failures.push(`${rel}: ${count} words, over ${MAX_WORDS}: split it, or move the long form out (.agents/docs/how-to/write-these-docs.md)`);
+}
+
+console.log(`${diagrams} diagrams, ${links} relative links, ${crates} crate READMEs, ${skills} first-party skills (${skillPaths} cited paths), ${pairs} people/agent page pairs checked, ${extensionUris} extension URIs, ${pagesCounted} pages within ${MAX_WORDS} words`);
 if (failures.length) {
   console.error(failures.join('\n'));
   console.error(`${failures.length} problem(s)`);

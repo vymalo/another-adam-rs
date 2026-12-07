@@ -9,6 +9,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [features]
+# ADR 0095, T1 and T3: the property, concurrency and fault suites against the reference model (`tests/stronger_*.rs`). Off by default.
+stronger = ["adam-store-testkit/stronger", "memory", "adam-memory-testkit/stronger"]
 # The L2 `Memory` port over MongoDB (ADR 0081 decisions 4, 5 and 10). Off by default: a run store
 # does not need it.
 memory = ["dep:adam-memory"]
@@ -20,11 +22,12 @@ adam-error.workspace = true
 async-trait.workspace = true
 futures.workspace = true
 jiff.workspace = true
-mongodb = { version = "3.9", features = ["sync"] }
+mongodb.workspace = true
 serde_json.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 proptest.workspace = true
 adam-store-testkit.workspace = true
 # The L2 conformance suite of `tests/memory.rs` (feature `memory`).
@@ -35,7 +38,35 @@ tokio.workspace = true
 # target is skipped without it rather than compiled and failing (`clippy --all-targets` builds every
 # test target, whatever the features).
 [[test]]
+name = "stronger_properties"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_memory"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_races"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_faults"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_proxy_faults"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_kills"
+required-features = ["stronger"]
+
+[[test]]
 name = "memory"
+required-features = ["memory"]
+
+[[test]]
+name = "memory_baseline"
 required-features = ["memory"]
 
 [lints]

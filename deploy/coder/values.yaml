@@ -7,7 +7,7 @@ image:
   # Bumped on every green build of main by .github/workflows/coder.yml
   # (`sha-<first 7 of the commit>`). A plain key so the workflow can edit it.
   # sha-0000000 is the placeholder that exists before the first build.
-  tag: sha-024ba0f
+  tag: sha-387e233
   pullPolicy: IfNotPresent
 
 # The image package may be private; name a pull secret here if so.
@@ -40,9 +40,18 @@ front:
 # (affinity, isolated) never scale the workers in: a run owned by a removed pod is stranded.
 replicaCount: 1
 
-# Environment of the binary (see bin/adam-coder/src/config.rs). Secrets are
+# Environment of the binary (see crates/adam-coder/src/config.rs). Secrets are
 # not here: they come from the ExternalSecret below.
 config:
+  # The A2A bindings the agent serves (A2A_BINDINGS, adam ADR 0108 amended 2026-12-06): `signed`, its own API on /rpc on the compact
+  # signed wire (needs `verify.enabled`, which needs `signed`), and `standard`, JSON-RPC at `POST /` and HTTP+JSON behind the bearer
+  # token of A2A_BEARER_TOKENS for callers that are not ours. Any of them, both or none, each independent of the other; the card lists
+  # exactly the interfaces served. Empty by default: none.
+  a2aBindings: []
+  # The `schedules/v1` extension (A2A_SCHEDULES): a caller creates, lists and deletes schedules of their own, and each firing is a
+  # task of that caller's. Off by default: the card lists nothing and the calls are refused. The limits are
+  # A2A_SCHEDULES_MAX_PER_CALLER, A2A_SCHEDULES_MIN_INTERVAL_SECS and A2A_SCHEDULES_MAX_PROMPT_BYTES, set through extraEnv.
+  a2aSchedules: false
   # What the process runs: all, control-plane or worker (ROLE). Empty leaves ROLE
   # unset, and the binary runs `all`: the A2A server and the workers in one
   # process. With topology=combined a role other than `all` only changes what
@@ -66,12 +75,13 @@ config:
   # The URL is not a credential and still shows in the pod's environment and the startup log.
   modelBaseUrlFromSecret: false
   # MODEL_AUTH: how the workers authenticate to the model. Empty (default): nothing is rendered, and the
-  # binary's own default, `key`, sends MODEL_API_KEY. `key` renders it explicitly; `device` signs in to an
+  # binary's own default sends MODEL_API_KEY (`key`), or signs with the leaf when `leaf.enabled`. `key` renders it explicitly; `device` signs in to an
   # OAuth 2.0 issuer with the device grant, and MODEL_OAUTH_ISSUER, MODEL_OAUTH_CLIENT_ID and
   # MODEL_OAUTH_SCOPE come from config.extraEnv (the chart has no value for them; the first two are
   # required on the workers, and the chart refuses `device` without them); `injector` (ADR 0067) sends X-Run-Id
   # and no Authorization, for an injector in front of the model that adds the run's credential, and, on the
-  # workers, refuses any MODEL_OAUTH_* beside it (exit 78). With `device` or `injector`, MODEL_API_KEY must be
+  # workers, refuses any MODEL_OAUTH_* beside it (exit 78); `leaf` (ADR 0109) signs each call with the process's own
+  # leaf and needs `leaf.enabled`. With `device`, `injector` or `leaf`, MODEL_API_KEY must be
   # empty: the ExternalSecret still creates the key, so set that property's value in AWS to an empty string
   # (the chart cannot read it; NOTES.txt says so). MODEL_CA_FILE is not modelled yet (ADR 0067 decision 9: the
   # first cut is plain HTTP). Roles that run workers only; a control plane renders none.
@@ -79,6 +89,21 @@ config:
   # Model alias of the agent. (config.opencodeModel, the second alias of the coder's OpenCode, is gone with
   # OpenCode, ADR 0038: a value left in a values file changes no manifest, and NOTES.txt says it is ignored.)
   model: "coder"
+  # MODEL_WIRE (ADR 0097): the protocol the gateway is spoken to in: `responses` (POST /responses), `chat`
+  # (POST /chat/completions) or `anthropic` (Anthropic Messages: POST <modelBaseUrl>/messages, so the base URL
+  # carries the gateway's prefix, e.g. https://gw.example.com/anthropic/v1). Empty (default): nothing
+  # is rendered and the binary's own default applies, which is `responses` since the release that made it
+  # the default (BREAKING for a gateway that only speaks Chat Completions: set `chat` before upgrading).
+  # A setting that only fits the chat wire (modelEchoReasoning, a profile's thinking_budget, a chat-only
+  # member of modelExtraBody) exits 78 on another wire. Roles that run workers only.
+  modelWire: ""
+  # MODEL_ANTHROPIC_AUTH: how the key is sent on the `anthropic` wire: `x-api-key` (the binary's default) or
+  # `bearer` (a gateway that takes Authorization: Bearer in front of Messages). Empty (default): nothing is
+  # rendered. Needs modelWire: anthropic (the process exits 78 on another wire). Roles that run workers only.
+  modelAnthropicAuth: ""
+  # MODEL_ANTHROPIC_VERSION: the anthropic-version header on the `anthropic` wire. Empty (default): nothing is
+  # rendered and the binary's 2023-06-01 applies. Needs modelWire: anthropic. Roles that run workers only.
+  modelAnthropicVersion: ""
   # MODEL_EXTRA_BODY: a JSON object merged into every chat-completions request, to make a gateway or a
   # model emit its reasoning (the chat shows it as a collapsed "Thinking" block). NOT a secret: it
   # is a value of the chart and shows in the pod's environment. A map (rendered as JSON) or a JSON
@@ -99,6 +124,39 @@ config:
   # Each call's usage report says it, so a screen shows how full the context is. null (default): reports
   # carry the profile's window, or none. Roles that run workers only.
   modelContextWindow: null
+  # The urgency settings (ADR 0098): what a model call may wait for, and the provider mechanisms that make it
+  # cheaper. ALL are empty (null) by default and then nothing is rendered: the binary's own defaults apply and the
+  # default render does not change. Each is rendered as its MODEL_* key of adam.yaml only when set; the chart refuses
+  # what the binary would refuse (exit 78: an unknown word, a time out of range, a tier budget without a tier, a batch
+  # on the chat wire) and refuses the same variable in config.extraEnv. Roles that run workers only.
+  # MODEL_URGENCY_CEILING: the laziest urgency a call may have: `interactive`, `deferred` or `bulk` (binary: bulk).
+  modelUrgencyCeiling: ""
+  # MODEL_URGENCY_FALLBACK: `nearest` (default) or `fail`, when the client cannot serve the urgency asked for.
+  modelUrgencyFallback: ""
+  # MODEL_URGENCY_DEFERRED_ORDER: `tier-first` (default) or `off-peak-first`, with both a tier and peak hours on.
+  modelUrgencyDeferredOrder: ""
+  # MODEL_URGENCY_RETENTION: `allow` (default) or `forbid` (never use a mechanism that keeps data at the provider).
+  modelUrgencyRetention: ""
+  # MODEL_BACKGROUND_WINDOW: `off` (default), `soonest`, `2h` or `8h`: background responses, on the responses wire.
+  modelBackgroundWindow: ""
+  # MODEL_BATCH: true serves `bulk` calls by the provider's batch API (responses or anthropic wire; the data stays at
+  # the provider for days). null (default): nothing rendered, the binary's false. false is rendered as false.
+  modelBatch: null
+  # MODEL_SERVICE_TIER: `flex` (DeepInfra) or `spot` (Fireworks), for deferred calls; the chat wire only.
+  modelServiceTier: ""
+  # MODEL_TIER_BUDGET_RETRIES (0 to 10), _BACKOFF (1ms to 5m, e.g. 2s) and _MAX_WAIT (1ms to 10m, e.g. 30s): the
+  # budget of a tier call; each needs modelServiceTier (or MODEL_SERVICE_TIER in extraEnv).
+  modelTierBudgetRetries: null
+  modelTierBudgetBackoff: ""
+  modelTierBudgetMaxWait: ""
+  # MODEL_JOB_MAX_WAIT: the most a run waits on one provider job: whole seconds or a number with s, m, h or d, from
+  # 60s to 30d. Needs modelBatch or modelBackgroundWindow.
+  modelJobMaxWait: ""
+  # MODEL_PEAK_HOURS: `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`, e.g.
+  # `Mon-Fri 01:00-04:00,06:00-10:00 UTC`. A deferred call waits for the peak to end. Empty: no off-peak mechanism.
+  modelPeakHours: ""
+  # MODEL_PROVIDER: `deepinfra`, `openrouter` or `together`: holds the client to what that provider offers.
+  modelProvider: ""
   # The per-model profiles (ADR 0063 and ADR 0064), one JSON file the workers read at startup
   # (MODEL_ALIASES_FILE): per model id, the reasoning levels it takes and how they are sent
   # (`reasoningEfforts`, `reasoningWire`, `reasoningBudgets`, `reasoningEffort`), its output cap
@@ -168,6 +226,49 @@ config:
   # no file, no variable. A name the agent already declares, or an address its workspace policy
   # refuses, stops the coder at startup (exit 78). Roles that run workers only.
   references: []
+  # The coder's memory (ADR 0081). All of it empty by default: nothing is rendered, and the binary's own
+  # defaults apply (SI_MEMORY on; with no folder the self-improvement memory still runs, in the binary's default
+  # state directory: the container's own filesystem, kept as long as the container is. If that is read-only: one
+  # warning, and runs go on without it).
+  # SI_MEMORY: the deployment's ceiling on the self-improvement memory, `on` or `off`. Empty: not set (on).
+  # `off` turns it off whatever the agent's own `si_memory:` key says. Roles that run workers only.
+  siMemory: ""
+  # SI_MEMORY_DIR: the folder L1 keeps its problems in (an absolute path). Setting it mounts a volume there:
+  # the claim `siMemoryClaim` names, else an emptyDir, which lives as long as the pod does. Empty: L1 is in the
+  # binary's default state directory (see above), with no volume of its own.
+  siMemoryDir: ""
+  # An existing PersistentVolumeClaim for `siMemoryDir`, to keep the memory across pods. The volume is read and
+  # written by the one pod that mounts it: an agent is a single main process and locks its memory folder, so the
+  # chart refuses a claim with replicaCount > 1. Empty: an emptyDir (one per pod).
+  siMemoryClaim: ""
+  memory:
+    # MEMORY_URL, the deployment's L2 store, from a Secret you made (never a literal: the URL may carry a
+    # password). The key holds a `postgres://`, `mongodb://` or `redis://`/`rediss://` URL. Both empty: no L2, and L1 alone works.
+    # Approved lessons also follow a prepared repository's AGENTS.md. Roles that run workers only.
+    urlSecret:
+      name: ""
+      key: ""
+  # The promotion pass between L1 and L2 (adam ADR 0096): a scheduled run that sends L1's problems to L2 as
+  # evidence and records the approved ones as lessons. Empty `mode` (the default) renders nothing, and the binary's
+  # default is `off`. Roles that run workers only. `builtin` and `a2a` need config.memory.urlSecret (the L2) and
+  # config.siMemoryDir (the L1), or the coder stops at startup (exit 78). The coder builds the pass and schedules
+  # it. Its evidence goes in the L2 store (`config.memory.urlSecret`), so the evidence of several pods can agree on a
+  # candidate under the default policy of two L1 scopes.
+  memoryPromotion:
+    # MEMORY_PROMOTION: `off`, `builtin` or `a2a`. Empty: not set (off).
+    mode: ""
+    # MEMORY_PROMOTION_SCHEDULE: a five-field cron expression, in UTC. Empty: the binary's default, `0 */6 * * *`
+    # (every six hours).
+    schedule: ""
+    # MEMORY_PROMOTION_URL: the delegate's A2A endpoint (`a2a` only): `https`, or `http` on a loopback host.
+    url: ""
+    # MEMORY_PROMOTION_TOKEN: the delegate's bearer token, from a Secret you made (never a literal). `a2a` only; both
+    # name and key, or neither.
+    tokenSecret:
+      name: ""
+      key: ""
+    # MEMORY_PROMOTION_TIMEOUT: how long one pass may take (`30s`, `10m`, `1h30m`). Empty: the binary's default, 10 minutes.
+    timeout: ""
   # Failed run_checks after which the agent must stop and report.
   maxCheckCycles: 3
   # Time limit of one run_checks command, in seconds.
@@ -202,6 +303,55 @@ otel:
   serviceName: ""
 
 # The access tiers a person may pick for each message (access-tier/v1, ADR 0036). Every role.
+# The process's own signing leaf (adam ADR 0109). Off by default, so a render without it does not move. On: the pod
+# projects a service-account token for the issuer (audience `leaf.audience`, 600 s, rotated by the kubelet) at
+# /var/run/secrets/another/issuer/token, the coder gets LEAF_SOURCE=issuer, LEAF_ISSUER_URL, LEAF_ISSUER_AUDIENCE and
+# LEAF_TOKEN_PATH, makes its key in memory, asks the issuer for a leaf, and signs its model calls with it
+# (MODEL_AUTH=leaf, the binary's default with a leaf source). Readiness follows the leaf: the readiness probe is
+# GET /readyz, which is 503 until the first leaf and again when the last one ended; liveness and startup stay on
+# /healthz. With the leaf, MODEL_API_KEY must be empty (set that property's value in AWS to an empty string) unless
+# config.modelAuth=key, and the injector and the device grant are other modes. automountServiceAccountToken stays
+# false: the projected token is a volume of its own, mounted in the coder container alone.
+leaf:
+  enabled: false
+  # The issuer's in-cluster address, an absolute http or https URL. Required when enabled: the chart names no default.
+  issuerUrl: ""
+  # The issuer's name, the audience of the projected token.
+  audience: another-idp
+
+# The check of a call on /rpc (adam ADR 0108): the procedures of the A2A schema on the compact signed wire. Off by default, so a
+# render without it does not move and the agent serves no /rpc. On: every role that serves A2A reads the identity provider's
+# sealed records and deny lists from its Redis (VERIFY_REDIS_URL, from the Secret `redisUrlSecret` names, never a literal) and
+# writes only its own replay claims and counters, under `replayPrefix`. The Redis user of the pod needs read on `recordsPrefix` and
+# write on `replayPrefix`.
+verify:
+  enabled: false
+  # The Secret and the key that hold VERIFY_REDIS_URL (redis:// or rediss://). Both are required when enabled.
+  redisUrlSecret:
+    name: ""
+    key: ""
+  # The identity provider's Ed25519 public key that seals the records (VERIFY_IDP_KEY): 32 bytes in base64url; up to four,
+  # comma-separated, while the identity provider rotates. A public key, so a value. Required when enabled.
+  idpKey: ""
+  # VERIFY_REDIS_CLUSTER: the URL is a seed node of a Redis cluster.
+  cluster: false
+  # VERIFY_REDIS_CA_FILE: a path in the pod, for a rediss:// server under a private CA. Empty: none.
+  caFile: ""
+  # VERIFY_RECORDS_PREFIX: where the identity provider writes. Empty: the binary's `edge:`.
+  recordsPrefix: ""
+  # VERIFY_REPLAY_PREFIX: where this pod writes. Empty: the binary's `agent:<name>:`.
+  replayPrefix: ""
+
+# Who the user of a call on /rpc is (adam ADR 0110). Only with verify.enabled.
+identity:
+  # IDENTITY_MODE: `stamp` (the orchestrator's signed stamp) or `envelope` (the person's own envelope). Empty: the binary's `stamp`.
+  mode: ""
+  # IDENTITY_PROMPT_AUDIENCE: the origin the person's device signed for. Required with mode `envelope`.
+  promptAudience: ""
+  # IDENTITY_AGENT_NAMES: the names an envelope's binding may carry as its agent, a comma-separated string: the id the
+  # orchestrator knows this agent by. Empty: the card's name.
+  agentNames: ""
+
 accessTiers:
   # The highest tier the deployment allows (MAX_ACCESS_TIER): plan, edits, auto or bypass. The card
   # lists the tiers up to it, a message that names a higher one is refused, and the tools check it
@@ -357,6 +507,12 @@ githubMcp:
 # missing in AWS fails the whole ExternalSecret sync, a key missing from the Secret keeps new pods in
 # CreateContainerConfigError, and an empty value is refused by the binary).
 mcp:
+  # The private CA the MCP servers and the thread-tools endpoint present (adam MCP_CA_FILE, beside the default roots): a key of a
+  # ConfigMap of the release's namespace, mounted read-only at /etc/adam/ca/<key>. Empty `name`: nothing is mounted and
+  # MCP_CA_FILE is not set. Public certificate only, never a key.
+  caConfigMap:
+    name: ""
+    key: ca.pem
   # Our web search server (Brave behind our own MCP pod, deployed by the another-agentic-system
   # chart). On when `url` is set; empty (default) is off. The Service of that release, in cluster, for
   # example http://<service>.<namespace>.svc.cluster.local:<port>/mcp.
@@ -693,35 +849,30 @@ database:
   storage:
     size: 5Gi
     storageClass: longhorn
+  # The database behind a pooler (adam ADR 0092). DATABASE_URL may name a PgBouncer or CloudNativePG
+  # Pooler in transaction mode (PgBouncer 1.21 or later with max_prepared_statements > 0, because the
+  # store prepares its statements). What a transaction-mode pooler cannot carry (the migration's
+  # session advisory lock and the notification listener's LISTEN) uses the database itself: name the
+  # Secret that holds its URL here. Empty: DATABASE_URL, which is right without a pooler. The URL
+  # must differ from DATABASE_URL.
+  directUrlSecret:
+    name: ""
+    key: uri
+  # The process's pool and its statement timeout, each written as an environment variable only when
+  # set (null: the coder's own default, shown). `0` is a value where it says so. Per process: a
+  # deployment of N pods opens up to N times maxConnections.
+  statementTimeoutMs: null   # ADAM_DATABASE_STATEMENT_TIMEOUT_MS: 0 (none) to 86400000, per transaction (SET LOCAL). Default 0
+  pool:
+    maxConnections: null     # 2 to 65535. Default 16
+    minConnections: null     # 0 to maxConnections: connections kept open while idle. Default 0
+    acquireTimeoutMs: null   # 1 to 2592000000: how long a request waits for a connection. Default 30000
+    idleTimeoutMs: null      # 0 (never) to 2592000000: an idle connection above the minimum is closed. Default 0
+    maxLifetimeMs: null      # 0 (never) to 2592000000: a connection is replaced after this. Default 0
   # Backups are out of scope for the MVP: losing this database loses the run
   # ledger (running and finished runs), not the pushed branches or the pull
   # requests. Known risk.
 
 # Secret values come from AWS Secrets Manager through External Secrets.
-# The turn key (adam ADR 0068): every role signs a run's history with it. On when
-# externalSecrets.properties.turnSigningKey names the AWS property that holds the key: a PKCS#8 PEM
-# Ed25519 private key (`openssl genpkey -algorithm ed25519`). The ExternalSecret copies it into the
-# Secret as TURN_SIGNING_KEY.pem, and the chart mounts it read-only at /var/run/secrets/turn-signing
-# and sets TURN_SIGNING_KEY_FILE. The chart never carries the key itself, and the key is read at
-# startup, so a rotation is a rollout of every role.
-turnSigning:
-  # The `kid` of the signature (TURN_SIGNING_KEY_ID): the key's vault reference,
-  # `vault:<name>#v<n>`. Empty: the key's RFC 7638 thumbprint. With `#v<n>` above 1, the verify set
-  # must name every earlier version, 1 to n-1, or the process refuses to start.
-  keyId: ""
-  # Generate the key **in the cluster** and push it to AWS instead of pulling one a person made
-  # (the owner's `cluster-generated-secrets` convention): a one-shot Job writes a PKCS#8 PEM Ed25519
-  # key into a Secret the release owns, and a PushSecret copies it to `externalSecrets.key` under
-  # `externalSecrets.properties.turnSigningKey`. Off (default): the chart reads the key from that
-  # property, as before, and the render does not move.
-  generate:
-    enabled: false
-    # The AWS property the generated key is **pushed** to, under `externalSecrets.key` — the destination, not
-    # `externalSecrets.properties.turnSigningKey`, which is the one a person fills and the chart pulls.
-    property: turn_signing_key
-    # The image of the one-shot Job: it needs `openssl` and `kubectl`. Pin it by digest in production.
-    image: "bitnami/kubectl:1.33"
-
 externalSecrets:
   enabled: true
   apiVersion: external-secrets.io/v1
@@ -743,15 +894,6 @@ externalSecrets:
     githubToken: adam_coder_github_token
     # Comma-separated bearer tokens the A2A server accepts.
     a2aBearerTokens: adam_coder_a2a_bearer_tokens
-    # The turn key (adam ADR 0068): a PKCS#8 PEM Ed25519 private key, copied into the Secret as
-    # TURN_SIGNING_KEY.pem and mounted as a file. Empty (default): no turn key, and the chart renders
-    # nothing of it. Set the AWS property before turning it on: a missing property fails the whole
-    # ExternalSecret sync. Read by every role, unlike the model key.
-    turnSigningKey: ""
-    # A JWKS of the public keys of earlier versions and their `revoked` list (TURN_VERIFY_KEYS_FILE),
-    # copied as TURN_VERIFY_KEYS.json. Empty (default): only the signing key's own public key is
-    # accepted, which is right until the key rotates.
-    turnVerifyKeys: ""
     # The tokens of the extra MCP servers (mcp.* above), read only by the roles that run workers and
     # only when that server is on. Found under the same `key` as the others: a deployment that turns
     # them on sets `key` to the AWS secret that holds all of them.

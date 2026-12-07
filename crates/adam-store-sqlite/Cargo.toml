@@ -8,20 +8,37 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# ADR 0095, T1 and T3: the property, concurrency and fault suites against the reference model (`tests/stronger_*.rs`). Off by default.
+stronger = ["adam-store-testkit/stronger"]
+
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 async-trait.workspace = true
 jiff.workspace = true
 rusqlite.workspace = true
-rustix = { version = "1", default-features = false, features = ["fs", "std"] }
+rustix = { workspace = true, features = ["fs", "std"] }
 serde_json.workspace = true
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true }
 uuid.workspace = true
 
 [dev-dependencies]
 adam-store-testkit.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true
+
+[[test]]
+name = "stronger_properties"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_races"
+required-features = ["stronger"]
+
+[[test]]
+name = "stronger_faults"
+required-features = ["stronger"]

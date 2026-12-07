@@ -2,7 +2,9 @@
 //! one retry at most, never a header that frames the request. Against a local mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -28,7 +30,7 @@ fn base(server: &MockServer) -> OpenAiCompatible {
 
 fn request() -> ModelRequest {
     let mut req = ModelRequest::new("gw-model");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     req
 }
 
@@ -185,16 +187,14 @@ async fn a_stream_renews_too() {
 /// Fails the way the test says, or gives the headers it was built with; records the calls.
 struct Scripted {
     result: Result<CredentialHeaders, fn() -> ModelError>,
-    seen: Mutex<Vec<(String, String, u32)>>,
+    seen: Cell<Vec<(String, String, u32)>>,
 }
 
 #[async_trait]
 impl ModelCredentials for Scripted {
     async fn headers(&self, call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
         self.seen
-            .lock()
-            .unwrap()
-            .push((call.method.to_owned(), call.url.to_owned(), call.attempt));
+            .with(|state| state.push((call.method.to_owned(), call.url.to_owned(), call.attempt)));
         match &self.result {
             Ok(headers) => Ok(headers.clone()),
             Err(make) => Err(make()),
@@ -209,7 +209,7 @@ impl ModelCredentials for Scripted {
 fn scripted(result: Result<CredentialHeaders, fn() -> ModelError>) -> Arc<Scripted> {
     Arc::new(Scripted {
         result,
-        seen: Mutex::new(Vec::new()),
+        seen: Cell::new(Vec::new()),
     })
 }
 
@@ -234,7 +234,7 @@ async fn a_proof_provider_is_told_the_method_and_the_url() {
         .await
         .unwrap();
 
-    let seen = provider.seen.lock().unwrap().clone();
+    let seen = provider.seen.get();
     assert_eq!(
         seen,
         vec![(

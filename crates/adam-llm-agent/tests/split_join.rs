@@ -13,6 +13,7 @@ use adam_model::{Message, ProviderTurn, ToolCall, Usage};
 use adam_runtime::AgentStarter;
 use serde_json::json;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// `join(split(s))`, and the invariant that it re-encodes to `s` byte for byte.
 fn assert_round_trips(state: &Conversation) {
@@ -50,12 +51,8 @@ fn one_message_round_trips() {
 fn a_long_history_round_trips_in_order() {
     let mut state = Conversation::default();
     for turn in 0..40 {
-        state
-            .messages
-            .push(Message::user_text(format!("ask {turn}")));
-        state
-            .messages
-            .push(Message::assistant_text(format!("answer {turn}")));
+        Arc::make_mut(&mut state.messages).push(Message::user_text(format!("ask {turn}")));
+        Arc::make_mut(&mut state.messages).push(Message::assistant_text(format!("answer {turn}")));
     }
     let (head, rows) = state.split();
     assert_eq!(rows.len(), 80);
@@ -68,15 +65,15 @@ fn a_long_history_round_trips_in_order() {
 #[test]
 fn a_compacted_history_keeps_its_shortenings_in_the_head() {
     let mut state = Conversation::default();
-    state.messages.push(Message::user_text("read the file"));
-    state.messages.push(Message::Tool {
+    Arc::make_mut(&mut state.messages).push(Message::user_text("read the file"));
+    Arc::make_mut(&mut state.messages).push(Message::Tool {
         extra_content: None,
         call_id: "call-1".into(),
         content: format!("{TRUNCATION_MARKER_PREFIX} the output was long"),
         is_error: false,
         images: Vec::new(),
     });
-    state.messages.push(Message::assistant_text("done"));
+    Arc::make_mut(&mut state.messages).push(Message::assistant_text("done"));
     state.shortenings = vec![2, 5];
     state.turns = 6;
     let (head, rows) = state.split();
@@ -91,7 +88,7 @@ fn a_compacted_history_keeps_its_shortenings_in_the_head() {
 #[test]
 fn a_pending_wait_round_trips_in_the_head() {
     let mut state = Conversation::default();
-    state.messages.push(Message::user_text("which one?"));
+    Arc::make_mut(&mut state.messages).push(Message::user_text("which one?"));
     state.pending_wait = Some(PendingWait::Question(PendingQuestion {
         call_id: "call-7".into(),
         tool: "ask_user".into(),
@@ -118,7 +115,7 @@ fn a_pending_wait_round_trips_in_the_head() {
 #[test]
 fn an_artifact_plan_and_announcement_stay_in_the_head() {
     let mut state = Conversation::default();
-    state.messages.push(Message::user_text("make a plan"));
+    Arc::make_mut(&mut state.messages).push(Message::user_text("make a plan"));
     state.artifacts = vec![ArtifactRef {
         id: Some("plan".into()),
         name: "plan".into(),
@@ -151,14 +148,14 @@ fn join_replaces_the_head_messages_instead_of_appending_to_them() {
     let mut head = Conversation::default();
     // A head with a message in it is not what the runtime writes, but join must not depend on
     // that: the rows are the transcript, and they replace whatever the head held.
-    head.messages.push(Message::user_text("stale"));
+    Arc::make_mut(&mut head.messages).push(Message::user_text("stale"));
     let rows = vec![
         serde_json::to_value(Message::user_text("first")).unwrap(),
         serde_json::to_value(Message::assistant_text("second")).unwrap(),
     ];
     let joined = Conversation::join(head, rows).unwrap();
     assert_eq!(
-        joined.messages,
+        joined.messages.as_slice(),
         vec![
             Message::user_text("first"),
             Message::assistant_text("second")
@@ -192,7 +189,7 @@ fn the_round_trip_is_the_identity_over_every_shape() {
     // The same invariant, stated once over all the shapes above: an agent's split is only useful
     // if the runtime's reconstruction check can trust it for any state the agent commits.
     let compacted = Conversation {
-        messages: vec![
+        messages: Arc::new(vec![
             Message::user_text("go"),
             Message::Tool {
                 extra_content: None,
@@ -201,7 +198,7 @@ fn the_round_trip_is_the_identity_over_every_shape() {
                 is_error: false,
                 images: Vec::new(),
             },
-        ],
+        ]),
         shortenings: vec![1],
         ..Conversation::default()
     };
@@ -270,7 +267,7 @@ fn a_provider_turn_and_a_calls_opaque_members_survive_a_resume() {
         )])),
         ..Default::default()
     };
-    state.messages.push(Message::Assistant {
+    Arc::make_mut(&mut state.messages).push(Message::Assistant {
         extra_content: None,
         content: vec![],
         tool_calls: vec![call],

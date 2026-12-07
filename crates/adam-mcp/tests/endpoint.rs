@@ -2,6 +2,8 @@
 //! streamable HTTP, JSON responses, a bearer token on every request, one connection per request.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use adam_mcp::{CallOptions, Endpoint, EndpointError, McpPolicy};
@@ -333,4 +335,40 @@ async fn a_call_waits_as_long_as_its_options_say_and_not_as_long_as_the_policy()
         .await
         .unwrap_err();
     assert!(matches!(error, EndpointError::Timeout(50)), "{error:?}");
+}
+
+/// A call whose connection dies is **not** retried (ANR-1697): a tool call is not idempotent, and
+/// the transport gives the caller no signal that would prove the request never left — the errors
+/// reach `EndpointError` as scrubbed text, and the one typed variant (`TransportSend`) cannot tell
+/// "never sent" from "sent and lost". So one call opens one connection, however it ends.
+#[tokio::test]
+async fn a_call_whose_connection_dies_is_not_retried() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/thread-tools/t/mcp",
+        listener.local_addr().unwrap()
+    );
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&accepted);
+    let closer = tokio::spawn(async move {
+        while let Ok((connection, _)) = listener.accept().await {
+            seen.fetch_add(1, Ordering::SeqCst);
+            drop(connection);
+        }
+    });
+    let endpoint = Endpoint::new(&url, &token("good-token"), &McpPolicy::default()).unwrap();
+    let error = endpoint
+        .call_tool(GET_UI_CATALOG, args(json!({ "knownDigest": DIGEST })))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, EndpointError::Failed(_) | EndpointError::Timeout(_)),
+        "{error:?}"
+    );
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        1,
+        "one connection: the call was not tried again"
+    );
+    closer.abort();
 }

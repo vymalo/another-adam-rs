@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+adam-cell.workspace = true
 adam-error.workspace = true
 async-trait.workspace = true
 # The turn signature (ADR 0068, `turn`): base64url, Ed25519, SHA-256 and RFC 8785's numbers.
@@ -22,14 +23,11 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true }
 uuid.workspace = true
-# The run key's CSR and leaf (ADR 0086, `turn::run_cert::keyring`): PKCS#10 in, RFC 5280's validity
-# out. It signs with `ed25519-dalek` through `signature`'s traits; no driver type leaves this crate.
-x509-cert.workspace = true
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "fs"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

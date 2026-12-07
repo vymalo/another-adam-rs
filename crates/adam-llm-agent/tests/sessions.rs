@@ -9,6 +9,7 @@
 //! few polls wait for a state with a deadline.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
@@ -91,21 +92,21 @@ struct Armed {
 /// the session already gone, or the cancelled round's report is due).
 #[derive(Default)]
 struct CancelWatch {
-    armed: std::sync::Mutex<Option<Armed>>,
-    seen: std::sync::Mutex<Vec<CancelSeen>>,
+    armed: Cell<Option<Armed>>,
+    seen: Cell<Vec<CancelSeen>>,
 }
 
 impl CancelWatch {
     fn arm(&self, rt: Runtime, conversation: &str, agents: &[&str]) {
-        *self.armed.lock().unwrap() = Some(Armed {
+        self.armed.set(Some(Armed {
             rt,
             conversation: conversation.to_owned(),
             agents: agents.iter().map(|a| (*a).to_owned()).collect(),
-        });
+        }));
     }
 
     fn seen(&self) -> Vec<CancelSeen> {
-        self.seen.lock().unwrap().clone()
+        self.seen.get()
     }
 }
 
@@ -122,7 +123,7 @@ impl adam_runtime::EventSink for CancelWatch {
         if !detail.starts_with("cancelled:") {
             return;
         }
-        let armed = self.armed.lock().unwrap().clone();
+        let armed = self.armed.get();
         let Some(armed) = armed else {
             return;
         };
@@ -135,10 +136,12 @@ impl adam_runtime::EventSink for CancelWatch {
             Ok(list) => (list.sessions.len(), list.sessions.first().map(|s| s.state)),
             Err(_) => (usize::MAX, None),
         };
-        self.seen.lock().unwrap().push(CancelSeen {
-            detail: detail.clone(),
-            listed,
-            state,
+        self.seen.with(|inner| {
+            inner.push(CancelSeen {
+                detail: detail.clone(),
+                listed,
+                state,
+            })
         });
     }
 }
@@ -343,7 +346,7 @@ fn ask_call(id: &str, question: &str) -> ToolCall {
 /// A tool of the child's that notes each call it runs: the proof that a refused call ran nothing.
 struct Counted {
     name: &'static str,
-    ran: Arc<std::sync::Mutex<Vec<String>>>,
+    ran: Arc<Cell<Vec<String>>>,
 }
 
 #[async_trait]
@@ -356,7 +359,7 @@ impl Tool for Counted {
         }
     }
     async fn call(&self, _ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
-        self.ran.lock().unwrap().push(self.name.to_owned());
+        self.ran.with(|state| state.push(self.name.to_owned()));
         Ok(ToolOutput::text(format!("{} ran", self.name)))
     }
 }
@@ -364,7 +367,7 @@ impl Tool for Counted {
 /// A tool source that offers `extra_tool` and notes each call it runs: a tool of a source is
 /// narrowed by a session's lists like the agent's own.
 struct Extra {
-    ran: Arc<std::sync::Mutex<Vec<String>>>,
+    ran: Arc<Cell<Vec<String>>>,
 }
 
 #[async_trait]
@@ -383,7 +386,7 @@ impl adam_llm_agent::ToolSource for Extra {
         _args: Value,
     ) -> Option<Result<ToolOutput, ToolError>> {
         (name == "extra_tool").then(|| {
-            self.ran.lock().unwrap().push(name.to_owned());
+            self.ran.with(|state| state.push(name.to_owned()));
             Ok(ToolOutput::text("extra ran"))
         })
     }
@@ -414,9 +417,12 @@ struct Rig {
     /// The child agent has a tool that asks the person ([`Ask`]).
     asks: bool,
     /// The child agent has `read_file`, `write_file` and `read_output`; the calls its two tools ran.
-    child_tools: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    child_tools: Option<Arc<Cell<Vec<String>>>>,
     /// The child agent has a tool source that offers `extra_tool`; the calls it ran.
-    child_source: Option<Arc<std::sync::Mutex<Vec<String>>>>,
+    child_source: Option<Arc<Cell<Vec<String>>>>,
+    /// The skills the `helper` subagent's folder selects: the roster's bounds hold a session's
+    /// `skills` to them, and the child's catalog renders them (ADR 0054, slice 7).
+    helper_skills: Option<Vec<String>>,
     /// How long a kept-open session may sit idle (`None`: the runtime's default).
     idle_ttl: Option<Duration>,
     /// What `helper`'s file says of its sessions (`session:`, ADR 0089 slice C3).
@@ -447,6 +453,7 @@ impl Rig {
             asks: false,
             child_tools: None,
             child_source: None,
+            helper_skills: None,
             idle_ttl: None,
             session: adam_llm_agent::SessionDefaults::default(),
             sink: CollectingSink::new(),
@@ -474,15 +481,15 @@ impl Rig {
 
     /// Give the child `read_file`, `write_file` and `read_output`, and the list of the calls its
     /// first two ran.
-    fn with_child_tools(mut self) -> (Self, Arc<std::sync::Mutex<Vec<String>>>) {
-        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fn with_child_tools(mut self) -> (Self, Arc<Cell<Vec<String>>>) {
+        let ran = Arc::new(Cell::new(Vec::new()));
         self.child_tools = Some(ran.clone());
         (self, ran)
     }
 
     /// Give the child a tool source that offers `extra_tool`, and the list of the calls it ran.
-    fn with_child_source(mut self) -> (Self, Arc<std::sync::Mutex<Vec<String>>>) {
-        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    fn with_child_source(mut self) -> (Self, Arc<Cell<Vec<String>>>) {
+        let ran = Arc::new(Cell::new(Vec::new()));
         self.child_source = Some(ran.clone());
         (self, ran)
     }
@@ -490,6 +497,13 @@ impl Rig {
     /// Give the parent the `hold` tool.
     fn with_hold(mut self) -> Self {
         self.hold = Some(Arc::default());
+        self
+    }
+
+    /// Give the `helper` subagent a folder that selects `skills`, and the child the catalog that
+    /// renders them: what a session's `skills` is held to, and what it narrows.
+    fn with_helper_skills(mut self, skills: &[&str]) -> Self {
+        self.helper_skills = Some(skills.iter().map(|skill| (*skill).to_owned()).collect());
         self
     }
 
@@ -514,6 +528,13 @@ impl Rig {
     }
 
     fn roster(&self) -> SessionTools {
+        let bounds = match &self.helper_skills {
+            Some(skills) => adam_runtime::SessionBounds {
+                skills: skills.clone(),
+                ..Default::default()
+            },
+            None => adam_runtime::SessionBounds::default(),
+        };
         let tools = SessionTools::new([
             SessionAgent {
                 name: "helper".into(),
@@ -521,7 +542,7 @@ impl Rig {
                 description: "Does a piece of work.".into(),
                 within: self.within,
                 remote: false,
-                bounds: adam_runtime::SessionBounds::default(),
+                bounds,
                 session: self.session,
             },
             SessionAgent {
@@ -609,6 +630,11 @@ impl Rig {
         }
         if let Some(ran) = &self.child_source {
             builder = builder.tool_source(Extra { ran: ran.clone() });
+        }
+        if let Some(skills) = &self.helper_skills {
+            builder = builder.skill_catalog(FixedCatalog {
+                all: skills.clone(),
+            });
         }
         builder.build()
     }
@@ -730,6 +756,22 @@ impl adam_runtime::Agent for Queues {
             state,
             wake_at: None,
         })
+    }
+}
+
+/// A catalog that names the skills it is given, one line: the folder's own set for a root, the
+/// session's selection for a narrowed session. The assembly's `PromptCatalog` renders the real
+/// section, and is tested there; here it stands for the names a session's round is offered.
+struct FixedCatalog {
+    all: Vec<String>,
+}
+
+impl adam_llm_agent::SkillCatalog for FixedCatalog {
+    fn section(&self, selected: Option<&[String]>) -> String {
+        match selected {
+            Some(names) => format!("catalog: {}", names.join(", ")),
+            None => format!("catalog: {}", self.all.join(", ")),
+        }
     }
 }
 
@@ -983,7 +1025,7 @@ fn tick(clock: &ManualClock) -> tokio::task::JoinHandle<()> {
 
 /// An observer that keeps every event it is offered.
 #[derive(Default)]
-struct Watches(std::sync::Mutex<Vec<adam_llm_agent::HookEvent>>);
+struct Watches(Cell<Vec<adam_llm_agent::HookEvent>>);
 
 struct SharedWatches(Arc<Watches>);
 
@@ -993,7 +1035,7 @@ impl Plugin for SharedWatches {
     }
 
     fn observe(&self, event: &adam_llm_agent::HookEvent) -> Result<(), adam_llm_agent::HookError> {
-        self.0.0.lock().unwrap().push(event.clone());
+        self.0.0.with(|state| state.push(event.clone()));
         Ok(())
     }
 }
@@ -1337,7 +1379,7 @@ mod cases {
         let wait_call = "wait_1".to_owned();
         assert!(matches!(
             &state.pending_wait,
-            Some(PendingWait::Session(PendingSession { call_id, tool, session: s }))
+            Some(PendingWait::Session(PendingSession { call_id, tool, session: s, .. }))
                 if *call_id == wait_call && tool == "subagent_read" && *s == session
         ));
         assert_ne!(parked.status, RunStatus::Done);
@@ -1761,7 +1803,7 @@ mod cases {
     /// round reads it at the step after the tool call it made, and journals it there, so it makes
     /// no round of its own.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_of_a_working_round_changes_its_next_model_call(store: DynStore) {
         let (rig, _ran) = Rig::new().holding(0).with_child_tools();
         rig.child_mock
@@ -1826,7 +1868,7 @@ mod cases {
     /// decision 11): it counts toward `max_rounds`, and a read still gives the last round that
     /// worked. The next round runs with the new options.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_of_an_idle_session_is_a_round_that_calls_no_model(store: DynStore) {
         let rig = Rig::new();
         rig.child_mock.push_text("kept answer").push_text("went on");
@@ -1891,7 +1933,7 @@ mod cases {
     /// An edit past a bound is refused in words, as a start is, and the session is left as it was
     /// ([ADR 0054], decision 11).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_past_a_bound_is_refused_and_changes_nothing(store: DynStore) {
         let rig = Rig::new();
         rig.child_mock.push_text("kept answer");
@@ -1902,6 +1944,11 @@ mod cases {
         let session = child_run_id(parent, "c1");
         rig.parent_mock
             .push_tool_calls(vec![start_call("c1", true)])
+            // The parent reads the report first, so the child's round has ended and been told
+            // before the edit: without it the report could arrive at any step, and one that
+            // arrives after the model's last answer makes the run ask the model once more (the
+            // turn-end wait), more than this script has.
+            .push_tool_calls(vec![read_call("c1r", session, true)])
             .push_tool_calls(vec![edit_call(
                 "c2",
                 session,
@@ -1940,7 +1987,7 @@ mod cases {
     /// A retried edit finds the round it started: one round, one entry in the history, and the
     /// child asked once ([ADR 0054], decision 11).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn a_retried_edit_applies_once(store: DynStore) {
         let rig = Rig::new();
         rig.child_mock.push_text("kept answer");
@@ -2005,7 +2052,7 @@ mod cases {
     /// exists for. The edit is delivered as the inbound itself, because `instructions` is not one of
     /// the tool's options until its own slice lists it (ADR 0054, slice 7).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub async fn an_edit_of_instructions_applies_from_the_next_round(store: DynStore) {
         let (rig, _ran) = Rig::new().holding(0).with_child_tools();
         rig.child_mock
@@ -3677,7 +3724,7 @@ mod cases {
         let parked = wait_waiting_on_a_session(&rt, second).await;
         assert!(matches!(
             &conversation(&rt, &parked).await.pending_wait,
-            Some(PendingWait::Session(PendingSession { call_id, tool, session: s }))
+            Some(PendingWait::Session(PendingSession { call_id, tool, session: s, .. }))
                 if call_id == "wait_1" && tool == "subagent_read" && *s == session
         ));
         rig.child_gate.release.notify_one();
@@ -3822,7 +3869,7 @@ mod cases {
     /// Every id the loop invents for a tool call is one every provider accepts
     /// (`^[a-zA-Z0-9_-]{1,64}$`). The loop invents one: the read that waits at the end of a turn
     /// (`wait_<turn>`); a model's own ids are the provider's (and `call_<16 hex>` when a provider
-    /// gives none, in `adam-model-openai`).
+    /// gives none, in the model clients).
     pub async fn the_ids_the_loop_invents_are_ones_every_provider_accepts(store: DynStore) {
         let rig = Rig::new().holding(0);
         rig.child_mock.push_text("late answer");
@@ -4059,22 +4106,21 @@ mod cases {
 
     async fn observed_script(store: DynStore, with_child: bool) {
         let order = |watches: &Watches, run: RunId| -> Vec<(String, String)> {
-            watches
-                .0
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|e| {
-                    let name = e.kind.name();
-                    name.starts_with("child.") || name.starts_with("session.")
-                })
-                .map(|e| {
-                    (
-                        e.kind.name().to_owned(),
-                        e.header.key.replace(&run.to_string(), "RUN"),
-                    )
-                })
-                .collect()
+            watches.0.read(|state| {
+                state
+                    .iter()
+                    .filter(|e| {
+                        let name = e.kind.name();
+                        name.starts_with("child.") || name.starts_with("session.")
+                    })
+                    .map(|e| {
+                        (
+                            e.kind.name().to_owned(),
+                            e.header.key.replace(&run.to_string(), "RUN"),
+                        )
+                    })
+                    .collect()
+            })
         };
         let build = |watches: &Arc<Watches>| {
             let rig = Rig::new();
@@ -4135,7 +4181,7 @@ mod cases {
             key("session.round.ended", "r2"),
             key("session.closed", "x1"),
         ];
-        let seen = watches.0.lock().unwrap().clone();
+        let seen = watches.0.get();
         if with_child {
             golden.insert(0, key("child.ended", "c0"));
             golden.insert(0, key("child.started", "c0"));
@@ -4553,6 +4599,91 @@ mod cases {
         assert!(listed.sessions.is_empty(), "nothing was started");
     }
 
+    /// A `skills` selection the model asks for reaches the header and the round's catalog, not
+    /// only the guide's option list: `config_of` reads it, `admit` holds it to the skills the
+    /// helper's folder selects, and the child's prompt offers only the names it kept (ADR 0054,
+    /// slice 7). A name the folder does not select, and any selection on a remote subagent, are
+    /// refused by name and nothing starts.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub async fn a_start_with_skills_narrows_the_sessions_catalog(store: DynStore) {
+        let rig = Rig::new().with_helper_skills(&["alpha", "beta"]);
+        rig.child_mock.push_text("the child answer");
+        let far_mock = Arc::new(MockModel::new());
+        far_mock.push_text("the far answer");
+        let far_model: DynModel = far_mock.clone();
+        let far = LlmAgent::builder("far", far_model, "m").build();
+        let (parent_agent, child_agent) = (rig.parent(), rig.child());
+        let rt = rig
+            .builder(&store, "w")
+            .agent(parent_agent.clone())
+            .agent(child_agent)
+            .agent(far)
+            .build();
+        let conv = conv_id();
+        let parent = rig.start(&rt, &conv).await;
+        let session = child_run_id(parent, "ok");
+        rig.parent_mock
+            .push_tool_calls(vec![
+                call(
+                    "far",
+                    "subagent_start",
+                    json!({"agent": "far", "description": "d", "prompt": "p",
+                           "config": {"skills": ["alpha"]}}),
+                ),
+                start_call_with_config("unlisted", true, json!({"skills": ["gamma"]})),
+                start_call_with_config("ok", true, json!({"skills": ["alpha"]})),
+            ])
+            .push_tool_calls(vec![read_call("r", session, true)])
+            .push_text("done");
+        let worker = spawn_worker(&rt);
+        wait_done(&rt, parent).await;
+        let view = session_until(&rt, &conv, session, |v| v.state == SessionState::Idle).await;
+        worker.stop().await;
+
+        let results = tool_results(&state_of(&rt, parent).await);
+        let (_, text, is_error) = result_of(&results, "far");
+        assert!(
+            *is_error && text.contains("config.skills is not an option of a remote subagent"),
+            "{text}"
+        );
+        let (_, text, is_error) = result_of(&results, "unlisted");
+        assert!(
+            *is_error
+                && text.contains(
+                    "config.skills has \"gamma\", which is not one of the skills this agent \
+                     selects: alpha, beta"
+                ),
+            "{text}"
+        );
+        let (_, text, is_error) = result_of(&results, "ok");
+        assert!(!*is_error, "{text}");
+
+        // The selection is in the header, and a read says it.
+        let config = view.header.expect("a header").config.expect("a config");
+        assert_eq!(config.skills, Some(vec!["alpha".to_owned()]));
+        let (_, read, is_error) = result_of(&results, "r");
+        assert!(!*is_error, "{read}");
+        assert!(read.contains("config: skills alpha"), "{read}");
+        assert!(read.contains("report: done"), "{read}");
+        assert!(read.contains("the child answer"), "{read}");
+
+        // And the round the session ran was offered that name alone.
+        let requests = rig.child_mock.requests();
+        assert_eq!(requests.len(), 1, "only the admitted start ran a round");
+        let system = requests[0].system.clone().unwrap_or_default();
+        // The catalog of the admitted skill, after the sentence about `after_previous` every agent
+        // above a parallel limit of one is sent.
+        assert_eq!(
+            system,
+            format!(
+                "{}\n\ncatalog: alpha",
+                adam_llm_agent::AFTER_PREVIOUS_INSTRUCTION
+            )
+        );
+        assert!(!system.contains("beta"), "{system}");
+    }
+
     /// A value of the wrong type is refused naming its option and never echoing what was written.
     pub async fn a_config_value_of_the_wrong_type_is_refused_naming_the_option(store: DynStore) {
         let rig = Rig::new();
@@ -4751,7 +4882,7 @@ mod cases {
         let results = tool_results(&state_of(&rt, plain).await);
         assert!(!result_of(&results, "w").2, "the plain session may write");
         assert_eq!(
-            *ran.lock().unwrap(),
+            ran.get(),
             ["read_file", "write_file"],
             "the refused call ran nothing: only the plain session's two calls ran"
         );
@@ -4799,7 +4930,7 @@ mod cases {
             "{refusal}"
         );
         assert!(
-            source_ran.lock().unwrap().is_empty(),
+            source_ran.read(|state| state.is_empty()),
             "the source ran nothing"
         );
     }
@@ -4833,7 +4964,7 @@ mod cases {
         assert_eq!(names, ["read_file", "read_output"], "the deny-list won");
         let results = tool_results(&state_of(&rt, session).await);
         assert!(result_of(&results, "w").2);
-        assert!(ran.lock().unwrap().is_empty(), "nothing ran");
+        assert!(ran.read(|state| state.is_empty()), "nothing ran");
     }
 
     /// Round 2 writes the key again, from the config the header carries (clamped): a send's round
@@ -6751,7 +6882,7 @@ mod cases {
             2,
             "one call to start, one after it"
         );
-        let seen = watches.0.lock().unwrap().clone();
+        let seen = watches.0.get();
         let named = |name: &str| {
             seen.iter()
                 .filter(|e| e.kind.name() == name)
@@ -7004,7 +7135,7 @@ mod cases {
         assert!(!refused, "{started}");
         assert_eq!(as_json(started)["state"], "working", "`wait: false` wins");
         assert_eq!(as_json(started)["mode"], "sealed");
-        let seen = watches.0.lock().unwrap().clone();
+        let seen = watches.0.get();
         let parked: Vec<_> = seen
             .iter()
             .filter(|e| {
@@ -7158,8 +7289,9 @@ fn specified(specs: &[adam_model::ToolSpec]) -> Vec<(String, Vec<(String, bool)>
         .collect()
 }
 
-/// Every way `guide` and `specs` disagree: a tool, an argument, whether it is required, or an
-/// option of `config`, that one names and the other does not. Empty when they agree.
+/// Every way `guide` and `specs` disagree: a tool, an argument, whether it is required, an option
+/// of `config` the guide and `subagent_start` name differently, or one `subagent_start` and
+/// `subagent_edit` do. Empty when they agree.
 fn drift(guide: &str, specs: &[adam_model::ToolSpec]) -> Vec<String> {
     let (said, made) = (documented(guide), specified(specs));
     let mut found = Vec::new();
@@ -7184,21 +7316,33 @@ fn drift(guide: &str, specs: &[adam_model::ToolSpec]) -> Vec<String> {
             ));
         }
     }
-    let start = specs
-        .iter()
-        .find(|spec| spec.name == "subagent_start")
-        .unwrap();
-    let mut options: Vec<String> = start.parameters["properties"]["config"]["properties"]
-        .as_object()
-        .unwrap()
-        .keys()
-        .cloned()
-        .collect();
-    options.sort();
-    if documented_options(guide) != options {
+    let config_options = |name: &str| -> Option<Vec<String>> {
+        let spec = specs.iter().find(|spec| spec.name == name)?;
+        let mut keys: Vec<String> = spec.parameters["properties"]["config"]["properties"]
+            .as_object()?
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        Some(keys)
+    };
+    let options = config_options("subagent_start");
+    if let Some(options) = &options
+        && documented_options(guide) != *options
+    {
         found.push(format!(
             "config: the guide has {:?}, the specs {options:?}",
             documented_options(guide)
+        ));
+    }
+    // The two tools that take `config` take the same options: one member accepted by one of them
+    // and refused by the other is half-reachable, since a provider that enforces the schema would
+    // never let the model pass it (ANR-214 added `skills` to both).
+    if let (Some(start), Some(edit)) = (options.as_ref(), config_options("subagent_edit").as_ref())
+        && start != edit
+    {
+        found.push(format!(
+            "config: `subagent_edit` takes {edit:?}, `subagent_start` {start:?}"
         ));
     }
     found
@@ -7232,7 +7376,8 @@ fn the_guide_and_the_specs_name_the_same_tools_and_arguments() {
 }
 
 /// The check can fail: an argument renamed in the guide alone, or in a spec alone, a tool dropped
-/// from either, and an option of `config` renamed are each found.
+/// from either, an option of `config` renamed, and an option one of the two `config` tools takes
+/// and the other refuses are each found.
 #[test]
 fn the_drift_check_finds_each_way_the_guide_and_the_specs_part() {
     let roster = guide_roster();
@@ -7273,6 +7418,23 @@ fn the_drift_check_finds_each_way_the_guide_and_the_specs_part() {
     let renamed_option = guide.replace("`max_rounds`", "`most_rounds`");
     assert_ne!(renamed_option, guide, "the guide lists `max_rounds`");
     assert!(!drift(&renamed_option, &specs).is_empty());
+
+    // An option one tool takes and the other refuses: the model could never pass it to the second.
+    let mut without_skills = specs.clone();
+    let edit = without_skills
+        .iter_mut()
+        .find(|spec| spec.name == "subagent_edit")
+        .unwrap();
+    let properties = edit.parameters["properties"]["config"]["properties"]
+        .as_object_mut()
+        .unwrap();
+    let _ = properties.remove("skills");
+    assert!(
+        drift(&guide, &without_skills)
+            .iter()
+            .any(|why| why.contains("`subagent_edit` takes")),
+        "an option one tool takes and the other refuses is found"
+    );
 }
 
 /// The guide names the tools and the helpers and nothing per session: the same bytes under any
@@ -7431,6 +7593,7 @@ macro_rules! session_suite {
                 a_remote_subagent_refuses_every_option_but_time_limit_and_max_rounds,
                 a_report_schema_is_refused_at_start_when_it_cannot_be_enforced_and_recorded_when_it_can,
                 a_remote_subagent_refuses_a_report_schema,
+                a_start_with_skills_narrows_the_sessions_catalog,
                 a_config_value_of_the_wrong_type_is_refused_naming_the_option,
                 round_two_carries_the_config_clamped_to_the_bounds_of_now,
                 a_hidden_tool_is_not_offered_and_a_call_to_it_is_refused_unrun,

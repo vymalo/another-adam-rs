@@ -8,23 +8,38 @@ repository.workspace = true
 readme = "README.md"
 rust-version.workspace = true
 
+[features]
+# The agent's MCP servers (`EngineBuilder::mcp_policy`): the MCP client, and with the host's
+# `allow_stdio` the spawning of local processes. Off by default, so the embedded set (no MCP client)
+# and a phone build are unchanged; the host's policy, not the agent's files, allows each kind.
+mcp = ["adam-assembly/mcp", "dep:adam-mcp"]
+
+# Remote (`a2a:`) subagents: the A2A client, an HTTP client and TLS of `adam-assembly/remote`, the
+# one implementation `adam-agent` runs. Off by default, so the embedded tree (and the phone
+# targets) carry none; the bearer comes from `EngineBuilder::secrets`, plain http needs
+# `EngineBuilder::allow_insecure_remotes`.
+remote = ["adam-assembly/remote"]
+
 # The embedded set (ADR 0047 decision 2): every crate below with its server parts turned off.
 # tools/embedded-deps/check.sh fails when this tree holds an HTTP server or client, a database
 # driver, the Kubernetes client, a TLS stack or the MCP client.
 [dependencies]
 # The A2A types are data here, never in a public signature (ADR 0047, confirmed decision 1).
 a2a-lf.workspace = true
-adam-a2a = { path = "../adam-a2a", version = "0.7.0", default-features = false } # x-release-please-version
-adam-a2a-runtime = { path = "../adam-a2a-runtime", version = "0.7.0", default-features = false } # x-release-please-version
+adam-a2a = { workspace = true }
+adam-a2a-runtime = { workspace = true }
 adam-agent-fs.workspace = true
 # The file and command tools over a person's directory (ADR 0047 slice 7). Used by the local
 # agent (`EngineBuilder::local_agent`). Brings no forbidden crate (a tree check confirms).
-adam-code-tools = { path = "../adam-code-tools", version = "0.7.0", default-features = false } # x-release-please-version
+adam-cell.workspace = true
+adam-code-tools = { workspace = true }
 # `sessions`: `child-sessions/v1` for local subagents, without the A2A client (`remote`).
-adam-assembly = { path = "../adam-assembly", version = "0.7.0", default-features = false, features = ["sessions"] } # x-release-please-version
+adam-assembly = { workspace = true, features = ["sessions"] }
 # `#[tool]` for the local agent's tools (`adam-engine::local_agent`). The macro brings no HTTP or
 # TLS; its only deps are `proc-macro2`, `quote` and `syn`.
-adam-macros = { path = "../adam-macros", version = "0.7.0" } # x-release-please-version
+adam-macros = { workspace = true }
+# `McpPolicy`, only with the feature `mcp` (`EngineBuilder::mcp_policy`).
+adam-mcp = { workspace = true, optional = true }
 adam-budget.workspace = true
 adam-core.workspace = true
 adam-device-state.workspace = true
@@ -33,13 +48,13 @@ adam-llm-agent = { workspace = true, features = ["schema"] }
 adam-model.workspace = true
 adam-runtime.workspace = true
 # A folder's `schedules/` (ADR 0060): the scheduler agent and the reconcile at start.
-adam-schedule = { path = "../adam-schedule", version = "0.7.0" } # x-release-please-version
-adam-ui = { path = "../adam-ui", version = "0.7.0", default-features = false } # x-release-please-version
+adam-schedule = { workspace = true }
+adam-ui = { workspace = true }
 async-trait.workspace = true
 futures.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true }
 tracing.workspace = true
 uuid.workspace = true
 
@@ -47,16 +62,30 @@ uuid.workspace = true
 # embedded check (normal dependencies) never sees them.
 [dev-dependencies]
 adam-admission-local.workspace = true
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+# The scripted MCP server of `tests/mcp.rs` (feature `mcp`).
+adam-mcp-testkit.workspace = true
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-store-testkit.workspace = true
 secrecy.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 # The durable store of the resume proof (`tests/resume_process.rs`, Unix only, as the store's `flock`
 # is): a dev-dependency, so the embedded check (normal dependencies) never sees SQLite.
+# The in-process A2A server the remote-subagent tests talk to (`tests/remote.rs`, feature `remote`).
+adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
+axum.workspace = true
+
+[[test]]
+name = "remote"
+required-features = ["remote"]
+
 [target.'cfg(unix)'.dev-dependencies]
 adam-store-sqlite.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "mcp"
+required-features = ["mcp"]

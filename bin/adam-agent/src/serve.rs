@@ -36,6 +36,9 @@ pub async fn serve(
 ) -> Result<(), AgentError> {
     // The files first, for every role and before anything connects.
     let mut folder = folder::load(&config.agent_dir)?;
+    // The process's own leaf (ADR 0109): asked for at once, so it is there by the first run; the model
+    // client signs with it and `/readyz` follows it.
+    let signing = adam_service::Signing::start(&config.service.leaf)?;
     folder::log(&folder);
 
     // The extra MCP servers `ADAM_EXTRA_MCP_FILE` names are added to the folder's own, by the
@@ -73,9 +76,21 @@ pub async fn serve(
             "session limits"
         );
     }
+    let mut memories = None;
     if config.worker.is_some() {
-        folder.def = for_workers(folder.def, &config);
+        // A remote subagent that lists the compact signed wire is called on it with the process's own leaf, passing on the
+        // person's envelope the run kept (ADR 0108, ADR 0110 decision 3). A process with no leaf calls as before.
+        let def = match &signing {
+            Some(signing) => folder.def.remote_leaf(signing.holder().clone()),
+            None => folder.def,
+        };
+        let workers = for_workers(def, &config)
+            .await
+            .map_err(AgentError::Memory)?;
+        folder.def = workers.def;
+        memories = workers.memories;
     }
+    let agent_name = folder.def.name().to_owned();
     let named_vars = folder.def.mcp_env_references();
 
     // The card of the files this process runs, for the roles that serve A2A.
@@ -95,26 +110,143 @@ pub async fn serve(
             // client is built or any MCP server connects (the memory's folder is opened earlier,
             // by `for_workers`). The assembly gives the set to the root and its subagents.
             hooks: hooks_of(&config, folder.def.name())?,
-            model: worker.model.client().map_err(AgentError::Model)?,
+            model: worker
+                .model
+                .clone()
+                .with_signing(signing.clone())
+                .client()
+                .map_err(AgentError::Model)?,
             alias: &worker.model.alias,
             profiles: worker.model.profiles.clone(),
-            mcp: worker.mcp.policy(),
+            // The requests to the thread tools carry the leaf's `Request-Signature` beside the grant's token (ADR 0108): the
+            // orchestration layer's agents' listener may check which agent calls. A process with no leaf signs nothing.
+            mcp: match &signing {
+                Some(signing) => worker.mcp.policy().thread_tools_signer(std::sync::Arc::new(
+                    adam_service::LeafRequestSigner::new(signing.clone()),
+                )),
+                None => worker.mcp.policy(),
+            },
             options: settings.options(),
             // What a call was given and what it answered go into its step: the secrets of this
             // process (the configuration's and the environment's) are scrubbed from both.
             step_io: redact::step_io_named(&config, redact::process_vars(), &named_vars),
             max_parallel: settings.max_parallel_tool_calls,
-            // A refused model call parks the run (ADR 0067); behind the injector, so does a gateway
-            // that cannot be reached.
+            // A refused model call parks the run (ADR 0067); behind the injector or a gateway that
+            // checks the process's own leaf, so does a gateway that cannot be reached.
             parking: ModelParking::new(worker.model.park_limit)
-                .when_unreachable(worker.model.injected_run),
+                .when_unreachable(worker.model.parks_when_unreachable()),
+            switch_confirm: worker.model.switch_confirm,
+            urgency: worker.model.urgency,
+            // The number the card is served under: the folder's `limits.max_inline_upload_bytes`,
+            // else `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB.
+            inline_upload_threshold: adam_service::inline_upload_threshold(
+                folder
+                    .def
+                    .manifest()
+                    .frontmatter
+                    .limits
+                    .as_ref()
+                    .and_then(|limits| limits.max_inline_upload_bytes),
+                config.service.uploads_inline_max_bytes,
+            ),
+            max_access_tier: config.max_access_tier,
         }),
         _ => None,
     };
 
-    let agents = agents(folder.def, card, parts).await?;
+    // The promotion pass, when the deployment switched it on (ADR 0096): built from this process's
+    // L1 and L2 and the model its reviewer asks, before `parts` is spent by the assembly.
+    let promotion = match (&config.worker, &parts, memories) {
+        (Some(worker), Some(parts), Some(memories)) => {
+            promotion_of(worker, &agent_name, memories, &parts.model, parts.alias).await?
+        }
+        (Some(worker), _, None) if worker.promotion.is_some() => {
+            tracing::error!(
+                "MEMORY_PROMOTION is on but this process holds no L1, so the promotion pass is not scheduled"
+            );
+            None
+        }
+        _ => None,
+    };
+    // `access-tier/v1`: every role that serves A2A declares the tiers up to the cap and refuses a
+    // higher one (the card lists the entry when `serve` is given them); the workers' agents keep to
+    // the tier of the message (`WorkerParts::max_access_tier`).
+    let agents = agents(folder.def, card, parts)
+        .await?
+        .access_tiers(adam_a2a::AccessTiers::up_to(
+            config.max_access_tier,
+            crate::config::DEFAULT_ACCESS_TIER,
+        ))
+        .signing(signing);
+    let agents = match promotion {
+        Some(run) => adam_service::with_promotion(agents, run),
+        None => agents,
+    };
     adam_service::serve(&config.service, agents, shutdown).await?;
     Ok(())
+}
+
+/// The promotion pass `worker.promotion` asks for, over this process's stores and the model its
+/// reviewer asks (ADR 0096). `None` when the deployment did not switch it on, and, with one error
+/// line, when it did and the L2 could not be reached at start (a restart schedules it).
+async fn promotion_of(
+    worker: &crate::config::WorkerConfig,
+    name: &str,
+    memories: Memories,
+    model: &adam_model::DynModel,
+    alias: &str,
+) -> Result<Option<adam_service::PromotionRun>, AgentError> {
+    let Some(settings) = &worker.promotion else {
+        return Ok(None);
+    };
+    let Some(l2) = memories.l2 else {
+        tracing::error!(
+            "MEMORY_PROMOTION is on but the L2 memory could not be reached at start, so the promotion pass is not scheduled"
+        );
+        return Ok(None);
+    };
+    // The judge: the model of its own the deployment configured for it, else the deployment's.
+    let (model, alias) =
+        adam_service::reviewer_model(worker.promotion_reviewer.as_ref(), model, alias)
+            .map_err(AgentError::Model)?;
+    // The evidence goes in the store `MEMORY_URL` names, so the evidence of several processes can
+    // agree on a candidate; with none that is reachable it stays in this process.
+    let evidence = adam_service::promotion_evidence(
+        worker.memory.as_ref(),
+        adam_memory::MemoryScope::new(name),
+        adam_memory::EvidenceSettings::new(memories.lesson_settings.scrubber.clone()),
+    )
+    .await;
+    let held_by = if evidence.is_some() {
+        "the L2 store"
+    } else {
+        "this process alone"
+    };
+    let pass = adam_memory_a2a::build_pass(
+        settings,
+        adam_memory_a2a::PassParts {
+            l1: memories.l1,
+            l1_scope: adam_memory::Scope::agent(name, "-", name),
+            l2,
+            lesson_settings: memories.lesson_settings,
+            memory_scope: adam_memory::MemoryScope::new(name),
+            evidence,
+            reviewer: std::sync::Arc::new(adam_llm_agent::ModelReviewer::new(model, alias)),
+        },
+    )
+    .map_err(AgentError::Promotion)?;
+    tracing::info!(
+        schedule = %settings.schedule,
+        mode = ?settings.mode,
+        evidence = held_by,
+        "the promotion pass is on"
+    );
+    Ok(Some(adam_service::PromotionRun {
+        pass,
+        schedule: settings.schedule.clone(),
+        audience: name.to_owned(),
+        timeout: settings.timeout,
+    }))
 }
 
 /// The deployment's hook programs that apply to the agent `agent` (ADR 0050, slice P2b): a
@@ -137,22 +269,58 @@ fn hooks_of(config: &Config, agent: &str) -> Result<HookSet, AgentError> {
 /// The definition the workers bind: what the deployment decides of the folder's remote subagents
 /// applied, which is whether one may be at plain `http` on another machine (a service of the same
 /// cluster: `A2A_ALLOW_INSECURE_REMOTES`).
-fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
+async fn for_workers(def: AgentDef, config: &Config) -> Result<Workers, adam_memory::MemoryError> {
+    for_workers_in(def, config, &|name| std::env::var(name).ok()).await
+}
+
+/// What [`for_workers`] made: the definition, and the stores the promotion pass reads and writes
+/// (ADR 0096), which the definition's handle holds only as the two tools.
+struct Workers {
+    def: AgentDef,
+    /// `None` when the run holds no L1: memory off, or a folder that did not open.
+    memories: Option<Memories>,
+}
+
+impl Workers {
+    fn without_memory(def: AgentDef) -> Self {
+        Self {
+            def,
+            memories: None,
+        }
+    }
+}
+
+/// This process's L1 and, when `MEMORY_URL` named one that connected, its L2.
+struct Memories {
+    l1: adam_memory::DynSiMemory,
+    l2: Option<adam_memory::DynMemory>,
+    lesson_settings: adam_memory::LessonSettings,
+}
+
+/// [`for_workers`] with the environment `env` (`STATE_DIRECTORY`, `XDG_STATE_HOME`) that decides
+/// where L1 lives when `SI_MEMORY_DIR` is unset, so a test never reads the process's own.
+async fn for_workers_in(
+    def: AgentDef,
+    config: &Config,
+    env: &impl Fn(&str) -> Option<String>,
+) -> Result<Workers, adam_memory::MemoryError> {
     let Some(worker) = &config.worker else {
-        return def;
+        return Ok(Workers::without_memory(def));
     };
     let def = def
         .allow_insecure_remotes(worker.allow_insecure_remotes)
         .si_memory_ceiling(worker.si_memory);
-    // The memory is the deployment's L1 (ADR 0081 decision 2): the folder it names, the ceiling
-    // it set, and the folder's own `si_memory:` key. No folder, or a ceiling of `off`, means the
-    // run holds none and is offered neither tool.
-    let Some(dir) = &worker.si_memory_dir else {
-        return def;
-    };
+    // The memory is the deployment's L1 (ADR 0081 decision 2): on by default, in the folder the
+    // deployment names or else the state directory's own. A ceiling of `off` or a folder whose
+    // `si_memory:` key is `off` (a chat agent's) means the run holds none and is offered neither
+    // tool, and no directory is created.
     if !def.si_memory().is_on() {
-        return def;
+        return Ok(Workers::without_memory(def));
     }
+    let dir = &worker
+        .si_memory_dir
+        .clone()
+        .unwrap_or_else(|| adam_service::default_si_memory_dir(env, Some(&config.agent_dir)));
     let secrets = crate::redact::secret_values(config, crate::redact::process_vars());
     let scrub = {
         let secrets = secrets.clone();
@@ -160,17 +328,20 @@ fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
     };
     let memory = match adam_memory::FolderSiMemory::open(dir, adam_memory::Settings::new(scrub)) {
         Ok(memory) => std::sync::Arc::new(memory),
+        // An agent is a single main process: a folder another process holds stops this one (78).
+        Err(error @ adam_memory::MemoryError::Locked { .. }) => return Err(error),
         Err(error) => {
             // A folder that cannot be opened is not a reason to refuse to serve: the run goes on
             // without a memory (ADR 0081 decision 12), and the operator reads why.
             tracing::warn!(%error, dir = %dir.display(), "the self-improvement memory's folder cannot be opened; runs go on without it");
-            return def;
+            return Ok(Workers::without_memory(def));
         }
     };
     // The folder is the deployment's L1, so its key is the agent it serves; two agents of one
     // process are kept apart by the agent key as well. The caller is the message's: the A2A
     // conversation id is `<subject>:<context id>`.
     let name = def.name().to_owned();
+    let l1: adam_memory::DynSiMemory = memory.clone();
     let handle = adam_llm_agent::SiMemoryHandle::new(
         memory,
         adam_memory::Scope::agent(name.clone(), "-", name.clone()),
@@ -185,59 +356,88 @@ fn for_workers(def: AgentDef, config: &Config) -> AgentDef {
     // The deployment's L2, when `MEMORY_URL` names one: the audience's lessons come back from
     // `si_recall` after the L1 problems. A store that cannot be reached is a warning, not a
     // refusal to serve (ADR 0081 decision 12).
-    let handle = match &worker.memory {
-        None => handle,
+    let lesson_settings =
+        adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
+            crate::redact::scrub(&secrets, text)
+        }));
+    let l2: Option<adam_memory::DynMemory> = match &worker.memory {
+        None => None,
         Some(crate::config::MemoryStore::Postgres(url)) => {
-            let settings =
-                adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
-                    crate::redact::scrub(&secrets, text)
-                }));
             match adam_store_postgres::PgMemory::connect(
                 url,
-                settings,
+                lesson_settings.clone(),
                 adam_memory::MemoryScope::new(name.clone()),
-            ) {
+            )
+            .await
+            {
                 // The table is schema version 10 of the run store's database; a deployment that
                 // shares that database has it already. `migrate` is idempotent and takes the same
                 // advisory lock, so a process that serves memory alone can create it here.
-                Ok(l2) => match l2.migrate() {
-                    Ok(()) => {
-                        handle.with_l2(std::sync::Arc::new(l2), adam_memory::Audience::new(name))
-                    }
+                Ok(l2) => match l2.migrate().await {
+                    Ok(()) => Some(std::sync::Arc::new(l2)),
                     Err(error) => {
                         tracing::warn!(%error, "the L2 memory table cannot be created; runs read L1 alone");
-                        handle
+                        None
                     }
                 },
                 Err(error) => {
                     tracing::warn!(%error, "the L2 memory cannot be reached; runs read L1 alone");
-                    handle
+                    None
                 }
             }
         }
         Some(crate::config::MemoryStore::Mongo(url)) => {
-            let settings =
-                adam_memory::LessonSettings::new(adam_memory::Scrubber::new(move |text: &str| {
-                    crate::redact::scrub(&secrets, text)
-                }));
             match adam_store_mongodb::memory::MongoMemory::connect(
                 url,
                 MEMORY_DATABASE,
-                settings,
+                lesson_settings.clone(),
                 adam_memory::MemoryScope::new(name.clone()),
-            ) {
-                Ok(l2) => handle.with_l2(
-                    std::sync::Arc::new(l2),
-                    adam_memory::Audience::new(name.clone()),
-                ),
+            )
+            .await
+            {
+                Ok(l2) => Some(std::sync::Arc::new(l2)),
                 Err(error) => {
                     tracing::warn!(%error, "the L2 memory cannot be reached; runs read L1 alone");
-                    handle
+                    None
                 }
             }
         }
+        Some(crate::config::MemoryStore::Redis(url)) => {
+            redis_l2(url, lesson_settings.clone(), &name)
+                .map(|l2| std::sync::Arc::new(l2) as adam_memory::DynMemory)
+        }
     };
-    def.si_memory_handle(handle)
+    let handle = match &l2 {
+        Some(l2) => handle.with_l2(l2.clone(), adam_memory::Audience::new(name.clone())),
+        None => handle,
+    };
+    tracing::info!(dir = %dir.display(), l2 = l2.is_some(), "the self-improvement memory (L1) is on");
+    Ok(Workers {
+        def: def.si_memory_handle(handle),
+        memories: Some(Memories {
+            l1,
+            l2,
+            lesson_settings,
+        }),
+    })
+}
+
+/// The Redis L2 `MEMORY_URL` names, scoped to the agent's name. `RedisMemory::open` only parses
+/// the URL and connects on each call, so an unreachable server shows later as a failed recall or
+/// record (the memory's callers already treat that as no lessons); a URL that does not parse is a
+/// warning and L1 alone (ADR 0081 decision 12).
+fn redis_l2(
+    url: &str,
+    settings: adam_memory::LessonSettings,
+    name: &str,
+) -> Option<adam_memory_redis::RedisMemory> {
+    match adam_memory_redis::RedisMemory::open(url, settings, adam_memory::MemoryScope::new(name)) {
+        Ok(l2) => Some(l2),
+        Err(error) => {
+            tracing::warn!(%error, "the L2 memory cannot be reached; runs read L1 alone");
+            None
+        }
+    }
 }
 
 /// The database `MEMORY_URL` selects when its path names none.
@@ -249,10 +449,179 @@ mod tests {
 
     use super::*;
 
+    /// A deployment that asks for the promotion pass (ADR 0096) is no longer refused: `serve` goes on
+    /// to read the folder, which is missing here, so what stops it is the folder and not the pass.
+    #[tokio::test]
+    async fn a_deployment_that_asks_for_the_promotion_pass_is_served() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let l1 = tempfile::tempdir().expect("a temporary directory");
+        let vars: std::collections::HashMap<String, String> = [
+            (
+                "DATABASE_URL",
+                "postgres://u:hunter2@127.0.0.1:1/adam".to_owned(),
+            ),
+            ("MODEL_BASE_URL", "https://gw.example/v1".to_owned()),
+            ("MODEL_API_KEY", "sk-secret".to_owned()),
+            ("MODEL", "large".to_owned()),
+            ("A2A_BEARER_TOKENS", "one".to_owned()),
+            ("PUBLIC_URL", "http://agent.svc:8080/".to_owned()),
+            ("ADAM_AGENT_DIR", tmp.path().display().to_string()),
+            ("MEMORY_URL", "redis://127.0.0.1:1".to_owned()),
+            ("SI_MEMORY_DIR", l1.path().display().to_string()),
+            ("MEMORY_PROMOTION", "builtin".to_owned()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .collect();
+        let config = Config::from_lookup(|k| vars.get(k).cloned()).expect("a valid configuration");
+        assert!(config.worker.as_ref().unwrap().promotion.is_some());
+        let error = serve(config, async {}).await.expect_err("no folder");
+        assert!(matches!(error, AgentError::Folder { .. }), "{error:?}");
+    }
+
+    /// The configuration of a worker over `agent`, plus `extra` variables.
+    fn worker_config(agent: &std::path::Path, extra: &[(&str, &str)]) -> Config {
+        let vars: std::collections::HashMap<String, String> = [
+            ("DATABASE_URL", "postgres://u:p@db/adam".to_owned()),
+            ("MODEL_BASE_URL", "https://gw.example/v1".to_owned()),
+            ("MODEL_API_KEY", "k".to_owned()),
+            ("MODEL", "m".to_owned()),
+            ("A2A_BEARER_TOKENS", "t".to_owned()),
+            ("PUBLIC_URL", "http://agent.svc:8080/".to_owned()),
+            ("ADAM_AGENT_DIR", agent.display().to_string()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v))
+        .chain(
+            extra
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        )
+        .collect();
+        Config::from_lookup(|k| vars.get(k).cloned()).expect("a valid configuration")
+    }
+
+    /// An agent folder whose instructions carry `frontmatter_extra` (a `si_memory:` line, or none).
+    fn agent_folder(frontmatter_extra: &str) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        std::fs::create_dir_all(tmp.path().join("agent")).expect("the folder");
+        std::fs::write(
+            tmp.path().join("agent/instructions.md"),
+            format!("---\nname: helper\ndescription: Helps.\ntools: []\n{frontmatter_extra}---\nHello.\n"),
+        )
+        .expect("the instructions");
+        tmp
+    }
+
+    /// Whether `dir` is held as an L1 folder: the folder adapter's lock refuses a second opener.
+    fn is_held(dir: &std::path::Path) -> bool {
+        matches!(
+            adam_memory::FolderSiMemory::open(
+                dir,
+                adam_memory::Settings::new(adam_memory::Scrubber::new(|t: &str| t.to_owned()))
+            ),
+            Err(adam_memory::MemoryError::Locked { .. })
+        )
+    }
+
+    /// L1 is on by default (ADR 0081, amended): with `SI_MEMORY_DIR` unset a worker opens the
+    /// state directory's `memory` folder, creating it, and holds it. `STATE_DIRECTORY` moves it,
+    /// then `XDG_STATE_HOME`; the agent's own folder is the last resort.
+    #[tokio::test]
+    async fn l1_is_on_by_default_in_the_default_state_directory() {
+        let agent = agent_folder("");
+        let def = || crate::folder::load(agent.path()).expect("the folder").def;
+        let config = worker_config(agent.path(), &[]);
+        let own = agent.path().join(".adam/memory");
+        assert!(!own.exists());
+        let held = for_workers_in(def(), &config, &|_| None)
+            .await
+            .expect("opens");
+        assert!(own.is_dir(), "created");
+        assert!(is_held(&own), "held while the agent lives");
+        drop(held);
+        assert!(!is_held(&own), "released when it is dropped");
+
+        let state = tempfile::tempdir().expect("a temporary directory");
+        let state_dir = state.path().join("lib");
+        let xdg = state.path().join("xdg");
+        let held = for_workers_in(def(), &config, &|name| match name {
+            "STATE_DIRECTORY" => Some(state_dir.display().to_string()),
+            "XDG_STATE_HOME" => Some(xdg.display().to_string()),
+            _ => None,
+        })
+        .await
+        .expect("opens");
+        assert!(is_held(&state_dir.join("memory")), "STATE_DIRECTORY wins");
+        assert!(!xdg.exists());
+        drop(held);
+        let held = for_workers_in(def(), &config, &|name| {
+            (name == "XDG_STATE_HOME").then(|| xdg.display().to_string())
+        })
+        .await
+        .expect("opens");
+        assert!(is_held(&xdg.join("adam/memory")), "then XDG_STATE_HOME");
+        drop(held);
+    }
+
+    /// The switches: `SI_MEMORY=off` and a folder whose `si_memory: off` (a chat agent's) open
+    /// nothing and create nothing, and an explicit `SI_MEMORY_DIR` still wins over the default.
+    #[tokio::test]
+    async fn l1_is_off_by_the_switch_and_for_a_chat_agent_and_the_explicit_folder_wins() {
+        let env = |_: &str| None;
+        let agent = agent_folder("");
+        let def = crate::folder::load(agent.path()).expect("the folder").def;
+        let _off = for_workers_in(
+            def.clone(),
+            &worker_config(agent.path(), &[("SI_MEMORY", "off")]),
+            &env,
+        )
+        .await
+        .expect("serves");
+        assert!(!agent.path().join(".adam").exists(), "SI_MEMORY=off");
+
+        let chat = agent_folder("si_memory: off\n");
+        let def_chat = crate::folder::load(chat.path()).expect("the folder").def;
+        let _chat = for_workers_in(def_chat, &worker_config(chat.path(), &[]), &env)
+            .await
+            .expect("serves");
+        assert!(!chat.path().join(".adam").exists(), "a chat folder");
+
+        let named = tempfile::tempdir().expect("a temporary directory");
+        let named_dir = named.path().display().to_string();
+        let held = for_workers_in(
+            def,
+            &worker_config(agent.path(), &[("SI_MEMORY_DIR", &named_dir)]),
+            &env,
+        )
+        .await
+        .expect("opens");
+        assert!(is_held(named.path()), "the named folder");
+        assert!(!agent.path().join(".adam").exists(), "not the default");
+        drop(held);
+    }
+
+    /// A directory that cannot be created fails closed with one log line: the worker serves
+    /// without a memory and does not stop.
+    #[tokio::test]
+    async fn an_unwritable_default_folder_serves_without_l1() {
+        let agent = agent_folder("");
+        let blocker = agent.path().join("blocker");
+        std::fs::write(&blocker, "a file").expect("a file");
+        let def = crate::folder::load(agent.path()).expect("the folder").def;
+        let config = worker_config(agent.path(), &[]);
+        for_workers_in(def, &config, &|name| {
+            (name == "STATE_DIRECTORY").then(|| blocker.join("state").display().to_string())
+        })
+        .await
+        .expect("serves without a memory");
+        assert!(!blocker.join("state").exists());
+    }
+
     /// `A2A_ALLOW_INSECURE_REMOTES` reaches the binding of the remote subagents through `serve`'s
     /// own step: off, an in-cluster `http` remote stops the start; on, it binds.
-    #[test]
-    fn the_switch_reaches_the_remote_subagents() {
+    #[tokio::test]
+    async fn the_switch_reaches_the_remote_subagents() {
         let tmp = tempfile::tempdir().expect("a temporary directory");
         std::fs::create_dir_all(tmp.path().join("agent/subagents")).expect("the folders");
         std::fs::write(
@@ -289,10 +658,44 @@ mod tests {
             let config = config(flag);
             assert!(config.worker.is_some(), "the role runs workers");
             let def = crate::folder::load(tmp.path()).expect("the folder").def;
-            for_workers(def, &config).bind(ToolSet::new()).is_ok()
+            async move {
+                for_workers_in(def, &config, &|_| None)
+                    .await
+                    .expect("the folder opens")
+                    .def
+                    .bind(ToolSet::new())
+                    .is_ok()
+            }
         };
-        assert!(!bind(None), "off by default");
-        assert!(!bind(Some("false")));
-        assert!(bind(Some("true")));
+        assert!(!bind(None).await, "off by default");
+        assert!(!bind(Some("false")).await);
+        assert!(bind(Some("true")).await);
+    }
+
+    /// A `redis://` `MEMORY_URL` builds an L2 that records a lesson and recalls it. Needs a Redis
+    /// (`ADAM_TEST_REDIS_URL`); skipped when unset, a failure under `ADAM_TEST_REQUIRE_DB=1`.
+    #[tokio::test]
+    async fn a_redis_memory_url_builds_an_l2_that_records_and_recalls() {
+        use adam_memory::{Audience, LessonDraft, LessonProvenance, Memory};
+        let Some(url) = adam_core::testing::test_env("ADAM_TEST_REDIS_URL") else {
+            return;
+        };
+        let settings =
+            adam_memory::LessonSettings::new(adam_memory::Scrubber::new(|t: &str| t.to_owned()));
+        let l2 = redis_l2(&url, settings, "adam-agent-redis-test")
+            .expect("the URL parses")
+            .with_key_prefix(format!("adam-bin-test:agent:{}", std::process::id()));
+        let audience = Audience::new("redis-url-test");
+        let draft = LessonDraft::new(
+            audience.clone(),
+            "a root cause",
+            LessonProvenance::new(["a source"], "reviewed"),
+        );
+        l2.record(draft).await.expect("records");
+        let lessons = l2.recall(&audience).await.expect("recalls");
+        assert!(
+            lessons.iter().any(|l| l.root_cause == "a root cause"),
+            "{lessons:?}"
+        );
     }
 }

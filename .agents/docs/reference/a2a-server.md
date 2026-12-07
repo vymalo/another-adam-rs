@@ -26,7 +26,7 @@ afterwards, byte-identical to the first write (vymalo/another-adam-rs#441, squas
 
 ## `start.config` of `child-sessions/v1` (ADR 0054)
 
-For people: [the `start.config` paragraph](../../../docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
+For people: [the `start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the
 page above. `parse_config` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads the nine members (seven numbers, and
 `tools` and `denyTools` as lists of non-blank strings) and calls the one `SessionBounds::admit` the model's tool calls;
 `put_header` writes `vymalo.session.tools` into every round a person starts, **over** the message's own context, and the loop
@@ -48,12 +48,49 @@ reads the lists from the round's session header first (`crates/adam-llm-agent/sr
   `a_complete_set_checks_patterns_and_allow_entries_too`, `a_declared_shape_admits_a_relayed_servers_tools`;
   `adam-assembly/tests/session_bounds.rs` `an_agent_with_a_source_has_an_incomplete_set_that_still_catches_a_deny_typo`,
   `a_source_that_declares_a_shape_makes_the_set_complete_and_admits_a_servers_tools`; `bin/adam-agent/tests/agent.rs`
-  `a_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools`; `bin/adam-coder/tests/agent_files.rs`
+  `a_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools`; `crates/adam-coder/tests/agent_files.rs`
   `the_helpers_bounds_are_complete_and_admit_a_relayed_servers_tools`.
+
+## A session's `skills` (ADR 0054 decision 4, slice 7, `skills` half)
+
+For people: the same [`start.config` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) — it
+says `skills` is an option of the model's tools and not of `start.config` yet, and that `instructions` is taken by neither
+the front nor the tools.
+
+* `SessionConfig::skills` (`skills` on the wire, camelCase in the header too) is held by `SessionBounds::admit`
+  (`crates/adam-runtime/src/session.rs`, `admit_skill_names`): at most `MAX_SESSION_SKILLS` (32) names of at most
+  `MAX_SESSION_SKILL_CHARS` (128) characters, none blank, and each one a name of `SessionBounds::skills`. That set is
+  `skills::selected_names` (`crates/adam-assembly/src/skills.rs`) from the subagent's `skills:` **alone**, so a control plane
+  that binds no agent knows it as a worker does; it is complete by construction. A remote subagent refuses the option by name
+  (`REMOTE_REFUSED` in `crates/adam-llm-agent/src/sessions.rs`). `clamp` keeps the selection, and it is a *next round* option
+  (`SessionConfig::next_round_only`, `adopted_mid_round`).
+* The prompt is composed per request: `Node::prompt` (the folder's text), `Node::catalog` (`skills::PromptCatalog`, whose
+  `section(Some(names))` filters the loadable entries and **keeps every preloaded body**) and `Node::tail` (the session tools'
+  guide), joined by `adam_llm_agent::system_prompt` at `LlmAgent::system_for` and at `AgentInfo::prompt`, so a root and a
+  narrowed session share one renderer. `ToolCtx::skills` carries the list into `load_skill` and `read_skill_file`, which answer
+  `SkillError::NotInSession` (a result with `is_error`, never `Err`) for a name it does not list — **except a preloaded one**:
+  `in_session` (`crates/adam-assembly/src/skills.rs`) lets a preloaded name through whatever the selection says, since its
+  body is in the prompt, so `read_skill_file` reads its files as it did before the option existed and `load_skill` on it
+  answers `AlreadyLoaded`.
+* **Evidence:** `adam-runtime` `session.rs` `a_skill_outside_the_folders_selection_is_refused_with_the_list`,
+  `a_skills_entry_is_held_to_its_shape`, `skills_count_as_set_and_survive_a_clamp_and_an_edit`;
+  `adam-assembly/src/skills.rs` `a_sessions_selection_leaves_an_unlisted_skill_out_of_the_catalog`,
+  `a_sessions_selection_keeps_a_preloaded_skill_in_the_prompt`, `load_skill_refuses_a_skill_the_session_does_not_list`,
+  `a_narrowed_session_reads_a_preloaded_skills_files`;
+  `adam-llm-agent/src/catalog.rs` `the_three_parts_are_joined_with_a_blank_line_and_an_empty_one_is_left_out`,
+  `src/agent.rs` `a_sessions_instructions_follow_the_folders_under_a_heading` and
+  `a_sessions_skills_narrow_the_catalog_and_the_text_follows_it`, and `tests/sessions.rs`
+  `a_start_with_skills_narrows_the_sessions_catalog` (a `skills` a start asks for reaches `config_of`, `admit`, the header and
+  the round's catalog, and a name outside the folder's selection and any selection on a remote subagent are refused).
+  The refusal was seen red: with the
+  `in_session` check deleted from `LoadSkill::call`, `load_skill_refuses_a_skill_the_session_does_not_list` failed on
+  `assert!(refused.is_error)` (the call returned the body of `b`). ADR 0044's prefix test is unchanged; the golden
+  file moved by one clause only — `skills` added to the guide's `Options of config` line, because it is a `config` option
+  now — and by nothing the base/catalog/tail split does.
 
 ## `edit` of `child-sessions/v1` (ADR 0054 decision 11, slice 4)
 
-For people: [the `edit` paragraph](../../../docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the page
+For people: [the `edit` paragraph](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#child-sessions-child-sessionsv1) of the page
 above. `parse_edit` in `crates/adam-a2a-runtime/src/child_sessions.rs` reads `metadata[URI].edit {config}` — one member,
 `config`, an object of the same camelCase options `start.config` takes, where `null` is a **reset** — and refuses a message
 that asks two of `start`, `close` and `edit`. `asked` answers `Asked::Edit {patch}`, `submit_child` passes it to

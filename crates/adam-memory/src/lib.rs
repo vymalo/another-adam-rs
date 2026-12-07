@@ -2,7 +2,7 @@
 //! the attempts it made and what it saw), and L2, [`Memory`], the lessons that held across L1
 //! scopes.
 //!
-//! [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+//! [ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
 //! decision 2 to 5: L1 is every memory next to the agent, and its only adapter is a folder of plain
 //! files the deployment gives it. An entry is a **problem** (a short root cause) with its
 //! **attempts**: the remedy, the rationale, a prediction written before the outcome, the
@@ -31,12 +31,20 @@
 //! [`sort_lessons_newest_first`] orders a recall. The suite is `adam-memory-testkit`'s
 //! `memory_conformance!`.
 //!
+//! L2 also keeps [`Evidence`], a port of its own beside `Memory` (ADR 0093 decision 3): what each L1
+//! scope observed of each problem, in counts, for the promotion rule to judge. It takes the same
+//! [`MemoryScope`], upserts by promotion id and L1 scope label, and is never served to an agent.
+//! [`InProcessEvidence`] is the in-process reference, and the suite is `adam-memory-testkit`'s
+//! `evidence_conformance!`.
+//!
 //! ```
 //! use adam_memory::{
 //!     Audience, InProcessMemory, LessonDraft, LessonProvenance, LessonSettings, Memory,
 //!     MemoryScope, Scrubber,
 //! };
 //!
+//! # #[tokio::main]
+//! # async fn main() {
 //! let memory = InProcessMemory::new(
 //!     LessonSettings::new(Scrubber::new(|text| text.to_owned())),
 //!     MemoryScope::new("release-1"),
@@ -48,12 +56,14 @@
 //!     LessonProvenance::new(["scope-a", "scope-b"], "the reviewer"),
 //! )
 //! .remedy("regenerate the lockfile");
-//! memory.record(draft).expect("the write is valid");
-//! assert_eq!(memory.recall(&audience).expect("a readable memory").len(), 1);
+//! memory.record(draft).await.expect("the write is valid");
+//! assert_eq!(memory.recall(&audience).await.expect("a readable memory").len(), 1);
 //! memory
 //!     .retire(&audience, "the lockfile was stale")
+//!     .await
 //!     .expect("the lesson is there");
-//! assert!(memory.recall(&audience).expect("a readable memory").is_empty());
+//! assert!(memory.recall(&audience).await.expect("a readable memory").is_empty());
+//! # }
 //! ```
 //!
 //! ```
@@ -63,6 +73,8 @@
 //!     Scrubber, Settings, SiMemory,
 //! };
 //!
+//! # #[tokio::main]
+//! # async fn main() {
 //! let memory = InProcessSiMemory::new(Settings::new(Scrubber::new(|text| text.to_owned())));
 //! let scope = Scope::agent("deployment", "caller", "adam-coder");
 //! let draft = AttemptDraft::new(
@@ -72,34 +84,156 @@
 //! )
 //! .remedy("regenerate the lockfile")
 //! .predicted("the build resolves its dependencies");
-//! memory.record(&scope, draft).expect("the write is valid");
-//! let problem = &memory.recall(&scope).expect("a readable folder")[0];
-//! let attempt = &problem.attempts[0];
+//! memory.record(&scope, draft).await.expect("the write is valid");
+//! // The observer knows the attempt it was told about, not the problem's root cause.
 //! memory
 //!     .observe(
 //!         &scope,
-//!         &problem.root_cause,
-//!         &attempt.id,
+//!         &AttemptId::new("run-1/tool:call-1"),
 //!         Observation::new(Outcome::Success, "the build passed"),
 //!     )
+//!     .await
 //!     .expect("the attempt is there");
-//! assert_eq!(memory.recall(&scope).expect("a readable folder")[0].attempts[0].observed.as_ref().expect("an observation").outcome, Outcome::Success);
+//! let problems = memory.recall(&scope).await.expect("a readable folder");
+//! assert_eq!(problems[0].attempts[0].observed.as_ref().expect("an observation").outcome, Outcome::Success);
+//! # }
+//! ```
+//!
+//! ```
+//! use adam_core::Timestamp;
+//! use adam_memory::{
+//!     Audience, Evidence, EvidenceDraft, EvidenceSettings, InProcessEvidence, MemoryScope,
+//!     Outcome, Scrubber,
+//! };
+//!
+//! # #[tokio::main]
+//! # async fn main() {
+//! let evidence = InProcessEvidence::new(
+//!     EvidenceSettings::new(Scrubber::new(|text| text.to_owned())),
+//!     MemoryScope::new("release-1"),
+//! );
+//! let now = Timestamp::now();
+//! // One L1 scope's current evidence about one problem: totals over its window, not a delta.
+//! let draft = EvidenceDraft::new(
+//!     Audience::new("adam-coder"),
+//!     "l1-scope-a",
+//!     "the lockfile was stale",
+//!     now,
+//!     now,
+//! )
+//! .remedy("regenerate the lockfile")
+//! .counts(5, 0, 5, 3)
+//! .last_outcomes([Outcome::Success; 3]);
+//! evidence.submit(draft.clone()).await.expect("the write is valid");
+//! evidence.submit(draft).await.expect("a retried submission replaces the first");
+//! assert_eq!(evidence.gather(now).await.expect("a readable store").len(), 1);
+//! # }
+//! ```
+//!
+//! The promotion rule is two pure functions between the ports (ADR 0093 decision 4): [`evidence`]
+//! turns one L1 scope's problems into [`EvidenceDraft`]s, and [`candidates`] reads every L1 scope's
+//! [`EvidenceRecord`]s and the lessons L2 holds, under a [`PromotionPolicy`]. One L1 scope alone is
+//! never a candidate.
+//!
+//! ```
+//! use adam_core::Timestamp;
+//! use adam_memory::{
+//!     Audience, EvidenceDraft, EvidenceSettings, MemoryScope, Outcome, PromotionPolicy, Scrubber,
+//!     candidates, prepare_evidence,
+//! };
+//!
+//! let now = Timestamp::now();
+//! let settings = EvidenceSettings::new(Scrubber::new(|text| text.to_owned()));
+//! let scope = MemoryScope::new("release-1");
+//! let audience = Audience::new("adam-coder");
+//! // What `Evidence::gather` would answer: one record per L1 scope and problem.
+//! let record = |l1_scope: &str, (successes, failures, runs, conversations)| {
+//!     let draft = EvidenceDraft::new(audience.clone(), l1_scope, "the lockfile was stale", now, now)
+//!         .remedy("regenerate the lockfile")
+//!         .counts(successes, failures, runs, conversations)
+//!         .last_outcomes([Outcome::Success; 3]);
+//!     prepare_evidence(&scope, draft, &settings, now).expect("a consistent record")
+//! };
+//! let policy = PromotionPolicy::default();
+//! // One L1 scope alone, whatever it saw, is not a candidate.
+//! assert!(candidates(&[record("l1-a", (100, 0, 100, 100))], &[], &policy, now).is_empty());
+//! // Two scopes with 5 runs, 3 conversations and 6 clean successes (a Wilson lower bound of
+//! // 0.61, above 0.6) are.
+//! let both = [record("l1-a", (3, 0, 3, 2)), record("l1-b", (3, 0, 2, 1))];
+//! let found = candidates(&both, &[], &policy, now);
+//! assert_eq!(found.len(), 1);
+//! assert_eq!(found[0].l1_scopes, ["l1-a", "l1-b"]);
+//! // The score is a strategy (`SuccessScore`, ADR 0093): swap it, the other rules still hold.
+//! let plain = PromotionPolicy::default().score(adam_memory::PlainRate);
+//! assert_eq!(candidates(&both, &[], &plain, now).len(), 1);
+//! assert!(candidates(&[record("l1-a", (100, 0, 100, 100))], &[], &plain, now).is_empty());
+//! ```
+//!
+//! A [`Reviewer`] judges one [`Candidate`] and answers a closed [`Verdict`] (ADR 0093 decision 5); it
+//! never writes L2. [`lesson_draft`] turns an approval into the [`LessonDraft`] the pass records
+//! through [`Memory`], and a rejection into nothing. A reviewer that cannot answer is a
+//! [`ReviewError`] of class `Transient`, never a rejection.
+//!
+//! ```
+//! use adam_core::Timestamp;
+//! use adam_memory::{
+//!     Audience, EvidenceDraft, EvidenceSettings, InProcessMemory, LessonSettings, LessonState,
+//!     Memory, MemoryScope, Outcome, PromotionPolicy, Scrubber, Verdict, candidates,
+//!     lesson_draft, prepare_evidence,
+//! };
+//!
+//! # #[tokio::main]
+//! # async fn main() {
+//! let now = Timestamp::now();
+//! let scrubber = Scrubber::new(|text| text.to_owned());
+//! let settings = EvidenceSettings::new(scrubber.clone());
+//! let scope = MemoryScope::new("release-1");
+//! let audience = Audience::new("adam-coder");
+//! let record = |l1_scope: &str, (successes, failures, runs, conversations)| {
+//!     let draft = EvidenceDraft::new(audience.clone(), l1_scope, "the lockfile was stale", now, now)
+//!         .remedy("regenerate the lockfile")
+//!         .counts(successes, failures, runs, conversations)
+//!         .last_outcomes([Outcome::Success; 3]);
+//!     prepare_evidence(&scope, draft, &settings, now).expect("a consistent record")
+//! };
+//! let both = [record("l1-a", (3, 0, 3, 2)), record("l1-b", (3, 0, 2, 1))];
+//! let found = candidates(&both, &[], &PromotionPolicy::default(), now);
+//!
+//! // A rejection records nothing; an approval is one active lesson.
+//! let reject = Verdict::reject("the remedy is a workaround").expect("a reason");
+//! assert!(lesson_draft(&found[0], &reject, "reviewer-1").is_none());
+//! let approve = Verdict::approve("it holds in two scopes").expect("a reason");
+//! let draft = lesson_draft(&found[0], &approve, "reviewer-1").expect("an approval");
+//! let memory = InProcessMemory::new(LessonSettings::new(scrubber), scope);
+//! let lesson = memory.record(draft).await.expect("the draft is valid");
+//! assert_eq!(lesson.state, LessonState::Active);
+//! # }
 //! ```
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
 mod error;
+mod evidence;
+mod evidence_memory;
 mod folder;
 mod lesson;
 mod lesson_memory;
 mod memory;
+mod pass;
+mod promotion;
+mod reviewer;
 mod scope;
 mod slug;
 mod types;
 mod validate;
 
 pub use error::{MemoryError, MemoryResult};
+pub use evidence::{
+    EvidenceDraft, EvidenceLimits, EvidenceRecord, EvidenceSettings, PromotionId, prepare_evidence,
+    sort_evidence_freshest_first,
+};
+pub use evidence_memory::{InProcessEvidence, InProcessEvidenceStore};
 pub use folder::FolderSiMemory;
 pub use lesson::{
     Audience, Lesson, LessonDraft, LessonLimits, LessonProvenance, LessonSettings, LessonState,
@@ -107,6 +241,15 @@ pub use lesson::{
 };
 pub use lesson_memory::{InProcessLessonStore, InProcessMemory};
 pub use memory::InProcessSiMemory;
+pub use pass::{
+    BuiltinPass, Deferral, DynPromotionPass, PassError, PassInput, PassLocal, PassReport,
+    PromotionPass, l1_label,
+};
+pub use promotion::{
+    Candidate, PlainRate, PromotionPolicy, SuccessScore, WilsonLowerBound, candidates, evidence,
+    wilson_lower_bound,
+};
+pub use reviewer::{DynReviewer, MAX_REASON_BYTES, ReviewError, Reviewer, Verdict, lesson_draft};
 pub use scope::{Kind, Repository, Scope};
 pub use types::{
     Attempt, AttemptDraft, AttemptId, Limits, Observation, Outcome, Problem, Provenance,
@@ -116,6 +259,7 @@ pub use types::{
 use std::sync::Arc;
 
 use adam_core::Timestamp;
+use async_trait::async_trait;
 
 /// The L1 self-improvement memory port.
 ///
@@ -124,7 +268,10 @@ use adam_core::Timestamp;
 /// decision 2).
 ///
 /// A new required method breaks every implementer, so say so in the pull request and the crate
-/// README (CLAUDE.md rule 2).
+/// README (CLAUDE.md rule 2). Both ports are `#[async_trait]`, like `adam_core::Store`, so an
+/// adapter that reaches a database awaits it directly and one that touches files moves that work
+/// to a blocking thread itself (ADR 0093 decision 1).
+#[async_trait]
 pub trait SiMemory: Send + Sync + 'static {
     /// Open the problem named by `draft.root_cause`, or extend it with the draft's attempt.
     ///
@@ -136,22 +283,21 @@ pub trait SiMemory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError`], whose class says whether to retry (a backend failure) or not (a refusal).
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem>;
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem>;
 
     /// Stamp what an observer saw for one attempt.
     ///
-    /// `root_cause` is the problem's stored root cause, as [`record`](Self::record) returned it
-    /// (the scrubbed text). The first observation is the record: a second one is ignored, so a
-    /// replayed event does not move the outcome. The observation's text is scrubbed like every
-    /// other.
+    /// The attempt is the key: the adapter finds the problem in `scope` that holds it, so an
+    /// observer needs no root cause (ADR 0093 decision 2). The first observation is the record: a
+    /// second one is ignored, so a replayed event does not move the outcome. The observation's
+    /// text is scrubbed like every other.
     ///
     /// # Errors
     ///
-    /// [`MemoryError::ProblemNotFound`], [`MemoryError::AttemptNotFound`], or a refusal.
-    fn observe(
+    /// [`MemoryError::AttemptNotFound`] when no problem in `scope` holds `attempt`, or a refusal.
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem>;
@@ -161,7 +307,7 @@ pub trait SiMemory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::Corrupt`] when a stored problem does not parse, or a backend failure.
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>>;
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>>;
 
     /// Remove the attempts recorded before `before`, and the problems they leave empty; return how
     /// many attempts went.
@@ -169,33 +315,55 @@ pub trait SiMemory: Send + Sync + 'static {
     /// # Errors
     ///
     /// A backend failure.
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64>;
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64>;
+
+    /// Forget the problem `scope` holds under `root_cause`: delete it and every attempt it holds,
+    /// and say whether there was one.
+    ///
+    /// `root_cause` is the problem's stored root cause, as [`record`](Self::record) returned it
+    /// (the scrubbed text), the key [`recall`](Self::recall) shows. Forgetting is a deletion, not
+    /// a retirement: nothing of the problem stays in the adapter, so it is not recalled and no
+    /// later pass can read it as a candidate. It reaches this scope only: another scope's problem
+    /// with the same root cause stays. A problem that is not there is `Ok(false)`, so a retried
+    /// forget lands once and a caller never needs to ask first.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::Corrupt`] when the stored problem does not parse or belongs to another scope,
+    /// or a backend failure.
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool>;
 }
 
 /// A [`SiMemory`] held behind an `Arc`: what a host or a tool is given.
 pub type DynSiMemory = Arc<dyn SiMemory>;
 
+#[async_trait]
 impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
-    fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
-        (**self).record(scope, draft)
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        (**self).record(scope, draft).await
     }
 
-    fn observe(
+    async fn observe(
         &self,
         scope: &Scope,
-        root_cause: &str,
         attempt: &AttemptId,
         observation: Observation,
     ) -> MemoryResult<Problem> {
-        (**self).observe(scope, root_cause, attempt, observation)
+        (**self).observe(scope, attempt, observation).await
     }
 
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
-        (**self).recall(scope)
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        (**self).recall(scope).await
     }
 
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
-        (**self).sweep(scope, before)
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        (**self).sweep(scope, before).await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        (**self).forget(scope, root_cause).await
     }
 }
 
@@ -208,6 +376,7 @@ impl<T: SiMemory + ?Sized> SiMemory for Arc<T> {
 ///
 /// A new required method breaks every implementer, so say so in the pull request and the crate
 /// README (CLAUDE.md rule 2).
+#[async_trait]
 pub trait Memory: Send + Sync + 'static {
     /// Record a lesson the reviewer approved, or update the one its audience already holds under
     /// the same root cause.
@@ -223,7 +392,7 @@ pub trait Memory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError`], whose class says whether to retry (a backend failure) or not (a refusal).
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson>;
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson>;
 
     /// The audience's active lessons, the freshest first, and no other audience's or scope's.
     ///
@@ -232,7 +401,7 @@ pub trait Memory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::Corrupt`] when a stored lesson does not parse, or a backend failure.
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>>;
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>>;
 
     /// Retire the lesson its audience holds under `root_cause`, and return it as stored.
     ///
@@ -245,24 +414,151 @@ pub trait Memory: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`MemoryError::LessonNotFound`], or a backend failure.
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson>;
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson>;
+
+    /// Forget the lesson its audience holds under `root_cause`: delete it, whatever its state,
+    /// and say whether there was one.
+    ///
+    /// Unlike [`retire`](Self::retire), which keeps the lesson and stops serving it, nothing of a
+    /// forgotten lesson stays in the adapter, and a lesson that served frees its place under the
+    /// audience's limit. `root_cause` is the lesson's stored, scrubbed root cause, as `retire`
+    /// takes it. It reaches this configured scope and audience only. A lesson that is not there is
+    /// `Ok(false)`, so a retried forget lands once. A later [`record`](Self::record) of the same
+    /// root cause writes a new lesson, with a new creation time: whoever forgets must also stop the
+    /// promotion that would write it again.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::EmptyField`] for an empty audience or an adapter configured with an empty
+    /// scope, or a backend failure.
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool>;
 }
 
 /// A [`Memory`] held behind an `Arc`: what a host or a tool is given.
 pub type DynMemory = Arc<dyn Memory>;
 
+#[async_trait]
 impl<T: Memory + ?Sized> Memory for Arc<T> {
-    fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
-        (**self).record(draft)
+    async fn record(&self, draft: LessonDraft) -> MemoryResult<Lesson> {
+        (**self).record(draft).await
     }
 
-    fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
-        (**self).recall(audience)
+    async fn recall(&self, audience: &Audience) -> MemoryResult<Vec<Lesson>> {
+        (**self).recall(audience).await
     }
 
-    fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
-        (**self).retire(audience, root_cause)
+    async fn retire(&self, audience: &Audience, root_cause: &str) -> MemoryResult<Lesson> {
+        (**self).retire(audience, root_cause).await
     }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        (**self).forget(audience, root_cause).await
+    }
+}
+
+/// The L2 evidence port: what each L1 scope observed of each problem, for the promotion rule.
+///
+/// An adapter is configured with one [`MemoryScope`] and never serves another's evidence; every key
+/// and query carries it (ADR 0093 decision 3, after ADR 0081 decision 4). A record is keyed, inside
+/// the scope, by its [`PromotionId`] and the opaque label of the L1 scope that observed it.
+///
+/// **Nothing in `Evidence` is ever served to an agent.** It is read by the promotion rule alone; only
+/// a [`Lesson`] the reviewer approved, recorded through [`Memory`], reaches an agent. `Evidence` is a
+/// port of its own, so a store may implement one without the other and `Memory`'s implementers are
+/// not broken again.
+///
+/// A new required method breaks every implementer, so say so in the pull request and the crate
+/// README (CLAUDE.md rule 2).
+#[async_trait]
+pub trait Evidence: Send + Sync + 'static {
+    /// Submit one L1 scope's current evidence about one problem, and return the record as stored.
+    ///
+    /// Every text is scrubbed first; the adapter computes the [`PromotionId`] from the scrubbed
+    /// root cause and the audience, and stamps the submission time. A text that still holds
+    /// [`REDACTION_MARKER`], a text over a bound, a text that names a repository, a path, a URL, a
+    /// host or an e-mail address (whatever the audience), counts that contradict each other, or a
+    /// new key in a scope that holds its limit of records, is refused and nothing is written.
+    ///
+    /// The write is an **upsert by `(promotion id, L1 scope label)`**: a submission is that L1
+    /// scope's current evidence (totals over its window), not an increment, so a second submission
+    /// for the key **replaces** the first, counts included, and a retried pass leaves one record.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError`], whose class says whether to retry (a backend failure) or not (a refusal).
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord>;
+
+    /// Every L1 scope's records in this [`MemoryScope`] whose last observation is at or after
+    /// `since`, and no other scope's.
+    ///
+    /// The order is stable: the freshest last observation first, then by promotion id, then by L1
+    /// scope label ([`sort_evidence_freshest_first`]). Nothing is deleted by reading.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::Corrupt`] when a stored record does not parse, or a backend failure.
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>>;
+
+    /// Forget a problem: delete every record of it (from every L1 scope) and leave a **tombstone**
+    /// for its [`PromotionId`], so no later pass can make it a candidate again. Say whether a record
+    /// was deleted.
+    ///
+    /// `root_cause` is the problem's stored, scrubbed root cause, as [`Memory::forget`] takes it; the
+    /// promotion id is computed from it and `audience`. Afterwards [`gather`](Self::gather) never
+    /// returns a record of that id, and a [`submit`](Self::submit) for it is **accepted and dropped**
+    /// (it answers the prepared record and stores nothing), so a pass that resubmits a forgotten
+    /// problem never fails over it. The tombstone is permanent and reaches this configured scope and
+    /// audience only. Forgetting twice, or a problem with no record, still leaves the tombstone and
+    /// answers `false`. Deleting records frees their places under the bound; a tombstone takes none.
+    ///
+    /// New required method (CLAUDE.md rule 2): every implementer must add it.
+    ///
+    /// # Errors
+    ///
+    /// [`MemoryError::EmptyField`] for an empty audience or an adapter configured with an empty
+    /// scope, or a backend failure.
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool>;
+}
+
+/// An [`Evidence`] held behind an `Arc`: what a host or the promotion pass is given.
+pub type DynEvidence = Arc<dyn Evidence>;
+
+#[async_trait]
+impl<T: Evidence + ?Sized> Evidence for Arc<T> {
+    async fn submit(&self, draft: EvidenceDraft) -> MemoryResult<EvidenceRecord> {
+        (**self).submit(draft).await
+    }
+
+    async fn gather(&self, since: Timestamp) -> MemoryResult<Vec<EvidenceRecord>> {
+        (**self).gather(since).await
+    }
+
+    async fn forget(&self, audience: &Audience, root_cause: &str) -> MemoryResult<bool> {
+        (**self).forget(audience, root_cause).await
+    }
+}
+
+/// Forget a lesson everywhere L2 holds it: leave the tombstone for its evidence, then delete the
+/// lesson, whatever its state. Say whether a lesson was deleted.
+///
+/// The tombstone comes first, so a pass that starts afterwards cannot make the problem a candidate
+/// again. A pass already judging it when this ran can still record the lesson once; forgetting
+/// again deletes it, and the tombstone then holds. `root_cause` is the stored, scrubbed root cause.
+///
+/// # Errors
+///
+/// [`MemoryError`] from either port; when the lesson's deletion fails the tombstone stays, and
+/// calling again is safe.
+pub async fn forget_lesson(
+    memory: &dyn Memory,
+    evidence: &dyn Evidence,
+    audience: &Audience,
+    root_cause: &str,
+) -> MemoryResult<bool> {
+    evidence.forget(audience, root_cause).await?;
+    memory.forget(audience, root_cause).await
 }
 
 /// The order a recall serves: the freshest problem first, then by root cause so the answer is

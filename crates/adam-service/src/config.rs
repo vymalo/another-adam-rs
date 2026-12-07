@@ -4,6 +4,7 @@
 //! |---|---|---|
 //! | `ROLE` | what this process runs: `all`, `control-plane` or `worker` ([`adam_host::Role`]) | `all` |
 //! | `DATABASE_URL` | the run store: `postgres://`/`postgresql://`, `mongodb://`/`mongodb+srv://` or `sqlite://<path>` (one file, one process; `ROLE=all` only) | required |
+//! | `ADAM_DATABASE_DIRECT_URL`, `ADAM_DATABASE_POOL_*`, `ADAM_DATABASE_STATEMENT_TIMEOUT_MS` | the direct URL, the pool and the per-transaction statement timeout, Postgres only; the table is in [`database`](crate::database) (`ADAM_PG_POOL_SIZE` and `ADAM_PG_STATEMENT_TIMEOUT_MS` are deprecated aliases) | the pre-setting behaviour |
 //! | `NOTIFY_LOCAL_ONLY` | `true`/`1` or `false`/`0`: keep this process's run events local, without `NOTIFY` (one process; `ROLE=all`, one pod); signals still cross. Never detected ([`ServiceConfig::notify_local_only`]) | `false` |
 //! | `A2A_BEARER_TOKENS` | comma-separated tokens accepted by the A2A server | required for `all` and `control-plane`, non-empty (fail closed) |
 //! | `PUBLIC_URL` | URL clients reach the JSON-RPC endpoint at (agent card) | required for `all` and `control-plane` |
@@ -14,7 +15,13 @@
 //! | `A2A_CARD_SIGNING_KEY_FILE` | a PKCS#8 PEM private key (ECDSA P-256 or Ed25519) that signs the agent card; mount it from a Secret ([`CardSigning`]) | unset: the card is unsigned |
 //! | `A2A_CARD_SIGNING_KEY_ID` | the `kid` of the signature | the key's RFC 7638 thumbprint |
 //! | `A2A_CARD_SIGNING_JKU` | the `jku` (URL of the key set) in the signature header; the server serves the key set at `/.well-known/jwks.json` | unset: no `jku` |
-//! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); `false` turns them off ([`A2aSettings::docs`]) | `true` |
+//! | `A2A_CATALOG` | the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file): `base_url`, `apis`, `catalogs`, `max_age_secs` ([`A2aSettings::catalog`]) | unset: the A2A endpoint at the origin of `PUBLIC_URL` |
+//! | `A2A_BINDINGS` | the A2A bindings this agent serves, a comma-separated list of `signed` (its own API: CrateStack procedures on `/rpc`, on the compact signed wire, checked against the identity provider's records, so it needs `VERIFY_REDIS_URL` and `VERIFY_IDP_KEY`) and `standard` (the standard A2A bindings for callers that are not ours: JSON-RPC at `POST /` and HTTP+JSON, behind `A2A_BEARER_TOKENS`); either, both or none, each independent of the other, and the card lists exactly the interfaces served. The aliases of earlier drafts are served in no case. Replaces `A2A_STANDARD` (ADR 0108, amended 2026-12-06), which is refused ([`A2aSettings::signed`], [`A2aSettings::standard`]) | empty: none |
+//! | `A2A_DOCS` | Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `standard` in `A2A_BINDINGS` ([`A2aSettings::docs`]) | `false` |
+//! | `A2A_SCHEDULES` | lists the `schedules/v1` extension and lets a caller create, list and delete schedules of their own; each firing is a task of that caller's ([`SchedulesSettings`]) | `false` |
+//! | `A2A_SCHEDULES_MAX_PER_CALLER` | the most open schedules one caller may have (1 to 1000) | `20` |
+//! | `A2A_SCHEDULES_MIN_INTERVAL_SECS` | the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400) | `60` |
+//! | `A2A_SCHEDULES_MAX_PROMPT_BYTES` | the most bytes of a caller's schedule prompt (1 to 1048576) | `16384` |
 //! | `LISTEN_ADDR` | bind address: the A2A server, or for `worker` its `/healthz` listener | `0.0.0.0:8080` |
 //! | `ACTIVITY_LISTEN_ADDR` | turns on the **activity listener**: a bind address that serves `GET /internal/activity` and nothing else, behind `ACTIVITY_BEARER_TOKENS`; the A2A port then stops serving the route ([`ActivitySettings`]). Read by every role; it must differ from `LISTEN_ADDR` | unset: the route stays on `LISTEN_ADDR` behind `A2A_BEARER_TOKENS` (**deprecated**) |
 //! | `ACTIVITY_BEARER_TOKENS` | comma-separated tokens the activity listener accepts, none of them an A2A token; required with `ACTIVITY_LISTEN_ADDR` (fail closed: exit 78), refused without it | unset |
@@ -36,20 +43,27 @@
 //! | `SESSION_IDLE_DAYS` | days a kept-open session may sit idle before it reads closed, 1 to 365; the same on every process that serves one store ([`SessionSettings::idle_ttl`]) | `7` |
 //! | `WORKER_ID` | stable identity of this worker (the lease identity; the run owner for a binary that pins runs); letters, digits, `.`, `_`, `-` | random per process |
 //! | `MODEL_BASE_URL` | OpenAI-compatible gateway, with its `/v1` prefix ([`ModelConfig`]) | required for `all` and `worker` |
-//! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device` or `injector` |
-//! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). With `device` or `injector`, `MODEL_API_KEY` must be unset or empty | `key` |
+//! | `MODEL_WIRE` | the protocol the gateway is spoken to in (ADR 0097): `responses` (`POST /responses`) or `chat` (`POST /chat/completions`); `anthropic` is not built yet and, like any other word, is a startup error. A setting that only fits `chat` (`MODEL_ECHO_REASONING`, a chat-only member of `MODEL_EXTRA_BODY`, a profile's `thinking_budget`) is a startup error on `responses`, never ignored ([`ModelConfig::wire`]). **Breaking:** the default flipped from Chat Completions to `responses`; a gateway that speaks only Chat Completions needs `MODEL_WIRE=chat` | `responses` |
+//! | `MODEL_API_KEY` | bearer token for it (may be empty for local servers) | required for `all` and `worker`, unless `MODEL_AUTH=device`, `injector` or `leaf` |
+//! | `MODEL_AUTH` | `key` (the token of `MODEL_API_KEY`), `device`: the process signs in to an OAuth 2.0 issuer with the device grant and renews its token (ADR 0058, [`ModelConfig::device_grant`]); the code and the link are a `WARN` log line at startup; or `injector`: no key, every model call carries `X-Run-Id: <root run id>` and no `Authorization`, for an injector in front of the model that adds the run's credential (ADR 0067, [`ModelConfig::injected_run`]). or `leaf` (ADR 0109): the process signs the body of every model call with the leaf it holds in memory ([`ModelConfig::leaf_signed`], [`crate::leaf::LeafSigned`]) and sends no key. With `device`, `injector` or `leaf`, `MODEL_API_KEY` must be unset or empty. Unset, it is `leaf` when `LEAF_SOURCE` is set and `key` otherwise; `leaf` without a leaf source is a startup error | `leaf` with a leaf source, else `key` |
+//! | `LEAF_SOURCE` | where the process gets the leaf it signs with (ADR 0109, [`LeafConfig`](crate::LeafConfig)): `issuer` (a CSR and the pod's projected service-account token to the deployment's issuer, renewed at two thirds of the leaf's life), `files` (a PEM chain and its PKCS#8 key, for tests and operators with their own tooling) or `none` (no leaf: the process signs nothing and its readiness does not depend on one). Any other word is a startup error | `none` |
+//! | `LEAF_ISSUER_URL` | with `LEAF_SOURCE=issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL | required with `issuer` |
+//! | `LEAF_ISSUER_AUDIENCE` | with `LEAF_SOURCE=issuer`: the issuer's name, the audience of the projected token | `another-idp` |
+//! | `LEAF_TOKEN_PATH` | with `LEAF_SOURCE=issuer`: where the kubelet projects the service-account token (read at every request) | `/var/run/secrets/another/issuer/token` |
+//! | `LEAF_CHAIN_FILE`, `LEAF_KEY_FILE` | with `LEAF_SOURCE=files`: the PEM chain (leaf first) and the leaf's PKCS#8 PEM key | required with `files` |
+//! | `MODEL_SWITCH_CONFIRM` | whether a run asks its person before its first call on another model, gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` parks the run on a question that says what the switch costs and calls the new binding only after a yes (any other answer keeps the old model); `off` says what it costs and goes on. A switch nobody chose (the locked-model fallback) and a run nobody can answer never wait. Any other word is a startup error ([`ModelConfig::switch_confirm`]) | `on` |
+//! | `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_DEFERRED_ORDER`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION` | what a model call may wait for (ADR 0098, slices D1 and D10: a firing of a schedule asks for `deferred`, an agent folder's `urgency:` for what it says, and a person's turn is always `interactive`): `MODEL_URGENCY_CEILING` is the laziest urgency allowed, `interactive`, `deferred` or `bulk` (`bulk` is no ceiling); `MODEL_URGENCY_DEFERRED_ORDER` is which of the service tier and off-peak hours a deferred call tries first when both are on, `tier-first` or `off-peak-first`; `MODEL_URGENCY_FALLBACK` is what a call does when its client cannot serve the urgency asked, `nearest` (the nearest more immediate level, with a log line and a note in the usage report) or `fail` (refused with class `Unsupported`); `MODEL_URGENCY_RETENTION` is `allow` or `forbid` (never a mechanism that keeps data at the provider). Any other word is a startup error ([`ModelConfig::urgency`]) | `bulk`, `tier-first`, `nearest`, `allow` |
+//! | `MODEL_BACKGROUND_WINDOW` | whether a deferred model call is served as an OpenAI **background response** and how long the provider may take (ADR 0098, slices D2 and D10): `off` (the default: the client serves the stream only, so nothing is deferred and a firing of a schedule runs as a chat turn does, with a log line and a note in its usage report), `soonest`, `2h` or `8h`. Only on `MODEL_WIRE=responses`; OpenAI keeps a background response for a while even with `store: false`, which `MODEL_URGENCY_RETENTION=forbid` refuses. Any other word is a startup error ([`ModelConfig::background_window`]) | `off` |
+//! | `MODEL_PROVIDER` | which provider's own terms the endpoint is held to (ADR 0098, slice D6): `deepinfra`, `openrouter` or `together` (a table of what each offers, with its source and the day it was read, is in `adam_model`'s `provider` module). Set, the client serves **no more than the provider offers**: a wire the provider is not declared to speak (DeepInfra with `MODEL_WIRE=responses`: its batch endpoints exclude it and its Responses support is *unverified*), a `MODEL_BATCH`, `MODEL_BACKGROUND_WINDOW` or `MODEL_SERVICE_TIER` it does not offer in the shape the client sends (OpenRouter's and Together's batch are their own APIs; only DeepInfra has `flex`) is a startup error, never a 404 at the provider. Any other word is a startup error ([`ModelConfig::provider`]) | unset: nothing narrows the client |
+//! | `MODEL_PEAK_HOURS` | the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098, slice D8): `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`, days `*`, `Mon` or `Mon-Fri` (may wrap the week), a window ending before it starts spans midnight, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`. UTC only, no holiday calendar, nothing built in; hours that cover the whole week, another zone or any other form is a startup error ([`ModelConfig::peak_hours`]). Set, the client declares the off-peak mechanism, and a run whose deferred call picks it parks until the hours end | unset (no off-peak mechanism) |
 //! | `MODEL_PARK_LIMIT` | how long parks on a timer in a row may last, from the first, before the run fails with the last reason: a model call the gateway refused (or could not be reached, with `MODEL_AUTH=injector`) parks the run and is made again (ADR 0067, [`ModelConfig::park_limit`]). Whole seconds, or a number with `s`, `m`, `h` or `d` (`24h`), from 60 s to 30 d; anything else is a startup error | `24h` |
 //! | `MODEL_CA_FILE` | a PEM file of certificates trusted for the model endpoint, beside the default roots (ADR 0067, [`ModelConfig::ca_roots`]); not for the device grant's issuer. A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
-//! | `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL`, `RUN_CERT_TOKEN_FILE`, `RUN_CERT_CA_FILE`, `RUN_CERT_RENEW_FRACTION` | a run's certificate from the broker ([`RunCertSettings`], ADR 0086): off when all are unset; a half-set configuration is a startup error naming the variable; `broker` is built, `openbao` is refused until A6; the token file is re-read on every call and never logged | off |
-//! | `TURN_SIGNING_KEY_FILE` | a PKCS#8 PEM Ed25519 private key: every model call carries `Turn-Signature`, adam's signature of that request, and `X-Run-Id` (ADR 0068 amended 2026-11-25, [`ModelConfig::turn_keys`]). A file that cannot be read or is not an Ed25519 private key is a startup error | unset (no model call is signed) |
-//! | `TURN_SIGNING_KEY_ID` | the `kid` of those signatures (printable ASCII, at most 256 bytes); needs the key file | the key's RFC 7638 thumbprint |
-//! | `TURN_VERIFY_KEYS_FILE` | a JWKS of earlier public keys and `revoked` ids, read and checked with the key; needs the key file | the key's own public key |
 //! | `MODEL_OAUTH_ISSUER` | with `MODEL_AUTH=device`: the issuer, whose `/.well-known/openid-configuration` names the device and token endpoints (on its own origin); `https`, or `http` on a loopback address | required with `device` |
 //! | `MODEL_OAUTH_CLIENT_ID` | with `MODEL_AUTH=device`: the public client the issuer knows the process as | required with `device` |
 //! | `MODEL_OAUTH_SCOPE` | with `MODEL_AUTH=device`: the scope asked for | `offline_access` |
 //! | `MODEL` | model alias of the agent | required for `all` and `worker` |
 //! | `MODEL_ALIASES_FILE` | the per-model profiles (ADR 0063, ADR 0064): **JSON only for now**, one object with `profiles` and `presets`; a file that cannot be read or does not parse is a startup error naming the file and the key ([`ModelConfig::profiles`]) | unset (no profile) |
-//! | `MODEL_EXTRA_BODY` | a JSON object merged into every chat-completions request, to make a gateway or a model emit its reasoning (`{"reasoning_effort":"medium"}`); **not secret**; an invalid value is a startup error ([`ModelConfig::extra_body`]) | unset (nothing added) |
+//! | `MODEL_EXTRA_BODY` | a JSON object merged into every request (on `responses` it may not set `store`, `include`, `input`, `instructions` or `previous_response_id`, nor a member of the chat shape), to make a gateway or a model emit its reasoning (`{"reasoning_effort":"medium"}`); **not secret**; an invalid value is a startup error ([`ModelConfig::extra_body`]) | unset (nothing added) |
 //! | `MODEL_ECHO_REASONING` | send the reasoning of earlier turns back, under this member name (`reasoning_content` or `reasoning`), for a provider that requires it (DeepSeek's thinking mode with tools); `false` or unset sends none ([`ModelConfig::echo_reasoning`]) | unset (never sent) |
 //! | `DEFAULT_MODEL_CONTEXT_WINDOW` | the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), used only when that model's profile names no `contextWindow` (ADR 0088): the window its history budget, its output cap and each `usage/v1` call report on that alias take; an invalid value is a startup error ([`ModelConfig::context_window`]) | unset (the profile's, else none) |
 //! | `MODEL_CONTEXT_WINDOW` | **deprecated** alias of `DEFAULT_MODEL_CONTEXT_WINDOW`, read only when that is unset, with one warning at startup naming it; both set to different values is a startup error (two answers to one question), to equal values the value and the warning (ADR 0088 decision 2) | unset |
@@ -61,6 +75,7 @@
 //! | `MODEL_IMAGE_SOURCES` | which images may reach the model: a subset of `person`, `workspace`, `mcp` (an MCP server's result can carry expanded credentials, so it is opt-in); needs `image` | `person,workspace` |
 //! | `MODEL_OUTPUT_MODALITIES` | `text`. `image` is refused: a model that makes images inline is not built for any provider yet (an image is made by an MCP server) | `text` |
 //! | `MCP_ALLOW_STDIO`, `MCP_ALLOW_INSECURE`, `MCP_ALLOW_URL_VARS` | what the MCP servers of an agent folder may be ([`McpSettings`], feature `mcp`) | `false` each |
+//! | `MCP_CA_FILE` | a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots ([`McpSettings::ca_roots`], feature `mcp`); not for the model endpoint (`MODEL_CA_FILE`). A file that cannot be read or holds no certificate is a startup error | unset (the default roots) |
 //! | `MCP_MAX_CALL_SECS` | the longest one MCP server is waited for, a call and a connection each: what `timeoutSecs` and `connectTimeoutSecs` ask for and the defaults (60 s and 30 s) are lowered to it, and a value the file asks for is at least 1 s; a larger value is lowered to it with a warning (1 to 86400; [`McpSettings`], feature `mcp`) | `900` |
 //! | `THREAD_TOOLS_MAX_CALL_SECS` | the longest a call to a tool of the thread's tools endpoint is waited for, whatever time the tool says it may take (1 to 86400; [`McpSettings`], feature `mcp`) | `3600` |
 //!
@@ -94,17 +109,18 @@ use std::str::FromStr;
 
 use adam_a2a::CardSigner;
 use adam_a2a::push::PushPolicy;
-use adam_core::turn::{DynRunCertIssuer, RenewFraction, RunKeyring, RunSubject};
 use adam_error::{Classify, ErrorClass};
 use adam_host::Role;
 use adam_model::{
     DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ImageLimits, ImageOrigin, InputModalities, ModelProfiles,
+    ReasoningWire, Wire,
 };
+use adam_model_anthropic::{AnthropicClient, AnthropicConfig, AuthStyle};
 use adam_model_openai::{
     ExtraRoots, OpenAiCompatible, OpenAiConfig, OpenAiConfigError, ReasoningField,
     endpoint_for_logs,
 };
-use adam_run_cert_broker::{BrokerError, BrokerIssuer};
+use adam_model_responses::{ResponsesClient, ResponsesConfig};
 use secrecy::SecretString;
 use std::collections::BTreeSet;
 use url::Url;
@@ -153,7 +169,7 @@ impl Classify for ConfigError {
 
 /// `lookup(name)` with a blank value counting as unset (every variable but `MODEL_API_KEY`, which
 /// may be empty on purpose).
-fn not_blank(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
+pub(crate) fn not_blank(lookup: &impl Fn(&str) -> Option<String>, name: &str) -> Option<String> {
     lookup(name).filter(|v| !v.trim().is_empty())
 }
 
@@ -183,6 +199,45 @@ pub fn parse_dir(
     }
 }
 
+/// The folder L1 keeps its problems in when `SI_MEMORY_DIR` names none (ADR 0081 decision 2, as
+/// amended for on-by-default memory): a `memory` folder inside the process's state directory.
+///
+/// The state directory is the first of, read through `get` (blank is unset):
+///
+/// 1. `STATE_DIRECTORY`, which systemd sets for a unit with `StateDirectory=` (the first of its
+///    colon-separated list when there are several, and only an absolute path);
+/// 2. `$XDG_STATE_HOME/adam`, when `XDG_STATE_HOME` is an absolute path;
+/// 3. `.adam` under `agent_dir`, the folder the agent's files are read from, and `.adam` in the
+///    working directory when the process has none (the coder runs the files embedded in its binary).
+///
+/// Pure: it reads no file system and creates nothing. The folder adapter creates the directory when
+/// it opens it, and a directory it cannot create is a warning there, not a refusal to serve.
+#[must_use]
+pub fn default_si_memory_dir(
+    get: &impl Fn(&str) -> Option<String>,
+    agent_dir: Option<&std::path::Path>,
+) -> std::path::PathBuf {
+    let absolute = |name: &str| {
+        get(name)
+            .map(|raw| raw.trim().to_owned())
+            .filter(|raw| !raw.is_empty())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_absolute())
+    };
+    let state = get("STATE_DIRECTORY")
+        .and_then(|raw| raw.split(':').next().map(|first| first.trim().to_owned()))
+        .filter(|first| !first.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| absolute("XDG_STATE_HOME").map(|home| home.join("adam")))
+        .unwrap_or_else(|| {
+            agent_dir
+                .unwrap_or_else(|| std::path::Path::new(""))
+                .join(".adam")
+        });
+    state.join("memory")
+}
+
 /// Read a variable that names an **existing file**, or report a problem and answer `None`.
 ///
 /// Unset or blank is `None`: a setting with no default is absent, not an error.
@@ -202,6 +257,65 @@ pub fn parse_file(
         ));
         None
     }
+}
+
+/// The variable that names the deployment's L2 memory store.
+pub const MEMORY_URL_ENV: &str = "MEMORY_URL";
+
+/// The L2 memory store `MEMORY_URL` names: the scheme selects the adapter. The URL itself is
+/// carried as text and never written to a log (it may carry a password) — the adapter a binary
+/// builds over it is the one that opens a connection.
+#[derive(Clone, PartialEq, Eq)]
+pub enum MemoryStore {
+    /// A MongoDB deployment, by its connection string.
+    Mongo(String),
+    /// A PostgreSQL database, by its connection string.
+    Postgres(String),
+    /// A Redis server (`redis://`, or `rediss://` over TLS), by its URL.
+    Redis(String),
+}
+
+impl std::fmt::Debug for MemoryStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // The URL may carry a password: never in a log.
+        match self {
+            Self::Mongo(_) => f.write_str("MemoryStore::Mongo(<url>)"),
+            Self::Postgres(_) => f.write_str("MemoryStore::Postgres(<url>)"),
+            Self::Redis(_) => f.write_str("MemoryStore::Redis(<url>)"),
+        }
+    }
+}
+
+/// Read [`MEMORY_URL_ENV`]: the L2 store, by the scheme its adapter takes. `adam-coder` and
+/// `adam-agent` share this parse (ADR 0081 decisions 4 and 11), each building the adapter over the
+/// variant it gets. Unset is no L2 and L1 alone works; a scheme no adapter in this build implements
+/// is a problem, named, because a deployment that asks for a store the process cannot reach would
+/// silently run without L2 (decision 12: fail closed).
+///
+/// The caller hands in a lookup that already counts a blank value as unset. Nothing here fails: a
+/// bad value is a line in `problems` (the binaries turn a non-empty list into a [`ConfigError`],
+/// exit 78).
+pub fn parse_memory_url(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> Option<MemoryStore> {
+    let url = get(MEMORY_URL_ENV)?;
+    let url = url.trim();
+    if url.starts_with("mongodb://") || url.starts_with("mongodb+srv://") {
+        return Some(MemoryStore::Mongo(url.to_owned()));
+    }
+    if url.starts_with("postgres://") || url.starts_with("postgresql://") {
+        return Some(MemoryStore::Postgres(url.to_owned()));
+    }
+    if url.starts_with("redis://") || url.starts_with("rediss://") {
+        return Some(MemoryStore::Redis(url.to_owned()));
+    }
+    problems.push(format!(
+        "{MEMORY_URL_ENV} must name a store this build has an adapter for: `mongodb://`, \
+         `mongodb+srv://`, `postgres://`, `postgresql://`, `redis://` or `rediss://` (a URL is never logged; unset it for \
+         L1 alone)"
+    ));
+    None
 }
 
 /// The value of the variable `name` parsed as a `T`, or `default` when it is unset (or blank).
@@ -242,6 +356,59 @@ pub fn parse_flag(
     }
 }
 
+/// `A2A_BINDINGS`: a comma-separated list of `signed` and `standard`, each at most once, in any order; empty or unset is none.
+/// Returns `(signed, standard)`. Any other word is a problem naming the variable and the two words.
+pub fn parse_bindings(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> (bool, bool) {
+    let (mut signed, mut standard) = (false, false);
+    let Some(raw) = get("A2A_BINDINGS") else {
+        return (false, false);
+    };
+    for word in raw.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        let seen = match word {
+            "signed" => &mut signed,
+            "standard" => &mut standard,
+            other => {
+                problems.push(format!(
+                    "A2A_BINDINGS names {other:?}: the words are `signed` (the agent's own API on /rpc) and `standard` (the standard A2A bindings)"
+                ));
+                continue;
+            }
+        };
+        if *seen {
+            problems.push(format!("A2A_BINDINGS names `{word}` twice"));
+        }
+        *seen = true;
+    }
+    (signed, standard)
+}
+
+/// `MAX_ACCESS_TIER` and the like: the highest `access-tier/v1` tier a deployment lets a message
+/// name, exactly one of `plan`, `edits`, `auto` or `bypass` in lower case. `default` when it is
+/// unset or blank; anything else adds a problem naming the variable.
+pub fn parse_access_tier(
+    get: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    default: adam_a2a::AccessTier,
+    problems: &mut Vec<String>,
+) -> adam_a2a::AccessTier {
+    match get(name) {
+        None => default,
+        Some(raw) => raw
+            .trim()
+            .parse::<adam_a2a::AccessTier>()
+            .unwrap_or_else(|_| {
+                problems.push(format!(
+                    "{name} {:?} is not an access tier (plan, edits, auto or bypass, in lower case)",
+                    raw.trim()
+                ));
+                default
+            }),
+    }
+}
+
 /// A worker id is a lease identity and, for a binary that gives each worker a folder, a folder
 /// name: no separator, no `..`.
 pub fn is_worker_id(id: &str) -> bool {
@@ -261,6 +428,9 @@ pub struct ServiceConfig {
     pub role: Role,
     /// `DATABASE_URL`.
     pub database_url: SecretString,
+    /// `ADAM_DATABASE_*`: the direct URL and the pool (Postgres only; see
+    /// [`DatabaseSettings`](crate::database::DatabaseSettings)).
+    pub database: crate::database::DatabaseSettings,
     /// `NOTIFY_LOCAL_ONLY`: keep this process's run events local, without
     /// `NOTIFY`. Read by every role: every role runs the `notify` component.
     pub notify_local_only: bool,
@@ -297,12 +467,22 @@ pub struct ServiceConfig {
     /// P2a). Empty unless the file is named and the switch is on. Read by every role; a program is
     /// started per worker, not here.
     pub hooks: crate::hooks::HooksSettings,
-    /// `MODEL_AUTH=injector` or `TURN_SIGNING_KEY_FILE` set, read by every role (the word only): the
-    /// process's model calls carry a message's prompt statement and the person's envelope, so the
-    /// card lists `prompt-statement/v1` (ADR 0077; with a turn key the calls are signed and the
-    /// signature binds the values, ADR 0068 amended 2026-11-25). `false` with a key or a device
-    /// grant and no turn key: such a card does not list it, and no message is read for it.
+    /// `MODEL_AUTH=injector`, read by every role (the word only): the process's model calls carry a
+    /// message's envelope and its binding, so the card lists `prompt-statement/v1` (ADR 0104).
+    /// `false` with a key or a device grant: such a card does not list it, and no message is read
+    /// for it.
     pub prompt_statement: bool,
+    /// `MODEL_WIRE` is `responses` (also unset), read by every role (the word only): the process's
+    /// model client names a person's file to the gateway by id, so the card lists `file-refs/v1`
+    /// and the file types it takes (`defaultInputModes`). `false` on `chat` or `anthropic`: those
+    /// clients refuse a file, so the card promises none.
+    pub file_refs: bool,
+    /// `LEAF_SOURCE` and its settings, read by every role and every profile (ADR 0109): where the
+    /// process gets the leaf it signs with. [`LeafConfig::None`](crate::LeafConfig::None) (the default) holds no leaf.
+    pub leaf: crate::leaf::LeafConfig,
+    /// `VERIFY_REDIS_URL` and its settings, `IDENTITY_MODE` and `IDENTITY_PROMPT_AUDIENCE`, read by every role and every
+    /// profile (ADR 0108 and 0110): the check of a call on `/rpc` and who the user is. Without `VERIFY_REDIS_URL`, no `/rpc`.
+    pub rpc: crate::verify::RpcConfig,
 }
 
 impl std::fmt::Debug for ServiceConfig {
@@ -325,6 +505,9 @@ impl std::fmt::Debug for ServiceConfig {
             .field("a2a", &self.a2a)
             .field("sessions", &self.sessions)
             .field("prompt_statement", &self.prompt_statement)
+            .field("file_refs", &self.file_refs)
+            .field("leaf", &self.leaf)
+            .field("rpc", &self.rpc)
             .field("hooks", &self.hooks.programs().len())
             .finish()
     }
@@ -434,8 +617,9 @@ impl ServiceConfig {
                 }
             }
         });
-        Self {
+        let config = Self {
             role,
+            database: crate::database::DatabaseSettings::parse(lookup, &database_url, problems),
             database_url: SecretString::from(database_url),
             notify_local_only,
             a2a_bearer_tokens,
@@ -449,9 +633,38 @@ impl ServiceConfig {
             default_locale,
             uploads_inline_max_bytes,
             hooks: crate::hooks::HooksSettings::parse(&get, problems),
-            prompt_statement: is_injector(lookup)
-                || not_blank(lookup, "TURN_SIGNING_KEY_FILE").is_some(),
+            // The gateway reads the pair from a call that the injector or the leaf carries (ADR 0104,
+            // ADR 0109): the card lists `prompt-statement/v1` for either.
+            prompt_statement: is_injector(lookup) || is_leaf(lookup),
+            file_refs: not_blank(lookup, "MODEL_WIRE")
+                .is_none_or(|wire| wire.trim() == "responses"),
+            leaf: crate::leaf::LeafConfig::parse(lookup, problems),
+            rpc: crate::verify::RpcConfig::parse(lookup, problems),
+        };
+        // The signed API and the settings it is checked with go together (ADR 0108): naming one without the other is a mistake the
+        // start refuses, not a silent absence of `/rpc`.
+        if front {
+            let verified = config.rpc.verify.is_some();
+            if config.a2a.signed && !verified {
+                problems.push(
+                    "A2A_BINDINGS names `signed`, which needs VERIFY_REDIS_URL and VERIFY_IDP_KEY: the signed API is checked against the identity provider's records"
+                        .into(),
+                );
+            }
+            if verified && !config.a2a.signed {
+                problems.push(
+                    "VERIFY_REDIS_URL is set but A2A_BINDINGS does not name `signed`: add it, or remove the VERIFY_* settings"
+                        .into(),
+                );
+            }
         }
+        // Every role reads the names of the retired signing settings and refuses them.
+        check_retired_settings(lookup, problems);
+        // The catalogue's rules are the configuration's, so a bad `a2a.catalog` stops the start with the others.
+        if front && let Err(errors) = config.catalog("adam") {
+            problems.extend(errors.iter().map(ToString::to_string));
+        }
+        config
     }
 }
 
@@ -573,7 +786,7 @@ pub const DEFAULT_SESSION_IDLE_DAYS: u64 = 7;
 pub const MAX_SESSION_IDLE_DAYS: u64 = 365;
 
 /// `SESSION_MAX_OPEN`, `SESSION_MAX_WORKING`, `SESSION_MAX_ROUNDS` and `SESSION_IDLE_DAYS`
-/// ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)
+/// ([ADR 0045](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md)
 /// decision 5): what the deployment allows of the sessions of one conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SessionSettings {
@@ -669,25 +882,59 @@ impl SessionSettings {
     }
 }
 
-/// The optional features of the A2A server: **nothing is on by default** but the docs.
-#[derive(Clone, Debug)]
+/// The optional features of the A2A server: **nothing is on by default**.
+#[derive(Clone, Debug, Default)]
 pub struct A2aSettings {
     /// `A2A_PUSH_*`: push notifications. `None`: off.
     pub push: Option<PushSettings>,
     /// `A2A_CARD_SIGNING_*`: the signature of the agent card. `None`: unsigned.
     pub card_signing: Option<CardSigning>,
-    /// `A2A_DOCS`: Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, public.
-    /// **On** (`true`) unless the variable says `false`.
+    /// `A2A_DOCS`: Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, public. **Off** unless the variable says
+    /// `true`, and then only with [`standard`](Self::standard).
     pub docs: bool,
+    /// `standard` in `A2A_BINDINGS` (`a2a.bindings`, ADR 0108): the standard A2A bindings (JSON-RPC and HTTP+JSON, behind the
+    /// bearer token). **Off** unless `A2A_BINDINGS` names it.
+    pub standard: bool,
+    /// `signed` in `A2A_BINDINGS`: the agent's own API on `/rpc`, on the compact signed wire. **Off** unless `A2A_BINDINGS` names
+    /// it; it needs the `VERIFY_*` settings ([`crate::RpcConfig`]).
+    pub signed: bool,
+    /// `A2A_SCHEDULES` (`a2a.schedules`): `schedules/v1`. `None` (the default): the card lists nothing and the calls are
+    /// refused.
+    pub schedules: Option<SchedulesSettings>,
+    /// `A2A_CATALOG` (`a2a.catalog`): the public API catalogue's section, as JSON. `None`: the catalogue lists the A2A endpoint
+    /// at the origin of `PUBLIC_URL` (ADR 0103).
+    pub catalog: Option<adam_a2a::CatalogSection>,
 }
 
-impl Default for A2aSettings {
-    fn default() -> Self {
-        Self {
-            push: None,
-            card_signing: None,
-            docs: true,
-        }
+/// `schedules/v1` as the deployment turned it on (`A2A_SCHEDULES*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SchedulesSettings {
+    /// What a caller may do.
+    pub limits: adam_schedule::OwnedLimits,
+}
+
+impl SchedulesSettings {
+    /// `None` unless `A2A_SCHEDULES` is true; a bound out of range is a problem and the default.
+    fn parse(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Option<Self> {
+        let on = parse_flag(get, "A2A_SCHEDULES", problems);
+        let mut bounded = |name: &str, default: u64, max: u64| {
+            let n = parse_or(get, name, default, problems);
+            if on && (n == 0 || n > max) {
+                problems.push(format!("{name} must be between 1 and {max}, got {n}"));
+                return default;
+            }
+            n
+        };
+        let per_caller = bounded("A2A_SCHEDULES_MAX_PER_CALLER", 20, 1000);
+        let interval = bounded("A2A_SCHEDULES_MIN_INTERVAL_SECS", 60, 86_400);
+        let prompt = bounded("A2A_SCHEDULES_MAX_PROMPT_BYTES", 16_384, 1_048_576);
+        on.then(|| Self {
+            limits: adam_schedule::OwnedLimits {
+                max_per_caller: usize::try_from(per_caller).unwrap_or(20),
+                min_interval: std::time::Duration::from_secs(interval),
+                max_prompt_bytes: usize::try_from(prompt).unwrap_or(16_384),
+            },
+        })
     }
 }
 
@@ -817,15 +1064,103 @@ impl CardSigning {
     }
 }
 
+impl ServiceConfig {
+    /// The public API catalogue (ADR 0103): the `a2a.catalog` section over what the card gives. `name` is the card's.
+    ///
+    /// The default lists the A2A endpoint (`PUBLIC_URL`) with `service-desc` the agent card, `status` `/healthz` and, while the
+    /// docs are on, `service-doc` Swagger UI and `service-meta` the OpenAPI document.
+    ///
+    /// # Errors
+    ///
+    /// Every rule the section breaks, each naming its key under `a2a.catalog` and never a value.
+    pub fn catalog(&self, name: &str) -> Result<adam_a2a::Catalog, Vec<adam_a2a::CatalogError>> {
+        use adam_a2a::{ApiSection, CatalogDefaults, LinkSection};
+        let link = |href: &str, media_type: &str| LinkSection {
+            href: href.to_owned(),
+            media_type: Some(media_type.to_owned()),
+            title: None,
+        };
+        // A process with no A2A front has no `PUBLIC_URL`, and no catalogue is served there.
+        let (origin, anchor) = self.public_url.as_ref().map_or_else(
+            || ("http://localhost".to_owned(), "http://localhost".to_owned()),
+            |url| {
+                (
+                    url.origin().ascii_serialization(),
+                    url.as_str().trim_end_matches('/').to_owned(),
+                )
+            },
+        );
+        let mut api = ApiSection {
+            anchor,
+            title: format!("{name} (A2A)"),
+            service_desc: vec![link("/.well-known/agent-card.json", "application/json")],
+            service_doc: Vec::new(),
+            status: vec![LinkSection {
+                href: "/healthz".to_owned(),
+                media_type: None,
+                title: None,
+            }],
+            service_meta: Vec::new(),
+        };
+        if self.a2a.docs {
+            api.service_doc = vec![link("/docs", "text/html")];
+            api.service_meta = vec![link("/openapi.json", "application/json")];
+        }
+        let defaults = CatalogDefaults {
+            base_url: origin,
+            apis: vec![api],
+        };
+        let section = self
+            .a2a
+            .catalog
+            .clone()
+            .unwrap_or(adam_a2a::CatalogSection {
+                base_url: None,
+                apis: None,
+                catalogs: Vec::new(),
+                max_age_secs: None,
+            });
+        adam_a2a::Catalog::from_section(&section, "a2a.catalog", &defaults)
+    }
+}
+
 impl A2aSettings {
     /// Read the optional A2A variables, adding a problem for each unusable one.
     pub fn parse(lookup: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) -> Self {
         let get = |name: &str| not_blank(lookup, name);
-        let docs = get("A2A_DOCS").is_none() || parse_flag(&get, "A2A_DOCS", problems);
+        let docs = parse_flag(&get, "A2A_DOCS", problems);
+        if get("A2A_STANDARD").is_some() {
+            problems.push(
+                "A2A_STANDARD is retired (ADR 0108, amended 2026-12-06): name the bindings in A2A_BINDINGS, `signed`, `standard`, both or none"
+                    .into(),
+            );
+        }
+        let (signed, standard) = parse_bindings(&get, problems);
+        if docs && !standard {
+            problems.push(
+                "A2A_DOCS=true needs `standard` in A2A_BINDINGS: the docs describe the standard bindings"
+                    .into(),
+            );
+        }
+        let catalog = get("A2A_CATALOG").and_then(|raw| {
+            serde_json::from_str::<adam_a2a::CatalogSection>(&raw)
+                .map_err(|_| {
+                    // The text names the variable and the shape; it never repeats what the file wrote.
+                    problems.push(
+                        "A2A_CATALOG is not a catalogue section: it holds base_url, apis (anchor, title, service_desc, service_doc, status, service_meta), catalogs and max_age_secs"
+                            .into(),
+                    );
+                })
+                .ok()
+        });
         Self {
             push: PushSettings::parse(lookup, problems),
             card_signing: CardSigning::parse(lookup, problems),
             docs,
+            standard,
+            signed,
+            schedules: SchedulesSettings::parse(&get, problems),
+            catalog,
         }
     }
 }
@@ -1097,7 +1432,7 @@ impl WorkerSettings {
     }
 
     /// The process's budget: this many runs ([`WORKERS`](Self::workers)), the two pools of
-    /// [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+    /// [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
     /// slice 2, the process pools and the memory and CPU of one command (slice 3) and, when the
     /// deployment meters them, the tokens per minute. Every other ceiling is `Budget::UNLIMITED`:
     /// the slices that build them lower it.
@@ -1131,245 +1466,21 @@ impl WorkerSettings {
     }
 }
 
-/// `RUN_CERT_ISSUER`: which adapter of `RunCertIssuer` a run's certificate comes from. A closed
-/// set: `broker` is built; `openbao` is reserved for A6 and refused until then; anything else is a
-/// startup problem naming the variable (exit 78).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunCertIssuerKind {
-    /// The credential broker's internal route, contract v1 (`adam-run-cert-broker`).
-    Broker,
-    /// The OpenBao issuer (A6): parsed, not built.
-    OpenBao,
-}
-
-impl RunCertIssuerKind {
-    fn parse(raw: &str) -> Option<Self> {
-        match raw.trim() {
-            "broker" => Some(Self::Broker),
-            "openbao" => Some(Self::OpenBao),
-            _ => None,
-        }
-    }
-
-    /// The value `RUN_CERT_ISSUER` holds.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Broker => "broker",
-            Self::OpenBao => "openbao",
-        }
-    }
-}
-
-/// `RUN_CERT_*`: a run's certificate comes from `RUN_CERT_ISSUER_URL`, presenting the projected
-/// token in `RUN_CERT_TOKEN_FILE`, trusting the anchors of `RUN_CERT_CA_FILE` beside the system
-/// roots, and renewing at `RUN_CERT_RENEW_FRACTION` of the leaf's life (ADR 0086, A3).
-///
-/// **Nothing is on unless every required variable is set.** All of them unset is off; any of them
-/// set without `RUN_CERT_ISSUER`, `RUN_CERT_ISSUER_URL` and `RUN_CERT_TOKEN_FILE` is a startup
-/// problem naming the variable (exit 78), because a half-set run certificate would silently sign
-/// with the process turn key instead. `RUN_CERT_CA_FILE` and `RUN_CERT_RENEW_FRACTION` are
-/// optional, but they too are refused without the three required ones.
-///
-/// The token itself is never read here: only its file's path. [`issuer`](Self::issuer) builds one
-/// issuer per run, and [`keyring`](Self::keyring) the run's keyring over it.
-#[derive(Clone)]
-pub struct RunCertSettings {
-    /// `RUN_CERT_ISSUER`: the adapter.
-    pub issuer: RunCertIssuerKind,
-    /// `RUN_CERT_ISSUER_URL`: the broker's base URL, without the route.
-    pub url: String,
-    /// `RUN_CERT_TOKEN_FILE`: the projected token, re-read on every call.
-    pub token_file: std::path::PathBuf,
-    /// `RUN_CERT_CA_FILE`: PEM anchors trusted beside the system roots, read at startup.
-    pub ca_file: Option<std::path::PathBuf>,
-    /// `RUN_CERT_RENEW_FRACTION`: when the run key is replaced, two thirds by default.
-    pub renew_fraction: RenewFraction,
-    http: adam_run_cert_broker::HttpClient,
-}
-
-impl RunCertSettings {
-    /// Read the `RUN_CERT_*` variables. `None` when none is set (run certificates off); a problem
-    /// naming the variable for every missing or malformed one, and `None` too.
-    pub fn parse(
-        lookup: &impl Fn(&str) -> Option<String>,
-        problems: &mut Vec<String>,
-    ) -> Option<Self> {
-        let get = |name: &str| not_blank(lookup, name);
-        let issuer_raw = get("RUN_CERT_ISSUER");
-        let url_raw = get("RUN_CERT_ISSUER_URL");
-        let token_raw = get("RUN_CERT_TOKEN_FILE");
-        let ca_raw = get("RUN_CERT_CA_FILE");
-        let fraction_raw = get("RUN_CERT_RENEW_FRACTION");
-        if [&issuer_raw, &url_raw, &token_raw, &ca_raw, &fraction_raw]
-            .iter()
-            .all(|value| value.is_none())
-        {
-            return None;
-        }
-        let off = "unset every RUN_CERT_* variable to turn run certificates off";
-        let mut complete = true;
-        for (name, value) in [
-            ("RUN_CERT_ISSUER", &issuer_raw),
-            ("RUN_CERT_ISSUER_URL", &url_raw),
-            ("RUN_CERT_TOKEN_FILE", &token_raw),
-        ] {
-            if value.is_none() {
-                problems.push(format!(
-                    "{name} is required when any RUN_CERT_* variable is set ({off})"
-                ));
-                complete = false;
-            }
-        }
-
-        let issuer = issuer_raw
-            .as_deref()
-            .and_then(|raw| match RunCertIssuerKind::parse(raw) {
-                Some(RunCertIssuerKind::Broker) => Some(RunCertIssuerKind::Broker),
-                Some(RunCertIssuerKind::OpenBao) => {
-                    problems
-                        .push("RUN_CERT_ISSUER=openbao is not built yet (A6): set broker".into());
-                    None
-                }
-                None => {
-                    problems.push(format!(
-                        "RUN_CERT_ISSUER is invalid: {raw:?} (broker, or openbao once built)"
-                    ));
-                    None
-                }
-            });
-        let url = url_raw.as_deref().and_then(|raw| {
-            match Url::parse(raw.trim()) {
-                Ok(url)
-                    if matches!(url.scheme(), "http" | "https")
-                        && url.host_str().is_some()
-                        && url.query().is_none()
-                        && url.fragment().is_none() =>
-                {
-                    Some(raw.trim().to_owned())
-                }
-                _ => {
-                    problems.push(
-                        "RUN_CERT_ISSUER_URL must be an absolute http(s) URL with a host, no query and no fragment"
-                            .into(),
-                    );
-                    None
-                }
-            }
-        });
-        let token_file = parse_file(&get, "RUN_CERT_TOKEN_FILE", problems);
-        let ca_file = parse_file(&get, "RUN_CERT_CA_FILE", problems);
-        let mut fraction_ok = true;
-        let renew_fraction = fraction_raw.as_deref().map_or(
-            RenewFraction::TWO_THIRDS,
-            |raw| match parse_renew_fraction(raw.trim()) {
-                Some(fraction) => fraction,
-                None => {
-                    problems.push(format!(
-                        "RUN_CERT_RENEW_FRACTION is invalid: {raw:?} (n/d with 0 < n/d < 1, e.g. 2/3)"
-                    ));
-                    fraction_ok = false;
-                    RenewFraction::TWO_THIRDS
-                }
-            },
-        );
-
-        let (Some(issuer), Some(url), Some(token_file)) = (issuer, url, token_file) else {
-            return None;
-        };
-        if !complete || !fraction_ok || (ca_raw.is_some() && ca_file.is_none()) {
-            return None;
-        }
-        let ca_pem = match ca_file.as_deref() {
-            Some(path) => match read_ca_file(path) {
-                Ok(pem) => Some(pem),
-                Err(why) => {
-                    problems.push(format!("RUN_CERT_CA_FILE is unusable: {why}"));
-                    return None;
-                }
-            },
-            None => None,
-        };
-        let http = match adam_run_cert_broker::http_client(ca_pem.as_deref()) {
-            Ok(http) => http,
-            Err(why) => {
-                problems.push(format!("RUN_CERT_CA_FILE is unusable: {why}"));
-                return None;
-            }
-        };
-        Some(Self {
-            issuer,
-            url,
-            token_file,
-            ca_file,
-            renew_fraction,
-            http,
-        })
-    }
-
-    /// The issuer of `run`: one broker issuer, at the URL and with the token file this
-    /// configuration names.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError`] when the URL the configuration accepted cannot make a route.
-    pub fn issuer(&self, run: adam_core::RunId) -> Result<DynRunCertIssuer, BrokerError> {
-        let issuer =
-            BrokerIssuer::with_client(&self.url, &self.token_file, run, self.http.clone())?;
-        Ok(std::sync::Arc::new(issuer))
-    }
-
-    /// The keyring of `subject`'s run: an issuer per run, and the configured renewal fraction.
-    ///
-    /// # Errors
-    ///
-    /// [`BrokerError`] when the URL the configuration accepted cannot make a route.
-    pub fn keyring(&self, subject: RunSubject) -> Result<RunKeyring, BrokerError> {
-        Ok(RunKeyring::new(self.issuer(subject.run())?, subject)
-            .with_renew_fraction(self.renew_fraction))
-    }
-}
-
-impl std::fmt::Debug for RunCertSettings {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RunCertSettings")
-            .field("issuer", &self.issuer)
-            // The broker's address is a deployment secret: scheme and host only, as the model's.
-            .field("url", &endpoint_for_logs(&self.url))
-            .field("token_file", &self.token_file)
-            .field("ca_file", &self.ca_file)
-            .field("renew_fraction", &self.renew_fraction)
-            .finish_non_exhaustive()
-    }
-}
-
-/// `n/d`, both integers, strictly between 0 and 1.
-fn parse_renew_fraction(raw: &str) -> Option<RenewFraction> {
-    let (numerator, denominator) = raw.split_once('/')?;
-    let numerator: u32 = numerator.trim().parse().ok()?;
-    let denominator: u32 = denominator.trim().parse().ok()?;
-    RenewFraction::new(numerator, denominator).ok()
-}
-
-/// The PEM of `path`, capped like the broker's client caps it.
-fn read_ca_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|e| format!("it cannot be read: {e}"))?
-        .len();
-    if size > adam_run_cert_broker::MAX_CA_PEM_BYTES as u64 {
-        return Err(format!(
-            "it is longer than {} bytes",
-            adam_run_cert_broker::MAX_CA_PEM_BYTES
-        ));
-    }
-    std::fs::read(path).map_err(|e| format!("it cannot be read: {e}"))
-}
-
 /// The model of an LLM agent: an OpenAI-compatible gateway, its key and the alias of the model
 /// (`MODEL_BASE_URL`, `MODEL_API_KEY`, `MODEL`). Read by the roles that run workers.
 #[derive(Clone)]
 pub struct ModelConfig {
     /// `MODEL_BASE_URL`: the gateway, with its `/v1` prefix.
     pub base_url: String,
+    /// `MODEL_WIRE`: the protocol the gateway is spoken to in (ADR 0097): `responses` (the
+    /// default), `chat` or `anthropic`; any other word is a startup error.
+    pub wire: Wire,
+    /// `MODEL_ANTHROPIC_AUTH`: how the key is sent on `anthropic`: `x-api-key` (the default) or
+    /// `bearer`. Only set on that wire.
+    pub anthropic_auth: AuthStyle,
+    /// `MODEL_ANTHROPIC_VERSION`: the `anthropic-version` header on `anthropic`
+    /// ([`adam_model_anthropic::DEFAULT_VERSION`] unless set). Only set on that wire.
+    pub anthropic_version: String,
     /// `MODEL_API_KEY`: may be empty, for a gateway without auth.
     pub api_key: SecretString,
     /// `MODEL_AUTH=device` and `MODEL_OAUTH_*`: the provider that signs the process in with the
@@ -1379,22 +1490,69 @@ pub struct ModelConfig {
     /// `MODEL_AUTH=injector`: no key; every call names its root run in `X-Run-Id` and carries no
     /// `Authorization` ([`adam_model::InjectedRun`], ADR 0067). `api_key` is empty then.
     pub injected_run: bool,
+    /// `MODEL_AUTH=leaf`, or unset while `LEAF_SOURCE` is set (ADR 0109): the process signs the body of
+    /// each call with its own leaf ([`crate::leaf::LeafSigned`]) and sends no key. `api_key` is empty
+    /// then. The binary gives the process's [`Signing`](crate::Signing) with
+    /// [`with_signing`](Self::with_signing) before it asks for the client.
+    pub leaf_signed: bool,
+    /// The process's leaf, for [`leaf_signed`](Self::leaf_signed): `None` until the binary gives it.
+    pub signing: Option<crate::Signing>,
     /// `MODEL_CA_FILE`: certificates trusted for the model endpoint beside the default roots, read
     /// and checked at startup. `None` when unset.
     pub ca_roots: Option<ExtraRoots>,
-    /// `RUN_CERT_*`: the run's certificate comes from a broker ([`RunCertSettings`], ADR 0086,
-    /// A3). `None` when none of the variables is set: no run certificate, and the process turn
-    /// keys sign every request. A half-set configuration is a startup problem (exit 78).
-    pub run_cert: Option<RunCertSettings>,
-    /// `TURN_SIGNING_KEY_FILE` (with `TURN_SIGNING_KEY_ID` and `TURN_VERIFY_KEYS_FILE`): the keys
-    /// every model call is signed with ([`adam_model::SignedRequests`], ADR 0068 amended
-    /// 2026-11-25), read and checked at startup. `None` when unset: no call is signed.
-    pub turn_keys: Option<adam_core::turn::DynTurnKeys>,
     /// `MODEL_PARK_LIMIT`: how long parks on a timer in a row may last, from the first, before the
     /// run fails with the last reason (ADR 0067; `adam_llm_agent::ModelParking::limit`). 24 hours
     /// by default. A binary gives it to its agents with whether an unreachable endpoint parks,
     /// which is [`injected_run`](Self::injected_run).
     pub park_limit: Duration,
+    /// `MODEL_SWITCH_CONFIRM`: whether a run asks its person before its first call on another model,
+    /// gateway or wire than its last call's (ADR 0097, amended 2026-11-29): `on` (the default)
+    /// parks the run on a question, `off` tells and goes on. Given to every agent
+    /// (`LlmAgentBuilder::model_switch_confirm`).
+    pub switch_confirm: adam_model::SwitchConfirm,
+    /// `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK`, `MODEL_URGENCY_RETENTION`: what a model
+    /// call may wait for and what to do when its client cannot serve it (ADR 0098, slice D1). The
+    /// default asks nothing of a call: [`adam_model::UrgencyPolicy::default`]. Read at startup and
+    /// given to every agent (`LlmAgentBuilder::urgency_policy`), whose calls
+    /// [`adam_model::resolve`] it caps; what asks for a lazier urgency is a firing of a schedule and
+    /// an agent folder's `urgency:` (ADR 0098, slice D10).
+    pub urgency: adam_model::UrgencyPolicy,
+    /// `MODEL_BACKGROUND_WINDOW`: whether the client serves a deferred call as an OpenAI **background
+    /// response** and how long the provider may take (`soonest`, `2h` or `8h`; ADR 0098, slice D2).
+    /// `None` (`off`, also unset) is the default: the client serves the stream only, so nothing is
+    /// deferred. On `MODEL_WIRE=responses` only; the response is kept by the provider for a while
+    /// even with `store: false`, so a deployment that forbids that sets `MODEL_URGENCY_RETENTION`.
+    /// [`client`](Self::client) turns it on (`ResponsesClient::with_background_window`).
+    pub background_window: Option<adam_model_responses::BackgroundWindow>,
+    /// `MODEL_BATCH`: whether the client serves a [`Bulk`](adam_model::Urgency::Bulk) call by the
+    /// provider's batch API (ADR 0098, slices D4, D5 and D12): OpenAI Batch on `MODEL_WIRE=responses` and `chat`,
+    /// the Message Batches API on `anthropic`. `false` (the default) leaves the stream alone, so a
+    /// bulk call runs one level more immediate under [`urgency`](Self::urgency). A batch keeps its
+    /// request and answer at the provider for days, which `MODEL_URGENCY_RETENTION=forbid` refuses.
+    /// On `chat` it is OpenAI Batch with `/v1/chat/completions` lines (slice D12; DeepInfra's too).
+    /// Mixed batches (several runs per file) stay on `responses`.
+    /// [`client`](Self::client) turns it on.
+    pub batch: bool,
+    /// `MODEL_SERVICE_TIER`: the cheaper service tier a [`Deferred`](adam_model::Urgency::Deferred)
+    /// call is sent on (`flex` or `spot`; ADR 0098, slice D7). `None` (unset, the default) sends
+    /// none. `MODEL_WIRE=chat` only. [`client`](Self::client) turns it on with
+    /// [`tier_budget`](Self::tier_budget).
+    pub service_tier: Option<adam_model_openai::ServiceTier>,
+    /// `MODEL_TIER_BUDGET_RETRIES`, `_BACKOFF` and `_MAX_WAIT`, and `fall_back` from
+    /// `MODEL_URGENCY_FALLBACK` (`nearest` falls back, `fail` does not): how hard a tier call
+    /// tries before it is made again without the tier. `Some` only with a
+    /// [`service_tier`](Self::service_tier); setting a budget without one is a startup problem.
+    pub tier_budget: Option<adam_model_openai::TierBudget>,
+    /// `MODEL_PROVIDER`: which provider's own terms the endpoint is held to (ADR 0098, slice D6):
+    /// `deepinfra`, `openrouter` or `together`. Set, [`client`](Self::client) wraps the client in an
+    /// [`adam_model::ProviderClient`], so what it serves is only what the provider offers, and a wire
+    /// or a mechanism the provider lacks is a startup problem. `None` (unset, the default) is today's
+    /// behaviour: the client declares what it can do and nothing narrows it.
+    pub provider: Option<adam_model::Provider>,
+    /// `MODEL_PEAK_HOURS`: the upstream's peak hours (ADR 0098, slice D8). Set, [`client`](Self::client)
+    /// wraps the client in an [`adam_model::OffPeakClient`], which declares the off-peak mechanism
+    /// beside what the client serves. `None` (unset) declares nothing.
+    pub peak_hours: Option<adam_model::PeakHours>,
     /// `MODEL`: the model alias the gateway knows.
     pub alias: String,
     /// `MODEL_ALIASES_FILE`: the file of per-model profiles (ADR 0063, ADR 0064), **JSON only for
@@ -1459,16 +1617,26 @@ pub enum PromptCacheKey {
 
 impl std::fmt::Debug for ModelConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ModelConfig")
+        let mut debug = f.debug_struct("ModelConfig");
+        debug
             // The gateway's address is a secret of the deployment: scheme and host only.
             .field("base_url", &endpoint_for_logs(&self.base_url))
             .field("alias", &self.alias)
+            .field("wire", &self.wire)
             .field("device_grant", &self.device_grant)
             .field("injected_run", &self.injected_run)
-            .field("ca_roots", &self.ca_roots)
-            .field("turn_keys", &self.turn_keys)
-            .field("run_cert", &self.run_cert)
+            .field("leaf_signed", &self.leaf_signed)
+            .field("ca_roots", &self.ca_roots);
+        debug
             .field("park_limit", &self.park_limit)
+            .field("switch_confirm", &self.switch_confirm)
+            .field("urgency", &self.urgency)
+            .field("background_window", &self.background_window)
+            .field("batch", &self.batch)
+            .field("service_tier", &self.service_tier)
+            .field("tier_budget", &self.tier_budget)
+            .field("provider", &self.provider)
+            .field("peak_hours", &self.peak_hours)
             // The members, not their values.
             .field(
                 "extra_body",
@@ -1505,9 +1673,19 @@ impl ModelConfig {
         };
         let base_url = required("MODEL_BASE_URL");
         let alias = required("MODEL");
+        let wire = parse_wire(&get("MODEL_WIRE"), problems);
+        let (anthropic_auth, anthropic_version) = parse_anthropic(&get, wire, problems);
         let (device, device_grant) = parse_device_grant(lookup, problems);
         let injected_run = is_injector(lookup);
-        if injected_run {
+        let leaf_signed = is_leaf(lookup);
+        if leaf_signed
+            && !not_blank(lookup, "LEAF_SOURCE").is_some_and(|s| !s.eq_ignore_ascii_case("none"))
+        {
+            problems.push(
+                "MODEL_AUTH=leaf needs a leaf: set LEAF_SOURCE to `issuer` or `files`".into(),
+            );
+        }
+        if injected_run || leaf_signed {
             // The injector signs nothing in: a device-grant setting beside it is a contradiction.
             for name in [
                 "MODEL_OAUTH_ISSUER",
@@ -1516,16 +1694,23 @@ impl ModelConfig {
             ] {
                 if not_blank(lookup, name).is_some() {
                     problems.push(format!(
-                        "{name} is for MODEL_AUTH=device: unset it with MODEL_AUTH=injector"
+                        "{name} is for MODEL_AUTH=device: unset it with MODEL_AUTH={}",
+                        if leaf_signed { "leaf" } else { "injector" }
                     ));
                 }
             }
         }
-        let keyless = device || injected_run;
+        let keyless = device || injected_run || leaf_signed;
         let api_key = match (lookup("MODEL_API_KEY"), keyless) {
             (Some(v), false) => v,
             (Some(v), true) if !v.is_empty() => {
-                let auth = if injected_run { "injector" } else { "device" };
+                let auth = if injected_run {
+                    "injector"
+                } else if leaf_signed {
+                    "leaf"
+                } else {
+                    "device"
+                };
                 problems.push(format!(
                     "MODEL_API_KEY and MODEL_AUTH={auth} are exclusive: unset MODEL_API_KEY or leave it empty"
                 ));
@@ -1541,6 +1726,7 @@ impl ModelConfig {
         };
         let model_aliases_file = parse_file(&get, "MODEL_ALIASES_FILE", problems);
         let profiles = parse_profiles(model_aliases_file.as_deref(), problems);
+        wire_refuses_profile_shapes(wire, &profiles, problems);
         warn_about_aliases(model_aliases_file.as_deref(), &profiles, &alias);
         let context_window = parse_default_context_window(&get, problems);
         // The window the client will answer for `MODEL` (ADR 0088): the profile's, else the variable's.
@@ -1563,20 +1749,56 @@ impl ModelConfig {
                  clamped to the context window when one is known (ADR 0064)"
             );
         }
+        // The retired signing settings are refused here too (a library caller of this parser too).
+        check_retired_settings(lookup, problems);
+        let mut urgency = parse_urgency_policy(&get, problems);
+        let background_window =
+            parse_background_window(&get("MODEL_BACKGROUND_WINDOW"), wire, problems);
+        let batch = parse_batch(&get, wire, problems);
+        let service_tier = parse_service_tier(&get, wire, problems);
+        let tier_budget = parse_tier_budget(&get, service_tier, urgency.fallback, problems);
+        let provider = parse_provider(
+            &get("MODEL_PROVIDER"),
+            wire,
+            (batch, background_window.is_some(), service_tier),
+            problems,
+        );
+        urgency.job_max_wait = parse_job_max_wait(
+            &get("MODEL_JOB_MAX_WAIT"),
+            batch || background_window.is_some(),
+            problems,
+        );
+        let echo_reasoning = parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems);
+        if wire != Wire::Chat && echo_reasoning.is_some() {
+            problems.push(format!(
+                "MODEL_ECHO_REASONING only fits MODEL_WIRE=chat: on `{wire}` the provider's own reasoning items go back, so there is no member to name; unset it or set MODEL_WIRE=chat"
+            ));
+        }
         Self {
             base_url,
+            wire,
+            anthropic_auth,
+            anthropic_version,
             api_key: SecretString::from(api_key),
             device_grant,
             injected_run,
+            leaf_signed,
+            signing: None,
             ca_roots: parse_ca_file(&get, problems),
-            turn_keys: parse_turn_keys(&get, problems),
-            run_cert: RunCertSettings::parse(lookup, problems),
             park_limit: parse_park_limit(&get("MODEL_PARK_LIMIT"), problems),
+            switch_confirm: parse_switch_confirm(&get("MODEL_SWITCH_CONFIRM"), problems),
+            urgency,
+            background_window,
+            batch,
+            service_tier,
+            tier_budget,
+            provider,
+            peak_hours: parse_peak_hours(&get("MODEL_PEAK_HOURS"), problems),
             alias,
             model_aliases_file,
             profiles,
-            extra_body: parse_extra_body(&get("MODEL_EXTRA_BODY"), problems),
-            echo_reasoning: parse_echo_reasoning(&get("MODEL_ECHO_REASONING"), problems),
+            extra_body: parse_extra_body(&get("MODEL_EXTRA_BODY"), wire, problems),
+            echo_reasoning,
             context_window,
             prompt_cache_key: parse_prompt_cache_key(&get("MODEL_PROMPT_CACHE_KEY"), problems),
             images: parse_images(&get, problems),
@@ -1590,10 +1812,128 @@ impl ModelConfig {
     /// [`OpenAiConfigError`] for a `MODEL_BASE_URL` that is not an absolute http(s) URL or a key
     /// that cannot be a header value.
     pub fn client(&self) -> Result<DynModel, OpenAiConfigError> {
-        let mut client = OpenAiCompatible::new(OpenAiConfig::new(
-            self.base_url.clone(),
-            self.api_key.clone(),
-        ))?;
+        let mut client = self.wire_client()?;
+        if let Some(provider) = self.provider {
+            // Inside the off-peak wrapper: the peak hours are the deployment's, not the provider's.
+            client = adam_model::ProviderClient::shared(client, provider);
+        }
+        Ok(match &self.peak_hours {
+            Some(hours) => adam_model::OffPeakClient::shared(client, hours.clone()),
+            None => client,
+        })
+    }
+
+    /// The client of the configured wire, before any wrapper.
+    fn wire_client(&self) -> Result<DynModel, OpenAiConfigError> {
+        let credentials = self.credentials()?;
+        let cache_key = self.prompt_cache_key == PromptCacheKey::Conversation;
+        match self.wire {
+            Wire::Chat => {
+                let mut client = OpenAiCompatible::new(OpenAiConfig::new(
+                    self.base_url.clone(),
+                    self.api_key.clone(),
+                ))?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                let mut client = client
+                    .with_echo_reasoning(self.echo_reasoning)
+                    .with_prompt_cache_key(cache_key);
+                if let Some(tier) = self.service_tier {
+                    client = client.with_service_tier(tier);
+                    if let Some(budget) = self.tier_budget {
+                        client = client.with_tier_budget(budget);
+                    }
+                }
+                if self.batch {
+                    client = client.with_batch(adam_model_openai::BatchOptions::default());
+                }
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+            Wire::Responses => {
+                let mut client = ResponsesClient::new(ResponsesConfig::new(
+                    self.base_url.clone(),
+                    self.api_key.clone(),
+                ))?;
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                let mut client = client.with_prompt_cache_key(cache_key);
+                if let Some(window) = self.background_window {
+                    client = client.with_background_window(window);
+                }
+                if self.batch {
+                    client = client.with_batch(adam_model_responses::BatchOptions::default());
+                }
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+            Wire::Anthropic => {
+                let mut config = AnthropicConfig::new(self.base_url.clone(), self.api_key.clone());
+                config.auth = self.anthropic_auth;
+                config.version.clone_from(&self.anthropic_version);
+                let mut client = AnthropicClient::new(config)?;
+                if self.batch {
+                    client = client.with_message_batches();
+                }
+                if let Some(credentials) = credentials {
+                    client = client.with_credentials(credentials);
+                }
+                if let Some(roots) = &self.ca_roots {
+                    client = client.with_extra_roots(roots)?;
+                }
+                if let Some(window) = self.context_window {
+                    client = client.with_context_window(self.alias.clone(), window);
+                }
+                if let Some(limits) = &self.images {
+                    client = client.with_input_modalities(
+                        self.alias.clone(),
+                        InputModalities::with_images(limits.clone()),
+                    );
+                }
+                if let Some(extra) = &self.extra_body {
+                    client = client.with_extra_body(extra.clone())?;
+                }
+                client = client.with_profiles(self.profiles.clone());
+                Ok(std::sync::Arc::new(client))
+            }
+        }
+    }
+
+    /// What authorises the model calls: the device grant, the injector (the run's id and the
+    /// person's envelope with its binding), or `None` for the plain key.
+    fn credentials(&self) -> Result<Option<adam_model::DynCredentials>, OpenAiConfigError> {
         let mut credentials: Option<adam_model::DynCredentials> = None;
         if let Some(grant) = &self.device_grant {
             // The code is asked for now, so the person can sign in before the first run.
@@ -1603,38 +1943,111 @@ impl ModelConfig {
         if self.injected_run {
             credentials = Some(std::sync::Arc::new(adam_model::InjectedRun::new()));
         }
-        if let Some(keys) = &self.turn_keys {
-            let inner = credentials.unwrap_or_else(|| {
-                std::sync::Arc::new(adam_model::StaticBearer::new(self.api_key.clone()))
-            });
-            credentials = Some(std::sync::Arc::new(adam_model::SignedRequests::new(
-                inner,
-                keys.clone(),
-            )));
+        if self.leaf_signed {
+            // Never a call without a signature: a client without a leaf is not built.
+            let signing = self.signing.clone().ok_or(OpenAiConfigError::NoLeaf)?;
+            credentials = Some(std::sync::Arc::new(crate::leaf::LeafSigned::new(signing)));
         }
-        if let Some(credentials) = credentials {
-            client = client.with_credentials(credentials);
+        Ok(credentials)
+    }
+
+    /// The process's leaf, which a client built for `MODEL_AUTH=leaf` signs with. The binary starts
+    /// it ([`Signing::start`](crate::Signing::start)) and gives it before [`client`](Self::client).
+    #[must_use]
+    pub fn with_signing(mut self, signing: Option<crate::Signing>) -> Self {
+        self.signing = signing;
+        self
+    }
+
+    /// Whether an endpoint that is not reachable parks the run instead of failing the call: the
+    /// calls go through a gateway that checks them (the injector, or the process's own leaf).
+    #[must_use]
+    pub fn parks_when_unreachable(&self) -> bool {
+        self.injected_run || self.leaf_signed
+    }
+}
+
+/// `MODEL_WIRE` (ADR 0097): `responses` (also unset), `chat` or `anthropic`; anything else is not a
+/// wire and is a startup problem, never a silent fallback.
+fn parse_wire(raw: &Option<String>, problems: &mut Vec<String>) -> Wire {
+    match raw.as_deref().map(str::trim) {
+        None | Some("responses") => Wire::Responses,
+        Some("chat") => Wire::Chat,
+        Some("anthropic") => Wire::Anthropic,
+        Some(_) => {
+            problems.push("MODEL_WIRE must be `responses`, `chat` or `anthropic`".into());
+            Wire::Responses
         }
-        if let Some(roots) = &self.ca_roots {
-            client = client.with_extra_roots(roots)?;
+    }
+}
+
+/// `MODEL_ANTHROPIC_AUTH` (`x-api-key`, the default, or `bearer`) and `MODEL_ANTHROPIC_VERSION`
+/// (the `anthropic-version` header, [`adam_model_anthropic::DEFAULT_VERSION`] by default): they
+/// belong to the Messages wire, so on another one a value is a startup problem, never ignored.
+fn parse_anthropic(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> (AuthStyle, String) {
+    let auth = get("MODEL_ANTHROPIC_AUTH");
+    let version = get("MODEL_ANTHROPIC_VERSION");
+    if wire != Wire::Anthropic {
+        for (name, value) in [
+            ("MODEL_ANTHROPIC_AUTH", &auth),
+            ("MODEL_ANTHROPIC_VERSION", &version),
+        ] {
+            if value.is_some() {
+                problems.push(format!(
+                    "{name} only fits MODEL_WIRE=anthropic: unset it or set MODEL_WIRE=anthropic"
+                ));
+            }
         }
-        let mut client = client
-            .with_echo_reasoning(self.echo_reasoning)
-            .with_prompt_cache_key(self.prompt_cache_key == PromptCacheKey::Conversation);
-        if let Some(window) = self.context_window {
-            client = client.with_context_window(self.alias.clone(), window);
+        return (
+            AuthStyle::ApiKey,
+            adam_model_anthropic::DEFAULT_VERSION.into(),
+        );
+    }
+    let auth = match auth.as_deref() {
+        None | Some("x-api-key") => AuthStyle::ApiKey,
+        Some("bearer") => AuthStyle::Bearer,
+        Some(_) => {
+            problems.push("MODEL_ANTHROPIC_AUTH must be `x-api-key` or `bearer`".into());
+            AuthStyle::ApiKey
         }
-        if let Some(limits) = &self.images {
-            client = client.with_input_modalities(
-                self.alias.clone(),
-                InputModalities::with_images(limits.clone()),
-            );
+    };
+    let version = match version {
+        None => adam_model_anthropic::DEFAULT_VERSION.to_owned(),
+        Some(v)
+            if v.len() <= 32
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.') =>
+        {
+            v
         }
-        if let Some(extra) = &self.extra_body {
-            client = client.with_extra_body(extra.clone())?;
+        Some(_) => {
+            problems
+                .push("MODEL_ANTHROPIC_VERSION must be a version word such as `2023-06-01`".into());
+            adam_model_anthropic::DEFAULT_VERSION.to_owned()
         }
-        client = client.with_profiles(self.profiles.clone());
-        Ok(std::sync::Arc::new(client))
+    };
+    (auth, version)
+}
+
+/// What a profile says that only fits the chat wire: `thinking_budget` is a chat gateway's
+/// `thinking` member, which Responses has no place for. The two effort-shaped words stay, because
+/// a profile cannot declare its levels without one; on Responses the level is `reasoning.effort`
+/// whichever it names.
+fn wire_refuses_profile_shapes(wire: Wire, profiles: &ModelProfiles, problems: &mut Vec<String>) {
+    // The Messages wire has `thinking` with a budget of its own: the shape is that wire's.
+    if wire != Wire::Responses {
+        return;
+    }
+    for (model, profile) in &profiles.profiles {
+        if profile.reasoning_wire == Some(ReasoningWire::ThinkingBudget) {
+            problems.push(format!(
+                "MODEL_ALIASES_FILE: the profile of {model:?} names the `thinking_budget` reasoning wire, which only fits MODEL_WIRE=chat: use `reasoning_effort` or set MODEL_WIRE=chat"
+            ));
+        }
     }
 }
 
@@ -1650,10 +2063,10 @@ fn parse_device_grant(
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        None | Some("key" | "injector") => return (false, None),
+        None | Some("key" | "injector" | "leaf") => return (false, None),
         Some("device") => {}
         Some(_) => {
-            problems.push("MODEL_AUTH must be `key`, `device` or `injector`".into());
+            problems.push("MODEL_AUTH must be `key`, `device`, `injector` or `leaf`".into());
             return (false, None);
         }
     }
@@ -1689,47 +2102,47 @@ fn parse_device_grant(
     (true, grant)
 }
 
+/// Whether the model calls are signed with the process's own leaf (ADR 0109 decision 5): `MODEL_AUTH=leaf`, and
+/// the default when `MODEL_AUTH` is unset and a leaf source is set (`LEAF_SOURCE` is not `none`).
+fn is_leaf(lookup: &impl Fn(&str) -> Option<String>) -> bool {
+    match not_blank(lookup, "MODEL_AUTH") {
+        Some(auth) => auth.eq_ignore_ascii_case("leaf"),
+        None => not_blank(lookup, "LEAF_SOURCE").is_some_and(|s| !s.eq_ignore_ascii_case("none")),
+    }
+}
+
 /// Whether `MODEL_AUTH` is `injector` (ADR 0067).
 fn is_injector(lookup: &impl Fn(&str) -> Option<String>) -> bool {
     not_blank(lookup, "MODEL_AUTH").is_some_and(|auth| auth.eq_ignore_ascii_case("injector"))
 }
 
-/// `TURN_SIGNING_KEY_FILE`, `TURN_SIGNING_KEY_ID`, `TURN_VERIFY_KEYS_FILE`: the turn keys, `None`
-/// when the key file is unset. A key file that cannot be read or is not an Ed25519 private key, a
-/// bad id, a bad verify set, or an id or a set without a key file, is a problem naming the
-/// variable, never a key.
-fn parse_turn_keys(
-    get: &impl Fn(&str) -> Option<String>,
-    problems: &mut Vec<String>,
-) -> Option<adam_core::turn::DynTurnKeys> {
-    use adam_core::turn::{Ed25519TurnKeys, KeyId};
-    let kid = get("TURN_SIGNING_KEY_ID");
-    let verify = get("TURN_VERIFY_KEYS_FILE");
-    let Some(key) = get("TURN_SIGNING_KEY_FILE") else {
-        for (name, value) in [
-            ("TURN_SIGNING_KEY_ID", &kid),
-            ("TURN_VERIFY_KEYS_FILE", &verify),
-        ] {
-            if value.is_some() {
-                problems.push(format!("{name} needs TURN_SIGNING_KEY_FILE"));
-            }
-        }
-        return None;
-    };
-    let kid = match kid.map(|kid| KeyId::new(kid.trim())) {
-        None => None,
-        Some(Ok(kid)) => Some(kid),
-        Some(Err(e)) => {
-            problems.push(format!("TURN_SIGNING_KEY_ID: {e}"));
-            return None;
-        }
-    };
-    let verify = verify.map(|path| std::path::PathBuf::from(path.trim()));
-    match Ed25519TurnKeys::from_files(std::path::Path::new(key.trim()), kid, verify.as_deref()) {
-        Ok(keys) => Some(std::sync::Arc::new(keys)),
-        Err(e) => {
-            problems.push(format!("TURN_SIGNING_KEY_FILE: {e}"));
-            None
+/// Push `message` once: the service's and the model's checks both run on a worker.
+fn push_once(problems: &mut Vec<String>, message: String) {
+    if !problems.contains(&message) {
+        problems.push(message);
+    }
+}
+
+/// A retired signing variable (the model-call signing of ADR 0104, the owner's decision of
+/// 2026-12-03: adam signs no model call, the person's envelope and its binding travel with it) that
+/// is set (not blank) is a startup error naming it, never an ignored one: a deployment that
+/// believes its calls are signed would send them without.
+fn check_retired_settings(lookup: &impl Fn(&str) -> Option<String>, problems: &mut Vec<String>) {
+    let retired = crate::keys::DEPRECATED_ALIASES.iter().filter(|name| {
+        crate::keys::RETIRED_PREFIXES
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    });
+    for var in retired {
+        if not_blank(lookup, var).is_some() {
+            push_once(
+                problems,
+                format!(
+                    "{var} is set, but adam no longer signs model calls (ADR 0104): the person's \
+                     envelope and its binding travel with each call, and the process signs with its own \
+                     leaf (MODEL_AUTH=leaf, ADR 0109). Unset {var}"
+                ),
+            );
         }
     }
 }
@@ -1972,6 +2385,7 @@ fn warns_no_output_limit(
 /// repeats the value (a parse error of `serde_json` says where, not what).
 fn parse_extra_body(
     raw: &Option<String>,
+    wire: Wire,
     problems: &mut Vec<String>,
 ) -> Option<serde_json::Map<String, serde_json::Value>> {
     let raw = raw.as_deref()?;
@@ -1996,12 +2410,66 @@ fn parse_extra_body(
         );
         return None;
     };
-    for key in ["model", "messages", "tools", "tool_choice", "stream"] {
-        if map.contains_key(key) {
+    // The members the runtime owns on each wire (the clients refuse the same lists).
+    let owned: &[&str] = match wire {
+        Wire::Chat => &["model", "messages", "tools", "tool_choice", "stream"],
+        Wire::Anthropic => &[
+            "model",
+            "max_tokens",
+            "system",
+            "messages",
+            "tools",
+            "tool_choice",
+            "stream",
+        ],
+        Wire::Responses => &[
+            "model",
+            "input",
+            "instructions",
+            "tools",
+            "tool_choice",
+            "stream",
+            "store",
+            "include",
+            "previous_response_id",
+        ],
+    };
+    for key in owned {
+        if map.contains_key(*key) {
             problems.push(format!(
                 "MODEL_EXTRA_BODY may not set `{key}`: the runtime owns it"
             ));
             return None;
+        }
+    }
+    // A member of the chat shape on another wire is a request the provider answers with a 400
+    // (or ignores): refused at startup, never dropped.
+    if wire != Wire::Chat {
+        let chat_shaped: &[&str] = if wire == Wire::Anthropic {
+            // `thinking` and `max_tokens` are Messages members (the first is welcome, the second
+            // is the runtime's, refused above).
+            &[
+                "reasoning_effort",
+                "max_completion_tokens",
+                "stream_options",
+            ]
+        } else {
+            &[
+                "messages",
+                "reasoning_effort",
+                "max_tokens",
+                "max_completion_tokens",
+                "stream_options",
+                "thinking",
+            ]
+        };
+        for key in chat_shaped.iter().copied() {
+            if map.contains_key(key) {
+                problems.push(format!(
+                    "MODEL_EXTRA_BODY sets `{key}`, which only fits MODEL_WIRE=chat: on `{wire}` use the wire's own member (for the level, a profile's reasoning effort) or set MODEL_WIRE=chat"
+                ));
+                return None;
+            }
         }
     }
     Some(map).filter(|map| !map.is_empty())
@@ -2074,6 +2542,296 @@ const MODEL_PARK_LIMIT_DEFAULT: Duration = Duration::from_secs(24 * 60 * 60);
 /// The range of `MODEL_PARK_LIMIT`: a minute to thirty days.
 const MODEL_PARK_LIMIT_RANGE: std::ops::RangeInclusive<Duration> =
     Duration::from_secs(60)..=Duration::from_secs(30 * 24 * 60 * 60);
+
+/// `MODEL_SWITCH_CONFIRM` (ADR 0097): `on` (also unset) or `off`; any other word is a startup
+/// problem, never a silent fallback to a run that does not ask.
+fn parse_switch_confirm(
+    raw: &Option<String>,
+    problems: &mut Vec<String>,
+) -> adam_model::SwitchConfirm {
+    let Some(raw) = raw.as_deref() else {
+        return adam_model::SwitchConfirm::default();
+    };
+    adam_model::SwitchConfirm::parse(raw).unwrap_or_else(|| {
+        problems.push("MODEL_SWITCH_CONFIRM must be `on` or `off`".into());
+        adam_model::SwitchConfirm::default()
+    })
+}
+
+/// `MODEL_URGENCY_CEILING`, `MODEL_URGENCY_FALLBACK` and `MODEL_URGENCY_RETENTION` (ADR 0098):
+/// each a word, unset meaning the default of [`adam_model::UrgencyPolicy`]; any other word is a
+/// startup problem, never a silent fallback to a call that waits (or does not).
+fn parse_urgency_policy(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> adam_model::UrgencyPolicy {
+    use adam_model::{DeferredOrder, Fallback, RetentionPolicy, Urgency};
+    let mut policy = adam_model::UrgencyPolicy::default();
+    if let Some(raw) = get("MODEL_URGENCY_CEILING") {
+        match Urgency::parse(&raw) {
+            Some(level) => policy.ceiling = level,
+            None => problems
+                .push("MODEL_URGENCY_CEILING must be `interactive`, `deferred` or `bulk`".into()),
+        }
+    }
+    if let Some(raw) = get("MODEL_URGENCY_FALLBACK") {
+        match Fallback::parse(&raw) {
+            Some(fallback) => policy.fallback = fallback,
+            None => problems.push("MODEL_URGENCY_FALLBACK must be `nearest` or `fail`".into()),
+        }
+    }
+    if let Some(raw) = get("MODEL_URGENCY_DEFERRED_ORDER") {
+        match DeferredOrder::parse(&raw) {
+            Some(order) => policy.deferred_order = order,
+            None => problems.push(
+                "MODEL_URGENCY_DEFERRED_ORDER must be `tier-first` or `off-peak-first`".into(),
+            ),
+        }
+    }
+    if let Some(raw) = get("MODEL_URGENCY_RETENTION") {
+        match RetentionPolicy::parse(&raw) {
+            Some(retention) => policy.retention = retention,
+            None => problems.push("MODEL_URGENCY_RETENTION must be `allow` or `forbid`".into()),
+        }
+    }
+    policy
+}
+
+/// `MODEL_PEAK_HOURS` (ADR 0098, slice D8): unset or empty is no hours; anything the grammar of
+/// [`adam_model::PeakHours`] refuses is a startup problem.
+fn parse_peak_hours(
+    raw: &Option<String>,
+    problems: &mut Vec<String>,
+) -> Option<adam_model::PeakHours> {
+    let raw = raw.as_deref().filter(|r| !r.trim().is_empty())?;
+    match adam_model::PeakHours::parse(raw) {
+        Ok(hours) => Some(hours),
+        Err(error) => {
+            problems.push(format!(
+                "MODEL_PEAK_HOURS must be like `Mon-Fri 01:00-04:00,06:00-10:00 UTC`: {error}"
+            ));
+            None
+        }
+    }
+}
+
+/// `MODEL_BACKGROUND_WINDOW` (ADR 0098, slice D2): `off` (also unset), `soonest`, `2h` or `8h`; any
+/// other word is a startup problem, and so is a window on a wire that has no background mode.
+fn parse_background_window(
+    raw: &Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> Option<adam_model_responses::BackgroundWindow> {
+    use adam_model_responses::BackgroundWindow;
+    let raw = raw.as_deref()?;
+    let window = match raw.trim().to_ascii_lowercase().as_str() {
+        "off" => return None,
+        "soonest" => BackgroundWindow::Soonest,
+        "2h" => BackgroundWindow::TwoHours,
+        "8h" => BackgroundWindow::EightHours,
+        _ => {
+            problems.push("MODEL_BACKGROUND_WINDOW must be `off`, `soonest`, `2h` or `8h`".into());
+            return None;
+        }
+    };
+    if wire != Wire::Responses {
+        problems.push(
+            "MODEL_BACKGROUND_WINDOW only fits MODEL_WIRE=responses (background mode is a feature of OpenAI's Responses API)"
+                .into(),
+        );
+        return None;
+    }
+    Some(window)
+}
+
+/// `MODEL_BATCH` (ADR 0098, slices D4, D5 and D12): a boolean, off when unset. Every wire has a batch
+/// now; a provider that does not offer it in this shape is refused by `MODEL_PROVIDER`.
+fn parse_batch(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> bool {
+    // The chat wire speaks OpenAI Batch too (ADR 0098, slice D12): `/v1/chat/completions` lines.
+    let _ = wire;
+    parse_flag(get, "MODEL_BATCH", problems)
+}
+
+/// `MODEL_PROVIDER` (ADR 0098, slice D6): `deepinfra`, `openrouter` or `together`, unset for none.
+/// Any other word, a wire the provider does not speak, and a setting that turns on a mechanism the
+/// provider does not offer in a shape the client sends (`wanted`: batch, background, the tier) are
+/// startup problems, so the refusal is here and not a 404 at the provider.
+fn parse_provider(
+    raw: &Option<String>,
+    wire: Wire,
+    wanted: (bool, bool, Option<adam_model_openai::ServiceTier>),
+    problems: &mut Vec<String>,
+) -> Option<adam_model::Provider> {
+    use adam_model::{Mechanism, Provider};
+    let raw = raw.as_deref()?;
+    let Some(provider) = Provider::parse(raw) else {
+        problems.push("MODEL_PROVIDER must be `deepinfra`, `openrouter` or `together`".into());
+        return None;
+    };
+    let offers = provider.offers();
+    let speaks = offers.wires();
+    if !speaks.contains(&wire) {
+        let list = speaks
+            .iter()
+            .map(|w| format!("`{w}`"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        problems.push(format!(
+            "MODEL_PROVIDER={provider} is declared to speak the {list} wire, not `{wire}` (its endpoints, as its documentation lists them): set MODEL_WIRE accordingly or unset MODEL_PROVIDER"
+        ));
+        return Some(provider);
+    }
+    let (batch, background, tier) = wanted;
+    for (on, setting, mechanism) in [
+        (batch, "MODEL_BATCH", Mechanism::Batch),
+        (background, "MODEL_BACKGROUND_WINDOW", Mechanism::Background),
+        (tier.is_some(), "MODEL_SERVICE_TIER", Mechanism::Tier),
+    ] {
+        if !on {
+            continue;
+        }
+        if let Some(why) = offers.refusal(mechanism, wire) {
+            problems.push(format!("MODEL_PROVIDER with {setting}: {why}"));
+        }
+    }
+    if let Some(tier) = tier
+        && offers.refusal(Mechanism::Tier, wire).is_none()
+        && !offers.accepts_tier(wire, tier.word())
+    {
+        problems.push(format!(
+            "MODEL_PROVIDER={provider} does not accept the service tier `{}`",
+            tier.word()
+        ));
+    }
+    Some(provider)
+}
+
+/// `MODEL_SERVICE_TIER` (ADR 0098, slice D7): `flex` or `spot`, unset for none; the tier is a
+/// parameter of the chat wire only.
+fn parse_service_tier(
+    get: &impl Fn(&str) -> Option<String>,
+    wire: Wire,
+    problems: &mut Vec<String>,
+) -> Option<adam_model_openai::ServiceTier> {
+    let raw = get("MODEL_SERVICE_TIER")?;
+    let Some(tier) = adam_model_openai::ServiceTier::parse(&raw) else {
+        problems.push("MODEL_SERVICE_TIER must be `flex` or `spot`".into());
+        return None;
+    };
+    if wire != Wire::Chat {
+        problems.push(
+            "MODEL_SERVICE_TIER only fits MODEL_WIRE=chat (a service tier is a parameter of the chat completions API)"
+                .into(),
+        );
+        return None;
+    }
+    Some(tier)
+}
+
+/// `MODEL_TIER_BUDGET_RETRIES`, `_BACKOFF` and `_MAX_WAIT`: how hard a tier call tries, over
+/// [`adam_model_openai::TierBudget::default`]. `fall_back` is what `MODEL_URGENCY_FALLBACK` says.
+/// `None` without a tier; a budget set without one is a startup problem.
+fn parse_tier_budget(
+    get: &impl Fn(&str) -> Option<String>,
+    tier: Option<adam_model_openai::ServiceTier>,
+    fallback: adam_model::Fallback,
+    problems: &mut Vec<String>,
+) -> Option<adam_model_openai::TierBudget> {
+    const NAMES: [&str; 3] = [
+        "MODEL_TIER_BUDGET_RETRIES",
+        "MODEL_TIER_BUDGET_BACKOFF",
+        "MODEL_TIER_BUDGET_MAX_WAIT",
+    ];
+    if tier.is_none() {
+        for name in NAMES {
+            if get(name).is_some() {
+                problems.push(format!(
+                    "{name} is for MODEL_SERVICE_TIER: set a tier (on MODEL_WIRE=chat) or unset it"
+                ));
+            }
+        }
+        return None;
+    }
+    let mut budget = adam_model_openai::TierBudget {
+        fall_back: fallback == adam_model::Fallback::Nearest,
+        ..adam_model_openai::TierBudget::default()
+    };
+    if let Some(raw) = get(NAMES[0]) {
+        match raw.trim().parse::<u32>() {
+            Ok(n) if n <= 10 => budget.retries = n,
+            _ => problems.push(format!("{} must be a whole number from 0 to 10", NAMES[0])),
+        }
+    }
+    let span = |name: &str, max: Duration, problems: &mut Vec<String>| {
+        let raw = get(name)?;
+        let found = parse_span(&raw).filter(|d| (Duration::from_millis(1)..=max).contains(d));
+        if found.is_none() {
+            problems.push(format!(
+                "{name} must be a time such as `500ms`, `2s` or `1m` (whole seconds without a unit), from 1ms to {}s",
+                max.as_secs()
+            ));
+        }
+        found
+    };
+    if let Some(d) = span(NAMES[1], Duration::from_secs(300), problems) {
+        budget.backoff = d;
+    }
+    if let Some(d) = span(NAMES[2], Duration::from_secs(600), problems) {
+        budget.max_wait = d;
+    }
+    Some(budget)
+}
+
+/// `MODEL_JOB_MAX_WAIT` (ADR 0098, slice D4): the most a run waits on one provider job, within
+/// [`MODEL_PARK_LIMIT_RANGE`]; unset is the mechanism's own window. It means nothing without a
+/// mechanism that makes jobs (`MODEL_BATCH`, `MODEL_BACKGROUND_WINDOW`), so there it is a problem.
+fn parse_job_max_wait(
+    raw: &Option<String>,
+    has_jobs: bool,
+    problems: &mut Vec<String>,
+) -> Option<Duration> {
+    let raw = raw.as_deref()?;
+    let Some(cap) = parse_span(raw).filter(|d| MODEL_PARK_LIMIT_RANGE.contains(d)) else {
+        problems.push(
+            "MODEL_JOB_MAX_WAIT must be whole seconds or a whole number with `s`, `m`, `h` or `d`, from 60s to 30d, like 24h".into(),
+        );
+        return None;
+    };
+    if !has_jobs {
+        problems.push(
+            "MODEL_JOB_MAX_WAIT is for provider jobs: set MODEL_BATCH=true or MODEL_BACKGROUND_WINDOW (on MODEL_WIRE=responses), or unset it"
+                .into(),
+        );
+        return None;
+    }
+    Some(cap)
+}
+
+/// A time: whole seconds, or a whole number with `ms`, `s`, `m`, `h` or `d`.
+fn parse_span(raw: &str) -> Option<Duration> {
+    let raw = raw.trim();
+    let (digits, unit) = match raw.find(|c: char| !c.is_ascii_digit()) {
+        Some(at) => raw.split_at(at),
+        None => (raw, "s"),
+    };
+    let millis = match unit {
+        "ms" => 1,
+        "s" => 1_000,
+        "m" => 60_000,
+        "h" => 3_600_000,
+        "d" => 86_400_000,
+        _ => return None,
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(millis))
+        .map(Duration::from_millis)
+}
 
 /// `MODEL_PARK_LIMIT`: whole seconds, or a whole number with `s`, `m`, `h` or `d`, within
 /// [`MODEL_PARK_LIMIT_RANGE`].
@@ -2156,7 +2914,7 @@ pub const MAX_THREAD_TOOLS_MAX_CALL_SECS: u64 = 86_400;
 /// (`THREAD_TOOLS_MAX_CALL_SECS`). The files say which servers an agent uses; these say which kinds
 /// may be used. Every flag is off by default, as in [`McpPolicy`](adam_mcp::McpPolicy).
 #[cfg(feature = "mcp")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpSettings {
     /// `MCP_ALLOW_STDIO`: a server may be a local process (`command` in `mcp.json`). The file
     /// would decide what this process runs, with this process's rights.
@@ -2178,6 +2936,12 @@ pub struct McpSettings {
     /// file) above it is lowered to it, with a warning at startup. The files never decide alone
     /// how long a call may take. 1 to 86400, default 900.
     pub max_call_secs: u64,
+    /// `MCP_CA_FILE`: certificates trusted for the MCP servers and the thread-tools endpoint beside
+    /// the default roots, read from the PEM file the variable names (`None` when unset). For a
+    /// server in the cluster whose certificate a private CA signed: with its CA here it is reached
+    /// over `https`, with no need for `MCP_ALLOW_INSECURE`. Not for the model endpoint
+    /// (`MODEL_CA_FILE`).
+    pub ca_roots: Option<adam_mcp::ExtraRoots>,
 }
 
 #[cfg(feature = "mcp")]
@@ -2189,6 +2953,7 @@ impl Default for McpSettings {
             allow_url_vars: false,
             thread_tools_max_call_secs: DEFAULT_THREAD_TOOLS_MAX_CALL_SECS,
             max_call_secs: DEFAULT_MCP_MAX_CALL_SECS,
+            ca_roots: None,
         }
     }
 }
@@ -2206,12 +2971,14 @@ impl McpSettings {
             allow_url_vars: parse_flag(&get, "MCP_ALLOW_URL_VARS", problems),
             thread_tools_max_call_secs: parse_max_call_secs(&get, problems),
             max_call_secs: parse_mcp_max_call_secs(&get, problems),
+            ca_roots: parse_mcp_ca_file(&get, problems),
         }
     }
 
     /// The policy `AgentDef::connect_mcp` is given.
     pub fn policy(&self) -> adam_mcp::McpPolicy {
         adam_mcp::McpPolicy::default()
+            .trust_roots(self.ca_roots.clone().unwrap_or_default())
             .allow_stdio(self.allow_stdio)
             .allow_insecure(self.allow_insecure)
             .allow_url_secrets(self.allow_url_vars)
@@ -2219,6 +2986,24 @@ impl McpSettings {
                 self.thread_tools_max_call_secs,
             ))
             .max_call(std::time::Duration::from_secs(self.max_call_secs))
+    }
+}
+
+/// `MCP_CA_FILE`: the certificates of the PEM file it names, `None` when unset or blank. A file that
+/// cannot be read, is not PEM or holds no certificate the TLS backend accepts is a problem.
+#[cfg(feature = "mcp")]
+fn parse_mcp_ca_file(
+    get: &impl Fn(&str) -> Option<String>,
+    problems: &mut Vec<String>,
+) -> Option<adam_mcp::ExtraRoots> {
+    let raw = get("MCP_CA_FILE")?;
+    let path = std::path::PathBuf::from(raw.trim());
+    match adam_mcp::ExtraRoots::read(&path) {
+        Ok(roots) => Some(roots),
+        Err(e) => {
+            problems.push(format!("MCP_CA_FILE {:?}: {e}", path.display().to_string()));
+            None
+        }
     }
 }
 
@@ -2257,6 +3042,60 @@ fn parse_max_call_secs(get: &impl Fn(&str) -> Option<String>, problems: &mut Vec
 
 #[cfg(test)]
 mod tests {
+    /// L1's default folder (ADR 0081, on by default): the first state directory that is set, with a
+    /// `memory` folder in it; a relative or blank value is not one.
+    #[test]
+    fn the_default_l1_folder_follows_the_state_directory() {
+        use std::path::{Path, PathBuf};
+        let dir = |vars: &[(&str, &str)], agent: Option<&Path>| {
+            let vars: Vec<(String, String)> = vars
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            default_si_memory_dir(
+                &|name| vars.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone()),
+                agent,
+            )
+        };
+        let agent = Path::new("/srv/agent");
+        assert_eq!(
+            dir(&[], Some(agent)),
+            PathBuf::from("/srv/agent/.adam/memory"),
+            "no variable: under the agent folder"
+        );
+        assert_eq!(
+            dir(&[], None),
+            PathBuf::from(".adam/memory"),
+            "no agent folder: the working directory's"
+        );
+        assert_eq!(
+            dir(&[("XDG_STATE_HOME", "/home/a/.local/state")], Some(agent)),
+            PathBuf::from("/home/a/.local/state/adam/memory")
+        );
+        assert_eq!(
+            dir(
+                &[
+                    ("STATE_DIRECTORY", "/var/lib/adam:/var/lib/other"),
+                    ("XDG_STATE_HOME", "/home/a/.local/state"),
+                ],
+                Some(agent)
+            ),
+            PathBuf::from("/var/lib/adam/memory"),
+            "systemd's wins, and its first entry"
+        );
+        for blank_or_relative in [
+            &[("STATE_DIRECTORY", "  "), ("XDG_STATE_HOME", "state")][..],
+            &[("STATE_DIRECTORY", "relative"), ("XDG_STATE_HOME", "")][..],
+        ] {
+            assert_eq!(
+                dir(blank_or_relative, Some(agent)),
+                PathBuf::from("/srv/agent/.adam/memory"),
+                "{blank_or_relative:?}"
+            );
+        }
+    }
+
+    use adam_cell::Cell;
     use std::collections::HashMap;
 
     use secrecy::ExposeSecret;
@@ -2321,6 +3160,46 @@ mod tests {
             assert!(mentions(&problems, "ADAM_EXTRA_MCP_FILE"), "{problems:?}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `MEMORY_URL` selects the L2 adapter by its scheme (ADR 0081 decisions 4 and 11): unset is
+    /// no L2 and L1 alone, each known scheme names its variant with the URL it carries, any other
+    /// scheme is a problem naming the variable, and `Debug` shows never the URL (it may carry a
+    /// password).
+    #[test]
+    fn memory_url_selects_the_adapter_its_scheme_names() {
+        let run = |value: Option<&str>| {
+            let mut problems = Vec::new();
+            let get = |_: &str| value.map(str::to_owned);
+            let found = parse_memory_url(&get, &mut problems);
+            (found, problems)
+        };
+        assert_eq!(run(None), (None, Vec::new()), "unset is no L2");
+        for (url, variant) in [
+            ("mongodb://localhost:27017/adam", "Mongo"),
+            ("mongodb+srv://cluster.example/adam", "Mongo"),
+            ("postgres://localhost:5432/adam", "Postgres"),
+            ("postgresql://localhost:5432/adam", "Postgres"),
+            ("redis://localhost:6379", "Redis"),
+            ("rediss://cache.example:6380/1", "Redis"),
+        ] {
+            let (found, problems) = run(Some(url));
+            assert_eq!(problems, Vec::<String>::new(), "{url}");
+            let store = found.unwrap_or_else(|| panic!("{url} parses"));
+            let carried = match &store {
+                MemoryStore::Mongo(u) | MemoryStore::Postgres(u) | MemoryStore::Redis(u) => u,
+            };
+            assert_eq!(carried, url, "{url}");
+            assert_eq!(
+                format!("{store:?}"),
+                format!("MemoryStore::{variant}(<url>)"),
+                "the URL never reaches a log"
+            );
+        }
+        let (found, problems) = run(Some("memcached://localhost:11211"));
+        assert_eq!(found, None);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].starts_with("MEMORY_URL"), "{problems:?}");
     }
 
     #[test]
@@ -2499,7 +3378,7 @@ mod tests {
     }
 
     /// `prompt-statement/v1` is listed exactly when the model calls send the headers: through the
-    /// injector (ADR 0077), or signed with a turn key (ADR 0068 amended 2026-11-25).
+    /// injector (ADR 0104).
     #[test]
     fn the_prompt_statement_follows_model_auth_injector() {
         assert!(!parse(&full()).expect("valid").prompt_statement);
@@ -2512,20 +3391,21 @@ mod tests {
                 "{auth}"
             );
         }
-        let dir =
-            std::env::temp_dir().join(format!("adam-service-card-key-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let key = dir.join("turn.pem");
-        std::fs::write(
-            &key,
-            "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n",
-        )
-        .unwrap();
-        let key: &'static str = Box::leak(key.to_str().unwrap().to_owned().into_boxed_str());
-        let mut vars = full();
-        vars.insert("TURN_SIGNING_KEY_FILE", key);
-        assert!(parse(&vars).expect("valid").prompt_statement, "a turn key");
-        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The card lists `file-refs/v1` only where the model client can send a file by id: the
+    /// Responses wire, which is also the default.
+    #[test]
+    fn the_card_lists_file_refs_with_the_responses_wire() {
+        assert!(
+            parse(&full()).expect("valid").file_refs,
+            "unset is responses"
+        );
+        for (wire, listed) in [("responses", true), ("chat", false)] {
+            let mut vars = full();
+            vars.insert("MODEL_WIRE", wire);
+            assert_eq!(parse(&vars).expect("valid").file_refs, listed, "{wire}");
+        }
     }
 
     /// `NOTIFY_LOCAL_ONLY` is a startup variable of every role (every role runs
@@ -3033,27 +3913,116 @@ mod tests {
     }
 
     #[test]
-    fn the_docs_are_on_unless_a2a_docs_says_false() {
-        assert!(parse(&full()).unwrap().a2a.docs, "on by default");
-        for (value, on) in [
-            ("false", false),
-            ("0", false),
-            ("FALSE", false),
-            ("true", true),
-            ("1", true),
-            ("  ", true),
+    fn schedules_are_off_unless_asked_for_and_their_limits_are_checked() {
+        assert!(
+            parse(&full()).unwrap().a2a.schedules.is_none(),
+            "off by default"
+        );
+        let mut vars = full();
+        vars.insert("A2A_SCHEDULES", "true");
+        let on = parse(&vars).unwrap().a2a.schedules.unwrap();
+        assert_eq!(on.limits, adam_schedule::OwnedLimits::default());
+        vars.insert("A2A_SCHEDULES_MAX_PER_CALLER", "3");
+        vars.insert("A2A_SCHEDULES_MIN_INTERVAL_SECS", "5");
+        let tuned = parse(&vars).unwrap().a2a.schedules.unwrap();
+        assert_eq!(tuned.limits.max_per_caller, 3);
+        assert_eq!(tuned.limits.min_interval.as_secs(), 5);
+        for (name, value) in [
+            ("A2A_SCHEDULES_MAX_PER_CALLER", "0"),
+            ("A2A_SCHEDULES_MIN_INTERVAL_SECS", "999999"),
+            ("A2A_SCHEDULES_MAX_PROMPT_BYTES", "lots"),
         ] {
             let mut vars = full();
-            vars.insert("A2A_DOCS", value);
-            assert_eq!(parse(&vars).unwrap().a2a.docs, on, "A2A_DOCS={value:?}");
+            vars.insert("A2A_SCHEDULES", "true");
+            vars.insert(name, value);
+            assert!(mentions(&problems_of(&vars), name), "{name}={value}");
         }
+        let mut vars = full();
+        vars.insert("A2A_SCHEDULES", "maybe");
+        assert!(mentions(&problems_of(&vars), "A2A_SCHEDULES"));
+    }
+
+    #[test]
+    fn the_docs_and_the_bindings_are_off_unless_asked_for() {
+        let config = parse(&full()).unwrap();
+        assert!(
+            !config.a2a.docs && !config.a2a.standard && !config.a2a.signed,
+            "none by default"
+        );
+        // Any, both or none (ADR 0108, amended 2026-12-06): `signed` needs the VERIFY settings, so it is tried apart.
+        for (value, standard) in [("", false), ("standard", true), (" standard ", true)] {
+            let mut vars = full();
+            vars.insert("A2A_BINDINGS", value);
+            assert_eq!(
+                parse(&vars).unwrap().a2a.standard,
+                standard,
+                "A2A_BINDINGS={value:?}"
+            );
+        }
+        let mut vars = full();
+        vars.insert("A2A_BINDINGS", "standard,standard");
+        assert!(problems_of(&vars).iter().any(|p| p.contains("twice")));
+        let mut vars = full();
+        vars.insert("A2A_BINDINGS", "standard");
+        vars.insert("A2A_DOCS", "true");
+        assert!(parse(&vars).unwrap().a2a.docs);
+        // The docs describe the standard bindings.
+        let mut vars = full();
+        vars.insert("A2A_DOCS", "true");
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("needs `standard` in A2A_BINDINGS"))
+        );
         let mut vars = full();
         vars.insert("A2A_DOCS", "maybe");
         assert!(mentions(&problems_of(&vars), "A2A_DOCS"));
+        // A word that is no binding, and the variable this replaces, are refused by name.
+        let mut vars = full();
+        vars.insert("A2A_BINDINGS", "standard,rest");
+        assert!(mentions(&problems_of(&vars), "A2A_BINDINGS"));
+        let mut vars = full();
+        vars.insert("A2A_STANDARD", "true");
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("A2A_STANDARD is retired"))
+        );
         // A role that serves no A2A reads none of it.
         let mut vars = with_role("worker");
         vars.insert("A2A_DOCS", "maybe");
         assert!(parse(&vars).is_ok());
+    }
+
+    #[test]
+    fn the_signed_binding_and_the_verify_settings_go_together() {
+        let mut vars = full();
+        vars.insert("A2A_BINDINGS", "signed");
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("`signed`, which needs VERIFY_REDIS_URL")),
+            "signed with no VERIFY settings"
+        );
+        let mut vars = full();
+        vars.insert("VERIFY_REDIS_URL", "redis://localhost:6379");
+        vars.insert(
+            "VERIFY_IDP_KEY",
+            "KGqrXh_xrtPcJ_3nBd_TIJ9WeHGZ_E2yK9yi6A5SKLc",
+        );
+        assert!(
+            problems_of(&vars)
+                .iter()
+                .any(|p| p.contains("does not name `signed`")),
+            "VERIFY settings with no signed"
+        );
+        vars.insert("A2A_BINDINGS", "signed,standard");
+        let config = parse(&vars).unwrap();
+        assert!(config.a2a.signed && config.a2a.standard);
+        assert!(config.rpc.verify.is_some());
+        vars.insert("A2A_BINDINGS", "signed");
+        let config = parse(&vars).unwrap();
+        assert!(config.a2a.signed && !config.a2a.standard);
     }
 
     #[test]
@@ -3244,6 +4213,48 @@ mod tests {
         (model, problems)
     }
 
+    /// The parser on `vars` exactly as given, for the tests about the signing rules themselves.
+    fn model_problems_raw(vars: &Vars) -> Vec<String> {
+        let mut problems = Vec::new();
+        let _ = ModelConfig::parse(&lookup(vars), &mut problems);
+        problems
+    }
+
+    /// A retired signing variable is refused, naming it, on a worker and on a control plane; blank
+    /// is unset (ADR 0104).
+    #[test]
+    fn a_retired_signing_setting_is_refused() {
+        for name in crate::keys::DEPRECATED_ALIASES
+            .iter()
+            .filter(|n| n.starts_with("TURN_") || n.starts_with("RUN_CERT_"))
+        {
+            let mut vars = model_vars();
+            vars.insert(name, "x");
+            let problems = model_problems_raw(&vars);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with(name) && p.contains("no longer signs model calls")),
+                "{name}: {problems:?}"
+            );
+            let mut vars = with_role("control-plane");
+            vars.insert(name, "x");
+            let problems = problems_of(&vars);
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with(name) && p.contains("no longer signs model calls")),
+                "control plane, {name}: {problems:?}"
+            );
+        }
+        // Blank is unset, and nothing set is no problem.
+        let mut vars = model_vars();
+        vars.insert("TURN_SIGNING_KEY_FILE", "  ");
+        assert!(model_problems_raw(&vars).is_empty());
+        assert!(model_problems_raw(&model_vars()).is_empty());
+        assert!(parse(&with_role("control-plane")).is_ok());
+    }
+
     fn model_vars() -> Vars {
         HashMap::from([
             ("MODEL_BASE_URL", "https://gw.example/v1"),
@@ -3255,6 +4266,8 @@ mod tests {
     #[test]
     fn the_extra_body_is_a_json_object_or_a_startup_problem() {
         let mut vars = model_vars();
+        // The chat wire's own list of members the runtime owns (the Responses one is below).
+        vars.insert("MODEL_WIRE", "chat");
         // Unset, blank and `{}` add nothing.
         for none in [None, Some(""), Some("  "), Some("{}")] {
             if let Some(v) = none {
@@ -3298,6 +4311,197 @@ mod tests {
         }
     }
 
+    /// ADR 0097 decision 1 and 6: `MODEL_WIRE` is `responses` unset, `chat`, or a startup problem.
+    #[test]
+    fn model_wire_defaults_to_responses_and_names_only_built_wires() {
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.wire, Wire::Responses);
+        for (word, wire) in [
+            ("responses", Wire::Responses),
+            ("chat", Wire::Chat),
+            (" chat ", Wire::Chat),
+        ] {
+            vars.insert("MODEL_WIRE", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word:?}: {problems:?}");
+            assert_eq!(model.wire, wire, "{word:?}");
+        }
+        vars.insert("MODEL_WIRE", "  ");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty() && model.wire == Wire::Responses);
+        vars.insert("MODEL_WIRE", "anthropic");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.wire, Wire::Anthropic);
+        for bad in ["grpc", "Responses", "chat-completions"] {
+            vars.insert("MODEL_WIRE", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_WIRE must be"),
+                "{bad}: {problems:?}"
+            );
+        }
+    }
+
+    /// A setting that only fits the chat wire is exit 78 on another one, never ignored.
+    #[test]
+    fn a_setting_for_the_chat_wire_alone_is_a_problem_on_responses() {
+        for (name, value) in [
+            ("MODEL_ECHO_REASONING", "reasoning_content"),
+            ("MODEL_EXTRA_BODY", r#"{"reasoning_effort":"medium"}"#),
+            ("MODEL_EXTRA_BODY", r#"{"max_tokens":5}"#),
+            ("MODEL_EXTRA_BODY", r#"{"thinking":{"type":"enabled"}}"#),
+            ("MODEL_EXTRA_BODY", r#"{"store":true}"#),
+            ("MODEL_EXTRA_BODY", r#"{"input":[]}"#),
+        ] {
+            let mut vars = model_vars();
+            vars.insert(name, value);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+            // The same value is the chat wire's own (`store` and `input` mean nothing to it).
+            vars.insert("MODEL_WIRE", "chat");
+            let (_, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{name}={value} on chat: {problems:?}");
+        }
+        // A member of its own is welcome, and the level a profile declares still works.
+        let mut vars = model_vars();
+        vars.insert("MODEL_EXTRA_BODY", r#"{"prompt_cache_retention":"24h"}"#);
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.extra_body.is_some());
+    }
+
+    /// A profile's `thinking_budget` wire is a chat gateway's member; the effort-shaped words stay,
+    /// because a profile cannot declare levels without one.
+    #[test]
+    fn a_thinking_budget_profile_is_a_problem_on_responses_only() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let file = dir.path().join("aliases.json");
+        let profile = |wire: &str, extra: &str| {
+            format!(
+                r#"{{"profiles":{{"large":{{"reasoningWire":"{wire}","reasoningEfforts":["low","high"]{extra}}}}}}}"#
+            )
+        };
+        let shown: &'static str = Box::leak(file.to_string_lossy().into_owned().into_boxed_str());
+        for (wire, extra, on_responses_ok) in [
+            ("reasoning_effort", "", true),
+            ("reasoning_object", "", true),
+            (
+                "thinking_budget",
+                r#","reasoningBudgets":{"low":1024,"high":8192}"#,
+                false,
+            ),
+        ] {
+            std::fs::write(&file, profile(wire, extra)).expect("the file");
+            let mut vars = model_vars();
+            vars.insert("MODEL_ALIASES_FILE", shown);
+            let (_, problems) = model_problems(&vars);
+            assert_eq!(problems.is_empty(), on_responses_ok, "{wire}: {problems:?}");
+            vars.insert("MODEL_WIRE", "chat");
+            let (_, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{wire} on chat: {problems:?}");
+        }
+    }
+
+    /// `client()` builds the wire `MODEL_WIRE` names, and says which it is.
+    #[test]
+    fn the_client_speaks_the_wire_that_was_asked_for() {
+        let mut vars = model_vars();
+        for (word, wire) in [
+            ("responses", Wire::Responses),
+            ("chat", Wire::Chat),
+            ("anthropic", Wire::Anthropic),
+        ] {
+            vars.insert("MODEL_WIRE", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(model.client().expect("a usable client").wire(), wire);
+        }
+    }
+
+    /// `MODEL_ANTHROPIC_AUTH` and `MODEL_ANTHROPIC_VERSION`: defaults, each value, a bad one, and a
+    /// problem on every other wire.
+    #[test]
+    fn the_anthropic_settings_parse_and_fit_their_wire_only() {
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "anthropic");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.anthropic_auth, AuthStyle::ApiKey);
+        assert_eq!(
+            model.anthropic_version,
+            adam_model_anthropic::DEFAULT_VERSION
+        );
+        for (word, style) in [
+            ("x-api-key", AuthStyle::ApiKey),
+            ("bearer", AuthStyle::Bearer),
+        ] {
+            vars.insert("MODEL_ANTHROPIC_AUTH", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.anthropic_auth, style);
+        }
+        vars.insert("MODEL_ANTHROPIC_VERSION", "2099-01-01");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.anthropic_version, "2099-01-01");
+        for (name, bad) in [
+            ("MODEL_ANTHROPIC_AUTH", "basic"),
+            ("MODEL_ANTHROPIC_AUTH", "Bearer"),
+            ("MODEL_ANTHROPIC_VERSION", "2023 06"),
+            ("MODEL_ANTHROPIC_VERSION", "a\r\nb"),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", "anthropic");
+            vars.insert(name, bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={bad:?}: {problems:?}");
+        }
+        for wire in ["responses", "chat"] {
+            for (name, value) in [
+                ("MODEL_ANTHROPIC_AUTH", "bearer"),
+                ("MODEL_ANTHROPIC_VERSION", "2023-06-01"),
+            ] {
+                let mut vars = model_vars();
+                vars.insert("MODEL_WIRE", wire);
+                vars.insert(name, value);
+                let (_, problems) = model_problems(&vars);
+                assert!(
+                    mentions(&problems, name)
+                        && problems[0].contains("only fits MODEL_WIRE=anthropic"),
+                    "{wire} {name}: {problems:?}"
+                );
+            }
+        }
+    }
+
+    /// The chat-only settings are startup problems on the Messages wire too, and its own members
+    /// are not: `thinking` in the extra body and a `thinking_budget` profile are its shape.
+    #[test]
+    fn a_setting_for_another_wire_is_a_problem_on_anthropic() {
+        for (name, value) in [
+            ("MODEL_ECHO_REASONING", "reasoning_content"),
+            ("MODEL_EXTRA_BODY", r#"{"reasoning_effort":"medium"}"#),
+            ("MODEL_EXTRA_BODY", r#"{"max_tokens":5}"#),
+            ("MODEL_EXTRA_BODY", r#"{"messages":[]}"#),
+            ("MODEL_EXTRA_BODY", r#"{"stream_options":{}}"#),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", "anthropic");
+            vars.insert(name, value);
+            let (_, problems) = model_problems(&vars);
+            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
+        }
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "anthropic");
+        vars.insert("MODEL_EXTRA_BODY", r#"{"thinking":{"type":"adaptive"}}"#);
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.extra_body.is_some());
+    }
+
     #[test]
     fn model_prompt_cache_key_parses_off_and_conversation_only() {
         let mut vars = model_vars();
@@ -3334,6 +4538,7 @@ mod tests {
     #[test]
     fn reasoning_is_echoed_only_when_asked_and_under_a_name_that_is_checked() {
         let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
         assert_eq!(model_problems(&vars).0.echo_reasoning, None);
         for (value, want) in [
             ("reasoning_content", Some(ReasoningField::ReasoningContent)),
@@ -3553,10 +4758,10 @@ mod tests {
     /// The `warn`-and-above logs of the current thread while `f` runs.
     fn warnings_of<T>(f: impl FnOnce() -> T) -> (T, String) {
         #[derive(Clone, Default)]
-        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        struct Sink(std::sync::Arc<Cell<Vec<u8>>>);
         impl std::io::Write for Sink {
             fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
+                self.0.with(|state| state.extend_from_slice(buf));
                 Ok(buf.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -3576,7 +4781,7 @@ mod tests {
             .with_ansi(false)
             .finish();
         let out = tracing::subscriber::with_default(subscriber, f);
-        let logs = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        let logs = String::from_utf8_lossy(&sink.0.get()).into_owned();
         (out, logs)
     }
 
@@ -3926,6 +5131,489 @@ mod tests {
     }
 
     #[test]
+    fn model_switch_confirm_is_on_by_default_and_takes_on_or_off() {
+        use adam_model::SwitchConfirm;
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.switch_confirm, SwitchConfirm::On);
+        for (word, want) in [
+            ("on", SwitchConfirm::On),
+            ("off", SwitchConfirm::Off),
+            (" OFF ", SwitchConfirm::Off),
+        ] {
+            vars.insert("MODEL_SWITCH_CONFIRM", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.switch_confirm, want, "{word}");
+        }
+        for bad in ["warn", "yes", "true"] {
+            vars.insert("MODEL_SWITCH_CONFIRM", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_SWITCH_CONFIRM must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
+    }
+
+    /// ADR 0098 slice D10: background mode is off unless the deployment turns it on; the setting
+    /// reaches the client (`serves` then lists the mechanism); another word, or a wire without
+    /// background mode, is a startup problem.
+    #[test]
+    fn the_background_window_is_off_by_default_and_the_setting_turns_it_on() {
+        use adam_model::{Mechanism, ModelClient as _, Urgency};
+        use adam_model_responses::BackgroundWindow;
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.background_window, None);
+        let serves = model.client().expect("a client").serves("large");
+        assert!(!serves.serves(Urgency::Deferred), "off: the stream only");
+        assert!(serves.serves(Urgency::Interactive));
+
+        for (word, want) in [
+            ("off", None),
+            ("soonest", Some(BackgroundWindow::Soonest)),
+            ("2h", Some(BackgroundWindow::TwoHours)),
+            (" 8H ", Some(BackgroundWindow::EightHours)),
+        ] {
+            vars.insert("MODEL_BACKGROUND_WINDOW", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.background_window, want, "{word}");
+            let serves = model.client().expect("a client").serves("large");
+            assert_eq!(serves.serves(Urgency::Deferred), want.is_some(), "{word}");
+            if want.is_some() {
+                let mechanisms: Vec<Mechanism> =
+                    serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+                assert_eq!(mechanisms, [Mechanism::Background], "{word}");
+            }
+        }
+        for bad in ["on", "1h", "24h", "true"] {
+            vars.insert("MODEL_BACKGROUND_WINDOW", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_BACKGROUND_WINDOW must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
+        // Another wire has no background mode: a window there is refused, `off` is not.
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_BACKGROUND_WINDOW", "2h");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_BACKGROUND_WINDOW only fits MODEL_WIRE=responses"
+            ),
+            "{problems:?}"
+        );
+        vars.insert("MODEL_BACKGROUND_WINDOW", "off");
+        assert!(model_problems(&vars).1.is_empty());
+    }
+
+    /// ADR 0098 slices D4 and D5: a batch is off by default; the setting turns it on for the wires
+    /// that have one, the chat wire included (`serves` then lists the mechanism).
+    #[test]
+    fn the_batch_setting_is_off_by_default_and_turns_the_providers_batch_on() {
+        use adam_model::{Mechanism, ModelClient as _, Urgency};
+        for wire in ["responses", "anthropic"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", wire);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{wire}: {problems:?}");
+            assert!(!model.batch);
+            let serves = model.client().expect("a client").serves("large");
+            assert!(!serves.serves(Urgency::Bulk), "{wire}: off");
+
+            for on in ["true", "1", "TRUE"] {
+                vars.insert("MODEL_BATCH", on);
+                let (model, problems) = model_problems(&vars);
+                assert!(problems.is_empty(), "{wire} {on}: {problems:?}");
+                assert!(model.batch);
+                let serves = model.client().expect("a client").serves("large");
+                let mechanisms: Vec<Mechanism> =
+                    serves.at(Urgency::Bulk).map(|s| s.mechanism).collect();
+                assert_eq!(mechanisms, [Mechanism::Batch], "{wire} {on}");
+            }
+            vars.insert("MODEL_BATCH", "false");
+            assert!(!model_problems(&vars).0.batch);
+        }
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_BATCH", "true");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "chat batch: {problems:?}");
+        let serves = model.client().expect("a client").serves("large");
+        let batch = serves.at(Urgency::Bulk).next().expect("batch on chat");
+        assert_eq!(batch.mechanism, Mechanism::Batch);
+        assert_eq!(batch.wires, vec![adam_model::Wire::Chat]);
+        // DeepInfra offers it on chat (ADR 0098 slice D12): served, not refused.
+        vars.insert("MODEL_PROVIDER", "deepinfra");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "deepinfra chat batch: {problems:?}");
+        let serves = model.client().expect("a client").serves("large");
+        assert!(serves.serves(Urgency::Bulk), "deepinfra + chat + batch");
+        vars.remove("MODEL_PROVIDER");
+        vars.insert("MODEL_BATCH", "false");
+        assert!(model_problems(&vars).1.is_empty(), "off is fine on chat");
+        vars.insert("MODEL_BATCH", "maybe");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(&problems, "MODEL_BATCH must be true or false"),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D6: no provider by default (the client is held to nothing); each word names a
+    /// provider whose offers narrow `serves`; a wire it does not speak, a mechanism it does not
+    /// offer and any other word are startup problems.
+    #[test]
+    fn the_provider_setting_holds_the_client_to_what_the_provider_offers() {
+        use adam_model::{Mechanism, ModelClient as _, Provider, Urgency};
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(
+            problems.is_empty() && model.provider.is_none(),
+            "{problems:?}"
+        );
+        vars.insert("MODEL_PROVIDER", "  ");
+        assert!(model_problems(&vars).0.provider.is_none(), "blank is unset");
+
+        for (word, provider) in [
+            ("deepinfra", Provider::DeepInfra),
+            ("OpenRouter", Provider::OpenRouter),
+            ("together", Provider::Together),
+        ] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", word);
+            vars.insert("MODEL_WIRE", "chat");
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.provider, Some(provider));
+            let serves = model.client().expect("a client").serves("large");
+            assert!(serves.serves(Urgency::Interactive), "{word}");
+        }
+
+        // DeepInfra's flex is on its chat wire, and `spot` is not its tier.
+        let mut vars = model_vars();
+        vars.insert("MODEL_PROVIDER", "deepinfra");
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_SERVICE_TIER", "flex");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        let serves = model.client().expect("a client").serves("large");
+        let tiers: Vec<Mechanism> = serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+        assert_eq!(tiers, [Mechanism::Tier]);
+        vars.insert("MODEL_SERVICE_TIER", "spot");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_PROVIDER=deepinfra does not accept the service tier `spot`"
+            ),
+            "{problems:?}"
+        );
+        // The others declare no tier at all.
+        vars.insert("MODEL_PROVIDER", "openrouter");
+        vars.insert("MODEL_SERVICE_TIER", "flex");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_PROVIDER with MODEL_SERVICE_TIER: openrouter declares no `tier`"
+            ),
+            "{problems:?}"
+        );
+
+        // A combination refused: DeepInfra with the default (responses) wire, and with it set.
+        for wire in [None, Some("responses")] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", "deepinfra");
+            if let Some(wire) = wire {
+                vars.insert("MODEL_WIRE", wire);
+            }
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(
+                    &problems,
+                    "MODEL_PROVIDER=deepinfra is declared to speak the `chat` wire, not `responses`"
+                ),
+                "{wire:?}: {problems:?}"
+            );
+        }
+        // The Messages wire is declared for none of them.
+        let mut vars = model_vars();
+        vars.insert("MODEL_PROVIDER", "together");
+        vars.insert("MODEL_WIRE", "anthropic");
+        assert!(mentions(
+            &model_problems(&vars).1,
+            "MODEL_PROVIDER=together is declared"
+        ));
+
+        // OpenRouter and Together batch in their own APIs: no client speaks them, so it is refused.
+        for word in ["openrouter", "together"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", word);
+            vars.insert("MODEL_BATCH", "true");
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_PROVIDER with MODEL_BATCH:")
+                    && problems.iter().any(|p| p.contains("its own API")),
+                "{word}: {problems:?}"
+            );
+            // Background mode is OpenAI's: none of the three declares it.
+            let mut vars = model_vars();
+            vars.insert("MODEL_PROVIDER", word);
+            vars.insert("MODEL_BACKGROUND_WINDOW", "2h");
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_PROVIDER with MODEL_BACKGROUND_WINDOW:"),
+                "{word}: {problems:?}"
+            );
+        }
+
+        // Any other word.
+        let mut vars = model_vars();
+        vars.insert("MODEL_PROVIDER", "openai");
+        let (model, problems) = model_problems(&vars);
+        assert!(model.provider.is_none());
+        assert!(
+            mentions(&problems, "MODEL_PROVIDER must be"),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D7: no tier by default; `flex` and `spot` reach the client (`serves` lists the
+    /// tier), the budget is read over the default and `fall_back` follows the urgency fallback; a
+    /// tier or a budget on another wire, or a budget without a tier, is a startup problem.
+    #[test]
+    fn the_service_tier_and_its_budget_reach_the_chat_client_and_are_refused_elsewhere() {
+        use adam_model::{Fallback, Mechanism, ModelClient as _, Urgency};
+        use adam_model_openai::{ServiceTier, TierBudget};
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((model.service_tier, model.tier_budget), (None, None));
+        assert!(
+            !model
+                .client()
+                .expect("a client")
+                .serves("large")
+                .serves(Urgency::Deferred)
+        );
+
+        for (word, tier) in [("flex", ServiceTier::Flex), (" SPOT ", ServiceTier::Spot)] {
+            vars.insert("MODEL_SERVICE_TIER", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(model.service_tier, Some(tier));
+            assert_eq!(model.tier_budget, Some(TierBudget::default()));
+            let serves = model.client().expect("a client").serves("large");
+            let mechanisms: Vec<Mechanism> =
+                serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+            assert_eq!(mechanisms, [Mechanism::Tier], "{word}");
+        }
+
+        vars.insert("MODEL_TIER_BUDGET_RETRIES", "0");
+        vars.insert("MODEL_TIER_BUDGET_BACKOFF", "500ms");
+        vars.insert("MODEL_TIER_BUDGET_MAX_WAIT", "1m");
+        vars.insert("MODEL_URGENCY_FALLBACK", "fail");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            model.tier_budget,
+            Some(TierBudget {
+                retries: 0,
+                backoff: Duration::from_millis(500),
+                max_wait: Duration::from_secs(60),
+                fall_back: false,
+            })
+        );
+        assert_eq!(model.urgency.fallback, Fallback::Fail);
+
+        for (name, bad) in [
+            ("MODEL_SERVICE_TIER", "standard"),
+            ("MODEL_TIER_BUDGET_RETRIES", "11"),
+            ("MODEL_TIER_BUDGET_RETRIES", "-1"),
+            ("MODEL_TIER_BUDGET_BACKOFF", "0ms"),
+            ("MODEL_TIER_BUDGET_BACKOFF", "2 weeks"),
+            ("MODEL_TIER_BUDGET_MAX_WAIT", "1h"),
+        ] {
+            let mut vars = vars.clone();
+            vars.insert(name, bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, &format!("{name} must be")),
+                "{name}={bad}: {problems:?}"
+            );
+        }
+
+        // A tier is a parameter of the chat wire only.
+        for wire in ["responses", "anthropic"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_WIRE", wire);
+            vars.insert("MODEL_SERVICE_TIER", "flex");
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_SERVICE_TIER only fits MODEL_WIRE=chat"),
+                "{wire}: {problems:?}"
+            );
+        }
+        // A budget needs its tier.
+        let mut vars = model_vars();
+        vars.insert("MODEL_WIRE", "chat");
+        vars.insert("MODEL_TIER_BUDGET_RETRIES", "1");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(
+                &problems,
+                "MODEL_TIER_BUDGET_RETRIES is for MODEL_SERVICE_TIER"
+            ),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D4: the cap on a job's wait is unset by default (the mechanism's window), reads
+    /// its time into the urgency policy, and is refused without a mechanism that makes jobs.
+    #[test]
+    fn the_job_cap_is_read_into_the_urgency_policy_and_needs_a_job_mechanism() {
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.urgency.job_max_wait, None);
+        vars.insert("MODEL_BATCH", "true");
+        for (word, secs) in [
+            ("6h", 6 * 3600),
+            ("3600", 3600),
+            (" 2d ", 2 * 86_400),
+            ("60s", 60),
+        ] {
+            vars.insert("MODEL_JOB_MAX_WAIT", word);
+            let (model, problems) = model_problems(&vars);
+            assert!(problems.is_empty(), "{word}: {problems:?}");
+            assert_eq!(
+                model.urgency.job_max_wait,
+                Some(Duration::from_secs(secs)),
+                "{word}"
+            );
+        }
+        // Background mode makes jobs too.
+        let mut vars = model_vars();
+        vars.insert("MODEL_BACKGROUND_WINDOW", "2h");
+        vars.insert("MODEL_JOB_MAX_WAIT", "1h");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(model.urgency.job_max_wait, Some(Duration::from_secs(3600)));
+
+        for bad in ["59s", "31d", "soon", "1.5h", "-1"] {
+            let mut vars = model_vars();
+            vars.insert("MODEL_BATCH", "true");
+            vars.insert("MODEL_JOB_MAX_WAIT", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_JOB_MAX_WAIT must be"),
+                "{bad}: {problems:?}"
+            );
+        }
+        // No job mechanism: the cap would mean nothing.
+        let mut vars = model_vars();
+        vars.insert("MODEL_JOB_MAX_WAIT", "1h");
+        let (_, problems) = model_problems(&vars);
+        assert!(
+            mentions(&problems, "MODEL_JOB_MAX_WAIT is for provider jobs"),
+            "{problems:?}"
+        );
+    }
+
+    /// ADR 0098 slice D8: no hours, no off-peak mechanism; hours declare it; a bad form is a startup problem.
+    #[test]
+    fn peak_hours_declare_the_off_peak_mechanism_and_a_bad_form_is_refused() {
+        use adam_model::{Mechanism, ModelClient as _, Urgency};
+        let mut vars = model_vars();
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.peak_hours.is_none());
+        assert!(
+            !model
+                .client()
+                .expect("a client")
+                .serves("large")
+                .serves(Urgency::Deferred)
+        );
+
+        vars.insert("MODEL_PEAK_HOURS", "Mon-Fri 01:00-04:00,06:00-10:00 UTC");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(model.peak_hours.is_some());
+        let serves = model.client().expect("a client").serves("large");
+        let mechanisms: Vec<Mechanism> =
+            serves.at(Urgency::Deferred).map(|s| s.mechanism).collect();
+        assert_eq!(mechanisms, [Mechanism::OffPeak]);
+
+        for bad in [
+            "Mon-Fri 01:00-04:00",
+            "Mon-Fri 01:00-04:00 CET",
+            "nonsense",
+            "* 00:00-24:00 UTC",
+        ] {
+            vars.insert("MODEL_PEAK_HOURS", bad);
+            let (_, problems) = model_problems(&vars);
+            assert!(
+                mentions(&problems, "MODEL_PEAK_HOURS must be"),
+                "{bad:?}: {problems:?}"
+            );
+        }
+        vars.insert("MODEL_PEAK_HOURS", "  ");
+        assert!(model_problems(&vars).1.is_empty(), "blank is unset");
+    }
+
+    /// ADR 0098 slice D1: the three urgency settings default to no ceiling, the nearest level and
+    /// any retention; they take their words in any case; any other word is a startup problem.
+    #[test]
+    fn the_urgency_settings_default_take_their_words_and_refuse_the_rest() {
+        use adam_model::{DeferredOrder, Fallback, RetentionPolicy, Urgency, UrgencyPolicy};
+        let mut vars = model_vars();
+        assert_eq!(model_problems(&vars).0.urgency, UrgencyPolicy::default());
+        assert_eq!(UrgencyPolicy::default().ceiling, Urgency::Bulk);
+        vars.insert("MODEL_URGENCY_CEILING", " Interactive ");
+        vars.insert("MODEL_URGENCY_FALLBACK", "FAIL");
+        vars.insert("MODEL_URGENCY_RETENTION", "forbid");
+        vars.insert("MODEL_URGENCY_DEFERRED_ORDER", " Off-Peak-First ");
+        let (model, problems) = model_problems(&vars);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(
+            model.urgency,
+            UrgencyPolicy {
+                ceiling: Urgency::Interactive,
+                fallback: Fallback::Fail,
+                retention: RetentionPolicy::Forbid,
+                job_max_wait: None,
+                deferred_order: DeferredOrder::OffPeakFirst,
+            }
+        );
+        for (name, expect) in [
+            ("MODEL_URGENCY_CEILING", "MODEL_URGENCY_CEILING must be"),
+            ("MODEL_URGENCY_FALLBACK", "MODEL_URGENCY_FALLBACK must be"),
+            ("MODEL_URGENCY_RETENTION", "MODEL_URGENCY_RETENTION must be"),
+            (
+                "MODEL_URGENCY_DEFERRED_ORDER",
+                "MODEL_URGENCY_DEFERRED_ORDER must be",
+            ),
+        ] {
+            for bad in ["", "warn", "batch", "1", "tier", "off-peak"] {
+                let mut vars = model_vars();
+                vars.insert(name, bad);
+                let (_, problems) = model_problems(&vars);
+                // An empty value is the same as unset (`not_blank`), so it is the default.
+                if bad.is_empty() {
+                    assert!(problems.is_empty(), "{name}={bad:?}: {problems:?}");
+                } else {
+                    assert!(mentions(&problems, expect), "{name}={bad:?}: {problems:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn model_park_limit_is_a_day_by_default_and_a_minute_to_thirty_days() {
         let mut vars = model_vars();
         assert_eq!(
@@ -3962,243 +5650,6 @@ mod tests {
                 "{bad} is refused"
             );
         }
-    }
-
-    /// `TURN_SIGNING_KEY_FILE`: a readable Ed25519 key turns request signing on, with its id;
-    /// anything else is a problem naming the variable and never the key. Unset: nothing is signed.
-    #[test]
-    fn the_turn_signing_key_turns_on_request_signing() {
-        // RFC 8032 §7.1 test 1's seed, as `openssl genpkey -algorithm ed25519` writes it.
-        const PEM: &str = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n";
-        let dir =
-            std::env::temp_dir().join(format!("adam-service-turn-key-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let key = dir.join("turn.pem");
-        std::fs::write(&key, PEM).unwrap();
-        let not_a_key = dir.join("not.pem");
-        std::fs::write(&not_a_key, "hello").unwrap();
-        // The variables are `&'static str`: a test may leak two paths.
-        let key: &'static str = Box::leak(key.to_str().unwrap().to_owned().into_boxed_str());
-        let not_a_key: &'static str =
-            Box::leak(not_a_key.to_str().unwrap().to_owned().into_boxed_str());
-
-        let (model, problems) = model_problems(&model_vars());
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(model.turn_keys.is_none());
-
-        let mut vars = model_vars();
-        vars.insert("TURN_SIGNING_KEY_FILE", key);
-        vars.insert("TURN_SIGNING_KEY_ID", "vault:turn-key#v1");
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let keys = model.turn_keys.clone().expect("signing is on");
-        let current = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap()
-            .block_on(keys.current())
-            .unwrap();
-        assert_eq!(current.kid().as_str(), "vault:turn-key#v1");
-        assert!(!format!("{model:?}").contains("MC4C"));
-        model.client().expect("a usable client");
-
-        for (name, value, problem) in [
-            ("TURN_SIGNING_KEY_FILE", not_a_key, "TURN_SIGNING_KEY_FILE"),
-            ("TURN_SIGNING_KEY_ID", "has space", "TURN_SIGNING_KEY_ID"),
-        ] {
-            let mut bad = vars.clone();
-            bad.insert(name, value);
-            let problems = model_problems(&bad).1;
-            assert!(mentions(&problems, problem), "{name}: {problems:?}");
-            assert!(!problems.iter().any(|p| p.contains("MC4C")));
-        }
-        let mut orphan = model_vars();
-        orphan.insert("TURN_SIGNING_KEY_ID", "k");
-        assert!(mentions(
-            &model_problems(&orphan).1,
-            "TURN_SIGNING_KEY_ID needs TURN_SIGNING_KEY_FILE"
-        ));
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// A token file for the `RUN_CERT_*` tests: the path, leaked because `Vars` holds `&'static str`,
-    /// and the directory to remove.
-    fn run_cert_token(name: &str) -> (&'static str, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "adam-service-run-cert-{name}-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let token = dir.join("token");
-        std::fs::write(&token, "a-projected-token\n").unwrap();
-        let path: &'static str = Box::leak(token.display().to_string().into_boxed_str());
-        (path, dir)
-    }
-
-    fn run_cert_complete(token: &'static str) -> Vars {
-        let mut vars = model_vars();
-        vars.insert("RUN_CERT_ISSUER", "broker");
-        vars.insert("RUN_CERT_ISSUER_URL", "https://broker.internal:8443");
-        vars.insert("RUN_CERT_TOKEN_FILE", token);
-        vars
-    }
-
-    #[test]
-    fn run_certificates_are_off_until_every_required_variable_is_set() {
-        let (model, problems) = model_problems(&model_vars());
-        assert!(problems.is_empty(), "{problems:?}");
-        assert!(model.run_cert.is_none(), "off when none is set");
-    }
-
-    #[test]
-    fn a_half_set_run_certificate_names_the_variable_and_is_78() {
-        let (token, dir) = run_cert_token("half-set");
-        for missing in [
-            "RUN_CERT_ISSUER",
-            "RUN_CERT_ISSUER_URL",
-            "RUN_CERT_TOKEN_FILE",
-        ] {
-            let mut vars = run_cert_complete(token);
-            vars.remove(missing);
-            let (model, problems) = model_problems(&vars);
-            assert!(
-                mentions(&problems, missing),
-                "{missing} is not named: {problems:?}"
-            );
-            assert!(model.run_cert.is_none(), "{missing}");
-            let error = ConfigError::check(problems).unwrap_err();
-            assert_eq!(crate::exit_code(&error), 78, "{missing}");
-        }
-        // The optional two alone are half a configuration too, and the three required are named.
-        for (name, value) in [
-            ("RUN_CERT_CA_FILE", token),
-            ("RUN_CERT_RENEW_FRACTION", "2/3"),
-        ] {
-            let mut vars = model_vars();
-            vars.insert(name, value);
-            let (model, problems) = model_problems(&vars);
-            for required in [
-                "RUN_CERT_ISSUER",
-                "RUN_CERT_ISSUER_URL",
-                "RUN_CERT_TOKEN_FILE",
-            ] {
-                assert!(
-                    mentions(&problems, required),
-                    "{name}: {required} is not named: {problems:?}"
-                );
-            }
-            assert!(model.run_cert.is_none(), "{name}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{name}"
-            );
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_complete_run_certificate_builds_an_issuer_and_a_keyring_and_hides_the_token() {
-        let (token, dir) = run_cert_token("complete");
-        let vars = run_cert_complete(token);
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let settings = model.run_cert.as_ref().expect("run certificates are on");
-        assert_eq!(settings.issuer, RunCertIssuerKind::Broker);
-        assert_eq!(settings.renew_fraction, RenewFraction::TWO_THIRDS);
-        assert_eq!(settings.token_file, std::path::PathBuf::from(token));
-
-        let run = adam_core::RunId::new();
-        let issuer = settings.issuer(run).expect("the broker issuer");
-        assert_eq!(issuer.kind(), "broker");
-        assert_eq!(format!("{issuer:?}"), "RunCertIssuer(broker)");
-        let keyring = settings
-            .keyring(adam_core::turn::RunSubject::new("st-abc", run).unwrap())
-            .expect("the run's keyring");
-        assert_eq!(keyring.renew_fraction(), RenewFraction::TWO_THIRDS);
-
-        // The token is in the file and in none of the renderings.
-        assert!(
-            std::fs::read_to_string(token)
-                .unwrap()
-                .contains("a-projected-token")
-        );
-        for shown in [format!("{settings:?}"), format!("{model:?}")] {
-            assert!(shown.contains("broker.internal"), "{shown}");
-            assert!(!shown.contains("a-projected-token"), "{shown}");
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_run_certificate_issuer_is_a_closed_set() {
-        let (token, dir) = run_cert_token("closed-set");
-        for (value, problem) in [
-            ("openbao", "RUN_CERT_ISSUER=openbao is not built yet"),
-            ("vault", "RUN_CERT_ISSUER is invalid"),
-        ] {
-            let mut vars = run_cert_complete(token);
-            vars.insert("RUN_CERT_ISSUER", value);
-            let (model, problems) = model_problems(&vars);
-            assert!(
-                problems.iter().any(|p| p.starts_with(problem)),
-                "{value}: {problems:?}"
-            );
-            assert!(model.run_cert.is_none(), "{value}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{value}"
-            );
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_bad_run_certificate_setting_names_its_variable() {
-        let (token, dir) = run_cert_token("bad-settings");
-        let ca = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../adam-model-openai/tests/fixtures/test-ca.pem");
-        let ca: &'static str = Box::leak(ca.display().to_string().into_boxed_str());
-        let missing = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../adam-model-openai/tests/fixtures/not-here.pem");
-        let missing: &'static str = Box::leak(missing.display().to_string().into_boxed_str());
-
-        for (name, value) in [
-            ("RUN_CERT_ISSUER_URL", "ftp://broker.internal"),
-            ("RUN_CERT_ISSUER_URL", "broker.internal"),
-            ("RUN_CERT_ISSUER_URL", "https://broker.internal/?tenant=1"),
-            ("RUN_CERT_TOKEN_FILE", missing),
-            ("RUN_CERT_CA_FILE", missing),
-            ("RUN_CERT_CA_FILE", token),
-            ("RUN_CERT_RENEW_FRACTION", "0/1"),
-            ("RUN_CERT_RENEW_FRACTION", "1/1"),
-            ("RUN_CERT_RENEW_FRACTION", "2/1"),
-            ("RUN_CERT_RENEW_FRACTION", "2/0"),
-            ("RUN_CERT_RENEW_FRACTION", "2"),
-            ("RUN_CERT_RENEW_FRACTION", "-1/2"),
-        ] {
-            let mut vars = run_cert_complete(token);
-            vars.insert(name, value);
-            let (model, problems) = model_problems(&vars);
-            assert!(mentions(&problems, name), "{name}={value}: {problems:?}");
-            assert!(model.run_cert.is_none(), "{name}={value}");
-            assert_eq!(
-                crate::exit_code(&ConfigError::check(problems).unwrap_err()),
-                78,
-                "{name}={value}"
-            );
-        }
-
-        // A good CA and fraction are read, and the fraction reaches the keyring.
-        let mut vars = run_cert_complete(token);
-        vars.insert("RUN_CERT_CA_FILE", ca);
-        vars.insert("RUN_CERT_RENEW_FRACTION", " 1 / 2 ");
-        let (model, problems) = model_problems(&vars);
-        assert!(problems.is_empty(), "{problems:?}");
-        let settings = model.run_cert.expect("on");
-        assert_eq!(settings.ca_file.as_deref(), Some(std::path::Path::new(ca)));
-        assert_eq!(settings.renew_fraction, RenewFraction::new(1, 2).unwrap());
-        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -4451,6 +5902,35 @@ mod tests {
                 );
                 assert_eq!(s.thread_tools_max_call_secs, 3600, "{bad}");
             }
+        }
+
+        #[test]
+        fn the_ca_file_is_read_into_the_policy_and_a_bad_one_is_a_problem() {
+            let ca = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../adam-model-openai/tests/fixtures/test-ca.pem"
+            );
+            let (s, problems) = settings(&HashMap::from([("MCP_CA_FILE", ca)]));
+            assert!(problems.is_empty(), "{problems:?}");
+            assert_eq!(s.ca_roots.as_ref().map(adam_mcp::ExtraRoots::len), Some(1));
+            assert_eq!(s.policy().roots().len(), 1);
+            assert!(
+                !s.policy().insecure_allowed(),
+                "a CA is not a licence for plain http"
+            );
+
+            let (s, problems) = settings(&HashMap::new());
+            assert!(problems.is_empty() && s.ca_roots.is_none());
+            assert!(s.policy().roots().is_empty());
+
+            let (s, problems) = settings(&HashMap::from([("MCP_CA_FILE", "/nonexistent/ca.pem")]));
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| p.starts_with("MCP_CA_FILE \"/nonexistent/ca.pem\"")),
+                "{problems:?}"
+            );
+            assert!(s.ca_roots.is_none());
         }
 
         #[test]

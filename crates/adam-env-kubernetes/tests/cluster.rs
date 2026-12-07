@@ -31,6 +31,7 @@
 //! `deploy/coder/tests/kind-run-pods.sh` is what it runs.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -103,13 +104,13 @@ async fn cluster() -> Option<Cluster> {
 }
 
 #[derive(Default)]
-struct Steps(std::sync::Mutex<Vec<EnvStep>>);
+struct Steps(Cell<Vec<EnvStep>>);
 
 impl EnvProgress for Steps {
     fn step(&self, step: EnvStep) {
         // As they come, so that a pod that never starts says in the log where it was.
         eprintln!("step: {step:?}");
-        self.0.lock().unwrap().push(step);
+        self.0.with(|state| state.push(step));
     }
 }
 
@@ -349,14 +350,16 @@ async fn commands_run_in_the_runs_own_pod(c: &Cluster) {
     let steps = Steps::default();
     let session = env.ensure(&ws, &steps).await.expect("a pod of its own");
     assert!(
-        steps.0.lock().unwrap().iter().any(|s| s.id == "run-pod"),
+        steps
+            .0
+            .read(|state| state.iter().any(|s| s.id == "run-pod")),
         "making the pod was reported"
     );
     assert!(session.describe().summary.contains(&pod_name(&run_id)));
     // Idempotent: the same pod, and nothing to report.
     let again = Steps::default();
     env.ensure(&ws, &again).await.unwrap();
-    assert!(again.0.lock().unwrap().is_empty());
+    assert!(again.0.read(|state| state.is_empty()));
     let pod = c.pods().get(&pod_name(&run_id)).await.unwrap();
     let labels = pod.metadata.labels.unwrap();
     assert_eq!(labels["adam.vymalo.com/run"], run_hash(&run_id));

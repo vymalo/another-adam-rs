@@ -1,6 +1,6 @@
 //! The process's model-call pool, wrapped around the model client an agent was given.
 //!
-//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
+//! [ADR 0065](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md)
 //! puts a semaphore around the model calls in flight and a token bucket on the model's tokens per
 //! minute. Both are the [`Admission`] of the process, and this is where a call asks it: one seat
 //! per `complete` or `stream`, held until the answer or the stream ends, so a cancelled call
@@ -96,7 +96,7 @@ fn refusal_as_model_error(refused: &Refused) -> ModelError {
 /// and the bucket is a rate, not a bill.
 fn tokens_of(req: &ModelRequest) -> u32 {
     let mut chars = req.system.as_deref().map_or(0, |s| s.chars().count());
-    for message in &req.messages {
+    for message in req.messages.iter() {
         chars = chars.saturating_add(message.text().chars().count());
     }
     let asked = chars / 4 + usize::try_from(req.max_output_tokens.unwrap_or(0)).unwrap_or(0);
@@ -126,6 +126,14 @@ impl ModelClient for Admitted {
             .boxed())
     }
 
+    fn wire(&self) -> adam_model::Wire {
+        self.inner.wire()
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.inner.endpoint()
+    }
+
     fn provider(&self) -> Option<&str> {
         self.inner.provider()
     }
@@ -136,6 +144,14 @@ impl ModelClient for Admitted {
 
     fn input_modalities(&self, model: &str) -> InputModalities {
         self.inner.input_modalities(model)
+    }
+
+    fn serves(&self, model: &str) -> adam_model::Serves {
+        self.inner.serves(model)
+    }
+
+    fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
+        self.inner.jobs()
     }
 
     fn profile(&self, model: &str) -> Option<&ModelProfile> {

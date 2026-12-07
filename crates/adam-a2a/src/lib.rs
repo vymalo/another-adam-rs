@@ -17,7 +17,7 @@
 //!     "echo", "Echoes what it is told", "http://127.0.0.1:8080/".parse().unwrap(), "0.1.0",
 //! );
 //! let auth = AuthConfig::BearerTokens(vec![SecretString::from("s3cret")]);
-//! let app = A2aServer::router(card, Arc::new(InMemoryBackend::new()), auth);
+//! let app = A2aServer::standard_router(card, Arc::new(InMemoryBackend::new()), auth);
 //! let listener = tokio::net::TcpListener::bind("127.0.0.1:8080").await?;
 //! // axum::serve(listener, app).await
 //! # Ok(()) }
@@ -60,7 +60,8 @@
 //! `GET /tasks/{id}`, ...) are the same handler behind the same layers; the card lists
 //! JSON-RPC first and HTTP+JSON second, at the same URL. `GET /docs` serves Swagger UI and
 //! `GET /openapi.json` the OpenAPI 3.1 document of both, publicly (the calls need the token);
-//! [`ServerOptions::with_docs`] turns them off.
+//! [`ServerOptions::with_docs`] turns them off. [`ServerOptions::with_catalog`] adds the public API catalogue at
+//! `/.well-known/api-catalog` ([`catalog`], RFC 9727).
 //!
 //! # Streaming
 //!
@@ -108,28 +109,41 @@ mod activation;
 #[cfg(feature = "server")]
 mod auth;
 mod backend;
+#[cfg(feature = "signed")]
+pub mod call;
+#[cfg(feature = "signed")]
+mod call_verify;
 mod card;
 #[cfg(feature = "server")]
+pub mod catalog;
+#[cfg(feature = "client")]
+pub mod compact;
+#[cfg(feature = "standard")]
 mod docs;
 mod extensions;
 #[cfg(feature = "server")]
 mod handler;
+#[cfg(feature = "signed")]
+pub mod identity;
 mod locale;
 #[cfg(feature = "test-util")]
 mod memory;
 mod model_pick;
 mod modes;
-#[cfg(feature = "server")]
+#[cfg(feature = "standard")]
 mod openapi;
 mod page;
 mod prompt_statement;
 #[cfg(feature = "server")]
 pub mod push;
 mod reasoning;
-#[cfg(feature = "server")]
+#[cfg(feature = "standard")]
 mod rest;
+pub mod rpc;
 #[cfg(feature = "server")]
 mod server;
+#[cfg(feature = "client")]
+pub mod signed;
 #[cfg(feature = "server")]
 mod signing;
 mod tier;
@@ -139,24 +153,34 @@ pub use auth::AuthConfig;
 pub use backend::{
     BackendError, Caller, DynTaskBackend, RESUME_METADATA_KEY, TaskBackend, TaskEvent, is_resume,
 };
-pub use card::{AgentCardConfig, ExtendedCardConfig, ExtensionConfig, SkillConfig};
+#[cfg(feature = "signed")]
+pub use call::{CallVerifier, Signer, VerifiedCall};
+#[cfg(feature = "signed")]
+pub use call_verify::RequestVerifier;
+pub use card::{
+    AgentCardConfig, ExtendedCardConfig, ExtensionConfig, SkillConfig, TRANSPORT_PROTOCOL_COMPACT,
+};
 pub use extensions::{
     A2UI_BASIC_CATALOG_V1_0, A2UI_EXTENSION_V1_0, A2UI_MEDIA_TYPE, ACCESS_TIER_EXTENSION,
     AGENT_MODE_EXTENSION, BUILD_EXTENSION, CHILD_SESSIONS_EXTENSION, COMMANDS_EXTENSION,
-    ChildSessionInfo, CommandInfo, DEFAULT_UPLOADS_INLINE_MAX_BYTES, LOCALE_EXTENSION,
-    MENTIONS_EXTENSION, MODEL_PICK_EXTENSION, ModeInfo, PROMPT_STATEMENT_EXTENSION,
-    REASONING_EXTENSION, REPLACEABLE_ARTIFACT, STEER_EXTENSION, STEPS_EXTENSION,
+    ChildSessionInfo, CommandInfo, DEFAULT_UPLOADS_INLINE_MAX_BYTES, FILE_INPUT_TYPES,
+    FILE_REF_MEDIA_TYPE, FILE_REFS_EXTENSION, LOCALE_EXTENSION, MAX_SESSION_CONFIG_NAME_CHARS,
+    MAX_SESSION_CONFIG_NAMES, MAX_SESSION_CONFIG_OPTIONS, MENTIONS_EXTENSION, MODEL_PICK_EXTENSION,
+    ModeInfo, PROMOTION_EXTENSION, PROMPT_STATEMENT_EXTENSION, REASONING_EXTENSION,
+    REPLACEABLE_ARTIFACT, SCHEDULES_EXTENSION, STEER_EXTENSION, STEPS_EXTENSION, SchedulesInfo,
     TEXT_STREAM_EXTENSION, TEXT_STREAM_KIND_REASONING, THREAD_TOOLS_EXTENSION,
     UI_CATALOG_EXTENSION, UNKNOWN_REVISION, UPLOADS_EXTENSION, UPLOADS_INLINE_MAX_BYTES_CEILING,
     USAGE_EXTENSION, build_version, revision_of,
 };
+#[cfg(feature = "signed")]
+pub use identity::{IdentityMode, IdentityPolicy};
 pub use locale::{LOCALE_MEMBER, Locale, MAX_LOCALE_BYTES, NotALocale};
 #[cfg(feature = "test-util")]
 pub use memory::{InMemoryBackend, InMemoryConfig};
 pub use model_pick::{MODEL_NOT_OFFERED, MODEL_PICK_MEMBER, ModelChoices};
 pub use modes::{AgentModes, AgentModesError, MODE_MEMBER, MODE_NOT_OFFERED};
 pub use prompt_statement::{
-    PROMPT_STATEMENT_MEMBER, PROMPT_USER_MEMBER, statement_of, statement_of_request,
+    PROMPT_BINDING_MEMBER, PROMPT_USER_MEMBER, statement_of, statement_of_request,
 };
 // The values `prompt-statement/v1` reads, re-exported so a reader of the extension names the type
 // from this crate.
@@ -165,6 +189,11 @@ pub use page::{DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PageToken, TaskPage, TaskQuery}
 // The closed vocabulary `reasoning/v1` reads and advertises, re-exported so a caller of
 // `ReasoningEfforts` names the type from this crate.
 pub use adam_model::ReasoningEffort;
+#[cfg(feature = "server")]
+#[cfg(feature = "server")]
+pub use catalog::{
+    ApiSection, Catalog, CatalogDefaults, CatalogError, CatalogSection, LinkSection,
+};
 pub use reasoning::{REASONING_EFFORT_MEMBER, ReasoningEfforts};
 #[cfg(feature = "server")]
 pub use server::{A2aServer, SDK_KEEPALIVE_INTERVAL, ServerOptions};

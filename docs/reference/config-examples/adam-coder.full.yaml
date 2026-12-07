@@ -1,0 +1,426 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
+# Every key of the file, with its default or a sample value. A reference for the keys, not a
+# combination to run: some settings exclude each other (a token or an App, a key or a sign-in).
+# A secret is a reference to a variable or a file, never a value.
+
+a2a:
+  # comma-separated accepted tokens; **none = no server**
+  bearer_tokens: ["${A2A_BEARER_TOKENS}"]
+
+  card_signing:
+    # the `jku` in the signature's header (where clients fetch the key set; the server serves it at `/.well-known/jwks.json`); needs the key file.
+    jku: "example"
+    # a PKCS#8 PEM private key, ECDSA P-256 or Ed25519, that signs the public and the extended card; mount it from a Secret; must exist and be usable.
+    key_file: "example"
+    # the signature's `kid`; needs the key file.
+    key_id: "example"
+  # the public API catalogue at `/.well-known/api-catalog` (RFC 9727), as a JSON object (`a2a.catalog` in the file) holding `base_url`, `apis`, `catalogs` and `max_age_secs`; without it the A2A endpoint is listed at the origin of `PUBLIC_URL`
+  catalog: {"max_age_secs": 300}
+  # Swagger UI at `/docs` and the OpenAPI document at `/openapi.json`, both public (the calls still need a token); they document the standard bindings, so `true` needs `A2A_BINDINGS=standard` (exit 78 without)
+  docs: true
+  # lists the `schedules/v1` extension and lets a caller create, list and delete schedules of their own; each firing is a task of that caller's
+  schedules: true
+  # the most open schedules one caller may have (1 to 1000)
+  schedules_max_per_caller: 20
+  # the shortest gap between two firings of a caller's `cron`, and the shortest `after` (1 to 86400)
+  schedules_min_interval_secs: 60
+  # the most bytes of a caller's schedule prompt (1 to 1048576)
+  schedules_max_prompt_bytes: 16384
+  # the A2A server, or a worker's `/healthz`; also `GET /internal/activity` (behind the A2A tokens) while `ACTIVITY_LISTEN_ADDR` is unset, a form that is **deprecated**.
+  listen_addr: "0.0.0.0:8080"
+  # where clients reach the JSON-RPC endpoint (goes in the agent card)
+  public_url: "https://coder.example.com/"
+  # the A2A bindings this agent serves (ADR 0108): `signed` (its own API on `/rpc`, needs the verify settings) and `standard` (JSON-RPC at `POST /` and HTTP+JSON for callers that are not ours, behind `A2A_BEARER_TOKENS`); either, both or none
+  bindings: ["standard"]
+
+  push:
+    # also allow webhooks on loopback, private and link-local addresses, and `http` to loopback.
+    allow_private: false
+    # **turns push notifications on** and names the webhooks they may reach: comma-separated URL prefixes (`https://hooks.example.com/a2a/`) or hosts (`hooks.example.com`, `*.example.com`, `host:8443`)
+    allowed_urls: ["example"]
+    # how long one notification may keep failing before delivery to that webhook is abandoned (1 to 604800)
+    give_up_after_secs: 3600
+    # how long one request to a webhook may take (1 to 120)
+    request_timeout_secs: 15
+
+activity:
+  # comma-separated tokens the activity listener accepts, and the only ones: an A2A token is refused there and these are refused on the A2A listener
+  bearer_tokens: ["${ACTIVITY_BEARER_TOKENS}"]
+  # **turns on the activity listener** (every role): `GET /internal/activity` alone, on this address, behind `ACTIVITY_BEARER_TOKENS`; every other path there is a 404, and the route is gone from `LISTEN_ADDR`
+  listen_addr: "example"
+
+agent:
+  # the folder of `agent/` files, read once at startup by every role; must exist (else exit 78)
+  dir: "/opt/adam/agent"
+  # a file of extra MCP servers in the shape of `mcp.json`, **added** to the agent's own (a name clash is exit 78)
+  extra_mcp_file: "/etc/adam/extra-mcp.json"
+  # `adam-coder`, roles that run workers: a file `{"references": [{"name", "url", "branch"?, "description"}]}` of repositories the coder may **read** beside the one it works on and never write, **added** to the `references:` of the agent's f...
+  references_file: "example"
+
+coder:
+  # roles that run workers: `true` accepts, `false` refuses at startup (**exit 78**), a GitHub App whose key is a **file** (`GITHUB_APP_PRIVATE_KEY_PATH`) while the commands of a run run in the coder's own container (`RUN_ENVIRONMENT=local`)...
+  allow_commands_next_to_secrets: false
+  # accept local paths, `file://`, plain `http://`; development and tests only.
+  allow_local_repos: false
+  # hosts repositories may live on (`name` or `name:port`); the token is scoped to them; the first is what `owner/name` means.
+  allowed_repo_hosts: ["github.com"]
+
+  background:
+    # commands of one run that keep running (`start_command`) at once, 1 to 16; `0` is refused: exit 78 naming the variable.
+    max: 4
+    # how long such a command may run before it is stopped, 60 to 86400; `0` is refused (exit 78)
+    max_secs: 3600
+    # how often the sweep of each worker looks at the commands it holds: it stops those of a run that is over (a cancel never calls the agent, so this is how long its commands can outlive it), carries out a stop another worker asked for (withi...
+    sweep_secs: 15
+
+  checks:
+    # failed `run_checks` in a repository before the agent must stop.
+    max_cycles: 3
+    # limits of one `run_checks`, `run_command` or `run`: the time limit is also the most a call's `timeout` may ask for (a larger one is an error); an output over the size is shown as head and tail, the whole kept for `read_output`
+    output_tail_bytes: 16384
+    # limits of one `run_checks`, `run_command` or `run`: the time limit is also the most a call's `timeout` may ask for (a larger one is an error); an output over the size is shown as head and tail, the whole kept for `read_output`
+    timeout_secs: 900
+  # owners `create_repository` may create for, after the person agrees (not under the `bypass` access tier)
+  create_repo_owners: ["example"]
+
+  git_author:
+    # identity of the commits.
+    email: "adam-coder@users.noreply.github.com"
+    # identity of the commits.
+    name: "adam-coder"
+
+  language_servers:
+    # `on` offers `file_diagnostics`, `find_definition` and `find_references` (a language server of the run's environment, kept between calls: The coder agent); `off` removes the three tools from the set; anything else is refused: exit 78 nami...
+    enabled: "on"
+    # how long a language server that no call uses is kept before it is stopped, 30 to 86400; `0` is refused (exit 78)
+    idle_secs: 600
+    # the most language servers this worker holds at once, for all its runs: the least recently used one that is not working is stopped for the next, and when every one is working the call says so.
+    max: 4
+  # the highest access tier a person may pick for a message: `plan`, `edits`, `auto` or `bypass`
+  max_access_tier: "auto"
+  # open pull requests as drafts.
+  pr_draft: false
+
+  scratch:
+    # the same for a scratch project, counted apart.
+    check_cycles: 5
+    # the idle time of a conversation: days after its last task before the janitor removes its images.
+    idle_days: 7
+
+  workspace:
+    # `shared`, `affinity` or `isolated` (placement)
+    placement: "shared"
+    # mirrors, run workspaces, run notes.
+    root: "/work"
+    # how often the janitor removes finished runs' workspaces; `0` is off.
+    sweep_secs: 300
+
+database:
+  # **Postgres only**: the database itself, for what a transaction-mode pooler cannot carry: the migration's session advisory lock and the notification listener's `LISTEN` A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.
+  direct_url: "${ADAM_DATABASE_DIRECT_URL}"
+
+  pool:
+    # **Postgres only**: how long a request waits for a connection before it fails (a transient error), 1 to 2592000000.
+    acquire_timeout_ms: 30000
+    # **Postgres only**: an idle connection above the minimum is closed after this; `0` never, up to 2592000000.
+    idle_timeout_ms: 0
+    # **Postgres only**: the most connections the pool opens, **per process** (2 to 65535; one is refused: the pool also serves the notification publisher)
+    max_connections: 60
+    # **Postgres only**: a connection is replaced after this; `0` never, up to 2592000000.
+    max_lifetime_ms: 0
+    # **Postgres only**: connections kept open while idle, 0 to the maximum.
+    min_connections: 0
+  # **Postgres only**: `SET LOCAL statement_timeout` in each transaction the store opens (0 to 86400000; `0` none), never a start-up option, so a pooler keeps it.
+  statement_timeout_ms: 60
+  # the run store: `postgres://` or `postgresql://` (PostgreSQL **18 or later**; an older server is refused at startup with exit 78, before any DDL, ADR 0082), `mongodb://` or `mongodb+srv://` (MongoDB; its path is the database, `adam` when ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.
+  url: "${DATABASE_URL}"
+
+export:
+  # the key the run, parent and conversation ids are pseudonyms under (HMAC-SHA256), read as bytes: two exports under one key link, and without it no pseudonym leads back to the store
+  pseudonym_key: "${EXPORT_PSEUDONYM_KEY}"
+
+git_sandbox:
+  # the Unix socket of an `adam-git-sandbox` server (an absolute path; a relative one is exit 78)
+  socket: "example"
+
+github:
+  # GitHub REST API root (Enterprise: `https://<host>/api/v3`)
+  api_url: "https://api.github.com"
+
+  app:
+    # App mode: the App's id (the JWT's `iss`)
+    id: "example"
+    # **pins** the App to one installation.
+    installation_id: 60
+    # no pin: the accounts the App may act for (comma or space list, or `*`); the installation of each owner is found with the JWT.
+    owners: ["example"]
+    # the App's PEM key, a file or inline; exactly one; parsed at startup
+    private_key: "${GITHUB_APP_PRIVATE_KEY}"
+    # the App's PEM key, a file or inline; exactly one; parsed at startup.
+    private_key_path: "example"
+  # origin of the GitHub MCP server (the sidecar); no credentials.
+  mcp_url: "http://127.0.0.1:8082"
+  # push and pull request token, sent only to `ALLOWED_REPO_HOSTS` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
+  token: "${GITHUB_TOKEN}"
+
+hooks:
+  # `true` lets the process run hook programs at all; a file that names one without it is exit 78.
+  allow_programs: false
+  # the deployment's hook programs (ADR 0050, slices P2a and P2b): a JSON file with `programs`, each `{name, command, args?, env?, agents?, points?, deadlineMs?}`
+  file: "/etc/adam/hooks.json"
+
+identity:
+  # the names an envelope's binding may carry as its `agent`: the id the orchestrator knows this agent by. Comma-separated
+  agent_names: ["chat"]
+  # `stamp` or `envelope`: who the user of a call is, below.
+  mode: "stamp"
+  # the origin a person's envelope names (the API origin their device signed for), such as `https://api.example.com`
+  prompt_audience: "https://api.example.com"
+
+leaf:
+  # with `LEAF_SOURCE=files`: the PEM chain, leaf first
+  chain_file: "/etc/adam/leaf/chain.pem"
+  issuer:
+    # with `LEAF_SOURCE=issuer`: the issuer's name, the audience of the projected token
+    audience: "another-idp"
+    # with `LEAF_SOURCE=issuer`: the issuer's in-cluster address, an absolute `http` or `https` URL
+    url: "http://issuer.example.svc:8091"
+  # with `LEAF_SOURCE=files`: the leaf's PKCS#8 PEM key
+  key_file: "/etc/adam/leaf/key.pem"
+  # where the process gets the leaf it signs with: `issuer`, `files` or `none` (no leaf)
+  source: "none"
+  # with `LEAF_SOURCE=issuer`: where the kubelet projects the service-account token
+  token_path: "/var/run/secrets/another/issuer/token"
+
+limits:
+  # the CPU one command may use: cores (`2`, `1.5`) or millicores (`500m`), at least `100m`, anything else is exit 78.
+  command_cpu_max: "2"
+  # the memory one command may use: a number of bytes, or a size with `KB`, `MB`, `GB` (binary: `2GB` is 2 GiB); at least 64 MiB, anything else is exit 78.
+  command_memory_max: "4G"
+  # the most git processes at once, 1 to 64; anything else is exit 78.
+  max_git_processes: 2
+  # the most model calls in flight in the process, 1 to 64; anything else is exit 78 (ADR 0065)
+  max_model_calls: 2
+  # the most tool calls of one model turn that run at the same time, 1 to 32 (`1` is one at a time); anything else is exit 78.
+  max_parallel_tool_calls: 10
+  # the most processes of the whole process at once, 1 to 256; anything else is exit 78.
+  max_processes: 4
+  # the most times a `run.ending` hook may keep one run going, 0 to 20; anything else is exit 78.
+  max_run_continuations: 3
+  # the most tool calls of the whole process that run at the same time, 1 to 256; anything else is exit 78.
+  max_tool_calls_in_flight: 4
+  # longest wait for a thread-tool call (1 to 86400)
+  thread_tools_max_call_secs: 3600
+
+locale:
+  # the agent's default language, one well-formed BCP 47 tag (at most 64 bytes): the card lists `locale/v1` with it (ADR 0069)
+  default: "en"
+
+log:
+  # log filter; JSON logs on stdout; replaces the default whole.
+  filter: "info"
+
+mcp:
+  # allow plain `http` MCP servers on other machines; development only.
+  allow_insecure: false
+  # let `mcp.json` start local processes.
+  allow_stdio: false
+  # allow `${VAR}` in a server `url` (the SDK logs URLs)
+  allow_url_vars: false
+  # a PEM file of certificates trusted for the MCP servers and the thread-tools endpoint, beside the default roots; for an `https` server in the cluster whose certificate a private CA signed, so `MCP_ALLOW_INSECURE` stays off.
+  ca_file: "example"
+  # the longest one MCP server is waited for, a call and a connection each: what `timeoutSecs` and `connectTimeoutSecs` ask for and the defaults (60 s and 30 s) are lowered to it, and a value the file asks for is at least 1 s (1 to 86400); a...
+  max_call_secs: 900
+
+memory:
+
+  promotion:
+    # optional: the secret the L1 scope labels are keyed with (an L1 scope is filed in L2 as `l1:` and 16 hex digits of an HMAC-SHA-256 of its key, so a reader of L2 or a delegate sees how many scopes agreed and never which) A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
+    label_key: "${MEMORY_PROMOTION_LABEL_KEY}"
+    # the promotion pass between L1 and L2 (ADR 0096 decision 7): `off`, `builtin` or `a2a`, case ignored.
+    mode: "off"
+    reviewer:
+      # the reviewer model's bearer token; required with `MEMORY_PROMOTION_REVIEWER_MODEL` and may be set empty for a gateway without auth, never the deployment's `MODEL_API_KEY` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
+      api_key: "${MEMORY_PROMOTION_REVIEWER_API_KEY}"
+      # the reviewer model's gateway, with its `/v1` prefix; required with `MEMORY_PROMOTION_REVIEWER_MODEL`, never the deployment's `MODEL_BASE_URL`
+      base_url: "example"
+      # `builtin` only: the alias of the model that judges a candidate, **configured apart from the deployment's own** (the owner's rule: a reviewer is another configurable agent or model, with its own configuration)
+      model: "example"
+      # the reviewer model's wire, `responses` or `chat`, as `MODEL_WIRE`
+      wire: "responses"
+    # a five-field cron expression for the pass, evaluated in UTC (the syntax of a schedule's `cron:`, ADR 0060 decision 7); a bad one is exit 78.
+    schedule: "example"
+    # how long one pass may take before it is abandoned and counted as failed (the watermark does not move; the next due time tries again): whole numbers with a unit, largest first (`30s`, `10m`, `1h30m`); a bad value is exit 78.
+    timeout: "30"
+    # `a2a` only: the delegate's bearer token; never logged or shown by `Debug`, and scrubbed from run steps like any variable named `*_TOKEN` A secret: write a reference, `${VAR}` or `${file:/path}`, never the value.
+    token: "${MEMORY_PROMOTION_TOKEN}"
+    # `a2a` only: the delegate's A2A endpoint, `https`, or `http` on a loopback host (`localhost`, `127.0.0.1`, `[::1]`); credentials in the URL are refused.
+    url: "example"
+  # the deployment's ceiling on the self-improvement memory (ADR 0081 decision 11), `on` or `off`; anything else is exit 78.
+  si: "on"
+  # the folder L1 keeps its problems in (ADR 0081 decision 2), one folder per process: `adam-agent` opens it with the folder adapter and offers `si_recall`/`si_record` to a run whose `si_memory:` key and `SI_MEMORY` both allow one.
+  si_dir: "example"
+  # the deployment's L2 store (ADR 0081 decisions 4 and 11), named by the scheme its adapter takes: `mongodb://`/`mongodb+srv://` selects the MongoDB adapter, `redis://`/`rediss://` (TLS) the Redis one (`adam-memory-redis`: the server needs ... A URL; a password in it must be a reference, `${VAR}` or `${file:/path}`.
+  url: "${MEMORY_URL}"
+
+model:
+  # the agent's model alias.
+  alias: "coder-large"
+  # the per-model profiles (ADR 0063, ADR 0064): **JSON only for now** (the workspace has no YAML parser), one object with `profiles` (by model id) and `presets` (by name)
+  aliases_file: "/etc/adam/model-aliases.json"
+  anthropic:
+    # how the key is sent on `MODEL_WIRE=anthropic`: `x-api-key` (the API's own header) or `bearer` (`Authorization: Bearer`, for a gateway that takes one)
+    auth: "x-api-key"
+    # the `anthropic-version` header on `MODEL_WIRE=anthropic` (a word of letters, digits, `-` and `.`)
+    version: "2023-06-01"
+  # OpenAI-compatible gateway (with `/v1`) and key
+  api_key: "${MODEL_API_KEY}"
+  # `key` (send `MODEL_API_KEY`) or `device`: sign in to an OAuth 2.0 issuer with the device grant and renew the token (ADR 0058, `adam-model-oauth`)
+  auth: "key"
+  # whether a deferred model call is served as an OpenAI background response, and how long the provider may take (ADR 0098): `off` (the stream only, so nothing is deferred), `soonest`, `2h` or `8h`; on `MODEL_WIRE=responses` only
+  background_window: "off"
+  # OpenAI-compatible gateway (with `/v1`) and key.
+  base_url: "https://gateway.example.com/v1"
+  # whether a `bulk` model call is served by the provider's **batch API** (ADR 0098, slices D4, D5 and D12): OpenAI Batch on `MODEL_WIRE=responses` and on `chat`, the Message Batches API on `anthropic`; off by default, and on `chat` it is exit 78
+  batch: false
+  # a PEM file of certificates trusted for the model endpoint, beside the default roots (not for the device grant's issuer; ADR 0067); a file that cannot be read, is not PEM or holds no certificate is exit 78.
+  ca_file: "example"
+  # the context window of the model `MODEL` names, in tokens (1 to 9007199254740991), **used only when that model's profile in `MODEL_ALIASES_FILE` names no `contextWindow`**: a profile's window wins, alias by alias (ADR 0088)
+  context_window: 128000
+  # `reasoning_content` or `reasoning`: send earlier reasoning back under that name (DeepSeek thinking mode with tools needs it); `MODEL_WIRE=chat` only.
+  echo_reasoning: "example"
+  # JSON object merged into every model request, e.g. Any JSON value; references are not expanded inside it.
+  extra_body: {"reasoning": {"effort": "medium"}}
+
+  image:
+    # the most bytes of one image sent (1 to 4194304)
+    max_bytes: 60
+    # the most images one run's history holds (1 to 32): the ninth is a stand-in, the first eight stay.
+    max_count: 60
+    # the longest side of an image, in pixels, read from its header (64 to 16384); nothing is decoded or resized.
+    max_side: 60
+    # which images may reach the model: a comma-separated subset of `person`, `workspace` (the coder's `read_file`), `mcp` (an MCP server's result; opt-in because a server's call can carry expanded credentials, and **an image is never scrubbed**)
+    sources: ["example"]
+  # `text` or `text,image`: what the model `MODEL` names can read.
+  input_modalities: ["text"]
+  # the most a run waits on one provider job (ADR 0098, slice D4), measured from the job's journaled first park; past it the job is cancelled and the call is made again one level more immediate; unset is the mechanism's own window (24h for a batch); needs `batch` or `background_window`
+  job_max_wait: "24h"
+
+  oauth:
+    # with `device`: the public client the issuer knows the process as, and the scope asked for.
+    client_id: "example"
+    # with `device`: the issuer; its `/.well-known/openid-configuration` names the device and token endpoints, which must be on its origin.
+    issuer: "example"
+    # with `device`: the public client the issuer knows the process as, and the scope asked for.
+    scope: "example"
+  # `text`
+  output_modalities: ["text"]
+  # how long a run may wait on the model on a timer, from the first park in a row, before it fails with the last reason (ADR 0067): a model call the gateway refused under a provider that parks (`MODEL_AUTH=injector`) does not fail the run, w...
+  park_limit: "24h"
+  # the upstream's peak hours, so a deferred model call waits for them to end (ADR 0098): `<days> <hh:mm-hh:mm[,hh:mm-hh:mm]> UTC`, rules joined by `;`, e.g. `Mon-Fri 01:00-04:00,06:00-10:00 UTC`; UTC only, no holiday calendar; unset declares no off-peak mechanism, any other form is exit 78
+  peak_hours: "Mon-Fri 01:00-04:00,06:00-10:00 UTC"
+  # which provider's own terms the endpoint is held to (ADR 0098, slice D6)
+  provider: "together"
+  # `off` or `conversation`: with `conversation` every request carries `prompt_cache_key`, the first 32 hex digits of the SHA-256 of the conversation id (never the id; an unsalted hash, so whoever can guess an id can confirm it, and it goes ...
+  prompt_cache_key: "off"
+  # a cheaper service tier that may wait for capacity, for a `deferred` call (ADR 0098, slice D7): `flex` or `spot`; `MODEL_WIRE=chat` only, unset sends none
+  service_tier: "flex"
+  # whether a run asks its person before its first call on **another model, gateway or wire** than its last call's (ADR 0097, decision 5, amended 2026-11-29)
+  switch_confirm: "on"
+  tier_budget:
+    # with `service_tier`: the wait before the first retry (`500ms`, `2s`, `1m`), doubling each retry, 1ms to 5m
+    backoff: "2s"
+    # with `service_tier`: the most one wait, and all waits together, may take, 1ms to 10m
+    max_wait: "30s"
+    # with `service_tier`: how many times a tier call is tried again when the provider answers "no capacity", 0 to 10
+    retries: 2
+  # the model's tokens per minute, 1 to 100000000; anything else is exit 78.
+  tokens_per_minute: 60
+  # the laziest urgency a model call may have (ADR 0098): `interactive` (no waiting anywhere), `deferred` or `bulk` (no ceiling)
+  urgency:
+    ceiling: "bulk"
+    # which a `deferred` model call tries first when both a service tier and off-peak hours are on (ADR 0098): `tier-first` (one request on the tier, no wait) or `off-peak-first` (a call inside the peak hours parks until they end)
+    deferred_order: "tier-first"
+    # what a call does when its client cannot serve the urgency it asked for: `nearest` (the nearest more immediate level, logged and noted in the usage report) or `fail` (refused as unsupported)
+    fallback: "nearest"
+    # `allow`, or `forbid` to never choose a mechanism that keeps data at the provider
+    retention: "allow"
+  # the protocol the model gateway is spoken to in (ADR 0097): `responses` (`POST {base}/responses`) or `chat` (`POST {base}/chat/completions`)
+  wire: "responses"
+
+notify:
+  # `true`/`1` or `false`/`0` (any case): keep this process's events local.
+  local_only: false
+
+otel:
+  # the OTLP/HTTP collector, an absolute `http` or `https` URL with no user, password, query or fragment; unset or blank means no exporter and no thread.
+  endpoint: "http://otel-collector:4317"
+  # `service.name` of every exported span's, metric's and log record's resource.
+  service_name: "adam"
+
+retention:
+  # days a **finished** (done or failed) run is kept, with its journal, before a worker deletes it. A string: write it quoted ("90").
+  days: "90"
+  # seconds between two retention sweeps (one also runs at start)
+  sweep_secs: 3600
+# `all`, `control-plane` or `worker`
+role: "all"
+
+run_pod:
+  # the template container commands run in.
+  container: "run"
+  # `local` (this container: on a desktop, the person's own work sandbox) or `kubernetes` (a pod for each run)
+  environment: "local"
+  # the program that runs a command in a pod.
+  exec_binary: "adam-kube-exec"
+  # idle time before a pod is deleted; `0` keeps it until the run ends.
+  idle_secs: 900
+  # the release's `app.kubernetes.io/instance`, which finds this deployment's pods.
+  instance: "adam"
+  # the namespace of run pods.
+  namespace: "adam"
+  # how long a pod may take to be ready.
+  ready_timeout_secs: 300
+  # with `kubernetes`: the image prefixes a repository's `devcontainer.json` may name for its run pod (`use_repository_environment`, ADR 0052), separated by commas or spaces.
+  repository_images: ["example"]
+  # with `kubernetes`: the Pod every run pod is made from (the chart's ConfigMap)
+  template_file: "/etc/adam/run-pod.yaml"
+  # how long a run retries for a pod the cluster cannot give now.
+  wait_secs: 600
+
+session:
+  # days a kept-open session may sit idle (its latest round ended, nobody wrote to it) before it **reads closed**: it takes no message and frees its place under `SESSION_MAX_OPEN`; a round that works never expires.
+  idle_days: 7
+  # the most sessions of one conversation open at once (ADR 0045), 1 to 100; the root agent's `limits.max_open_sessions` may lower it for that agent, never raise it; **every role reads it**: the card's `maxOpen` and the refusal of a person's...
+  max_open: 16
+  # the most rounds one session may have, a close included, 2 to 200; `limits.max_session_rounds` may lower it.
+  max_rounds: 20
+  # the most rounds of one conversation working at once, 1 to 32 and at most `SESSION_MAX_OPEN` (when it is not set, the default is cut down to `SESSION_MAX_OPEN`, so a small `SESSION_MAX_OPEN` alone is fine; set both and conflicting is exit...
+  max_working: 60
+
+store:
+  # **Postgres only**: `direct` (the commit and the journal append call the database function from the caller) or `queue` (they are pgmq messages that a consumer applies by calling the same function, ADR 0094)
+  write_path: "direct"
+
+uploads:
+  # the largest file the agent sends inline (`uploads/v1`: a larger one asks the orchestrator for an upload slot), a whole number of bytes from 1 to 268435456 (256 MiB); set it to the orchestrator's `artifacts.maxFileBytes`
+  inline_max_bytes: 60
+# lease identity: 1 to 128 of letters, digits, `.`, `_`, `-`, not starting with `.`
+verify:
+  # the Ed25519 public key that seals the records, 32 bytes in base64url.
+  idp_key: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  # where the identity provider writes its records and deny lists; the same prefix the edge reads.
+  records_prefix: "edge:"
+  redis:
+    # the PEM CA of a `rediss://` server under a private CA.
+    ca_file: "/etc/adam/verify/ca.pem"
+    # the URL is a seed node of a Redis cluster.
+    cluster: false
+    # the identity provider's Redis, `redis://` or `rediss://`
+    url: "${VERIFY_REDIS_URL}"
+  # where this process writes its replay claims and rate counters, so its Redis user writes only there.
+  replay_prefix: "agent:chat:"
+
+worker_id: "worker-0"
+# runs advanced concurrently.
+workers: 4

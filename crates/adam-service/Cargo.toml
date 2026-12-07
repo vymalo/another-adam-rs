@@ -13,9 +13,12 @@ rust-version.workspace = true
 # `postgres` arm brings the notification listener, the `sqlite` and `mongodb` arms poll or use the
 # in-process notifier (ADR 0053, decision 3).
 default = ["store-postgres", "store-sqlite", "store-mongodb"]
-store-postgres = ["dep:adam-notify-postgres", "dep:adam-postgres", "dep:adam-store-postgres"]
+store-postgres = ["dep:adam-notify-postgres", "dep:adam-postgres", "dep:adam-store-postgres", "adam-store-postgres/memory"]
+# `ADAM_STORE_WRITE_PATH=queue`: the pgmq write path of the Postgres store (ADR 0094 decision 3). Off
+# by default: without it, `queue` is refused at start.
+pgmq = ["store-postgres", "adam-store-postgres/pgmq"]
 store-sqlite = ["dep:adam-store-sqlite"]
-store-mongodb = ["dep:adam-store-mongodb"]
+store-mongodb = ["dep:adam-store-mongodb", "adam-store-mongodb/memory"]
 # `McpSettings`: the deployment's policy for the MCP servers of an agent folder (`MCP_ALLOW_*`).
 mcp = ["dep:adam-mcp", "dep:adam-agent-fs"]
 # `export`: the `export` command of a binary (ADR 0087): its arguments, `EXPORT_PSEUDONYM_KEY` and
@@ -24,48 +27,68 @@ export = ["dep:adam-export"]
 
 [dependencies]
 a2a-lf.workspace = true
-adam-a2a.workspace = true
+adam-a2a = { workspace = true, default-features = true }
 adam-budget.workspace = true
-adam-a2a-runtime.workspace = true
+adam-a2a-runtime = { workspace = true, default-features = true }
 adam-agent-fs = { workspace = true, optional = true }
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
+adam-config.workspace = true
 adam-otel.workspace = true
 opentelemetry.workspace = true
 adam-export = { workspace = true, optional = true }
 adam-hook-exec.workspace = true
+# The process's own leaf and the signed wire of a model call (ADR 0109), from the public stream repository.
+adam-cose-stream.workspace = true
+adam-leaf.workspace = true
+# The check of a call on `/rpc` (ADR 0108): the identity provider's records in its Redis.
+adam-request-verify = { workspace = true, features = ["redis"] }
+base64.workspace = true
+# The Redis client of the check of a call (`rediss://`) builds its TLS config from the process's default crypto provider.
+rustls = { workspace = true, features = ["aws_lc_rs"] }
+ciborium.workspace = true
 jiff.workspace = true
 adam-host.workspace = true
 adam-mcp = { workspace = true, optional = true }
 adam-model.workspace = true
+adam-model-anthropic = { workspace = true, features = ["aws-lc"] }
 adam-model-oauth = { workspace = true, features = ["aws-lc"] }
 adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 adam-notify-postgres = { workspace = true, optional = true }
 adam-plugin.workspace = true
+# `with_promotion`: the promotion run of ADR 0096, registered and scheduled the same in both binaries.
+adam-memory.workspace = true
+# `promotion_evidence`: the evidence store `MEMORY_URL` names, for the redis scheme.
+adam-memory-redis.workspace = true
+adam-schedule.workspace = true
 adam-postgres = { workspace = true, optional = true }
-adam-run-cert-broker = { workspace = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 adam-store-mongodb = { workspace = true, optional = true }
 adam-store-postgres = { workspace = true, optional = true }
 adam-store-sqlite = { workspace = true, optional = true }
 async-trait.workspace = true
 axum.workspace = true
-rustix = { version = "1", default-features = false, features = ["process", "std"] }
+rustix = { workspace = true, features = ["process", "std"] }
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true }
 tokio-util.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# The leaf's tests: a key and a certificate, and a gateway that keeps what it was sent.
+ring.workspace = true
+wiremock.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 a2a-client-lf.workspace = true
 # `generate_signing_key_pem`, for the tests of the card-signing settings.
-adam-a2a = { workspace = true, features = ["test-util"] }
+adam-a2a = { workspace = true, default-features = true, features = ["test-util"] }
 # The Postgres tests use the store directly, whatever features the library is built with.
 adam-store-postgres.workspace = true
 # The TLS server of the `MODEL_CA_FILE` test; already in the tree under reqwest.
@@ -75,7 +98,7 @@ async-trait.workspace = true
 # The starter the `export` test registers.
 adam-llm-agent.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

@@ -3,6 +3,7 @@
 //! store, which is what a replica or a restarted process looks like.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -1382,7 +1383,7 @@ async fn round_trip_with_the_official_client_over_http() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
@@ -1489,7 +1490,7 @@ async fn an_init_rejection_is_a_32602_over_http() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
@@ -2196,11 +2197,11 @@ async fn llm_continuation_scenario(store: DynStore) {
     let requests = model.requests();
     assert_eq!(requests.len(), 2);
     assert_eq!(
-        requests[0].messages,
+        requests[0].messages.as_slice(),
         [ModelMessage::user_text("first task")]
     );
     assert_eq!(
-        requests[1].messages,
+        requests[1].messages.as_slice(),
         [
             ModelMessage::user_text("first task"),
             ModelMessage::assistant_text("answer one"),
@@ -2577,7 +2578,7 @@ async fn reference_task_ids_travel_over_http_and_continue() {
         format!("http://{addr}/").parse().unwrap(),
         "0.1.0",
     );
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
@@ -2639,11 +2640,11 @@ async fn reference_task_ids_travel_over_http_and_continue() {
 
 /// Log lines of the test's thread, as text.
 #[derive(Clone, Default)]
-struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+struct Logs(Arc<Cell<Vec<u8>>>);
 
 impl std::io::Write for Logs {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.with(|state| state.extend_from_slice(buf));
         Ok(buf.len())
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -2672,7 +2673,7 @@ impl Logs {
     }
 
     fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        String::from_utf8_lossy(&self.0.get()).into_owned()
     }
 }
 
@@ -3083,7 +3084,7 @@ mod listing {
 // ------------------------------------------------------------------ push notifications
 
 mod push {
-    use std::sync::Mutex;
+    use adam_cell::Cell;
     use std::sync::atomic::{AtomicU16, Ordering};
 
     use a2a::{
@@ -3102,13 +3103,13 @@ mod push {
     struct Webhook {
         port: u16,
         status: Arc<AtomicU16>,
-        bodies: Arc<Mutex<Vec<(u16, Value)>>>,
+        bodies: Arc<Cell<Vec<(u16, Value)>>>,
     }
 
     impl Webhook {
         async fn start() -> Self {
             let status = Arc::new(AtomicU16::new(200));
-            let bodies = Arc::new(Mutex::new(Vec::new()));
+            let bodies = Arc::new(Cell::new(Vec::new()));
             let (s, b) = (status.clone(), bodies.clone());
             let app = axum::Router::new().route(
                 "/hook",
@@ -3117,7 +3118,7 @@ mod push {
                     async move {
                         let code = s.load(Ordering::SeqCst);
                         let value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                        b.lock().unwrap().push((code, value));
+                        b.with(|state| state.push((code, value)));
                         axum::http::StatusCode::from_u16(code).unwrap()
                     }
                 }),
@@ -3139,28 +3140,28 @@ mod push {
         }
 
         fn requests(&self) -> usize {
-            self.bodies.lock().unwrap().len()
+            self.bodies.read(|state| state.len())
         }
 
         fn accepted(&self) -> Vec<String> {
-            self.bodies
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(code, _)| (200..300).contains(code))
-                .map(|(_, v)| {
-                    if let Some(s) = v.get("statusUpdate") {
-                        format!("status:{}", s["status"]["state"].as_str().unwrap_or("?"))
-                    } else if let Some(a) = v.get("artifactUpdate") {
-                        format!(
-                            "artifact:{}",
-                            a["artifact"]["parts"][0]["text"].as_str().unwrap_or("?")
-                        )
-                    } else {
-                        "other".to_owned()
-                    }
-                })
-                .collect()
+            self.bodies.read(|inner| {
+                inner
+                    .iter()
+                    .filter(|(code, _)| (200..300).contains(code))
+                    .map(|(_, v)| {
+                        if let Some(s) = v.get("statusUpdate") {
+                            format!("status:{}", s["status"]["state"].as_str().unwrap_or("?"))
+                        } else if let Some(a) = v.get("artifactUpdate") {
+                            format!(
+                                "artifact:{}",
+                                a["artifact"]["parts"][0]["text"].as_str().unwrap_or("?")
+                            )
+                        } else {
+                            "other".to_owned()
+                        }
+                    })
+                    .collect()
+            })
         }
     }
 
@@ -3195,7 +3196,9 @@ mod push {
                 card,
                 Arc::new(rig.backend.clone()),
                 AuthConfig::BearerTokens(vec![SecretString::from("t0")]),
-                ServerOptions::default().with_push(push.clone()),
+                ServerOptions::default()
+                    .with_standard(true)
+                    .with_push(push.clone()),
             );
             let server = tokio::spawn(async move {
                 axum::serve(listener, app).await.unwrap();

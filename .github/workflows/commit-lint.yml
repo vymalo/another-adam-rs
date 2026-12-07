@@ -18,6 +18,11 @@ concurrency:
 
 jobs:
   commit-lint:
+    # An edit to a merged pull request starts this workflow too (`edited`), but a squash merge
+    # deletes the head branch and puts no head commit on `main`, so the range cannot resolve and
+    # the check would report a red "not every subject is a Conventional Commit" on a change that
+    # was never linted (ANR-1611). After a merge the title is already on `main`; nothing to lint.
+    if: github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

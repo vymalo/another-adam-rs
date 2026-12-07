@@ -15,12 +15,13 @@ test-util = []
 
 [dependencies]
 adam-budget.workspace = true
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-llm-agent.workspace = true
 adam-model.workspace = true
 adam-runtime.workspace = true
 # Without `github`: the GitHub code host and App credentials are the coder's, and bring `reqwest`.
-adam-workspace = { path = "../adam-workspace", version = "0.7.0", default-features = false } # x-release-please-version
+adam-workspace = { workspace = true }
 aho-corasick.workspace = true
 async-trait.workspace = true
 base64.workspace = true
@@ -28,17 +29,17 @@ globset.workspace = true
 regex.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "process"] }
+tokio = { workspace = true }
 tracing.workspace = true
 
 [dev-dependencies]
 adam-admission-local.workspace = true
 adam-confine.workspace = true
 # `test-util`: the git sandbox server of `apply_patch`'s tests.
-adam-workspace = { path = "../adam-workspace", version = "0.7.0", default-features = false, features = ["test-util"] } # x-release-please-version
+adam-workspace = { workspace = true, features = ["test-util"] }
 proptest.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

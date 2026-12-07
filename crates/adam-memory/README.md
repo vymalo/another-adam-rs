@@ -5,120 +5,9 @@ it met, the attempts it made, and what it observed; its only adapter is a folder
 deployment gives the agent. **L2** is `Memory`: the lessons that held across L1 scopes, shared across
 sessions and reached over the network, keyed within the adapter's configured scope by audience.
 
-[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
-decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b).
-
-## What is in it
-
-| Item | Purpose |
-|---|---|
-| `SiMemory` | The L1 port: `record`, `observe`, `recall`, `sweep`. `Send + Sync + 'static`; no driver type, no path, no client in a signature. |
-| `DynSiMemory` | `Arc<dyn SiMemory>`, what a host or a tool is given. |
-| `Scope` | The key: `deployment`, `caller`, `agent` and `Kind`. No entry crosses a caller. |
-| `Kind` | `Agent`, or `Repository(Repository)`. A closed set: a new kind must fail to compile everywhere. |
-| `Repository` | `host`, `owner`, `name`; the key is `repository:<host>/<owner>/<name>`. |
-| `Problem` | A short root cause, its attempts, `created` and `updated`. The root cause is the problem's identity inside the scope. |
-| `Attempt` | The remedy, the rationale, the prediction written before the outcome, the observation stamped after it, provenance, anchors as text, and `recorded`. A failed attempt is kept. |
-| `AttemptDraft` | What a caller writes; the adapter scrubs it, checks it and stamps it. |
-| `AttemptId` | The idempotency key, `<run>/tool:<call id>`: a record with an id the problem holds is a no-op. |
-| `Observation`, `Outcome` | What an observer saw (`Success` or `Failure`) and a short account. The first observation is the record. |
-| `Provenance` | The run and conversation that wrote the attempt. |
-| `Settings`, `Limits`, `Scrubber` | The injected scrub and the bounds an adapter is built with. |
-| `FolderSiMemory` | L1's only adapter: one directory, a subdirectory per scope, one JSON file per problem, a temp file and a rename per write. |
-| `InProcessSiMemory` | The in-process reference the suite and a test use. |
-| `Memory` | The L2 port: `record`, `recall`, `retire`. `Send + Sync + 'static`; no driver type, no URL, no client in a signature. |
-| `DynMemory` | `Arc<dyn Memory>`, what a host or a tool is given. |
-| `MemoryScope` | The scope an L2 adapter is configured with; every key and query carries it. Two scopes on one store never see each other's lessons. `validate` refuses an empty one before an adapter builds a key or opens a connection. |
-| `Audience` | Who a lesson is served to inside its scope; the promotion pass computes it, the port keeps it opaque. `validate` refuses an empty one, for an adapter's `recall` and `retire`. |
-| `Lesson` | A root cause, its remedy and rationale, anchors as text, provenance, `state`, `created`, `updated` and `retired_at`. |
-| `LessonDraft` | What a caller writes; the adapter scrubs it, checks it and stamps it. |
-| `LessonProvenance` | The L1 scopes (opaque labels) whose evidence made the lesson, and the review that approved it. |
-| `LessonState` | `Proposed`, `Active`, `Retired`. A closed set; a recall serves `Active` only. |
-| `LessonSettings`, `LessonLimits` | The injected scrub and the bounds an L2 adapter is built with. `prepare` is the adapter-facing half of `record`: the scope validation, the scrub, the marker, the address check and the bounds, so a database adapter enforces the same rules as the reference. `sort_lessons_newest_first` is the order a recall serves, exported for an adapter too. |
-| `InProcessMemory` | The in-process L2 reference the suite and a test use. |
-| `InProcessLessonStore` | The storage several `InProcessMemory` adapters share, so a test can put two scopes on one store. |
-| `MemoryError::backend` | What an adapter wraps its storage failures in: class `Transient` (ADR 0081 decision 12). |
-
-The crate is the two ports, the values, L1's in-folder adapter and the two in-process references.
-The PostgreSQL adapter is `adam-store-postgres`'s `memory` feature (M2b, ANR-1292), the MongoDB
-one is `adam-store-mongodb`'s `memory` feature (ANR-1293) and the Redis one is
-[`adam-memory-redis`](../adam-memory-redis/README.md) (ANR-1294); all three are built. A store
-reached over the network is L2 (ADR 0081 decision 2). Adapters in other crates use this crate's
-public write-path pieces: `prepare`, `sort_lessons_newest_first`, `MemoryScope::validate`,
-`Audience::validate` and `MemoryError::backend`.
-
-```rust
-use adam_core::RunId;
-use adam_memory::{
-    AttemptDraft, AttemptId, InProcessSiMemory, Provenance, Scope, Scrubber, Settings, SiMemory,
-};
-
-let memory = InProcessSiMemory::new(Settings::new(Scrubber::new(|text| text.to_owned())));
-let scope = Scope::agent("deployment", "caller", "adam-coder");
-memory
-    .record(
-        &scope,
-        AttemptDraft::new(
-            "the lockfile was stale",
-            AttemptId::new("run-1/tool:call-1"),
-            Provenance::new(RunId::new(), "conversation-1"),
-        )
-        .remedy("regenerate the lockfile")
-        .predicted("the build resolves its dependencies"),
-    )
-    .expect("a valid write");
-assert_eq!(memory.recall(&scope).expect("a readable memory").len(), 1);
-```
-
-```rust
-use adam_memory::{
-    Audience, InProcessMemory, LessonDraft, LessonProvenance, LessonSettings, Memory, MemoryScope,
-    Scrubber,
-};
-
-let memory = InProcessMemory::new(
-    LessonSettings::new(Scrubber::new(|text| text.to_owned())),
-    MemoryScope::new("release-1"),
-);
-let audience = Audience::new("adam-coder");
-memory
-    .record(
-        LessonDraft::new(
-            audience.clone(),
-            "the lockfile was stale",
-            LessonProvenance::new(["scope-a", "scope-b"], "the reviewer"),
-        )
-        .remedy("regenerate the lockfile"),
-    )
-    .expect("a valid write");
-assert_eq!(memory.recall(&audience).expect("a readable memory").len(), 1);
-memory
-    .retire(&audience, "the lockfile was stale")
-    .expect("the lesson is there");
-assert!(memory.recall(&audience).expect("a readable memory").is_empty());
-```
-
-## The key
-
-`Scope` is `deployment`, `caller`, `agent` and `Kind`; the key does not name a worker. Two workers
-that mount one folder are one L1; two workers with two folders are two, as two cores have two
-caches. A repository-scoped entry is served only to a run that prepared that repository (the tool
-layer, M3, chooses the scope; this crate stores it).
-
-The in-folder layout is `<root>/<slug>-<digest of the key>/<slug>-<digest of the root cause>.json`.
-The digest is the first 16 hexadecimal digits of SHA-256, so a rebuild computes the same names; the
-slug is only for a person reading the folder. Every file carries its scope, and a file that belongs
-to another scope is `Corrupt` rather than served.
-
-### The L2 key
-
-An L2 adapter is configured with one `MemoryScope`; the deployment chooses it (one store several
-deployments share, or one per `adam-coder`). Every key and every query carries it, so two adapters
-over one database with two scopes never see each other's lessons. Inside the scope a lesson is keyed
-by its `Audience` and its root cause; a second record for the same key updates the lesson rather
-than opening another, and a record for a retired lesson serves it again when a free slot remains.
-The port keeps the audience opaque: the promotion pass computes it, and a lesson never widens inside
-an adapter.
+[ADR 0081](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md)
+decisions 2 to 5 and 10; slices M1 and M2a (the L2 port and its kit; the L2 adapters are M2b). The `Evidence`
+port is slice S2, and the pure promotion rule slice S3, and the `Reviewer` port slice S4, of [ADR 0093](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0093-the-seam-between-l1-and-l2-is-four-ports-memory-evidence-review-and-the-pure-rule-between-them.md).
 
 ## Bounds
 
@@ -138,6 +27,28 @@ does not count, so retiring frees a slot, and a write that would make the audien
 the limit is refused. There is no time-based sweep at L2: a lesson's evidence turns and it is
 retired, not deleted.
 
+## Forgetting
+
+`SiMemory::forget(scope, root_cause)` and `Memory::forget(audience, root_cause)` delete one entry
+and answer whether there was one (`Ok(false)` for an entry that is not there, so a retry lands
+once). They are deletions, not retirements: nothing of the entry stays in the adapter, an L2 lesson is
+forgotten whatever its state, and a served lesson frees its place under the limit. Both take the
+stored, scrubbed root cause, as `retire` does, and reach only the scope (L1) or the configured scope
+and audience (L2) they are given. A later `record` of the same root cause writes a new entry. Both
+are **new required methods**: every implementer of `SiMemory` and `Memory` must add one. `Evidence::forget(audience, root_cause)` deletes the problem's records from every L1 scope and
+leaves a **tombstone** for its promotion id: afterwards `gather` never returns it and a `submit` for it is
+accepted and dropped, so a pass never fails over it and the problem never becomes a candidate again. It is
+a new required method too. `forget_lesson(memory, evidence, audience, root_cause)` does both halves, the
+tombstone first. A pass already judging the problem when the forget ran can still record the lesson once;
+forgetting again deletes it and the tombstone then holds. The tombstone is permanent.
+
+`EvidenceLimits::default()` gives 4096 records per `MemoryScope` (the ADR names no count: this slice's
+value, since every L1 scope of the deployment's scope files one record per problem), the lesson text
+caps (1 KiB a field, 200 characters a root cause) and 3 last outcomes. A write over a bound is refused
+(`EvidenceFull`, `TooManyOutcomes`, the byte and character errors), never evicted or truncated;
+replacing a stored record is allowed when the scope is full. There is no sweep yet: the promotion pass
+(slice S3 and later) decides when evidence ages out.
+
 ## Scrubbing and refusal
 
 Every text passes through the injected `Scrubber` before it is stored. A text that still holds
@@ -149,9 +60,13 @@ a host with a dotted name or `localhost` (with or without a port), an absolute o
 a drive letter, a token with two or more slashes, and a token with a code extension. It is
 conservative: a false positive refuses a write, which decision 12 makes the safe side.
 
+An evidence record obeys the same text rules as a lesson, through the same helpers `prepare` uses: its
+root cause and remedy are scrubbed, refused with the marker (`Redacted`) and refused when they name an
+address (`NamesAddress`), whatever the audience.
+
 An L2 lesson's own text (its root cause, remedy, rationale and anchors) may not name any of those
 shapes **whatever its audience** (decision 5). The audience is a key, validated and bounded, never
-scrubbed: `recall` and `retire` look it up by the same text, so a scrub would break the lookup. The
+scrubbed: `recall`, `retire` and `forget` look it up by the same text, so a scrub would break the lookup. The
 provenance labels are scrubbed and bounded; nothing looks them up, so they may name a tool or a
 model.
 
@@ -163,9 +78,9 @@ so the two cannot drift.
 ## Errors
 
 `MemoryError` implements `adam_error::Classify`; a caller decides from the class, never from the
-variant. A refused text, a bound, an empty field or an address is `Invalid`; a full scope, problem or
-audience is `Rejected`; an unknown problem, attempt or lesson is `NotFound`; a file that does not
-parse is `Corrupt`; a storage failure is `Transient` (ADR 0081 decision 12: an unreachable memory is
+variant. A refused text, a bound, an empty field, an address, or contradictory evidence is `Invalid`; a
+full scope, problem, audience or evidence scope is `Rejected`; an unknown problem, attempt or lesson is `NotFound`; a file that does not
+parse is `Corrupt`; a folder another process holds (`Locked`) is `Invalid`; a storage failure is `Transient` (ADR 0081 decision 12: an unreachable memory is
 a transient tool error). `MemoryError::backend` is public **for adapters**: a driver failure maps to
 `Backend`, whose class is `Transient`.
 
@@ -176,12 +91,13 @@ variable.
 
 ## Tests
 
-`cargo test -p adam-memory` runs the conformance suite
+`cargo test -p adam-memory` (the cases are `#[tokio::test]`s) runs the conformance suite
 [`si_memory_conformance!`](../adam-memory-testkit/README.md) against `InProcessSiMemory` and against
 `FolderSiMemory`, plus the folder's own cases:
 
 * `a_restart_on_the_same_folder_reads_what_was_written`, and `a_fresh_folder_reads_nothing`;
 * `the_folder_holds_plain_json_files`;
+* `a_second_open_of_one_folder_is_refused_until_the_first_is_dropped` (`MemoryError::Locked`, then the open succeeds once the first memory is dropped);
 * `two_scopes_share_a_folder_and_a_restart_keeps_them_apart`;
 * `a_corrupt_file_is_reported_not_served`.
 
@@ -191,10 +107,38 @@ store so two configured scopes are two scopes on one store. The same suite runs 
 PostgreSQL adapter in [`adam-store-postgres`](../adam-store-postgres/README.md) (`tests/memory.rs`,
 feature `memory`).
 
-The unit tests cover the class table, the marker, the address detector, the slug and the digest.
+`cargo test -p adam-memory --test evidence` runs
+[`evidence_conformance!`](../adam-memory-testkit/README.md) against `InProcessEvidence`, over one shared
+store, likewise.
 
-## A new required method
+`cargo test -p adam-memory --test promotion --test promotion_wrapped` runs
+[`promotion_conformance!`](../adam-memory-testkit/README.md) against the reference rule, once directly and once
+through an explicit `Rule` (how a host's wrapper is held to the cases). No database or adapter is involved.
 
-`SiMemory` and `Memory` are ports: a new required method breaks every implementer. Say so in the
-pull request and here (CLAUDE.md rule 2). The suites in `adam-memory-testkit` are what prove an
-implementation.
+`cargo test -p adam-memory --test reviewer` runs
+[`reviewer_conformance!`](../adam-memory-testkit/README.md) against the test reviewers. The unit tests of
+`reviewer.rs` prove that a rejected candidate never yields a draft, that an approved one's draft is recorded
+as one active lesson (also after a retried pass), and the `ReviewError` class table.
+
+`cargo test -p adam-memory --test pass` runs
+[`promotion_pass_conformance!`](../adam-memory-testkit/README.md) against `BuiltinPass` (a scripted reviewer over
+in-process L1, evidence and lessons).
+
+The unit tests cover the class table, the promotion id (normalisation, the audience, the hash), the marker, the address detector, the slug and the digest, and the Wilson bound and `WilsonLowerBound` against hand-computed values (5 of 5 is 0.5655, 6 of 6 is 0.6097, 10 of 10 is 0.7225, 8 of 10 is 0.4902 at z = 1.96; no success and no trial are 0).
+
+## Tests: the stronger suites (ADR 0095, T6)
+
+Feature `stronger`: `tests/stronger_properties.rs` plays random sequences of `FolderSiMemory` against the reference model of `SiMemory`, and
+`tests/stronger_races.rs` starts 32 writers on one folder (the scope limit, the attempt limit, a retried record, one observation, two scopes).
+**A folder belongs to one process** (an agent is a single main process): its gate is the adapter's own, so two `FolderSiMemory` over one directory could
+exceed `problems_per_scope` (9 problems against 8) and lose one writer's attempt to another's. `FolderSiMemory::open` therefore takes an exclusive advisory
+lock on `<root>/.lock` and holds it until the memory is dropped; a second open, in another process or this one, fails with `MemoryError::Locked` (class
+`Invalid`; the binaries exit 78). The races use one adapter. `sh tools/stronger-tests.sh --only memory` runs them.
+
+## More
+
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md):
+
+- [What is in it](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md#what-is-in-it)
+- [The key](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md#the-key)
+- [A new required method](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-memory/README.md#a-new-required-method)

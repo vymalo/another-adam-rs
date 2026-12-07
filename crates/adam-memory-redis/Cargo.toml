@@ -8,17 +8,30 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# ADR 0095, T6: the property and race suites of the L2 memory against the reference model (`tests/stronger_memory.rs`). Off by default.
+stronger = ["adam-memory-testkit/stronger"]
+
 [dependencies]
 adam-core.workspace = true
 adam-memory.workspace = true
+async-trait.workspace = true
 serde_json.workspace = true
 redis.workspace = true
+# The one shared connection behind an async lock (`sync` only).
+tokio.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 # `tests/redis.rs` asserts the class of a backend failure, so it needs the trait.
 adam-error.workspace = true
 adam-core.workspace = true
 adam-memory-testkit.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
+
+[[test]]
+name = "stronger_memory"
+required-features = ["stronger"]

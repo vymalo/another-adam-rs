@@ -12,24 +12,55 @@ rust-version.workspace = true
 # The A2A server (axum, the SDK's server, Swagger UI), card signing and push delivery (reqwest, rustls). On
 # by default; an embedded build (adam ADR 0047) turns it off and keeps the backend port, the card and the
 # extensions, which are data.
-default = ["server"]
+default = ["server", "signed", "standard"]
 server = [
   "dep:a2a-server-lf",
   "dep:axum",
   "dep:aws-lc-rs",
   "dep:reqwest",
   "dep:rustls-pki-types",
-  "dep:utoipa-swagger-ui",
   "dep:memchr",
   "dep:subtle",
   "dep:uuid",
   "tokio/net",
 ]
+# The agent's own API, `/rpc` on the compact signed wire (ADR 0108): the check of a signed call, the identity rule and the generated
+# server. A server built without it serves no `/rpc` and links none of the signed wire's crates.
+signed = [
+  "server",
+  "dep:cratestack",
+  "dep:adam-cose-stream",
+  "dep:adam-request-verify",
+  "dep:bytes",
+]
+# The standard A2A bindings (JSON-RPC at `/`, HTTP+JSON) and the Swagger UI that documents them (ADR 0108). A server built without it
+# serves neither and links no Swagger UI.
+standard = ["server", "dep:utoipa-swagger-ui"]
+# The generated client of `schema/a2a.cstack` and the signing transport that carries it on the compact signed wire (ADR 0108),
+# for a caller of an in-house agent (the orchestrator, another agent). It needs no server.
+client = [
+  "dep:a2a-client-lf",
+  "dep:cratestack",
+  "dep:adam-cose-stream",
+  "dep:adam-leaf",
+  "dep:bytes",
+  "dep:http",
+  "dep:reqwest",
+]
 # Ships `InMemoryBackend`, a reference `TaskBackend` for tests (also useful to other repos' tests).
 test-util = ["dep:tokio-stream"]
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
+# The signed wire (ADR 0108): the codec of a signed body and of an answer, the check of a signed call and the caller's leaf.
+adam-cose-stream = { workspace = true, optional = true }
+adam-leaf = { workspace = true, optional = true }
+adam-request-verify = { workspace = true, optional = true }
+# The schema's generated server and client (`schema/a2a.cstack`); the macros name it `cratestack`.
+cratestack = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
 adam-error.workspace = true
 # The reasoning vocabulary (`ReasoningEffort`, ADR 0063): one closed list of seven words, not a
 # second copy in the extension's wire.
@@ -44,6 +75,8 @@ rustls-pki-types = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true, features = ["rustls"] }
 uuid = { workspace = true, optional = true }
 a2a-server-lf = { workspace = true, optional = true }
+# The SDK's client, whose `Transport` the compact wire implements (`compact`).
+a2a-client-lf = { workspace = true, optional = true }
 async-trait.workspace = true
 axum = { workspace = true, optional = true }
 chrono.workspace = true
@@ -56,7 +89,7 @@ serde_json.workspace = true
 sha2.workspace = true
 subtle = { workspace = true, optional = true }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["time", "sync", "rt"] }
+tokio = { workspace = true }
 tokio-stream = { workspace = true, optional = true }
 tracing.workspace = true
 url.workspace = true
@@ -66,10 +99,18 @@ utoipa-swagger-ui = { workspace = true, optional = true }
 [dev-dependencies]
 jiff.workspace = true
 # Turns on `test-util` for this crate's own tests.
-adam-a2a = { path = ".", features = ["test-util"] }
-a2a-client-lf.workspace = true
-tokio = { workspace = true, features = ["net", "io-util", "macros", "rt-multi-thread", "time"] }
+adam-a2a = { workspace = true, default-features = true, features = ["test-util", "client"] }
+tokio = { workspace = true }
 wiremock.workspace = true
+# The tests of the signing transport: a key and a certificate written by hand, and the files a leaf is read from.
+ring.workspace = true
+tempfile.workspace = true
+base64.workspace = true
+adam-cose-stream.workspace = true
+adam-leaf.workspace = true
+adam-request-verify = { workspace = true, features = [] }
+cratestack.workspace = true
+futures.workspace = true
 # Checks the OpenAPI document against the OpenAPI 3.1 JSON Schema, compiles its schemas, and
 # validates the examples and real responses against them.
 jsonschema.workspace = true

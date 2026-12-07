@@ -450,7 +450,7 @@ fn the_cards_a2ui_params_validate_against_agent_capabilities() {
     );
     // The same entry of the coder's golden card.
     let card: Value = serde_json::from_str(include_str!(
-        "../../../bin/adam-coder/tests/fixtures/agent/card.json"
+        "../../../crates/adam-coder/tests/fixtures/agent/card.json"
     ))
     .unwrap();
     let golden = card["extensions"]

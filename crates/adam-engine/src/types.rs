@@ -51,6 +51,54 @@ impl fmt::Display for ConversationId {
     }
 }
 
+/// A part of what the person says beside its text: a block of data, or a file named by id.
+///
+/// The engine builds from it the same A2A message a server receives, so one inbound conversion
+/// holds for both: a `Data` part is a `[data <media type>: <JSON>]` line, never the person's words
+/// ([`adam_a2a_runtime::default_inbound`]); a `File` part is one data part of
+/// [`FILE_REF_TYPE`](adam_a2a_runtime::FILE_REF_TYPE) that names the file, which the engine never
+/// reads. `Debug` shows the kind and sizes, never the data, an id or a name.
+#[derive(Clone, PartialEq, Eq)]
+pub enum SayPart {
+    /// A block of JSON, of the media type `media_type`.
+    Data {
+        /// The media type of the data, such as `application/json`.
+        media_type: String,
+        /// The data.
+        value: serde_json::Value,
+    },
+    /// A file the person uploaded, named by the id the uploader gave it.
+    File {
+        /// The file's id.
+        file_id: String,
+        /// The file's media type.
+        media_type: String,
+        /// The file's name, when it has one.
+        name: Option<String>,
+        /// The file's size in bytes.
+        size: u64,
+    },
+}
+
+impl fmt::Debug for SayPart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Data { media_type, value } => f
+                .debug_struct("Data")
+                .field("media_type", media_type)
+                .field("bytes", &value.to_string().len())
+                .finish_non_exhaustive(),
+            Self::File {
+                media_type, size, ..
+            } => f
+                .debug_struct("File")
+                .field("media_type", media_type)
+                .field("size", size)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
 /// What the person says: a message to send, steer with or answer with.
 ///
 /// `id` makes a send idempotent: the same `Say` sent again to the same conversation (a retry after
@@ -60,13 +108,16 @@ impl fmt::Display for ConversationId {
 pub struct Say {
     /// The message's id, unique per message.
     pub id: String,
-    /// The text.
+    /// The text. It may be empty when the message has [parts](Self::parts).
     pub text: String,
+    /// The data and the files that go with the text ([`with_parts`](Self::with_parts)). A message
+    /// of parts only is valid.
+    pub parts: Vec<SayPart>,
     /// The model alias this message asks its run to be answered by, when it is not the agent's own
     /// ([`with_model`](Self::with_model)). `None`: the agent's own model, or the one an earlier
     /// message of the run named.
     pub model: Option<String>,
-    /// The prompt statement and the person's envelope this message carries
+    /// The person's envelope and its binding this message carries
     /// ([`with_prompt_statement`](Self::with_prompt_statement)); `None`: a steer leaves the run the
     /// ones it has, a new run has none. Its `Debug` holds no value.
     pub prompt_statement: Option<adam_model::PromptStatement>,
@@ -87,10 +138,21 @@ impl Say {
         Self {
             id: id.into(),
             text: text.into(),
+            parts: Vec::new(),
             model: None,
             prompt_statement: None,
             tier: None,
         }
+    }
+
+    /// Carry `parts` (data and file ids) with the message. A message of parts only is valid: its
+    /// text may be empty. The engine never reads a file: it passes the id on, and the agent's model
+    /// client names it to the model gateway. A message holds the parts the engine's inbound
+    /// conversion admits; a data part is cut at 4 KiB in the text the model reads.
+    #[must_use]
+    pub fn with_parts(mut self, parts: Vec<SayPart>) -> Self {
+        self.parts = parts;
+        self
     }
 
     /// Ask for the run to go on with the model `alias`, with its profile's output cap and reasoning
@@ -118,12 +180,11 @@ impl Say {
         self
     }
 
-    /// Carry `prompt` with the message (`prompt-statement/v1`, ADR 0077): on a device, the person's
-    /// envelope alone ([`PromptStatement::envelope`](adam_model::PromptStatement::envelope)). The
-    /// run it starts or steers keeps it, every model call of that run carries it, and a request
-    /// signature binds its id when the model client signs ([`adam_model::SignedRequests`], ADR 0068
-    /// amended 2026-11-25). A steer that carries none keeps it; one that carries another replaces
-    /// it; the conversation's next run starts with none.
+    /// Carry `prompt` with the message (`prompt-statement/v1`, ADR 0104): the person's envelope and
+    /// its binding ([`PromptStatement::new`](adam_model::PromptStatement::new)). The run it starts
+    /// or steers keeps it and every model call of that run carries it. A steer that carries none
+    /// keeps it; one that carries another replaces it; the conversation's next run starts with
+    /// none.
     #[must_use]
     pub fn with_prompt_statement(mut self, prompt: adam_model::PromptStatement) -> Self {
         self.prompt_statement = Some(prompt);
@@ -134,8 +195,27 @@ impl Say {
         if self.id.trim().is_empty() {
             return Err(EngineError::Invalid("a message needs an id".to_owned()));
         }
-        if self.text.trim().is_empty() {
+        if self.text.trim().is_empty() && self.parts.is_empty() {
             return Err(EngineError::Invalid("the message has no text".to_owned()));
+        }
+        for part in &self.parts {
+            match part {
+                SayPart::Data { media_type, .. } if media_type.trim().is_empty() => {
+                    return Err(EngineError::Invalid(
+                        "a data part names no media type".to_owned(),
+                    ));
+                }
+                SayPart::File {
+                    file_id,
+                    media_type,
+                    ..
+                } if file_id.trim().is_empty() || media_type.trim().is_empty() => {
+                    return Err(EngineError::Invalid(
+                        "a file part needs an id and a media type".to_owned(),
+                    ));
+                }
+                _ => {}
+            }
         }
         if self
             .model
@@ -167,7 +247,7 @@ pub enum RunState {
     /// read as a yes only when it is a clear one (`yes`, `ok`, ...), so a host shows a yes and a no
     /// rather than a text box.
     ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     AwaitingApproval,
     /// It finished with its answer ([`RunInfo::output`]).
     Done,

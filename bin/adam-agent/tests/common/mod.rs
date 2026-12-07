@@ -2,8 +2,9 @@
 //! models scripted by what the files say, and a few HTTP helpers. Everything is offline.
 #![allow(dead_code)]
 
+use adam_cell::Cell;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use adam_model::{ModelClient, ModelDelta, ModelError, ModelRequest, ModelResponse};
 use async_trait::async_trait;
@@ -75,78 +76,118 @@ pub fn folder_with(instructions: &str) -> TempDir {
     tmp
 }
 
-/// An OpenAI chat-completions reply that answers with text.
+/// A Responses API reply (ADR 0097) that answers with text.
 pub fn text_reply(text: &str) -> Value {
     json!({
-        "choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        "id": "resp_1", "object": "response", "status": "completed",
+        "output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+            "content": [{"type": "output_text", "text": text, "annotations": []}]}],
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
     })
 }
 
-/// An OpenAI chat-completions reply that calls one tool.
-pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
+/// An Anthropic Messages reply with one text block (ADR 0097).
+pub fn messages_text_reply(text: &str) -> Value {
     json!({
-        "choices": [{
-            "message": {"role": "assistant", "content": null, "tool_calls": [{
-                "id": id, "type": "function",
-                "function": {"name": name, "arguments": arguments.to_string()}
-            }]},
-            "finish_reason": "tool_calls"
-        }],
-        "usage": {"prompt_tokens": 1, "completion_tokens": 1}
+        "id": "msg_1", "type": "message", "role": "assistant", "model": "test-model",
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 1, "output_tokens": 1}
     })
 }
 
-/// A reply of [`text_reply`] or [`tool_reply`] as the server-sent-events stream a request with
-/// `"stream": true` is answered with (the agent streams its model calls): a text in two deltas, a
-/// tool call whole, the finish chunk, the usage chunk and `[DONE]`.
-pub fn sse_of(reply: &Value) -> String {
-    let message = &reply["choices"][0]["message"];
-    let mut events = vec![
-        json!({"choices": [{"index": 0, "delta": {"role": "assistant"}, "finish_reason": null}]}),
-    ];
-    if let Some(text) = message["content"].as_str() {
-        let middle = text
-            .char_indices()
-            .nth(text.chars().count() / 2)
-            .map_or(text.len(), |(at, _)| at);
-        for piece in [&text[..middle], &text[middle..]] {
-            events.push(
-                json!({"choices": [{"index": 0, "delta": {"content": piece}, "finish_reason": null}]}),
-            );
-        }
-    }
-    for (index, call) in message["tool_calls"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-    {
-        events.push(json!({"choices": [{"index": 0, "delta": {"tool_calls": [{
-            "index": index, "id": call["id"], "type": "function", "function": call["function"]
-        }]}, "finish_reason": null}]}));
-    }
-    events.push(
-        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": reply["choices"][0]["finish_reason"]}]}),
-    );
-    events.push(json!({"choices": [], "usage": reply["usage"]}));
-    let mut body: String = events.iter().map(|e| format!("data: {e}\n\n")).collect();
-    body.push_str("data: [DONE]\n\n");
-    body
-}
-
-/// The response to a chat-completions `request` that is answered with `reply`: the stream the
-/// request asks for with `"stream": true` (the agent streams its model calls), or JSON.
-pub fn chat_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
+/// The response to a `POST /messages` `request` answered with `reply`: the event stream the
+/// request asks for with `"stream": true`, or JSON.
+pub fn messages_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
     let streaming =
         serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
-    if streaming {
-        wiremock::ResponseTemplate::new(200)
-            .insert_header("content-type", "text/event-stream")
-            .set_body_string(sse_of(reply))
-    } else {
-        wiremock::ResponseTemplate::new(200).set_body_json(reply)
+    if !streaming {
+        return wiremock::ResponseTemplate::new(200).set_body_json(reply);
     }
+    let text = reply["content"][0]["text"].as_str().unwrap_or_default();
+    let events = [
+        json!({"type": "message_start", "message": {"id": "msg_1", "type": "message", "role": "assistant",
+            "model": "test-model", "content": [], "stop_reason": null,
+            "usage": {"input_tokens": 1, "output_tokens": 0}}}),
+        json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}),
+        json!({"type": "content_block_stop", "index": 0}),
+        json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 1}}),
+        json!({"type": "message_stop"}),
+    ];
+    let body: String = events
+        .iter()
+        .map(|e| {
+            format!(
+                "event: {}\ndata: {e}\n\n",
+                e["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    wiremock::ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body)
+}
+
+/// A Responses API reply that calls one tool.
+pub fn tool_reply(id: &str, name: &str, arguments: Value) -> Value {
+    json!({
+        "id": "resp_1", "object": "response", "status": "completed",
+        "output": [{"type": "function_call", "id": format!("fc_{id}"), "call_id": id,
+            "name": name, "arguments": arguments.to_string(), "status": "completed"}],
+        "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
+    })
+}
+
+/// The response to a `POST /responses` `request` that is answered with `reply` (a [`text_reply`] or
+/// a [`tool_reply`]): the stream the request asks for with `"stream": true` (the agent streams its
+/// model calls: a text in two deltas, a tool call whole, then `response.completed`, which carries
+/// the whole response), or JSON.
+pub fn model_response(request: &wiremock::Request, reply: &Value) -> wiremock::ResponseTemplate {
+    let streaming =
+        serde_json::from_slice::<Value>(&request.body).is_ok_and(|b| b["stream"] == true);
+    if !streaming {
+        return wiremock::ResponseTemplate::new(200).set_body_json(reply);
+    }
+    let mut events = vec![
+        json!({"type": "response.created", "response": {"id": "resp_1", "object": "response",
+            "status": "in_progress", "output": []}}),
+    ];
+    for (index, item) in reply["output"].as_array().into_iter().flatten().enumerate() {
+        events.push(
+            json!({"type": "response.output_item.added", "output_index": index,
+            "item": item}),
+        );
+        if let Some(text) = item["content"][0]["text"].as_str() {
+            let middle = text
+                .char_indices()
+                .nth(text.chars().count() / 2)
+                .map_or(text.len(), |(at, _)| at);
+            for piece in [&text[..middle], &text[middle..]] {
+                events.push(
+                    json!({"type": "response.output_text.delta", "item_id": item["id"],
+                    "output_index": index, "content_index": 0, "delta": piece}),
+                );
+            }
+        }
+        events.push(
+            json!({"type": "response.output_item.done", "output_index": index,
+            "item": item}),
+        );
+    }
+    events.push(json!({"type": "response.completed", "response": reply}));
+    let body: String = events
+        .iter()
+        .map(|e| {
+            format!(
+                "event: {}\ndata: {e}\n\n",
+                e["type"].as_str().unwrap_or_default()
+            )
+        })
+        .collect();
+    wiremock::ResponseTemplate::new(200)
+        .insert_header("content-type", "text/event-stream")
+        .set_body_string(body)
 }
 
 /// A researcher: a persona, a skill and one MCP server `search` at `url`, which takes its token from
@@ -206,7 +247,7 @@ pub const SHIPPED_SEARCH_URL: &str = "http://mock-mcp-search:8080/mcp";
 /// what a test edits in the folder is what the answer says. It records what it was sent.
 #[derive(Default)]
 pub struct PersonaModel {
-    requests: Mutex<Vec<ModelRequest>>,
+    requests: Cell<Vec<ModelRequest>>,
 }
 
 impl PersonaModel {
@@ -216,7 +257,7 @@ impl PersonaModel {
 
     /// The requests, oldest first.
     pub fn requests(&self) -> Vec<ModelRequest> {
-        self.requests.lock().unwrap().clone()
+        self.requests.get()
     }
 }
 
@@ -239,7 +280,7 @@ pub fn greeting_for(system: &str) -> Option<String> {
 impl ModelClient for PersonaModel {
     async fn complete(&self, req: ModelRequest) -> Result<ModelResponse, ModelError> {
         let system = req.system.clone().unwrap_or_default();
-        self.requests.lock().unwrap().push(req);
+        self.requests.with(|state| state.push(req));
         let answer = greeting_for(&system)
             .ok_or_else(|| ModelError::invalid_request("no persona lines in the system prompt"))?;
         Ok(ModelResponse::text(answer))
@@ -390,13 +431,13 @@ pub struct Seen {
 /// `Authorization: Bearer <token>` is refused with 401.
 pub struct SearchServer {
     addr: std::net::SocketAddr,
-    seen: Arc<Mutex<Seen>>,
+    seen: Arc<Cell<Seen>>,
     task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Clone)]
 struct SearchState {
-    seen: Arc<Mutex<Seen>>,
+    seen: Arc<Cell<Seen>>,
     token: Option<String>,
 }
 
@@ -404,7 +445,7 @@ impl SearchServer {
     pub async fn start(token: Option<&str>) -> Self {
         use axum::Router;
         use axum::routing::any;
-        let seen = Arc::new(Mutex::new(Seen::default()));
+        let seen = Arc::new(Cell::new(Seen::default()));
         let state = SearchState {
             seen: seen.clone(),
             token: token.map(str::to_owned),
@@ -426,19 +467,19 @@ impl SearchServer {
     }
 
     pub fn calls(&self) -> Vec<Value> {
-        self.seen.lock().unwrap().calls.clone()
+        self.seen.with(|state| state.calls.clone())
     }
 
     pub fn authorizations(&self) -> Vec<String> {
-        self.seen.lock().unwrap().authorizations.clone()
+        self.seen.with(|state| state.authorizations.clone())
     }
 
     pub fn refused(&self) -> usize {
-        self.seen.lock().unwrap().refused
+        self.seen.with(|state| state.refused)
     }
 
     pub fn initializations(&self) -> usize {
-        self.seen.lock().unwrap().initializations
+        self.seen.with(|state| state.initializations)
     }
 }
 
@@ -466,10 +507,7 @@ async fn search_endpoint(
     if let Some(given) = &given {
         state
             .seen
-            .lock()
-            .unwrap()
-            .authorizations
-            .push(given.clone());
+            .with(|state| state.authorizations.push(given.clone()));
     }
     if let Some(token) = &state.token
         && given.as_deref() != Some(format!("Bearer {token}").as_str())
@@ -477,7 +515,7 @@ async fn search_endpoint(
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
     if method != axum::http::Method::POST {
-        state.seen.lock().unwrap().refused += 1;
+        state.seen.with(|state| state.refused += 1);
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
     let Ok(request) = serde_json::from_slice::<Value>(&body) else {
@@ -486,7 +524,7 @@ async fn search_endpoint(
     let id = request.get("id").cloned();
     let result = match request["method"].as_str().unwrap_or_default() {
         "initialize" => {
-            state.seen.lock().unwrap().initializations += 1;
+            state.seen.with(|state| state.initializations += 1);
             json!({
                 "protocolVersion": request["params"]["protocolVersion"],
                 "capabilities": {"tools": {}},
@@ -507,7 +545,7 @@ async fn search_endpoint(
         }]}),
         "tools/call" => {
             let arguments = request["params"]["arguments"].clone();
-            state.seen.lock().unwrap().calls.push(arguments.clone());
+            state.seen.with(|state| state.calls.push(arguments.clone()));
             let query = arguments["query"].as_str().unwrap_or_default();
             let (text, is_error) = if query.contains("[mock:error]") {
                 ("The search backend is down.", true)

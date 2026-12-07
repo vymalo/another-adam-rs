@@ -7,6 +7,7 @@
 //! was given is read from the first request the model received.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -404,7 +405,7 @@ async fn quoted_arguments_split_as_documented() {
 /// A command whose text comes from somewhere that is asked (an MCP server's prompt).
 struct Asked {
     calls: std::sync::atomic::AtomicUsize,
-    seen: std::sync::Mutex<Vec<String>>,
+    seen: Cell<Vec<String>>,
     answer: Result<String, adam_a2a_runtime::CommandRefusal>,
 }
 
@@ -412,7 +413,7 @@ impl Asked {
     fn new(answer: Result<&str, adam_a2a_runtime::CommandRefusal>) -> Arc<Self> {
         Arc::new(Self {
             calls: std::sync::atomic::AtomicUsize::new(0),
-            seen: std::sync::Mutex::new(Vec::new()),
+            seen: Cell::new(Vec::new()),
             answer: answer.map(str::to_owned),
         })
     }
@@ -426,7 +427,7 @@ impl Asked {
 impl adam_a2a_runtime::RemoteCommand for Asked {
     async fn expand(&self, arguments: &str) -> Result<String, adam_a2a_runtime::CommandRefusal> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.seen.lock().unwrap().push(arguments.to_owned());
+        self.seen.with(|state| state.push(arguments.to_owned()));
         self.answer.clone()
     }
 }
@@ -457,7 +458,7 @@ async fn a_remote_commands_text_is_asked_once_and_stored() {
         .unwrap();
     assert_eq!(asked.calls(), 1);
     assert_eq!(
-        *asked.seen.lock().unwrap(),
+        asked.seen.get(),
         ["rust \"a b\"".to_owned()],
         "the argument text as typed, trimmed: the source maps it onto its own arguments"
     );
@@ -494,7 +495,7 @@ async fn the_metadata_form_names_a_remote_command_too() {
         rig.first_text(&activated(&who), &task, 0).await,
         ModelMessage::user_text("From the metadata.")
     );
-    assert_eq!(*asked.seen.lock().unwrap(), ["x".to_owned()]);
+    assert_eq!(asked.seen.get(), ["x".to_owned()]);
 }
 
 #[tokio::test]

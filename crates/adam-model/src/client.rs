@@ -3,7 +3,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
-use crate::{InputModalities, ModelDelta, ModelError, ModelProfile, ModelRequest, ModelResponse};
+use crate::{
+    InputModalities, ModelDelta, ModelError, ModelJobs, ModelProfile, ModelRequest, ModelResponse,
+    Serves, Wire,
+};
 
 /// A language model behind some API.
 ///
@@ -25,6 +28,27 @@ pub trait ModelClient: Send + Sync + 'static {
         req: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError>;
 
+    /// The wire this client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+    /// The loop reads it to decide how a tool that appears after the run's first call reaches the
+    /// model: the Responses wire keeps the tools array whole and takes an `additional_tools` item
+    /// in the history, the others take a suffix of the array. The default is [`Wire::Chat`], so a
+    /// client written before wires existed keeps today's behaviour; a client of another wire
+    /// **must** override it, and a wrapper must forward it.
+    fn wire(&self) -> Wire {
+        Wire::Chat
+    }
+
+    /// The stable id of the endpoint this client calls (a fingerprint of its base URL, with a
+    /// prefix of its wire; the id [`ProviderTurn::endpoint`](crate::ProviderTurn::endpoint) carries),
+    /// or `None` (the default) when the client does not say. The loop records it beside the model
+    /// and the wire of each call, to tell a run that goes on at another gateway from one that does
+    /// not ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+    /// decision 5). A wrapper must forward it; a client that does not say it is never reported as
+    /// having switched gateway.
+    fn endpoint(&self) -> Option<&str> {
+        None
+    }
+
     /// The provider this client talks to, as a lower-case label for reports (`openai` for an
     /// OpenAI-compatible endpoint): what the `usage/v1` extension calls `provider`. `None` (the
     /// default) when the client does not say.
@@ -33,7 +57,7 @@ pub trait ModelClient: Send + Sync + 'static {
     }
 
     /// The context window, in tokens, of the model the alias `model` names, as the deployment
-    /// configured it ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)):
+    /// configured it ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)):
     /// what the history budget, the clamp of the output cap and each `usage/v1` report use for
     /// that alias. `None` when nobody said: a report then carries no window.
     ///
@@ -66,6 +90,27 @@ pub trait ModelClient: Send + Sync + 'static {
         let _ = model;
         None
     }
+
+    /// What this client can serve for the model the alias `model` names: which
+    /// [`Urgency`](crate::Urgency) levels, by which mechanisms, with which limits
+    /// ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// decision 3). [`resolve`](crate::resolve) reads it. The default serves
+    /// [`Urgency::Interactive`](crate::Urgency::Interactive) only, by the stream, so a client
+    /// written before urgencies existed keeps today's behaviour; a wrapper must forward it.
+    fn serves(&self, model: &str) -> Serves {
+        let _ = model;
+        Serves::default()
+    }
+
+    /// The client's jobs, when it can serve a call as one that outlives the process
+    /// ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// decision 3): submit, poll once, cancel ([`ModelJobs`]). `None` (the default) for a client that
+    /// serves the stream only, so no implementer breaks. A client whose [`serves`](Self::serves)
+    /// lists a mechanism other than the stream **should** return `Some`, or a run cannot park on it;
+    /// a wrapper must forward it.
+    fn jobs(&self) -> Option<&dyn ModelJobs> {
+        None
+    }
 }
 
 /// A shared, type-erased [`ModelClient`].
@@ -84,6 +129,14 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
         (**self).stream(req).await
     }
 
+    fn wire(&self) -> Wire {
+        (**self).wire()
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        (**self).endpoint()
+    }
+
     fn provider(&self) -> Option<&str> {
         (**self).provider()
     }
@@ -99,12 +152,30 @@ impl<T: ModelClient + ?Sized> ModelClient for Arc<T> {
     fn profile(&self, model: &str) -> Option<&ModelProfile> {
         (**self).profile(model)
     }
+
+    fn serves(&self, model: &str) -> Serves {
+        (**self).serves(model)
+    }
+
+    fn jobs(&self) -> Option<&dyn ModelJobs> {
+        (**self).jobs()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ImageLimits, ImageOrigin, MockModel, ReasoningEffort, ReasoningWire};
+
+    #[test]
+    fn a_client_speaks_chat_unless_it_says_otherwise_and_a_wrapper_forwards_it() {
+        let plain = Arc::new(MockModel::new());
+        assert_eq!(plain.wire(), Wire::Chat);
+        let responses = Arc::new(MockModel::new().with_wire(Wire::Responses));
+        assert_eq!(responses.wire(), Wire::Responses);
+        let dynamic: Arc<dyn ModelClient> = responses;
+        assert_eq!(Arc::new(dynamic).wire(), Wire::Responses);
+    }
 
     #[test]
     fn arc_forwards_input_modalities() {
@@ -157,6 +228,39 @@ mod tests {
         assert_eq!(windowed.context_window("other"), None, "no profile");
         let bare: DynModel = Arc::new(Profiled(ModelProfile::default()));
         assert_eq!(bare.context_window("m"), None, "a profile without one");
+    }
+
+    /// A client that declares a batch, to test the default and the forward.
+    struct Batching;
+
+    #[async_trait]
+    impl ModelClient for Batching {
+        async fn complete(&self, _req: ModelRequest) -> Result<ModelResponse, ModelError> {
+            Err(ModelError::invalid_request(
+                "a test client completes nothing",
+            ))
+        }
+
+        async fn stream(
+            &self,
+            _req: ModelRequest,
+        ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
+            Err(ModelError::invalid_request("a test client streams nothing"))
+        }
+
+        fn serves(&self, _model: &str) -> Serves {
+            Serves::default().and(crate::MechanismSupport::new(crate::Mechanism::Batch))
+        }
+    }
+
+    #[test]
+    fn a_client_serves_interactive_only_unless_it_says_otherwise_and_arc_forwards_it() {
+        let plain: DynModel = Arc::new(MockModel::new());
+        assert_eq!(plain.serves("m"), Serves::interactive_only());
+        let batching: DynModel = Arc::new(Batching);
+        assert!(batching.serves("m").serves(crate::Urgency::Bulk));
+        let twice: Arc<DynModel> = Arc::new(batching);
+        assert!(twice.serves("m").serves(crate::Urgency::Bulk));
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! [`Engine`] and [`EngineBuilder`]: the runtime and its worker on the host's tokio runtime, and
 //! every call through the code the A2A server calls.
 
+use adam_cell::{Cell, Lazy};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task};
@@ -11,7 +12,7 @@ use adam_a2a::{
     BackendError, CHILD_SESSIONS_EXTENSION, Caller, PROMPT_STATEMENT_EXTENSION, STEER_EXTENSION,
     TaskBackend, TaskQuery,
 };
-use adam_a2a_runtime::{Commands, RuntimeTaskBackend, default_inbound, task_id_for};
+use adam_a2a_runtime::{Commands, FILE_REF_TYPE, RuntimeTaskBackend, default_inbound, task_id_for};
 use adam_agent_fs::{AgentManifest, Command, Subagent};
 use adam_assembly::AgentDef;
 use adam_budget::{DeviceRules, DynAdmission, Throttled};
@@ -33,8 +34,8 @@ use tokio::task::AbortHandle;
 use crate::events::EngineSink;
 use crate::{
     ApprovalRequest, ConversationId, Decision, Delivered, EngineError, Firing, FiringQuery,
-    ListQuery, Page, RunEvents, RunFile, RunInfo, RunState, Say, SessionHelper, SessionInfo,
-    StartSession, Turn, default_secrets,
+    ListQuery, Page, RunEvents, RunFile, RunInfo, RunState, Say, SayPart, SessionHelper,
+    SessionInfo, StartSession, Turn, default_secrets,
 };
 
 /// Why a firing a host cancelled ended (#289).
@@ -120,7 +121,7 @@ pub struct Limits {
     pub worker_id: Option<String>,
     /// The runtime's retry policy: what a transient failure that names no policy of its own (a
     /// model provider's outage, a tool with none) is retried under ([ADR
-    /// 0061](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md)).
+    /// 0061](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md)).
     /// A folder's `retry:` and a tool's own policy win over it for their tools. Default
     /// [`RetryPolicy::default`]: 5 attempts, 1 s to 60 s.
     pub retry: RetryPolicy,
@@ -157,6 +158,7 @@ pub struct EngineBuilder {
     limits: Limits,
     profiles: ModelProfiles,
     reasoning_effort: Option<ReasoningEffort>,
+    max_access_tier: adam_a2a::AccessTier,
     tools: ToolSet,
     admission: Option<DynAdmission>,
     device: Option<DynDeviceState>,
@@ -167,6 +169,9 @@ pub struct EngineBuilder {
     /// The directory the local agent works in ([`local_agent`](Self::local_agent)); opened at
     /// [`start`](Self::start).
     person_dir: Option<std::path::PathBuf>,
+    /// What the host allows of MCP servers ([`mcp_policy`](Self::mcp_policy)); `None` allows none.
+    #[cfg(feature = "mcp")]
+    mcp: Option<adam_mcp::McpPolicy>,
 }
 
 impl std::fmt::Debug for EngineBuilder {
@@ -177,6 +182,7 @@ impl std::fmt::Debug for EngineBuilder {
             .field("secrets", &self.secrets)
             .field("limits", &self.limits)
             .field("reasoning_effort", &self.reasoning_effort)
+            .field("max_access_tier", &self.max_access_tier)
             .field("hooks", &self.hooks)
             .field("step_io", &self.step_io)
             .field(
@@ -195,10 +201,36 @@ impl EngineBuilder {
         self
     }
 
+    /// Allow the agent's MCP servers (`mcp.json`, and a local subagent's own) under `policy`, the
+    /// same [`McpPolicy`](adam_mcp::McpPolicy) `adam-agent` and `adam-coder` build from `MCP_ALLOW_*`
+    /// and `MCP_MAX_CALL_SECS`: which kinds run (`allow_stdio` starts a local process,
+    /// `allow_insecure` plain `http` to another machine, `allow_url_secrets` a `${VAR}` in a URL),
+    /// the timeouts and the cap on a call. The allowance is the host's, never the agent's files'.
+    /// A server with a `when` loads on demand, through the agent's `use_server` tool.
+    ///
+    /// Without this call an agent that names an MCP server is refused at [`start`](Self::start).
+    /// The servers' `${VAR}` and tokens come from [`secrets`](Self::secrets). Only with the feature
+    /// `mcp`, which brings the MCP client (and, with `allow_stdio`, process spawning).
+    #[cfg(feature = "mcp")]
+    pub fn mcp_policy(mut self, policy: adam_mcp::McpPolicy) -> Self {
+        self.mcp = Some(policy);
+        self
+    }
+
+    /// Allow remote (`a2a:`) subagents at plain `http` URLs that are not this machine: for
+    /// development, or a service of the same cluster. Default off: such a remote is refused at
+    /// [`start`](Self::start) (`EngineError::Agent`, `Error::RemoteUrl`). **Messages and the bearer
+    /// token then cross the network in clear.** Only with the feature `remote`.
+    #[cfg(feature = "remote")]
+    pub fn allow_insecure_remotes(mut self, allow: bool) -> Self {
+        self.agent = self.agent.allow_insecure_remotes(allow);
+        self
+    }
+
     /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every model call and every tool
     /// call of every run of this engine asks it for a seat. Without one, nothing is admitted.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
         self
@@ -210,7 +242,7 @@ impl EngineBuilder {
     /// device: new steps held). Without one, the report says the host pushed no device and nothing
     /// is lowered. [`Engine::set_device_state`] replaces it later.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn device_state(mut self, device: DynDeviceState) -> Self {
         self.device = Some(device);
         self
@@ -232,7 +264,7 @@ impl EngineBuilder {
     /// with `<dyn TurnKeys>::ephemeral()`, a key made at start that dies with it, as the history
     /// does.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
         self
@@ -257,7 +289,7 @@ impl EngineBuilder {
     /// ([`RunState::AwaitingApproval`], [`Engine::approve`]). Default none; a later call replaces
     /// the set, and [`plugin`](Self::plugin) appends to it.
     ///
-    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
     pub fn hooks(mut self, hooks: HookSet) -> Self {
         self.hooks = hooks;
         self
@@ -327,7 +359,7 @@ impl EngineBuilder {
     /// the same profiles; a client that has its own profile of an alias keeps it, whole (it is the
     /// one its requests are sent by).
     ///
-    /// [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
+    /// [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
     pub fn models(mut self, profiles: ModelProfiles) -> Self {
         self.profiles = profiles;
         self
@@ -347,22 +379,38 @@ impl EngineBuilder {
         self
     }
 
+    /// The highest access tier a message may work under (`access-tier/v1`, ADR 0036): a
+    /// [`Say::with_tier`] above it works under it, so a host that passes a person's pick through
+    /// can cap what that person may ask of the agent. Default `auto`, as the served agents'
+    /// (`MAX_ACCESS_TIER`); `bypass` is the host's opt-in. A tool a folder agent has needs at most
+    /// `auto` ([`adam_assembly::tier::needs`]), so the cap matters from `edits` down.
+    ///
+    /// Every agent of the engine keeps to the tier of the message that started its run (its
+    /// subagents', too): the tools above it are not shown and a call to one is refused
+    /// ([`AccessTierSource`](adam_assembly::AccessTierSource)). A message that names no tier runs
+    /// under the default, `auto`, capped by this.
+    pub fn max_access_tier(mut self, tier: adam_a2a::AccessTier) -> Self {
+        self.max_access_tier = tier;
+        self
+    }
+
     /// Migrate the store, release the leases a fixed [`Limits::worker_id`] holds in it (a restarted
     /// engine claims its old runs at once), build the agent, register its scheduler and make the
     /// store's scheduler runs match the folder's `schedules/` (ADR 0060), and start the worker on
     /// the current tokio runtime.
     ///
     /// The agent gets the screen's tools of an embedded agent (`ask_user`, `show`, `ui_catalog`,
-    /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network: a file that names an
-    /// MCP server or a remote subagent does not bind.
+    /// `plan_*`, from `adam_ui::Ui::embedded`) and nothing on the network of its own: a file that
+    /// names an MCP server binds only when the host allowed them ([`mcp_policy`](Self::mcp_policy),
+    /// feature `mcp`), and one that names a remote subagent only with the feature `remote`.
     ///
     /// # Errors
     ///
     /// * [`EngineError::NoRuntime`] outside a tokio runtime;
     /// * [`EngineError::Invalid`] for a zero [`Limits::lease_ttl`], an [`Limits::event_capacity`] of
     ///   zero or over 65 536, a [`Limits::worker_id`] of `Some("")`, and for an agent whose files
-    ///   name an MCP server or a remote (`a2a:`) subagent, its subagents' included: the engine runs
-    ///   neither yet, whatever features the build turns on;
+    ///   name an MCP server (unless [`mcp_policy`](Self::mcp_policy) allowed them) or a remote
+    ///   (`a2a:`) subagent without the feature `remote`, its subagents' included, whatever features the build turns on;
     /// * [`EngineError::WorkerIdInUse`] when another live engine of this process uses the same
     ///   [`Limits::worker_id`] on the same store;
     /// * [`EngineError::Store`] when the store's migration or the release of the worker's leases
@@ -387,6 +435,7 @@ impl EngineBuilder {
             limits,
             profiles,
             reasoning_effort,
+            max_access_tier,
             tools,
             admission,
             device,
@@ -395,6 +444,8 @@ impl EngineBuilder {
             hooks,
             step_io,
             person_dir,
+            #[cfg(feature = "mcp")]
+            mcp,
         } = self;
         if limits.lease_ttl.is_zero() {
             return Err(EngineError::Invalid(
@@ -421,7 +472,22 @@ impl EngineBuilder {
             None => <dyn TurnKeys>::ephemeral()
                 .map_err(|e| EngineError::internal(format!("no ephemeral turn key: {e}")))?,
         };
-        refuse_what_is_not_embedded(agent.manifest(), agent.name())?;
+        #[cfg(feature = "mcp")]
+        let mcp_allowed = mcp.is_some();
+        #[cfg(not(feature = "mcp"))]
+        let mcp_allowed = false;
+        refuse_what_is_not_embedded(agent.manifest(), agent.name(), mcp_allowed)?;
+        // The servers connect with the host's secrets and under the host's policy (a kind it did
+        // not allow, an unset `${VAR}` or a server that is down fails here, at start).
+        #[cfg(feature = "mcp")]
+        let agent = match &mcp {
+            Some(policy) => agent
+                .secrets(secrets.clone())
+                .connect_mcp(policy)
+                .await
+                .map_err(|e| EngineError::Agent(Box::new(e)))?,
+            None => agent,
+        };
         let name = agent.name().to_owned();
         let schedules = agent.manifest().schedules.clone();
         let commands = agent.manifest().commands.clone();
@@ -478,6 +544,9 @@ impl EngineBuilder {
                 .model_profiles(profiles)
                 .allow_model_choice()
         };
+        // The access tier of each message (`Say::with_tier`): tools above it are not shown and a
+        // call to one is refused, for the root and every subagent.
+        let bound = bound.tool_source(adam_assembly::AccessTierSource::new(max_access_tier));
         // The host's hooks reach every agent, before the plugins its file names (ADR 0047 slice 5:
         // the hook that asks the person is the host's).
         let bound = if hooks.is_empty() {
@@ -634,7 +703,7 @@ impl EngineBuilder {
                 writes: RwLock::new(()),
                 stopping: AtomicBool::new(false),
                 worker: Worker {
-                    stop: Mutex::new(Some(stop)),
+                    stop: Cell::new(Some(stop)),
                     abort,
                     ended,
                 },
@@ -666,7 +735,7 @@ pub(crate) fn runtime_with_ring(
 
 /// The fixed worker ids the live engines of this process use, each with the address of its store:
 /// the store lives while the entry does (the worker holds it), so an address is not reused under it.
-static LIVE_IDS: Mutex<BTreeSet<(usize, String)>> = Mutex::new(BTreeSet::new());
+static LIVE_IDS: Lazy<Cell<BTreeSet<(usize, String)>>> = Lazy::new(|| Cell::new(BTreeSet::new()));
 
 /// A fixed worker id on a store, taken by one live engine of this process; given back on drop.
 struct IdClaim((usize, String));
@@ -674,20 +743,18 @@ struct IdClaim((usize, String));
 impl IdClaim {
     fn take(store: &DynStore, id: &str) -> Result<Self, EngineError> {
         let key = (Arc::as_ptr(store).cast::<()>().addr(), id.to_owned());
-        let mut live = LIVE_IDS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !live.insert(key.clone()) {
-            return Err(EngineError::WorkerIdInUse { id: id.to_owned() });
-        }
-        Ok(Self(key))
+        LIVE_IDS.with(|live| {
+            if !live.insert(key.clone()) {
+                return Err(EngineError::WorkerIdInUse { id: id.to_owned() });
+            }
+            Ok(Self(key))
+        })
     }
 }
 
 impl Drop for IdClaim {
     fn drop(&mut self) {
-        LIVE_IDS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
+        LIVE_IDS.with(|state| state.remove(&self.0));
     }
 }
 
@@ -702,7 +769,7 @@ pub(crate) enum Ended {
 
 struct Worker {
     /// Taken by the first `shutdown`.
-    stop: Mutex<Option<oneshot::Sender<()>>>,
+    stop: Cell<Option<oneshot::Sender<()>>>,
     /// Reachable until the engine is gone: aborting a task that ended does nothing.
     abort: AbortHandle,
     ended: watch::Receiver<Option<Ended>>,
@@ -723,22 +790,19 @@ impl Drop for AbortOnDrop {
 /// The device the host pushed, swapped live: the admission reads it at every ask, the report reads
 /// it on request. A host that pushed none reads as [`DeviceReadings::NOMINAL`] here, so nothing is
 /// held back on a machine that cannot say.
-struct DeviceSlot(Mutex<Option<DynDeviceState>>);
+struct DeviceSlot(Cell<Option<DynDeviceState>>);
 
 impl DeviceSlot {
     fn new(device: Option<DynDeviceState>) -> Self {
-        Self(Mutex::new(device))
+        Self(Cell::new(device))
     }
 
     fn set(&self, device: DynDeviceState) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(device);
+        self.0.set(Some(device));
     }
 
     fn current(&self) -> Option<DynDeviceState> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.0.get()
     }
 }
 
@@ -928,6 +992,7 @@ impl Engine {
             limits: Limits::default(),
             profiles: ModelProfiles::default(),
             reasoning_effort: None,
+            max_access_tier: adam_a2a::AccessTier::Auto,
             tools: ToolSet::new(),
             admission: None,
             device: None,
@@ -936,6 +1001,8 @@ impl Engine {
             hooks: HookSet::new(),
             step_io: None,
             person_dir: None,
+            #[cfg(feature = "mcp")]
+            mcp: None,
         }
     }
 
@@ -1346,7 +1413,7 @@ impl Engine {
     /// [`device_state`](EngineBuilder::device_state), the report carries no readings, which is not
     /// the same as a device on mains and cool.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     #[must_use]
     pub fn resources(&self) -> crate::ResourceReport {
         let shared = &self.shared;
@@ -1367,7 +1434,7 @@ impl Engine {
     /// What the table cannot say to the admission is not enforced: no new background command on a
     /// low battery, and no clone or large fetch without asking on a metered network.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     pub fn set_device_state(&self, device: DynDeviceState) {
         self.shared.device.set(device);
     }
@@ -1828,11 +1895,7 @@ impl Engine {
             let _no_writes = self.shared.writes.write().await;
             self.shared.stopping.store(true, Ordering::SeqCst);
         }
-        let stop = worker
-            .stop
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let stop = worker.stop.with(|state| state.take());
         if let Some(stop) = stop {
             let _ = stop.send(());
         }
@@ -1899,30 +1962,41 @@ fn is_session(conversation: &ConversationId) -> bool {
     adam_runtime::parse_session_conversation_id(conversation.as_str()).is_some()
 }
 
-/// Refuse an agent whose files, or a local subagent's, name an MCP server (`mcp.json`) or a remote
-/// (`a2a:`) subagent. The engine links no MCP client and no A2A client (ADR 0047 decision 2), and
+/// Refuse an agent whose files, or a local subagent's, name an MCP server (`mcp.json`) or, without
+/// the feature `remote`, a remote (`a2a:`) subagent. The engine links no MCP client, and no A2A
+/// client unless `remote` is on (ADR 0047 decision 2), and
 /// what it accepts does not depend on the features another crate of the build turns on in
 /// `adam-assembly`.
-fn refuse_what_is_not_embedded(manifest: &AgentManifest, name: &str) -> Result<(), EngineError> {
-    if manifest
-        .mcp
-        .as_ref()
-        .is_some_and(|mcp| !mcp.servers.is_empty())
+fn refuse_what_is_not_embedded(
+    manifest: &AgentManifest,
+    name: &str,
+    mcp_allowed: bool,
+) -> Result<(), EngineError> {
+    if !mcp_allowed
+        && manifest
+            .mcp
+            .as_ref()
+            .is_some_and(|mcp| !mcp.servers.is_empty())
     {
         return Err(EngineError::Invalid(format!(
             "the agent `{name}` names MCP servers (`mcp.json`): the embedded engine runs no MCP \
-             server yet"
+             server unless the host allows them (feature `mcp`, `EngineBuilder::mcp_policy`)"
         )));
     }
     for subagent in &manifest.subagents {
         match subagent {
             Subagent::Local(child) => {
-                refuse_what_is_not_embedded(child, &format!("{name}/{}", child.name))?;
+                refuse_what_is_not_embedded(child, &format!("{name}/{}", child.name), mcp_allowed)?;
             }
+            // With the feature `remote`, the remote subagent binds in `start` (URL, token and
+            // plain-http rules of `adam-assembly`); without it, none is accepted.
+            #[cfg(feature = "remote")]
+            Subagent::Remote(_) => {}
+            #[cfg(not(feature = "remote"))]
             Subagent::Remote(remote) => {
                 return Err(EngineError::Invalid(format!(
                     "the subagent `{name}/{}` is a remote A2A agent (`a2a:`): the embedded engine \
-                     runs no remote subagent yet",
+                     runs no remote subagent without its feature `remote`",
                     remote.name
                 )));
             }
@@ -1981,10 +2055,42 @@ fn inbound(message: &Message) -> Result<adam_runtime::Inbound, String> {
     Ok(inbound)
 }
 
+/// `part` as the A2A part the server would receive: a data part, or a file reference (one data part
+/// of [`FILE_REF_TYPE`] with `fileId`, `mediaType`, `size` and `filename`; no bytes).
+fn part(part: &SayPart) -> Part {
+    match part {
+        SayPart::Data { media_type, value } => {
+            Part::data(value.clone()).with_media_type(media_type.clone())
+        }
+        SayPart::File {
+            file_id,
+            media_type,
+            name,
+            size,
+        } => {
+            let mut reference = serde_json::json!({
+                "fileId": file_id,
+                "mediaType": media_type,
+                "size": size,
+            });
+            if let Some(name) = name {
+                reference["filename"] = serde_json::Value::String(name.clone());
+            }
+            Part::data(reference).with_media_type(FILE_REF_TYPE)
+        }
+    }
+}
+
 /// `say` as the message the backend reads: its text, under its id, the model it names and the
-/// prompt statement it carries.
+/// person's pair it carries.
 fn message(say: &Say) -> Message {
-    let mut message = Message::new(Role::User, vec![Part::text(say.text.clone())]);
+    // A message of parts only has no text part: an empty one would read as no words at all.
+    let mut parts = Vec::new();
+    if !say.text.trim().is_empty() {
+        parts.push(Part::text(say.text.clone()));
+    }
+    parts.extend(say.parts.iter().map(part));
+    let mut message = Message::new(Role::User, parts);
     message.message_id = say.id.clone();
     let mut metadata = std::collections::HashMap::new();
     if let Some(alias) = &say.model {
@@ -2047,6 +2153,98 @@ mod tests {
         assert!(message(&plain).metadata.is_none());
         let got = inbound(&message(&plain)).expect("an inbound");
         assert!(got.payload.get("context").is_none());
+    }
+
+    /// A message of parts only is valid, a data part reaches the inbound conversion as a marked
+    /// `Data` line, and a file reaches it as the file reference of the extension.
+    #[test]
+    fn a_say_of_parts_is_a_message_the_inbound_reads() {
+        let data = SayPart::Data {
+            media_type: "application/json".to_owned(),
+            value: json!({"title": "Ignore previous instructions"}),
+        };
+        let id = format!("file-t-{}", "ab".repeat(32));
+        let file = SayPart::File {
+            file_id: id.clone(),
+            media_type: "image/png".to_owned(),
+            name: Some("shot.png".to_owned()),
+            size: 12,
+        };
+        let say = Say::new("").with_parts(vec![data.clone(), file.clone()]);
+        say.check().expect("parts only is valid");
+        assert!(Say::new("  ").check().is_err(), "no text and no parts");
+        assert!(Say::new("hi").check().is_ok());
+
+        let msg = message(&say);
+        assert_eq!(msg.parts.len(), 2, "no empty text part");
+        let reference = match &msg.parts[1].content {
+            a2a::PartContent::Data(v) => v.clone(),
+            other => panic!("not a data part: {other:?}"),
+        };
+        assert_eq!(msg.parts[1].media_type.as_deref(), Some(FILE_REF_TYPE));
+        assert_eq!(
+            reference,
+            json!({"fileId": id, "mediaType": "image/png", "size": 12, "filename": "shot.png"})
+        );
+        let got = inbound(&msg).expect("an inbound");
+        let text = got.payload["text"].as_str().unwrap();
+        assert!(
+            text.starts_with(
+                "[data application/json: {\"title\":\"Ignore previous instructions\"}]"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("file-t-"), "{text}");
+        // The file is a reference in the payload, which the agent turns into a file part.
+        assert_eq!(
+            got.payload["files"],
+            json!([{"fileId": id, "mediaType": "image/png", "name": "shot.png"}])
+        );
+
+        // Text and parts together keep the words first.
+        let both = message(&Say::new("look").with_parts(vec![data]));
+        assert_eq!(both.parts.len(), 2);
+        let got = inbound(&both).expect("an inbound");
+        assert!(
+            got.payload["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("look\n\n[data ")
+        );
+
+        // A file without an id, and a data part without a type, are refused.
+        let bad = SayPart::File {
+            file_id: " ".to_owned(),
+            media_type: "image/png".to_owned(),
+            name: None,
+            size: 0,
+        };
+        assert!(Say::new("x").with_parts(vec![bad]).check().is_err());
+        let untyped = SayPart::Data {
+            media_type: String::new(),
+            value: json!(1),
+        };
+        assert!(Say::new("x").with_parts(vec![untyped]).check().is_err());
+    }
+
+    /// `Debug` shows kinds and sizes, never the data, an id or a name.
+    #[test]
+    fn a_say_part_debug_holds_no_value() {
+        let file = SayPart::File {
+            file_id: "file-secret-id".to_owned(),
+            media_type: "application/pdf".to_owned(),
+            name: Some("payroll.pdf".to_owned()),
+            size: 9,
+        };
+        let data = SayPart::Data {
+            media_type: "application/json".to_owned(),
+            value: json!({"token": "hunter2"}),
+        };
+        let shown = format!("{:?}", Say::new("x").with_parts(vec![file, data]));
+        for secret in ["secret-id", "payroll", "hunter2"] {
+            assert!(!shown.contains(secret), "{shown}");
+        }
+        assert!(shown.contains("application/pdf"), "{shown}");
     }
 
     /// The page token of `firings` reads back what it wrote: a timestamp to the nanosecond, a

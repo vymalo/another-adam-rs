@@ -1,4 +1,4 @@
-// `bench pilot | confirm | run | regrade`. See bench/README.md, "Pilot and run".
+// `bench pilot | confirm | run | regrade`. See bench/docs/the-runner-pilot-and-run.md, "Pilot and run".
 //
 // The pilot is the first blocks of the plan, run with the configuration's per-run budget (its runs have the prefix `pilot.` and
 // the phase `pilot`). Its finished runs give a budget for each arm and a projection, written to `$BENCH_HOME/pilot-budget.json`;
@@ -175,7 +175,7 @@ export async function realHarness({ env, config, log, notice = log, keepImages =
       pullGraderImage,
       releaseImage,
       log,
-      agents: makeDrivers({ make: { adam: AdamAgent, opencode: OpenCodeAgent }, prompts: prompts ?? { owner: sharedPrompt }, agents: config.agents, common: { pins: PINS, home, repoDir: REPO_DIR, contextWindow: config.contextWindow } }),
+      agents: makeDrivers({ make: { adam: AdamAgent, opencode: OpenCodeAgent }, prompts: prompts ?? { owner: sharedPrompt }, agents: config.agents, common: { pins: PINS, home, repoDir: REPO_DIR, contextWindow: config.contextWindow, wire: config.wire } }),
     };
     return {
       deps,
@@ -294,7 +294,7 @@ async function cmdRun(argv, ctx) {
     }
     ctx.out(`ended: ${Object.entries(states).map(([k, n]) => `${k} ${n}`).join(', ')}${result.capHit ? '; stopped at the cap, the blocks that did not fit were not started (raise the cap and run again to continue)' : ''}`);
     const reportFile = path.join(ctx.home, 'report.md');
-    fs.writeFileSync(reportFile, buildReport(ledger.records, { modelLabel: ctx.config.modelLabel, capMicro: ctx.config.capMicro }));
+    fs.writeFileSync(reportFile, buildReport(ledger.records, { modelLabel: ctx.config.modelLabel, capMicro: ctx.config.capMicro, mechanismPrices: ctx.config.mechanismPrices, pricesByWire: ctx.config.pricesByWire }));
     ctx.out(reportFile);
     return 0;
   } finally {

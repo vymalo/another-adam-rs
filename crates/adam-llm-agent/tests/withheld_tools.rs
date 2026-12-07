@@ -3,8 +3,9 @@
 //! with a worker, as in `context_and_sources.rs`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -12,7 +13,7 @@ use adam_llm_agent::{
     LlmAgent, LlmAgentBuilder, SourceCtx, Tool, ToolCtx, ToolError, ToolOutput, ToolSource,
     Withheld, user_message,
 };
-use adam_model::{DynModel, Message, MockModel, ToolCall, ToolSpec};
+use adam_model::{DynModel, Message, MockModel, ToolCall, ToolChoice, ToolSpec};
 use adam_runtime::{Inbound, RunView, Runtime};
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -173,7 +174,7 @@ impl ToolSource for Holds {
 }
 
 #[tokio::test]
-async fn a_held_back_tool_is_not_shown_and_a_call_to_it_is_refused_whoever_offers_it() {
+async fn a_held_back_tool_is_not_allowed_and_a_call_to_it_is_refused_whoever_offers_it() {
     let h = Harness::new();
     let (writes, extras) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     let reads = Arc::new(AtomicUsize::new(0));
@@ -206,7 +207,18 @@ async fn a_held_back_tool_is_not_shown_and_a_call_to_it_is_refused_whoever_offer
     handle.await.expect("worker task").expect("worker result");
 
     let first = &h.mock.requests()[0];
-    assert_eq!(names_of(first), ["read"], "what is held back is not shown");
+    // Held back, not taken out (ADR 0097, decision 4): the array is whole, the choice names what
+    // may be called, and the model is told nothing.
+    assert_eq!(
+        names_of(first),
+        ["write", "read", "extra"],
+        "what is held back stays in the array"
+    );
+    assert_eq!(
+        first.tool_choice,
+        ToolChoice::Allowed(vec!["read".into()]),
+        "only what is not held back may be called"
+    );
     assert_eq!(
         (writes.load(SeqCst), extras.load(SeqCst), reads.load(SeqCst)),
         (0, 0, 1),
@@ -259,8 +271,14 @@ async fn a_limit_that_changes_holds_from_the_next_turn_and_the_next_call() {
     handle.await.expect("worker task").expect("worker result");
 
     let requests = h.mock.requests();
-    assert_eq!(names_of(&requests[0]), ["ask", "extra"]);
-    assert_eq!(names_of(&requests[1]), ["write", "ask", "extra"]);
+    // The array is the same bytes on both turns; the limit moves only what may be called.
+    assert_eq!(names_of(&requests[0]), ["write", "ask", "extra"]);
+    assert_eq!(requests[0].tools, requests[1].tools);
+    assert_eq!(
+        requests[0].tool_choice,
+        ToolChoice::Allowed(vec!["ask".into(), "extra".into()])
+    );
+    assert_eq!(requests[1].tool_choice, ToolChoice::Auto);
     assert_eq!(writes.load(SeqCst), 1);
 }
 
@@ -290,7 +308,7 @@ async fn a_source_that_holds_nothing_back_changes_nothing() {
 }
 
 /// One look at the task: the moment (`turn` or `call`), and the task.
-type Seen = Arc<Mutex<Vec<(&'static str, Option<String>)>>>;
+type Seen = Arc<Cell<Vec<(&'static str, Option<String>)>>>;
 
 /// Records the task it sees at each moment: the turn (`specs`) and the call (`withhold`).
 struct Tasked(Seen);
@@ -299,16 +317,12 @@ struct Tasked(Seen);
 impl ToolSource for Tasked {
     async fn specs(&self, ctx: &SourceCtx) -> Vec<ToolSpec> {
         self.0
-            .lock()
-            .unwrap()
-            .push(("turn", ctx.task().map(str::to_owned)));
+            .with(|state| state.push(("turn", ctx.task().map(str::to_owned))));
         Vec::new()
     }
     async fn withhold(&self, ctx: &SourceCtx, _tools: &[&str]) -> Vec<Withheld> {
         self.0
-            .lock()
-            .unwrap()
-            .push(("call", ctx.task().map(str::to_owned)));
+            .with(|state| state.push(("call", ctx.task().map(str::to_owned))));
         Vec::new()
     }
     async fn call(
@@ -326,7 +340,7 @@ impl ToolSource for Tasked {
 #[tokio::test]
 async fn a_source_reads_the_same_task_at_the_turn_and_at_the_call() {
     let h = Harness::new();
-    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let agent = h
         .agent()
         .tool(Counted("read", Arc::new(AtomicUsize::new(0))))
@@ -344,18 +358,19 @@ async fn a_source_reads_the_same_task_at_the_turn_and_at_the_call() {
     wait_for(&rt, run, |v| v.status == RunStatus::Done).await;
     let _ = stop.send(());
     handle.await.expect("worker task").expect("worker result");
-    let seen = seen.lock().unwrap();
-    assert!(
-        seen.iter().any(|(moment, _)| *moment == "turn"),
-        "the source was asked at the turn"
-    );
-    assert!(
-        seen.iter().any(|(moment, _)| *moment == "call"),
-        "the source was asked at the call"
-    );
-    assert!(
-        seen.iter()
-            .all(|(_, task)| task.as_deref() == Some("do the thing")),
-        "the turn and the call see the same task: {seen:?}"
-    );
+    seen.with(|seen| {
+        assert!(
+            seen.iter().any(|(moment, _)| *moment == "turn"),
+            "the source was asked at the turn"
+        );
+        assert!(
+            seen.iter().any(|(moment, _)| *moment == "call"),
+            "the source was asked at the call"
+        );
+        assert!(
+            seen.iter()
+                .all(|(_, task)| task.as_deref() == Some("do the thing")),
+            "the turn and the call see the same task: {seen:?}"
+        );
+    })
 }

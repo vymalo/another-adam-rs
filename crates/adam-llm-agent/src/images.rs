@@ -29,8 +29,9 @@
 //!
 //! An image is not scrubbed: only text is. It is sent only from the sources the deployment allows.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use adam_model::{ImageData, ImageLimits, ImageOrigin, ImageRef, human_bytes};
 use adam_runtime::{SystemLine, checked_media_type, image_size, safe_file_name};
@@ -541,19 +542,16 @@ pub async fn keep_image(
         };
     };
     let checked = {
-        let gate = policy.gate.lock().unwrap_or_else(PoisonError::into_inner);
-        gate.check(origin, claimed, name, bytes)
+        policy
+            .gate
+            .with(|gate| gate.check(origin, claimed, name, bytes))
     };
     let image = match checked {
         Admission::StandIn(line) => return ImageOutcome::stand_in(line),
         Admission::Admitted(image) => image,
     };
     // The room is the call's, whoever spends it: a long result kept before this image took some.
-    let bounded = policy
-        .gate
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .bounded();
+    let bounded = policy.gate.with(|state| state.bounded());
     if policy.store.is_none() && bounded && bytes.len() > ctx.kept_left() {
         return ImageOutcome::stand_in(SystemLine::NotShown.line(&format!(
             "{} does not fit: a run keeps at most {} MiB of images and long results here",
@@ -583,11 +581,7 @@ pub async fn keep_image(
             data: STANDARD.encode(bytes),
         }))
     };
-    policy
-        .gate
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .took(&image);
+    policy.gate.with(|state| state.took(&image));
     ImageOutcome {
         image: Some(image),
         kept,
@@ -609,7 +603,7 @@ impl ImageOutcome {
 /// the loop ([`ToolCtx::with_images`](crate::ToolCtx::with_images)).
 #[derive(Debug)]
 pub(crate) struct ImagePolicy {
-    pub(crate) gate: Mutex<ImageGate>,
+    pub(crate) gate: Cell<ImageGate>,
     pub(crate) store: Option<ImageStore>,
     pub(crate) scope: String,
     /// The root run of the call, noted with the scope.
@@ -706,24 +700,26 @@ pub(crate) async fn image_data(
     store: Option<&ImageStore>,
     scope: &str,
     state: &StateImages,
-    cache: &Mutex<ImageCache>,
+    cache: &Cell<ImageCache>,
 ) -> ImageData {
     let mut data = ImageData::new();
     let mut wanted: Vec<&ImageRef> = Vec::new();
     {
-        let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
-        for image in refs {
-            if data.get(&image.sha256).is_some() || wanted.iter().any(|w| w.sha256 == image.sha256)
-            {
-                continue;
-            }
-            match cache.get(scope, &image.sha256) {
-                Some(bytes) => {
-                    data.insert(image.sha256.clone(), bytes);
+        cache.with(|cache| {
+            for image in refs {
+                if data.get(&image.sha256).is_some()
+                    || wanted.iter().any(|w| w.sha256 == image.sha256)
+                {
+                    continue;
                 }
-                None => wanted.push(image),
+                match cache.get(scope, &image.sha256) {
+                    Some(bytes) => {
+                        data.insert(image.sha256.clone(), bytes);
+                    }
+                    None => wanted.push(image),
+                }
             }
-        }
+        })
     }
     if wanted.is_empty() {
         return data;
@@ -760,16 +756,17 @@ pub(crate) async fn image_data(
             })
             .collect(),
     };
-    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    for (image, bytes) in wanted.into_iter().zip(loaded) {
-        // Whatever a keeper hands back is the image the reference names, or it is not sent.
-        if let Some(bytes) = bytes.filter(|b| sha256_hex(b) == image.sha256) {
-            let bytes: Arc<[u8]> = Arc::from(bytes);
-            cache.insert(scope, image.sha256.clone(), Arc::clone(&bytes));
-            data.insert(image.sha256.clone(), bytes);
+    cache.with(|cache| {
+        for (image, bytes) in wanted.into_iter().zip(loaded) {
+            // Whatever a keeper hands back is the image the reference names, or it is not sent.
+            if let Some(bytes) = bytes.filter(|b| sha256_hex(b) == image.sha256) {
+                let bytes: Arc<[u8]> = Arc::from(bytes);
+                cache.insert(scope, image.sha256.clone(), Arc::clone(&bytes));
+                data.insert(image.sha256.clone(), bytes);
+            }
         }
-    }
-    data
+        data
+    })
 }
 
 /// The stand-in for an image that was removed from the history by a shortening.
@@ -956,6 +953,7 @@ pub(crate) fn rewrite_images(
                 }
                 *images = kept;
             }
+            Message::ToolsAdded { .. } | Message::WordsAdded { .. } => {}
         }
     }
 }
@@ -992,21 +990,47 @@ fn not_sent(image: &ImageRef, limits: Option<&ImageLimits>) -> Option<String> {
     None
 }
 
+/// Whether `message` names an image that [`not_sent`] gives a line for, which is exactly what
+/// [`rewrite_images`] rewrites: the same test `for_sending` must make before copying anything.
+fn rewrites_an_image(message: &adam_model::Message, limits: Option<&ImageLimits>) -> bool {
+    use adam_model::{ContentPart, Message};
+    let parts = |content: &[ContentPart]| {
+        content.iter().any(|part| match part {
+            ContentPart::Image(image) => not_sent(image, limits).is_some(),
+            _ => false,
+        })
+    };
+    match message {
+        Message::User { content } | Message::Assistant { content, .. } => parts(content),
+        Message::Tool { images, .. } => {
+            images.iter().any(|image| not_sent(image, limits).is_some())
+        }
+        // A record of tools added after the first call: no content, no image.
+        Message::ToolsAdded { .. } | Message::WordsAdded { .. } => false,
+    }
+}
+
 /// The history as a request sends it: an image the deployment's settings **now** do not let reach
 /// this model (its source is not sent, it is over the byte limit, the model does not see) is said in
 /// a line that gives the true reason. A pure function of the references and the settings, recorded
 /// nowhere: while the settings stay, every request says the same, and a change of settings changes
 /// the request once.
+///
+/// Returns the **same** `Arc` when no image is rewritten, so a request that sends the history as it
+/// is copies nothing; only a rewritten history is copied, once.
 pub(crate) fn for_sending(
-    messages: &[adam_model::Message],
+    messages: &Arc<Vec<adam_model::Message>>,
     limits: Option<&ImageLimits>,
-) -> Vec<adam_model::Message> {
-    let mut out = messages.to_vec();
+) -> Arc<Vec<adam_model::Message>> {
+    if !messages.iter().any(|m| rewrites_an_image(m, limits)) {
+        return Arc::clone(messages);
+    }
+    let mut out = messages.as_slice().to_vec();
     rewrite_images(&mut out, &|image| {
         not_sent(image, limits)
             .map(|why| SystemLine::NotShown.line(&format!("{}: {why}", image.label())))
     });
-    out
+    Arc::new(out)
 }
 
 /// The name of the journaled step that admits the images of the inbound message `id`: a digest of
@@ -1018,7 +1042,7 @@ pub(crate) fn image_step(id: &str) -> String {
 /// Everything a [`KeptImages`] store must do ([`kept_images_conformance`] asserts it).
 #[derive(Debug, Default)]
 pub struct MemoryImages {
-    inner: Mutex<BTreeMap<(String, String), Vec<u8>>>,
+    inner: Cell<BTreeMap<(String, String), Vec<u8>>>,
 }
 
 impl MemoryImages {
@@ -1030,9 +1054,7 @@ impl MemoryImages {
     /// Change the bytes kept under `sha256` for `scope`, as a local command rewriting a file would.
     pub fn tamper(&self, scope: &str, sha256: &str, bytes: &[u8]) {
         self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((scope.to_owned(), sha256.to_owned()), bytes.to_vec());
+            .with(|state| state.insert((scope.to_owned(), sha256.to_owned()), bytes.to_vec()));
     }
 }
 
@@ -1055,9 +1077,7 @@ impl KeptImages for MemoryImages {
             return Err(ImageKeepError::Mismatch);
         }
         self.inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert((scope.to_owned(), sha256.to_owned()), bytes.to_vec());
+            .with(|state| state.insert((scope.to_owned(), sha256.to_owned()), bytes.to_vec()));
         Ok(())
     }
 
@@ -1068,13 +1088,12 @@ impl KeptImages for MemoryImages {
         if !is_hex(sha256, 64) {
             return Err(ImageKeepError::Malformed(sha256.to_owned()));
         }
-        let bytes = self
-            .inner
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&(scope.to_owned(), sha256.to_owned()))
-            .cloned()
-            .ok_or_else(|| ImageKeepError::NotFound(sha256.to_owned()))?;
+        let bytes = self.inner.read(|state| {
+            state
+                .get(&(scope.to_owned(), sha256.to_owned()))
+                .cloned()
+                .ok_or_else(|| ImageKeepError::NotFound(sha256.to_owned()))
+        })?;
         if sha256_hex(&bytes) != sha256 {
             return Err(ImageKeepError::Corrupt);
         }
@@ -1498,17 +1517,22 @@ mod tests {
         let mcp = named("a", ImageOrigin::Mcp, 100);
         let big = named("b", ImageOrigin::Person, 2 * 1024 * 1024);
         let fine = named("c", ImageOrigin::Person, 100);
-        let history = vec![
+        let history = Arc::new(vec![
             adam_model::Message::user_with_images("look", vec![mcp.clone(), fine.clone()]),
             adam_model::Message::tool_result_with_images("t1", "seen", vec![big.clone()]),
-        ];
+        ]);
         let sent = |limits: Option<&ImageLimits>| for_sending(&history, limits);
         let all = ImageLimits {
             sources: BTreeSet::from([ImageOrigin::Person, ImageOrigin::Mcp]),
             max_bytes: 4 * 1024 * 1024,
             ..limits()
         };
-        assert_eq!(sent(Some(&all)), history, "all is sent as it is");
+        // Nothing to rewrite: the same allocation comes back, not a copy.
+        assert!(
+            Arc::ptr_eq(&sent(Some(&all)), &history),
+            "all is sent as it is"
+        );
+        assert_eq!(*sent(Some(&all)), *history, "all is sent as it is");
         // `mcp` is no longer a source.
         let no_mcp = ImageLimits {
             sources: BTreeSet::from([ImageOrigin::Person]),
@@ -1691,7 +1715,7 @@ mod tests {
             },
         );
         let scope = image_scope(Some("c"), "r");
-        let cache = Mutex::new(ImageCache::new());
+        let cache = Cell::new(ImageCache::new());
         let data = image_data(vec![&named, &never], None, &scope, &state, &cache).await;
         assert_eq!(data.len(), 1);
         assert_eq!(data.get(&sha).map(|b| b.to_vec()), Some(bytes.clone()));
@@ -1704,7 +1728,7 @@ mod tests {
                 data: STANDARD.encode(b"changed"),
             },
         );
-        let fresh = Mutex::new(ImageCache::new());
+        let fresh = Cell::new(ImageCache::new());
         assert!(
             image_data(vec![&named], None, &scope, &state, &fresh)
                 .await
@@ -1722,7 +1746,7 @@ mod tests {
                 data: "@@@".into(),
             },
         );
-        let fresh = Mutex::new(ImageCache::new());
+        let fresh = Cell::new(ImageCache::new());
         assert!(
             image_data(vec![&named], None, &scope, &state, &fresh)
                 .await
@@ -1779,7 +1803,7 @@ mod tests {
             origin: ImageOrigin::Person,
         };
         let state = StateImages::new();
-        let cache = Mutex::new(ImageCache::new());
+        let cache = Cell::new(ImageCache::new());
         for _ in 0..2 {
             let data = image_data(vec![&named], Some(&store), &scope, &state, &cache).await;
             assert_eq!(data.get(&sha).map(|b| b.to_vec()), Some(bytes.clone()));
@@ -1789,7 +1813,11 @@ mod tests {
             1,
             "the second request reads nothing"
         );
-        assert_eq!(cache.lock().unwrap().counts(), (1, 1), "one miss, one hit");
+        assert_eq!(
+            cache.with(|state| state.counts()),
+            (1, 1),
+            "one miss, one hit"
+        );
     }
 
     /// The cache is per scope: the bytes checked for one conversation's image are not served to a
@@ -1815,7 +1843,7 @@ mod tests {
             origin: ImageOrigin::Person,
         };
         let state = StateImages::new();
-        let cache = Mutex::new(ImageCache::new());
+        let cache = Cell::new(ImageCache::new());
         let data = image_data(vec![&named], Some(&store), &a, &state, &cache).await;
         assert_eq!(data.get(&sha).map(|b| b.to_vec()), Some(bytes));
         // Scope `b` never checked this hash, and the store keeps no image for it: nothing is sent.

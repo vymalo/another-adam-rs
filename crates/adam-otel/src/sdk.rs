@@ -85,6 +85,17 @@ impl Settings {
         Self::from_pairs(pairs)
     }
 
+    /// Reads [`ENDPOINT_VAR`] and [`SERVICE_NAME_VAR`] through `lookup` (`None` is unset): the
+    /// configuration in force, where the file's `otel.*` keys sit under the environment
+    /// (ADR 0099). A blank value leaves its default, as in [`from_env`](Self::from_env).
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
+        Self::from_pairs(
+            [ENDPOINT_VAR, SERVICE_NAME_VAR]
+                .into_iter()
+                .filter_map(|name| lookup(name).map(|value| (name, value))),
+        )
+    }
+
     /// Builds settings from name/value pairs, ignoring every name this crate does not read.
     pub fn from_pairs<I, K, V>(pairs: I) -> Result<Self, SettingsError>
     where
@@ -378,7 +389,7 @@ pub type OtelLayer<S> = Filtered<OpenTelemetryLayer<S, SdkTracer>, SpansOnly, S>
 /// An event is never a span event ([ADR 0075] decision 3: no span events), and the process's
 /// events stay with `tracing_subscriber::fmt()`.
 ///
-/// [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
+/// [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpansOnly;
 
@@ -473,6 +484,18 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     use super::*;
+
+    #[test]
+    fn settings_read_through_a_lookup_ask_for_exactly_the_two_names() {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let settings = Settings::from_lookup(|name| {
+            asked.borrow_mut().push(name.to_owned());
+            (name == SERVICE_NAME_VAR).then(|| "from-file".to_owned())
+        })
+        .expect("valid");
+        assert_eq!(*asked.borrow(), [ENDPOINT_VAR, SERVICE_NAME_VAR]);
+        assert_eq!(settings.service_name(), "from-file");
+    }
 
     #[test]
     fn the_two_variables_are_read_and_the_rest_ignored() {

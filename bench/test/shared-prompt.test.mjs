@@ -9,8 +9,8 @@ import { normalizeConfig } from '../lib/config.mjs';
 import { localGit } from '../lib/grade.mjs';
 import { PINS } from '../lib/pins.mjs';
 import { NAMES, NO_COUNTERPART, SPANS, applyMap, withoutSubstitutions } from '../lib/prompt-map.mjs';
-import { INSTRUCTIONS_PATH, PREAMBLE, SECTIONS, adamToolNames, frontMatterVars, namedTools, readInstructionsAt, sectionsOf, sharedPrompt } from '../lib/shared-prompt.mjs';
-import { rawConfig, tmp } from './helpers.mjs';
+import { PREAMBLE, SECTIONS, adamToolNames, frontMatterVars, namedTools, readInstructionsAt, sectionsOf, sharedPrompt } from '../lib/shared-prompt.mjs';
+import { benchDocs, decision0048, rawConfig, tmp } from './helpers.mjs';
 
 const REPO = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OWNER_SECTIONS = ['How to work', 'A missing toolchain', 'Ending your turn', 'Rules you must not break'];
@@ -222,7 +222,7 @@ test('the README and ADR 0048 show every replaced or dropped phrase, so the owne
   if (!file) return;
   const { applied } = sharedPrompt(file);
   const norm = (x) => x.replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim();
-  const docs = [path.join(REPO, 'bench', 'README.md'), path.join(REPO, 'docs', 'decisions', '0048-a-benchmark-harness-for-adam-coder-and-opencode.md')].map((f) => fs.readFileSync(f, 'utf8'));
+  const docs = [benchDocs(), decision0048()];
   for (const doc of docs) {
     for (const a of applied.filter((x) => x.kind !== 'name')) {
       assert.ok(doc.includes(norm(a.original)), `${a.id}: adam's words are shown`);
@@ -233,7 +233,7 @@ test('the README and ADR 0048 show every replaced or dropped phrase, so the owne
 });
 
 test("the shared prompt builds from adam's instructions as they are in this checkout, so a change to them fails here before the pin moves", () => {
-  const instructions = fs.readFileSync(path.join(REPO, INSTRUCTIONS_PATH), 'utf8');
+  const instructions = fs.readFileSync(path.join(REPO, 'crates', 'adam-coder', 'agent', 'instructions.md'), 'utf8') // the checkout; INSTRUCTIONS_PATH is where the pinned revision has it;
   const shared = sharedPrompt(instructions);
   assert.ok(shared.text.length > 0);
   // This checkout has `after_previous` (ADR 0049) and `read_files` (#184), and OpenCode gets neither. A span that

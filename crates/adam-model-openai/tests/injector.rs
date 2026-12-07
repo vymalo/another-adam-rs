@@ -3,7 +3,9 @@
 //! call that names no run sends nothing. Against a local mock server.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -32,7 +34,7 @@ fn client(server: &MockServer) -> OpenAiCompatible {
 
 fn request(run: Option<&str>) -> ModelRequest {
     let mut req = ModelRequest::new("gw-model");
-    req.messages.push(Message::user_text("hi"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
     req.run = run.map(str::to_owned);
     req
 }
@@ -160,16 +162,14 @@ async fn a_call_that_names_no_run_sends_nothing() {
 /// the run and the attempt of each call it is asked about.
 #[derive(Default)]
 struct Retrying {
-    asked: Mutex<Vec<(Option<String>, u32)>>,
+    asked: Cell<Vec<(Option<String>, u32)>>,
 }
 
 #[async_trait]
 impl ModelCredentials for Retrying {
     async fn headers(&self, call: CredentialRequest<'_>) -> Result<CredentialHeaders, ModelError> {
         self.asked
-            .lock()
-            .unwrap()
-            .push((call.run.map(str::to_owned), call.attempt));
+            .with(|state| state.push((call.run.map(str::to_owned), call.attempt)));
         InjectedRun::new().headers(call).await
     }
 
@@ -215,27 +215,30 @@ async fn the_retry_after_a_401_names_the_run_too() {
             "streaming: {streaming}"
         );
         assert_eq!(
-            *provider.asked.lock().unwrap(),
+            provider.asked.get(),
             vec![(Some(ROOT.to_owned()), 0), (Some(ROOT.to_owned()), 1)]
         );
     }
 }
 
-/// A run with a prompt statement (ADR 0077): each call, streamed or not, carries both headers byte
-/// for byte beside `X-Run-Id`; one without the envelope carries the statement alone; a run with
-/// none carries neither. Never in the body.
+/// A run with the person's pair (ADR 0104): each call, streamed or not, carries both headers byte
+/// for byte beside `X-Run-Id`; a newer message's pair replaces the old one for the later calls; a
+/// run with none carries neither; no `Prompt-Statement` is ever sent. Never in the body.
 #[tokio::test]
-async fn a_run_with_a_prompt_statement_sends_it_on_every_call() {
+async fn a_run_with_a_prompt_pair_sends_it_on_every_call() {
     use adam_model::PromptStatement;
-    const STATEMENT: &str = "eyJhbGciOiJFZERTQSJ9.eyJwIjoiMSJ9.c3RhdGVtZW50";
-    const USER: &str = "eyJhbGciOiJFUzI1NiJ9.eyJ1IjoiMSJ9.ZW52ZWxvcGU";
+    let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+    let newer_user = adam_core::turn::testkit::prompt_signature([2; 8], Some(b"q"));
+    const BINDING: &str = "hGFhYWJj";
+    const NEWER: &str = "AAECAw";
     let headers_of = |r: &wiremock::Request| {
+        assert!(r.headers.get("prompt-statement").is_none());
         (
             r.headers
-                .get("prompt-statement")
+                .get("prompt-user-signature")
                 .map(|v| v.to_str().unwrap().to_owned()),
             r.headers
-                .get("prompt-user-signature")
+                .get("prompt-binding")
                 .map(|v| v.to_str().unwrap().to_owned()),
         )
     };
@@ -255,11 +258,15 @@ async fn a_run_with_a_prompt_statement_sends_it_on_every_call() {
                 }
             }
         };
+        let first = PromptStatement::new(user.clone(), BINDING).unwrap();
+        send(Some(first.clone())).await;
+        // Every later call of the run carries the pair the run holds.
+        send(Some(first)).await;
+        // A newer message's pair replaces it.
         send(Some(
-            PromptStatement::new(STATEMENT, Some(USER.to_owned())).unwrap(),
+            PromptStatement::new(newer_user.clone(), NEWER).unwrap(),
         ))
         .await;
-        send(Some(PromptStatement::new(STATEMENT, None).unwrap())).await;
         send(None).await;
 
         let requests = server.received_requests().await.unwrap();
@@ -267,8 +274,9 @@ async fn a_run_with_a_prompt_statement_sends_it_on_every_call() {
         assert_eq!(
             seen,
             vec![
-                (Some(STATEMENT.to_owned()), Some(USER.to_owned())),
-                (Some(STATEMENT.to_owned()), None),
+                (Some(user.clone()), Some(BINDING.to_owned())),
+                (Some(user.clone()), Some(BINDING.to_owned())),
+                (Some(newer_user.clone()), Some(NEWER.to_owned())),
                 (None, None),
             ],
             "streaming: {streaming}"
@@ -276,7 +284,7 @@ async fn a_run_with_a_prompt_statement_sends_it_on_every_call() {
         for r in &requests {
             assert_eq!(r.headers.get("x-run-id").unwrap(), ROOT);
             let body = String::from_utf8_lossy(&r.body);
-            assert!(!body.contains(STATEMENT) && !body.contains(USER), "{body}");
+            assert!(!body.contains(&user) && !body.contains(BINDING), "{body}");
         }
     }
 }

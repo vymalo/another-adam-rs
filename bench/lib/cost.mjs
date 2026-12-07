@@ -6,6 +6,8 @@
 //   + cacheWrite * price.cacheWrite + output * price.output
 // rounded up to a whole micro-dollar. Reasoning tokens are inside `output`.
 
+import { normalizeWireUsage } from './wires.mjs';
+
 export const MICRO_PER_USD = 1_000_000;
 const MILLION = 1_000_000n;
 
@@ -31,7 +33,7 @@ export function formatUSD(micro, digits = 4) {
 
 /**
  * The usage object of an OpenAI-compatible response, normalised as `Usage::accounted` does
- * (docs/decisions/0032-usage-per-model-call.md, crates/adam-model/src/types.rs): reasoning above
+ * (https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md, crates/adam-model/src/types.rs): reasoning above
  * the output is added to the output, cache reads and writes above the input are added to the
  * input, so every part fits in its total. A detail that is absent or not a whole number is null.
  * Returns null when the totals themselves are missing: the call has no usable usage.
@@ -81,8 +83,8 @@ export function worstCase(prices, { inputTokens, maxOutputTokens }) {
  * What a call is charged. With usable usage: its price. Without: the call's worst case, flagged,
  * because an unreported call may still have been billed.
  */
-export function settleCall({ prices, rawUsage, worstMicro }) {
-  const usage = normalizeUsage(rawUsage);
+export function settleCall({ prices, rawUsage, worstMicro, wire = 'chat' }) {
+  const usage = normalizeWireUsage(wire, rawUsage);
   if (usage === null) return { costMicro: worstMicro, usage: null, usageMissing: true };
   return { costMicro: priceCall(prices, usage), usage, usageMissing: false };
 }

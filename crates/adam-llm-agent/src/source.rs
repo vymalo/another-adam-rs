@@ -269,21 +269,49 @@ impl SourceCtx {
 }
 
 /// A tool a [`ToolSource`] holds back on one turn, and what to tell the model if it calls it anyway.
+///
+/// Two kinds, because the tools array of a run is fixed at its first call and never edited
+/// ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md),
+/// decision 4):
+///
+/// * [`Withheld::new`] **restricts**: the tool stays in the array, the model is not told, and the
+///   call is refused with `reason` (and, on a wire that has an allowed set, the tool is left out of
+///   it). This is what an access tier and a mode do, and it can change on any message.
+/// * [`Withheld::unlisted`] **does not offer**: the tool is not in the array of a run's first call
+///   (a group nobody loaded, a member a group no longer holds). A load later adds it as an
+///   addition, never as an insertion.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Withheld {
     /// The tool's name: the agent's own tool or one of a source's.
     pub tool: String,
     /// What the model is told when it calls the tool: the result of the call, as an error.
     pub reason: String,
+    /// Whether the tool is left out of the array (`true`) or only refused (`false`).
+    unlisted: bool,
 }
 
 impl Withheld {
-    /// `tool` is held back; a call to it answers `reason`.
+    /// `tool` is restricted: it stays listed, and a call to it answers `reason`.
     pub fn new(tool: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
             tool: tool.into(),
             reason: reason.into(),
+            unlisted: false,
         }
+    }
+
+    /// `tool` is not offered: it is left out of the array the run starts with, and a call to it
+    /// answers `reason`.
+    pub fn unlisted(tool: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            unlisted: true,
+            ..Self::new(tool, reason)
+        }
+    }
+
+    /// Whether the tool is left out of the array rather than only refused.
+    pub fn is_unlisted(&self) -> bool {
+        self.unlisted
     }
 }
 
@@ -304,7 +332,7 @@ impl Withheld {
 /// `<server>__<tool>` tools of the servers a person attached. A shape is what **can** arrive, not
 /// what one turn offers, like every other name here.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Declared {
     /// Every tool the source can offer, by name, each once: what it offers on a turn **and** what it
@@ -686,11 +714,12 @@ pub(crate) async fn withheld(
     held
 }
 
-/// What the sources add to the agent's instructions for this turn, in order, as one text (blank-line
-/// separated); `None` when none says anything. What a source gave the run **during** itself
-/// ([`ToolSource::appended_instructions`]) goes after everything else, the way its tools do: a load
-/// appends to the prompt and never inserts into it.
-pub(crate) async fn instructed(sources: &[DynToolSource], ctx: &SourceCtx) -> Option<String> {
+/// What the sources say to the agent's instructions for this turn, in order, one part each (a part
+/// is trimmed, none is empty). What a source gave the run **during** itself
+/// ([`ToolSource::appended_instructions`]) goes after everything else. The loop compares the parts
+/// with the ones the run has told the model: the first call's are in its system prompt, a later
+/// one's difference is a record in the history (ADR 0097, slice W3b), never an edit of the prompt.
+pub(crate) async fn instructed(sources: &[DynToolSource], ctx: &SourceCtx) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for source in sources {
         if let Some(text) = source.instructions(ctx).await
@@ -706,5 +735,5 @@ pub(crate) async fn instructed(sources: &[DynToolSource], ctx: &SourceCtx) -> Op
             parts.push(text.trim().to_owned());
         }
     }
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
+    parts
 }

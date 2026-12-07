@@ -14,7 +14,7 @@
 //!     .build();
 //! let backend = RuntimeTaskBackend::new(runtime.clone(), events, "my-agent");
 //! let card = AgentCardConfig::new("my-agent", "Does things", "http://localhost:8080/".parse().unwrap(), "0.1.0");
-//! let app = A2aServer::router(card, Arc::new(backend), AuthConfig::AllowAnonymous);
+//! let app = A2aServer::standard_router(card, Arc::new(backend), AuthConfig::AllowAnonymous);
 //! // serve `app` with axum, and run `runtime.run_worker(shutdown)` next to it
 //! # let _ = app;
 //! # }
@@ -47,6 +47,7 @@ mod prompt_statement;
 #[cfg(feature = "push")]
 mod push;
 mod reasoning;
+mod schedules;
 mod session_events;
 mod steps;
 mod subscribe;
@@ -70,7 +71,10 @@ pub use commands::{
 pub use convert::{
     InboundFn, PromptFn, artifact_id, artifact_of, default_inbound, default_prompt, task_state,
 };
-pub use files_in::{MAX_INBOUND_IMAGE_BYTES, MAX_INBOUND_IMAGES};
+pub use files_in::{
+    FILE_REF_TYPE, MAX_DATA_LINE_BYTES, MAX_INBOUND_FILE_REFS, MAX_INBOUND_IMAGE_BYTES,
+    MAX_INBOUND_IMAGES,
+};
 pub use ids::task_id_for;
 pub use list::MAX_SCAN;
 pub use mode::CONTEXT_MODE;
@@ -81,6 +85,7 @@ pub use prompt_statement::PAYLOAD_PROMPT_STATEMENT;
 #[cfg(feature = "push")]
 pub use push::StorePushStore;
 pub use reasoning::CONTEXT_REASONING_EFFORT;
+pub use schedules::Schedules;
 pub use tier::CONTEXT_ACCESS_TIER;
 pub use uploads::CONTEXT_UPLOADS;
 pub use usage::MAX_TOKEN_COUNT;

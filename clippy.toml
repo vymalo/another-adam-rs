@@ -4,3 +4,49 @@ allow-expect-in-tests = true
 # the type every tool returns: 128 bytes, and a pointer more for each journaled member it gains. A tool call is
 # I/O, never a hot path, so the default of 128 bytes would only ask for an `allow` at every such function.
 large-error-threshold = 256
+
+# ADR 0101: no `std::sync` synchronisation primitive anywhere, in code, tests, test kits or build scripts. Only
+# `tokio::sync`, `Arc`, and atomics. State changed from synchronous code (a `Drop`, a callback, a plain getter) is an
+# `adam_cell::Cell` (a `tokio::sync::watch` channel used as a cell), an atomic, or owned by a task and reached by a
+# channel; state held by async code is a `tokio::sync::Mutex`; a one-time static is a `tokio::sync::OnceCell`
+# (`adam_cell::get_or_init` where there is no await, `adam_cell::Lazy` for a lazy static); a pure crate keeps a
+# `thread_local!`. See https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0101-only-tokio-sync-no-std-locks.md.
+disallowed-types = [
+    { path = "std::sync::Mutex", reason = "ADR 0101: use tokio::sync::Mutex, or an adam_cell::Cell in synchronous code" },
+    { path = "std::sync::MutexGuard", reason = "ADR 0101: use tokio::sync::Mutex, or an adam_cell::Cell" },
+    { path = "std::sync::RwLock", reason = "ADR 0101: use tokio::sync::RwLock, or an adam_cell::Cell in synchronous code" },
+    { path = "std::sync::RwLockReadGuard", reason = "ADR 0101: use tokio::sync::RwLock" },
+    { path = "std::sync::RwLockWriteGuard", reason = "ADR 0101: use tokio::sync::RwLock" },
+    { path = "std::sync::Condvar", reason = "ADR 0101: use tokio::sync::Notify" },
+    { path = "std::sync::Barrier", reason = "ADR 0101: use tokio::sync::Barrier" },
+    { path = "std::sync::Once", reason = "ADR 0101: use tokio::sync::OnceCell (adam_cell::get_or_init)" },
+    { path = "std::sync::OnceLock", reason = "ADR 0101: use tokio::sync::OnceCell (adam_cell::get_or_init)" },
+    { path = "std::sync::LazyLock", reason = "ADR 0101: use adam_cell::Lazy, build at start-up and pass the value in, or use a thread_local" },
+    { path = "std::sync::PoisonError", reason = "ADR 0101: tokio's primitives do not poison" },
+    { path = "std::sync::mpsc::Sender", reason = "ADR 0101: use tokio::sync::mpsc" },
+    { path = "std::sync::mpsc::SyncSender", reason = "ADR 0101: use tokio::sync::mpsc" },
+    { path = "std::sync::mpsc::Receiver", reason = "ADR 0101: use tokio::sync::mpsc" },
+    { path = "parking_lot::Mutex", reason = "ADR 0101: use tokio::sync::Mutex" },
+    { path = "parking_lot::RwLock", reason = "ADR 0101: use tokio::sync::RwLock" },
+    { path = "parking_lot::Condvar", reason = "ADR 0101: use tokio::sync::Notify" },
+    { path = "parking_lot::Once", reason = "ADR 0101: use tokio::sync::OnceCell" },
+    { path = "once_cell::sync::Lazy", reason = "ADR 0101: use adam_cell::Lazy" },
+    { path = "once_cell::sync::OnceCell", reason = "ADR 0101: use tokio::sync::OnceCell" },
+]
+
+disallowed-methods = [
+    { path = "std::sync::mpsc::channel", reason = "ADR 0101: use tokio::sync::mpsc" },
+    { path = "std::sync::mpsc::sync_channel", reason = "ADR 0101: use tokio::sync::mpsc" },
+    { path = "tokio::sync::Mutex::blocking_lock", reason = "ADR 0101: await lock(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::Mutex::blocking_lock_owned", reason = "ADR 0101: await lock_owned(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::RwLock::blocking_read", reason = "ADR 0101: await read(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::RwLock::blocking_write", reason = "ADR 0101: await write(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::mpsc::Sender::blocking_send", reason = "ADR 0101: await send(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::mpsc::Receiver::blocking_recv", reason = "ADR 0101: await recv(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::mpsc::UnboundedReceiver::blocking_recv", reason = "ADR 0101: await recv(); never block a thread on a tokio primitive" },
+    { path = "tokio::sync::oneshot::Receiver::blocking_recv", reason = "ADR 0101: await the receiver; never block a thread on a tokio primitive" },
+]
+
+disallowed-macros = [
+    { path = "lazy_static::lazy_static", reason = "ADR 0101: use adam_cell::Lazy, a thread_local, or tokio::sync::OnceCell" },
+]

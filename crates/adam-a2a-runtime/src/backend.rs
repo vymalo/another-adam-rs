@@ -89,7 +89,7 @@ pub const MAX_REFERENCES: usize = 8;
 /// ends the park as it ends any wait. This is a contract, written in
 /// `docs/reference/a2a-server.md`.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 ///
 /// # Idempotent submission
 ///
@@ -282,6 +282,8 @@ pub struct RuntimeTaskBackend {
     pub(crate) reasoning_efforts: Option<ReasoningEfforts>,
     /// The commands of `commands/v1` this agent serves, when its card lists them.
     pub(crate) commands: Option<crate::Commands>,
+    /// `schedules/v1`, when the deployment turned it on and the card lists it.
+    pub(crate) schedules: Option<crate::Schedules>,
     /// The helpers of `child-sessions/v1` this agent serves, when its card lists them.
     pub(crate) child_sessions: Option<crate::ChildSessions>,
 }
@@ -310,6 +312,7 @@ impl RuntimeTaskBackend {
             agent_modes: None,
             reasoning_efforts: None,
             commands: None,
+            schedules: None,
             child_sessions: None,
         }
     }
@@ -418,6 +421,16 @@ impl RuntimeTaskBackend {
     /// under, and the agent a refusal names.
     pub fn agent(&self) -> &str {
         &self.agent
+    }
+
+    /// Serve `schedules/v1` ([`Schedules`](crate::Schedules)): a caller's create, list and delete of
+    /// their own schedules. Without it a message that names the extension is refused. The card must
+    /// list [`ExtensionConfig::schedules`](adam_a2a::ExtensionConfig::schedules), or no request
+    /// activates it.
+    #[must_use]
+    pub fn with_schedules(mut self, schedules: crate::Schedules) -> Self {
+        self.schedules = Some(schedules);
+        self
     }
 
     /// Serve `commands/v1` for an agent whose card lists `commands`
@@ -927,9 +940,9 @@ impl RuntimeTaskBackend {
         // A message that activated `uploads/v1` says so, with its limits, in the run's context: the
         // tool that holds a file over its inline cap asks for a slot only then.
         crate::uploads::put(caller, &message, &mut inbound);
-        // A message that activated `prompt-statement/v1` brings the statement and the person's
-        // envelope its run's model calls carry; a malformed entry is refused before anything is
-        // written (ADR 0077).
+        // A message that activated `prompt-statement/v1` brings the person's envelope and
+        // its binding, which its run's model calls carry; a malformed entry is refused before anything is
+        // written (ADR 0104).
         crate::prompt_statement::put(caller, &message, &mut inbound)
             .map_err(BackendError::InvalidParams)?;
         // A client that activated `child-sessions/v1` shows the sessions of this run: the fact
@@ -1075,12 +1088,22 @@ impl RuntimeTaskBackend {
 
     /// Every artifact of `view` as A2A serves it. A file whose blob is gone is left out (the run
     /// is intact; that one artifact cannot be served).
+    ///
+    /// The blobs are fetched eight at a time, in order: a run with twenty artifacts used to pay
+    /// twenty round trips one after the other (ANR-1669).
     pub(crate) async fn artifacts_of(&self, view: &RunView) -> Vec<a2a::Artifact> {
         let mut artifacts = Vec::with_capacity(view.artifacts.len());
-        for artifact in &view.artifacts {
-            if let Some(artifact) = self.artifact_of(artifact).await {
-                artifacts.push(artifact);
+        for chunk in view.artifacts.chunks(8) {
+            let mut pending = Vec::with_capacity(chunk.len());
+            for artifact in chunk {
+                pending.push(self.artifact_of(artifact));
             }
+            artifacts.extend(
+                futures::future::join_all(pending)
+                    .await
+                    .into_iter()
+                    .flatten(),
+            );
         }
         artifacts
     }
@@ -1324,6 +1347,25 @@ impl TaskBackend for RuntimeTaskBackend {
         task_id: Option<String>,
         context_id: Option<String>,
     ) -> Result<Task, BackendError> {
+        // A call of `schedules/v1` starts no run; one that cannot be honoured is refused, never read
+        // as a message to the agent.
+        if let Some(entry) = message
+            .metadata
+            .as_ref()
+            .and_then(|m| m.get(adam_a2a::SCHEDULES_EXTENSION))
+        {
+            let Some(schedules) = &self.schedules else {
+                return Err(BackendError::InvalidParams(
+                    "schedules/v1 is not enabled for this agent".into(),
+                ));
+            };
+            if task_id.is_some() {
+                return Err(BackendError::InvalidParams(
+                    "a schedules/v1 call names no task".into(),
+                ));
+            }
+            return schedules.call(&caller, entry, context_id.as_deref()).await;
+        }
         if self.child_sessions.is_some()
             && let Some(task) = self
                 .submit_child(&caller, &message, task_id.as_deref(), context_id.as_deref())

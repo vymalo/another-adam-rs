@@ -6,7 +6,7 @@
 //! tokens of every call of a task, one entry per provider and model, which an agent keeps in its state
 //! and the A2A server writes on the task when it ends or waits. The counts are [`Usage`]'s, AG-UI's
 //! `TokenUsage` accounting. See
-//! [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0032-usage-per-model-call.md).
+//! [ADR 0032](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0032-usage-per-model-call.md).
 //!
 //! Like every [`RunEvent`](crate::RunEvent) a usage event is best effort and not durable; the totals
 //! are the record.
@@ -65,6 +65,27 @@ pub struct UsageEvent {
     /// asked for none, which is not the same as `none` (a level of its own).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<adam_model::ReasoningEffort>,
+    /// The urgency the call asked for and the mechanism that served it (ADR 0098), when it asked
+    /// for more than an interactive stream. Absent for an interactive call, which is then reported
+    /// as it always was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<CallUrgency>,
+}
+
+/// What a model call asked of the provider's speed and how it was served (ADR 0098), as the
+/// `urgency` member of a `usage/v1` call report.
+///
+/// `asked` and `mechanism` are always said; [`note`](Self::note) is adam's own downgrade note and
+/// is there only when the call ran more immediately, so dearer, than it asked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallUrgency {
+    /// What the call asked for.
+    pub asked: adam_model::Urgency,
+    /// How it was served.
+    pub mechanism: adam_model::Mechanism,
+    /// Why it ran more immediately than asked; `None` when it ran as asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<adam_model::UrgencyNote>,
 }
 
 impl UsageEvent {
@@ -78,6 +99,7 @@ impl UsageEvent {
             usage,
             context_window: None,
             effort: None,
+            urgency: None,
         }
     }
 
@@ -106,6 +128,13 @@ impl UsageEvent {
     #[must_use]
     pub fn with_effort(mut self, effort: adam_model::ReasoningEffort) -> Self {
         self.effort = Some(effort);
+        self
+    }
+
+    /// With the urgency the call asked for and how it was served.
+    #[must_use]
+    pub fn with_urgency(mut self, urgency: CallUrgency) -> Self {
+        self.urgency = Some(urgency);
         self
     }
 }
@@ -151,7 +180,7 @@ impl UsageTotals {
 
     /// Count a call of `model` served by `provider`. The labels are cut to 128 bytes. A provider and
     /// model that would be a 33rd entry is not counted (and logged): the contract keeps 32.
-    pub fn add(&mut self, provider: Option<&str>, model: &str, usage: Usage) {
+    pub fn add(&mut self, provider: Option<&str>, model: &str, mut usage: Usage) {
         let provider = provider.map(|p| cut(p, MAX_USAGE_LABEL_BYTES));
         let model = cut(model, MAX_USAGE_LABEL_BYTES);
         if let Some(entry) = self
@@ -159,7 +188,7 @@ impl UsageTotals {
             .iter_mut()
             .find(|e| e.provider == provider && e.model == model)
         {
-            entry.usage = entry.usage.saturating_add(usage);
+            entry.usage = std::mem::take(&mut entry.usage).saturating_add(usage);
             return;
         }
         if self.0.len() >= MAX_USAGE_TOTALS {
@@ -170,6 +199,8 @@ impl UsageTotals {
             );
             return;
         }
+        // A debit belongs to one call, so a total keeps none.
+        usage.billing_id = None;
         self.0.push(UsageTotal {
             provider,
             model,
@@ -179,13 +210,13 @@ impl UsageTotals {
 
     /// Count the call `event` reports.
     pub fn add_event(&mut self, event: &UsageEvent) {
-        self.add(event.provider.as_deref(), &event.model, event.usage);
+        self.add(event.provider.as_deref(), &event.model, event.usage.clone());
     }
 
     /// Count every call of `other` (a child run's totals, when the child answers).
     pub fn merge(&mut self, other: &UsageTotals) {
         for entry in &other.0 {
-            self.add(entry.provider.as_deref(), &entry.model, entry.usage);
+            self.add(entry.provider.as_deref(), &entry.model, entry.usage.clone());
         }
     }
 }

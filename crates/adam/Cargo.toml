@@ -24,10 +24,12 @@ mcp = ["adam-assembly/mcp", "dep:adam-mcp"]
 # Remote subagents (`adam-assembly/remote`): `a2a:` in a subagent file, with the A2A client, an
 # HTTP client and TLS. On by default; an application that embeds adam (ADR 0047) turns it off.
 remote = ["adam-assembly/remote"]
+# Remote subagents on the compact signed wire (`AgentDef::remote_leaf`), signed with the process's own leaf.
+compact = ["adam-assembly/compact"]
 
 [dependencies]
 adam-agent-fs.workspace = true
-adam-assembly = { path = "../adam-assembly", version = "0.7.0", default-features = false } # x-release-please-version
+adam-assembly = { workspace = true }
 adam-core.workspace = true
 adam-error.workspace = true
 adam-llm-agent = { workspace = true, features = ["schema"] }
@@ -37,7 +39,7 @@ adam-model.workspace = true
 adam-runtime.workspace = true
 
 [dev-dependencies]
-adam-mcp-testkit = { path = "../adam-mcp-testkit" }
+adam-mcp-testkit = { workspace = true }
 schemars = { workspace = true, features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true

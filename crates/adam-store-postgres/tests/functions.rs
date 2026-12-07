@@ -18,12 +18,182 @@ use deadpool_postgres::Pool;
 /// Every function of the store's schema: its name without the table prefix, its identity
 /// arguments as `pg_get_function_identity_arguments` prints them, and a statement that calls it,
 /// `{p}` standing for the prefix. Empty at slices P0 and P1 (P1 adds a column, not a function);
-/// P2 adds the claim, P3 to P7 add theirs.
-const FUNCTIONS: &[(&str, &str, &str)] = &[(
-    "claim_due",
-    "in_agents text[], in_worker text, in_pinned boolean, in_busy uuid[], in_now timestamp with time zone, in_until timestamp with time zone, in_limit bigint",
-    "SELECT * FROM {p}claim_due(ARRAY['nobody'], 'w', false, ARRAY[]::uuid[], now(), now(), 1)",
-)];
+/// P2 adds the claim, P3 the `sched_at` function and the commit, P4 the journal append, P5 the
+/// commit's body (the same function), and the later slices add theirs.
+const FUNCTIONS: &[(&str, &str, &str)] = &[
+    (
+        "sched_at",
+        "in_status text, in_wake_at timestamp with time zone, in_updated_at timestamp with time zone",
+        "SELECT {p}sched_at('runnable', NULL, now())",
+    ),
+    (
+        "claim_due",
+        "in_agents text[], in_worker text, in_pinned boolean, in_busy uuid[], in_now timestamp with time zone, in_until timestamp with time zone, in_limit bigint",
+        "SELECT * FROM {p}claim_due(ARRAY['nobody'], 'w', false, ARRAY[]::uuid[], now(), now(), 1)",
+    ),
+    (
+        "journal_put",
+        "in_run uuid, in_seq bigint, in_name text, in_ok boolean, in_payload jsonb, in_signature text, in_recorded_at timestamp with time zone",
+        // A run that does not exist: the function answers with the foreign key's refusal, which
+        // proves it ran. `SQLSTATE 23503` is checked by the caller below.
+        "DO $$ BEGIN PERFORM * FROM {p}journal_put(gen_random_uuid(), 0, 'n', true, '{}', NULL, now()); EXCEPTION WHEN foreign_key_violation THEN NULL; END $$",
+    ),
+    (
+        "activity",
+        "in_agents text[], in_now timestamp with time zone",
+        "SELECT * FROM {p}activity(ARRAY['nobody'], now())",
+    ),
+    (
+        "blob_stored",
+        "in_digest text",
+        "SELECT {p}blob_stored(repeat('0', 64))",
+    ),
+    (
+        "body_list",
+        "in_run uuid, in_generation uuid",
+        "SELECT * FROM {p}body_list(gen_random_uuid(), gen_random_uuid())",
+    ),
+    (
+        "commit_run",
+        "in_id uuid, in_expected bigint, in_status text, in_state jsonb, in_wake_at timestamp with time zone, in_now timestamp with time zone, in_write_key text, in_head jsonb, in_has_body boolean, in_body_generation uuid, in_writer uuid, in_body_from integer, in_body_idx integer[], in_body_messages jsonb[], in_blobs text[]",
+        "SELECT * FROM {p}commit_run(gen_random_uuid(), 1, 'runnable', '{}', NULL, now(), NULL, NULL, false, NULL, NULL, 0, '{}', '{}', '{}')",
+    ),
+    (
+        "count_runs_exact",
+        "in_agent text, in_statuses text[], in_since timestamp with time zone, in_scope text",
+        "SELECT {p}count_runs_exact('a', NULL, NULL, 'c')",
+    ),
+    (
+        "count_runs_prefix",
+        "in_agent text, in_statuses text[], in_since timestamp with time zone, in_scope text, in_upper text",
+        "SELECT {p}count_runs_prefix('a', NULL, NULL, 'c', 'd')",
+    ),
+    (
+        "create_run",
+        "in_id uuid, in_agent text, in_conversation_id text, in_parent_id uuid, in_status text, in_state jsonb, in_wake_at timestamp with time zone, in_now timestamp with time zone",
+        "SELECT * FROM {p}create_run(gen_random_uuid(), 'a', NULL, NULL, 'runnable', '{}', NULL, now())",
+    ),
+    (
+        "gc_body",
+        "in_run uuid, in_keep uuid, in_before timestamp with time zone",
+        "SELECT {p}gc_body(gen_random_uuid(), gen_random_uuid(), now())",
+    ),
+    (
+        "get_blob",
+        "in_digest text",
+        "SELECT {p}get_blob(repeat('0', 64))",
+    ),
+    (
+        "journal_get",
+        "in_run uuid, in_seq bigint",
+        "SELECT * FROM {p}journal_get(gen_random_uuid(), 0)",
+    ),
+    (
+        "journal_list",
+        "in_run uuid",
+        "SELECT * FROM {p}journal_list(gen_random_uuid())",
+    ),
+    (
+        "lease_until",
+        "in_id uuid",
+        "SELECT {p}lease_until(gen_random_uuid())",
+    ),
+    (
+        "list_runs_exact",
+        "in_agent text, in_statuses text[], in_since timestamp with time zone, in_after_at timestamp with time zone, in_after_id uuid, in_limit bigint, in_scope text",
+        "SELECT * FROM {p}list_runs_exact('a', NULL, NULL, NULL, NULL, 10, 'c')",
+    ),
+    (
+        "list_runs_prefix",
+        "in_agent text, in_statuses text[], in_since timestamp with time zone, in_after_at timestamp with time zone, in_after_id uuid, in_limit bigint, in_scope text, in_upper text",
+        "SELECT * FROM {p}list_runs_prefix('a', NULL, NULL, NULL, NULL, 10, 'c', 'd')",
+    ),
+    (
+        "load_head",
+        "in_id uuid",
+        "SELECT * FROM {p}load_head(gen_random_uuid())",
+    ),
+    (
+        "load_run",
+        "in_id uuid",
+        "SELECT * FROM {p}load_run(gen_random_uuid())",
+    ),
+    (
+        "memory_recall",
+        "in_scope text, in_audience text",
+        "SELECT * FROM {p}memory_recall('s', 'a')",
+    ),
+    (
+        "memory_record",
+        "in_scope text, in_audience text, in_root_cause text, in_remedy text, in_rationale text, in_anchors jsonb, in_sources jsonb, in_review text, in_state text, in_created timestamp with time zone, in_updated timestamp with time zone, in_limit bigint",
+        "SELECT * FROM {p}memory_record('s', 'a', 'rc', 'r', 'why', '[]', '[]', 'rv', 'active', now(), now(), 1)",
+    ),
+    (
+        "memory_retire",
+        "in_scope text, in_audience text, in_root_cause text, in_at timestamp with time zone",
+        "SELECT * FROM {p}memory_retire('s', 'a', 'rc', now())",
+    ),
+    (
+        "open_run",
+        "in_agent text, in_conversation_id text",
+        "SELECT * FROM {p}open_run('a', 'c')",
+    ),
+    (
+        "purge_blobs",
+        "in_before timestamp with time zone, in_limit bigint",
+        "SELECT {p}purge_blobs(now(), 10)",
+    ),
+    (
+        "purge_finished",
+        "in_agent text, in_before timestamp with time zone, in_limit bigint",
+        "SELECT * FROM {p}purge_finished('a', now(), 10)",
+    ),
+    (
+        "push_claim_due",
+        "in_agents text[], in_now timestamp with time zone, in_limit bigint, in_worker text, in_until timestamp with time zone",
+        "SELECT * FROM {p}push_claim_due(ARRAY['a'], now(), 1, 'w', now())",
+    ),
+    (
+        "push_commit",
+        "in_run uuid, in_id text, in_expected bigint, in_state text, in_cursor jsonb, in_attempts integer, in_last_error text, in_next_attempt_at timestamp with time zone, in_now timestamp with time zone",
+        "SELECT * FROM {p}push_commit(gen_random_uuid(), 'i', 1, 'done', '{}', 0, NULL, now(), now())",
+    ),
+    (
+        "push_delete",
+        "in_run uuid, in_id text",
+        "SELECT {p}push_delete(gen_random_uuid(), 'i')",
+    ),
+    (
+        "push_list",
+        "in_run uuid",
+        "SELECT * FROM {p}push_list(gen_random_uuid())",
+    ),
+    (
+        "push_put",
+        "in_run uuid, in_id text, in_agent text, in_owner text, in_config jsonb, in_cursor jsonb, in_now timestamp with time zone",
+        "DO $$ BEGIN PERFORM * FROM {p}push_put(gen_random_uuid(), 'i', 'a', 'o', '{}', '{}', now()); EXCEPTION WHEN foreign_key_violation THEN NULL; END $$",
+    ),
+    (
+        "put_blob",
+        "in_digest text, in_bytes bytea, in_now timestamp with time zone",
+        "SELECT {p}put_blob(repeat('0', 64), '\\x00', now())",
+    ),
+    (
+        "release_lease",
+        "in_id uuid, in_worker text",
+        "SELECT {p}release_lease(gen_random_uuid(), 'w')",
+    ),
+    (
+        "renew_lease",
+        "in_id uuid, in_worker text, in_now timestamp with time zone, in_until timestamp with time zone",
+        "SELECT {p}renew_lease(gen_random_uuid(), 'w', now(), now())",
+    ),
+    (
+        "run_header",
+        "in_id uuid",
+        "SELECT * FROM {p}run_header(gen_random_uuid())",
+    ),
+];
 
 /// A fresh prefix of the test's own, so no other store's functions match it.
 fn prefix(label: &str) -> String {
@@ -70,13 +240,20 @@ fn differences(schema: &BTreeSet<String>, list: &BTreeSet<String>) -> (Vec<Strin
 
 async fn drop_store(pool: &Pool, p: &str) {
     let client = pool.get().await.unwrap();
-    for (name, args, _) in FUNCTIONS {
+    for (name, args, _) in FUNCTIONS.iter().rev() {
         let _ = client
             .batch_execute(&format!("DROP FUNCTION IF EXISTS {p}{name}({args})"))
             .await;
     }
     for table in [
-        "body", "run_blob", "blob", "push", "journal", "runs", "meta",
+        "body",
+        "run_blob",
+        "blob",
+        "push",
+        "journal",
+        "runs",
+        "meta",
+        "memory_lesson",
     ] {
         let _ = client
             .batch_execute(&format!("DROP TABLE IF EXISTS {p}{table} CASCADE"))
@@ -164,7 +341,7 @@ async fn a_version_6_database_gets_the_functions() {
     store.migrate().await.unwrap();
     // Back to version 6: no function, the version row at 6.
     let client = pool.get().await.unwrap();
-    for (name, args, _) in FUNCTIONS {
+    for (name, args, _) in FUNCTIONS.iter().rev() {
         client
             .batch_execute(&format!("DROP FUNCTION {p}{name}({args})"))
             .await
@@ -208,7 +385,7 @@ async fn a_version_8_database_gets_the_claim_function_and_claims() {
         .with_table_prefix(&p)
         .unwrap();
     store.migrate().await.unwrap();
-    for (name, args, _) in FUNCTIONS {
+    for (name, args, _) in FUNCTIONS.iter().rev() {
         support::exec(&pool, &format!("DROP FUNCTION {p}{name}({args})")).await;
     }
     support::exec(

@@ -31,8 +31,9 @@
 //! commands a real coding agent runs) and receives its process id: what a
 //! client must also clean up when it kills the agent.
 
+use adam_cell::Cell;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::schema::v1::*;
@@ -54,7 +55,7 @@ fn scenario() -> String {
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
-    let state = Arc::new(Mutex::new(State::default()));
+    let state = Arc::new(Cell::new(State::default()));
     let cancel = Arc::new(Notify::new());
     let (s_new, s_prompt, c_cancel, c_prompt) = (state.clone(), state, cancel.clone(), cancel);
 
@@ -85,9 +86,9 @@ async fn main() -> Result<(), Error> {
                         .unwrap_or(-32000);
                     return responder.respond_with_error(Error::new(code, "fake session failure"));
                 }
-                if let Ok(mut st) = s_new.lock() {
+                s_new.with(|st| {
                     st.cwd = Some(req.cwd);
-                }
+                });
                 responder.respond(NewSessionResponse::new("sess-1"))
             },
             agent_client_protocol::on_receive_request!(),
@@ -179,15 +180,11 @@ async fn write(cx: &ConnectionTo<Client>, sid: &SessionId, path: &Path, content:
 async fn run_turn(
     req: PromptRequest,
     cx: &ConnectionTo<Client>,
-    state: Arc<Mutex<State>>,
+    state: Arc<Cell<State>>,
     cancel: Arc<Notify>,
 ) -> Result<PromptResponse, Error> {
     let sid = req.session_id.clone();
-    let cwd = state
-        .lock()
-        .ok()
-        .and_then(|s| s.cwd.clone())
-        .unwrap_or_default();
+    let cwd = state.with(|s| s.cwd.clone()).unwrap_or_default();
     match scenario().as_str() {
         "slow" => {
             let cancelled = cancel.notified(); // register before announcing

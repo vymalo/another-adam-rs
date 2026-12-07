@@ -1,0 +1,26 @@
+#!/usr/bin/env sh
+# Refuse a commit that stages Rust code which `cargo fmt --all --check` would change.
+#
+#   git config core.hooksPath .githooks       (once per clone)
+#
+# A commit that stages no *.rs file does not run the check, so it stays instant.
+# Without cargo the check is skipped with a note. git commit --no-verify skips it for one commit.
+set -u
+
+root=$(git rev-parse --show-toplevel) || exit 1
+cd "$root" || exit 1
+
+if ! git diff --cached --name-only --diff-filter=ACMR | grep -q '\.rs$'; then
+  exit 0
+fi
+
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "pre-commit: cargo is not installed, so cargo fmt --all --check was skipped" >&2
+  exit 0
+fi
+
+if ! cargo fmt --all --check; then
+  echo "pre-commit: cargo fmt --all --check failed (Rust code is not formatted, or rustfmt is missing)." >&2
+  echo "pre-commit: run 'cargo fmt --all', stage the result, and commit again." >&2
+  exit 1
+fi

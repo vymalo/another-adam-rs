@@ -19,6 +19,8 @@ use crate::{
 
 /// What an image part becomes: no image bytes are exported.
 pub const IMAGE_PLACEHOLDER: &str = "[image]";
+/// What stands in an export for a file named by id: never the id, the name or the bytes.
+pub const FILE_PLACEHOLDER: &str = "[file]";
 
 /// The system prompt and tools an agent's model is sent, as the export passes them
 /// ([`ToolsSource::Current`]).
@@ -263,7 +265,7 @@ pub(crate) fn head_of(
         updated_at: run.updated_at.to_string(),
         turns: conversation.turns,
         tool_calls: conversation.tool_calls,
-        usage: conversation.usage,
+        usage: conversation.usage.clone(),
         models: models_of(conversation),
         compacted: is_compacted(conversation),
         facets: facets_of(&conversation.messages),
@@ -348,6 +350,23 @@ pub(crate) fn chat_message(message: &Message, options: &ExportOptions) -> ChatMe
                 .filter(|_| options.include_reasoning)
                 .map(|reasoning| options.clean(reasoning)),
         },
+        // A developer message of the names, which is what a Responses model reads in its place
+        // (ADR 0097): it keeps the history's positions, which a sample is cut by.
+        Message::ToolsAdded { tools } => ChatMessage::System {
+            content: format!(
+                "Tools added: {}",
+                tools
+                    .iter()
+                    .map(|tool| tool.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        },
+        // The words a run was given after its first call, as the developer message they were:
+        // it keeps the history's positions, which a sample is cut by (ADR 0097, slice W3b).
+        Message::WordsAdded { text } => ChatMessage::System {
+            content: text.clone(),
+        },
         Message::Tool {
             call_id,
             content,
@@ -367,13 +386,14 @@ pub(crate) fn chat_message(message: &Message, options: &ExportOptions) -> ChatMe
     }
 }
 
-/// The text of a message's parts, an image as [`IMAGE_PLACEHOLDER`].
+/// The text of a message's parts, an image as [`IMAGE_PLACEHOLDER`], a file as [`FILE_PLACEHOLDER`].
 fn text_of(content: &[ContentPart]) -> String {
     content
         .iter()
         .map(|part| match part {
             ContentPart::Text { .. } => part.as_text().to_owned(),
             ContentPart::Image(_) => IMAGE_PLACEHOLDER.to_owned(),
+            ContentPart::File(_) => FILE_PLACEHOLDER.to_owned(),
         })
         .collect()
 }
@@ -441,7 +461,7 @@ mod tests {
 
     fn conversation() -> Conversation {
         Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::user_with_images("look at this", vec![image()]),
                 assistant(
                     "",
@@ -459,7 +479,7 @@ mod tests {
                 ),
                 Message::tool_error("c2", "arguments were not valid JSON"),
                 assistant("done", Vec::new(), None, Some("big")),
-            ],
+            ]),
             turns: 2,
             tool_calls: 2,
             usage: Usage::new(10, 5),

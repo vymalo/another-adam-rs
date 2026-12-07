@@ -1,7 +1,8 @@
 //! [`Runtime`]: starting, feeding, cancelling and observing runs.
 
+use adam_cell::Cell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -358,15 +359,15 @@ pub(crate) struct Inner {
     /// `None`: only polling crosses a process boundary.
     pub notifier: Option<DynNotifier>,
     /// Cancellation tokens of the transitions this runtime is stepping now.
-    pub in_flight: Mutex<HashMap<RunId, CancelToken>>,
+    pub in_flight: Cell<HashMap<RunId, CancelToken>>,
     /// The runs this worker refused because their journal is a newer epoch ([ADR 0076]): kept out
     /// of its claims for a period, so a rollout does not spin on them.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
-    pub skip: Mutex<crate::worker::SkipSet>,
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub skip: Cell<crate::worker::SkipSet>,
     /// The file bytes a view's reader has fetched, bounded and shared by every clone: a poll of a
     /// run whose file was already served does not read the blob again.
-    pub blobs: Mutex<BlobCache>,
+    pub blobs: Cell<BlobCache>,
     /// Observers of the events that follow a commit (ADR 0050, H4); `None`: nobody observes.
     pub observers: Option<Arc<adam_plugin::HookSet>>,
     /// Signs every state this runtime writes and checks every one it reads (ADR 0068 decision 4,
@@ -378,10 +379,7 @@ impl Inner {
     /// Register the token of a transition about to run; the returned guard
     /// removes it again.
     pub fn track(self: &Arc<Self>, run: RunId, token: CancelToken) -> TrackGuard {
-        self.in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(run, token);
+        self.in_flight.with(|state| state.insert(run, token));
         TrackGuard {
             inner: self.clone(),
             run,
@@ -390,12 +388,7 @@ impl Inner {
 
     /// Fire the token of `run` if this runtime is stepping it.
     pub fn fire_cancel(&self, run: RunId) {
-        let token = self
-            .in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&run)
-            .cloned();
+        let token = self.in_flight.read(|state| state.get(&run).cloned());
         if let Some(token) = token {
             token.cancel();
         }
@@ -1030,7 +1023,7 @@ impl Inner {
     /// for every wait on a child. The runtime's own look at a parked child parks it again without
     /// stepping it, and sends nothing: nothing changed.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     pub async fn notify_parent_parked(&self, child: &RunRecord) {
         // A run that is its own parent (a person's session round, ADR 0045) has nobody to tell: a
         // notice delivered to itself would wake it, and its next park would send another, for ever.
@@ -1082,11 +1075,7 @@ pub(crate) struct TrackGuard {
 
 impl Drop for TrackGuard {
     fn drop(&mut self) {
-        self.inner
-            .in_flight
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.run);
+        self.inner.in_flight.with(|state| state.remove(&self.run));
     }
 }
 
@@ -1123,7 +1112,7 @@ impl RuntimeBuilder {
     /// keys are given (release N of decision 11): it is signed at its next commit. One with a signed
     /// turn and no head signature is refused.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[must_use]
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
@@ -1168,6 +1157,11 @@ impl RuntimeBuilder {
         self.register(name, Registered::Starter(Arc::new(StarterOnly(starter))))
     }
 
+    /// Whether an agent or a starter of `name` is registered already.
+    pub fn is_registered(&self, name: &str) -> bool {
+        self.agents.contains_key(name)
+    }
+
     fn register(mut self, name: String, entry: Registered) -> Self {
         if self.agents.insert(name.clone(), entry).is_some() {
             tracing::warn!(agent = %name, "agent registered twice, keeping the last");
@@ -1210,7 +1204,7 @@ impl RuntimeBuilder {
     /// it: no other worker steps it, not even after the owner's lease expired.
     /// Use it when a run's files live on one worker (workspace placements
     /// `affinity` and `isolated`). A run whose owner never returns is stranded;
-    /// see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0002-workspace-placement.md).
+    /// see [ADR 0002](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md).
     /// Set a stable [`worker_id`](Self::worker_id) with it.
     pub fn claim_scope(mut self, scope: ClaimScope) -> Self {
         self.cfg.claim_scope = scope;
@@ -1315,9 +1309,9 @@ impl RuntimeBuilder {
                 sealer: self.turn_keys.map(Sealer::new),
                 cfg: self.cfg,
                 wake: watch::channel(0).0,
-                in_flight: Mutex::default(),
-                skip: Mutex::default(),
-                blobs: Mutex::default(),
+                in_flight: Cell::default(),
+                skip: Cell::default(),
+                blobs: Cell::default(),
             }),
         }
     }
@@ -1387,6 +1381,28 @@ impl Runtime {
     /// Whose runs this runtime's worker claims.
     pub fn claim_scope(&self) -> ClaimScope {
         self.inner.cfg.claim_scope
+    }
+
+    /// The journal epochs the agents this runtime serves replay ([ADR 0076]): the **intersection**
+    /// of what each declares — the newest epoch any of them replays and the oldest any still
+    /// replays — because one image serves them all. A starter, which never replays a run, offers
+    /// the one epoch it writes. `None` when nothing is registered, or when the registrations do not
+    /// intersect: the answer is then unknown, which keeps an old workload rather than retiring it.
+    ///
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub fn epoch_range(&self) -> Option<(u32, u32)> {
+        let mut range: Option<(u32, u32)> = None;
+        for registered in self.inner.agents.values() {
+            let (newest, oldest) = match registered {
+                Registered::Agent(agent) => (agent.replay_epoch(), agent.min_replay_epoch()),
+                Registered::Starter(starter) => (starter.replay_epoch(), starter.replay_epoch()),
+            };
+            range = Some(match range {
+                None => (newest, oldest),
+                Some((replay, min)) => (replay.min(newest), min.max(oldest)),
+            });
+        }
+        range.filter(|(replay, min)| min <= replay)
     }
 
     /// Names of every registration, agents and starters alike, sorted.
@@ -1926,8 +1942,9 @@ impl Runtime {
 
     /// One session of `parent_conversation`, read from its rounds: `None` when `session` is not
     /// the first round of a session of that conversation (an unknown id, another conversation's
-    /// session, a run that merely spells a session's conversation id). The only way to a session
-    /// by its id; the caller needs no agent name, because round 1 says it.
+    /// session, a run that merely spells a session's conversation id), or when it was deleted
+    /// ([`session_deleted`](Self::session_deleted)). The only way to a session by its id; the caller
+    /// needs no agent name, because round 1 says it.
     ///
     /// # Errors
     ///
@@ -1940,6 +1957,54 @@ impl Runtime {
         parent_conversation: &str,
         session: RunId,
     ) -> Result<Option<SessionView>, RuntimeError> {
+        let Some(rounds) = self.session_rounds(parent_conversation, session).await? else {
+            return Ok(None);
+        };
+        Ok(SessionView::from_rounds(
+            session,
+            rounds,
+            self.inner.clock.now(),
+            self.inner.cfg.session_idle_ttl,
+        ))
+    }
+
+    /// Whether `session` of `parent_conversation` was **deleted** ([ADR 0054] decision 10): one of
+    /// its rounds carries the session's tombstone, which is why [`session_view`](Self::session_view)
+    /// answers `None`, exactly as it does for an unknown session. `false` for a session that does
+    /// not exist at all, and for a conversation that is not the session's.
+    ///
+    /// The contract tells the two apart: a request about a deleted session's context or one of its
+    /// rounds is `TaskNotFound`, an unknown context is `InvalidParams`
+    /// (`docs/api/child-sessions-v1.md`, section 7).
+    ///
+    /// # Errors
+    ///
+    /// [`RuntimeError::TooManyRounds`] when the session has more than
+    /// [`MAX_SESSION_ROUNDS_SCANNED`](crate::MAX_SESSION_ROUNDS_SCANNED) rounds, and the store's
+    /// errors.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    #[tracing::instrument(skip(self))]
+    pub async fn session_deleted(
+        &self,
+        parent_conversation: &str,
+        session: RunId,
+    ) -> Result<bool, RuntimeError> {
+        let Some(rounds) = self.session_rounds(parent_conversation, session).await? else {
+            return Ok(false);
+        };
+        Ok(crate::session::rounds_deleted(&rounds))
+    }
+
+    /// The rounds of `session`, in the store's order, or `None` when `session` is not the first
+    /// round of a session of `parent_conversation`. The read [`session_view`](Self::session_view)
+    /// and [`session_deleted`](Self::session_deleted) share, so both agree on which rounds a
+    /// session has.
+    async fn session_rounds(
+        &self,
+        parent_conversation: &str,
+        session: RunId,
+    ) -> Result<Option<Vec<RunRecord>>, RuntimeError> {
         const SCAN_PAGE: usize = 200;
         let Some(first) = self.inner.store.load_run(session).await? else {
             return Ok(None);
@@ -1975,12 +2040,7 @@ impl Runtime {
                 _ => break,
             }
         }
-        Ok(SessionView::from_rounds(
-            session,
-            rounds,
-            self.inner.clock.now(),
-            self.inner.cfg.session_idle_ttl,
-        ))
+        Ok(Some(rounds))
     }
 
     /// The record of a new run. With `prior` (the run continued and its stored agent state) the
@@ -2132,7 +2192,7 @@ impl Runtime {
     /// As [`cancel`](Self::cancel), and [`RuntimeError::Corrupt`] when the round's agent state is
     /// not an object or the header does not encode.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[tracing::instrument(skip(self, session))]
     pub async fn delete_session_round(
         &self,
@@ -2220,13 +2280,7 @@ impl Runtime {
         match &file.source {
             FileSource::Inline(bytes) => Ok(Some(Arc::from(bytes.as_slice()))),
             FileSource::Blob(id) => {
-                if let Some(bytes) = self
-                    .inner
-                    .blobs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get(id)
-                {
+                if let Some(bytes) = self.inner.blobs.with(|state| state.get(id)) {
                     return Ok(Some(bytes));
                 }
                 let Some(bytes) = self.inner.store.get_blob(id).await? else {
@@ -2235,9 +2289,7 @@ impl Runtime {
                 let bytes: Arc<[u8]> = Arc::from(bytes);
                 self.inner
                     .blobs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .put(id.clone(), bytes.clone());
+                    .with(|state| state.put(id.clone(), bytes.clone()));
                 Ok(Some(bytes))
             }
         }

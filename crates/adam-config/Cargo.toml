@@ -1,0 +1,28 @@
+[package]
+name = "adam-config"
+description = "The configuration loader of adam-rs: an optional YAML or JSON file, the environment over it, ${VAR} and ${file:} references for secrets, and one strict, bounded reader (ADR 0099)"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+adam-error.workspace = true
+secrecy.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+jsonschema = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[features]
+# The checks every binary's table must pass (`adam_config::testkit`), for the binaries' tests.
+testkit = ["dep:tempfile", "dep:jsonschema"]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

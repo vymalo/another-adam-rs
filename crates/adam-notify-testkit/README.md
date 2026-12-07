@@ -58,6 +58,17 @@ harness check there (each subscriber sees the event once); it is meaningful for
 adapters that carry events, where an echo would show as a duplicate. The other
 six cases are meaningful as they are.
 
+## The lossy notifier
+
+`LossyNotifier::new(inner)` wraps any `Notifier`; `set(Fault)` changes what it does to every signal published through it,
+for every clone: `Fault::None`, `DropAll`, `Drop { per_mille, seed }` (the same seed drops the same signals),
+`Duplicate(n)` and `Delay(duration)` (published later, in a task of its own). `published()`, `dropped()`, `duplicated()` and
+`delayed()` count what it did, so a test can prove the fault bit. Subscribers are untouched: the signals that pass arrive as
+they do from the inner notifier. It is the tool for Rule 5, a notification is never the truth ([ADR 0095](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0095-the-stronger-tests-check-every-adapter-against-a-model-and-run-on-main-and-fix-tests-branches.md),
+slice T3): `tests/lossy.rs` runs two runtimes over the in-memory store through it and checks that runs still complete,
+once and right, with every signal dropped, half of them dropped, each one duplicated five times and each one late, and that a
+cancel is found by the watch; one case shows that with a 30 s poll and every signal dropped the run does *not* move.
+
 ## Features and environment
 
 No Cargo features. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a failure.
@@ -65,7 +76,8 @@ No Cargo features. `ADAM_TEST_REQUIRE_DB=1` turns a skipped suite into a failure
 ## Tests
 
 `tests/local.rs`: the suite against `LocalNotifier`, always on. The Postgres
-adapter runs it from its own `tests/conformance.rs`.
+adapter runs it from its own `tests/conformance.rs`. `tests/lossy.rs`: six cases of the lossy notifier
+(above), always on, no server.
 
 ## See also
 

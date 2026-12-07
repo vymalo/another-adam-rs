@@ -186,7 +186,6 @@ pub(crate) fn document(card: &AgentCardConfig, flags: Flags, signed: bool) -> Va
         "tags": [
             {"name": "JSON-RPC", "description": "A2A 1.0 over JSON-RPC 2.0: one endpoint, the method in the body. The card lists it first."},
             {"name": "HTTP+JSON", "description": "A2A 1.0 over HTTP+JSON (REST), A2A 1.0 §11. The same handler as JSON-RPC."},
-            {"name": "HTTP+JSON aliases", "description": "Paths of earlier drafts that the SDK still answers. Use the paths above."},
             {"name": "Discovery", "description": "Public: no credential."}
         ],
         "paths": paths,
@@ -465,17 +464,9 @@ fn jsonrpc_operation(card: &AgentCardConfig, flags: Flags, base: &str) -> Value 
     operation
 }
 
-/// An operation id that is unique across the document: the A2A name, and the path for an alias.
+/// An operation id that is unique across the document: the A2A name.
 fn rest_operation_id(route: &RestRoute) -> String {
-    if !route.alias {
-        return route.operation.to_owned();
-    }
-    let path = route
-        .path
-        .replace(['{', '}'], "")
-        .replace(':', "__")
-        .replace(['/', '-'], "_");
-    format!("{}_{}{}", route.operation, route.method.openapi_key(), path)
+    route.operation.to_owned()
 }
 
 fn path_parameter(name: &str, description: &str) -> Value {
@@ -632,18 +623,8 @@ fn rest_operation(route: &RestRoute, card: &AgentCardConfig, flags: Flags, base:
         _ => {}
     }
     parameters.push(extensions_header(card));
-    if route.alias {
-        description = format!(
-            "An alias of an earlier draft that the SDK still answers: use `{}` instead.\n\n{description}",
-            REST_ROUTES
-                .iter()
-                .find(|r| !r.alias && r.operation == route.operation)
-                .map(|r| format!("{} {}", r.method.http(), r.path))
-                .unwrap_or_default()
-        );
-    }
     let mut operation = json!({
-        "tags": [if route.alias { "HTTP+JSON aliases" } else { "HTTP+JSON" }],
+        "tags": ["HTTP+JSON"],
         "operationId": rest_operation_id(route),
         "summary": summary,
         "description": description,
@@ -659,9 +640,6 @@ fn rest_operation(route: &RestRoute, card: &AgentCardConfig, flags: Flags, base:
     });
     if let Some(body) = request_body {
         operation["requestBody"] = body;
-    }
-    if route.alias {
-        operation["deprecated"] = json!(true);
     }
     if flags.bearer {
         operation["responses"]["401"] = unauthorized_response(true);
@@ -1165,6 +1143,8 @@ mod tests {
                 bearer: true,
                 push: false,
                 extended: false,
+                standard: true,
+                signed: false,
             },
             false,
         );

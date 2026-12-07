@@ -5,7 +5,7 @@
       "priority": 1,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "matchesJsonPath": {
@@ -14,7 +14,7 @@
             }
           },
           {
-            "matchesJsonPath": "$.messages[?(@.role == 'tool')]"
+            "matchesJsonPath": "$.input[?(@.type == 'function_call_output')]"
           }
         ]
       },
@@ -24,30 +24,34 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "chatcmpl-assistant-script-tool",
-          "object": "chat.completion",
-          "created": 1700000000,
+          "id": "resp-assistant-script-tool",
+          "object": "response",
+          "created_at": 1700000000,
+          "status": "completed",
           "model": "mock-assistant",
-          "system_fingerprint": "fp_mock",
-          "choices": [
+          "output": [
             {
-              "index": 0,
-              "message": {
-                "role": "assistant",
-                "content": "I looked into it with the tool you gave me. That is all the mock assistant has to say."
-              },
-              "logprobs": null,
-              "finish_reason": "stop"
+              "type": "message",
+              "id": "msg-assistant-script-tool",
+              "status": "completed",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "I looked into it with the tool you gave me. That is all the mock assistant has to say.",
+                  "annotations": []
+                }
+              ]
             }
           ],
           "usage": {
-            "prompt_tokens": 100,
-            "completion_tokens": 20,
+            "input_tokens": 100,
+            "output_tokens": 20,
             "total_tokens": 120,
-            "prompt_tokens_details": {
+            "input_tokens_details": {
               "cached_tokens": 64
             },
-            "completion_tokens_details": {
+            "output_tokens_details": {
               "reasoning_tokens": 5
             }
           }
@@ -59,7 +63,7 @@
       "priority": 2,
       "request": {
         "method": "POST",
-        "urlPathPattern": "(/v1)?/chat/completions",
+        "urlPathPattern": "(/v1)?/responses",
         "bodyPatterns": [
           {
             "matchesJsonPath": {
@@ -75,30 +79,34 @@
           "Content-Type": "application/json"
         },
         "jsonBody": {
-          "id": "chatcmpl-assistant-script-greeting",
-          "object": "chat.completion",
-          "created": 1700000000,
+          "id": "resp-assistant-script-greeting",
+          "object": "response",
+          "created_at": 1700000000,
+          "status": "completed",
           "model": "mock-assistant",
-          "system_fingerprint": "fp_mock",
-          "choices": [
+          "output": [
             {
-              "index": 0,
-              "message": {
-                "role": "assistant",
-                "content": "Hi! I'm {{regexExtract (jsonPath request.body '$.messages[0].content') 'Your name is ([A-Za-z0-9 _-]+)' 'name'}}{{name.0}}. {{regexExtract (jsonPath request.body '$.messages[0].content') 'In one sentence: ([^.]+)' 'summary'}}{{summary.0}}."
-              },
-              "logprobs": null,
-              "finish_reason": "stop"
+              "type": "message",
+              "id": "msg-assistant-script-greeting",
+              "status": "completed",
+              "role": "assistant",
+              "content": [
+                {
+                  "type": "output_text",
+                  "text": "Hi! I'm {{regexExtract (jsonPath request.body '$.instructions') 'Your name is ([A-Za-z0-9 _-]+)' 'name'}}{{name.0}}. {{regexExtract (jsonPath request.body '$.instructions') 'In one sentence: ([^.]+)' 'summary'}}{{summary.0}}.",
+                  "annotations": []
+                }
+              ]
             }
           ],
           "usage": {
-            "prompt_tokens": 100,
-            "completion_tokens": 20,
+            "input_tokens": 100,
+            "output_tokens": 20,
             "total_tokens": 120,
-            "prompt_tokens_details": {
+            "input_tokens_details": {
               "cached_tokens": 64
             },
-            "completion_tokens_details": {
+            "output_tokens_details": {
               "reasoning_tokens": 5
             }
           }

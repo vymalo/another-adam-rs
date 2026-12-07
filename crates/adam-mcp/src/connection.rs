@@ -34,6 +34,8 @@ use url::Url;
 
 use crate::error::Error;
 use crate::redact::Redactor;
+use crate::roots::ExtraRoots;
+use crate::sign::{RequestSigner, SigningClient};
 use crate::text::{MAX_MESSAGE_BYTES, cap_text};
 
 pub(crate) type Service = RunningService<RoleClient, ClientConfig>;
@@ -82,6 +84,10 @@ pub(crate) struct Recipe {
     pub(crate) transport: Transport,
     pub(crate) redactor: Arc<Redactor>,
     pub(crate) connect_timeout: Duration,
+    /// The roots an `https` server is trusted with, beside the default ones (`MCP_CA_FILE`).
+    pub(crate) roots: ExtraRoots,
+    /// Signs every request of an HTTP server's connection (the thread tools of the orchestration layer); `None`: unsigned.
+    pub(crate) signer: Option<Arc<dyn RequestSigner>>,
 }
 
 impl Recipe {
@@ -133,12 +139,17 @@ impl Recipe {
             }
             Transport::Http { url, headers } => {
                 let client = reqwest::Client::builder()
+                    .tls_certs_merge(self.roots.certificates())
                     // A redirect could carry the request, and its headers, somewhere nobody named.
                     .redirect(reqwest::redirect::Policy::none())
                     .connect_timeout(Duration::from_secs(10))
-                    // No connection is kept idle: a stale one is the classic cause of a request
-                    // that fails once after the server restarted.
-                    .pool_max_idle_per_host(0)
+                    // A short idle pool: a connection reused within 30 s skips the handshake, and
+                    // one the server dropped while it sat idle is not reused (reqwest checks it
+                    // before a request), so the failure the empty pool avoided does not come back
+                    // (ANR-1669). The transport still reconnects itself once per call, never
+                    // inside a request, so a tool call is never sent twice behind our back.
+                    .pool_max_idle_per_host(4)
+                    .pool_idle_timeout(Duration::from_secs(30))
                     .user_agent(concat!("adam-mcp/", env!("CARGO_PKG_VERSION")))
                     // No overall timeout: it would cut the response streams (SSE) of a call
                     // that takes a while. Calls have their own timeout.
@@ -147,18 +158,31 @@ impl Recipe {
                         self.connect_error(&format!("cannot build an HTTP client: {e}"))
                     })?;
                 let custom = sensitive_headers(headers);
-                let transport = StreamableHttpClientTransport::with_client(
-                    client,
+                let transport_config =
                     StreamableHttpClientTransportConfig::with_uri(url.to_string())
                         .custom_headers(custom)
                         // We reconnect ourselves, once per call and never inside a request, so a
                         // request is not sent twice behind our back.
-                        .reinit_on_expired_session(false),
-                );
-                config
-                    .serve(transport)
-                    .await
-                    .map_err(|e| self.connect_error(&adam_error::report(&e)))
+                        .reinit_on_expired_session(false);
+                match &self.signer {
+                    Some(signer) => config
+                        .serve(StreamableHttpClientTransport::with_client(
+                            SigningClient {
+                                inner: client,
+                                signer: Arc::clone(signer),
+                            },
+                            transport_config,
+                        ))
+                        .await
+                        .map_err(|e| self.connect_error(&adam_error::report(&e))),
+                    None => config
+                        .serve(StreamableHttpClientTransport::with_client(
+                            client,
+                            transport_config,
+                        ))
+                        .await
+                        .map_err(|e| self.connect_error(&adam_error::report(&e))),
+                }
             }
         }
     }

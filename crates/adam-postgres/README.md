@@ -14,7 +14,7 @@ and `sslkey`, and `sqlx` also accepted aliases (`ssl-mode`, `ssl-root-cert`, `ss
 `ssl-key`), `options[key]` and `statement-cache-capacity`. `PgConfig::parse` strips the TLS keys,
 applies them to a `rustls` connector, folds `options[key]` into `options` and drops the rest with a
 warning, so **every `DATABASE_URL` that worked with `sqlx` keeps working**
-([ADR 0053](../../docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
+([ADR 0053](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0053-sqlite-a-store-service-a-database-per-agent-and-a-static-coder.md),
 decision 1).
 
 ## API
@@ -23,6 +23,7 @@ decision 1).
 |---|---|
 | `PgConfig::parse(url)` | the driver's configuration and the `rustls` connector. Reads `sslrootcert`, `sslcert` and `sslkey` here, so a missing file fails at startup (`Invalid`), not at the first connection |
 | `.pool(max_size)` | a `deadpool-postgres` pool; no connection is opened until the first query |
+| `.pool_with(&PoolSettings)` | the same from the validated settings (max, acquire timeout); `PoolSettings`, `spawn_maintenance` (minimum, idle timeout, lifetime) are in the crate root. The statement timeout is the store's, per transaction: this crate no longer sets it as a start-up option |
 | `.connect()` | one standalone connection, its driver spawned (a `SELECT 1`, a statement) |
 | `.connect_raw()` | one standalone connection **and** its driver, for `LISTEN`/`NOTIFY`: `tokio-postgres`'s `Connection` future ignores asynchronous messages, so a listener polls `MessageDriver::poll_message` itself |
 | `.ping()` | open a connection and run `SELECT 1` |
@@ -72,7 +73,7 @@ connection or an I/O/TLS failure is `Internal`.
 ## adam's own SQLSTATEs
 
 The store's database functions
-([ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
+([ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
 decision 4) refuse with SQLSTATEs of the class `AD`, which PostgreSQL does not use; none ends in
 `000`, which marks a category code. `AdamSqlState` is the one table of them, beside the mapping of
 PostgreSQL's own codes in `classify`; `adam-store-postgres` builds each `StoreError` variant from it.

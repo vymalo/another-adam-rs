@@ -131,7 +131,7 @@ pub(crate) fn locale_into(caller: &Caller, message: &Message, inbound: &mut Inbo
 /// [`RuntimeTaskBackend::with_inbound`](crate::RuntimeTaskBackend::with_inbound).
 ///
 /// The default reading ([`default_inbound`](crate::default_inbound)) joins the text parts and
-/// prints the data parts as JSON; that is right for a message from another agent. A message
+/// writes each data part as a marked `[data <media type>: <JSON>]` line, never as the person's words; that is right for a message from another agent. A message
 /// from a screen carries three more things, all optional extensions the sender detects on the
 /// agent's card (`docs/api/ui-catalog-v2.md`, `docs/api/thread-tools-v1.md` of
 /// `vymalo/another-agentic-system`):
@@ -190,17 +190,20 @@ pub fn vymalo_inbound(message: &Message) -> Result<Inbound, String> {
     for part in &message.parts {
         match &part.content {
             PartContent::Text(text) => chunks.push(typed_text(text)),
+            PartContent::Data(data) if crate::files_in::is_file_ref(part) => {
+                chunks.extend(files.reference(data)?);
+            }
             PartContent::Data(data) if claims_a2ui(part) => {
                 let actions = action_texts(data);
                 if actions.is_empty() && !says_current_version(data) {
                     // Not a 1.0 message at all (an action of another version, ADR 0056 decision 4):
                     // read as any other data part. A 1.0 message that is no action says nothing.
-                    chunks.push(data.to_string());
+                    chunks.push(crate::files_in::data_line(part, data));
                 }
                 chunks.extend(actions);
                 forms.extend(forms_of(data));
             }
-            PartContent::Data(data) => chunks.push(data.to_string()),
+            PartContent::Data(data) => chunks.push(crate::files_in::data_line(part, data)),
             _ => chunks.extend(files.part(part)),
         }
     }
@@ -891,7 +894,7 @@ mod tests {
     }
 
     #[test]
-    fn a_data_part_that_is_not_a2ui_is_json_text_and_text_parts_are_joined() {
+    fn a_data_part_that_is_not_a2ui_is_a_data_line_and_text_parts_are_joined() {
         let m = Message::new(
             Role::User,
             vec![
@@ -902,7 +905,7 @@ mod tests {
         );
         assert_eq!(
             vymalo_inbound(&m).unwrap().payload["text"],
-            "see\n\n{\"a\":1}\n\nthis"
+            "see\n\n[data application/json: {\"a\":1}]\n\nthis"
         );
     }
 
@@ -1336,7 +1339,11 @@ mod tests {
             // Not an action: read as any other data part, its JSON as text, and no form is built.
             let data = action(version);
             let read = vymalo_inbound(&message(data.clone())).unwrap();
-            assert_eq!(read.payload["text"], json!(data.to_string()), "{what}");
+            assert_eq!(
+                read.payload["text"],
+                json!(format!("[data application/a2ui+json: {data}]")),
+                "{what}"
+            );
             assert!(read.payload.get(PAYLOAD_FORM).is_none(), "{what}: a form");
         }
         let mut without = action(json!("1.0"));
@@ -1344,7 +1351,7 @@ mod tests {
         let read = vymalo_inbound(&message(without.clone())).unwrap();
         assert_eq!(
             read.payload["text"],
-            json!(without.to_string()),
+            json!(format!("[data application/a2ui+json: {without}]")),
             "no version"
         );
         assert!(read.payload.get(PAYLOAD_FORM).is_none());
@@ -1394,7 +1401,7 @@ mod tests {
             .unwrap()
             .to_owned();
         assert!(
-            text.starts_with("[{") && text.contains("\"action\""),
+            text.starts_with("[data application/json: [{") && text.contains("\"action\""),
             "{text}"
         );
     }

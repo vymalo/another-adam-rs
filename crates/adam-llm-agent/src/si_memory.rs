@@ -50,6 +50,10 @@ pub struct SiMemoryHandle {
     /// runs read. `None` is L1 alone, which is a working deployment (ADR 0081 decision 11).
     l2: Option<Arc<dyn Memory>>,
     audience: Option<Audience>,
+    /// The attempts this process's runs recorded, for the outcome observer ([`Self::with_outcomes`]).
+    tracker: Arc<crate::si_observer::Tracker>,
+    /// Whether the deployment's check tool reports to an outcome observer.
+    outcomes: bool,
 }
 
 /// How a handle names the caller of one call.
@@ -78,7 +82,30 @@ impl SiMemoryHandle {
             caller: Arc::new(caller),
             l2: None,
             audience: None,
+            tracker: Arc::default(),
+            outcomes: false,
         }
+    }
+
+    /// The same handle with an **outcome observer** (ADR 0081 decision 7): the assembly adds
+    /// [`SiOutcomeObserver`](crate::SiOutcomeObserver) to the root agent's plugins, and a check tool
+    /// that calls [`emit_check_outcome`](crate::emit_check_outcome) stamps the attempts the run
+    /// recorded before it. Without this nothing stamps, and `si_record` tracks nothing.
+    #[must_use]
+    pub fn with_outcomes(mut self) -> Self {
+        self.outcomes = true;
+        self
+    }
+
+    /// The outcome observer, when [`with_outcomes`](Self::with_outcomes) asked for one.
+    #[must_use]
+    pub fn outcome_observer(&self) -> Option<Arc<dyn adam_plugin::Plugin>> {
+        self.outcomes.then(|| {
+            Arc::new(crate::si_observer::SiOutcomeObserver::new(
+                Arc::clone(&self.memory),
+                Arc::clone(&self.tracker),
+            )) as Arc<dyn adam_plugin::Plugin>
+        })
     }
 
     /// The same handle reading the deployment's L2 as well: the lessons of `audience` come back
@@ -140,13 +167,13 @@ impl Tool for SiRecall {
     }
 
     async fn call(&self, ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
-        let problems = match self.handle.memory.recall(&self.handle.scope_for(ctx)) {
+        let problems = match self.handle.memory.recall(&self.handle.scope_for(ctx)).await {
             Ok(problems) => problems,
             Err(error) => return Err(refuse(error)),
         };
         let mut text = render(&problems);
         if let (Some(l2), Some(audience)) = (&self.handle.l2, &self.handle.audience) {
-            match l2.recall(audience) {
+            match l2.recall(audience).await {
                 Ok(lessons) => {
                     text.push_str("\n\n");
                     text.push_str(&render_lessons(&lessons));
@@ -211,9 +238,10 @@ impl Tool for SiRecord {
             Ok(text) => text,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
+        let attempt = AttemptId::for_call(ctx.run_id(), ctx.call_id());
         let draft = AttemptDraft::new(
             root_cause,
-            AttemptId::new(ctx.call_id()),
+            attempt.clone(),
             Provenance::new(ctx.run_id(), ctx.conversation_id().unwrap_or("-")),
         );
         let draft = match optional_text(&args, "remedy") {
@@ -231,16 +259,23 @@ impl Tool for SiRecord {
             Ok(None) => draft,
             Err(why) => return Ok(ToolOutput::error(why)),
         };
-        match self
-            .handle
-            .memory
-            .record(&self.handle.scope_for(ctx), draft)
-        {
-            Ok(problem) => Ok(ToolOutput::text(format!(
-                "recorded: {} now holds {} attempt(s)",
-                problem.root_cause,
-                problem.attempts.len()
-            ))),
+        let scope = self.handle.scope_for(ctx);
+        match self.handle.memory.record(&scope, draft).await {
+            Ok(problem) => {
+                if self.handle.outcomes {
+                    self.handle.tracker.recorded(
+                        &ctx.run_id().to_string(),
+                        ctx.call_id(),
+                        attempt,
+                        scope,
+                    );
+                }
+                Ok(ToolOutput::text(format!(
+                    "recorded: {} now holds {} attempt(s)",
+                    problem.root_cause,
+                    problem.attempts.len()
+                )))
+            }
             Err(error) => Err(refuse(error)),
         }
     }
@@ -370,10 +405,19 @@ mod tests {
         call: &str,
         args: Value,
     ) -> Result<ToolOutput, ToolError> {
+        record_in(handle, &ctx(call), args).await
+    }
+
+    /// `si_record` as one call of the run `ctx` belongs to: two calls with the same `ctx` are a retry.
+    async fn record_in(
+        handle: &SiMemoryHandle,
+        ctx: &ToolCtx,
+        args: Value,
+    ) -> Result<ToolOutput, ToolError> {
         SiRecord {
             handle: handle.clone(),
         }
-        .call(&ctx(call), args)
+        .call(ctx, args)
         .await
     }
 
@@ -445,10 +489,11 @@ mod tests {
     async fn the_same_call_records_one_attempt() {
         let handle = handle(memory());
         let args = json!({ "root_cause": "the lockfile was stale", "remedy": "regenerate it" });
-        record(&handle, "call-1", args.clone())
+        let call = ctx("call-1");
+        record_in(&handle, &call, args.clone())
             .await
             .expect("first");
-        record(&handle, "call-1", args).await.expect("retry");
+        record_in(&handle, &call, args).await.expect("retry");
         let read = SiRecall {
             handle: handle.clone(),
         }
@@ -464,6 +509,35 @@ mod tests {
             read.content.matches("regenerate it").count(),
             1,
             "a retried call writes one attempt: {}",
+            read.content
+        );
+    }
+
+    /// Providers reuse call ids across runs (`call_0`), so the id alone is not the key: the
+    /// run is part of it (ADR 0081 decision 6, `<run>/tool:<call id>`).
+    #[tokio::test]
+    async fn another_runs_attempt_with_the_same_call_id_is_not_dropped() {
+        let handle = handle(memory());
+        let first = ctx("call-1");
+        let second = ctx("call-1");
+        assert_ne!(first.run_id(), second.run_id());
+        let args =
+            |remedy: &str| json!({ "root_cause": "the lockfile was stale", "remedy": remedy });
+        record_in(&handle, &first, args("regenerate it"))
+            .await
+            .expect("first run");
+        record_in(&handle, &second, args("pin the version"))
+            .await
+            .expect("second run");
+        let read = SiRecall {
+            handle: handle.clone(),
+        }
+        .call(&ctx("call-2"), json!({}))
+        .await
+        .expect("a readable memory");
+        assert!(
+            read.content.contains("regenerate it") && read.content.contains("pin the version"),
+            "both runs' attempts are kept: {}",
             read.content
         );
     }
@@ -484,6 +558,7 @@ mod tests {
             )
             .remedy("regenerate the lockfile"),
         )
+        .await
         .expect("a valid lesson");
         let handle = handle(memory()).with_l2(l2, Audience::new("adam-coder"));
         let read = SiRecall { handle }

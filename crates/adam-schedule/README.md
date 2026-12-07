@@ -1,11 +1,11 @@
 # adam-schedule
 
-The schedules of an adam-rs agent folder ([ADR 0060](../../docs/decisions/0060-schedules-are-parked-runs.md)):
+The schedules of an adam-rs agent folder ([ADR 0060](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md)):
 when each one is due, and the ids and conversations of the runs it fires. `adam-agent-fs` reads and checks
 `schedules/<name>.md`; this crate evaluates them, without a clock or a store (every function takes the instants it
 needs), and runs them: the `adam.schedule` agent, and `reconcile`, which reads the store and the runtime's clock.
 
-**Built so far:** slice 3, the evaluation; slice 4, the scheduler agent and `reconcile`; slice 5, `reconcile_store`,
+**Built so far:** the promotion pass's schedule (ADR 0096 slice P2, [below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#the-promotion-pass-as-a-scheduled-run)); slice 3, the evaluation; slice 4, the scheduler agent and `reconcile`; slice 5, `reconcile_store`,
 and slice 6, `reconcile_until_stopped`, the worker component with which `adam-agent` and the coder run a folder's
 schedules; `adam-engine` calls `reconcile` once at `start`, before its worker. After a dev reload, a host reconciles
 with `adam_assembly::LiveAssembly::schedules()`.
@@ -35,33 +35,18 @@ with `adam_assembly::LiveAssembly::schedules()`.
 | `reconcile_store(store, agent, schedules)` | `reconcile` on a runtime of its own over `store`, with only `agent`'s scheduler registered: what a binary's worker component calls at start (`adam-agent`'s `schedules` component). That runtime has no notifier and the system clock: what it starts and cancels reaches the workers at their next poll, and a new scheduler's anchor is this process's time. `ReconcileError` is `Classify`: a schedule that does not evaluate is `Invalid`, the runtime's errors keep their class, so a caller retries what is retryable |
 | `reconcile_until_stopped(store, agent, schedules, stop)` | a binary's `schedules` worker component: `reconcile_store` once at start, a retryable failure (the store not reachable yet) tried again with a backoff of up to a minute, then wait for `stop`; a stop ends it at once, a failure no retry mends is its error (which stops the process). Logs `schedules reconciled` |
 
-## Time
+## Schedules a caller made (`schedules/v1`)
 
-A `cron` whose minute and hour fields are both restricted (neither starts with `*` or `?`) names **times of day**,
-evaluated on civil time in the zone. An interval's skips (to the next hour, to the next day) stop at the zone's next transition and never go back, so a 45-minute change (Pacific/Chatham) or a fall-back across midnight loses no minute and repeats none. A time that a DST change skips fires where jiff's `compatible` puts it: in
-`Europe/Berlin`, 02:30 on the day clocks go forward is 03:30. A time that it repeats fires once, at the earlier
-offset. Any other `cron` is an **interval**, matched on every minute of the instant line: `*/15 2 * * *` fires eight
-times on the day clocks go back and not at all on the day they go forward, as Vixie cron does. An `at` in civil time
-follows the times-of-day rule; an `at` with an offset and an `after` are instants.
+| Item | What |
+|---|---|
+| `OwnedSchedules::new(runtime, agent, OwnedLimits)` | `create(subject, &NewSchedule)`, `list(subject)`, `delete(subject, id)` over a runtime with `SchedulerAgent::new(agent)` registered. A schedule is a scheduler run in `adam.schedule:~<subject>/<id>` (`owned_schedule_conversation_id`), a conversation no `reconcile` lists or cancels; the `id` is its run id. No `Store` method: the runs are the store. `OwnedError` is `Classify` (`Invalid`, `Rejected` at the cap, `NotFound` for another caller's id) |
+| `validate(agent, id, &NewSchedule, &OwnedLimits, now)` | exactly one of `cron`, `at`, `after`; the zone known; `at` after `now`; a `cron` whose next 64 gaps are all at least `min_interval`; an `after` at least that long; a prompt not empty, no NUL, within `max_prompt_bytes` |
+| `Owner { subject, id }` in `SchedulerState` | when set, each firing starts in `owned_firing_conversation_id` = `<subject>:schedule/<id>@<due>` through `RunStarter::start_owned_firing`: a task of that caller (`adam-a2a-runtime` reads `<subject>:<context>` as ownership). A folder schedule has none and fires unowned as before |
 
-## Tests
+## More
 
-`cargo test -p adam-schedule`:
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md):
 
-* `tests/due.rs` covers DST in `Europe/Berlin` (a skipped and a repeated time of day, an interval through both), UTC
-  and a half-hour zone, the day rule, a date eight years ahead, the one-shots and their anchor, missed due times and
-  the cap, the refusals, and what the hash covers.
-* `tests/scheduler.rs`, on the memory store with a `ManualClock` and a real worker: an `after` that fires once,
-  records its trigger and ends, and is kept (not fired again) a day later; a five-hour outage that fires one with
-  `missed: 4` on a new process; two processes that start one scheduler and fire each of three hours once (the
-  scheduler's own state agrees); removed, changed and changed back (three runs, one open, the reasons); removed and
-  added back unchanged; a past `at` that fires late, once; a refused firing recorded while the schedule goes on; a
-  firing the store fails, tried again after `FIRE_RETRY` and fired once (`FaultyStore`); a bad schedule that changes
-  nothing and another agent's scheduler left open; a message that wakes a scheduler, is read, and fires nothing.
-* `tests/scheduler.rs` also: `reconcile_store` starting schedulers another runtime steps (and, given none, keeping a
-  fired one-shot); two agents on one store, each process stepping its own schedulers and every firing reaching its own
-  agent.
-* Unit tests in `src/reconcile.rs`: a start refused as busy over a stale listing reads again and keeps the other
-  process's scheduler; the open run decides over a finished one that looks newer.
-* Unit tests in `src/ids.rs` cover the conversations, the trigger read back, and the fired id (stable, distinct,
-  pinned).
+- [The promotion pass as a scheduled run](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#the-promotion-pass-as-a-scheduled-run)
+- [Time](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#time)
+- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-schedule/README.md#tests)

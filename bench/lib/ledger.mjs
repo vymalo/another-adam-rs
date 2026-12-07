@@ -350,12 +350,18 @@ export function foldRecords(records) {
           ...(rec.prompt !== undefined ? { prompt: rec.prompt } : {}),
           ...(Number.isInteger(rec.bytes) ? { bytes: rec.bytes } : {}),
           ...(rec.effort !== undefined ? { effort: rec.effort } : {}),
+          ...(typeof rec.mechanism === 'string' ? { mechanism: rec.mechanism } : {}),
+          // The wire (chat, responses, anthropic) the call spoke; a ledger from before ADR 0097 W7 has none: `not recorded` in the report.
+          ...(typeof rec.wire === 'string' ? { wire: rec.wire } : {}),
+          ...(typeof rec.urgency === 'string' ? { urgency: rec.urgency } : {}),
+          ...(rec.note && typeof rec.note === 'object' ? { note: rec.note } : {}),
         });
       } else if (rec.phase === 'settled' || rec.phase === 'failed') {
         a.calls.set(key, {
           ...prior,
           costMicro: rec.costMicro ?? 0,
           endedAt: rec.t,
+          ...(rec.usage && typeof rec.usage === 'object' ? { usage: rec.usage } : {}),
           ...(Number.isInteger(rec.toolCalls) ? { toolCalls: rec.toolCalls } : {}),
           ...(Array.isArray(rec.toolNames) ? { toolNames: rec.toolNames } : {}),
         });

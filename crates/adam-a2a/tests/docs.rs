@@ -356,7 +356,7 @@ async fn every_http_json_route_is_documented_and_the_reverse() {
     let server = TestServer::start(Setup::default()).await;
     let doc = document(&server).await;
     let operations = rest_operations(&doc);
-    assert_eq!(operations.len(), 22, "{operations:?}");
+    assert_eq!(operations.len(), 11, "{operations:?}");
 
     // Every documented operation is routed: the router answers it (a handler's 404 carries an A2A
     // error body; the router's has none) and never with 405.

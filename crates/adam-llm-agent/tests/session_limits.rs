@@ -10,8 +10,9 @@
 //! The runs here start a round the way the A2A front does: a first message that carries a header.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -30,7 +31,7 @@ use serde_json::{Value, json};
 struct Probe {
     running: AtomicUsize,
     most: AtomicUsize,
-    started: Mutex<Vec<String>>,
+    started: Cell<Vec<String>>,
 }
 
 #[async_trait]
@@ -48,7 +49,8 @@ impl Tool for Probe {
     }
 
     async fn call(&self, ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
-        self.started.lock().unwrap().push(ctx.call_id().to_owned());
+        self.started
+            .with(|state| state.push(ctx.call_id().to_owned()));
         let now = self.running.fetch_add(1, SeqCst) + 1;
         self.most.fetch_max(now, SeqCst);
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -128,7 +130,7 @@ impl Rig {
         let probe = Arc::new(Probe {
             running: AtomicUsize::new(0),
             most: AtomicUsize::new(0),
-            started: Mutex::default(),
+            started: Cell::default(),
         });
         let agent = LlmAgent::builder("llm", mock.clone(), "test-model")
             .limits(limits)
@@ -354,7 +356,7 @@ async fn max_tool_calls_of_the_header_refuses_a_turn_that_would_go_over_it() {
     rig.mock.push_text("closing words");
     let (requests, state) = rig.round(Some(json!({"maxToolCalls": 1}))).await;
     assert!(
-        rig.probe.started.lock().unwrap().is_empty(),
+        rig.probe.started.read(|state| state.is_empty()),
         "none of the turn's calls ran"
     );
     let texts = tool_texts(&state);
@@ -369,7 +371,7 @@ async fn max_tool_calls_of_the_header_refuses_a_turn_that_would_go_over_it() {
     rig.mock.push_tool_calls(vec![probe_call("c1")]);
     rig.mock.push_text("done");
     rig.round(Some(json!({"maxToolCalls": 1}))).await;
-    assert_eq!(rig.probe.started.lock().unwrap().len(), 1);
+    assert_eq!(rig.probe.started.read(|state| state.len()), 1);
 }
 
 // ---------------------------------------------------------------------------

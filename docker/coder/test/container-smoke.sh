@@ -1,7 +1,8 @@
 #!/bin/sh
 # Container smoke test of the coder image: it starts as uid 10001 under tini
 # with the tools on PATH, serves A2A with fail-closed auth, takes a task to
-# completed against a stub model, and exits 0 on SIGTERM within 15 s.
+# completed against a stub model, and exits 0 on SIGTERM within 15 s. It starts the coder twice: with the defaults
+# (no standard A2A binding, no docs) and with A2A_BINDINGS=standard and A2A_DOCS=true (ADR 0108).
 #
 #   container-smoke.sh <image>
 #
@@ -61,25 +62,37 @@ until curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$mcp_port/"; do
   if [ "$waited" -ge 30 ]; then echo "the GitHub MCP server does not listen on $mcp_port"; docker logs "$mcp_name" 2>&1 | tail -n 20; exit 1; fi
   sleep 1
 done
-docker run -d --name "$name" --network host \
-  -e DATABASE_URL="$database_url" \
-  -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
-  -e MODEL_API_KEY=smoke-key \
-  -e MODEL=fake-model \
-  -e GITHUB_TOKEN=smoke-github-token \
-  -e A2A_BEARER_TOKENS="$token" \
-  -e PUBLIC_URL="http://127.0.0.1:$coder_port/" \
-  -e LISTEN_ADDR="127.0.0.1:$coder_port" \
-  "$image" >/dev/null
+# The image's defaults first, then the same image with the standard bindings and the docs opted in (ADR 0108).
+start() { # start [extra docker run args...]
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker run -d --name "$name" --network host \
+    -e ADAM_PROFILE=coder \
+    -e DATABASE_URL="$database_url" \
+    -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
+    -e MODEL_API_KEY=smoke-key \
+    -e MODEL=fake-model \
+    -e MODEL_WIRE="${MODEL_WIRE:-responses}" \
+    -e GITHUB_TOKEN=smoke-github-token \
+    -e A2A_BEARER_TOKENS="$token" \
+    -e PUBLIC_URL="http://127.0.0.1:$coder_port/" \
+    -e LISTEN_ADDR="127.0.0.1:$coder_port" \
+    "$@" \
+    "$image" >/dev/null
+}
 
-# Liveness, the card, 401 without a token, and a task that the stub model answers.
-sh "$here/http-smoke.sh" "http://127.0.0.1:$coder_port" "$token" || fail=1
+# The defaults: the liveness, the card with no standard interface, no standard binding and no docs.
+start
+EXPECT_STANDARD=false sh "$here/http-smoke.sh" "http://127.0.0.1:$coder_port" "$token" || fail=1
+
+# Opted in (A2A_STANDARD, A2A_DOCS): both bindings, the docs, fail-closed auth, and a task that the stub model answers.
+start -e A2A_BINDINGS=standard -e A2A_DOCS=true
+EXPECT_STANDARD=true sh "$here/http-smoke.sh" "http://127.0.0.1:$coder_port" "$token" || fail=1
 
 # The runtime user and the tools the agent shells out to.
 uid=$(docker exec "$name" id -u)
 if [ "$uid" = 10001 ]; then ok "runs as uid 10001"; else bad "runs as uid $uid, want 10001"; fi
-if docker exec "$name" bash -lc 'git --version && opencode --version && github-mcp-server --version && command -v tini adam-coder' >/dev/null; then
-  ok "git, opencode, github-mcp-server, tini and adam-coder are on PATH in a login shell"
+if docker exec "$name" bash -lc 'git --version && opencode --version && github-mcp-server --version && command -v tini adam-agent' >/dev/null; then
+  ok "git, opencode, github-mcp-server, tini and adam-agent are on PATH in a login shell"
 else
   bad "a tool is missing from PATH in a login shell"
 fi
@@ -92,7 +105,7 @@ else
 fi
 # ADR 0052: the image carries no devcontainer CLI and no container engine's client, and nothing
 # needs them: the coder runs a repository's commands in this container or in a run pod.
-for binary in adam-coder adam-agent adam-kube-exec adam-egress run-signer adam-git-sandbox adam-git github-mcp-server; do
+for binary in adam-agent adam-kube-exec adam-egress adam-git-sandbox adam-git github-mcp-server; do
   if docker exec "$name" test -x "/usr/local/bin/$binary"; then
     ok "$binary is in /usr/local/bin"
   else

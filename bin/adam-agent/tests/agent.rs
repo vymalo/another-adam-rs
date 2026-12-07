@@ -72,6 +72,10 @@ fn worker(model: DynModel, mcp: McpPolicy) -> WorkerParts<'static> {
         step_io: adam_llm_agent::StepIo::default(),
         max_parallel: 10,
         parking: adam_llm_agent::ModelParking::default(),
+        switch_confirm: adam_model::SwitchConfirm::default(),
+        urgency: adam_model::UrgencyPolicy::default(),
+        inline_upload_threshold: adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES,
+        max_access_tier: adam_a2a::AccessTier::Auto,
     }
 }
 
@@ -542,6 +546,51 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
     worker.stop().await;
 }
 
+/// `share_text` (a text file the agent gives the person, by reference over the `uploads/v1`
+/// threshold) is not one of the lean default tools: it is offered only when a folder's `tools:` names
+/// it, and the others are unchanged.
+#[tokio::test]
+async fn share_text_is_offered_only_when_a_folder_names_it() {
+    for (tools, expected) in [
+        (
+            "tools: [ask_user, share_text]\nlimits:",
+            vec!["ask_user", "share_text"],
+        ),
+        // `*` is every default tool, which does not include it.
+        (
+            "tools: \"*\"\nlimits:",
+            vec![
+                "ask_user",
+                "show",
+                "ui_catalog",
+                "plan_work",
+                "plan_check",
+                "plan_add",
+            ],
+        ),
+    ] {
+        let folder = chat();
+        edit_instructions(&folder, |t| t.replacen("limits:", tools, 1));
+        let mock = Arc::new(MockModel::new());
+        mock.push_text("Hi.");
+        let model: DynModel = mock.clone();
+        let store = self::store();
+        let agents = build(def_of(&folder), None, Some(worker_parts(model)))
+            .await
+            .unwrap();
+        let service = service_over(agents, &store);
+        let worker = Worker::start(&service);
+        ask(&service, "hi").await;
+        let offered: Vec<String> = mock.requests()[0]
+            .tools
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(offered, expected, "{tools}");
+        worker.stop().await;
+    }
+}
+
 /// A subscription taken after the run finished starts with the snapshot of the task, already final,
 /// and ends with it: that is what a streaming client sees when the worker wins the race against the
 /// subscription (a worker in the same process answers a scripted model in milliseconds, and on a loaded
@@ -824,6 +873,96 @@ async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
         other => panic!("{other:?}"),
     }
     worker.stop().await;
+}
+
+/// `access-tier/v1` (parity issue #274): a folder agent keeps to the tier a message names. The MCP
+/// server's `echo` is no reading name, so it needs `auto`: under `plan` the call is refused with the
+/// reason as its result and never reaches the server, and under `auto` (what a message that names
+/// none works under) it runs.
+#[tokio::test]
+async fn a_folder_agent_keeps_to_the_access_tier_of_the_message() {
+    use adam_a2a::{ACCESS_TIER_EXTENSION, AccessTier, AccessTiers};
+    let activated = || Caller::new("token-0").with_extensions([ACCESS_TIER_EXTENSION]);
+    let naming = |text: &str, tier: Option<&str>| {
+        let mut message = user(text);
+        if let Some(tier) = tier {
+            message.metadata = Some(
+                [(ACCESS_TIER_EXTENSION.to_owned(), json!({ "tier": tier }))]
+                    .into_iter()
+                    .collect(),
+            );
+        }
+        message
+    };
+    // The agent's cap, the tier the message names, whether the tool ran, and what the model read.
+    for (cap, named, runs) in [
+        (AccessTier::Auto, Some("plan"), false),
+        (AccessTier::Auto, Some("edits"), false),
+        (AccessTier::Auto, Some("auto"), true),
+        (AccessTier::Auto, None, true),
+        // The cap is what a message that names none works under, when it is lower than `auto`.
+        (AccessTier::Edits, None, false),
+    ] {
+        let server = TestHttpServer::start(Some(MCP_TOKEN)).await;
+        let folder = chat();
+        write_mcp_json(&folder, &server.url());
+        let mock = Arc::new(MockModel::new());
+        mock.push_tool_calls(vec![ToolCall {
+            id: "m1".into(),
+            name: "test__echo".into(),
+            arguments: json!({"text": "ping"}),
+            ..Default::default()
+        }])
+        .push_text("done");
+        let model: DynModel = mock.clone();
+        let parts = WorkerParts {
+            max_access_tier: cap,
+            ..worker_parts(model)
+        };
+        let agents = build(def_with_env(&folder, None), None, Some(parts))
+            .await
+            .expect("the folder assembles")
+            .access_tiers(AccessTiers::up_to(cap, AccessTier::Auto));
+        let store = store();
+        let service = service_over(agents, &store);
+        let worker = Worker::start(&service);
+        let task = service
+            .backend
+            .submit(
+                // A message that names no tier does not activate the extension.
+                if named.is_some() {
+                    activated()
+                } else {
+                    alice()
+                },
+                naming("echo ping", named),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        wait_for(&service, &task.id, TaskState::Completed).await;
+        assert_eq!(
+            server.calls(),
+            usize::from(runs),
+            "cap {cap}, message {named:?}: the tool ran or was refused"
+        );
+        let requests = mock.requests();
+        match requests[1].messages.last().unwrap() {
+            adam_model::Message::Tool {
+                content, is_error, ..
+            } if !runs => {
+                assert!(*is_error, "{content}");
+                assert!(
+                    content.contains("`test__echo` needs the auto access tier"),
+                    "{content}"
+                );
+            }
+            adam_model::Message::Tool { content, .. } => assert_eq!(content, "ping"),
+            other => panic!("{other:?}"),
+        }
+        worker.stop().await;
+    }
 }
 
 /// A server whose `mcp.json` entry says `files: true` (a headless browser's screenshot tool, say):
@@ -1467,8 +1606,9 @@ async fn on_a_screen_without_cards_or_a_catalog_the_researcher_answers_in_words_
 
 // --------------------------------------------------------------------------- subagents
 
-/// The subagents of a folder are registered beside the agent: the model calls the subagent's tool,
-/// a child run answers with its own prompt, and the agent goes on with the child's text.
+/// The subagents of a folder are registered beside the agent: the model starts one with
+/// `subagent_start` and waits (ADR 0089 slice C4: no tool is named after a subagent), a child run
+/// answers with its own prompt, and the agent goes on with the child's text.
 #[tokio::test]
 async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
     let folder = chat();
@@ -1481,8 +1621,9 @@ async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![ToolCall {
         id: "c1".into(),
-        name: "reviewer".into(),
-        arguments: json!({"message": "review this"}),
+        name: "subagent_start".into(),
+        arguments: json!({"agent": "reviewer", "description": "review", "prompt": "review this",
+                          "mode": "one_shot", "wait": true}),
         ..Default::default()
     }])
     .push_text("LGTM, nothing to fix.")
@@ -1510,7 +1651,6 @@ async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
             "plan_work",
             "plan_check",
             "plan_add",
-            "reviewer",
             "subagent_start",
             "subagent_send",
             "subagent_read",
@@ -1529,9 +1669,10 @@ async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
         adam_model::Message::Tool {
             call_id, content, ..
         } => {
-            assert_eq!(
-                (call_id.as_str(), content.as_str()),
-                ("c1", "LGTM, nothing to fix.")
+            assert_eq!(call_id, "c1");
+            assert!(
+                content.contains("report: done") && content.contains("LGTM, nothing to fix."),
+                "{content}"
             );
         }
         other => panic!("{other:?}"),
@@ -1652,13 +1793,24 @@ async fn each_failure_maps_to_the_exit_code_of_its_cause() {
     // A model gateway that is not a URL.
     let model = adam_service::ModelConfig {
         base_url: "not a url".into(),
+        wire: adam_model::Wire::Responses,
+        anthropic_auth: adam_service::AnthropicAuth::ApiKey,
+        anthropic_version: adam_service::ANTHROPIC_VERSION.into(),
         api_key: String::new().into(),
         device_grant: None,
         injected_run: false,
+        leaf_signed: false,
+        signing: None,
         ca_roots: None,
-        turn_keys: None,
-        run_cert: None,
         park_limit: std::time::Duration::from_secs(24 * 60 * 60),
+        switch_confirm: adam_model::SwitchConfirm::default(),
+        urgency: adam_model::UrgencyPolicy::default(),
+        background_window: None,
+        batch: false,
+        service_tier: None,
+        tier_budget: None,
+        provider: None,
+        peak_hours: None,
         alias: "m".into(),
         model_aliases_file: None,
         profiles: Default::default(),

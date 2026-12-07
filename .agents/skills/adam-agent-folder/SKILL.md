@@ -43,6 +43,11 @@ before you rely on a detail here.
      `si_memory:` (`off`, `on`, or a map of `recall`, `record`, `preload_kib`, `scopes`: the agent's
      self-improvement memory, ADR 0081; the deployment's `SI_MEMORY=off` beats it, an unknown or secret-looking
      option is a load error, and `memory:` is a different, ignored key),
+     `urgency:` (`interactive`, `deferred` or `bulk`: how long this agent's model calls may wait **when nobody waits for the
+     run**, a firing of one of its `schedules/`, whose default is `deferred`; it never defers a person's turn, so a chat agent
+     that says `bulk` still streams; the deployment's `MODEL_URGENCY_CEILING` caps it and `MODEL_BACKGROUND_WINDOW` decides
+     whether the client can defer at all, else the call runs as a chat turn does with a log line; another word is exit 78; a
+     subagent takes its parent's; ADR 0098 slice D10),
      `reasoning_effort:` (one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`) and
      `model_preset:` (a name in `MODEL_ALIASES_FILE`'s `presets`): the level this agent asks for and
      the preset it starts from. The effort resolves folder, its preset, the model's profile, then the
@@ -75,34 +80,38 @@ before you rely on a detail here.
      78: `adam-plugin`'s `Audit` (one JSON line per observed event) and the `adam-hooks/1` program
      adapter (`adam-hook-exec`) are for a host that registers them. `hooks:` stays an ignored key.
 3. **Body**: the system prompt. Optional `skills/<name>/SKILL.md` (Agent Skills format, loaded on
-   demand by `load_skill` and `read_skill_file`, which take a plain string name and page; a folder with no `skills:` has all of them, `skills: []` none) and `subagents/` (each one tool of the parent, a
-   child run with only the tools it lists and never `ask_user`; registered as `<name>/<subagent>`).
+   demand by `load_skill` and `read_skill_file`, which take a plain string name and page; a folder with no `skills:` has all of them, `skills: []` none) and `subagents/` (each a child run with only the tools it lists,
+   registered as `<name>/<subagent>`). **A subagent is no tool** (ADR 0089 slice C4): an agent with subagents gets the
+   six session tools, and the instructions tell the model to use `subagent_start` (`agent`, `description`, `prompt`,
+   `wait: true` to have the answer as the result). A `tools:` that names a subagent, the agent's or a mode's, is exit 78
+   with a message naming `subagent_start`; a mode that lists `subagent_*` keeps them.
    A subagent file may set `session:` (`mode`: `one_shot`, `sealed` or `open`; `wait`: `true` or `false`): what a
    `subagent_start` that names none gets, and `mode` is also the widest a call may ask (a call only narrows it; asking
    wider is an error result naming both). Another key or word is exit 78; on the root it is a warning and ignored
    (ADR 0089 slice C3; `docs/reference/agent-files.md`).
-   A root with subagents also gets the five session tools (`subagent_start` .. `subagent_list`) and a fixed *Child sessions* section at the end of its prompt, after the skills catalog (the tools, the helpers sorted, what `config` takes): do not write a paragraph about them in the instructions.
+   A root with subagents also gets the six session tools (`subagent_start` .. `subagent_list`) and a fixed *Child sessions* section at the end of its prompt, after the skills catalog (the tools, the helpers sorted, what `config` takes): do not write a paragraph about them in the instructions.
    A subagent file with `a2a: <agent-card URL>` is a **remote subagent** (another A2A agent): render the URL into
    the file, and give its token through `auth: bearer:VAR` (a variable of the process, from a Secret; unset is exit
    78). Plain `http` to a service of the same cluster needs `A2A_ALLOW_INSECURE_REMOTES=true` on `adam-agent`, and
    then the bearer crosses the pod network in clear text: add a NetworkPolicy or mesh mTLS. A
-   remote under a subagent's directory (`subagents/researcher/subagents/browser.md`) is that subagent's tool.
-   `files: true` in a remote's file shares the file parts of its answer (a browser's screenshot) as files of the
-   calling run; without it they are described and dropped. A subagent's files never reach the person.
+   remote under a subagent's directory (`subagents/researcher/subagents/browser.md`) is that subagent's (it gets the
+   session tools). A file in a remote's answer (a browser's screenshot) is described in a line and dropped; `files: true`
+   has no effect since C4 (a warning). A subagent's files never reach the person.
    Optional `commands/<name>.md` are prompt templates the agent serves (`description`, `argument-hint`, a body with `$ARGUMENTS` and `$1` to `$9`; at most 50, `$$` is a literal `$`, never executed, any `!` right before a backtick is refused; a file is `*.md`, regular, at most 40 KiB): the card lists them (`commands/v1`) and a message `/name arguments` or its metadata invokes one; a subagent's `commands/` is ignored.
    Optional `modes/<name>.md` are the modes a person picks **for one message** (`title`, `description`, `default: true` on exactly one, `tools:` — an allowlist over the agent's own, absent: no narrowing — and a body added to the instructions while it is in force; at most 16; a name the agent does not have is left out with a warning, a pattern that matches nothing is exit 78, and a `permission:` key is **refused** until ADR 0039 decision 4 is built). The card lists them (`agent-mode/v1`: `params {modes: [{name, title, description}], default}`) and a message that activates the extension names one (`metadata[URI] = {"mode": ..}`); an unknown one is refused as `mode_not_offered` before anything runs, and the choice holds until another message names another. **A mode only narrows**: the access tier still caps every tool it allows, and a mode can neither raise the tier nor offer a tool the agent does not have. A subagent starts in its parent's mode. A folder with no `modes/` lists no extension and works as before (ADR 0039 decision 3; the client side is `adam-a2a-extensions`).
+   **Access tier and uploads (`chat` profile):** the card lists `access-tier/v1` up to `MAX_ACCESS_TIER` (the deployment's cap, default `auto`; there is no per-folder key) and every tool keeps to the tier of the message: the file tools that write need `edits`, a tool of an MCP server is `plan` only when its name starts with a reading word (`get_`, `list_`, `search_`, `read_`), anything else needs `auto`, so an agent whose useful tools are named `create_*` is refused under `plan` and `edits`. `uploads/v1` is on the card too; its inline threshold is `limits.max_inline_upload_bytes` (the file's key wins over `UPLOADS_INLINE_MAX_BYTES`), but a folder agent has no tool that sends a file by reference yet, and an MCP `files: true` result stays inline.
    `references:` in the frontmatter of the root `instructions.md` (a list of `name`, `url`, optional `branch`, `description`;
    at most 16; no credentials in the `url`) names repositories the **coder** may read beside the one it works on and never
    write; a deployment adds more with `ADAM_REFERENCES_FILE` (a name both declare is exit 78) and `adam-agent` has no
    workspace to read them in. A subagent's `references:` is ignored.
-   Formats: `docs/reference/agent-files.md`; the short version is `docs/guides/write-an-agent.md`.
+   Formats: `docs/reference/agent-files.md`; the short version is `docs/how-to/write-an-agent.md`.
 4. **Built-in tools** the agent has without writing any: `ask_user`, `show`, `ui_catalog` and the plan,
    `plan_work`, `plan_check`, `plan_add` (`crates/adam-ui/README.md`; a checklist of at most 50 items kept in the
    conversation's state: tell the agent to plan work of three or more steps; a folder with `tools:` must list `plan_*`
    to keep it; a subagent has no plan). Everything else comes from the folder, mainly MCP. Tell the agent in its
    instructions to offer options with `ask_user` and `choices` (a `title`, a `description` of why it asks,
    options that each have a `label` and a `description`) and never as a list in its reply: a prose list gets
-   answers like "yes, add that" that cannot be told apart (`docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md`).
+   answers like "yes, add that" that cannot be told apart (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0035-questions-carry-a-title-a-description-and-typed-options.md`).
 5. **MCP servers**: `agent/mcp.json` with `{"mcpServers": {...}}`; tools are named
    `<server>__<tool>`, `tools` in a server entry is the allow-list. Credentials go in `headers`
    as `${VAR}` (unset without default: exit 78 naming the variable). What kinds of server are
@@ -137,8 +146,12 @@ before you rely on a detail here.
      inline by its file name (tell an agent that shows images to use the file's name, never a path) and its
      SHA-256, which names it as the picture of an `ask_user` option and in a `show` `Image` block.
      At most 4 MiB a file, 6 MiB a run; a subagent's
-     files stay on its own run. Without the key a file is described and dropped. Rules:
-     `crates/adam-mcp/README.md` ("Files"), `docs/decisions/0033-files-from-mcp-results-are-shared-files.md`.
+     files stay on its own run. Without the key a file is described and dropped. Over the inline threshold
+     (`limits.max_inline_upload_bytes`, else `UPLOADS_INLINE_MAX_BYTES`, else 10 MiB) a file goes **by reference** to the
+     conversation's file store (`uploads/v1`, up to 256 MiB) when the person's message activated it; otherwise it is
+     refused, never inlined. To give the person a text file the agent wrote (or a long result it kept), put `share_text`
+     in `tools:` (opt-in: it is not a default tool; `name` and `content` or `output_id`). Rules:
+     `crates/adam-mcp/README.md` ("Files"), `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md`.
    * Pictures for the model are the **deployment's** word, not a key of `mcp.json`: with
      `MODEL_INPUT_MODALITIES=text,image` and `mcp` in `MODEL_IMAGE_SOURCES` (default `person,workspace`: a server's
      call can carry credentials, and an image is never scrubbed) an image block of a result is also offered to the
@@ -173,6 +186,12 @@ before you rely on a detail here.
    Pin the image by `sha-<7>` tag and digest (`adam-upgrade`). `A2A_BEARER_TOKENS` and `PUBLIC_URL`
    are required by roles that serve A2A (fail closed: no token, no server); `MODEL_*` by
    roles that run workers. All variables: "Configuration" in `bin/adam-agent/README.md`.
+   **Settings can also be a file** (ADR 0099): `--config <path>`, else `ADAM_CONFIG`, else `/etc/adam/adam.yaml` when it
+   exists, a YAML or JSON file whose keys are the variables in dotted snake_case (`MODEL_BASE_URL` is `model.base_url`).
+   The environment beats the file, a secret is written `${VAR}` or `${file:/path}` and never as a literal, and an unknown key
+   is exit 78. The file configures the process (database, model, limits); the folder still configures the agent, and
+   nothing in the folder reads the file. See what is in force with `adam-agent config print --sources`, and validate with
+   `adam-agent config check` (exit 0 or 78). `config print --emit-file` writes a file from the current environment.
 7. **In a compose stack**, copy the service `agent` of `compose.yaml` in the repository (profile
    `app`: the folder mounted at `/etc/adam/agent`, `AGENT_FOLDER` to choose it, port from
    `AGENT_PORT`, the coder's database). A new agent is a folder and about a dozen lines of
@@ -181,12 +200,14 @@ before you rely on a detail here.
    operator in vymalo/another-agentic-platform: no manifest to write by hand
    (https://github.com/vymalo/another-agentic-platform/blob/main/deploy/operator/README.md).
 8. **Edits apply at the next start** (ADR 0004,
-   `docs/decisions/0004-agent-folders-at-run-time.md`): restart the service, no rebuild. There
+   `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0004-agent-folders-at-run-time.md`): restart the service, no rebuild. There
    is no hot reload in release images.
 
 ## Verify
 
-* **Exit codes**: 78 is configuration (a missing `ADAM_AGENT_DIR`, a bad file, a `vars` mistake,
+* **The process's settings**: `adam-agent config check` exits 0 or 78 without serving; `config print --sources` shows each
+  value and whether it came from a default, the file or the environment (secrets are `<redacted>`).
+* **Exit codes**: 78 is configuration (a missing `ADAM_AGENT_DIR`, a bad file, a bad `adam.yaml`, a `vars` mistake,
   an unset `${VAR}`, a refused MCP policy); every finding is listed as `path:line: error: ...`
   in the one `adam-agent failed` log line. 69 is a dependency that is down (Postgres, an MCP
   server): a supervisor can restart until it is up.
@@ -214,7 +235,7 @@ before you rely on a detail here.
 
 ## See also
 
-* `bin/adam-agent/README.md`, `docs/guides/write-an-agent.md`, `docs/reference/agent-files.md`, `crates/adam-mcp/README.md` (MCP rules),
+* `bin/adam-agent/README.md`, `docs/how-to/write-an-agent.md`, `docs/reference/agent-files.md`, `crates/adam-mcp/README.md` (MCP rules),
   `crates/adam-ui/README.md` (the built-in tools).
 * `adam-embed` (agents with Rust tools), `adam-a2a-extensions` (what the card announces),
   `adam-upgrade` (changing the image pin).

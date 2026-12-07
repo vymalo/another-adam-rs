@@ -1,4 +1,4 @@
-// The agents a run can be: two drivers (adam, OpenCode), each in two variants (bench/README.md, "Agent variants", decided by the
+// The agents a run can be: two drivers (adam, OpenCode), each in two variants (bench/docs/agent-variants.md, decided by the
 // owner 2026-11-20).
 //
 //   adam              adam-coder as it ships: its whole instructions.md and every tool

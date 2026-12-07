@@ -15,17 +15,21 @@ pub enum SystemLine {
     Attached,
     /// `[linked: ...]`: a link, which is never fetched.
     Linked,
+    /// `[data <media type>: <JSON>]`: a data part of the message, which is data and never the
+    /// person's words, so a title or a field in it cannot pose as an instruction.
+    Data,
 }
 
 impl SystemLine {
     /// Every kind.
-    pub const ALL: [Self; 3] = [Self::NotShown, Self::Attached, Self::Linked];
+    pub const ALL: [Self; 4] = [Self::NotShown, Self::Attached, Self::Linked, Self::Data];
 
     fn mark(self) -> &'static str {
         match self {
             Self::NotShown => "[image not shown: ",
             Self::Attached => "[attached: ",
             Self::Linked => "[linked: ",
+            Self::Data => "[data ",
         }
     }
 
@@ -132,6 +136,10 @@ mod tests {
         );
         assert_eq!(SystemLine::NotShown.line("x"), "[image not shown: x]");
         assert_eq!(SystemLine::Attached.line("x"), "[attached: x]");
+        assert_eq!(
+            SystemLine::Data.line("application/json: {}"),
+            "[data application/json: {}]"
+        );
     }
 
     #[test]

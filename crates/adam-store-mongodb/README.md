@@ -9,6 +9,16 @@ checked by [`adam-store-testkit`](../adam-store-testkit/README.md). It is the
 alternative to [`adam-store-postgres`](../adam-store-postgres/README.md); a
 binary picks one at composition time.
 
+## Evidence (feature `memory`)
+
+`MongoEvidence` is the L2 [`Evidence`](../adam-memory/README.md) port (ADR 0093 decision 3, ADR 0096) over the collection
+`adam_memory_evidence`: **one document per configured scope**, `{_id: "ev:<len>:<scope>", scope, wrote, records: [...]}`, so the
+bound (`records_per_scope`) lives in the one document every writer of the scope meets, as `MongoMemory`'s audience limit does.
+`submit` is one `findOneAndUpdate` (upsert) with an update pipeline that decides and writes; `gather` is one `find`, filtered on
+`last_observed` in Rust. At the default 4096 records the document stays far under 16 MiB; a larger bound meets MongoDB's own
+error. The document also holds `tombstones`, the promotion ids the scope forgot: `forget` is one `findOneAndUpdate` that filters the records out and adds the id.
+`tests/evidence.rs` runs `evidence_conformance!` against it.
+
 ## Cross-process signals
 
 There are none. A standalone `mongod` has no change streams (they need a replica
@@ -26,12 +36,33 @@ accept the poll latency.
 * `MongoStore::new(database)`: reuse your application's `Database` handle.
 * `MongoStore::with_collection_prefix(prefix)`: collection-name prefix
   (default `adam_`; alphanumerics, `_` and `-`, at most 40 characters).
-* `MongoStore::database()`, `SCHEMA_VERSION` (5, parts 1 and 2).
+* `MongoStore::database()`, `SCHEMA_VERSION` (6).
 * `MongoStore::gc_body(run, keep, before)`: delete the superseded body generations of `run` written before
   `before` (the commit path calls it with a one-hour grace; a test or an operator can pass its own
-  cutoff).
+  cutoff). The generation the run's head names is never collected, whatever `keep` is.
 * `Store::blob_stored(id)`: one `find_one` on `_id` in `adam_blob`, so a split that names a file an
   earlier commit uploaded does not send its bytes again.
+* `Store::purge_blobs(before)` (and the sweep inside `purge_finished`) reads the blobs that **may be
+  orphans**, not every blob (schema version 6). A blob document carries a token `gc` while it is a
+  *candidate*: it is set when the blob is stored and whenever a reference to it goes away (a purge, a
+  lost commit's cleanup); the sweep clears it for a candidate some run still names, and deletes the
+  rest. The candidates eligible before the cutoff are read in `(gc_after, _id)` order from the partial
+  index `adam_blob_candidate` (keyed by `gc_after`, below), so a sweep costs the candidates, not the
+  database. The sweep is three steps: read a page with each token, check which digests a run names,
+  delete the unreferenced ones **conditional on the token it read**. A commit that names blobs
+  reads which of them are stored, inserts its references, re-tokens the candidates among them and
+  reads again that every blob stored at the start still is. If the sweep's delete came before the
+  re-token the commit sees the blob gone, removes its references and rows, writes no run and returns
+  an error of class `Conflict` (retryable): store the blob again (`blob_stored` is false) and
+  retry. If it came after, the token no longer matches and the delete removes nothing. So a commit
+  never names a blob a sweep took. A digest that was not stored when the commit began (never
+  uploaded) is not checked. `gc_after` is when a candidate becomes eligible: the first write, or
+  the last `put_blob` of the same digest, which also re-tokens it, so a blob that was just put again
+  is not taken by a cutoff older than the put (`created_at` stays the first write). Each commit
+  with blobs costs two reads and one write more. `migrate()` marks every blob a version 5
+  database holds, once, so the first sweep after the upgrade examines them all. A version 5 binary
+  running beside a version 6 one does not mark the blobs it stores: the new sweep never reads them,
+  so they stay (a leak, never a loss) until a version 5 sweep collects them; upgrade every writer.
 * `create_run` and `commit_run` return the record with `state` set to `null`: the caller supplied the
   state, and returning it would convert the document back on every transition. `load_run`,
   `load_head`, the claim, `open_run_for_conversation` and the listings answer the **contract
@@ -48,14 +79,21 @@ accept the poll latency.
   direct users of the codec.
 * The `Store` implementation: call `migrate()` once at boot. It replaces a NUL
   with U+FFFD before the codec (`adam_core::storable`), as every adapter does
-  ([ADR 0051](../../docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
+  ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
 
 A commit reads the current document projected to the metadata it needs (`agent`, `conversation_id`,
 the version, the parent and the creation time, and only the head's `body` — not its agent or
 artifacts): it never reads the state it is about to replace.
-`journal_put` inserts the entry and, when the run still exists, returns it as it was written; a
-duplicate key means an earlier writer won, and their entry is read back. A journaled step is two
-round trips rather than the four of read, check, insert, check. `lease_until` reads one field.
+`journal_put` first checks that the run exists (one `find`: a run that is gone writes nothing, and an entry found under its id is an orphan, deleted before the answer `NotFound`), then is one upsert whose `$setOnInsert` writes the fields only when the entry is not stored, asked for the document as it was **before**: `null`
+means this call wrote the entry, then one check that the run is neither gone nor being purged (and the
+entry is taken back out when it is); a document means an earlier writer won, and that one command is the
+whole replay. A new entry is three round trips (`find`, `findAndModify`, `find`), a replay two. The check before the write is
+what keeps a lost reply (and its retry) from answering for a run that is gone; the check after it is what makes
+the write safe without a transaction: a purge tombstones the run before it deletes the
+journal. The entry's `signature` is stored as
+a string, or `null` for an entry without one (the runtime's `adam-step/v1` signature,
+[ADR 0068](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md) decision 2); a document written
+before the member existed reads as `None`, so no migration is needed. `lease_until` reads one field.
 
 ```rust
 use std::sync::Arc;
@@ -72,12 +110,17 @@ rejected with `StoreError::InvalidInput`. A NUL in a string or a key is stored
 as U+FFFD (`adam_core::storable`), as in every adapter. Time is truncated to
 milliseconds and kept as a BSON date: `Bson::DateTime::from_millis(timestamp.as_millisecond())` on
 the way in, `Timestamp::from_millisecond(..)` on the way out, so the stored dates are the ones the
-adapter wrote before [ADR 0057](../../docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md).
-The guarantee table is in the [store adapters reference](../../docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
+adapter wrote before [ADR 0057](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0057-time-is-jiff-with-the-bytes-chrono-wrote.md).
+The guarantee table is in the [store adapters reference](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/store-adapters.md#how-each-adapter-keeps-the-contract).
 
 *Unverified:* the "MongoDB 5.0+" floor is the oldest server CI runs against
 (`conformance` job), not a documented driver guarantee. The `mongodb` driver
 requirement is `3.9` (verified 2026-09-29, `Cargo.toml`).
+
+**No pool numbers.** This adapter does not implement `adam_core::PoolStats` (ANR-1536): the
+`mongodb` 3.9.1 driver keeps its connection pool private — `cmap` is a private module and its
+`PoolStatus` tracks only the pool's generation, not open, idle or a ceiling — so there is nothing
+honest to report. A missing series beats a confident zero.
 
 ## Schema version 3: the push collection
 
@@ -87,7 +130,9 @@ requirement is `3.9` (verified 2026-09-29, `Cargo.toml`).
 Indexes: `(agent, state, next_attempt_at)` for claiming and `(run_id, id)` for listing. Runs get `adam_list`
 (`agent, conversation_id, updated_at -1, _id -1`) for `list_runs`, which matches a conversation prefix with an anchored,
 escaped regular expression: a listing of one conversation is read in index order, while a prefix is a range over the
-index, so its page is a blocking sort of the matching runs. Claiming is
+index, so its page is a blocking sort of the matching runs. Putting a configuration is one upsert (`$set` the fields, `$inc` the version,
+`$setOnInsert` the run and the creation time) and the check that the run lives, which takes the
+configuration back out when it does not. Claiming is
 a loop of `findOneAndUpdate` (each atomic on its document, so two workers never lease one config),
 progress is `findOneAndUpdate({_id, version: expected})`, and the purge deletes a purged run's
 configs after its journal. Still single-document writes only, so a standalone `mongod` is enough.
@@ -107,159 +152,62 @@ and a listing may show one until the sweep deletes it — up to a batch of delet
 `ensure_indexes` matches an existing index **by name only**, so a future change to `adam_list_status`'s keys needs a new
 name: reusing the name would leave every existing database on the old keys, silently.
 
-## Schema version 5, part 1: file bytes out of the run
+## The commit's write key
 
-`<prefix>blob` holds the bytes: `_id` is the digest (64 lower-case hex, a SHA-256), `bytes` is a
-binary, `size` its length and `created_at` when it was first written; the GC index `adam_blob_gc`
-is `{created_at: 1}`. `<prefix>run_blob` is the append-only set of digests one run references,
-`_id = "<run>:<digest>"` with `run_id` and `digest`, indexed by `adam_run_blob_digest` (the GC's
-"does any run name this digest") and `adam_run_blob_run` (a purge batch's "which digests does this
-run name"). A `put_blob` is one `insertOne`; a duplicate key is a no-op, because the bytes behind a
-digest never change.
+`RunUpdate::write_key` ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md)
+K1; see [`adam-core`](../adam-core/README.md#the-commits-write-key)) is stored as the run
+document's `last_write_key` member (`null` for a commit without a key). `commit_run` reads it with
+the rest of the commit context: a commit whose key equals it, at `version = expected + 1`, returns
+the document's record and writes nothing. No migration: a document without the member reads as no
+key. **A break for code that destructures `RunUpdate`** (it must name the field).
 
-A commit inserts its references **before** the CAS, in one unordered `insertMany` (duplicates
-ignored): there is no cross-document transaction, so a commit that loses the CAS leaves rows nothing
-names, and they are deleted with the run's purge. A commit whose run was purged between the refs and
-the CAS removes them itself.
+## Durability
 
-`purge_finished` deletes the purged runs' references and sweeps unreferenced blobs written before its
-cutoff; `purge_blobs(before)` is the explicit knob. The sweep pages candidates by `_id`, so a batch
-that is entirely referenced still moves on, and a digest a surviving run names is kept however old
-it is. Nothing is rewritten by the migration: a version 4 run document has no blob field at all.
+Every write is acknowledged from the journal. The store gives its collections the write concern of the `Database`
+handle (a connection string's `w=`, `wtimeoutMS=`, `journal=`) **with `j: true` added**. The contract of `Store` is
+that an acknowledged write survives a crash. A standalone `mongod` on its default (`w: 1`, no `j`) acknowledges
+before the journal is flushed, so a `SIGKILL` lost an acknowledged commit (`acknowledged_writes_survive_a_server_kill`
+lost one in 5 of 8 runs on MongoDB 8.0).
 
-`RunUpdate` gained the public field `blobs` — a delta the store unions; a commit that names none
-keeps the earlier ones — so **a hand-built `RunUpdate { .. }` literal stops compiling**: add
-`blobs: Vec::new()` or use `RunUpdate::new(..)`/`.blobs(..)`. The four blob methods are
-**defaulted** on `Store`, so a store of your own that keeps no blobs still compiles and behaves as
-before.
-
-## Schema version 5, part 2: the head and the transcript
-
-A run document gains `head` (the v5 document the runtime writes beside `state`) and `head_version`
-(the version the head was written at). Nothing is rewritten by the migration: a version 4 document
-has neither field, and `{head_version: null}` matches a missing field, as `owner` did for version 2.
-A commit that writes a head sets both. In the contract release every commit of a v5 run writes the
-head — a delivery, a cancel and a park re-encode the one they read — so it stays current; a v4
-commit (a process of the expand release) leaves both alone, so the head becomes stale
-(`head_version < version`) and every read serves the whole `state` — unless the state is the
-tombstone (a pre-S3 process failed a converted run), in which case the head is served.
-
-`<prefix>body` holds the transcript, **append-only per generation**: `_id =
-"<run>:<generation>:<idx>"`, `run_id`, `generation` and `writer` (binary UUIDs), `idx` (int),
-`message` (BSON through the codec) and `written_at`. Indexes: `adam_body_generation` (`run_id, generation, idx`) for reading a generation in order, `adam_body_gc` (`written_at`) for the sweep.
-
-A commit resolves the generation: `RunUpdate.body.generation` names a new one (a compaction, or a
-first split), else the current head's, else a new UUID. It writes only the rows after the old head's
-`len` for an append (all rows for a new generation), **before** the CAS, in one unordered
-`insertMany` (duplicates ignored), then **checks completeness**: `inserted + duplicate_keys ==
-rows.len()`. A duplicate is this attempt's own row when its `writer` is this attempt. A duplicate
-written by **another** attempt is read back with `adam_body_generation` over the attempted range: if
-every foreign row has the message this attempt would write, it is **adopted** and the CAS decides
-whose head names it; else if every foreign row is older than the orphan grace (5 minutes, far longer
-than the insert→CAS gap of a live attempt — milliseconds; the default lease is 30 s), its attempt
-died before its CAS, so the rows are deleted and the insert retried once; else a live attempt owns
-the slots and the commit is a `Conflict`. The runtime drops the result of a conflict and the next
-claim steps the run again. After a crash in the insert→CAS window the run is re-stepped and each
-attempt's result is dropped until the grace expires — minutes of wasted store round trips; the
-journaled steps replay, so no model call or tool side effect is repeated. A run wedged by an older
-binary is cancelled by an operator. Any other write error, and any **write-concern** error (the write
-may or may not have landed), aborts before the CAS — a head never names a generation that is missing
-a row. The refs go next, then the CAS, then the GC: the superseded generations of the run written
-more than an hour ago are deleted. A commit that loses the CAS deletes the rows and refs its
-`writer` added (but never a row or digest the winner's head names), so a loser cannot poison the
-next append. `load_head` is one **projected** `find_one` (the head and the record's own fields,
-never `state`) when `head_version == version`; a stale, absent or null head falls back to a second,
-full read, which serves the state when it is a v4 envelope and the head when the state is the
-tombstone (a run a pre-S3 process failed).
-
-`purge_finished` deletes the purged runs' body rows with their journal and references. The body
-methods are **defaulted** on `Store`; `RunUpdate` gained the public fields `head` and `body`, so a
-hand-built literal stops compiling (see [`adam-core`](../adam-core/README.md#transcripts-the-head-and-the-body)).
-
-## Schema version and the owner field
-
-The owner field is schema version 2. Version 2 adds an `owner` field to run documents, set by the first pinned
-claim (`ClaimScope::Pinned`, see
-[`adam-core`](../adam-core/README.md#claim-scope-and-the-run-owner)). No data is rewritten: a
-document without the field reads as `owner: null` (`{ owner: null }` matches a missing field), so
-version 1 documents are unowned. `migrate()` only raises the `schema_version` document to 2
-(`$lt` guard, never lowered). The pinned claim adds `$and: [{ $or: [{ owner: null }, { owner:
-worker }] }]` to the candidate filter **and** to the `updateMany` filter, which MongoDB
-re-evaluates per document under its write lock, and `$set`s `owner` in that same `updateMany`. So
-two workers cannot both take an unowned run, and the owner is written atomically with the lease.
-`release_lease` leaves `owner` alone.
-
-The runs the caller says it is stepping (`busy`, see
-[`adam-core`](../adam-core/README.md#runs-the-caller-is-stepping)) are left out of the candidate
-filter with `_id: { $nin: busy }`; the `updateMany` then selects by the ids of the candidates, so it
-cannot take one either.
-
-## Errors
-
-Failures are `adam_core::StoreError` (see [`adam-core`](../adam-core/README.md#errors)
-and [`adam-error`](../adam-error/README.md)). A driver error becomes
-`StoreError::Backend { class, source }`, with the `mongodb` error as the source
-and this adapter's choice of class:
-
-| Driver error | Class |
+| Deployment | What an acknowledged write survives |
 |---|---|
-| labelled `TransientTransactionError` or `RetryableWriteError`; I/O, DNS, pool cleared, server selection, transaction | `Transient` |
-| a reply that cannot be decoded (BSON deserialization, invalid response) | `Corrupt` |
-| authentication failed | `Unauthenticated` |
-| invalid argument, invalid TLS configuration | `Invalid` |
-| any other rejected command | `Internal` |
+| standalone, any URI | a crash or `SIGKILL` of the server: the write is in the journal |
+| replica set, URI with `w=majority` (or the server's default) | the above, and the loss of a minority of members |
+| replica set, `w=1` in the URI | a crash of the primary only if it recovers; use `w=majority` for failover |
 
-The adapter's own checks are `InvalidInput` (an integer above `i64::MAX`, a bad
-collection prefix) and `Corrupt` (a non-finite number in stored state, a
-malformed escaped key, a journal entry that vanished).
+Precedence: the adapter never weakens what the URI asks. `w` and `wtimeoutMS` are kept as given, and `j` is only ever
+raised (`journal=false` in a URI is overridden, because it would break the contract). A `Database` handle you pass to
+`MongoStore::new` is read the same way. The cost is a journal flush per acknowledged write; on a local MongoDB 8.0 the
+conformance, property, race and fault suites took about 15 to 50 percent longer (noisy, same machine).
 
-## Features
+## Tests: wire faults and kills (ADR 0095, T3b)
 
-| Feature | What it adds |
-|---|---|
-| `memory` | `adam_store_mongodb::memory::MongoMemory`, the L2 `Memory` port of [ADR 0081](../../docs/decisions/0081-an-agent-keeps-a-self-improvement-memory-near-it-and-what-holds-becomes-the-deployments-memory.md) decisions 4, 5 and 10, over one collection. One document per lesson, keyed by the adapter's **scope**, the audience and the root cause, so two scopes on one database never read each other's lessons. Every method refuses an empty configured scope before it queries, as the reference does. The rules are `adam_memory::prepare`'s — the same call the reference adapter makes — and a single document is written at a time, so a standalone `mongod` is enough. The audience limit is checked before the write rather than enforced by an index: two concurrent approvals could each see a free slot, which is why the promotion pass is one writer per audience (decision 8). Off by default: a run store does not need it. |
+`tests/stronger_proxy_faults.rs` (a toxiproxy between the store and the database; the proxied client runs with `retryReads=false` and a 3 s server selection, so a
+cut read fails at once) and `tests/stronger_kills.rs` (the server killed after acknowledged commits, a client process killed mid-commit), behind the feature
+`stronger`. A commit is several commands (the rows, the references, then the head by compare-and-set), so the reply of one commit is cut at every 8 bytes to land
+between them. They skip without `ADAM_TEST_TOXIPROXY_URL` and `ADAM_TEST_MONGODB_CONTAINER` (and fail under `ADAM_TEST_REQUIRE_TOXIPROXY=1`); `sh tools/stronger-tests.sh
+--only faults` runs them.
 
-With `memory` on, `tests/memory.rs` runs the L2 conformance suite (`adam_memory_testkit::lesson_cases`,
-all fifteen cases) against a real MongoDB, each case on its own collection per process so a second
-run starts empty; it skips without `ADAM_TEST_MONGODB_URI` unless `ADAM_TEST_REQUIRE_DB=1`. CI enables
-the feature in the conformance job, which is where MongoDB is.
+## Tests: the memory model and races (ADR 0095, T6)
 
-## Tests
-
-`tests/conformance.rs` runs the shared suite, the blob suite and the body suite (six cases: round
-trip and order, an idempotent retry, a superseded set, a headless commit leaving the head stale, sets
-per run, and the purge), checks that a version 1 document (no `owner` field) is claimable and then
-pinned, and adds three adapter-local cases: a head stored with its `head_version` and a headless
-commit leaving both alone (including a version 4 document with neither field), a partial body insert
-aborting before the CAS (a `collMod` validator rejects one row of a set, so the other lands and the
-commit must refuse it), and the body GC with an explicit cutoff; `src/codec.rs` has property
-tests of the key escaping; `src/lib.rs` has unit tests of the error classes
-(`driver_errors_are_classified_by_what_they_mean`,
-`the_driver_error_is_kept_as_the_source`), of the body completeness check
-(`a_body_insert_is_complete_only_when_every_row_landed`), of what a write returns
-(`returned_value_tests`: the cleaned value it stored, without converting the stored document
-back to JSON) and of the round trips a journal entry costs (`round_trip_tests`, counting the
-driver's command events). `body_loser_tests` covers the loser path (its rows and refs deleted, an
-identical foreign row adopted, a live conflict, an orphan collected, a loser past the winner's
-`len`, a lost CAS with no body cleaning its refs, the commit context reading only the head's body)
-and the `load_head` cases: a current head served without the 12 MB state the run still carries (the
-driver's command monitor proves the projection), a stale head reading the whole state, a null head
-falling back, and the projected `find` itself.
-
-| Variable | Meaning |
-|---|---|
-| `ADAM_TEST_MONGODB_URI` | server to test against; unset means the suite is skipped |
-| `ADAM_TEST_MONGODB_DB` | database name (default `adam_test`) |
-| `ADAM_TEST_REQUIRE_DB` | `1`: an unset URI fails instead of skipping (CI sets it) |
-
-```sh
-docker compose up -d   # from the repository root
-ADAM_TEST_MONGODB_URI=mongodb://localhost:27017 cargo test -p adam-store-mongodb
-```
-
-CI runs it against MongoDB 5.0 and 8.0.
+`tests/stronger_memory.rs` (feature `stronger`, which now also enables `memory`) plays random sequences of `MongoMemory` against the reference model of `Memory`
+and starts 32 writers on two clients of four connections each (the audience limit, the last free slot, a retried record, a record against a retire, concurrent retirements,
+two scopes). The model's cause pool is larger than twice the bound: the adapter keeps every retired lesson, like the others.
+`sh tools/stronger-tests.sh --only mongodb` runs it.
 
 ## See also
 
 [`adam-store-postgres`](../adam-store-postgres/README.md), the other adapter;
 [`adam-error`](../adam-error/README.md).
+
+## More
+
+These sections left this page on 2026-12-03 to keep it short. Read them in [the last full version of this page](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md):
+
+- [Schema version 5, part 1: file bytes out of the run](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#schema-version-5-part-1-file-bytes-out-of-the-run)
+- [Schema version 5, part 2: the head and the transcript](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#schema-version-5-part-2-the-head-and-the-transcript)
+- [Schema version and the owner field](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#schema-version-and-the-owner-field)
+- [Errors](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#errors)
+- [Features](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#features)
+- [Properties against the reference model](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#properties-against-the-reference-model)
+- [Tests](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-store-mongodb/README.md#tests)

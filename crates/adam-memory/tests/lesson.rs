@@ -3,17 +3,18 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use std::sync::{Arc, OnceLock};
+use adam_cell::OnceCell;
+use std::sync::Arc;
 
 use adam_memory::{DynMemory, InProcessLessonStore, InProcessMemory, MemoryScope};
 use adam_memory_testkit::LessonPlan;
 
 fn store() -> &'static InProcessLessonStore {
-    static STORE: OnceLock<InProcessLessonStore> = OnceLock::new();
-    STORE.get_or_init(InProcessLessonStore::new)
+    static STORE: OnceCell<InProcessLessonStore> = OnceCell::const_new();
+    adam_cell::get_or_init(&STORE, InProcessLessonStore::new)
 }
 
-fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
+async fn make(plan: &LessonPlan, scope: &MemoryScope) -> DynMemory {
     Arc::new(InProcessMemory::shared(
         plan.settings.clone(),
         scope.clone(),

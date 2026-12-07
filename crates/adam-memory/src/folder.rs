@@ -1,13 +1,15 @@
 //! [`FolderSiMemory`]: L1's only adapter, plain JSON files in a directory the deployment gives the
 //! agent.
 
+use adam_cell::Cell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use adam_core::Timestamp;
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use crate::slug::{digest, name};
@@ -32,13 +34,25 @@ struct StoredProblem {
 /// L1's only adapter: one directory, one JSON file per problem, a subdirectory per scope.
 ///
 /// A write is a temp file and a rename, so a reader never sees half a problem; a `Mutex` serialises
-/// the writers of one instance. The ADR's topology is one folder per worker (two workers with two
-/// folders are two L1s), so two processes are not expected to share a folder; a second process that
-/// does would race at the rename and last-writer-wins.
+/// the writers of one instance. The file work is blocking, so every call of the port runs it on a
+/// blocking thread (`tokio::task::spawn_blocking`) and a call needs a Tokio runtime to run in
+/// (ADR 0093 decision 1). The ADR's topology is one folder per worker (two workers with two
+/// folders are two L1s), and **an agent is a single main process** (owner decision, 2026-12-03): `open`
+/// takes an exclusive advisory lock on `<root>/.lock` and holds it until the memory is dropped, so a
+/// second process opening the folder fails with [`MemoryError::Locked`] (class `Invalid`) instead
+/// of racing at the rename, where a scope could exceed its limit. A subprocess of the main process
+/// does not open the memory, so it is unaffected.
 pub struct FolderSiMemory {
+    inner: Arc<Folder>,
+}
+
+/// The folder itself, shared with the blocking threads that work on it.
+struct Folder {
     root: PathBuf,
     settings: Settings,
-    gate: Mutex<()>,
+    gate: Cell<()>,
+    /// Held for the life of the memory: the advisory lock of the directory, released on drop.
+    _lock: fs::File,
 }
 
 impl FolderSiMemory {
@@ -46,33 +60,63 @@ impl FolderSiMemory {
     ///
     /// # Errors
     ///
-    /// [`MemoryError::Backend`] when the directory cannot be created.
+    /// [`MemoryError::Backend`] when the directory or its lock file cannot be created;
+    /// [`MemoryError::Locked`] when another process (or another memory of this one) holds the
+    /// folder.
     pub fn open(root: impl Into<PathBuf>, settings: Settings) -> MemoryResult<Self> {
         let root = root.into();
         fs::create_dir_all(&root).map_err(MemoryError::backend)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(root.join(".lock"))
+            .map_err(MemoryError::backend)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(MemoryError::Locked {
+                    path: root.display().to_string(),
+                });
+            }
+            Err(fs::TryLockError::Error(error)) => return Err(MemoryError::backend(error)),
+        }
         Ok(Self {
-            root,
-            settings,
-            gate: Mutex::new(()),
+            inner: Arc::new(Folder {
+                root,
+                settings,
+                gate: Cell::new(()),
+                _lock: lock,
+            }),
         })
     }
 
     /// The directory it keeps its files in.
     #[must_use]
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.inner.root
     }
 
     /// The settings it was built with.
     #[must_use]
     pub fn settings(&self) -> &Settings {
-        &self.settings
+        &self.inner.settings
     }
 
-    fn gate(&self) -> MutexGuard<'_, ()> {
-        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Run `work` on a blocking thread, so file I/O never holds an executor thread.
+    async fn blocking<T, F>(&self, work: F) -> MemoryResult<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Folder) -> MemoryResult<T> + Send + 'static,
+    {
+        let folder = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || work(&folder))
+            .await
+            .map_err(MemoryError::backend)?
     }
+}
 
+impl Folder {
     fn scope_dir(&self, scope: &Scope) -> PathBuf {
         self.root
             .join(format!("{}-{}", scope.slug(), digest(&scope.key())))
@@ -181,84 +225,40 @@ impl FolderSiMemory {
     }
 }
 
-impl SiMemory for FolderSiMemory {
+impl Folder {
     fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
         scope.validate()?;
         let now = Timestamp::now();
         let prepared = prepare(scope, draft, &self.settings, now)?;
-        let _gate = self.gate();
-        let path = self.problem_path(scope, &prepared.root_cause);
-        let stored = self.read_stored(&path)?;
-        if let Some(stored) = &stored {
-            self.owned(stored, scope, &path)?;
-            if stored.problem.root_cause != prepared.root_cause {
-                return Err(MemoryError::Corrupt {
-                    path: path.display().to_string(),
-                    reason: "the file holds another root cause".to_owned(),
+        self.gate.with(|_gate| {
+            let path = self.problem_path(scope, &prepared.root_cause);
+            let stored = self.read_stored(&path)?;
+            if let Some(stored) = &stored {
+                self.owned(stored, scope, &path)?;
+                if stored.problem.root_cause != prepared.root_cause {
+                    return Err(MemoryError::Corrupt {
+                        path: path.display().to_string(),
+                        reason: "the file holds another root cause".to_owned(),
+                    });
+                }
+                if stored
+                    .problem
+                    .attempts
+                    .iter()
+                    .any(|attempt| attempt.id == prepared.attempt.id)
+                {
+                    return Ok(stored.problem.clone());
+                }
+            } else if self.count(scope)? >= self.settings.limits.problems_per_scope {
+                return Err(MemoryError::ScopeFull {
+                    limit: self.settings.limits.problems_per_scope,
                 });
             }
-            if stored
-                .problem
-                .attempts
-                .iter()
-                .any(|attempt| attempt.id == prepared.attempt.id)
-            {
-                return Ok(stored.problem.clone());
-            }
-        } else if self.count(scope)? >= self.settings.limits.problems_per_scope {
-            return Err(MemoryError::ScopeFull {
-                limit: self.settings.limits.problems_per_scope,
-            });
-        }
-        let mut problem = stored.map_or_else(
-            || Problem::new(prepared.root_cause.clone(), now),
-            |stored| stored.problem,
-        );
-        problem.push(prepared.attempt, &self.settings.limits, now)?;
-        self.write_stored(
-            &path,
-            &StoredProblem {
-                scope: scope.clone(),
-                problem: problem.clone(),
-            },
-        )?;
-        Ok(problem)
-    }
-
-    fn observe(
-        &self,
-        scope: &Scope,
-        root_cause: &str,
-        attempt: &AttemptId,
-        observation: Observation,
-    ) -> MemoryResult<Problem> {
-        scope.validate()?;
-        let now = Timestamp::now();
-        let observation = prepare_observation(scope, observation, &self.settings)?;
-        let _gate = self.gate();
-        let path = self.problem_path(scope, root_cause);
-        let Some(stored) = self.read_stored(&path)? else {
-            return Err(MemoryError::ProblemNotFound(root_cause.to_owned()));
-        };
-        self.owned(&stored, scope, &path)?;
-        if stored.problem.root_cause != root_cause {
-            return Err(MemoryError::Corrupt {
-                path: path.display().to_string(),
-                reason: "the file holds another root cause".to_owned(),
-            });
-        }
-        let mut problem = stored.problem;
-        let stored_attempt = problem
-            .attempts
-            .iter_mut()
-            .find(|stored| stored.id == *attempt)
-            .ok_or_else(|| {
-                MemoryError::AttemptNotFound(attempt.to_string(), root_cause.to_owned())
-            })?;
-        if stored_attempt.observed.is_none() {
-            stored_attempt.observed = Some(observation);
-            stored_attempt.observed_at = Some(now);
-            problem.updated = now;
+            let mut problem = stored.map_or_else(
+                || Problem::new(prepared.root_cause.clone(), now),
+                |stored| stored.problem,
+            );
+            problem.push(prepared.attempt, &self.settings.limits, now)?;
             self.write_stored(
                 &path,
                 &StoredProblem {
@@ -266,52 +266,153 @@ impl SiMemory for FolderSiMemory {
                     problem: problem.clone(),
                 },
             )?;
-        }
-        Ok(problem)
+            Ok(problem)
+        })
     }
 
-    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+    /// Find the problem in `scope` that holds `attempt`, and stamp it.
+    fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
         scope.validate()?;
-        let _gate = self.gate();
-        let mut problems: Vec<Problem> = self
-            .list_stored(scope)?
-            .into_iter()
-            .map(|(_, problem)| problem)
-            .collect();
-        crate::sort_newest_first(&mut problems);
-        Ok(problems)
-    }
-
-    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
-        scope.validate()?;
-        let _gate = self.gate();
-        let mut removed = 0_u64;
-        for (path, mut problem) in self.list_stored(scope)? {
-            let kept = problem.attempts.len();
-            problem
+        let now = Timestamp::now();
+        let observation = prepare_observation(scope, observation, &self.settings)?;
+        self.gate.with(|_gate| {
+            let Some((path, mut problem)) = self
+                .list_stored(scope)?
+                .into_iter()
+                .find(|(_, problem)| problem.attempts.iter().any(|stored| stored.id == *attempt))
+            else {
+                return Err(MemoryError::AttemptNotFound(attempt.to_string()));
+            };
+            if let Some(stored) = problem
                 .attempts
-                .retain(|attempt| attempt.recorded >= before);
-            let gone = kept - problem.attempts.len();
-            if gone == 0 {
-                continue;
-            }
-            removed += gone as u64;
-            if problem.attempts.is_empty() {
-                match fs::remove_file(&path) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                    Err(error) => return Err(MemoryError::backend(error)),
-                }
-            } else {
+                .iter_mut()
+                .find(|stored| stored.id == *attempt)
+                .filter(|stored| stored.observed.is_none())
+            {
+                stored.observed = Some(observation);
+                stored.observed_at = Some(now);
+                problem.updated = now;
                 self.write_stored(
                     &path,
                     &StoredProblem {
                         scope: scope.clone(),
-                        problem,
+                        problem: problem.clone(),
                     },
                 )?;
             }
-        }
-        Ok(removed)
+            Ok(problem)
+        })
+    }
+
+    fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        scope.validate()?;
+        self.gate.with(|_gate| {
+            let mut problems: Vec<Problem> = self
+                .list_stored(scope)?
+                .into_iter()
+                .map(|(_, problem)| problem)
+                .collect();
+            crate::sort_newest_first(&mut problems);
+            Ok(problems)
+        })
+    }
+
+    fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        scope.validate()?;
+        self.gate.with(|_gate| {
+            let mut removed = 0_u64;
+            for (path, mut problem) in self.list_stored(scope)? {
+                let kept = problem.attempts.len();
+                problem
+                    .attempts
+                    .retain(|attempt| attempt.recorded >= before);
+                let gone = kept - problem.attempts.len();
+                if gone == 0 {
+                    continue;
+                }
+                removed += gone as u64;
+                if problem.attempts.is_empty() {
+                    match fs::remove_file(&path) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(MemoryError::backend(error)),
+                    }
+                } else {
+                    self.write_stored(
+                        &path,
+                        &StoredProblem {
+                            scope: scope.clone(),
+                            problem,
+                        },
+                    )?;
+                }
+            }
+            Ok(removed)
+        })
+    }
+}
+
+impl Folder {
+    /// Delete the problem file of `root_cause`, when the file holds that problem of this scope.
+    fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        scope.validate()?;
+        self.gate.with(|_gate| {
+            let path = self.problem_path(scope, root_cause);
+            let Some(stored) = self.read_stored(&path)? else {
+                return Ok(false);
+            };
+            self.owned(&stored, scope, &path)?;
+            // The file name is the root cause cut short, so another root cause can share it.
+            if stored.problem.root_cause != root_cause {
+                return Ok(false);
+            }
+            match fs::remove_file(&path) {
+                Ok(()) => Ok(true),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(MemoryError::backend(error)),
+            }
+        })
+    }
+}
+
+#[async_trait]
+impl SiMemory for FolderSiMemory {
+    async fn record(&self, scope: &Scope, draft: AttemptDraft) -> MemoryResult<Problem> {
+        let scope = scope.clone();
+        self.blocking(move |folder| folder.record(&scope, draft))
+            .await
+    }
+
+    async fn observe(
+        &self,
+        scope: &Scope,
+        attempt: &AttemptId,
+        observation: Observation,
+    ) -> MemoryResult<Problem> {
+        let (scope, attempt) = (scope.clone(), attempt.clone());
+        self.blocking(move |folder| folder.observe(&scope, &attempt, observation))
+            .await
+    }
+
+    async fn recall(&self, scope: &Scope) -> MemoryResult<Vec<Problem>> {
+        let scope = scope.clone();
+        self.blocking(move |folder| folder.recall(&scope)).await
+    }
+
+    async fn sweep(&self, scope: &Scope, before: Timestamp) -> MemoryResult<u64> {
+        let scope = scope.clone();
+        self.blocking(move |folder| folder.sweep(&scope, before))
+            .await
+    }
+
+    async fn forget(&self, scope: &Scope, root_cause: &str) -> MemoryResult<bool> {
+        let (scope, root_cause) = (scope.clone(), root_cause.to_owned());
+        self.blocking(move |folder| folder.forget(&scope, &root_cause))
+            .await
     }
 }

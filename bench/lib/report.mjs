@@ -9,6 +9,8 @@
 import { formatUSD } from './cost.mjs';
 import { bootstrapPairedDiff, mcnemarExact, median, percentile, seedFrom, wilson } from './stats.mjs';
 import { foldRecords } from './ledger.mjs';
+import { WIRE_HEADER, byWire, wireTableRows } from './wire-report.mjs';
+import { MECHANISM_HEADER, byMechanism, mechanismTableRows } from './urgency.mjs';
 import { CRITERIA, RUBRIC_VERSION, scoresByCell } from './review.mjs';
 
 const MIN_TASKS_PER_LANGUAGE = 15;
@@ -361,6 +363,21 @@ export function buildReport(foldedOrRecords, opts = {}) {
     out.push('\n\nTool calls by tool, read from the model\'s answers (the tool each call named; a cell whose calls are not all named says how many in the row "(no name)"):\n\n');
     out.push(table(['Tool', ...byTool.map((t) => t.cell)], rows));
   }
+
+  h('Cost and latency by mechanism');
+  out.push(
+    'Per mechanism that served the model calls of the counted runs (ADR 0098: stream, background, tier, off_peak, batch). The mechanism is what the owner\'s configuration says the endpoint serves, checked against the wire for the one thing the meter sees: a call that streamed was served by `stream`. adam\'s own note of a call it served more immediately than asked is not in what the bench reads. Latency is from the request to the settled answer, per call. The meter\'s cost is at the base prices; the mechanism\'s cost is that times the multiplier of `mechanismPrices`, and a mechanism with no price shows `unknown`, never $0.\n\n',
+  );
+  out.push(table(MECHANISM_HEADER, mechanismTableRows(byMechanism(counted, opts.mechanismPrices ?? {}))));
+
+  h('Cache and cost by wire');
+  out.push(
+    'Per wire the model calls of the counted runs spoke (ADR 0097: chat, responses, anthropic; adam speaks the configuration\'s `wire`, OpenCode speaks chat). Tokens are the meter\'s, read from each wire\'s own usage fields: `input_tokens_details.cached_tokens` on Responses, `cache_read_input_tokens` and `cache_creation_input_tokens` on Messages (the input total is the three added), `prompt_tokens_details.cached_tokens` on Chat. The hit rate is cached input over input; a number a wire does not report is `unknown`, never 0, and the rate counts only the calls that reported one. Cost is the meter\'s, at the wire\'s price table (`prices`, with `wirePrices` over it); a call that did not report cached tokens is charged as uncached, which the cell says. Latency is from the request to the settled answer, per call.\n\n',
+  );
+  out.push(table(WIRE_HEADER, wireTableRows(byWire(counted), opts.pricesByWire)));
+  out.push(
+    '\nHow the opt-in text-delta path is decided from this table (ADR 0097 W7): compare the rows of the wires adam can run on, one run of the bench each, on the same tasks. The path is worth turning on only where its wire\'s cache hit rate is as high as the default path\'s, the cost is not higher, and the latency is not worse, with the pass rate unchanged; a wire whose rate is `unknown` cannot decide it, and neither can one row that is not another\'s like for like (the cost columns are at each wire\'s own prices).\n',
+  );
 
   h('Infrastructure failures');
   out.push('A run that failed in the infrastructure (the environment, the model endpoint, a container that would not stop) is tried again at most twice and is never a fail. Left out of the rates when it never finished.\n\n');

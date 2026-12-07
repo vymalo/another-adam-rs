@@ -491,6 +491,48 @@ impl ReceivedFiles {
         }
     }
 
+    /// What [`share`](Self::share) would call a file of `bytes` that the sender says is of the media
+    /// type `claimed`: the checked media type and the file name `<stem>-<hash>.<ext>`. For a caller
+    /// that sends the file by reference ([`share_upload`](Self::share_upload)) and so must name it
+    /// the same way.
+    pub fn plan(&self, claimed: Option<&str>, bytes: &[u8]) -> (String, String) {
+        let media_type = checked_media_type(claimed, bytes);
+        let filename = format!(
+            "{}-{}.{}",
+            self.stem,
+            short_hex(&digest_of(bytes)),
+            extension_of(&media_type)
+        );
+        (media_type, filename)
+    }
+
+    /// Whether one more file may be shared by reference: it holds no bytes, so only the count of
+    /// files of the result applies (the run's byte budget is for bytes a journal holds).
+    ///
+    /// # Errors
+    ///
+    /// The line for the model when the result already shares [`MAX_FILES_PER_RESULT`] files.
+    pub fn admit_upload(&mut self, claimed: Option<&str>) -> Result<(), String> {
+        if self.artifacts.len() >= MAX_FILES_PER_RESULT {
+            return Err(self.refusal(
+                claimed,
+                &format!(
+                    "is past the first {MAX_FILES_PER_RESULT} files of this result, and one \
+                     result shares no more"
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Keep `artifact`, a file sent by reference ([`Artifact::upload_ref`]), as one of the result's
+    /// files. The line for the model: [`Artifact::by_reference_line`].
+    pub fn share_upload(&mut self, artifact: Artifact) -> String {
+        let line = artifact.by_reference_line();
+        self.artifacts.push(artifact);
+        line
+    }
+
     /// A file of the media type `claimed` that is not shared, for the reason `why` (the end of a
     /// sentence: `is not valid base64`). The line for the model.
     pub fn refuse(&mut self, claimed: Option<&str>, why: &str) -> String {

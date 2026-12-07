@@ -24,7 +24,7 @@
 #   2. Send one A2A `SendStreamingMessage` to the coder with the default scenario's message text
 #      (the same as `dev/coder-e2e.sh`: a repository `local/sandbox` and a file `hello.txt`); a
 #      unique `messageId` per run. Read the stream far enough to capture the task id (the A2A task
-#      id is the run id; `bin/adam-coder/tests/binary.rs`: `RunId(task.id.parse())`), then close
+#      id is the run id; `crates/adam-coder/tests/binary.rs`: `RunId(task.id.parse())`), then close
 #      the stream.
 #   3. Poll the run store (Postgres of the compose stack, database `adam_test`, table `adam_runs`,
 #      default prefix `adam_`; read with `docker compose exec -T postgres psql ... -tAc`, so no host
@@ -118,13 +118,16 @@ case "$measure_interval" in '' | *[!0-9.]*) echo "MEASURE_INTERVAL_S must be a p
 # the same project name the user starts.
 project=${COMPOSE_PROJECT_NAME:-}
 
-# The task text the scripted `mock-coder` model recognises: the default scenario of `dev/coder-e2e.sh`.
+# The task text the scripted `mock-coder` model recognises: the default scenario of `dev/coder-e2e.sh`,
+# with `[mock:resume]` so `dev/wiremock/mock-openai/mappings/resume-script.json` (priority 0) answers the
+# first call after six seconds: the run is still in flight when the SIGTERM lands, which is the
+# precondition A2 is asserted on.
 # It names `local/sandbox` and asks for `hello.txt`; the model's script then does the rest
 # (prepare the workspace, list branches over MCP, write the file, run the checks, commit and push,
 # open the pull request, final text). It is the same text `dev/coder-e2e.sh` sends, byte for byte.
 # Passed to `jq` as `--arg text`, so shellcheck cannot see the use and warns the variable is unused.
 # shellcheck disable=SC2034
-text="In http://git-server:8080/local/sandbox.git (base branch main), add hello.txt containing hello."
+text="In http://git-server:8080/local/sandbox.git (base branch main), add hello.txt containing hello. [mock:resume]"
 
 # The number of seconds, expressed with the precision GNU `date -d` preserves on the input
 # (RFC3339 with nanoseconds: nine digits after the dot, the container's `State.StartedAt`).
@@ -203,7 +206,7 @@ if [ -z "$task_id" ]; then
   exit 1
 fi
 ok "the A2A task id is $task_id"
-# The task id is the run id: `bin/adam-coder/tests/binary.rs` does `RunId(task.id.parse())`.
+# The task id is the run id: `crates/adam-coder/tests/binary.rs` does `RunId(task.id.parse())`.
 
 # --- 3. Wait for the claim, park with SIGTERM, assert the A2 invariant -----------------------------
 echo "step 3: wait for the claim, then SIGTERM and assert the A2 invariant"

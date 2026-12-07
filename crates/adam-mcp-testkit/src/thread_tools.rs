@@ -25,10 +25,11 @@
 //!
 //! Test code, not a product: it panics when the machine cannot give it a port.
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
@@ -84,6 +85,21 @@ pub struct Call {
     pub meta: Option<Value>,
 }
 
+/// One request that carried a `Request-Signature`, as it arrived: what a verifier needs to check it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignedRequest {
+    /// `GET`, `POST` or `DELETE`.
+    pub method: String,
+    /// The path.
+    pub path: String,
+    /// The query, if any.
+    pub query: Option<String>,
+    /// The body (empty for a `GET` and a `DELETE`).
+    pub body: Vec<u8>,
+    /// The `Request-Signature` value.
+    pub signature: String,
+}
+
 /// Counts a call as in flight until the handler's future is dropped or ends.
 struct InFlight(Arc<AtomicUsize>);
 
@@ -104,31 +120,29 @@ impl Drop for InFlight {
 #[derive(Default)]
 struct Shared {
     /// The tokens accepted (a request with another gets 401).
-    tokens: Mutex<Vec<String>>,
+    tokens: Cell<Vec<String>>,
     /// The catalog `get_ui_catalog` answers: `(catalogId, version, digest, catalog)`.
-    catalog: Mutex<Option<(String, u64, String, Value)>>,
+    catalog: Cell<Option<(String, u64, String, Value)>>,
     /// The built-in `turn_output`, when the test asked for it.
-    turn_output: Mutex<TurnOutput>,
+    turn_output: Cell<TurnOutput>,
     /// The extra tools: `(tool, text it answers)`.
-    extra: Mutex<Vec<(Tool, String)>>,
+    extra: Cell<Vec<(Tool, String)>>,
     initializations: AtomicUsize,
     lists: AtomicUsize,
     /// Every `tools/call`.
-    calls: Mutex<Vec<Call>>,
+    calls: Cell<Vec<Call>>,
     /// Tools that answer a fixed JSON body as `structuredContent` and as text: `(body, is_error)`.
-    structured: Mutex<HashMap<String, (Value, bool)>>,
+    structured: Cell<HashMap<String, (Value, bool)>>,
     /// How long each extra tool takes to answer (none: at once).
-    delays: Mutex<HashMap<String, Duration>>,
+    delays: Cell<HashMap<String, Duration>>,
     /// The calls that have not answered (or were dropped).
     in_flight: Arc<AtomicUsize>,
     /// Every `Authorization` header that came in, accepted or not.
-    authorizations: Mutex<Vec<String>>,
+    authorizations: Cell<Vec<String>>,
     /// Every request that was refused with 401.
     refused: AtomicUsize,
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Every request that carried a `Request-Signature`, accepted or not.
+    signed: Cell<Vec<SignedRequest>>,
 }
 
 #[derive(Clone)]
@@ -192,14 +206,15 @@ impl ServerHandler for Endpoint {
     ) -> Result<ListToolsResult, McpError> {
         self.shared.lists.fetch_add(1, Ordering::SeqCst);
         let mut tools = vec![get_ui_catalog_tool()];
-        if lock(&self.shared.turn_output).enabled {
+        if self.shared.turn_output.with(|state| state.enabled) {
             tools.push(turn_output_tool());
         }
-        tools.extend(
-            lock(&self.shared.extra)
+        tools.extend(self.shared.extra.read(|state| {
+            state
                 .iter()
-                .map(|(tool, _)| tool.clone()),
-        );
+                .map(|(tool, _)| tool.clone())
+                .collect::<Vec<_>>()
+        }));
         Ok(ListToolsResult::with_all_items(tools))
     }
 
@@ -211,22 +226,24 @@ impl ServerHandler for Endpoint {
         let _in_flight = InFlight::enter(&self.shared.in_flight);
         let name = request.name.to_string();
         let arguments = Value::Object(request.arguments.unwrap_or_default());
-        lock(&self.shared.calls).push(Call {
-            name: name.clone(),
-            arguments: arguments.clone(),
-            // The library moves the request's `_meta` into the context, and adds a `progressToken`
-            // of its own to every request: neither is what the caller sent.
-            meta: serde_json::to_value(&context.meta)
-                .ok()
-                .map(|mut meta| {
-                    if let Some(object) = meta.as_object_mut() {
-                        object.remove("progressToken");
-                    }
-                    meta
-                })
-                .filter(|meta| meta.as_object().is_some_and(|m| !m.is_empty())),
+        self.shared.calls.with(|state| {
+            state.push(Call {
+                name: name.clone(),
+                arguments: arguments.clone(),
+                // The library moves the request's `_meta` into the context, and adds a `progressToken`
+                // of its own to every request: neither is what the caller sent.
+                meta: serde_json::to_value(&context.meta)
+                    .ok()
+                    .map(|mut meta| {
+                        if let Some(object) = meta.as_object_mut() {
+                            object.remove("progressToken");
+                        }
+                        meta
+                    })
+                    .filter(|meta| meta.as_object().is_some_and(|m| !m.is_empty())),
+            })
         });
-        let delay = lock(&self.shared.delays).get(&name).copied();
+        let delay = self.shared.delays.read(|state| state.get(&name).copied());
         if let Some(delay) = delay {
             // A caller that gives up (drops the connection, or says `notifications/cancelled`) ends
             // the wait: the call is no longer in flight.
@@ -238,10 +255,14 @@ impl ServerHandler for Endpoint {
         if name == GET_UI_CATALOG {
             return Ok(CallToolResponse::Complete(self.catalog_answer(&arguments)));
         }
-        if name == TURN_OUTPUT && lock(&self.shared.turn_output).enabled {
+        if name == TURN_OUTPUT && self.shared.turn_output.with(|state| state.enabled) {
             return self.turn_output_answer(&arguments);
         }
-        if let Some((body, is_error)) = lock(&self.shared.structured).get(&name).cloned() {
+        if let Some((body, is_error)) = self
+            .shared
+            .structured
+            .read(|state| state.get(&name).cloned())
+        {
             let mut result = if is_error {
                 CallToolResult::error(vec![ContentBlock::text(
                     body.as_str()
@@ -255,17 +276,18 @@ impl ServerHandler for Endpoint {
             }
             return Ok(CallToolResponse::Complete(result));
         }
-        let extra = lock(&self.shared.extra);
-        match extra.iter().find(|(tool, _)| tool.name == name) {
-            Some((_, text)) => Ok(CallToolResponse::Complete(CallToolResult::success(vec![
-                ContentBlock::text(format!("{text} {arguments}")),
-            ]))),
-            // What the real endpoint answers for a name nobody owns.
-            None => Err(McpError::invalid_params(
-                format!("unknown tool `{name}`"),
-                None,
-            )),
-        }
+        self.shared.extra.with(|extra| {
+            match extra.iter().find(|(tool, _)| tool.name == name) {
+                Some((_, text)) => Ok(CallToolResponse::Complete(CallToolResult::success(vec![
+                    ContentBlock::text(format!("{text} {arguments}")),
+                ]))),
+                // What the real endpoint answers for a name nobody owns.
+                None => Err(McpError::invalid_params(
+                    format!("unknown tool `{name}`"),
+                    None,
+                )),
+            }
+        })
     }
 }
 
@@ -282,26 +304,26 @@ impl Endpoint {
                 None,
             ));
         };
-        let mut state = lock(&self.shared.turn_output);
-        if state.over {
-            return refuse("this turn is over");
-        }
-        if text.trim().is_empty() {
-            return refuse("text must not be empty");
-        }
-        if text.len() > MAX_TURN_OUTPUT_BYTES {
-            return refuse("text must be at most 65536 bytes");
-        }
-        state.announced.push(text.to_owned());
-        let body = json!({"delivered": true});
-        let mut result = CallToolResult::success(vec![ContentBlock::text(body.to_string())]);
-        result.structured_content = Some(body);
-        Ok(CallToolResponse::Complete(result))
+        self.shared.turn_output.with(|state| {
+            if state.over {
+                return refuse("this turn is over");
+            }
+            if text.trim().is_empty() {
+                return refuse("text must not be empty");
+            }
+            if text.len() > MAX_TURN_OUTPUT_BYTES {
+                return refuse("text must be at most 65536 bytes");
+            }
+            state.announced.push(text.to_owned());
+            let body = json!({"delivered": true});
+            let mut result = CallToolResult::success(vec![ContentBlock::text(body.to_string())]);
+            result.structured_content = Some(body);
+            Ok(CallToolResponse::Complete(result))
+        })
     }
 
     fn catalog_answer(&self, arguments: &Value) -> CallToolResult {
-        let Some((catalog_id, version, digest, catalog)) = lock(&self.shared.catalog).clone()
-        else {
+        let Some((catalog_id, version, digest, catalog)) = self.shared.catalog.get() else {
             return CallToolResult::error(vec![ContentBlock::text(
                 "this thread has no UI catalog; answer in text",
             )]);
@@ -321,18 +343,45 @@ impl Endpoint {
 }
 
 async fn guard(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
+    // A signed request is recorded whole, its body too (a message is small), and passed on unchanged.
+    let request = match request
+        .headers()
+        .get("request-signature")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+    {
+        Some(signature) => {
+            let (parts, body) = request.into_parts();
+            let bytes = axum::body::to_bytes(body, 1 << 20)
+                .await
+                .unwrap_or_default();
+            shared.signed.with(|state| {
+                state.push(SignedRequest {
+                    method: parts.method.to_string(),
+                    path: parts.uri.path().to_owned(),
+                    query: parts.uri.query().map(str::to_owned),
+                    body: bytes.to_vec(),
+                    signature,
+                });
+            });
+            Request::from_parts(parts, axum::body::Body::from(bytes))
+        }
+        None => request,
+    };
     let given = request
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
     if let Some(given) = &given {
-        lock(&shared.authorizations).push(given.clone());
+        shared
+            .authorizations
+            .with(|state| state.push(given.clone()));
     }
     let accepted = given
         .as_deref()
         .and_then(|g| g.strip_prefix("Bearer "))
-        .is_some_and(|token| lock(&shared.tokens).iter().any(|t| t == token));
+        .is_some_and(|token| shared.tokens.read(|state| state.iter().any(|t| t == token)));
     if !accepted {
         shared.refused.fetch_add(1, Ordering::SeqCst);
         let challenge = if given.is_some() {
@@ -361,7 +410,9 @@ impl ThreadToolsServer {
     /// Start a server that accepts `Authorization: Bearer <token>` for each of `tokens`.
     pub async fn start(tokens: &[&str]) -> Self {
         let shared = Arc::new(Shared::default());
-        *lock(&shared.tokens) = tokens.iter().map(|t| (*t).to_owned()).collect();
+        shared
+            .tokens
+            .set(tokens.iter().map(|t| (*t).to_owned()).collect());
         let endpoint = Endpoint {
             shared: Arc::clone(&shared),
         };
@@ -392,13 +443,18 @@ impl ThreadToolsServer {
 
     /// Accept exactly `tokens` from now on.
     pub fn set_tokens(&self, tokens: &[&str]) {
-        *lock(&self.shared.tokens) = tokens.iter().map(|t| (*t).to_owned()).collect();
+        self.shared
+            .tokens
+            .set(tokens.iter().map(|t| (*t).to_owned()).collect());
     }
 
     /// Answer `get_ui_catalog` with this catalog (and no catalog for `None`).
     pub fn set_catalog(&self, catalog: Option<(&str, u64, &str, Value)>) {
-        *lock(&self.shared.catalog) = catalog
-            .map(|(id, version, digest, doc)| (id.to_owned(), version, digest.to_owned(), doc));
+        self.shared
+            .catalog
+            .set(catalog.map(|(id, version, digest, doc)| {
+                (id.to_owned(), version, digest.to_owned(), doc)
+            }));
     }
 
     /// List a tool from now on. A call answers `"{text} {arguments}"`. A name that is listed
@@ -409,9 +465,10 @@ impl ThreadToolsServer {
             description.to_owned(),
             object(input_schema),
         );
-        let mut extra = lock(&self.shared.extra);
-        extra.retain(|(t, _)| t.name != name);
-        extra.push((tool, text.to_owned()));
+        self.shared.extra.with(|extra| {
+            extra.retain(|(t, _)| t.name != name);
+            extra.push((tool, text.to_owned()));
+        })
     }
 
     /// List a tool from now on, as [`add_tool`](Self::add_tool), with `meta` as its `_meta`: what the
@@ -438,21 +495,26 @@ impl ThreadToolsServer {
             object(input_schema),
         )
         .with_meta(MetaObject::from(meta));
-        let mut extra = lock(&self.shared.extra);
-        extra.retain(|(t, _)| t.name != name);
-        extra.push((tool, text.to_owned()));
+        self.shared.extra.with(|extra| {
+            extra.retain(|(t, _)| t.name != name);
+            extra.push((tool, text.to_owned()));
+        })
     }
 
     /// Answer calls of the tool `name` (listed or not) with `body`: as `structuredContent` and as
     /// its JSON text, or, with `is_error`, as a tool error whose text is the JSON. What the real
     /// `request_upload` does. A later call replaces the answer.
     pub fn set_structured_answer(&self, name: &str, body: Value, is_error: bool) {
-        lock(&self.shared.structured).insert(name.to_owned(), (body, is_error));
+        self.shared
+            .structured
+            .with(|state| state.insert(name.to_owned(), (body, is_error)));
     }
 
     /// Make the tool `name` take `delay` to answer (it answers after that, whatever it is asked).
     pub fn set_delay(&self, name: &str, delay: Duration) {
-        lock(&self.shared.delays).insert(name.to_owned(), delay);
+        self.shared
+            .delays
+            .with(|state| state.insert(name.to_owned(), delay));
     }
 
     /// How many `tools/call` requests are being served: received and not yet answered or dropped. A
@@ -465,22 +527,26 @@ impl ThreadToolsServer {
     /// `{text}`, keeps what it accepted ([`announcements`](Self::announcements)) and answers
     /// `{"delivered": true}`.
     pub fn enable_turn_output(&self) {
-        lock(&self.shared.turn_output).enabled = true;
+        self.shared.turn_output.with(|state| state.enabled = true);
     }
 
     /// The turn is over: from now on `turn_output` answers an error, `this turn is over`.
     pub fn end_turn(&self) {
-        lock(&self.shared.turn_output).over = true;
+        self.shared.turn_output.with(|state| state.over = true);
     }
 
     /// The texts `turn_output` accepted, in order.
     pub fn announcements(&self) -> Vec<String> {
-        lock(&self.shared.turn_output).announced.clone()
+        self.shared
+            .turn_output
+            .with(|state| state.announced.clone())
     }
 
     /// Stop listing the tool `name`.
     pub fn remove_tool(&self, name: &str) {
-        lock(&self.shared.extra).retain(|(t, _)| t.name != name);
+        self.shared
+            .extra
+            .with(|state| state.retain(|(t, _)| t.name != name));
     }
 
     /// How many `initialize` requests were served.
@@ -495,34 +561,43 @@ impl ThreadToolsServer {
 
     /// Every `tools/call` that reached the handler: the tool and its arguments, in order.
     pub fn calls(&self) -> Vec<(String, Value)> {
-        lock(&self.shared.calls)
-            .iter()
-            .map(|call| (call.name.clone(), call.arguments.clone()))
-            .collect()
+        self.shared.calls.read(|state| {
+            state
+                .iter()
+                .map(|call| (call.name.clone(), call.arguments.clone()))
+                .collect()
+        })
     }
 
     /// Every `tools/call` that reached the handler, with the request's `_meta`, in order.
     pub fn requests(&self) -> Vec<Call> {
-        lock(&self.shared.calls).clone()
+        self.shared.calls.get()
     }
 
     /// The `knownDigest` of every `get_ui_catalog` call, in order (`None`: the call had none).
     pub fn catalog_requests(&self) -> Vec<Option<String>> {
-        lock(&self.shared.calls)
-            .iter()
-            .filter(|call| call.name == GET_UI_CATALOG)
-            .map(|call| {
-                call.arguments
-                    .get("knownDigest")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-            })
-            .collect()
+        self.shared.calls.read(|state| {
+            state
+                .iter()
+                .filter(|call| call.name == GET_UI_CATALOG)
+                .map(|call| {
+                    call.arguments
+                        .get("knownDigest")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .collect()
+        })
+    }
+
+    /// Every request that carried a `Request-Signature`, in order, accepted or not.
+    pub fn signed_requests(&self) -> Vec<SignedRequest> {
+        self.shared.signed.get()
     }
 
     /// Every `Authorization` header that came in, accepted or not.
     pub fn authorizations(&self) -> Vec<String> {
-        lock(&self.shared.authorizations).clone()
+        self.shared.authorizations.get()
     }
 
     /// How many requests were refused with 401.

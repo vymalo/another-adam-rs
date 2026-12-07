@@ -1,9 +1,10 @@
 // The meter: the HTTP proxy that is the only way to the model, and the truth for cost and the cap.
 //
-// Each run gets a token in the path (`/r/<token>/v1/chat/completions`). A request:
-//   1. only `POST /r/<token>/v1/chat/completions` is served; any other path, method or an unknown
-//      token is a 404 and nothing is forwarded (`/responses` is not forwarded either);
-//   2. `n` must be absent or exactly 1 (one completion per call is part of fairness; anything else
+// Each run gets a token in the path (`/r/<token>/v1/chat/completions`, `/responses` or `/messages`) and one wire
+// (ADR 0097 W7: adam's is the configuration's `wire`, OpenCode's is chat). A request:
+//   1. only `POST /r/<token>/v1<the run's wire path>` is served; any other path (another wire's too), method or an
+//      unknown token is a 404 and nothing is forwarded;
+//   2. on Chat Completions `n` must be absent or exactly 1 (one completion per call is part of fairness; anything else
 //      is a 400); the body gets the configured model id, the arm's fragment merged over it (the fragment
 //      wins), `max_tokens` and `max_completion_tokens` clamped to 8192 (and `max_tokens` set when
 //      neither is present), and on a stream `stream_options.include_usage` forced;
@@ -26,9 +27,11 @@ import https from 'node:https';
 import { StringDecoder } from 'node:string_decoder';
 import { readKey } from './config.mjs';
 import { estimateInputTokens, settleCall, worstCase } from './cost.mjs';
+import { servedBy } from './urgency.mjs';
+import { ANTHROPIC_VERSION, WIRE_SUFFIX, mergeUsage, wireOfSuffix } from './wires.mjs';
 
 export const MAX_OUTPUT_TOKENS = 8192;
-const PATH = /^\/r\/([A-Za-z0-9_-]{16,128})\/v1\/chat\/completions$/;
+const PATH = /^\/r\/([A-Za-z0-9_-]{16,128})\/v1(\/chat\/completions|\/responses|\/messages)$/;
 /** Per call, named in the README. A call over a limit is cut and charged its worst case. */
 export const LIMITS = Object.freeze({
   maxRequestBytes: 8 * 1024 * 1024, // a request is a conversation, not a file
@@ -45,7 +48,14 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
  * another, so the report can tell the calls of each apart without reading them. Never the text itself. null without a system message.
  */
 export function promptId(body) {
-  const sys = Array.isArray(body?.messages) ? body.messages.find((m) => m?.role === 'system' || m?.role === 'developer') : null;
+  // Chat: a system or developer message; Responses: `instructions`, or such an item of `input`; Anthropic: `system`.
+  let sys = null;
+  if (typeof body?.instructions === 'string' && body.instructions !== '') sys = { content: body.instructions };
+  else if (body?.system !== undefined && body.system !== null && body.system !== '') sys = { content: body.system };
+  else {
+    const items = Array.isArray(body?.messages) ? body.messages : Array.isArray(body?.input) ? body.input : [];
+    sys = items.find((m) => m?.role === 'system' || m?.role === 'developer') ?? null;
+  }
   if (!sys) return null;
   const text = typeof sys.content === 'string' ? sys.content : JSON.stringify(sys.content);
   return crypto.createHash('sha256').update(text).digest('hex').slice(0, 10);
@@ -83,6 +93,27 @@ export function prepareBody(body, fragment, modelId, cap = MAX_OUTPUT_TOKENS) {
   const stream = out.stream === true;
   if (stream) out.stream_options = { ...(isObject(out.stream_options) ? out.stream_options : {}), include_usage: true };
   return { body: out, stream, maxOutputTokens: Math.max(...limits) };
+}
+
+/**
+ * The same for the Responses and Anthropic wires: the configured model id, the arm's fragment over the body, the output
+ * limit clamped (`max_output_tokens` on Responses, `max_tokens` on Messages, which requires one). No `n` and no
+ * `stream_options`: both wires report usage in the stream's own events. Throws a string on a bad body.
+ */
+export function prepareWireBody(wire, body, fragment, modelId, cap = MAX_OUTPUT_TOKENS) {
+  if (wire === 'chat') return prepareBody(body, fragment, modelId, cap);
+  if (wire !== 'responses' && wire !== 'anthropic') throw 'unknown wire';
+  if (body.stream !== undefined && typeof body.stream !== 'boolean') throw 'stream must be a boolean';
+  const out = deepMerge({ ...body, model: modelId }, fragment);
+  const field = wire === 'responses' ? 'max_output_tokens' : 'max_tokens';
+  out[field] = clampTokens(out[field], cap);
+  return { body: out, stream: out.stream === true, maxOutputTokens: out[field] };
+}
+
+/** The reasoning setting a request carries, as the report shows it: Chat `reasoning_effort`, Responses `reasoning.effort`, Anthropic `output_config.effort`. */
+function effortOf(wire, body) {
+  const v = wire === 'responses' ? body?.reasoning?.effort : wire === 'anthropic' ? body?.output_config?.effort : body?.reasoning_effort;
+  return v ?? null;
 }
 
 /** Count the bytes as they come; past the limit stop keeping them (the rest is read and dropped) and reject with a 413. */
@@ -155,7 +186,9 @@ export function toolName(name) {
 
 /** Reads `data:` lines of an SSE stream and keeps the last non-null `usage`, never the stream. */
 class UsageSniffer {
-  constructor() {
+  constructor(wire = 'chat') {
+    this.wire = wire;
+    this.merged = {}; // Anthropic: the `usage` objects of message_start and message_delta, merged
     this.decoder = new StringDecoder('utf8');
     this.partial = '';
     this.usage = null;
@@ -163,6 +196,34 @@ class UsageSniffer {
     this.callNames = new Map(); // `index:id` (or `index:` when the call carried no id) -> its tool name, when the stream gave one
     this.done = false; // the stream said `[DONE]`: it is over, and the usage it carried is the whole of it
     this.gaveUp = false;
+  }
+
+  /** One event of a Responses or Anthropic stream (the `type` is in the data, as the wire crates read it). */
+  event(e) {
+    if (!isObject(e)) return;
+    if (this.wire === 'responses') {
+      if (e.type === 'response.output_item.added' || e.type === 'response.output_item.done') {
+        if (e.item?.type === 'function_call' && Number.isInteger(e.output_index) && e.output_index >= 0) this.noteCall(e.output_index, e.item.call_id ?? e.item.id, e.item.name);
+      } else if (e.type === 'response.completed' || e.type === 'response.incomplete' || e.type === 'response.failed') {
+        this.done = true;
+        if (isObject(e.response?.usage)) this.usage = e.response.usage;
+      }
+      return;
+    }
+    if (e.type === 'message_start') this.usage = mergeUsage(this.merged, e.message?.usage);
+    else if (e.type === 'message_delta') this.usage = mergeUsage(this.merged, e.usage);
+    else if (e.type === 'content_block_start' && e.content_block?.type === 'tool_use' && Number.isInteger(e.index) && e.index >= 0) this.noteCall(e.index, e.content_block.id, e.content_block.name);
+    else if (e.type === 'message_stop') this.done = true;
+  }
+
+  /** A tool call seen at `index`, with its id and name when it has them. */
+  noteCall(index, rawId, rawName) {
+    const ids = this.callIds.get(index) ?? new Set();
+    const id = typeof rawId === 'string' && rawId !== '' ? rawId : null;
+    if (id) ids.add(id);
+    this.callIds.set(index, ids);
+    const name = toolName(rawName);
+    if (name && this.callNames.size < MAX_TOOL_NAMES) this.callNames.set(`${index}:${id ?? [...ids].at(-1) ?? ''}`, name);
   }
 
   /** The tool calls the stream has begun: for each index the distinct ids it carried (a later fragment has none), or one when it carried none. */
@@ -213,6 +274,7 @@ class UsageSniffer {
     if (data === '' || data === '[DONE]') return;
     try {
       const chunk = JSON.parse(data);
+      if (this.wire !== 'chat') return this.event(chunk);
       if (isObject(chunk) && isObject(chunk.usage)) this.usage = chunk.usage;
       for (const choice of Array.isArray(chunk?.choices) ? chunk.choices : []) {
         const calls = choice?.delta?.tool_calls;
@@ -258,7 +320,8 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
   const key = readKey(config, env);
   const upstream = new URL(config.endpoint);
   const transport = upstream.protocol === 'https:' ? https : http;
-  const upstreamPath = `${upstream.pathname.replace(/\/+$/, '')}/chat/completions`;
+  const upstreamPathOf = (wire) => config.wirePaths?.[wire] ?? `${upstream.pathname.replace(/\/+$/, '')}${WIRE_SUFFIX[wire]}`;
+  const pricesOf = (wire) => config.pricesByWire?.[wire] ?? config.prices;
   const runs = new Map(); // token -> run
   const byId = new Map(); // run id -> run
   let broken = false;
@@ -280,7 +343,8 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
     }
     const m = PATH.exec(req.url ?? '');
     const run = m ? runs.get(m[1]) : undefined;
-    if (req.method !== 'POST' || !m || !run) {
+    // A run speaks one wire: a path of another wire is not forwarded.
+    if (req.method !== 'POST' || !m || !run || wireOfSuffix(m[2]) !== run.wire) {
       req.resume();
       return sendJson(res, 404, { error: { message: 'not found' } });
     }
@@ -300,14 +364,15 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
     let prepared;
     try {
       // `limits.outputTokens` (default 8192), the same for every agent.
-      prepared = prepareBody(parsed, run.fragment, config.modelId, config.limits?.outputTokens ?? MAX_OUTPUT_TOKENS);
+      prepared = prepareWireBody(run.wire, parsed, run.fragment, config.modelId, config.limits?.outputTokens ?? MAX_OUTPUT_TOKENS);
     } catch (reason) {
       return sendJson(res, 400, { error: { message: typeof reason === 'string' ? reason : 'bad request' } });
     }
     const payload = Buffer.from(JSON.stringify(prepared.body));
-    const worstMicro = worstCase(config.prices, { inputTokens: estimateInputTokens(payload.length), maxOutputTokens: prepared.maxOutputTokens });
+    const worstMicro = worstCase(pricesOf(run.wire), { inputTokens: estimateInputTokens(payload.length), maxOutputTokens: prepared.maxOutputTokens });
     const callNo = ++run.calls;
     const base = { kind: 'call', run: run.id, attempt: run.attempt, call: callNo };
+    const { wire } = run;
 
     const verdict = book.beginCall(run.id, worstMicro);
     if (!verdict.ok) {
@@ -319,15 +384,16 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
     try {
       // What was sent, for the report: the effective reasoning setting (the arm's fragment wins over the agent's own, which is kept
       // too), the size of the request and how many tools it offered.
-      const sent = { effort: prepared.body.reasoning_effort ?? null, askedEffort: parsed.reasoning_effort ?? null, bytes: payload.length, tools: Array.isArray(prepared.body.tools) ? prepared.body.tools.length : 0, prompt: promptId(prepared.body) };
-      ledger.append({ ...base, phase: 'pending', worstMicro, stream: prepared.stream, ...sent });
+      const sent = { effort: effortOf(wire, prepared.body), askedEffort: effortOf(wire, parsed), bytes: payload.length, tools: Array.isArray(prepared.body.tools) ? prepared.body.tools.length : 0, prompt: promptId(prepared.body) };
+      const served = servedBy(config.urgency, prepared.stream);
+      ledger.append({ ...base, phase: 'pending', worstMicro, wire, stream: prepared.stream, ...sent, urgency: served.urgency, mechanism: served.mechanism, ...(served.note ? { note: served.note } : {}) });
     } catch {
       book.endCall(run.id, worstMicro, 0);
       return sendJson(res, 500, { error: { message: 'ledger unavailable' } });
     }
     const call = makeSettler({ run, base, worstMicro });
     try {
-      await forward({ call, payload, stream: prepared.stream, req, res });
+      await forward({ call, payload, stream: prepared.stream, wire, req, res });
     } catch (e) {
       // forward answers its own failures; if one still escapes, the call must not stay pending
       call.settle({ rawUsage: null, reason: 'internal', free: !call.sent });
@@ -343,7 +409,7 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
       call.done = true;
       let outcome;
       if (free) outcome = { costMicro: 0, usage: null, usageMissing: false };
-      else outcome = settleCall({ prices: config.prices, rawUsage, worstMicro });
+      else outcome = settleCall({ prices: pricesOf(run.wire), rawUsage, worstMicro, wire: run.wire });
       try {
         ledger.append({
           ...base,
@@ -371,7 +437,7 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
     return call;
   }
 
-  function forward({ call, payload, stream, req, res }) {
+  function forward({ call, payload, stream, wire, req, res }) {
     return new Promise((resolve) => {
       let clientGone = false;
       let upstreamReq = null;
@@ -423,7 +489,7 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
           protocol: upstream.protocol,
           hostname: upstream.hostname,
           port: upstream.port || undefined,
-          path: upstreamPath,
+          path: upstreamPathOf(wire),
           method: 'POST',
           // One connection for each call, without losing the proxy: an endpoint or a proxy that closes an idle socket
           // (Node's own default is 5 s) must not turn the next call into a failed one charged its worst case. Node
@@ -432,6 +498,8 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
           agent: upstreamAgent(env),
           headers: {
             authorization: `Bearer ${key}`,
+            // Anthropic's own header and version beside the bearer, as adam sends them (a gateway reads the one it knows).
+            ...(wire === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': ANTHROPIC_VERSION } : {}),
             'content-type': 'application/json',
             'content-length': payload.length,
             accept: stream ? 'text/event-stream' : 'application/json',
@@ -470,7 +538,7 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
           };
 
           if (stream && /text\/event-stream/i.test(contentType)) {
-            sniffer = new UsageSniffer();
+            sniffer = new UsageSniffer(wire);
             res.writeHead(status, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
             res.flushHeaders();
             ur.on('data', (c) => {
@@ -504,8 +572,16 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
             try {
               const parsedBody = JSON.parse(body.toString('utf8'));
               if (isObject(parsedBody) && isObject(parsedBody.usage)) usage = parsedBody.usage;
+              const blocks = wire === 'responses' ? parsedBody?.output : wire === 'anthropic' ? parsedBody?.content : null;
               const choice = Array.isArray(parsedBody?.choices) ? parsedBody.choices[0] : null;
-              if (isObject(choice?.message) && Array.isArray(choice.message.tool_calls)) {
+              if (wire !== 'chat') {
+                // Responses: `output` items of type function_call; Messages: `content` blocks of type tool_use.
+                if (Array.isArray(blocks)) {
+                  const calls = blocks.filter((b) => b?.type === (wire === 'responses' ? 'function_call' : 'tool_use'));
+                  toolCalls = calls.length;
+                  toolNames = calls.map((c) => toolName(c?.name)).filter((n) => n !== null).slice(0, MAX_TOOL_NAMES);
+                }
+              } else if (isObject(choice?.message) && Array.isArray(choice.message.tool_calls)) {
                 toolCalls = choice.message.tool_calls.length;
                 toolNames = choice.message.tool_calls.map((c) => toolName(c?.function?.name)).filter((n) => n !== null).slice(0, MAX_TOOL_NAMES);
               } else if (isObject(choice?.message)) {
@@ -549,13 +625,14 @@ export function createMeter({ config, ledger, book, env = process.env, log = () 
         });
       }),
     /** Open a run: its token goes in the base URL the agent is configured with. */
-    openRun({ run, attempt = 1, arm: armName }) {
+    openRun({ run, attempt = 1, arm: armName, wire = 'chat' }) {
+      if (!Object.hasOwn(WIRE_SUFFIX, wire)) throw new Error(`no such wire: ${String(wire).slice(0, 20)}`);
       const fragment = config.arms[armName];
       if (!fragment) throw new Error(`no such arm: ${armName}`);
       if (byId.has(run) && !byId.get(run).closed) throw new Error(`run ${run} is already open`);
       if (!address) throw new Error('the meter is not listening');
       const token = crypto.randomBytes(24).toString('base64url');
-      const entry = { id: run, attempt, fragment, calls: 0, refusal: null, closed: false };
+      const entry = { id: run, attempt, fragment, wire, calls: 0, refusal: null, closed: false };
       runs.set(token, entry);
       byId.set(run, entry);
       return { token, baseUrl: `http://${address.host}:${address.port}/r/${token}/v1` };

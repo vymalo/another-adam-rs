@@ -1,6 +1,6 @@
 //! The A2A extensions an agent that draws on a screen declares: the URIs, and the card entries.
 //!
-//! Eighteen extensions, each optional (a client that does not know one ignores it), detected by the
+//! Nineteen extensions, each optional (a client that does not know one ignores it), detected by the
 //! client from the card it reads, and removable without breaking plain A2A:
 //!
 //! | Extension | URI | What it is |
@@ -19,9 +19,12 @@
 //! | `child-sessions/v1` | [`CHILD_SESSIONS_EXTENSION`] | the card lists the helpers a person may start a session with; a client that activates it sees the agent's sessions, follows their rounds as tasks, and starts, talks to and closes one |
 //! | `locale/v1` | [`LOCALE_EXTENSION`] | a message names the person's interface language (a BCP 47 tag) and the agent answers in it, unless the person writes in another; a hint for the agent's own words, never a translation layer (ADR 0069) |
 //! | `reasoning/v1` | [`REASONING_EXTENSION`] | the card lists the root model's reasoning levels and the resolved default, and an activated message names one (`effort`); a level the model does not take is refused (ADR 0063, decision 5) |
+//! | `file-refs/v1` | [`FILE_REFS_EXTENSION`] | the card lists it with no `params` and lists the types of [`FILE_INPUT_TYPES`] in `defaultInputModes`; a message carries one data part of [`FILE_REF_MEDIA_TYPE`] per file |
 //! | `uploads/v1` | [`UPLOADS_EXTENSION`] | the card lists it with no `params`; a message that activates it carries the orchestrator's limits |
-//! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the prompt statement and the person's envelope (two JWS); every model call of the run carries them as headers to the injector in front of the model (ADR 0077) |
+//! | `promotion/v1` | [`PROMOTION_EXTENSION`] | a **delegate's** extension, not an agent's own: the card of an agent that can judge a promotion pass declares it, and a deployment's `A2aPass` (`adam-memory-a2a`) reads the card first and sends a request (`adam.promotion.request/v1`) only to a card that does; the answer is `adam.promotion.verdicts/v1` (ADR 0096) |
+//! | `prompt-statement/v1` | [`PROMPT_STATEMENT_EXTENSION`] | a message carries the person's envelope and its binding; every model call of the run carries them as headers to the gateway in front of the model (ADR 0104) |
 //! | `model-pick/v1` | [`MODEL_PICK_EXTENSION`] | the card lists the model aliases the deployment offers, and an activated message names one (`model`) for its run; an alias outside the list is refused as `model_not_offered` (ADR 0064, amended 2026-11-23) |
+//! | `schedules/v1` | [`SCHEDULES_EXTENSION`] | the card lists the timetable kinds and limits; a client that activates it creates, lists and deletes schedules owned by the caller, and each firing is a task of the caller's |
 //! | `agent-mode/v1` | [`AGENT_MODE_EXTENSION`] | the card lists the primary modes the folder declares (`build`, `plan`) and the default; an activated message names one (`mode`) and it holds until another is picked; a mode outside the list is refused, and a mode only narrows (ADR 0039, decision 3) |
 //!
 //! The contracts are the orchestration layer's (`docs/api/ui-catalog-v2.md`,
@@ -114,6 +117,26 @@ pub const COMMANDS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/c
 pub const CHILD_SESSIONS_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/child-sessions/v1";
 
+/// The URI of the `schedules/v1` extension: the card lists the timetable kinds an agent accepts
+/// and the limits (`params`: `{"kinds": ["cron","at","after"], "maxPerCaller", "minIntervalSecs",
+/// "maxPromptBytes"}`), and a message that activates it carries `{"op": "create"|"list"|"delete",
+/// ..}` in its metadata under this URI to manage the **caller's own** schedules. Each firing is a
+/// task in a context of the caller's. Optional, and off unless the deployment turns it on
+/// (`A2A_SCHEDULES`); the contract is this repository's (`docs/reference/extensions.md`).
+pub const SCHEDULES_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/schedules/v1";
+
+/// The limits the card of `schedules/v1` announces ([`ExtensionConfig::schedules`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchedulesInfo {
+    /// The most open schedules one caller may have.
+    pub max_per_caller: u32,
+    /// The fewest seconds between two firings of a `cron` schedule, and the fewest an `after` may
+    /// wait.
+    pub min_interval_secs: u64,
+    /// The most bytes of a schedule's prompt.
+    pub max_prompt_bytes: u32,
+}
+
 /// The URI of the `locale/v1` extension: a message that activates it names the person's interface
 /// language, in its metadata under this URI, as `{"locale": "<BCP 47 tag>"}` — the client's hint,
 /// one tag, for that message. The card's `params` are `{"locale": "<tag>"}`, one tag: the agent's
@@ -150,15 +173,40 @@ pub const MODEL_PICK_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions
 pub const AGENT_MODE_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/agent-mode/v1";
 
 /// The URI of the `prompt-statement/v1` extension (proposed): a message that activates it carries,
-/// in its metadata under this URI, `{"statement": "<JWS>", "user": "<JWS>"}`: the statement of the
-/// prompt and the person's envelope. `user` may be absent; `statement` may be absent on a device,
-/// which has no orchestrator to state the prompt, and then `user` is required. The agent keeps both
-/// with the run and every model call of the run carries them as the headers `Prompt-Statement` and
-/// `Prompt-User-Signature`, byte for byte ([`crate::statement_of_request`]). The card's entry has
-/// no `params`. The contract is the shared prompt-signature contract; ADR 0077 is this
+/// in its metadata under this URI, `{"user": "<envelope>", "binding": "<binding>"}`: the person's
+/// `COSE_Sign1` envelope and the base64url CBOR preimage of its payload `p`, both required. The
+/// `statement` member of the first version is gone (the owner's decision of 2026-12-03): an entry
+/// that has it is refused. The agent keeps the pair with the run and every model call of the run
+/// carries it as the headers `Prompt-User-Signature` and `Prompt-Binding`, byte for byte
+/// ([`crate::statement_of_request`]). The card's entry has no `params`. ADR 0104 is this
 /// repository's side.
 pub const PROMPT_STATEMENT_EXTENSION: &str =
     "https://agents.vymalo.com/a2a/extensions/prompt-statement/v1";
+
+/// The URI of the `file-refs/v1` extension: a sender names a person's file by id in a data part of
+/// [`FILE_REF_MEDIA_TYPE`] (`{fileId, mediaType, size, filename?}`), and the agent hands the id to
+/// its model gateway. The contract is the orchestration layer's (`docs/api/file-refs-v1.md` of
+/// `vymalo/another-agentic-system`); the card entry has no `params`. Needs no activation. A process
+/// lists it only when its model client can send a file by id.
+pub const FILE_REFS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/file-refs/v1";
+
+/// The media type of the data part that names one file.
+pub const FILE_REF_MEDIA_TYPE: &str = "application/vnd.vymalo.file-ref+json";
+
+/// The media types of the files an agent that lists `file-refs/v1` takes: the card lists them in
+/// `defaultInputModes`, and the inbound conversion makes a file part of a reference of one of them
+/// (any other is a line that says the file was not read).
+pub const FILE_INPUT_TYPES: [&str; 9] = [
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+    "application/pdf",
+    "text/plain",
+    "text/markdown",
+    "text/csv",
+    "application/json",
+];
 
 /// The URI of the `uploads/v1` extension: a message that activates it carries the orchestrator's
 /// limits (`{"maxBytes", "ttlSecs"}`) and the agent may ask the thread tools for a presigned `PUT`
@@ -167,6 +215,15 @@ pub const PROMPT_STATEMENT_EXTENSION: &str =
 /// no `params`, so the card carries none. The setting of this repository, the largest file sent
 /// inline, is the agent's own and is never on the card.
 pub const UPLOADS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/uploads/v1";
+
+/// The URI of the `promotion/v1` extension (ADR 0096): the agent can judge a promotion pass, the
+/// candidate lessons a deployment's rule made, and answer with a verdict for each. It is a
+/// **delegate's** extension: the card of the agent that judges declares it, no adam agent declares
+/// it of itself, and a request activates it (`A2A-Extensions` and `message.extensions`). The wire
+/// (`adam.promotion.request/v1` and `adam.promotion.verdicts/v1`) is
+/// `adam-memory-a2a`'s `wire` module; the pass reads the card first and sends nothing to a card
+/// without the URI. The entry has no `params`.
+pub const PROMOTION_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/promotion/v1";
 
 /// The most the inline threshold of `uploads/v1` may be: the orchestrator's own ceiling for one
 /// file, `artifacts.maxFileBytes`, 256 MiB (`sys:docs/api/config.md`, verified 2026-11-25). Its
@@ -187,16 +244,153 @@ pub struct ChildSessionInfo {
     pub name: String,
     /// What the helper does, for a person to read.
     pub description: String,
+    /// The options that helper takes and the bound of each, as the contract's `agents[].config`
+    /// spells them: a **range** `{"min": 1, "max": 50}` of whole numbers (`max` absent when the
+    /// helper sets no upper bound), or a **set of names** for `tools`, `denyTools`, `models` and
+    /// `skills`. `None` when the helper takes no option a client may ask for, which leaves the
+    /// member off the card. A malformed one is **no config at all**, never a shorter one: the helper
+    /// is still offered and a client draws no form from it (fail closed, [ADR 0008]).
+    ///
+    /// [ADR 0008]: https://github.com/vymalo/another-agentic-system/blob/main/docs/decisions/0008-platform-integration-via-a2a-extension.md
+    pub config: Option<serde_json::Value>,
 }
 
 impl ChildSessionInfo {
-    /// A helper `name` with its `description`.
+    /// A helper `name` with its `description` and no `config`.
     pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             name: name.into(),
             description: description.into(),
+            config: None,
         }
     }
+
+    /// The helper with the options it takes and their bounds, as its `config`.
+    #[must_use]
+    pub fn with_config(mut self, config: serde_json::Value) -> Self {
+        self.config = Some(config);
+        self
+    }
+}
+
+/// The most options one helper's `config` may list (the contract's bound).
+pub const MAX_SESSION_CONFIG_OPTIONS: usize = 32;
+
+/// The most names one set of `config` may hold (the contract's bound).
+pub const MAX_SESSION_CONFIG_NAMES: usize = 256;
+
+/// The most characters of one name in a set of `config` (the contract's bound).
+pub const MAX_SESSION_CONFIG_NAME_CHARS: usize = 200;
+
+/// The largest bound a range may carry: 2^53, the most a JSON number holds exactly.
+const MAX_CONFIG_BOUND: u64 = 1 << 53;
+
+/// The options the contract names, and whether each is a set of names (else a range of whole
+/// numbers). An option this list does not name is ignored, so a newer agent may add one without
+/// breaking an older client.
+const CONFIG_OPTIONS: [(&str, bool); 14] = [
+    ("maxTurns", false),
+    ("maxToolCalls", false),
+    ("maxOutputTokens", false),
+    ("contextWindow", false),
+    ("maxParallelToolCalls", false),
+    ("timeLimit", false),
+    ("maxRounds", false),
+    ("tokenBudget", false),
+    ("tools", true),
+    ("denyTools", true),
+    ("instructions", false),
+    ("reportSchema", false),
+    ("models", true),
+    ("skills", true),
+];
+
+/// `config` as the card carries it, or `None` when it is malformed or asks nothing (section 1 of
+/// the contract). A malformed one — a member that is not the form its option takes, a range whose
+/// numbers are not whole or past 2^53 or whose `max` is below its `min`, a range with another
+/// member, a set that is empty or holds a blank or over-long name, or more options than
+/// [`MAX_SESSION_CONFIG_OPTIONS`] — is no config at all, never a shorter one: the helper is still
+/// offered and a client draws no form from it (fail closed, [ADR 0008]).
+///
+/// The count can only trip once the page names more than 32 options (it names 14 today): the bound
+/// is the page's, kept for the day it grows.
+///
+/// [ADR 0008]: https://github.com/vymalo/another-agentic-system/blob/main/docs/decisions/0008-platform-integration-via-a2a-extension.md
+fn card_config(config: &serde_json::Value) -> Option<serde_json::Value> {
+    let object = config.as_object()?;
+    let mut kept = serde_json::Map::new();
+    for (option, bound) in object {
+        let Some((_, names)) = CONFIG_OPTIONS.iter().find(|(named, _)| named == option) else {
+            continue;
+        };
+        let bound = if *names {
+            name_set(bound)?
+        } else {
+            number_range(bound)?
+        };
+        kept.insert(option.clone(), bound);
+    }
+    if kept.is_empty() || kept.len() > MAX_SESSION_CONFIG_OPTIONS {
+        return None;
+    }
+    Some(serde_json::Value::Object(kept))
+}
+
+/// A range of whole numbers: `{"min": 1, "max": 50}`, `max` at least `min` and left out when the
+/// helper sets no upper bound, and no member other than the two.
+fn number_range(bound: &serde_json::Value) -> Option<serde_json::Value> {
+    let object = bound.as_object()?;
+    if object.keys().any(|key| key != "min" && key != "max") {
+        return None;
+    }
+    let min = whole(object.get("min")?)?;
+    let mut kept = serde_json::Map::new();
+    kept.insert("min".to_owned(), json!(min));
+    if let Some(max) = object.get("max") {
+        let max = whole(max)?;
+        if max < min {
+            return None;
+        }
+        kept.insert("max".to_owned(), json!(max));
+    }
+    Some(serde_json::Value::Object(kept))
+}
+
+/// A whole number from 0 to 2^53. A whole double such as `50.0` counts, as SDKs hand numbers back
+/// as doubles.
+fn whole(value: &serde_json::Value) -> Option<u64> {
+    let number = match value {
+        serde_json::Value::Number(number) => number,
+        _ => return None,
+    };
+    let whole = match number.as_u64() {
+        Some(whole) => whole,
+        None => {
+            let double = number.as_f64()?;
+            if double < 0.0 || double.fract() != 0.0 {
+                return None;
+            }
+            // A saturating cast: a double past 2^53 is refused by the bound below.
+            double as u64
+        }
+    };
+    (whole <= MAX_CONFIG_BOUND).then_some(whole)
+}
+
+/// A set of names: 1 to [`MAX_SESSION_CONFIG_NAMES`] of them, each 1 to
+/// [`MAX_SESSION_CONFIG_NAME_CHARS`] characters and not blank.
+fn name_set(bound: &serde_json::Value) -> Option<serde_json::Value> {
+    let names = bound.as_array()?;
+    if names.is_empty() || names.len() > MAX_SESSION_CONFIG_NAMES {
+        return None;
+    }
+    for name in names {
+        let name = name.as_str()?;
+        if name.trim().is_empty() || name.chars().count() > MAX_SESSION_CONFIG_NAME_CHARS {
+            return None;
+        }
+    }
+    Some(serde_json::Value::Array(names.clone()))
 }
 
 /// One command of the card's `commands/v1` entry.
@@ -423,7 +617,9 @@ impl ExtensionConfig {
     /// The `child-sessions/v1` extension: `params.agents` lists the helpers (in the order given,
     /// each name once) and `params.maxOpen` the most sessions open in one parent context. `None`
     /// when there is no helper or `max_open` is 0 (the contract needs both): such an agent does not
-    /// list the extension. A repeated name keeps its first entry.
+    /// list the extension. A repeated name keeps its first entry. A helper's `config` lists the
+    /// options it takes and their bounds; a malformed one is left out and the helper stays offered
+    /// (fail closed).
     pub fn child_sessions(agents: &[ChildSessionInfo], max_open: u32) -> Option<Self> {
         if max_open == 0 {
             return None;
@@ -432,7 +628,13 @@ impl ExtensionConfig {
         let listed: Vec<serde_json::Value> = agents
             .iter()
             .filter(|a| !a.name.trim().is_empty() && seen.insert(a.name.as_str()))
-            .map(|a| json!({"name": a.name, "description": a.description}))
+            .map(|a| {
+                let mut entry = json!({"name": a.name, "description": a.description});
+                if let Some(config) = a.config.as_ref().and_then(card_config) {
+                    entry["config"] = config;
+                }
+                entry
+            })
             .collect();
         if listed.is_empty() {
             return None;
@@ -444,6 +646,31 @@ impl ExtensionConfig {
             .params
             .insert("agents".into(), serde_json::Value::Array(listed));
         extension.params.insert("maxOpen".into(), json!(max_open));
+        Some(extension)
+    }
+
+    /// The `schedules/v1` extension: `params` are `{"kinds": ["cron", "at", "after"],
+    /// "maxPerCaller", "minIntervalSecs", "maxPromptBytes"}`. `None` when `max_per_caller` is 0
+    /// (nobody could create one): such an agent does not list the extension.
+    pub fn schedules(info: &SchedulesInfo) -> Option<Self> {
+        if info.max_per_caller == 0 {
+            return None;
+        }
+        let mut extension = Self::new(SCHEDULES_EXTENSION);
+        extension.description =
+            Some("Runs a prompt on the caller's own timetable (cron, at, after).".into());
+        extension
+            .params
+            .insert("kinds".into(), json!(["cron", "at", "after"]));
+        extension
+            .params
+            .insert("maxPerCaller".into(), json!(info.max_per_caller));
+        extension
+            .params
+            .insert("minIntervalSecs".into(), json!(info.min_interval_secs));
+        extension
+            .params
+            .insert("maxPromptBytes".into(), json!(info.max_prompt_bytes));
         Some(extension)
     }
 
@@ -501,6 +728,28 @@ impl ExtensionConfig {
         extension
     }
 
+    /// The `promotion/v1` extension, for the card of a delegate that judges a promotion pass (ADR
+    /// 0096). No `params`; optional, and not declared by the shipped agents.
+    pub fn promotion() -> Self {
+        let mut extension = Self::new(PROMOTION_EXTENSION);
+        extension.description = Some(
+            "Judges the candidate lessons of a promotion pass and answers with a verdict for each."
+                .into(),
+        );
+        extension
+    }
+
+    /// The `file-refs/v1` extension: the agent reads a person's file named by id. The entry has no
+    /// `params`. Optional. A card that lists it also lists [`FILE_INPUT_TYPES`] in
+    /// `defaultInputModes` (the card builder does).
+    pub fn file_refs() -> Self {
+        let mut extension = Self::new(FILE_REFS_EXTENSION);
+        extension.description = Some(
+            "Reads a person's file named by id in a data part; the model gateway reads it.".into(),
+        );
+        extension
+    }
+
     /// The `uploads/v1` extension: the agent can ask the thread tools for a presigned `PUT` for a
     /// file larger than a message carries. The entry has no `params` (the contract gives it none).
     /// Optional.
@@ -512,15 +761,14 @@ impl ExtensionConfig {
         extension
     }
 
-    /// The `prompt-statement/v1` extension: the agent carries a message's prompt statement and the
-    /// person's envelope on every model call of its run. Optional, no parameters. Listed only by a
-    /// process that forwards them (`MODEL_AUTH=injector`, ADR 0077): a card that lists it promises
-    /// the headers.
+    /// The `prompt-statement/v1` extension: the agent carries a message's person envelope and
+    /// binding on every model call of its run. Optional, no parameters. Listed only by a process
+    /// that forwards them (`MODEL_AUTH=injector`, ADR 0104): a card that lists it promises the
+    /// headers.
     pub fn prompt_statement() -> Self {
         let mut extension = Self::new(PROMPT_STATEMENT_EXTENSION);
-        extension.description = Some(
-            "Carries the message's prompt statement and the person's envelope to the model.".into(),
-        );
+        extension.description =
+            Some("Carries the message's person envelope and its binding to the model.".into());
         extension
     }
 
@@ -673,6 +921,39 @@ mod tests {
     }
 
     #[test]
+    fn the_promotion_entry_is_the_adrs_word_for_word() {
+        assert_eq!(
+            PROMOTION_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/promotion/v1"
+        );
+        let e = ExtensionConfig::promotion();
+        assert_eq!(e.uri, PROMOTION_EXTENSION);
+        assert!(e.params.is_empty());
+        assert!(!e.required);
+    }
+
+    #[test]
+    fn the_schedules_entry_lists_the_kinds_and_the_limits_or_nothing() {
+        let info = SchedulesInfo {
+            max_per_caller: 20,
+            min_interval_secs: 60,
+            max_prompt_bytes: 16384,
+        };
+        let e = ExtensionConfig::schedules(&info).unwrap();
+        assert_eq!(e.uri, SCHEDULES_EXTENSION);
+        assert_eq!(
+            serde_json::Value::Object(e.params.clone().into_iter().collect()),
+            json!({"kinds": ["cron", "at", "after"], "maxPerCaller": 20,
+                   "minIntervalSecs": 60, "maxPromptBytes": 16384})
+        );
+        let none = SchedulesInfo {
+            max_per_caller: 0,
+            ..info
+        };
+        assert!(ExtensionConfig::schedules(&none).is_none());
+    }
+
+    #[test]
     fn the_child_sessions_entry_is_the_contracts_word_for_word() {
         assert_eq!(
             CHILD_SESSIONS_EXTENSION,
@@ -681,6 +962,7 @@ mod tests {
         let info = |n: &str, d: &str| ChildSessionInfo {
             name: n.into(),
             description: d.into(),
+            config: None,
         };
         let e = ExtensionConfig::child_sessions(
             &[
@@ -711,14 +993,136 @@ mod tests {
         let one = [ChildSessionInfo {
             name: "p".into(),
             description: String::new(),
+            config: None,
         }];
         assert!(ExtensionConfig::child_sessions(&[], 16).is_none());
         assert!(ExtensionConfig::child_sessions(&one, 0).is_none());
         let blank = [ChildSessionInfo {
             name: "  ".into(),
             description: String::new(),
+            config: None,
         }];
         assert!(ExtensionConfig::child_sessions(&blank, 4).is_none());
+    }
+
+    /// The card says what each helper takes and the bound of each (the contract's `agents[].config`,
+    /// section 1): a range of whole numbers, `max` absent when the helper sets no ceiling, and a set
+    /// of names for the four options whose values are names. A whole double counts; an option the
+    /// page does not name is ignored, and an empty object is the same as no config.
+    #[test]
+    fn a_helpers_config_is_the_contracts_two_forms() {
+        let card = |config: serde_json::Value| {
+            ExtensionConfig::child_sessions(
+                &[ChildSessionInfo::new("planner", "Plans.").with_config(config)],
+                16,
+            )
+            .expect("listed")
+            .params
+            .get("agents")
+            .and_then(|agents| agents[0].get("config").cloned())
+        };
+        let listed = card(json!({
+            "maxTurns": {"min": 1, "max": 50},
+            "maxOutputTokens": {"min": 256, "max": 4096},
+            "contextWindow": {"min": 28000},
+            "timeLimit": {"min": 1, "max": 30.0},
+            "tokenBudget": {"min": 1000, "max": 9007199254740991u64},
+            "tools": ["read_output", "github__*"],
+            "denyTools": ["write_file"],
+            "skills": ["review"],
+            "models": ["alias-a"],
+            "instructions": {"min": 1, "max": 4000},
+            "reportSchema": {"min": 1, "max": 16384},
+            // An option this page does not name is ignored, not refused.
+            "somethingNew": {"min": 1},
+        }))
+        .expect("a config");
+        assert_eq!(
+            listed,
+            json!({
+                "maxTurns": {"min": 1, "max": 50},
+                "maxOutputTokens": {"min": 256, "max": 4096},
+                "contextWindow": {"min": 28000},
+                "timeLimit": {"min": 1, "max": 30},
+                "tokenBudget": {"min": 1000, "max": 9007199254740991u64},
+                "tools": ["read_output", "github__*"],
+                "denyTools": ["write_file"],
+                "skills": ["review"],
+                "models": ["alias-a"],
+                "instructions": {"min": 1, "max": 4000},
+                "reportSchema": {"min": 1, "max": 16384},
+            }),
+            "the two forms, the whole double as a whole number, and the unknown member dropped"
+        );
+        assert_eq!(
+            card(json!({})),
+            None,
+            "an empty object is the same as no config"
+        );
+    }
+
+    /// A **malformed** config is no config at all, never a shorter one: the helper stays offered and
+    /// a client draws no form from it (fail closed, ADR 0008). Each case here is one the page names.
+    #[test]
+    fn a_malformed_config_leaves_the_helper_offered_with_none() {
+        let offered = |config: serde_json::Value| {
+            ExtensionConfig::child_sessions(
+                &[
+                    ChildSessionInfo::new("planner", "Plans.").with_config(config),
+                    ChildSessionInfo::new("researcher", "Looks things up."),
+                ],
+                16,
+            )
+            .expect("the helper stays offered")
+            .params
+        };
+        let long_name = "x".repeat(MAX_SESSION_CONFIG_NAME_CHARS + 1);
+        let mut over_256 = Vec::new();
+        for at in 0..=MAX_SESSION_CONFIG_NAMES {
+            over_256.push(format!("tool{at}"));
+        }
+        let malformed = [
+            // A member that is neither form.
+            json!({"maxTurns": 50}),
+            json!({"maxTurns": "50"}),
+            // A range whose numbers are not whole, past 2^53, or whose `max` is below its `min`.
+            json!({"maxTurns": {"min": 1.5, "max": 50}}),
+            json!({"maxTurns": {"min": -1, "max": 50}}),
+            json!({"maxTurns": {"min": 1, "max": 9007199254740993u64}}),
+            json!({"maxTurns": {"min": 10, "max": 5}}),
+            // A range with a member other than the two.
+            json!({"maxTurns": {"min": 1, "max": 5, "step": 1}}),
+            json!({"maxTurns": {"atMost": 5}}),
+            // A set that is empty, or holds a blank or over-long name.
+            json!({"tools": []}),
+            json!({"tools": ["  "] }),
+            json!({"tools": [long_name]}),
+            json!({"tools": [7]}),
+            json!({"tools": over_256}),
+            // A set where the option's values are numbers, and a range where they are names.
+            json!({"maxTurns": ["a"]}),
+            json!({"models": {"min": 1, "max": 2}}),
+            // A config that is not an object at all.
+            json!([{"min": 1}]),
+            json!("maxTurns"),
+        ];
+        for config in malformed {
+            let params = offered(config.clone());
+            let agents = params["agents"].as_array().expect("the helpers");
+            assert_eq!(agents.len(), 2, "the helper stays offered: {config}");
+            assert_eq!(agents[0]["name"], "planner", "{config}");
+            assert!(
+                agents[0].get("config").is_none(),
+                "no config at all, never a shorter one: {config} -> {agents:?}"
+            );
+        }
+        // The positive control: the same card with a well-formed config lists it.
+        let params = offered(json!({"maxTurns": {"min": 1, "max": 50}}));
+        assert_eq!(
+            params["agents"][0]["config"],
+            json!({"maxTurns": {"min": 1, "max": 50}})
+        );
+        assert!(params["agents"][1].get("config").is_none());
     }
 
     #[test]
@@ -947,6 +1351,18 @@ mod tests {
             ),
             json!({"efforts": ["low", "max"]})
         );
+    }
+
+    #[test]
+    fn the_file_refs_entry_carries_no_params() {
+        let e = ExtensionConfig::file_refs();
+        assert_eq!(e.uri, FILE_REFS_EXTENSION);
+        assert_eq!(
+            FILE_REFS_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/file-refs/v1"
+        );
+        assert!(e.params.is_empty());
+        assert!(!e.required);
     }
 
     #[test]

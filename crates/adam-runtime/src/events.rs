@@ -7,8 +7,9 @@
 //! the durable run record via [`Runtime::view`](crate::Runtime::view) (status,
 //! output, error, artifacts).
 
+use adam_cell::Cell;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -158,7 +159,7 @@ pub struct Artifact {
     /// being added after it, so a thing that changes while a run works (a plan, a surface) is one
     /// artifact, not one per change. `None` (artifacts journaled before ids existed, and every
     /// artifact that is only ever made once) is not replaced by anything. **Files have no id**: a
-    /// file artifact is content-addressed ([ADR 0012](../../../docs/decisions/0012-files-as-a2a-artifacts.md)),
+    /// file artifact is content-addressed ([ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)),
     /// so [`with_id`](Self::with_id) leaves a file without one, and the run never replaces a file nor
     /// replaces anything with a file (an id on a file is dropped, both are kept).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -275,6 +276,20 @@ impl Artifact {
             Some(UPLOAD_REF_MEDIA_TYPE.to_owned()),
             serde_json::json!({"filename": filename, "mediaType": media_type, "uploadId": upload_id}),
         ))
+    }
+
+    /// The line the model reads for a file sent by reference ([`upload_ref`](Self::upload_ref)): its
+    /// name and type, and that the person gets it as a download. Never a byte of the file, nor the
+    /// upload id. Any other artifact is `Shared <name>.`
+    pub fn by_reference_line(&self) -> String {
+        match upload_ref_of(self.mime_type.as_deref(), &self.data) {
+            Some(upload) => format!(
+                "Shared {} ({}) by upload: the file is in the conversation's file store and the \
+                 person gets it as a download.",
+                upload.filename, upload.media_type
+            ),
+            None => format!("Shared {}.", self.name),
+        }
     }
 
     /// The bytes of the file, `0` for a JSON artifact.
@@ -469,7 +484,7 @@ impl EventSink for NoopSink {
 /// Records every event in memory. A test double; clones share one log.
 #[derive(Clone, Debug, Default)]
 pub struct CollectingSink {
-    events: Arc<Mutex<Vec<SinkEvent>>>,
+    events: Arc<Cell<Vec<SinkEvent>>>,
 }
 
 impl CollectingSink {
@@ -480,10 +495,7 @@ impl CollectingSink {
 
     /// Everything recorded so far, in emission order.
     pub fn events(&self) -> Vec<SinkEvent> {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.events.get()
     }
 
     /// The recorded events of one run.
@@ -497,24 +509,20 @@ impl CollectingSink {
 
     /// Forget everything recorded so far.
     pub fn clear(&self) {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        self.events.with(|state| state.clear());
     }
 }
 
 #[async_trait]
 impl EventSink for CollectingSink {
     async fn emit(&self, run: RunId, agent: &str, event: RunEvent) {
-        self.events
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(SinkEvent {
+        self.events.with(|state| {
+            state.push(SinkEvent {
                 run,
                 agent: agent.to_owned(),
                 event,
-            });
+            })
+        });
     }
 }
 
@@ -784,7 +792,7 @@ pub struct BroadcastSink {
     /// Held across record-and-send in `emit` and across snapshot-and-subscribe in
     /// `subscribe_run`, never across an `.await`: a subscriber gets exactly the buffered events
     /// and everything sent after them.
-    replay: Arc<Mutex<Replay>>,
+    replay: Arc<Cell<Replay>>,
 }
 
 impl BroadcastSink {
@@ -796,7 +804,7 @@ impl BroadcastSink {
     fn with_bounds(capacity: usize, bounds: ReplayBounds) -> Self {
         Self {
             tx: broadcast::channel(capacity.max(1)).0,
-            replay: Arc::new(Mutex::new(Replay::new(bounds))),
+            replay: Arc::new(Cell::new(Replay::new(bounds))),
         }
     }
 
@@ -815,13 +823,13 @@ impl BroadcastSink {
     /// second time, so it must take an event as a snapshot (a step is one by id) or by position (a
     /// text piece carries its `offset`), as the A2A server does.
     pub fn subscribe_run(&self, run: RunId) -> RunSubscription {
-        let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
-        let backlog = replay.snapshot(Instant::now(), run);
-        // Subscribing under the lock: `emit` records and sends under it, so an event is either in
-        // the backlog or will be received, never both and never neither.
-        let rx = self.tx.subscribe();
-        drop(replay);
-        RunSubscription { run, backlog, rx }
+        self.replay.with(|replay| {
+            let backlog = replay.snapshot(Instant::now(), run);
+            // Subscribing under the cell: `emit` records and sends under it, so an event is either in
+            // the backlog or will be received, never both and never neither.
+            let rx = self.tx.subscribe();
+            RunSubscription { run, backlog, rx }
+        })
     }
 }
 
@@ -839,12 +847,12 @@ impl EventSink for BroadcastSink {
             agent: agent.to_owned(),
             event,
         };
-        // No `.await` while the lock is held.
-        let mut replay = self.replay.lock().unwrap_or_else(PoisonError::into_inner);
-        replay.record(Instant::now(), &event);
-        // No subscribers is fine: events are best effort.
-        let _ = self.tx.send(event);
-        drop(replay);
+        // The cell is never held across an `.await`.
+        self.replay.with(|replay| {
+            replay.record(Instant::now(), &event);
+            // No subscribers is fine: events are best effort.
+            let _ = self.tx.send(event);
+        });
     }
 }
 
@@ -892,7 +900,7 @@ impl RunSubscription {
     }
 
     /// As [`recv`](Self::recv), but a lag is said instead of skipped: [`Received::Lagged`] with
-    /// how many events the subscriber missed, then the events the channel kept, in order. `None`
+    /// how many events the subscriber missed, then the events the channel kept, in order. `None
     /// once the sink is gone.
     pub async fn recv_or_lag(&mut self) -> Option<Received> {
         if let Some(event) = self.backlog.pop_front() {
@@ -904,6 +912,30 @@ impl RunSubscription {
                 Ok(_) => {}
                 Err(broadcast::error::RecvError::Lagged(n)) => return Some(Received::Lagged(n)),
                 Err(broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    }
+
+    /// [`recv_or_lag`](Self::recv_or_lag) without waiting: `None` when nothing is ready (or the
+    /// sink is gone, which the next blocking receive says).
+    ///
+    /// A consumer that has to know whether *something* is pending — the A2A front folds a burst of
+    /// status events into one read of the run — drains with this instead of one read per event
+    /// (ANR-1669).
+    pub fn try_recv_or_lag(&mut self) -> Option<Received> {
+        if let Some(event) = self.backlog.pop_front() {
+            return Some(Received::Event(event));
+        }
+        loop {
+            match self.rx.try_recv() {
+                Ok(e) if e.run == self.run => return Some(Received::Event(e.event)),
+                Ok(_) => {}
+                Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                    return Some(Received::Lagged(n));
+                }
+                Err(
+                    broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed,
+                ) => return None,
             }
         }
     }
@@ -1346,29 +1378,30 @@ mod tests {
             }
         }
 
-        let replay = sink.replay.lock().unwrap_or_else(PoisonError::into_inner);
-        assert!(replay.bytes > 0);
-        assert!(
-            replay.bytes <= REPLAY_MAX_BYTES,
-            "{} bytes kept, over the {REPLAY_MAX_BYTES} bound",
-            replay.bytes
-        );
-        for run in &runs {
-            let events = replay
-                .runs
-                .get(run)
-                .unwrap_or_else(|| panic!("the replay dropped run {run}"));
-            // The byte bound decided, not the count bound: a run's 64 events do not fit.
+        sink.replay.with(|replay| {
+            assert!(replay.bytes > 0);
             assert!(
-                events.len() < REPLAY_EVENTS_PER_RUN,
-                "{} events kept, so the count bound was the one that applied",
-                events.len()
+                replay.bytes <= REPLAY_MAX_BYTES,
+                "{} bytes kept, over the {REPLAY_MAX_BYTES} bound",
+                replay.bytes
             );
-            assert_eq!(
-                events.back().map(|(_, event)| &event.event),
-                Some(&piece(REPLAY_EVENTS_PER_RUN - 1))
-            );
-        }
+            for run in &runs {
+                let events = replay
+                    .runs
+                    .get(run)
+                    .unwrap_or_else(|| panic!("the replay dropped run {run}"));
+                // The byte bound decided, not the count bound: a run's 64 events do not fit.
+                assert!(
+                    events.len() < REPLAY_EVENTS_PER_RUN,
+                    "{} events kept, so the count bound was the one that applied",
+                    events.len()
+                );
+                assert_eq!(
+                    events.back().map(|(_, event)| &event.event),
+                    Some(&piece(REPLAY_EVENTS_PER_RUN - 1))
+                );
+            }
+        })
     }
 
     #[tokio::test]

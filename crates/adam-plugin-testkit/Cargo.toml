@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-plugin.workspace = true
 serde_json.workspace = true

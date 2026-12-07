@@ -1,0 +1,339 @@
+---
+# Source: coder/templates/networkpolicy.yaml
+# Ingress only from the orchestrator's namespace. Egress is not restricted: the
+# agent needs git hosts, the model gateway and package registries.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: coder
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: coder
+      app.kubernetes.io/instance: coder
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: another-agentic-system
+      ports:
+        - protocol: TCP
+          port: 8080
+
+---
+# Source: coder/templates/config-configmap.yaml
+# The settings of the coder as a file (ADR 0099, slice C4): adam.yaml, mounted at /etc/adam/adam.yaml. The combined
+# StatefulSet and the split worker read this one. No secret is in it: a secret is a ${VAR} reference to a variable
+# the pod gets from a Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coder-config
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+data:
+  adam.yaml: |
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
+    # Rendered by the chart (ADR 0099): the settings of this deployment. The environment of the pod wins over it, and
+    # a secret is a reference, ${VAR}, to a variable the pod gets from a Secret. A change is a restart.
+    a2a:
+      bearer_tokens:
+      - ${A2A_BEARER_TOKENS}
+      listen_addr: 0.0.0.0:8080
+      public_url: http://coder.coder-ns.svc.cluster.local:8080/
+    coder:
+      allowed_repo_hosts:
+      - github.com
+      checks:
+        max_cycles: 3
+        timeout_secs: 900
+      git_author:
+        email: adam-coder@users.noreply.github.com
+        name: adam-coder
+      pr_draft: false
+      workspace:
+        root: /work
+        sweep_secs: 300
+    database:
+      direct_url: ${ADAM_DATABASE_DIRECT_URL}
+      pool:
+        acquire_timeout_ms: 5000
+        idle_timeout_ms: 60000
+        max_connections: 40
+        max_lifetime_ms: 1800000
+        min_connections: 0
+      statement_timeout_ms: 0
+      url: ${DATABASE_URL}
+    github:
+      api_url: https://api.github.com
+      mcp_url: http://127.0.0.1:8082
+      token: ${GITHUB_TOKEN}
+    mcp:
+      allow_stdio: true
+    model:
+      alias: coder
+      api_key: ${MODEL_API_KEY}
+      base_url: https://gateway.example.invalid/v1
+    workers: 4
+
+---
+# Source: coder/templates/service.yaml
+# ClusterIP only, never exposed: the orchestrator reaches it in-cluster over A2A
+# with a bearer token. This is also the StatefulSet's governing service.
+apiVersion: v1
+kind: Service
+metadata:
+  name: coder
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP
+
+---
+# Source: coder/templates/statefulset.yaml
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: coder
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+spec:
+  replicas: 1
+  serviceName: coder
+  podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: coder
+      app.kubernetes.io/instance: coder
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: coder
+        app.kubernetes.io/instance: coder
+      annotations:
+        checksum/config: e22eb9f720869a346c52285406cce2f961a43209e538552f11a7900c7aa47229
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        runAsGroup: 10001
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: github-mcp
+          image: "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+          command: ["tini", "--", "github-mcp-server"]
+          args:
+            - http
+            - --read-only
+            - --toolsets
+            - context,repos,issues,pull_requests
+            - --listen-host
+            - 127.0.0.1
+            - --port
+            - "8082"
+          startupProbe:
+            exec:
+              command: ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082"]
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 50m
+              memory: 64Mi
+      containers:
+        - name: coder
+          image: "ghcr.io/vymalo/another-adam-rs/coder:sha-abc1234"
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+              - ALL
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: ADAM_PROFILE
+              value: "coder"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: coder-db-app
+                  key: uri
+            - name: ADAM_DATABASE_DIRECT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: coder-db-direct
+                  key: uri
+            - name: MODEL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: coder
+                  key: MODEL_API_KEY
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: coder
+                  key: GITHUB_TOKEN
+            - name: A2A_BEARER_TOKENS
+              valueFrom:
+                secretKeyRef:
+                  name: coder
+                  key: A2A_BEARER_TOKENS
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 4
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          resources:
+            limits:
+              memory: 6Gi
+            requests:
+              cpu: 500m
+              memory: 1Gi
+          volumeMounts:
+            - name: work
+              mountPath: /work
+            - name: config
+              mountPath: /etc/adam/adam.yaml
+              subPath: adam.yaml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: coder-config
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
+  volumeClaimTemplates:
+    - metadata:
+        name: work
+        labels:
+          app.kubernetes.io/name: coder
+          app.kubernetes.io/instance: coder
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: "longhorn"
+        resources:
+          requests:
+            storage: "20Gi"
+
+---
+# Source: coder/templates/cnpg-cluster.yaml
+# The coder's own Postgres. CloudNativePG creates the database, its owner and
+# the Secret `<name>-app` (key `uri` is the connection string the pod uses).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: coder-db
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+spec:
+  instances: 1
+  imageName: "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c437b7c6c00aa7e66f5d6de1dd83602391fdebd4ff776ffb1ab7aaba5e7351ad"
+  storage:
+    size: "5Gi"
+    storageClass: "longhorn"
+  bootstrap:
+    initdb:
+      database: adam
+      owner: adam
+
+---
+# Source: coder/templates/externalsecret.yaml
+# Secret values live in AWS Secrets Manager (`prod/meta/test-app`)
+# and are copied into a Secret by External Secrets; none is in this chart.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: coder
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    name: ssegning-aws
+    kind: ClusterSecretStore
+  target:
+    name: coder
+    creationPolicy: Owner
+  data:
+    - secretKey: MODEL_API_KEY
+      remoteRef:
+        key: prod/meta/test-app
+        property: adam_coder_model_api_key
+    - secretKey: GITHUB_TOKEN
+      remoteRef:
+        key: prod/meta/test-app
+        property: adam_coder_github_token
+    - secretKey: A2A_BEARER_TOKENS
+      remoteRef:
+        key: prod/meta/test-app
+        property: adam_coder_a2a_bearer_tokens

@@ -12,33 +12,35 @@ rust-version.workspace = true
 # The TLS provider (aws-lc-rs) reqwest and rustls link. On by default; a host that installs its own
 # (ring, the platform's) builds with `default-features = false`.
 default = ["aws-lc"]
-aws-lc = ["reqwest/rustls", "rustls/aws_lc_rs"]
+aws-lc = ["adam-model-http/aws-lc", "reqwest/rustls", "rustls/aws_lc_rs"]
 
 [dependencies]
 adam-error.workspace = true
 adam-model.workspace = true
+adam-model-http.workspace = true
 async-trait.workspace = true
 base64.workspace = true
-bytes.workspace = true
 futures.workspace = true
-httpdate.workspace = true
-memchr.workspace = true
 reqwest.workspace = true
-# Only to tell a failed TLS handshake from an unreachable endpoint; the version reqwest uses.
+# Not used by the library any more (`adam-model-http` tells a TLS failure); the CA-file test runs a TLS
+# server with the provider this feature selects.
 rustls.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
+adam-model-testkit.workspace = true
 base64.workspace = true
+httpdate.workspace = true
 jiff.workspace = true
 proptest.workspace = true
+tracing-subscriber.workspace = true
 wiremock.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

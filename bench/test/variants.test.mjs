@@ -122,7 +122,7 @@ test('the config names the variants to run: default adam and opencode, one is en
 });
 
 test('the work profile adds Helpers, in OpenCode words; the owner profile is unchanged', () => {
-  const file = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'bin', 'adam-coder', 'agent', 'instructions.md'), 'utf8');
+  const file = fs.readFileSync(path.join(import.meta.dirname, '..', '..', 'crates', 'adam-coder', 'agent', 'instructions.md'), 'utf8');
   const owner = sharedPrompt(file);
   const work = sharedPrompt(file, { profile: 'work' });
   assert.ok(!owner.text.includes('# Helpers'));

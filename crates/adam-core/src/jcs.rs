@@ -11,7 +11,7 @@
 //! integer, any other number as the double it rounds to, so a store that gives an integer back as a
 //! double (or the reverse) gives the same bytes.
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use serde_json::Value;
 

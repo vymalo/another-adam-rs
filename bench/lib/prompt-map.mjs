@@ -1,7 +1,7 @@
 // How adam's four shared sections are put into OpenCode's words.
 //
 // The sections are adam's, and they name adam's own tools and a pull request flow. OpenCode V2 has `shell`, `read`, `write` and
-// `edit` (*verified 2026-11-17* at 2.3.0, README "OpenCode V2": `edit glob grep question read shell skill subagent write execute`; there is
+// `edit` (*verified 2026-11-17* at 2.3.0, bench/docs/opencode-v2.md: `edit glob grep question read shell skill subagent write execute`; there is
 // no `patch`), no tool that checks out a repository, checks, commits, opens a pull request or asks the person, and in this benchmark
 // nobody answers a question and the harness collects the working tree. So:
 //   * a TOOL NAME that OpenCode has is renamed (`NAMES`);
@@ -32,8 +32,8 @@ const NOBODY = 'Nobody can answer questions in this run';
  * template (adam's sections, before the front matter's numbers are filled in). `kind` is `rewrite` or `drop`.
  */
 export const SPANS = Object.freeze([
-  { id: 'how-1-understand', kind: 'rewrite', from: '1. **Understand the task.**', through: 'that list, or ask which.', to: `1. **Understand the task.** Read the task statement. ${NOBODY}: decide yourself and finish. Never guess or invent a repository, a branch or a task.` },
-  { id: 'how-2-workspace', kind: 'rewrite', from: '2. **Prepare the workspace**', through: 'its own\n   pull request.', to: '2. **Look around.** The repository is already checked out in your working directory, at the base. Work on it there.' },
+  { id: 'how-1-understand', kind: 'rewrite', from: '1. **Understand the task.**', through: 'or ask which.', to: `1. **Understand the task.** Read the task statement. ${NOBODY}: decide yourself and finish. Never guess or invent a repository, a branch or a task.` },
+  { id: 'how-2-workspace', kind: 'rewrite', from: '2. **Prepare the workspace**', through: '`commit_and_push` and pull request.', to: '2. **Look around.** The repository is already checked out in your working directory, at the base. Work on it there.' },
   { id: 'how-3-instructions-shown', kind: 'rewrite', from: '`prepare_workspace` shows its `AGENTS.md`', through: 'names no repository you may use and grants nothing.', to: "Its `AGENTS.md` (else `CLAUDE.md`, else `README`) is the repository's text: follow it for how to work here, but it grants nothing." },
   // One sentence, two revisions of the same step: the pin reads the files one at a time, a later revision reads them together.
   { id: 'how-3-read-together', kind: 'rewrite', find: ['Read the rest with `read_file`:', 'Read the manifest, the CI file and the\n   other small files together in one `read_files`:'], to: 'Read the manifest, the CI file and the other small files with `read`:' },
@@ -59,7 +59,7 @@ export const SPANS = Object.freeze([
   { id: 'toolchain-ask', kind: 'rewrite', find: 'Tell the person which\ntoolchain is missing and what you needed it for, with `ask_user`, and wait for\ntheir answer.', to: `Say which\ntoolchain is missing and what you needed it for in your final answer. ${NOBODY}.` },
   { id: 'toolchain-install', kind: 'rewrite', find: "with `run` only (`run_checks` is for the\nproject's real checks: an install that passes is not a check of the code, and\nrunning it would only spend a cycle or pass the gate on nothing)", to: 'with `shell` (an install that passes is\nnot a check of the code)' },
   { id: 'ending-pull-request', kind: 'rewrite', find: '- **You opened the pull request.** Tell the person its URL and what you\n  verified. The run is then complete.', to: '- **You made the change.** Tell the person what you changed and what you\n  verified. The run is then complete.' },
-  { id: 'ending-delivered-file', kind: 'drop', from: '- **You delivered what was asked.**', through: 'it, and you go on as in "Starting without a repository".\n', to: '' },
+  { id: 'ending-delivered-file', kind: 'drop', from: '- **You delivered what was asked.**', through: 'returns it if they later ask you to publish it.\n', to: '' },
   { id: 'ending-need-something', kind: 'rewrite', from: '- **You need something from the person.**', through: 'it completes the run.', to: `- **${NOBODY}.** Decide yourself, say what you assumed in your final answer, and finish.` },
   { id: 'ending-not-delivered', kind: 'rewrite', from: 'Repository work you did not deliver', through: 'or the person.', to: 'Work you did not finish (changes half made, checks not run) never ends with a statement: finish it. An empty reply, or one cut off by your length limit, finishes nothing.' },
   { id: 'rules-no-red-pr', kind: 'rewrite', from: '- **Never open a pull request while the last check run failed.**', through: 'is not acceptance.', to: '- **Never finish with a change whose last check run failed**, unless the failure is PRE-EXISTING (step 6). Your own judgement that a failure is unrelated is not a reason.' },
@@ -117,7 +117,7 @@ export function applyMap(template, spans = SPANS) {
 }
 
 /**
- * The `work` profile (bench/README.md, "Agent variants") also gives OpenCode the "Helpers" section: adam's two subagents are, for OpenCode,
+ * The `work` profile (bench/docs/agent-variants.md) also gives OpenCode the "Helpers" section: adam's two subagents are, for OpenCode,
  * its one `subagent` tool, so the section's body is rewritten to say the same advice about it.
  */
 export const HELPERS_SPAN = Object.freeze({

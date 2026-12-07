@@ -1,6 +1,6 @@
 //! The in-process device state a test and a host without a platform reader use.
 
-use std::sync::{Mutex, PoisonError};
+use adam_cell::Cell;
 
 use crate::DeviceState;
 use crate::reading::{DeviceReadings, MemoryPressure, Network, Power, Thermal};
@@ -13,7 +13,7 @@ use crate::reading::{DeviceReadings, MemoryPressure, Network, Power, Thermal};
 /// starts from [`DeviceReadings::NOMINAL`] and pushes what it learns.
 #[derive(Debug, Default)]
 pub struct FakeDevice {
-    readings: Mutex<DeviceReadings>,
+    readings: Cell<DeviceReadings>,
 }
 
 impl FakeDevice {
@@ -21,43 +21,39 @@ impl FakeDevice {
     #[must_use]
     pub fn new(readings: DeviceReadings) -> Self {
         Self {
-            readings: Mutex::new(readings),
+            readings: Cell::new(readings),
         }
     }
 
     /// Push a whole set of readings.
     pub fn set(&self, readings: DeviceReadings) {
-        *self.lock() = readings;
+        self.readings.set(readings);
     }
 
     /// Push the power reading, leaving the other three as they were.
     pub fn set_power(&self, power: Power) {
-        self.lock().power = power;
+        self.readings.with(|r| r.power = power);
     }
 
     /// Push the thermal reading, leaving the other three as they were.
     pub fn set_thermal(&self, thermal: Thermal) {
-        self.lock().thermal = thermal;
+        self.readings.with(|r| r.thermal = thermal);
     }
 
     /// Push the network reading, leaving the other three as they were.
     pub fn set_network(&self, network: Network) {
-        self.lock().network = network;
+        self.readings.with(|r| r.network = network);
     }
 
     /// Push the memory-pressure reading, leaving the other three as they were.
     pub fn set_memory_pressure(&self, memory_pressure: MemoryPressure) {
-        self.lock().memory_pressure = memory_pressure;
+        self.readings.with(|r| r.memory_pressure = memory_pressure);
     }
 
     /// The four readings now.
     #[must_use]
     pub fn readings(&self) -> DeviceReadings {
-        *self.lock()
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, DeviceReadings> {
-        self.readings.lock().unwrap_or_else(PoisonError::into_inner)
+        self.readings.get()
     }
 }
 

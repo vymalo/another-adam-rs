@@ -1,5 +1,6 @@
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::{self, BoxStream, StreamExt};
@@ -60,20 +61,27 @@ struct Inner {
 /// ```
 #[derive(Default)]
 pub struct MockModel {
-    inner: Mutex<Inner>,
+    inner: Cell<Inner>,
     provider: Option<String>,
     context_windows: Vec<(String, u64)>,
     profiles: ModelProfiles,
     images: Option<ImageLimits>,
+    wire: crate::Wire,
+    endpoint: Option<String>,
+    jobs: Option<Arc<crate::MockJobs>>,
+    batches: bool,
+    tier: bool,
+    job_window: Option<std::time::Duration>,
 }
 
 impl std::fmt::Debug for MockModel {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let inner = self.lock();
-        f.debug_struct("MockModel")
-            .field("remaining", &inner.script.len())
-            .field("calls", &inner.calls.len())
-            .finish()
+        self.inner.with(|inner| {
+            f.debug_struct("MockModel")
+                .field("remaining", &inner.script.len())
+                .field("calls", &inner.calls.len())
+                .finish()
+        })
     }
 }
 
@@ -86,7 +94,7 @@ impl MockModel {
     /// A mock preloaded with `script`.
     pub fn scripted(script: impl IntoIterator<Item = Result<ModelResponse, ModelError>>) -> Self {
         let mock = Self::new();
-        mock.lock().script.extend(script);
+        mock.inner.with(|state| state.script.extend(script));
         mock
     }
 
@@ -94,6 +102,22 @@ impl MockModel {
     #[must_use]
     pub fn with_provider(mut self, provider: impl Into<String>) -> Self {
         self.provider = Some(provider.into());
+        self
+    }
+
+    /// Say `wire` as the [`ModelClient::wire`] (a mock speaks [`Wire::Chat`](crate::Wire::Chat)
+    /// by default): what decides how a tool added mid-run reaches the model.
+    #[must_use]
+    pub fn with_wire(mut self, wire: crate::Wire) -> Self {
+        self.wire = wire;
+        self
+    }
+
+    /// Say `endpoint` as the [`ModelClient::endpoint`] (a mock says none by default): what a test
+    /// of a run that goes on at another gateway names.
+    #[must_use]
+    pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = Some(endpoint.into());
         self
     }
 
@@ -123,6 +147,44 @@ impl MockModel {
         self
     }
 
+    /// Serve [`Urgency::Deferred`](crate::Urgency::Deferred) as jobs on `jobs`
+    /// ([`ModelClient::jobs`] answers it, [`ModelClient::serves`] lists
+    /// [`Mechanism::Background`](crate::Mechanism::Background), found by key when `jobs` finds by
+    /// key). `complete` and `stream` stay scripted. Keep the [`Arc`] to finish and count jobs.
+    #[must_use]
+    pub fn with_jobs(mut self, jobs: Arc<crate::MockJobs>) -> Self {
+        self.jobs = Some(jobs);
+        self
+    }
+
+    /// Serve [`Urgency::Bulk`](crate::Urgency::Bulk) as jobs on the same provider
+    /// ([`Mechanism::Batch`](crate::Mechanism::Batch)), beside the background mode
+    /// [`with_jobs`](Self::with_jobs) lists: a `Bulk` call that expires has a level to go to.
+    #[must_use]
+    pub fn serving_batches(mut self) -> Self {
+        self.batches = true;
+        self
+    }
+
+    /// Declare `window` as the completion window of the job mechanisms this mock serves
+    /// ([`with_jobs`](Self::with_jobs), [`serving_batches`](Self::serving_batches)), as a
+    /// provider's own (24 h for a batch) is: the cap on a run's wait defaults to it.
+    #[must_use]
+    pub fn with_job_window(mut self, window: std::time::Duration) -> Self {
+        self.job_window = Some(window);
+        self
+    }
+
+    /// Serve [`Urgency::Deferred`](crate::Urgency::Deferred) by a service tier
+    /// ([`Mechanism::Tier`](crate::Mechanism::Tier)): one request through `complete` or `stream`,
+    /// no job. The request carries the urgency; a scripted response may carry the note of its own
+    /// fallback.
+    #[must_use]
+    pub fn serving_tier(mut self) -> Self {
+        self.tier = true;
+        self
+    }
+
     /// Wrap into a [`DynModel`].
     pub fn into_dyn(self) -> DynModel {
         Arc::new(self)
@@ -130,7 +192,8 @@ impl MockModel {
 
     /// Queue a response.
     pub fn push_response(&self, response: ModelResponse) -> &Self {
-        self.lock().script.push_back(Ok(response));
+        self.inner
+            .with(|state| state.script.push_back(Ok(response)));
         self
     }
 
@@ -146,46 +209,40 @@ impl MockModel {
 
     /// Queue a failure.
     pub fn push_error(&self, error: ModelError) -> &Self {
-        self.lock().script.push_back(Err(error));
+        self.inner.with(|state| state.script.push_back(Err(error)));
         self
     }
 
     /// Every request received so far, in order (both `complete` and `stream`).
     pub fn requests(&self) -> Vec<ModelRequest> {
-        self.lock()
-            .calls
-            .iter()
-            .map(|c| c.request.clone())
-            .collect()
+        self.inner
+            .with(|state| state.calls.iter().map(|c| c.request.clone()).collect())
     }
 
     /// Every call received so far, with whether it was streaming.
     pub fn calls(&self) -> Vec<RecordedCall> {
-        self.lock().calls.clone()
+        self.inner.with(|state| state.calls.clone())
     }
 
     /// The most recent request, if any.
     pub fn last_request(&self) -> Option<ModelRequest> {
-        self.lock().calls.last().map(|c| c.request.clone())
+        self.inner
+            .with(|state| state.calls.last().map(|c| c.request.clone()))
     }
 
     /// How many scripted outcomes have not been consumed yet.
     pub fn remaining(&self) -> usize {
-        self.lock().script.len()
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Inner> {
-        // A panicking test thread must not hide the recorded calls.
-        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        self.inner.with(|state| state.script.len())
     }
 
     fn next(&self, request: ModelRequest, streaming: bool) -> Result<ModelResponse, ModelError> {
-        let mut inner = self.lock();
-        inner.calls.push(RecordedCall { request, streaming });
-        inner.script.pop_front().unwrap_or_else(|| {
-            Err(ModelError::invalid_request(
-                "MockModel script exhausted: no queued response",
-            ))
+        self.inner.with(|inner| {
+            inner.calls.push(RecordedCall { request, streaming });
+            inner.script.pop_front().unwrap_or_else(|| {
+                Err(ModelError::invalid_request(
+                    "MockModel script exhausted: no queued response",
+                ))
+            })
         })
     }
 }
@@ -196,8 +253,49 @@ impl ModelClient for MockModel {
         self.next(req, false)
     }
 
+    fn wire(&self) -> crate::Wire {
+        self.wire
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.endpoint.as_deref()
+    }
+
     fn provider(&self) -> Option<&str> {
         self.provider.as_deref()
+    }
+
+    fn serves(&self, _model: &str) -> crate::Serves {
+        let mut serves = crate::Serves::interactive_only();
+        if self.tier {
+            serves = serves.and(crate::MechanismSupport::new(crate::Mechanism::Tier));
+        }
+        let Some(jobs) = &self.jobs else {
+            return serves;
+        };
+        let mut support = crate::MechanismSupport::new(crate::Mechanism::Background);
+        if jobs.finds_by_key() {
+            support = support.found_by_key();
+        }
+        if let Some(window) = self.job_window {
+            support = support.with_window(window);
+        }
+        let serves = serves.and(support);
+        if self.batches {
+            let mut batch = crate::MechanismSupport::new(crate::Mechanism::Batch);
+            if jobs.finds_by_key() {
+                batch = batch.found_by_key();
+            }
+            if let Some(window) = self.job_window {
+                batch = batch.with_window(window);
+            }
+            return serves.and(batch);
+        }
+        serves
+    }
+
+    fn jobs(&self) -> Option<&dyn crate::ModelJobs> {
+        self.jobs.as_deref().map(|j| j as &dyn crate::ModelJobs)
     }
 
     fn context_window(&self, model: &str) -> Option<u64> {
@@ -267,7 +365,7 @@ mod tests {
             Err(ModelError::Auth("nope".into())),
         ]);
         let mut req = ModelRequest::new("m");
-        req.messages.push(Message::user_text("hi"));
+        Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
 
         assert_eq!(
             mock.complete(req.clone()).await.unwrap().message.text(),

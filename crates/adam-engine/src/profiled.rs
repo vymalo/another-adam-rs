@@ -6,7 +6,7 @@
 //! a client that has no profile for an alias answers with the engine's, through the same rule
 //! ([`resolve_context_window`]), so the host does not give its client the profiles a second time.
 //!
-//! [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
+//! [ADR 0088]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md
 
 use std::sync::Arc;
 
@@ -52,6 +52,14 @@ impl ModelClient for Profiled {
         self.inner.stream(req).await
     }
 
+    fn wire(&self) -> adam_model::Wire {
+        self.inner.wire()
+    }
+
+    fn endpoint(&self) -> Option<&str> {
+        self.inner.endpoint()
+    }
+
     fn provider(&self) -> Option<&str> {
         self.inner.provider()
     }
@@ -71,6 +79,14 @@ impl ModelClient for Profiled {
 
     fn input_modalities(&self, model: &str) -> InputModalities {
         self.inner.input_modalities(model)
+    }
+
+    fn serves(&self, model: &str) -> adam_model::Serves {
+        self.inner.serves(model)
+    }
+
+    fn jobs(&self) -> Option<&dyn adam_model::ModelJobs> {
+        self.inner.jobs()
     }
 
     fn profile(&self, model: &str) -> Option<&ModelProfile> {

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use adam_core::RunId;
 use adam_core::time::Timestamp;
-use adam_model::{Message, ToolCall, Usage};
+use adam_model::{Message, ToolCall, ToolSpec, Usage};
 use adam_runtime::{
     AgentError, Inbound, SESSION_STATE_KEY, SandboxUsage, SessionHeader, ShorteningUsage,
     UsageTotals,
@@ -51,7 +51,7 @@ pub(crate) fn parse_root_run(payload: &Value) -> Option<RunId> {
 /// ([`ToolCtx::start_child`](crate::ToolCtx::start_child) and the session tools), like
 /// [`ROOT_RUN_KEY`].
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub(crate) const MODEL_RUN_KEY: &str = "model_run";
 
 /// The run named by [`MODEL_RUN_KEY`] in an inbound payload, if it is there and is a run id.
@@ -59,14 +59,12 @@ pub(crate) fn parse_model_run(payload: &Value) -> Option<RunId> {
     serde_json::from_value(payload.get(MODEL_RUN_KEY)?.clone()).ok()
 }
 
-/// The key of an inbound payload that carries the prompt statement and the person's envelope
-/// (`prompt-statement/v1`, [ADR 0077]): `{"statement": "<JWS>", "user"?: "<JWS>"}`. The A2A front
+/// The key of an inbound payload that carries the person's envelope and its binding
+/// (`prompt-statement/v1`, ADR 0104): `{"user": "<envelope>", "binding": "<binding>"}`. The A2A front
 /// writes it from a message whose request activated the extension (and removes it otherwise), and
 /// [`ToolCtx::start_child`](crate::ToolCtx::start_child) and the session tools write the run's own
 /// into a child's or a round's first message. The run keeps it in
 /// [`Conversation::prompt_statement`], never in its context.
-///
-/// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
 pub const PROMPT_STATEMENT_KEY: &str = "prompt_statement";
 
 /// The values named by [`PROMPT_STATEMENT_KEY`] in an inbound payload, when they are there and
@@ -75,8 +73,22 @@ pub(crate) fn parse_prompt_statement(payload: &Value) -> Option<adam_model::Prom
     serde_json::from_value(payload.get(PROMPT_STATEMENT_KEY)?.clone()).ok()
 }
 
+/// The pair a stored state holds, or `None` when it holds one of the first shape (a `statement`
+/// member, ADR 0077): such a state still loads, and the run sends no pair until the person's next
+/// signed message brings one. A gateway that requires a pair refuses the calls in between
+/// (`prompt_signature_required`), and the run fails.
+fn lenient_prompt_statement<'de, D>(
+    deserializer: D,
+) -> Result<Option<adam_model::PromptStatement>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = <Option<Value> as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
 /// The key of the payload of a child's first message that names the step of the **root** run the
-/// child's work is under: the root's call of a subagent tool (`tool:<call id>`), handed down to a
+/// child's work is under: the root's call that started the child (`tool:<call id>`), handed down to a
 /// child's own children. Written by [`ToolCtx::start_child`](crate::ToolCtx::start_child) only, like
 /// [`ROOT_RUN_KEY`].
 pub(crate) const ROOT_STEP_KEY: &str = "root_step";
@@ -110,7 +122,7 @@ pub(crate) fn asks_to_close(payload: &Value) -> bool {
 /// decision 11): it calls no model and has no report either, so it carries the header and no
 /// message.
 ///
-/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+/// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
 pub(crate) fn asks_to_edit(payload: &Value) -> bool {
     payload
         .get(adam_runtime::SESSION_EDIT_ROUND_KEY)
@@ -125,7 +137,11 @@ pub(crate) fn parse_user_text(payload: &Value) -> Result<String, String> {
         Value::Object(o) => match o.get("text") {
             Some(Value::String(s)) => Ok(s.clone()),
             // A message that is only an image has no words.
-            None if !crate::images::parse_inbound_images(payload).is_empty() => Ok(String::new()),
+            None if !crate::images::parse_inbound_images(payload).is_empty()
+                || !crate::files::parse_inbound_files(payload).is_empty() =>
+            {
+                Ok(String::new())
+            }
             _ => Err("payload object has no string field \"text\"".into()),
         },
         _ => Err("payload must be {\"text\": \"...\"} or a JSON string".into()),
@@ -324,7 +340,7 @@ pub struct PendingRun {
     /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
     /// `PendingRun` built with a struct literal outside the workspace names it.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(
         default,
         deserialize_with = "crate::model_wait::lenient",
@@ -363,7 +379,7 @@ pub struct PendingRemote {
 /// journaled step `poll:<call id>`, until the tool answers with the report. The timer is the
 /// guarantee, as for a child run.
 ///
-/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+/// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingSession {
     /// The tool call the report will be returned for.
@@ -372,6 +388,22 @@ pub struct PendingSession {
     pub tool: String,
     /// The session: the run id of its first round.
     pub session: RunId,
+    /// The model wait of round 1 when this run last looked, for a `subagent_start` that waits
+    /// ([ADR 0067] decision 5, as [`PendingRun::model_wait`]; ADR 0089 slice C4): `Some` while the
+    /// round is parked on the model. The run waits on an until-woken round with **no timer**, and
+    /// forwards a resume to it. In the head at `/pending_wait/model_wait`; absent from state
+    /// written before it existed, and not written while `None`. A read that waits keeps none.
+    ///
+    /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
+    /// `PendingSession` built with a struct literal outside the workspace names it.
+    ///
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    #[serde(
+        default,
+        deserialize_with = "crate::model_wait::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model_wait: Option<crate::ModelWait>,
 }
 
 /// What a parked run is waiting for, so that one result can complete the call
@@ -441,7 +473,7 @@ pub enum LimitKind {
     /// The session spent its `token_budget` ([ADR 0054], decision 6): the next model call was its
     /// closing turn.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     TokenBudget,
 }
 
@@ -572,6 +604,69 @@ pub struct LimitHit {
     pub answer: Option<Value>,
 }
 
+/// The system prompt a run fixed at its first model call, and the words in force after it (ADR
+/// 0097, slice W3b). The text is what every request of the run sends as `system`; the words that
+/// came later are in the history as [`Message::WordsAdded`], and `words` says which are in force,
+/// so a later call records only what changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FixedSystem {
+    /// The system prompt, byte for byte: the agent's own text, then the words the sources gave at
+    /// the first call, each part set apart by a blank line.
+    pub text: String,
+    /// How many bytes of [`text`](Self::text) are the agent's own text (the folder's instructions,
+    /// the skills section, the tail, the session's instructions). A call whose own text is no
+    /// longer these bytes (another session configuration) fixes the prompt anew, once.
+    pub base_len: usize,
+    /// The parts of words in force after the last [`Message::WordsAdded`] (or the first call): what
+    /// the sources say now is compared with them, and only the difference is recorded.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
+}
+
+impl FixedSystem {
+    /// The prompt of a first call: `base`, then `words`, each part set apart by a blank line.
+    pub fn first(base: Option<&str>, words: Vec<String>) -> Self {
+        let base = base.filter(|b| !b.trim().is_empty()).unwrap_or_default();
+        Self {
+            text: Self::compose(base, &words),
+            base_len: base.len(),
+            words,
+        }
+    }
+
+    fn compose(base: &str, words: &[String]) -> String {
+        let mut text = base.to_owned();
+        for part in words {
+            if !text.is_empty() {
+                text.push_str("\n\n");
+            }
+            text.push_str(part);
+        }
+        text
+    }
+
+    /// The agent's own text of the prompt.
+    pub fn base(&self) -> &str {
+        self.text.get(..self.base_len).unwrap_or_default()
+    }
+
+    /// Whether `base` is the agent's own text this prompt was made from.
+    pub fn is_of(&self, base: Option<&str>) -> bool {
+        self.base() == base.filter(|b| !b.trim().is_empty()).unwrap_or_default()
+    }
+
+    /// The prompt as a request sends it: `None` when it is empty.
+    pub fn sent(&self) -> Option<String> {
+        (!self.text.is_empty()).then(|| self.text.clone())
+    }
+
+    /// Say the words in force in the text again: the text is rebuilt from the agent's own text and
+    /// the words in force. Called at a compaction, which rewrites the prefix anyway.
+    fn fold(&mut self) {
+        self.text = Self::compose(self.base(), &self.words);
+    }
+}
+
 /// The state of an [`LlmAgent`](crate::LlmAgent) run: the persisted history
 /// plus the bookkeeping the loop needs to resume from any commit.
 ///
@@ -591,8 +686,12 @@ pub struct Conversation {
     /// A run that continues another starts from a bounded copy of the earlier history instead
     /// ([`Conversation::continued`]: old tool outputs shortened, and as a last resort old turns left
     /// out).
+    /// Shared behind an `Arc` so that a model request carries this history without copying it: the
+    /// request clones the `Arc`, and a turn that appends copies once (`Arc::make_mut`), which is the
+    /// only copy left. It reads as a slice through `Deref` and serializes as a `Vec` (the wire shape
+    /// did not change).
     #[serde(default)]
-    pub messages: Vec<Message>,
+    pub messages: Arc<Vec<Message>>,
     /// The turns (the value of [`turns`](Self::turns) when the model was asked) at whose request the
     /// history was shortened ([`messages`](Self::messages)): the only requests of a run that do not
     /// start with the one before. Absent from state written before it existed, and not written
@@ -655,6 +754,30 @@ pub struct Conversation {
     /// state written before it existed, and not written while empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools_appended: Vec<u32>,
+    /// The tools array of the run, **decided at its first model call and never edited after**
+    /// (ADR 0097, decision 4): every request of the run sends these tools, in this order, byte
+    /// for byte. What the run was given later is not here but in the history, as
+    /// [`Message::ToolsAdded`] where it happened ([`added_tools`](Self::added_tools)); a
+    /// compaction folds those back into this list (`fold_added_tools`).
+    /// A tool the access tier or a mode restricts is **in** it: the restriction is the call's
+    /// refusal and the request's allowed set, not an edit. Empty before the first call, and in
+    /// state written before it existed (the run's next call then fixes it, once). A run that
+    /// continues this one carries it. Stored with each `parameters` as JSON text
+    /// ([`adam_model::stored_tools`]): PostgreSQL keeps state as `jsonb`, which re-orders keys.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
+    pub fixed_tools: Vec<ToolSpec>,
+    /// The system prompt of the run, **decided at its first model call and never edited after**
+    /// (ADR 0097, slice W3b): every request of the run sends [`FixedSystem::text`], byte for byte.
+    /// The words a group the run loads or a mode a message picks adds later are in the history,
+    /// as [`Message::WordsAdded`] where they came; a compaction folds them back into the text.
+    /// `None` before the first call and in state written before it existed (the run's next call
+    /// then fixes it, once). A run that continues this one carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fixed_system: Option<FixedSystem>,
     /// Model calls made so far.
     #[serde(default)]
     pub turns: u32,
@@ -673,7 +796,7 @@ pub struct Conversation {
     /// read. `0` for a run that is no round of a session, and what state written before it existed
     /// reads; not written while `0`.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub spent: u64,
     /// The tokens of every model call of the task, one entry per provider and model: this run's own
@@ -761,7 +884,7 @@ pub struct Conversation {
     /// it at `/model_wait`. Not carried to a later task; absent from state written before it
     /// existed, and not written while `None`.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     ///
     /// A wait this build cannot read (a kind of park a later build added) reads as `None`, and the
     /// rest of the state still loads.
@@ -775,6 +898,21 @@ pub struct Conversation {
         skip_serializing_if = "Option::is_none"
     )]
     pub model_wait: Option<crate::ModelWait>,
+    /// Set while the run is parked on a provider's job: the model call of this turn was submitted
+    /// as one ([`ModelJobs`](adam_model::ModelJobs), ADR 0098 slice D3) and the run polls it when
+    /// it wakes, never submitting it again. In the head, so a front reads it at `/model_job` and
+    /// a cancel finds the job to cancel. Cleared by the call's answer; absent from state written
+    /// before it existed, and not written while `None`. A job this build cannot read reads as none.
+    ///
+    /// **Breaking:** a new public field of a struct that is not `#[non_exhaustive]`: a
+    /// `Conversation` built with a struct literal outside the workspace needs it (or
+    /// `..Default::default()`).
+    #[serde(
+        default,
+        deserialize_with = "crate::model_job::lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub model_job: Option<crate::ModelJob>,
     /// User messages that arrived while tool results were still owed. They are
     /// appended once the last owed result is in (a user message between an
     /// assistant tool call and its result would break the protocol).
@@ -894,23 +1032,27 @@ pub struct Conversation {
     /// from state written before it existed, and not written while it is `None`; a run that
     /// continues another does not inherit it.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_run: Option<RunId>,
-    /// The prompt statement and the person's envelope every model call of this run carries
-    /// ([`ModelRequest::prompt_statement`](adam_model::ModelRequest::prompt_statement), [ADR 0077]):
+    /// The person's envelope and its binding, which every model call of this run carries
+    /// ([`ModelRequest::prompt_statement`](adam_model::ModelRequest::prompt_statement), ADR 0104):
     /// set by the message the run starts with, **replaced** by a later message of the task that
     /// brings new ones and **kept** by one that brings none. A child run and a session's round start
     /// with their parent's. Not in [`context`](Self::context), so no tool reads it; its `Debug`
     /// holds no value. Part of the durable state, so a restart or another worker sends the same; a
     /// run that continues another (a later task) does not inherit it. Absent from state written
-    /// before it existed, and not written while it is `None`.
-    ///
-    /// [ADR 0077]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0077-a-model-call-carries-the-prompt-statement-and-the-persons-envelope.md
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// before it existed, and not written while it is `None`. State written with the first shape
+    /// (a `statement` member, ADR 0077) reads as absent: a gateway that requires a pair then refuses
+    /// the call (`prompt_signature_required`) and the run fails.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lenient_prompt_statement"
+    )]
     pub prompt_statement: Option<adam_model::PromptStatement>,
-    /// The step of the [`root_run`](Self::root_run) this child run works under: the root's call of a
-    /// subagent tool (`tool:<call id>`), put in the child's first message by the tool that started it
+    /// The step of the [`root_run`](Self::root_run) this child run works under: the root's call that
+    /// started the child (`tool:<call id>`), put in the child's first message by the tool that started it
     /// and handed down to the child's own children. The report of each of this run's model calls
     /// names it, so the task's client counts a subagent's tokens apart. `None` for a run that is
     /// nobody's child. Absent from state written before it existed, and not written while it is
@@ -922,7 +1064,7 @@ pub struct Conversation {
     /// **The truth about a session is its latest round's header.** Absent from state written before
     /// it existed, and not written while it is `None`.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionHeader>,
     /// The config **this round** runs with, when an edit changed it after the round started
@@ -931,7 +1073,7 @@ pub struct Conversation {
     /// `None` when the round read no edit, and what state written before it existed reads: the
     /// round then runs with [`session`](Self::session)'s config.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub round_config: Option<adam_runtime::SessionConfig>,
     /// The call ids of the `subagent_start` and `subagent_send` calls of **this task** whose round's
@@ -943,7 +1085,7 @@ pub struct Conversation {
     /// the list uncounted. Not carried to a later task, which counts afresh. Absent from state
     /// written before it existed, and not written while empty.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rounds_started: Vec<String>,
     /// The ids (`Inbound::id`, an A2A `messageId`) of the messages the run has read after its first,
@@ -990,6 +1132,24 @@ pub struct Conversation {
     /// written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_switch: Option<ModelSwitch>,
+    /// What the last model call was made to and how big its prompt was (ADR 0097, decision 5): the
+    /// base a switch of model, gateway or wire is found against. A run that continues this one
+    /// carries it. Absent from state written before it existed (no switch is found against nothing),
+    /// and not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_call: Option<crate::switch::LastCall>,
+    /// The switches of this run, oldest first, each with its decision: the record a replay and a
+    /// reader find. Not written while empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub switches: Vec<crate::switch::SwitchRecord>,
+    /// The switch the run asked about and waits on: its question is [`pending_wait`](Self::pending_wait).
+    /// Not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_switch: Option<crate::switch::PendingSwitch>,
+    /// The model a refused switch keeps the run on while its context still names the refused one.
+    /// Carried by a continuation. Not written while `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_hold: Option<crate::switch::ModelHold>,
     /// The turn whose prompt the provider rejected as too long, once: a second rejection of the same
     /// turn fails the run. Absent from state written before it existed, and not written while `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1019,7 +1179,7 @@ pub struct Conversation {
     /// does not repeat a report. Absent from state written before it existed, and not written
     /// while empty.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reported_rounds: Vec<RunId>,
     /// Whether a round of a session of this conversation may still end and be reported: the last
@@ -1398,7 +1558,7 @@ impl Conversation {
     /// The config this round runs with ([ADR 0054], decision 11): [`round_config`](Self::round_config)
     /// when an edit changed it, else the header's. A run that is no round of a session has none.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     #[must_use]
     pub fn config(&self) -> Option<&adam_runtime::SessionConfig> {
         self.round_config
@@ -1409,7 +1569,7 @@ impl Conversation {
     /// A conversation that starts with one user message.
     pub fn new(text: impl Into<String>) -> Self {
         Self {
-            messages: vec![Message::user_text(text)],
+            messages: Arc::new(vec![Message::user_text(text)]),
             ..Self::default()
         }
     }
@@ -1438,8 +1598,86 @@ impl Conversation {
     /// the transcript. [`join`](Self::join) puts the messages back, and the round trip re-encodes
     /// to the same bytes.
     pub fn split(&self) -> (Self, Vec<Value>) {
-        let mut head = self.clone();
-        let messages = std::mem::take(&mut head.messages);
+        // The head is every field but the history, cloned field by field: `self.clone()` would
+        // deep-copy the messages first and `std::mem::take` would then throw that copy away.
+        // Measured on 100 messages of ~1 KB (ANR-1698): the whole clone is 23 us of the 290 us a
+        // split costs, the JSON that follows it 267 us — so this removes the smaller half, and it
+        // is the half that is pure waste. The literal is deliberate: a field added to the struct
+        // fails to compile here until it is listed.
+        let head = Self {
+            messages: Arc::default(),
+            shortenings: self.shortenings.clone(),
+            loaded_servers: self.loaded_servers.clone(),
+            loaded: self.loaded.clone(),
+            loaders: self.loaders.clone(),
+            removed_tools: self.removed_tools.clone(),
+            fixed_tools: self.fixed_tools.clone(),
+            fixed_system: self.fixed_system.clone(),
+            event_budget: self.event_budget.clone(),
+            carried_tools: self.carried_tools.clone(),
+            tools_appended: self.tools_appended.clone(),
+            turns: self.turns,
+            tool_calls: self.tool_calls,
+            usage: self.usage.clone(),
+            spent: self.spent,
+            usage_totals: self.usage_totals.clone(),
+            sandbox_usage: self.sandbox_usage.clone(),
+            shortening_usage: self.shortening_usage,
+            kept_outputs: self.kept_outputs.clone(),
+            images: self.images.clone(),
+            pending_images: self.pending_images.clone(),
+            sent_images: self.sent_images.clone(),
+            journaled_image_bytes: self.journaled_image_bytes,
+            pending_calls: self.pending_calls.clone(),
+            ordered_calls: self.ordered_calls.clone(),
+            pending_wait: self.pending_wait.clone(),
+            model_wait: self.model_wait.clone(),
+            model_job: self.model_job.clone(),
+            deferred: self.deferred.clone(),
+            artifacts: self.artifacts.clone(),
+            announced: self.announced.clone(),
+            announced_final: self.announced_final,
+            end_continuations: self.end_continuations,
+            approval: self.approval.clone(),
+            plan: self.plan.clone(),
+            thinking_cuts: self.thinking_cuts,
+            report_corrections: self.report_corrections,
+            output_cut: self.output_cut,
+            limit: self.limit.clone(),
+            repeats: self.repeats.clone(),
+            source_notes: self.source_notes.clone(),
+            continued_from: self.continued_from,
+            omitted_turns: self.omitted_turns,
+            context: self.context.clone(),
+            root_run: self.root_run,
+            model_run: self.model_run,
+            prompt_statement: self.prompt_statement.clone(),
+            root_step: self.root_step.clone(),
+            session: self.session.clone(),
+            round_config: self.round_config.clone(),
+            rounds_started: self.rounds_started.clone(),
+            read_ids: self.read_ids.clone(),
+            start_decided: self.start_decided,
+            last_prompt: self.last_prompt,
+            summary: self.summary.clone(),
+            compactions: self.compactions.clone(),
+            model_switch: self.model_switch.clone(),
+            last_call: self.last_call.clone(),
+            switches: self.switches.clone(),
+            pending_switch: self.pending_switch.clone(),
+            model_hold: self.model_hold.clone(),
+            overflow_turn: self.overflow_turn,
+            overflow_message: self.overflow_message.clone(),
+            compact_next: self.compact_next,
+            compact_failed: self.compact_failed,
+            pinned_calls: self.pinned_calls.clone(),
+            reported_rounds: self.reported_rounds.clone(),
+            sessions_open: self.sessions_open,
+            chain_started: self.chain_started,
+            request: self.request.clone(),
+            requests: self.requests.clone(),
+        };
+        let messages = &self.messages;
         let rows = messages
             .iter()
             // A `Message` is plain JSON: this cannot fail. If it ever did, the runtime's
@@ -1463,7 +1701,10 @@ impl Conversation {
                 AgentError::permanent("a transcript row does not decode as a message")
                     .with_source(e)
             })?;
-        Ok(Self { messages, ..head })
+        Ok(Self {
+            messages: messages.into(),
+            ..head
+        })
     }
 
     /// Merge the `update` of one inbound message into [`context`](Self::context): a key it sets
@@ -1744,21 +1985,54 @@ impl Conversation {
         true
     }
 
-    /// A **task-loaded** group's member the access tier hid on this request is removed for the run:
-    /// it would otherwise appear later at its registration position, an insertion rather than the
-    /// suffix ADR 0044, decision 1 requires. An explicitly loaded group's member keeps the transient
-    /// behaviour: its loader appends, so a later request grows by a suffix. `explicit` names the
-    /// loaders the agent still offers (`loaders`), which exclude the task-matched groups.
-    pub(crate) fn note_tier_withheld(&mut self, explicit: &[String], carried: &[String]) {
-        for one in &self.loaded {
-            if explicit.iter().any(|name| name == &one.loader) {
-                continue;
-            }
-            for tool in &one.tools {
-                if !carried.contains(tool) && !self.removed_tools.contains(tool) {
-                    self.removed_tools.push(tool.clone());
+    /// The tools the history records as added after the run's first call, in order, each once
+    /// ([`Message::ToolsAdded`]): what the Responses wire declares in the input and the other
+    /// wires append to the array.
+    pub fn added_tools(&self) -> Vec<ToolSpec> {
+        let mut out: Vec<ToolSpec> = Vec::new();
+        for message in self.messages.iter() {
+            if let Message::ToolsAdded { tools } = message {
+                for tool in tools {
+                    if !out.iter().any(|one| one.name == tool.name) {
+                        out.push(tool.clone());
+                    }
                 }
             }
+        }
+        out
+    }
+
+    /// Fold what the history records as added into [`fixed_tools`](Self::fixed_tools): a
+    /// compaction rewrites the prefix anyway, so the array may change there, and what the model
+    /// was given one tool at a time is then declared once, after the tools it had. The records
+    /// themselves are dropped by [`drop_added_records`](Self::drop_added_records) once the history
+    /// is rewritten (the cut is an index into it).
+    pub(crate) fn fold_added_tools(&mut self) {
+        for tool in self.added_tools() {
+            if !self.fixed_tools.iter().any(|one| one.name == tool.name) {
+                self.fixed_tools.push(tool);
+            }
+        }
+    }
+
+    /// Drop the [`Message::ToolsAdded`] and [`Message::WordsAdded`] records the history still holds, after
+    /// [`fold_added_tools`](Self::fold_added_tools) took what they said.
+    pub(crate) fn drop_added_records(&mut self) {
+        Arc::make_mut(&mut self.messages).retain(|message| {
+            !matches!(
+                message,
+                Message::ToolsAdded { .. } | Message::WordsAdded { .. }
+            )
+        });
+    }
+
+    /// Fold the words in force into [`fixed_system`](Self::fixed_system): a compaction rewrites
+    /// the prefix anyway, so the text may change there, and what the model was given a part at a
+    /// time (and what it was told no longer applies) is then in the system prompt once. The
+    /// [`Message::WordsAdded`] records are dropped with [`drop_added_records`](Self::drop_added_records).
+    pub(crate) fn fold_added_words(&mut self) {
+        if let Some(fixed) = self.fixed_system.as_mut() {
+            fixed.fold();
         }
     }
 
@@ -1877,7 +2151,7 @@ impl Conversation {
             return false;
         }
         let swap = |image: &adam_model::ImageRef| fresh.contains(&image.sha256).then(|| say(image));
-        crate::images::rewrite_images(&mut self.messages, &swap);
+        crate::images::rewrite_images(Arc::make_mut(&mut self.messages).as_mut_slice(), &swap);
         crate::images::rewrite_images(&mut self.deferred, &swap);
         self.drop_unnamed_images();
         true
@@ -1907,7 +2181,7 @@ impl Conversation {
     }
 
     fn continued_within(&self, text: impl Into<String>, from: RunId, cap: usize) -> Self {
-        let mut prior = self.messages.clone();
+        let mut prior = self.messages.as_slice().to_vec();
         answer_owed_calls(&mut prior);
         // The deferred messages and the new one are the tail: counted, never cut, and not turns of
         // the prior, so the newest turn that is protected is the prior's own.
@@ -1916,7 +2190,7 @@ impl Conversation {
         let summary = self.summary.as_deref().filter(|_| self.omitted_turns > 0);
         let (messages, omitted_turns) = carry(prior, self.omitted_turns, tail, cap, summary);
         Self {
-            messages,
+            messages: messages.into(),
             omitted_turns,
             summary: summary.filter(|_| omitted_turns > 0).map(str::to_owned),
             continued_from: Some(from),
@@ -1934,6 +2208,11 @@ impl Conversation {
             loaded: self.loaded.clone(),
             loaders: self.loaders.clone(),
             removed_tools: self.removed_tools.clone(),
+            // The array the run sent stays the array of the run that continues it, so the cache
+            // of the conversation holds across the two (what was added is in the history).
+            fixed_tools: self.fixed_tools.clone(),
+            // The same for the system prompt, and the words in force with it.
+            fixed_system: self.fixed_system.clone(),
             // A journal written before `loaded` existed names the servers in `loaded_servers`; the
             // continuation carries the field so its first turn can seed from it.
             loaded_servers: self.loaded_servers.clone(),
@@ -1948,6 +2227,10 @@ impl Conversation {
             chain_started: self.chain_started,
             images: Arc::clone(&self.images),
             sent_images: self.sent_images.clone(),
+            // What the conversation's last call was made to: a message that picks another model
+            // in the continuing run is a switch against it (ADR 0097).
+            last_call: self.last_call.clone(),
+            model_hold: self.model_hold.clone(),
             ..Self::default()
         }
         .with_unnamed_images_dropped()
@@ -1991,6 +2274,21 @@ mod tests {
             note: format!("what {loader} is for"),
             note_is_server: false,
         }
+    }
+
+    /// A state stored with the first shape of the person's pair (a `statement` member) still loads,
+    /// with no pair; one of the current shape keeps it (ADR 0104).
+    #[test]
+    fn a_stored_pair_of_the_first_shape_loads_as_none() {
+        let user = adam_core::turn::testkit::prompt_signature([1; 8], Some(b"p"));
+        let mut state = serde_json::to_value(Conversation::default()).unwrap();
+        state["prompt_statement"] = json!({"statement": "a.b.c", "user": user});
+        let old: Conversation = serde_json::from_value(state.clone()).unwrap();
+        assert_eq!(old.prompt_statement, None);
+        state["prompt_statement"] = json!({"user": user, "binding": "hGFhYWJj"});
+        let current: Conversation = serde_json::from_value(state).unwrap();
+        let pair = current.prompt_statement.expect("kept");
+        assert_eq!((pair.user(), pair.binding()), (user.as_str(), "hGFhYWJj"));
     }
 
     /// A recorded request is appended only when its prompt or tools differ from the last entry's,
@@ -2287,9 +2585,7 @@ mod tests {
     #[test]
     fn the_state_forgets_the_images_no_message_names() {
         let mut state = with_images(&["a", "b", "c"]);
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
         state
             .deferred
             .push(Message::user_with_images("later", vec![shot("b")]));
@@ -2302,10 +2598,8 @@ mod tests {
     #[test]
     fn a_continued_run_keeps_the_bytes_of_the_images_it_carries() {
         let mut prior = with_images(&["a", "b", "c"]);
-        prior
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
-        prior.messages.push(Message::assistant_text("seen"));
+        Arc::make_mut(&mut prior.messages).push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut prior.messages).push(Message::assistant_text("seen"));
         prior
             .deferred
             .push(Message::user_with_images("later", vec![shot("b")]));
@@ -2320,10 +2614,8 @@ mod tests {
     #[test]
     fn the_image_count_includes_the_deferred_messages() {
         let mut state = Conversation::new("x");
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
-        state.messages.push(Message::tool_result_with_images(
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::tool_result_with_images(
             "c1",
             "seen",
             vec![shot("b"), shot("c")],
@@ -2359,10 +2651,8 @@ mod tests {
     #[test]
     fn only_images_no_request_carried_are_replaced() {
         let mut state = with_images(&["a", "b"]);
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
-        state.messages.push(Message::tool_result_with_images(
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::tool_result_with_images(
             "c1",
             "seen",
             vec![shot("b")],
@@ -2386,9 +2676,7 @@ mod tests {
         assert!(!state.replace_unsent_images(&[a.clone(), b], &say));
         // An image the request did not carry is never blamed.
         let mut other = with_images(&["a"]);
-        other
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut other.messages).push(Message::user_with_images("one", vec![shot("a")]));
         assert!(!other.replace_unsent_images(&[], &say));
         assert_eq!(other.messages[1].images().len(), 1);
     }
@@ -2397,9 +2685,7 @@ mod tests {
     #[test]
     fn sent_images_are_remembered_only_while_named() {
         let mut state = Conversation::new("x");
-        state
-            .messages
-            .push(Message::user_with_images("one", vec![shot("a")]));
+        Arc::make_mut(&mut state.messages).push(Message::user_with_images("one", vec![shot("a")]));
         state.note_images_sent(vec!["a".repeat(64), "z".repeat(64)]);
         assert_eq!(state.sent_images.len(), 1);
         assert!(state.sent_images.contains(&"a".repeat(64)));
@@ -2429,19 +2715,19 @@ mod tests {
             })],
         };
         let conversation = Conversation {
-            messages: vec![image],
+            messages: Arc::new(vec![image]),
             ..Conversation::default()
         };
         assert_eq!(conversation.task(), Some(""));
         // A compaction keeps the task as the first part (the marker follows it); a continued run
         // carries the message.
         let compacted = Conversation {
-            messages: vec![Message::User {
+            messages: Arc::new(vec![Message::User {
                 content: vec![
                     adam_model::ContentPart::text("the task"),
                     adam_model::ContentPart::text("[marker]"),
                 ],
-            }],
+            }]),
             ..Conversation::default()
         };
         assert_eq!(compacted.task(), Some("the task"));
@@ -2455,24 +2741,24 @@ mod tests {
             Message::assistant_text("the model spoke first"),
         ] {
             let conversation = Conversation {
-                messages: vec![first],
+                messages: Arc::new(vec![first]),
                 ..Conversation::default()
             };
             assert_eq!(conversation.task(), None);
         }
         // The keyword in a later message is not the task: the first part of the first message is.
         let mut later = Conversation::new("fix the typo");
-        later.messages.push(Message::assistant_text("done"));
-        later.messages.push(Message::user_text("now read the docs"));
+        Arc::make_mut(&mut later.messages).push(Message::assistant_text("done"));
+        Arc::make_mut(&mut later.messages).push(Message::user_text("now read the docs"));
         assert_eq!(later.task(), Some("fix the typo"));
         // A first message with several text parts: the first is the task, the rest are not.
         let several = Conversation {
-            messages: vec![Message::User {
+            messages: Arc::new(vec![Message::User {
                 content: vec![
                     adam_model::ContentPart::text("fix the typo"),
                     adam_model::ContentPart::text("and read the docs"),
                 ],
-            }],
+            }]),
             ..Conversation::default()
         };
         assert_eq!(several.task(), Some("fix the typo"));
@@ -2623,6 +2909,27 @@ mod tests {
             json!({"call_id": "c1", "tool": "ask", "question": "which environment?"})
         );
         assert_eq!(serde_json::from_value::<Conversation>(stored).unwrap(), c);
+    }
+
+    /// A conversation as an older version stored it, before `messages` was shared behind an `Arc`:
+    /// the wire shape is still a plain array, so it loads and writes the same bytes again.
+    const STORED_BEFORE_A_SHARED_HISTORY: &str = r#"{"messages":[{"role":"user","content":[{"type":"text","text":"deploy"}]},{"role":"assistant","content":[{"type":"text","text":"on it"}]}],"turns":2}"#;
+
+    #[test]
+    fn a_conversation_stored_before_a_shared_history_loads_and_keeps_its_array() {
+        // The history is a plain JSON array on the wire, before and after it moved behind an
+        // `Arc`: an older conversation loads, and writing it again keeps the same array and
+        // turn count. Fields added to the struct since are written with their defaults, so the
+        // whole document is not compared (that would pin every later field too).
+        let old: serde_json::Value = serde_json::from_str(STORED_BEFORE_A_SHARED_HISTORY).unwrap();
+        let c: Conversation = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(c.messages.len(), 2);
+        let new = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            new["messages"], old["messages"],
+            "the history stays a plain array"
+        );
+        assert_eq!(new["turns"], old["turns"]);
     }
 
     #[test]
@@ -2807,9 +3114,9 @@ mod tests {
     #[test]
     fn a_continuation_carries_the_history_and_starts_the_counters_again() {
         let mut prior = Conversation::new("first task");
-        prior.messages.push(calls(&["c1"]));
-        prior.messages.push(Message::tool_result("c1", "out"));
-        prior.messages.push(Message::assistant_text("done"));
+        Arc::make_mut(&mut prior.messages).push(calls(&["c1"]));
+        Arc::make_mut(&mut prior.messages).push(Message::tool_result("c1", "out"));
+        Arc::make_mut(&mut prior.messages).push(Message::assistant_text("done"));
         prior.turns = 7;
         prior.tool_calls = 5;
         prior.usage = Usage::new(10, 20);
@@ -2823,9 +3130,9 @@ mod tests {
 
         let next = prior.continued("second task", run);
 
-        let mut expected = prior.messages.clone();
+        let mut expected = prior.messages.as_slice().to_vec();
         expected.push(Message::user_text("second task"));
-        assert_eq!(next.messages, expected);
+        assert_eq!(next.messages.as_slice(), expected);
         assert_eq!(next.continued_from, Some(run));
         // A fresh run: its own limits and its own summary of what it produced.
         assert_eq!((next.turns, next.tool_calls), (0, 0));
@@ -2885,7 +3192,7 @@ mod tests {
     #[test]
     fn user_messages_that_were_waiting_behind_a_result_come_before_the_new_one() {
         let mut prior = Conversation::new("first task");
-        prior.messages.push(Message::assistant_text("done"));
+        Arc::make_mut(&mut prior.messages).push(Message::assistant_text("done"));
         prior.deferred = vec![
             Message::user_text("also this"),
             Message::user_text("and this"),
@@ -2893,7 +3200,7 @@ mod tests {
         let next = prior.continued("second task", RunId::new());
         // In the order they arrived, as the parts of the one user message that follows the answer.
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [
                 Message::user_text("first task"),
                 Message::assistant_text("done"),
@@ -2913,10 +3220,10 @@ mod tests {
         // Nothing came back at all (the run was cancelled right after the model's turn): the model
         // keeps its calls and is told each was stopped, and the new message follows them.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
         let next = c.continued("more", run);
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1", "c2"]),
@@ -2929,10 +3236,10 @@ mod tests {
 
         // Some results came back, not all: they stay, and only the owed one is stopped.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
-        c.messages.push(Message::tool_result("c1", "partial"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "partial"));
         assert_eq!(
-            c.continued("more", run).messages,
+            c.continued("more", run).messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1", "c2"]),
@@ -2944,10 +3251,10 @@ mod tests {
 
         // A result that arrived for the second call only: the first is the one owed.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
-        c.messages.push(Message::tool_result("c2", "late"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c2", "late"));
         assert_eq!(
-            c.continued("more", run).messages,
+            c.continued("more", run).messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1", "c2"]),
@@ -2960,7 +3267,7 @@ mod tests {
         // Parked on a question the run never got an answer to: the call is stopped, and the wait
         // goes.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1"]));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1"]));
         c.pending_calls = vec![call("c1")];
         c.pending_wait = Some(PendingWait::Question(PendingQuestion {
             call_id: "c1".into(),
@@ -2971,19 +3278,19 @@ mod tests {
         }));
         let next = c.continued("more", run);
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [user("task"), calls(&["c1"]), stopped("c1"), user("more")]
         );
         assert!(next.pending_calls.is_empty() && next.pending_wait.is_none());
 
         // Earlier, finished exchanges stay as they are; only the last, unfinished one is stopped.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1"]));
-        c.messages.push(Message::tool_result("c1", "out"));
-        c.messages.push(calls(&["c2"]));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "out"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c2"]));
         let next = c.continued("more", run);
         assert_eq!(
-            next.messages,
+            next.messages.as_slice(),
             [
                 user("task"),
                 calls(&["c1"]),
@@ -2997,10 +3304,10 @@ mod tests {
 
         // Answered calls are history, whatever came after them: nothing is added.
         let mut c = Conversation::new("task");
-        c.messages.push(calls(&["c1", "c2"]));
-        c.messages.push(Message::tool_result("c1", "one"));
-        c.messages.push(Message::tool_error("c2", "two"));
-        c.messages.push(Message::assistant_text("done"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c1", "c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "one"));
+        Arc::make_mut(&mut c.messages).push(Message::tool_error("c2", "two"));
+        Arc::make_mut(&mut c.messages).push(Message::assistant_text("done"));
         let next = c.continued("more", run);
         assert_eq!(next.messages.len(), 6);
         assert!(!next.messages.contains(&stopped("c1")) && !next.messages.contains(&stopped("c2")));
@@ -3022,7 +3329,7 @@ mod tests {
 
     fn convo(messages: Vec<Message>) -> Conversation {
         Conversation {
-            messages,
+            messages: messages.into(),
             ..Conversation::default()
         }
     }
@@ -3193,9 +3500,7 @@ mod tests {
 
         // The rework ran, and is as big; second rework.
         let mut worked = second.clone();
-        worked
-            .messages
-            .extend(big_run("x", "b").into_iter().skip(1));
+        Arc::make_mut(&mut worked.messages).extend(big_run("x", "b").into_iter().skip(1));
         let third = worked.continued("and once more", RunId::new());
         // The big rework is the newest turn, so its outputs are shortened last: the first run's
         // body (already at its floor) is what goes first, as one turn, and the task stays.
@@ -3246,10 +3551,10 @@ mod tests {
             last_omitted = next.omitted_turns;
             // The rework runs: a tool exchange with a big output and an answer.
             c = next;
-            c.messages.push(calls(&[&format!("r{round}")]));
-            c.messages
+            Arc::make_mut(&mut c.messages).push(calls(&[&format!("r{round}")]));
+            std::sync::Arc::make_mut(&mut c.messages)
                 .push(Message::tool_result(format!("r{round}"), "y".repeat(2_000)));
-            c.messages
+            std::sync::Arc::make_mut(&mut c.messages)
                 .push(Message::assistant_text(format!("done {round}")));
         }
         assert!(last_omitted > 0, "the chain was long enough to drop turns");
@@ -3259,7 +3564,7 @@ mod tests {
     fn compacted(body: &str) -> Conversation {
         let marker = omission_marker(3, Some(body)).text();
         Conversation {
-            messages: vec![
+            messages: Arc::new(vec![
                 Message::User {
                     content: vec![
                         adam_model::ContentPart::text("task"),
@@ -3267,7 +3572,7 @@ mod tests {
                     ],
                 },
                 Message::assistant_text("carry on"),
-            ],
+            ]),
             omitted_turns: 3,
             summary: Some(body.to_owned()),
             ..Conversation::default()
@@ -3294,9 +3599,8 @@ mod tests {
         // Carried over a tight cap, the turns that go are counted and the summary stays.
         let mut long = prior.clone();
         for round in 0..4 {
-            long.messages.push(Message::user_text(format!("q{round}")));
-            long.messages
-                .push(Message::assistant_text("a".repeat(2_000)));
+            Arc::make_mut(&mut long.messages).push(Message::user_text(format!("q{round}")));
+            Arc::make_mut(&mut long.messages).push(Message::assistant_text("a".repeat(2_000)));
         }
         let tight = long.continued_within("last", RunId::new(), 2_500);
         assert!(tight.omitted_turns > 3);
@@ -3475,14 +3779,14 @@ mod tests {
         let run = RunId::new();
         // The prior ended on a user message that nothing answered (failed before the model did).
         let next = convo(vec![Message::user_text("task")]).continued("more", run);
-        assert_eq!(next.messages, [user_of(&["task", "more"])]);
+        assert_eq!(next.messages.as_slice(), [user_of(&["task", "more"])]);
         assert_alternating(&next.messages);
 
         // A prior that ends with results and leftover user messages (a question never answered,
         // messages that arrived meanwhile).
         let mut c = convo(vec![Message::user_text("task"), calls(&["c1"])]);
-        c.messages.push(Message::tool_result("c1", "out"));
-        c.messages.push(calls(&["c2"]));
+        Arc::make_mut(&mut c.messages).push(Message::tool_result("c1", "out"));
+        Arc::make_mut(&mut c.messages).push(calls(&["c2"]));
         c.deferred = vec![Message::user_text("d1"), Message::user_text("d2")];
         let next = c.continued("more", run);
         assert_alternating(&next.messages);
@@ -3662,7 +3966,7 @@ mod tests {
         assert!(!next.is_omission_marker(0, 1));
 
         // Turns have to go: the marker is the real one, and the count says how many.
-        let mut messages = prior.messages.clone();
+        let mut messages = prior.messages.as_slice().to_vec();
         messages.extend(turns(5, 1_000));
         let cut = convo(messages).continued_within("more", run, 1_200);
         assert!(cut.omitted_turns > 0);

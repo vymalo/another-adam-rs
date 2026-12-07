@@ -1,7 +1,7 @@
 //! The person's own directory as a [`CodeWorkspace`]: a run never owns, cleans or restores it
 //! ([ADR 0047], slice 7, decision 8).
 //!
-//! The coder's [`ToolEnv`](https://github.com/vymalo/another-adam-rs/blob/main/bin/adam-coder/src/tools/workspace.rs)
+//! The coder's [`ToolEnv`](https://github.com/vymalo/another-adam-rs/blob/main/crates/adam-coder/src/tools/workspace.rs)
 //! owns the directory it works in: it snapshots the slot before a command and **restores** it after.
 //! A person's own directory is the opposite: the run changes it and the change stays, so
 //! [`PersonDir`] takes no snapshot to undo. What it does instead is *report*: its guard records a
@@ -24,12 +24,13 @@
 //! [`MAX_LISTED`] files so a person's home directory cannot make a command's report cost more than
 //! the command.
 //!
-//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+//! [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use adam_llm_agent::{KeptOutputs, MemoryKept, ToolCtx, ToolError, ToolOutput};
@@ -72,7 +73,7 @@ struct Seen {
     cut: bool,
 }
 
-type SeenByPlace = Arc<Mutex<BTreeMap<PathBuf, Seen>>>;
+type SeenByPlace = Arc<Cell<BTreeMap<PathBuf, Seen>>>;
 
 /// A workspace of a person's own directory: one place, which a tool may write, that a run never
 /// owns, cleans or restores.
@@ -131,7 +132,7 @@ impl PersonDir {
             redactor,
             limits: DEFAULT_LIMITS,
             kept,
-            seen: Arc::new(Mutex::new(BTreeMap::new())),
+            seen: Arc::new(Cell::new(BTreeMap::new())),
         })
     }
 
@@ -226,7 +227,7 @@ impl CommandWorkspace for PersonDir {
     /// and the [`Drop`] impl on `Recorded` keeps the invariant that way: two guards for the same
     /// place would race over the listing's `Seen` and corrupt the report.
     ///
-    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
+    /// [ADR 0047]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md
     async fn guard(
         &self,
         _ctx: &ToolCtx,
@@ -238,8 +239,7 @@ impl CommandWorkspace for PersonDir {
             Ok(listed) => listed,
             Err(e) => return Err(format!("{} cannot be listed: {e}", place.name())),
         };
-        {
-            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        self.seen.with(|seen| {
             if seen.contains_key(&key) {
                 return Err(format!(
                     "a command is already running in `{}`; wait for it to finish",
@@ -254,7 +254,8 @@ impl CommandWorkspace for PersonDir {
                     cut,
                 },
             );
-        }
+            Ok(())
+        })?;
         Ok(Box::new(Recorded {
             key,
             seen: Arc::clone(&self.seen),
@@ -266,10 +267,7 @@ impl CommandWorkspace for PersonDir {
     /// guard took before it ran. Nothing is undone, and nothing is restored.
     async fn after_run(&self, _ctx: &ToolCtx, place: &Place) -> Result<String, ToolError> {
         let key = place.path();
-        let seen = {
-            let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-            seen.remove(key)
-        };
+        let seen = { self.seen.with(|seen| seen.remove(key)) };
         let Some(seen) = seen else {
             return Ok(String::new());
         };
@@ -302,12 +300,13 @@ impl Drop for Recorded {
         // not race with either. When settle didn't run (`Err(_)` from `commands::run` propagated
         // before the box was consumed, a tool's own error, or a panic), `entry.after` is still
         // `None` and the place must be released.
-        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = seen.get(&self.key)
-            && entry.after.is_none()
-        {
-            seen.remove(&self.key);
-        }
+        self.seen.with(|seen| {
+            if let Some(entry) = seen.get(&self.key)
+                && entry.after.is_none()
+            {
+                seen.remove(&self.key);
+            }
+        })
     }
 }
 
@@ -324,25 +323,19 @@ impl CommandGuard for Recorded {
         // report is read by `after_run` (which `make::run` calls after this settle, ANR-1455); leave
         // the entry for it. `cut` only matters for Make.
         let changed = match self.mode {
-            Guarding::Look => {
-                let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-                match seen.remove(&self.key) {
-                    Some(entry) => entry.before != after,
-                    None => false,
+            Guarding::Look => self.seen.with(|seen| match seen.remove(&self.key) {
+                Some(entry) => entry.before != after,
+                None => false,
+            }),
+            Guarding::Make => self.seen.with(|seen| match seen.get_mut(&self.key) {
+                Some(entry) => {
+                    entry.cut = entry.cut || cut;
+                    let changed = entry.before != after;
+                    entry.after = Some(after);
+                    changed
                 }
-            }
-            Guarding::Make => {
-                let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
-                match seen.get_mut(&self.key) {
-                    Some(entry) => {
-                        entry.cut = entry.cut || cut;
-                        let changed = entry.before != after;
-                        entry.after = Some(after);
-                        changed
-                    }
-                    None => false,
-                }
-            }
+                None => false,
+            }),
         };
         if changed {
             Settled::FilesChanged

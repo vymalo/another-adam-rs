@@ -112,6 +112,8 @@ fn config_with(database: &str, role: &str, port: u16, more: &[(&str, String)]) -
         ("DATABASE_URL", database.to_owned()),
         ("ROLE", role.to_owned()),
         ("A2A_BEARER_TOKENS", "serve-test-token".to_owned()),
+        // The test calls the standard bindings with the official client.
+        ("A2A_BINDINGS", "standard".to_owned()),
         ("PUBLIC_URL", "http://agent.test:8080/".to_owned()),
         ("LISTEN_ADDR", format!("127.0.0.1:{port}")),
     ];
@@ -476,7 +478,15 @@ async fn the_activity_route_needs_the_bearer_and_reports_an_idle_store() {
         .await
         .expect("an answer");
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body.trim(), r#"{"busy":0}"#);
+    // Compared as a value: the key order is serde_json's, and it changes with the `preserve_order`
+    // feature a build may or may not unify in.
+    let answer: serde_json::Value = serde_json::from_str(body.trim()).expect("a JSON body");
+    assert_eq!(
+        answer,
+        serde_json::json!({ "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0 }),
+        "the range is the agent's (0..=0 here), and `openRuns` is absent: this store does not \
+         project a run's epoch yet, which is unknown, not empty"
+    );
     running.finish().await;
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -519,7 +529,13 @@ async fn the_activity_listener_answers_its_own_token_and_that_route_only() {
         .await
         .expect("an answer");
     assert_eq!(status, 200, "{body}");
-    assert_eq!(body.trim(), r#"{"busy":0}"#);
+    let answer: serde_json::Value = serde_json::from_str(body.trim()).expect("a JSON body");
+    assert_eq!(
+        answer,
+        serde_json::json!({ "busy": 0, "replayEpoch": 0, "minReplayEpoch": 0 }),
+        "the same answer on the activity listener: the range, and no `openRuns` from a store \
+         that does not project the epoch yet"
+    );
     for token in [None, Some("wrong"), Some("serve-test-token")] {
         assert_eq!(
             get_with(own, "/internal/activity", token)
@@ -778,7 +794,8 @@ async fn serve_on_serves_the_listener_it_is_given_and_never_binds_listen_addr() 
 /// told when the task completes.
 #[tokio::test]
 async fn push_notifications_the_extended_card_and_the_signature_work_through_serve() {
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
 
     use a2a::{
         AuthenticationInfo, GetExtendedAgentCardRequest, ListTasksRequest,
@@ -795,7 +812,7 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     // A webhook that records what it is sent.
     /// What the webhook saw: the `Authorization` header and the body.
     type Seen = Vec<(Option<String>, serde_json::Value)>;
-    let received: Arc<Mutex<Seen>> = Arc::default();
+    let received: Arc<Cell<Seen>> = Arc::default();
     let sink = received.clone();
     let hook = axum::Router::new().route(
         "/hook",
@@ -807,9 +824,9 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
                         .get("authorization")
                         .and_then(|v| v.to_str().ok())
                         .map(str::to_owned);
-                    sink.lock()
-                        .unwrap()
-                        .push((auth, serde_json::from_slice(&body).unwrap_or_default()));
+                    sink.with(|state| {
+                        state.push((auth, serde_json::from_slice(&body).unwrap_or_default()))
+                    });
                     axum::http::StatusCode::OK
                 }
             },
@@ -924,11 +941,11 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     };
     let mut told = false;
     for _ in 0..600 {
-        told = received
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|(_, body)| body["statusUpdate"]["status"]["state"] == "TASK_STATE_COMPLETED");
+        told = received.read(|inner| {
+            inner
+                .iter()
+                .any(|(_, body)| body["statusUpdate"]["status"]["state"] == "TASK_STATE_COMPLETED")
+        });
         if told {
             break;
         }
@@ -937,15 +954,13 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     assert!(
         told,
         "the webhook was told the task completed: {:?}",
-        received.lock().unwrap()
+        received.get()
     );
     assert!(
-        received
-            .lock()
-            .unwrap()
+        received.read(|state| state
             .iter()
             .all(|(auth, body)| auth.as_deref() == Some("Bearer hook-secret")
-                && body["statusUpdate"]["taskId"] == task.id.as_str()),
+                && body["statusUpdate"]["taskId"] == task.id.as_str())),
         "every notification carried the credentials and named the task"
     );
 
@@ -967,7 +982,7 @@ async fn push_notifications_the_extended_card_and_the_signature_work_through_ser
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Without the variables, none of it is on: no push, no signature, no key set.
+/// Without the variables, none of it is on: no push, no signature, no key set, no docs.
 #[tokio::test]
 async fn nothing_optional_is_on_unless_the_environment_says_so() {
     use a2a_client::agent_card::AgentCardResolver;
@@ -990,9 +1005,9 @@ async fn nothing_optional_is_on_unless_the_environment_says_so() {
     assert_eq!(card.capabilities.extended_agent_card, Some(false));
     assert!(card.signatures.is_none());
     assert_eq!(status_of(addr, "/.well-known/jwks.json").await, Some(401));
-    // The docs are the exception: on, and public, unless `A2A_DOCS=false`.
-    assert_eq!(status_of(addr, "/openapi.json").await, Some(200));
-    assert_eq!(status_of(addr, "/docs").await, Some(303));
+    // The docs too: off unless `A2A_DOCS=true` (ADR 0108 W3), so their routes are closed like any other.
+    assert_eq!(status_of(addr, "/openapi.json").await, Some(401));
+    assert_eq!(status_of(addr, "/docs").await, Some(401));
     running.finish().await;
 }
 
@@ -1346,7 +1361,7 @@ async fn the_card_lists_locale_exactly_when_the_deployment_names_a_default_langu
 }
 
 /// `MODEL_AUTH=injector` reaches the card through `serve`: the card lists `prompt-statement/v1`
-/// with no `params` when the model calls go through the injector, and nothing with a key (ADR 0077).
+/// with no `params` when the model calls go through the injector, and nothing with a key (ADR 0104).
 #[tokio::test]
 async fn the_card_lists_prompt_statement_exactly_behind_the_injector() {
     use a2a_client::agent_card::AgentCardResolver;

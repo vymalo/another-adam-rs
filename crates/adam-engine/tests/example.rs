@@ -6,8 +6,9 @@
 #[path = "../examples/chat/app.rs"]
 mod app;
 
+use adam_cell::Cell;
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_engine::adam_agent_fs::{Dir, Strictness};
@@ -58,15 +59,16 @@ struct Held {
     inner: Arc<MockModel>,
     call: usize,
     hold: Hold,
-    calls: Mutex<usize>,
+    calls: Cell<usize>,
     gate: Arc<Gate>,
 }
 
 impl Held {
     fn this_one(&self) -> bool {
-        let mut calls = self.calls.lock().unwrap();
-        *calls += 1;
-        *calls - 1 == self.call
+        self.calls.with(|calls| {
+            *calls += 1;
+            *calls - 1 == self.call
+        })
     }
 }
 
@@ -114,11 +116,11 @@ impl ModelClient for Held {
 
 /// What the example wrote, shared with the test.
 #[derive(Clone, Default)]
-struct Transcript(Arc<Mutex<Vec<u8>>>);
+struct Transcript(Arc<Cell<Vec<u8>>>);
 
 impl Write for Transcript {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
+        self.0.with(|state| state.extend_from_slice(buf));
         Ok(buf.len())
     }
 
@@ -129,7 +131,7 @@ impl Write for Transcript {
 
 impl Transcript {
     fn text(&self) -> String {
-        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+        String::from_utf8(self.0.get()).unwrap()
     }
 
     /// Once the transcript satisfies `done`.
@@ -183,7 +185,7 @@ impl Session {
             inner: mock.clone(),
             call,
             hold,
-            calls: Mutex::new(0),
+            calls: Cell::new(0),
             gate: gate.clone(),
         });
         let engine = more(Engine::builder(
@@ -356,7 +358,7 @@ async fn the_example_steers_refuses_an_early_answer_and_cancels() {
     assert!(
         requests
             .iter()
-            .flat_map(|r| &r.messages)
+            .flat_map(|r| r.messages.iter())
             .all(|m| !m.text().contains("too soon")),
         "the refused answer reached nothing"
     );
@@ -449,7 +451,7 @@ async fn the_example_asks_before_saving_a_note() {
     s.type_line("remember to buy milk").await;
     s.screen.wait_count("(answer with /approve", 1).await;
     assert!(
-        notes.lock().unwrap().is_empty(),
+        notes.read(|state| state.is_empty()),
         "nothing is saved before the yes"
     );
     s.type_line("/approve").await;
@@ -484,11 +486,7 @@ async fn the_example_asks_before_saving_a_note() {
          ! no run is open: type a message first\n\
          bye\n"
     );
-    assert_eq!(
-        notes.lock().unwrap().as_slice(),
-        ["buy milk"],
-        "saved once, on the yes"
-    );
+    assert_eq!(notes.get(), ["buy milk"], "saved once, on the yes");
     let requests = mock.requests();
     assert_eq!(requests.len(), 4);
     let refused = requests[3].messages.last().unwrap().text();

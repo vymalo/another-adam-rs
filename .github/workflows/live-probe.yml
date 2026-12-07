@@ -1,0 +1,64 @@
+name: live-probe
+
+# A live probe of adam's model wires (Anthropic Messages, Chat Completions, Responses) against real
+# models: dev/live-probe.sh. It costs money, so it is weekly and by hand, never on a push, and only on
+# main. A target with no secret or variable is skipped and the job stays green; the step summary says
+# which ran.
+#
+# Secrets:    ADAM_PROBE_ANTHROPIC_KEY, ADAM_PROBE_OPENAI_KEY (optional: llama.cpp --api-key)
+# Variables:  ADAM_PROBE_OPENAI_URL, ADAM_PROBE_OPENAI_MODEL, ADAM_PROBE_OPENAI_VISION_MODEL
+#             optional: ADAM_PROBE_OPENAI_WIRE (chat, responses or chat,responses),
+#             ADAM_PROBE_ANTHROPIC_URL, ADAM_PROBE_ANTHROPIC_MODEL
+
+on:
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: live-probe
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  probe:
+    name: live model probe
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROBE_ANTHROPIC_KEY: ${{ secrets.ADAM_PROBE_ANTHROPIC_KEY }}
+      PROBE_ANTHROPIC_URL: ${{ vars.ADAM_PROBE_ANTHROPIC_URL }}
+      PROBE_ANTHROPIC_MODEL: ${{ vars.ADAM_PROBE_ANTHROPIC_MODEL }}
+      PROBE_OPENAI_KEY: ${{ secrets.ADAM_PROBE_OPENAI_KEY }}
+      PROBE_OPENAI_URL: ${{ vars.ADAM_PROBE_OPENAI_URL }}
+      PROBE_OPENAI_MODEL: ${{ vars.ADAM_PROBE_OPENAI_MODEL }}
+      PROBE_OPENAI_VISION_MODEL: ${{ vars.ADAM_PROBE_OPENAI_VISION_MODEL }}
+      PROBE_OPENAI_WIRE: ${{ vars.ADAM_PROBE_OPENAI_WIRE }}
+    steps:
+      - name: Is a target configured?
+        id: have
+        run: |
+          if [ -n "$PROBE_ANTHROPIC_KEY" ] || { [ -n "$PROBE_OPENAI_URL" ] && [ -n "$PROBE_OPENAI_MODEL" ]; }; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No target is configured (ADAM_PROBE_ANTHROPIC_KEY, or ADAM_PROBE_OPENAI_URL and ADAM_PROBE_OPENAI_MODEL): skipped." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.have.outputs.run == 'true'
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.have.outputs.run == 'true'
+      - uses: Swatinem/rust-cache@v2
+        if: steps.have.outputs.run == 'true'
+      - name: Build adam-agent
+        if: steps.have.outputs.run == 'true'
+        run: cargo build --locked -p adam-agent
+      - name: Probe the wires
+        if: steps.have.outputs.run == 'true'
+        run: dev/live-probe.sh

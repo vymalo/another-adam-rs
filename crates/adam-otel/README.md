@@ -1,10 +1,10 @@
 # adam-otel
 
-The **OpenTelemetry layer** of adam-rs: OTLP/HTTP spans, **off unless an endpoint is set**
-([ADR 0075](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
+The **OpenTelemetry layer** of adam-rs: OTLP/HTTP spans, metrics and logs, **off unless an endpoint is set**
+([ADR 0075](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md)).
 
 This is the foundation of ADR 0075's trace slices, and the decision's exporter clause is
-[amended](../../docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md):
+[amended](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md):
 the exporter is built on the `opentelemetry` crates, not by hand. `adam-coder`, `adam-agent`, `adam-egress` and
 `adam-git-sandbox` compose the layer beside their JSON log layer (ANR-1412); the configuration that reaches them
 through `adam-service` and the chart is ANR-1386 and ADR 0075's D1.
@@ -126,15 +126,32 @@ stops it, and every adam binary calls it before exit. Starting installs the mete
 crate that emits a measurement uses `opentelemetry::global::meter(..)` and needs no handle threaded through the
 layers; where nothing was started that meter is the no-op one. Ask for it per measurement rather than caching it: the global is read at the call, so a meter cached before `init` would stay the no-op one.
 
-**The instruments so far:** `adam.runs` (a counter of committed transitions, labelled by the run's state —
-`adam-runtime`); `adam.tool.duration` (a histogram of a tool call's latency, labelled by the tool's name,
-recorded only when a tool answered — `adam-llm-agent`); `adam.llm.tokens` (a counter of a model call's
-tokens, by `direction` and the alias it was made to) and `adam.llm.duration` (that call's latency, by alias —
-both `adam-llm-agent`). All four are in `catalogue::EMITTED`, the list a dashboard is held to.
+**The instruments so far**, and the list a dashboard is held to:
+
+| Instrument | Kind | Unit | Labels | Recorded by |
+|---|---|---|---|---|
+| `adam.runs` | counter | — | `state` | `adam-runtime` |
+| `adam.tool.duration` | histogram | `s` | `tool` | `adam-llm-agent` |
+| `adam.llm.tokens` | counter | — | `direction`, `model` | `adam-llm-agent` |
+| `adam.llm.duration` | histogram | `s` | `model` | `adam-llm-agent` |
+| `adam.store.busy` | gauge | — | none | `adam-service` |
+| `adam.store.next_due_seconds` | gauge | `s` | none | `adam-service` |
+| `adam.store.pool.open` | gauge | — | `pool` | `adam-service` |
+| `adam.store.pool.idle` | gauge | — | `pool` | `adam-service` |
+| `adam.store.pool.max` | gauge | — | `pool` | `adam-service` |
+
+`adam.runs` counts committed transitions, not runs: a rate or an increase means something, a value does not.
+`adam.tool.duration` is recorded only when a tool answered, `adam.store.next_due_seconds` only when something
+is due — a zero would read as "due now" — and `adam.store.pool.max` only when the adapter reports a ceiling. The
+pool instruments are labelled by `pool`, a [`labels::StorePool`](src/labels.rs); the in-memory store has no pool
+and the MongoDB driver exposes no numbers, so only the PostgreSQL adapter is named today. The table is held to [`catalogue::EMITTED`](src/catalogue.rs) by a test, in both directions,
+so an instrument added to the code without a row here fails the build; [`tests/dashboards.rs`](tests/dashboards.rs) holds the panels to
+the same list.
 
 **Labels are types.** [`labels`] holds the closed sets the instruments use: `RunState` (the four states of
-`adam_core::store::RunStatus`, held to them by a test) and a `Name` for the names a deployment declares (a tool, a
-model alias, a pool), which accepts only `[a-z0-9._-]`, at most 64 bytes. A value outside a set cannot be built, so a
+`adam_core::store::RunStatus`, held to them by a test), `StorePool` (the store adapter whose pool the
+`adam.store.pool.*` instruments describe), and a `Name` for the names a deployment declares (a tool, a
+model alias), which accepts only `[a-z0-9._-]`, at most 64 bytes. A value outside a set cannot be built, so a
 backend's cardinality is what the deployment planned for, and no id, token or amount can travel as a label by
 accident. The shape check is not a secret filter — a token can have a name's shape — so what keeps a secret out is the
 set, never a value at hand.
@@ -203,3 +220,8 @@ The workspace takes the crate with `default-features = false`, so each member na
 * `adam-coder` and `adam-agent` take `aws-lc`, so they can export over `https`.
 
 The integration test `tests/export.rs` needs `sdk`.
+
+## Reading through a lookup
+
+`Settings::from_lookup` and `init_with` read the two variables through a lookup (the configuration file under the
+environment, ADR 0099); `from_env` and `init` are as before. A variable that is not UTF-8 is unset through a lookup.

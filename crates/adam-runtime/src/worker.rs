@@ -1,10 +1,11 @@
 //! The worker loop: claim due runs, advance them one transition, commit with
 //! CAS, renew leases while stepping, release.
 
+use adam_cell::Cell;
 use std::collections::HashSet;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::time::Timestamp;
@@ -37,13 +38,13 @@ use crate::retry::{
 use crate::runtime::{Inner, MAX_COMMIT_RETRIES, Runtime, RuntimeError};
 use crate::seal::{Seal, Sealer, attach, chain_over};
 
-type InFlight = Arc<Mutex<HashSet<RunId>>>;
+type InFlight = Arc<Cell<HashSet<RunId>>>;
 
 /// How long a run this worker refused stays out of its claims ([ADR 0076], the claim path): long
 /// enough that the next poll does not take it again, short enough that a worker of its own epoch
 /// (or a rollout that finishes) finds it quickly.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 const SKIP_PERIOD: Duration = Duration::from_secs(60);
 
 /// The most runs one worker keeps in its skip set: past it the entries held longest are dropped,
@@ -54,7 +55,7 @@ const MAX_SKIPPED: usize = 4096;
 /// [`Store::claim_due`](adam_core::Store::claim_due) as `busy` for [`SKIP_PERIOD`], so the next
 /// poll does not offer them again and an older worker does not spin on a run it cannot finish.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[derive(Debug, Default)]
 pub(crate) struct SkipSet {
     until: std::collections::HashMap<RunId, Timestamp>,
@@ -155,21 +156,10 @@ impl Runtime {
                 // now is still outside it when the claim returns, and a step that left it has
                 // committed and released before: no claim returns a snapshot that is older than
                 // what this worker wrote, and none is cleared by the release of an earlier step.
-                let mut busy: Vec<RunId> = in_flight
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .iter()
-                    .copied()
-                    .collect();
+                let mut busy: Vec<RunId> = in_flight.read(|state| state.iter().copied().collect());
                 // What this worker refused for its epoch stays out of its claims for a period
                 // ([ADR 0076]): `busy` already means "never offered, not counted against `limit`".
-                busy.extend(
-                    inner
-                        .skip
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .busy(inner.clock.now()),
-                );
+                busy.extend(inner.skip.with(|state| state.busy(inner.clock.now())));
                 let claimed = inner
                     .store
                     .claim_due(
@@ -186,11 +176,7 @@ impl Runtime {
                     Ok(leases) => {
                         for lease in leases {
                             let run = lease.run.id;
-                            if !in_flight
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .insert(run)
-                            {
+                            if !in_flight.with(|state| state.insert(run)) {
                                 // A store that honours `busy` never returns a run we are
                                 // stepping. One that does not must not make us step it twice:
                                 // hand the lease back, so it is not extended behind the
@@ -249,12 +235,7 @@ impl Runtime {
             // Out of time: abort what is left. A step that was aborted committed nothing, so the
             // run is as the last commit left it; hand the lease back so another worker takes it
             // now.
-            let left: Vec<RunId> = in_flight
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
-                .copied()
-                .collect();
+            let left: Vec<RunId> = in_flight.read(|state| state.iter().copied().collect());
             tracing::warn!(
                 runs = left.len(),
                 "drain grace over, aborting the steps in flight"
@@ -287,10 +268,7 @@ struct InFlightGuard {
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        self.set
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.run);
+        self.set.with(|state| state.remove(&self.run));
     }
 }
 
@@ -363,11 +341,7 @@ fn spawn_signal_consumer(
 async fn recheck_in_flight(inner: &Inner) {
     let runs: Vec<RunId> = inner
         .in_flight
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .keys()
-        .copied()
-        .collect();
+        .read(|state| state.keys().copied().collect());
     for run in runs {
         match inner.store.run_header(run).await {
             Ok(Some(header)) if header.status.is_open() => {}
@@ -386,6 +360,10 @@ pub(crate) const CHILD_WAIT_POLL: Duration = Duration::from_secs(60);
 
 /// The cancel watch of a step in flight reads the parent at most this often.
 const PARENT_CHECK_EVERY: Duration = Duration::from_secs(1);
+
+/// How often the cancel watch reads the run when a notifier is attached: a cancel arrives as a
+/// signal, so this read only covers what a signal may miss (ANR-1669).
+const CANCEL_POLL_WITH_NOTIFIER: Duration = Duration::from_secs(5);
 
 /// A wake that arrives before its deadline (the clock of the store and the clock of this runtime
 /// disagree) parks the run again to the deadline plus this, and does not step the agent.
@@ -465,7 +443,18 @@ fn spawn_cancel_watch(
     watched: Watched,
     token: CancelToken,
 ) -> AbortOnDrop {
-    let every = inner.cfg.cancel_poll_interval.max(Duration::from_millis(1));
+    let every = if inner.notifier.is_some() && watched.deadline.is_none() {
+        // A cancel issued elsewhere arrives as a signal (`Signal::Finished` fires this run's
+        // token), so this read is only the safety net the notifier's contract keeps: 5 s, not
+        // 1 s (ANR-1669). A run with a deadline keeps the shorter interval — its limit is found
+        // here and nowhere else, and 5 s of lateness on a time limit is not worth the trade.
+        inner
+            .cfg
+            .cancel_poll_interval
+            .max(CANCEL_POLL_WITH_NOTIFIER)
+    } else {
+        inner.cfg.cancel_poll_interval.max(Duration::from_millis(1))
+    };
     AbortOnDrop(tokio::spawn(async move {
         let mut parent_read: Option<tokio::time::Instant> = None;
         loop {
@@ -646,7 +635,7 @@ fn run_span(status: RunStatus, child: bool) -> tracing::Span {
 /// worker's own step list, or of an older one it still replays, is stepped; a run of a **newer**
 /// one is left untouched for a worker of that epoch; a run **below** the oldest is failed.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EpochVerdict {
     /// This worker's step list, or an older one it still replays: step the run.
@@ -800,11 +789,7 @@ async fn transition_inner(
             );
             // Hand it back and keep it out of this worker's next polls for a period, so an older
             // worker in a rollout does not spin on a run only a newer one can finish.
-            inner
-                .skip
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .hold(run, inner.clock.now());
+            inner.skip.with(|state| state.hold(run, inner.clock.now()));
             return true;
         }
         EpochVerdict::TooOld => {
@@ -1206,7 +1191,7 @@ fn plan(
         wake_at: None,
         agent: base_agent.cloned().unwrap_or(Value::Null),
         output: Value::Null,
-        error: Some(error),
+        error: Some(bound_text(&error)),
         attempt: base.attempt,
         retry: base.retry.clone(),
         seq,
@@ -1286,10 +1271,10 @@ fn plan(
                     seq,
                     consumed: 0,
                     artifacts: Vec::new(),
-                    retry_detail: Some(format!(
+                    retry_detail: Some(bound_text(&format!(
                         "attempt {failures} of {}{of_key} failed, retrying in {delay:?}: {msg}",
                         policy.max_attempts
-                    )),
+                    ))),
                     reopen: false,
                     read: Vec::new(),
                     split: None,
@@ -1320,6 +1305,9 @@ fn plan(
             transition: Transition::Done { state, output },
             split,
         }) => progressed(RunStatus::Done, None, state, output, None, split),
+        // The agent's own verdict (the coder's failing checks, with their findings): the agent made and bounded it,
+        // so it is kept whole up to [`MAX_VERDICT_CHARS`]. Only an error that may carry an upstream's words is cut to
+        // [`MAX_ERROR_CHARS`].
         Ok(Stepped {
             transition: Transition::Fail { state, error },
             split,
@@ -1328,7 +1316,7 @@ fn plan(
             None,
             state,
             Value::Null,
-            Some(error),
+            Some(bound_chars(&error, MAX_VERDICT_CHARS)),
             split,
         ),
         // A retry hint from the peer only lengthens the policy's backoff.
@@ -1610,7 +1598,7 @@ fn build_update(
 /// A key that cannot sign is the commit's failure, with the keys' class: the run keeps its lease
 /// and is tried again, and nothing is written unsigned by a runtime that has keys.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 async fn seal_update(
     inner: &Inner,
     rec: &RunRecord,
@@ -1942,6 +1930,29 @@ async fn commit(
 /// `run.ended` or `run.error` for the transition's outcome, then one `artifact.kept` per artifact
 /// it kept. Keys are `<run>/commit:<version>/<event>/<index>`: a version is committed once, so a key
 /// is never reused. Best effort and after the commit: nothing here changes the run.
+/// The most characters of an error that a run records, and so that every event and log line made from it
+/// carries: an upstream's own words can be tens of kilobytes (a model that repeats one character), and the
+/// run's error is copied to the status, the final message and the metadata of the task.
+pub const MAX_ERROR_CHARS: usize = 300;
+
+/// The most characters of an agent's own failure (`Transition::Fail`) a run records. The agent wrote it for the
+/// person, from its own bounded parts (the coder's findings are at most 16 KiB), so it is kept whole; the cap only stops a
+/// runaway one.
+pub const MAX_VERDICT_CHARS: usize = 32 * 1024;
+
+/// `text` cut to [`MAX_ERROR_CHARS`] characters on a character boundary, with `...` when it was cut.
+pub(crate) fn bound_text(text: &str) -> String {
+    bound_chars(text, MAX_ERROR_CHARS)
+}
+
+/// `text` cut to `max` characters on a character boundary, with `...` when it was cut.
+pub(crate) fn bound_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max - 3) {
+        Some((cut, _)) if text.chars().count() > max => format!("{}...", &text[..cut]),
+        _ => text.to_owned(),
+    }
+}
+
 async fn observe_commit(inner: &Inner, committed: &RunRecord, next: &Next) {
     use adam_plugin::{EventHeader, EventKind, HookEvent};
     let Some(set) = inner.observers.clone() else {
@@ -2363,20 +2374,18 @@ mod claim_tests {
 #[cfg(test)]
 mod run_span_tests {
     use super::run_span;
+    use adam_cell::Cell;
     use adam_core::RunStatus;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use tracing_subscriber::fmt::MakeWriter;
 
     /// A writer the test reads back: what the subscriber rendered.
     #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    struct Captured(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Captured {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
 
@@ -2404,11 +2413,7 @@ mod run_span_tests {
         tracing::subscriber::with_default(subscriber, || {
             run_span(status, child).in_scope(|| {});
         });
-        let bytes = sink
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let bytes = sink.0.get();
         String::from_utf8(bytes).expect("utf-8")
     }
 
@@ -2436,7 +2441,7 @@ mod run_span_tests {
 
 /// The three answers of the journal epoch ([ADR 0076]), as a table.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[cfg(test)]
 mod epoch_verdict_tests {
     use super::{EpochVerdict, epoch_verdict};
@@ -2466,7 +2471,7 @@ mod epoch_verdict_tests {
 
 /// The skip set ([ADR 0076], the claim path): held for a period, bounded, and nothing else.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[cfg(test)]
 mod skip_set_tests {
     use super::{MAX_SKIPPED, SKIP_PERIOD, SkipSet};
@@ -2574,5 +2579,42 @@ mod skip_set_tests {
         set.hold(run, now);
         set.hold(run, now);
         assert_eq!(set.busy(now), vec![run]);
+    }
+}
+
+#[cfg(test)]
+mod bound_text_tests {
+    use super::{MAX_ERROR_CHARS, MAX_VERDICT_CHARS, bound_chars, bound_text};
+
+    #[test]
+    fn a_run_records_at_most_300_characters_of_an_error() {
+        // 23 KB of one multi-byte character, as a degenerate model answer is.
+        let junk = "\u{fe0f}".repeat(23_000);
+        let text = bound_text(&format!("gave up after 5 attempts: {junk}"));
+        assert_eq!(text.chars().count(), MAX_ERROR_CHARS);
+        assert!(text.starts_with("gave up after 5 attempts: "));
+        assert!(text.ends_with("..."));
+    }
+
+    #[test]
+    fn an_agents_own_verdict_keeps_its_findings() {
+        // The coder's failing checks: a header, then the findings, which come after the first 300 characters.
+        let verdict = format!(
+            "checks are failing: {}\nGITHUB_TOKEN=[redacted]",
+            "x".repeat(400)
+        );
+        assert_eq!(bound_chars(&verdict, MAX_VERDICT_CHARS), verdict);
+        let runaway = "y".repeat(MAX_VERDICT_CHARS + 10);
+        assert_eq!(
+            bound_chars(&runaway, MAX_VERDICT_CHARS).chars().count(),
+            MAX_VERDICT_CHARS
+        );
+    }
+
+    #[test]
+    fn a_short_error_is_kept_whole() {
+        assert_eq!(bound_text("boom"), "boom");
+        let exact = "x".repeat(MAX_ERROR_CHARS);
+        assert_eq!(bound_text(&exact), exact);
     }
 }

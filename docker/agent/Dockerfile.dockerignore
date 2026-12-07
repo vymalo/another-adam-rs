@@ -1,0 +1,15 @@
+# Keep the build context small; the build needs only Cargo.toml, Cargo.lock, crates/ and bin/.
+**/target
+.git
+.github
+.claude
+deploy
+docs
+compose.yaml
+dev
+**/*.md
+# The prompt and A2A card of adam-coder (a workspace member, so the manifest resolves) (`agent/instructions.md`).
+!crates/adam-coder/agent/**
+# Crate READMEs are compiled in as rustdoc (`#![doc = include_str!("../README.md")]`).
+!crates/*/README.md
+!bin/*/README.md

@@ -5,7 +5,7 @@
 //   2. the ledger's cost is the scripted usage times the price, and the model saw exactly the settled calls;
 //   3. a run over its budget ends budget_hit and is graded;
 //   4. a harness killed in the middle of a run starts again and re-runs only the interrupted run.
-// It needs a container service; nothing in it has run without one (bench/README.md, "Unverified").
+// It needs a container service; nothing in it has run without one (bench/docs/tests-and-what-is-unverified.md, "Unverified").
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +20,7 @@ import { hostGradeIO, localGit } from './grade.mjs';
 import { Ledger } from './ledger.mjs';
 import { createMeter } from './meter.mjs';
 import { PINS, coderRef } from './pins.mjs';
+import { RESUME_AGENT, RESUME_RUNS } from './resume.mjs';
 import { runPlan } from './runner.mjs';
 import { readSharedPrompt } from './shared-prompt.mjs';
 import { createScriptedModel } from './scripted-model.mjs';
@@ -51,6 +52,8 @@ export function dryRunConfig({ endpoint, prices = PRICES, capUSD = 100, perRunBu
     perRunBudgetUSD,
     arms: { max: { reasoning_effort: 'high' }, off: { reasoning_effort: 'none' } },
     keyEnv: KEY_ENV,
+    // The scripted model speaks Chat Completions only.
+    wire: 'chat',
     contextWindow: 131072,
     limits: { minutes: 10, steps: 200, cancelGraceSeconds: 20 },
     tasks: { workspaceImage: `${PINS.coder.image}@${PINS.coder.digest}` },
@@ -148,7 +151,7 @@ async function startHarness({ env, home, name, raw, killSpec = null }) {
     stack,
     config,
     home: dir, // results of this phase; the shared home above is what the stack mounts
-    agents: makeDrivers({ make: { adam: AdamAgent, opencode: OpenCodeAgent }, prompts: { owner: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision }), work: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision, profile: 'work' }) }, agents: DRYRUN_AGENTS, common: { pins: PINS, home, repoDir: REPO_DIR, contextWindow: config.contextWindow } }),
+    agents: makeDrivers({ make: { adam: AdamAgent, opencode: OpenCodeAgent }, prompts: { owner: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision }), work: await readSharedPrompt({ repoDir: REPO_DIR, revision: PINS.coder.revision, profile: 'work' }) }, agents: DRYRUN_AGENTS, common: { pins: PINS, home, repoDir: REPO_DIR, contextWindow: config.contextWindow, wire: config.wire } }),
   };
   const close = async () => {
     await meter.close();
@@ -204,7 +207,7 @@ async function phaseBudget(env, home) {
 async function resumeStart(env, home, killSpec) {
   const h = await startHarness({ env, home, name: 'resume', raw: dryRunConfig({ endpoint: 'http://127.0.0.1:1/v1' }), killSpec });
   try {
-    await runPlan({ deps: h.deps, plan: specs(h.tasks, ['opencode-prompt']) });
+    await runPlan({ deps: h.deps, plan: specs(h.tasks, [RESUME_AGENT]) });
   } finally {
     await h.close();
   }
@@ -217,14 +220,14 @@ async function phaseResume(env, home, argv0) {
       const p = spawn(process.execPath, [argv0, 'dry-run', '--phase', 'resume-child'], { env: { ...env, ...extra }, stdio: 'inherit' });
       p.on('close', (code, signal) => resolve({ code, signal }));
     });
-  const first = await child({ BENCH_DRYRUN_KILL: 'fix-add-opencode-max:2' });
+  const first = await child({ BENCH_DRYRUN_KILL: `${RESUME_RUNS.killed}:2` });
   const killedOk = first.signal === 'SIGKILL';
   lines(`${killedOk ? 'ok  ' : 'FAIL'} the first start was killed in the middle of fix-add (${first.signal ?? `exit ${first.code}`})`);
   const second = await child({ BENCH_DRYRUN_KILL: '' });
   lines(`${second.code === 0 ? 'ok  ' : 'FAIL'} the second start ran to its end (exit ${second.code})`);
   const ledger = Ledger.open(path.join(home, 'dryrun', 'resume', 'ledger.jsonl'));
   try {
-    const results = checkResume(ledger.fold(), { finished: ['hello-opencode-max'], killed: 'fix-add-opencode-max', later: ['wrong-opencode-max'] });
+    const results = checkResume(ledger.fold(), RESUME_RUNS);
     return report(results, lines) && killedOk && second.code === 0;
   } finally {
     ledger.close();

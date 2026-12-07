@@ -1,9 +1,10 @@
 //! [`LlmAgent`]: the durable model <-> tools loop.
 
+use adam_cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::pin::Pin;
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use adam_budget::{Admission, Ask, ConversationId, DynAdmission, Permit, Pool, Refused};
@@ -12,8 +13,9 @@ use adam_core::turn::DynTurnKeys;
 use adam_core::{RunId, RunStatus};
 use adam_error::report;
 use adam_model::{
-    Classify, DynModel, FinishReason, Message, ModelError, ModelRequest, ModelResponse,
-    PromptStatement, ReasoningEffort, ToolCall, ToolChoice, ToolSpec,
+    Classify, DynModel, FinishReason, JobKey, JobPoll, JobScope, Mechanism, Message, ModelError,
+    ModelRequest, ModelResponse, PeakHours, PromptStatement, ReasoningEffort, ToolCall, ToolChoice,
+    ToolSpec, Urgency, UrgencyNote, UrgencyPolicy,
 };
 use adam_plugin::{
     Decision, DeclarationError, EventSpec, HookSet, HookedCall, HookedCompaction, HookedEnd,
@@ -21,10 +23,11 @@ use adam_plugin::{
 };
 use adam_runtime::{
     AGENT_TEXT_KIND, Agent, AgentError, AgentStarter, CHILD_PARKED_KIND, CHILD_REPORTED_KIND,
-    CancelToken, ChildLook, ChildStarter, ChildStatus, Ctx, Emitter, Inbound, MAX_RUN_FILE_BYTES,
-    MAX_SESSION_PAGE, RUN_FINISHED_KIND, ReservedStep, RetryPolicy, RunEvent, SESSION_CLOSE_KIND,
-    SESSION_EDIT_KIND, SandboxUsage, SessionEditRequest, SessionState, SessionSummary, StepEvent,
-    StepIcon, StepKind, StepState, Transition, UsageEvent, UsageTotals, child_run_id,
+    CallUrgency, CancelToken, ChildLook, ChildStarter, ChildStatus, Ctx, Emitter, Inbound,
+    MAX_RUN_FILE_BYTES, MAX_SESSION_PAGE, RUN_FINISHED_KIND, ReservedStep, RetryPolicy, RunEvent,
+    SESSION_CLOSE_KIND, SESSION_EDIT_KIND, SandboxUsage, SessionEditRequest, SessionState,
+    SessionSummary, StepEvent, StepIcon, StepKind, StepState, Transition, UsageEvent, UsageTotals,
+    child_run_id,
 };
 use async_trait::async_trait;
 use futures::FutureExt;
@@ -36,16 +39,17 @@ use serde_json::{Map, Value, json};
 use tracing::Instrument as _;
 
 use crate::access::ToolAccess;
+use crate::catalog::{DynSkillCatalog, SkillCatalog, system_prompt};
 use crate::compaction::{
     self, COMPACTION_TURN, CompactionReason, MAX_COMPACTIONS, OVERFLOW_OUTPUT_CHARS, PromptSize,
     RETRY_AFTER_TURNS,
 };
 use crate::conversation::{
-    ArtifactRef, Conversation, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded, Loader,
-    MODEL_CONTEXT_KEY, ModelSwitch, PendingQuestion, PendingRemote, PendingRun, PendingSession,
-    PendingWait, REASONING_EFFORT_CONTEXT_KEY, Repeats, asks_to_close, asks_to_edit, parse_context,
-    parse_model_run, parse_prompt_statement, parse_root_run, parse_root_step, parse_session,
-    parse_user_text,
+    ArtifactRef, Conversation, FixedSystem, LOCALE_CONTEXT_KEY, LimitHit, LimitKind, Loaded,
+    Loader, MODEL_CONTEXT_KEY, ModelSwitch, PendingQuestion, PendingRemote, PendingRun,
+    PendingSession, PendingWait, REASONING_EFFORT_CONTEXT_KEY, Repeats, asks_to_close,
+    asks_to_edit, parse_context, parse_model_run, parse_prompt_statement, parse_root_run,
+    parse_root_step, parse_session, parse_user_text,
 };
 use crate::events::EventRegistry;
 use crate::history::{RunChars, record_shortenings_from};
@@ -55,6 +59,7 @@ use crate::images::{
     image_scope, image_step, parse_inbound_images, parts_of, state_bytes,
 };
 use crate::kept::{KeptOutput, MAX_RUN_KEPT_BYTES};
+use crate::model_job::{DEFAULT_JOB_POLL, ModelJob, RecordedJob};
 use crate::model_wait::{
     MODEL_RESUME_KIND, ModelPark, ModelParking, ModelWait, RecordedPark, backoff, detail_of,
     reason_of,
@@ -69,6 +74,10 @@ use crate::sessions::{
     DueFacts, MAX_REPORT_CORRECTIONS, REPORT_MISMATCH, ReportVerdict, SUBAGENT_CLOSE,
     SUBAGENT_READ, SUBAGENT_SEND, SUBAGENT_START, check_report, is_due, report_call_id,
     report_correction,
+};
+use crate::switch::{
+    CallBinding, LastCall, MODEL_SWITCH_TOOL, PendingSwitch, SwitchDecision, SwitchKind,
+    SwitchOrigin, SwitchRecord, classify,
 };
 
 /// Whether the history holds a call that started a session or sent to one.
@@ -96,12 +105,12 @@ async fn apply_sources(
     request: &mut ModelRequest,
     inject: bool,
 ) -> Sourced {
-    let (notes, offered, carried) = match source_ctx {
+    let (notes, offered, carried, restricted, words) = match source_ctx {
         Some(source_ctx) => offered_by(sources, source_ctx, narrowing, request).await,
         None => {
             // No sources, but a session's `tools` and `deny_tools` hold all the same.
             narrowing.retain(&mut request.tools);
-            (Vec::new(), Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new())
         }
     };
     let own = order::prepare(&mut request.tools, inject);
@@ -110,19 +119,229 @@ async fn apply_sources(
         own_order: own,
         offered,
         carried,
+        restricted,
+        words,
     }
 }
 
 /// What [`apply_sources`] read of the request: the notes of the sources, the tools whose schema has
-/// `after_previous`, and the loaded tools the request carried **before** and **after** a source
-/// withheld any. The two sets differ when the access tier hides a loaded tool on this message:
-/// that is not a removal, so only the final set decides a growth, and only the first decides what
-/// the run no longer holds.
+/// `after_previous`, the loaded tools the request carried **before** and **after** a source
+/// withheld any, and the tools a source **restricts** on this message. A restricted tool stays in
+/// `request.tools` (the array of a run is never edited, ADR 0097); a tool a source does not offer
+/// is already out of it.
 struct Sourced {
     notes: Vec<ToolNote>,
     own_order: Vec<String>,
     offered: Vec<String>,
     carried: Vec<String>,
+    restricted: Vec<String>,
+    /// What the sources say to the instructions now, one part each ([`instructed`]). **Not** in
+    /// `request.system`: [`settle_words`] decides what the prompt of the call is.
+    words: Vec<String>,
+}
+
+/// Whether the wire takes a tool added after a run's first call as a suffix of the tools array
+/// (`true`) or as a record in the input (`false`). The match is closed on purpose: a new wire
+/// fails to compile here until its cache rule is written down (ADR 0097, decision 4).
+///
+/// * Chat Completions has no place in the history for a tool: the array grows by a suffix, which
+///   the provider's prefix cache survives as a tail (`tools_appended` records the turn).
+/// * Responses keeps the array whole and declares the tool in an `additional_tools` item.
+/// * Anthropic (slice W5) takes a suffix of the array too, and its client marks the tools the
+///   history records as added (`Message::ToolsAdded`) `defer_loading: true` when it has a tool
+///   search tool, which keeps the cache (a deferred tool is not in the prefix); without one the
+///   suffix costs what it costs on chat.
+fn additions_extend_array(wire: adam_model::Wire) -> bool {
+    match wire {
+        adam_model::Wire::Chat | adam_model::Wire::Anthropic => true,
+        adam_model::Wire::Responses => false,
+    }
+}
+
+/// The tools array a request of this run sends: the run's fixed array and, on a wire whose
+/// additions extend the array, what the history records as added.
+fn sent_array(fixed: &[ToolSpec], added: &[ToolSpec], wire: adam_model::Wire) -> Vec<ToolSpec> {
+    let mut out = fixed.to_vec();
+    if additions_extend_array(wire) {
+        out.extend(added.iter().cloned());
+    }
+    out
+}
+
+/// What the model is told when the words in force change after the run's first call: the lead-in
+/// of a [`Message::WordsAdded`] record. The record is complete text, so every wire sends the same
+/// words.
+const WORDS_ADDED_LEAD: &str = "Instructions added during this run. They apply from here on, with \
+the weight of the system prompt:";
+
+/// The line before the headings of the words a [`Message::WordsAdded`] record takes back.
+const WORDS_ENDED_LEAD: &str = "These instructions no longer apply:";
+
+/// The first line of a part of words, cut to a heading's length: how a record names what it takes back.
+fn words_heading(part: &str) -> String {
+    let line = part.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let line = line.trim();
+    match line.char_indices().nth(80) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line.to_owned(),
+    }
+}
+
+/// The text of the record of a change of the words in force, or `None` when nothing changed.
+fn words_record(now: &[String], told: &[String]) -> Option<String> {
+    let added: Vec<&String> = now.iter().filter(|part| !told.contains(part)).collect();
+    let ended: Vec<&String> = told.iter().filter(|part| !now.contains(part)).collect();
+    if added.is_empty() && ended.is_empty() {
+        return None;
+    }
+    let mut text = String::new();
+    if !ended.is_empty() {
+        text.push_str(WORDS_ENDED_LEAD);
+        for part in &ended {
+            text.push_str("\n- ");
+            text.push_str(&words_heading(part));
+        }
+    }
+    if !added.is_empty() {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(WORDS_ADDED_LEAD);
+        for part in &added {
+            text.push_str("\n\n");
+            text.push_str(part);
+        }
+    }
+    Some(text)
+}
+
+/// A change of the words in force, as the turn records it: the text of the record in the history and
+/// the parts in force after it. Both are written together, or neither (an answer that did not read a
+/// message that arrived leaves them to the next call, which finds the change again).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct WordsChange {
+    text: String,
+    now: Vec<String>,
+}
+
+/// What a model call's system prompt is.
+struct SettledWords {
+    /// The prompt to send.
+    system: Option<String>,
+    /// The prompt the run starts with, when this is its first call (or the first since a journal
+    /// that held none, or since the agent's own text changed): to be written to
+    /// [`Conversation::fixed_system`].
+    fixed: Option<FixedSystem>,
+    /// What the sources say now, when it differs from what the run has told the model.
+    change: Option<WordsChange>,
+}
+
+/// Decide the system prompt of one model call (ADR 0097, slice W3b): `base` is the agent's own text
+/// now and `parts` what the sources say to the instructions now.
+///
+/// * First call: the prompt is `base` and the parts, and it is the run's from here on.
+/// * Later: the prompt is the fixed one, byte for byte; the difference between the parts now and the
+///   ones in force is a **record** in the history (a load's words, a mode the message picked, a mode
+///   it left), never an edit of the prompt.
+fn settle_words(base: Option<&str>, parts: &[String], fixed: Option<&FixedSystem>) -> SettledWords {
+    match fixed.filter(|fixed| fixed.is_of(base)) {
+        None => {
+            let first = FixedSystem::first(base, parts.to_vec());
+            SettledWords {
+                system: first.sent(),
+                fixed: Some(first),
+                change: None,
+            }
+        }
+        Some(fixed) => SettledWords {
+            system: fixed.sent(),
+            fixed: None,
+            change: words_record(parts, &fixed.words).map(|text| WordsChange {
+                text,
+                now: parts.to_vec(),
+            }),
+        },
+    }
+}
+
+/// What a model call's tools are, once the sources have said what they offer now.
+struct Settled {
+    /// The array to send.
+    array: Vec<ToolSpec>,
+    /// The array the run starts with, when this is its first call (or the first since a journal
+    /// that did not record one): to be written to [`Conversation::fixed_tools`].
+    fixed: Option<Vec<ToolSpec>>,
+    /// The tools this call adds to what the run had: recorded in the history, in front of the
+    /// answer, as [`Message::ToolsAdded`].
+    added: Vec<ToolSpec>,
+    /// The choice to send: the request's own, narrowed to the allowed set when a source restricts.
+    choice: ToolChoice,
+    /// The names of every tool the model has (the array and what was added), for the carried set.
+    in_play: Vec<String>,
+    /// Whether the array this request sends is longer than the one before it.
+    grew: bool,
+}
+
+/// Decide the tools of one model call (ADR 0097, decision 4): `current` is what the sources offer
+/// now, `restricted` what they hold back without taking it out of the array.
+///
+/// * First call: the array is `current`, and it is the run's from here on.
+/// * Later: the array is the fixed one; a tool in `current` that the run does not have is an
+///   **addition**, never an insertion; a tool the sources stopped offering stays listed and its
+///   call is refused.
+/// * Restriction: the allowed set is every tool in play that the sources still offer and do not
+///   restrict. The model is not told: it is the choice that narrows, on the wire that has the
+///   member, and the refusal at call time on every wire.
+fn settle_tools(
+    current: &[ToolSpec],
+    restricted: &[String],
+    fixed: &[ToolSpec],
+    added_before: &[ToolSpec],
+    wire: adam_model::Wire,
+    choice: &ToolChoice,
+) -> Settled {
+    let (base, added, first) = if fixed.is_empty() {
+        (current.to_vec(), Vec::new(), true)
+    } else {
+        let known = |name: &str| {
+            fixed
+                .iter()
+                .chain(added_before)
+                .any(|spec| spec.name == name)
+        };
+        let added: Vec<ToolSpec> = current
+            .iter()
+            .filter(|spec| !known(&spec.name))
+            .cloned()
+            .collect();
+        (fixed.to_vec(), added, false)
+    };
+    let mut all_added: Vec<ToolSpec> = added_before.to_vec();
+    all_added.extend(added.iter().cloned());
+    let array = sent_array(&base, &all_added, wire);
+    let in_play: Vec<String> = base
+        .iter()
+        .chain(all_added.iter())
+        .map(|spec| spec.name.clone())
+        .collect();
+    let allowed: Vec<String> = in_play
+        .iter()
+        .filter(|name| current.iter().any(|spec| &spec.name == *name) && !restricted.contains(name))
+        .cloned()
+        .collect();
+    let choice = match choice {
+        ToolChoice::Auto if !in_play.is_empty() && allowed.is_empty() => ToolChoice::None,
+        ToolChoice::Auto if allowed.len() < in_play.len() => ToolChoice::Allowed(allowed),
+        other => other.clone(),
+    };
+    Settled {
+        grew: !added.is_empty() && additions_extend_array(wire),
+        fixed: first.then(|| base.clone()),
+        added,
+        array,
+        choice,
+        in_play,
+    }
 }
 
 /// The loaded tools `request` carries, in the run's load order.
@@ -168,7 +387,13 @@ async fn offered_by(
     source_ctx: &SourceCtx,
     narrowing: &SessionNarrowing,
     request: &mut ModelRequest,
-) -> (Vec<ToolNote>, Vec<String>, Vec<String>) {
+) -> (
+    Vec<ToolNote>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+    Vec<String>,
+) {
     let (more, notes) = offered(sources, source_ctx, &request.tools).await;
     request.tools.extend(more);
     // What a source has already given the run during itself goes at the end, after everything:
@@ -193,20 +418,24 @@ async fn offered_by(
     // What a source holds back is not shown, the agent's own tools included.
     let names: Vec<&str> = request.tools.iter().map(|t| t.name.as_str()).collect();
     let held = withheld(narrowing, sources, source_ctx, &names).await;
-    if !held.is_empty() {
+    // A tool a source does not offer leaves the array; one it restricts stays in it, and the run
+    // refuses its call (and a wire with an allowed set leaves it out of the set): the tier and a
+    // mode narrow what may be called, never the array the cache was made from (ADR 0097).
+    let restricted: Vec<String> = held
+        .iter()
+        .filter(|h| !h.is_unlisted())
+        .map(|h| h.tool.clone())
+        .collect();
+    if held.iter().any(Withheld::is_unlisted) {
         request
             .tools
-            .retain(|t| !held.iter().any(|h| h.tool == t.name));
+            .retain(|t| !held.iter().any(|h| h.is_unlisted() && h.tool == t.name));
     }
     let carried = carried_loaded(source_ctx, request);
-    // What the sources add to the instructions (the agents a person mentioned).
-    if let Some(more) = instructed(sources, source_ctx).await {
-        request.system = Some(match request.system.take() {
-            Some(own) if !own.trim().is_empty() => format!("{own}\n\n{more}"),
-            _ => more,
-        });
-    }
-    (notes, offered, carried)
+    // What the sources add to the instructions (the agents a person mentioned, a mode, a group the
+    // run loaded): the parts, for the loop to compare with what the run has told the model.
+    let words = instructed(sources, source_ctx).await;
+    (notes, offered, carried, restricted, words)
 }
 
 /// The summary call of a compaction as the journal records it: the summary (none when the model said
@@ -222,6 +451,14 @@ struct Summarised {
     /// shortened instead, and the reason is what the step says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     vetoed: Option<String>,
+    /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
+    /// step itself: a replay that finds the step recorded asks no hook again, and the loop
+    /// performs the action as its own journaled step after this one. **Always written** (`null`
+    /// when no hook asked for one) — the `compact:` step is itself the step of the `Compact`
+    /// action (decision 11), so its record says plainly that it carries no further action — and
+    /// `null` from a record written before H1d.
+    #[serde(default)]
+    action: Option<adam_plugin::HookAction>,
 }
 
 /// The id of the summary call `n` of `run` in its usage report: made inside the journaled step, like
@@ -236,7 +473,7 @@ fn compaction_call_id(run: RunId, n: usize) -> String {
 /// ([ADR 0067] decision 5): derived from both, so a step that runs again writes the same id, and a
 /// child that receives the copy drops it (its `read_ids`) and makes no call.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 fn forwarded_resume_id(waking: &str, child: RunId) -> String {
     format!("{}:{waking}:{child}", crate::MODEL_RESUME_KIND)
 }
@@ -319,8 +556,8 @@ fn does_work(session: &SessionSummary) -> bool {
     session.does_work()
 }
 use crate::source::{
-    DynToolSource, SourceCtx, ToolNote, ToolSource, appended_by, instructed, offered, refined,
-    withheld,
+    DynToolSource, SourceCtx, ToolNote, ToolSource, Withheld, appended_by, instructed, offered,
+    refined, withheld,
 };
 use crate::state::Extensions;
 use crate::step_io::StepIo;
@@ -337,6 +574,13 @@ pub const DEFAULT_MAX_PARALLEL: usize = 10;
 
 /// The most [`LlmAgentBuilder::max_parallel`] accepts: a larger value is this.
 pub const MAX_PARALLEL_LIMIT: usize = 32;
+
+/// The urgency of a model call of a run nobody waits on (a firing of a schedule, [`is_unattended`])
+/// when neither the code ([`LlmAgentBuilder::urgency`]) nor the agent's folder
+/// ([`LlmAgentBuilder::folder_urgency`]) says (ADR 0098 decision 10). A client that cannot serve it
+/// runs the call as a person's turn would, with a log line and a note in the usage report, unless
+/// the deployment's fallback is `fail`.
+pub const UNATTENDED_URGENCY: Urgency = Urgency::Deferred;
 
 /// What the model is told when a tool that asks the person, or waits for a child run or a remote
 /// task, was called beside other calls: it has nowhere to park there.
@@ -448,7 +692,7 @@ struct Prepared {
     /// What the run's session narrows (ADR 0054 slice 3), checked **before** the sources' holds and
     /// whether or not the agent has sources.
     narrowing: Arc<SessionNarrowing>,
-    unjournaled: Arc<Mutex<SandboxUsage>>,
+    unjournaled: Arc<Cell<SandboxUsage>>,
     /// A person can approve a call of this run ([`CallFacts::approvable`]).
     approvable: bool,
 }
@@ -486,7 +730,7 @@ enum Finished {
     /// The recorded outcome of the call's step.
     Ran {
         outcome: Box<Result<HookedOutput, ToolError>>,
-        unjournaled: Arc<Mutex<SandboxUsage>>,
+        unjournaled: Arc<Cell<SandboxUsage>>,
         live: Live,
     },
 }
@@ -525,6 +769,9 @@ struct CallFacts {
     /// The words the run was started with (`Conversation::task`), for a source that decides from
     /// them: the same text at every turn and at every call.
     task: Option<Arc<str>>,
+    /// The skills the run's session lists (`Conversation`'s header), for a skills tool to refuse
+    /// one outside it ([`ToolCtx::skills`]).
+    skills: Option<Arc<[String]>>,
     /// What the run has loaded so far (`Conversation::loaded`): what a loader reads to refuse a
     /// second load, and what the source that withholds a group's tools reads.
     loaded: Arc<[Loaded]>,
@@ -577,6 +824,8 @@ struct EarlyFacts {
     images: ImageGate,
     output_cut: bool,
     task: Option<Arc<str>>,
+    /// The skills the run's session lists, as the turn starts ([`CallFacts::skills`]).
+    skills: Option<Arc<[String]>>,
     /// What the run has loaded as the turn starts, for the calls that read it.
     loaded: Arc<[Loaded]>,
     /// The loaded tools a request did not carry, as the turn starts.
@@ -737,6 +986,7 @@ impl<'a> Early<'a> {
             kept_left: self.facts.kept_left,
             images: self.facts.images.clone(),
             task: self.facts.task.clone(),
+            skills: self.facts.skills.clone(),
             loaded: Arc::clone(&self.facts.loaded),
             removed_tools: Arc::clone(&self.facts.removed_tools),
             narrowing: Arc::clone(&self.facts.narrowing),
@@ -940,6 +1190,12 @@ struct EndDecision {
     reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     plugin: Option<String>,
+    /// The action a hook asked for (ADR 0050, decision 11, slice H1d), recorded in the step
+    /// itself: a replay that finds the step recorded asks no hook again, and the loop performs
+    /// the action as its own journaled step after this one. Absent when the hook did not ask for
+    /// one, and from a journal written before H1d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<adam_plugin::HookAction>,
 }
 
 /// Asks the `run.ending` hooks about the answer; a retryable failure fails the try.
@@ -953,34 +1209,45 @@ fn ask_end(
         text,
         continuations,
     };
-    let one = |verdict: &str, reason: Option<String>, plugin: &str| EndDecision {
+    let one = |verdict: &str,
+               reason: Option<String>,
+               plugin: Option<&str>,
+               action: Option<adam_plugin::HookAction>| EndDecision {
         verdict: verdict.into(),
         reason,
-        plugin: Some(plugin.into()),
+        plugin: plugin.map(str::to_owned),
+        action,
     };
     match hooks.run_ending(&end) {
-        // An action is a decision with nothing to perform yet (slice H1d): the end is allowed.
-        Ok(None)
-        | Ok(Some(adam_plugin::Decided {
-            verdict: Decision::Continue | Decision::Act(_),
-            ..
-        })) => Ok(EndDecision {
+        // No plugin decided: the end is allowed.
+        Ok(None) => Ok(EndDecision {
             verdict: "allow".into(),
             reason: None,
             plugin: None,
+            action: None,
         }),
-        Ok(Some(d)) => Ok(match d.verdict {
-            Decision::Deny(reason) if continuations >= cap => one("capped", Some(reason), d.plugin),
-            Decision::Deny(reason) => one("continue", Some(reason), d.plugin),
-            Decision::Stop(reason) => one("stop", Some(reason), d.plugin),
-            _ => one(
+        // A plugin decided: the verdict is the decision. An action is a decision with something to
+        // perform beyond the verdict (slice H1d): the end is allowed, and the action (recorded
+        // here) is performed as the loop's own step after this one.
+        Ok(Some(adam_plugin::Decided { plugin, verdict })) => Ok(match verdict {
+            Decision::Continue => one("allow", None, Some(plugin), None),
+            Decision::Act(action) => one("allow", None, Some(plugin), Some(action)),
+            Decision::Deny(reason) if continuations >= cap => {
+                one("capped", Some(reason), Some(plugin), None)
+            }
+            Decision::Deny(reason) => one("continue", Some(reason), Some(plugin), None),
+            Decision::Stop(reason) => one("stop", Some(reason), Some(plugin), None),
+            Decision::Ask(reason) => one(
                 "failed",
-                Some("the hook gave a verdict run.ending does not have".into()),
-                d.plugin,
+                Some(format!(
+                    "the hook gave a verdict run.ending does not have: {reason}"
+                )),
+                Some(plugin),
+                None,
             ),
         }),
         Err(error) if error.is_retryable() => Err(format!("{}: {}", error.plugin, error.reason)),
-        Err(error) => Ok(one("failed", Some(error.reason), &error.plugin)),
+        Err(error) => Ok(one("failed", Some(error.reason), Some(&error.plugin), None)),
     }
 }
 
@@ -1145,6 +1412,11 @@ struct ModelFailure {
     /// journals written before, and for every other failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     locked: Option<String>,
+    /// Not a failure: the call is a job the provider has not finished (ADR 0098 slice D3), and the
+    /// run parks until it polls it. Its id is the journal of the submit. Absent from journals
+    /// written before, and for every other failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    job: Option<Box<RecordedJob>>,
 }
 
 impl ModelFailure {
@@ -1171,6 +1443,24 @@ impl ModelFailure {
             park: None,
             unreachable: false,
             locked: None,
+            job: None,
+        }
+    }
+
+    /// The call is a job the provider has not finished: the run parks on it.
+    fn pending_on(job: RecordedJob) -> Self {
+        Self {
+            message: format!("waiting on the provider's job {}", job.id),
+            job: Some(Box::new(job)),
+            ..Self::cancelled()
+        }
+    }
+
+    /// The job ended without an answer and cannot be waited on again: the run fails with `message`.
+    fn job_ended(message: String) -> Self {
+        Self {
+            message,
+            ..Self::cancelled()
         }
     }
 
@@ -1186,6 +1476,7 @@ impl ModelFailure {
             park: None,
             unreachable: false,
             locked: None,
+            job: None,
         }
     }
 }
@@ -1216,7 +1507,273 @@ impl From<ModelError> for ModelFailure {
                 ModelError::ModelLocked { model } => Some(model.clone()),
                 _ => None,
             },
+            job: None,
         }
+    }
+}
+
+/// What [`LlmAgent::model_turn`] returns: the flow, the calls that started while the model wrote, and
+/// the action a hook asked for.
+type TurnResult<'s> =
+    Result<(Flow, Option<Early<'s>>, Option<adam_plugin::HookAction>), AgentError>;
+
+/// What [`LlmAgent::model_turn`] holds when the model has answered, for [`LlmAgent::model_turn_after`].
+struct Answered<'s> {
+    recorded: Result<Recorded, ModelFailure>,
+    early: Option<Early<'s>>,
+    run: RunId,
+    turn: u32,
+    live_alias: String,
+    call_effort: Option<ReasoningEffort>,
+    call_urgency: Option<CallUrgency>,
+    call_binding: CallBinding,
+    closing: bool,
+    carried: Vec<String>,
+    sent: Vec<String>,
+}
+
+/// What [`LlmAgent::job_plan`] decides: the job to park on (none for a stream), the downgrade note
+/// the call's usage carries, the urgency the request carries to the client (a tier's, slice D7),
+/// what the `usage/v1` report says of the call's urgency, and the peak hours the call waits out
+/// before it is made, if it is served off-peak (slice D8).
+type Planned = (
+    Option<JobPlan>,
+    Option<UrgencyNote>,
+    Urgency,
+    Option<CallUrgency>,
+    Option<PeakHours>,
+);
+
+/// How the model call of one turn is made as a provider job ([`crate::model_job`]).
+struct JobPlan {
+    /// The key a submit carries: `<run>/model:<turn>`.
+    key: JobKey,
+    /// How the provider serves the call.
+    mechanism: Mechanism,
+    /// Whether the client can look a job up by its key, so that a submit that may have gone through
+    /// is looked for before it is made again.
+    lookup: bool,
+    /// The job the run already waits on: poll it, never submit again.
+    existing: Option<ModelJob>,
+    /// The transition's retry attempt, to say that a submit may repeat one.
+    attempt: u32,
+    /// What the deployment allows of an urgency: an expired job is submitted again under it, one
+    /// level more immediate.
+    policy: UrgencyPolicy,
+    /// The job the run waits on has waited longer than the cap on a job's wait
+    /// ([`UrgencyPolicy::job_max_wait`], else the mechanism's window), measured from the journaled
+    /// first park, which a restart keeps. A job that is not finished by now is cancelled and the
+    /// call escalates; one that is finished is still taken.
+    overdue: bool,
+}
+
+impl JobPlan {
+    /// One step of the call: poll the job the run waits on, or submit it. Never waits, and is not
+    /// raced with the run's cancellation: a submit dropped after the provider accepted it would
+    /// lose the id, and both calls are one request.
+    async fn call(
+        &self,
+        model: &DynModel,
+        mut request: ModelRequest,
+        seen: usize,
+        cancel: &CancelToken,
+    ) -> Result<(ModelResponse, usize), ModelFailure> {
+        let Some(jobs) = model.jobs() else {
+            return Err(ModelFailure::from(ModelError::unsupported(
+                "the model client offers no jobs",
+            )));
+        };
+        if let Some(job) = &self.existing {
+            return match jobs
+                .poll(&job.id, &job.scope)
+                .await
+                .map_err(ModelFailure::from)?
+            {
+                JobPoll::Pending { .. } if self.overdue => {
+                    // Past the cap: nobody should pay for an answer the run has stopped waiting
+                    // for. Best effort, as a cancelled run's: a failure is logged and the call
+                    // goes on, one level more immediate.
+                    if let Err(error) = jobs.cancel(&job.id, &job.scope).await {
+                        tracing::warn!(
+                            target: "adam_llm_agent::model_job",
+                            id = %job.id,
+                            %error,
+                            "cancelling the provider job that waited too long failed"
+                        );
+                    }
+                    self.escalate(
+                        model,
+                        request,
+                        seen,
+                        job,
+                        cancel,
+                        "the provider's job waited longer than the cap and was cancelled",
+                    )
+                    .await
+                }
+                JobPoll::Pending { poll_after } => Err(ModelFailure::pending_on(RecordedJob {
+                    key: job.key.clone(),
+                    id: job.id.clone(),
+                    scope: job.scope.clone(),
+                    mechanism: job.mechanism,
+                    seen: job.seen,
+                    poll_after_ms: poll_after
+                        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+                })),
+                // The answer read the history the job was submitted with.
+                JobPoll::Done(response) => Ok((*response, job.seen)),
+                JobPoll::Cancelled => Err(ModelFailure::job_ended(format!(
+                    "the provider's job {} was cancelled; it will not answer",
+                    job.id
+                ))),
+                JobPoll::Expired => {
+                    self.escalate(
+                        model,
+                        request,
+                        seen,
+                        job,
+                        cancel,
+                        "the provider's job expired",
+                    )
+                    .await
+                }
+            };
+        }
+        request.urgency = self.mechanism.urgency();
+        let scope = JobScope::of(&request);
+        let found = if self.lookup {
+            jobs.find(&self.key, &scope)
+                .await
+                .map_err(ModelFailure::from)?
+        } else {
+            None
+        };
+        let id = match found {
+            Some(id) => {
+                tracing::info!(key = %self.key, %id, "a job under this key exists: it is polled, not submitted again");
+                id
+            }
+            None => {
+                if self.attempt > 0 && !self.lookup {
+                    // The step ran before and did not record its answer: the provider may have the
+                    // job already. A provider that honours the key makes no second one; for one that
+                    // does not, this is the duplicate ADR 0098 decision 5 accepts: it costs, and
+                    // never breaks the run.
+                    tracing::warn!(
+                        target: "adam_llm_agent::model_job",
+                        key = %self.key,
+                        attempt = self.attempt,
+                        "a job is submitted again and the provider cannot look it up by its key: it may be a duplicate"
+                    );
+                }
+                jobs.submit(&self.key, request)
+                    .await
+                    .map_err(ModelFailure::from)?
+            }
+        };
+        Err(ModelFailure::pending_on(RecordedJob {
+            key: self.key.clone(),
+            id,
+            scope,
+            mechanism: self.mechanism,
+            seen,
+            poll_after_ms: None,
+        }))
+    }
+
+    /// The job the run waited on expired (its window passed before the provider ran it): not a
+    /// failure of the request. The call is made again **one level more immediate** than the job's
+    /// mechanism ([`adam_model::Urgency::more_immediate`]), as [`adam_model::resolve`] serves that
+    /// level under the deployment's policy (with the nearest-level fallback, so it never refuses
+    /// the level the ladder lands on): a job mechanism is submitted under a new key and the run
+    /// parks on it again, the stream is awaited here. With no level left, the call fails as a
+    /// transient error. The step is recorded, so the resubmission is journaled like any submit, and
+    /// the log line says that it happened.
+    async fn escalate(
+        &self,
+        model: &DynModel,
+        mut request: ModelRequest,
+        seen: usize,
+        job: &ModelJob,
+        cancel: &CancelToken,
+        why: &'static str,
+    ) -> Result<(ModelResponse, usize), ModelFailure> {
+        let from = job.mechanism.urgency();
+        let spent = || {
+            ModelFailure::from(ModelError::transient(format!(
+                "the provider's {} job {} ended ({why}) and no more immediate level serves the call",
+                job.mechanism, job.id
+            )))
+        };
+        let Some(level) = from.more_immediate() else {
+            return Err(spent());
+        };
+        let Some(jobs) = model.jobs() else {
+            return Err(spent());
+        };
+        let policy = UrgencyPolicy {
+            ceiling: level,
+            fallback: adam_model::Fallback::Nearest,
+            retention: self.policy.retention,
+            job_max_wait: self.policy.job_max_wait,
+            deferred_order: self.policy.deferred_order,
+        };
+        let resolution = adam_model::resolve(level, &model.serves(&request.model), &policy)
+            .map_err(|_| spent())?;
+        tracing::warn!(
+            target: "adam_llm_agent::model_job",
+            id = %job.id,
+            from = %from,
+            to = %resolution.served,
+            mechanism = %resolution.mechanism(),
+            reason = why,
+            "the provider's job ended without an answer: the call is made again one level more immediate"
+        );
+        request.urgency = resolution.served;
+        if matches!(
+            resolution.mechanism(),
+            Mechanism::Stream | Mechanism::OffPeak
+        ) {
+            return tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(ModelFailure::cancelled()),
+                answer = model.complete(request) => answer.map(|r| (r, seen)).map_err(ModelFailure::from),
+            };
+        }
+        let key = JobKey::new(format!("{}/up:{}", job.key, resolution.served));
+        let scope = JobScope::of(&request);
+        let id = match if resolution.support.lookup_by_key {
+            jobs.find(&key, &scope).await.map_err(ModelFailure::from)?
+        } else {
+            None
+        } {
+            Some(id) => id,
+            None => jobs
+                .submit(&key, request)
+                .await
+                .map_err(ModelFailure::from)?,
+        };
+        Err(ModelFailure::pending_on(RecordedJob {
+            key,
+            id,
+            scope,
+            mechanism: resolution.mechanism(),
+            seen,
+            poll_after_ms: None,
+        }))
+    }
+}
+
+/// The note a call's usage report carries: the client's own (a tier that had no capacity and made
+/// the call again without it) wins over the resolution's, which only says what was chosen before
+/// the call; when both speak, the client's note keeps what the call first asked for.
+fn noted(client: Option<UrgencyNote>, resolved: Option<UrgencyNote>) -> Option<UrgencyNote> {
+    match (client, resolved) {
+        (Some(mut client), Some(resolved)) => {
+            client.asked = resolved.asked;
+            Some(client)
+        }
+        (client, resolved) => client.or(resolved),
     }
 }
 
@@ -1289,6 +1846,42 @@ struct Recorded {
     /// Absent when it did not, and in journals written before it existed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     grew: bool,
+    /// The tools array this call fixed for the run, when it was the run's first (or the first
+    /// since a journal that held none): the transition writes it to
+    /// [`Conversation::fixed_tools`](crate::Conversation::fixed_tools). Absent on every later
+    /// call, and in journals written before it existed.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "adam_model::stored_tools::optional"
+    )]
+    fixed: Option<Vec<ToolSpec>>,
+    /// The tools this call added to what the run had: the transition records them in the history
+    /// in front of the answer ([`Message::ToolsAdded`]), as the request carried them. Absent when
+    /// none, and in journals written before it existed.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "adam_model::stored_tools"
+    )]
+    added: Vec<ToolSpec>,
+    /// The system prompt this call fixed for the run, when it was the run's first (or the first
+    /// since a journal that held none): the transition writes it to
+    /// [`Conversation::fixed_system`](crate::Conversation::fixed_system). Absent on every later
+    /// call, and in journals written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fixed_system: Option<FixedSystem>,
+    /// The change of the words in force this call made: the transition records it in the history in
+    /// front of the answer ([`Message::WordsAdded`]) and in the fixed prompt's `words`. Absent
+    /// when the sources said what they had said, and in journals written before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<WordsChange>,
+    /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
+    /// step itself: a replay that finds the step recorded asks no hook again, and the loop
+    /// performs the action as its own journaled step after this one. Absent when no hook asked
+    /// for one, and from a record written before H1d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    action: Option<adam_plugin::HookAction>,
     /// The final request's system prompt and tools, stored as blobs while the model answered
     /// ([`RecordedRequest`], ADR 0087 decision 7): the turn transition keeps it in
     /// [`Conversation::request`](crate::Conversation::request) and names its blobs in the commit,
@@ -1417,9 +2010,7 @@ impl ReportPlan {
             // A due report that was not appended keeps the listing on.
             open = true;
         }
-        request
-            .messages
-            .extend(report_messages(&reports, self.paged));
+        Arc::make_mut(&mut request.messages).extend(report_messages(&reports, self.paged));
         (reports, Some(open))
     }
 }
@@ -1490,6 +2081,11 @@ pub struct LlmAgentBuilder {
     model: DynModel,
     model_alias: String,
     instructions: Option<String>,
+    /// The skills section, rendered per request for the session's selection ([`SkillCatalog`]).
+    catalog: Option<DynSkillCatalog>,
+    /// What follows the skills section in every request (the session tools' guide), when there is
+    /// one.
+    tail: Option<String>,
     tools: Vec<DynTool>,
     sources: Vec<DynToolSource>,
     limits: Limits,
@@ -1504,6 +2100,11 @@ pub struct LlmAgentBuilder {
     tool_retry: BTreeMap<String, RetryPolicy>,
     reasoning_effort: Option<ReasoningEffort>,
     model_parking: ModelParking,
+    urgency: Option<Urgency>,
+    folder_urgency: Option<Urgency>,
+    urgency_policy: UrgencyPolicy,
+    job_poll: Duration,
+    switch_confirm: adam_model::SwitchConfirm,
     fallback: Option<ModelBinding>,
     choices: Vec<ModelBinding>,
     admission: Option<DynAdmission>,
@@ -1571,6 +2172,32 @@ impl LlmAgentBuilder {
     /// The system prompt.
     pub fn instructions(mut self, instructions: impl Into<String>) -> Self {
         self.instructions = Some(instructions.into());
+        self
+    }
+
+    /// The agent's skills section ([`SkillCatalog`]), rendered for each request with the session's
+    /// `skills` when it has one (ADR 0054, slice 7): the catalog of the skills left to load, and
+    /// the bodies of the preloaded ones.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub fn skill_catalog(mut self, catalog: impl SkillCatalog + 'static) -> Self {
+        self.catalog = Some(Arc::new(catalog));
+        self
+    }
+
+    /// An already shared [`SkillCatalog`] ([`LlmAgentBuilder::skill_catalog`]).
+    pub fn dyn_skill_catalog(mut self, catalog: DynSkillCatalog) -> Self {
+        self.catalog = Some(catalog);
+        self
+    }
+
+    /// Text that follows the skills section in every request, after a blank line: the session
+    /// tools' guide, when the agent has them. It never varies, so the prefix ADR 0044's cache
+    /// relies on holds.
+    ///
+    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
+    pub fn prompt_tail(mut self, text: impl Into<String>) -> Self {
+        self.tail = Some(text.into());
         self
     }
 
@@ -1659,7 +2286,7 @@ impl LlmAgentBuilder {
     /// [`SessionTools::tools`](crate::SessionTools::tools) registered, or the wait has nothing to
     /// read the report with and is skipped. The default is none, which waits for nothing.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[must_use]
     pub fn session_agents(mut self, agents: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.session_agents = agents.into_iter().map(Into::into).collect();
@@ -1673,7 +2300,7 @@ impl LlmAgentBuilder {
     /// from the call's arguments; a subagent not listed here is `one_shot` there. The default is
     /// none.
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     #[must_use]
     pub fn session_default_modes(
         mut self,
@@ -1698,7 +2325,7 @@ impl LlmAgentBuilder {
     /// [`Tool::access`] allows (a tool that declares nothing runs alone), the ones over the limit wait
     /// in a queue and start in call order, and the results go back to the model in call order. `1`
     /// runs the calls one after another. It is not a field of [`Limits`]: those are built by literals.
-    /// See [ADR 0049](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md).
+    /// See [ADR 0049](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0049-the-tool-calls-of-a-turn-run-at-the-same-time.md).
     #[must_use]
     pub fn max_parallel(mut self, n: usize) -> Self {
         self.max_parallel = n.clamp(1, MAX_PARALLEL_LIMIT);
@@ -1711,7 +2338,7 @@ impl LlmAgentBuilder {
     /// is the only way to give it one. The failures count under the key `tool:<name>`
     /// ([`tool_retry_key`]). A policy for a name the agent never calls is never used.
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     #[must_use]
     pub fn tool_retry(mut self, name: impl Into<String>, policy: RetryPolicy) -> Self {
         self.tool_retry.insert(name.into(), policy);
@@ -1728,9 +2355,9 @@ impl LlmAgentBuilder {
     /// * A tool call waits up to `TOOL_ADMISSION_WAIT` and then runs anyway, with a warning: a
     ///   run never fails because a slot was busy (ADR 0065 decision 4).
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
@@ -1753,7 +2380,7 @@ impl LlmAgentBuilder {
     /// call that takes no step (arguments that are not JSON, a tool nobody has) runs no hook: a
     /// decision is recorded in the step it would have changed, and there is none.
     ///
-    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
+    /// [ADR 0050]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md
     #[must_use]
     pub fn hooks(mut self, hooks: HookSet) -> Self {
         self.hooks = hooks;
@@ -1776,7 +2403,7 @@ impl LlmAgentBuilder {
     /// Nothing is verified here (re-entry is slice T3a-3), and the signature is never sent to a
     /// model.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[must_use]
     pub fn turn_keys(mut self, keys: DynTurnKeys) -> Self {
         self.turn_keys = Some(keys);
@@ -1839,10 +2466,72 @@ impl LlmAgentBuilder {
     /// parks on a timer in a row may last (24 hours by default), and whether an unreachable
     /// endpoint parks at all (no, by default). See "A run parked on the model" on [`LlmAgent`].
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = parking;
+        self
+    }
+
+    /// The urgency the **code** that builds this agent asks for, for every run of it, a person's turn
+    /// too ([ADR 0098], slices D3 and D10): [`Urgency::Interactive`] streams as always; a lazier one is
+    /// served as a **job** the run parks on, when the client can
+    /// ([`ModelClient::jobs`](adam_model::ModelClient::jobs)). What the client cannot serve runs more
+    /// immediately, with a log line and a note in the usage report ([`adam_model::resolve`]), or fails
+    /// with class `Unsupported` under [`urgency_policy`](Self::urgency_policy).
+    ///
+    /// This is the most specific setting there is, so it is for a host whose code knows nobody waits
+    /// (a batch worker). An **agent folder** says its urgency with
+    /// [`folder_urgency`](Self::folder_urgency), which never defers a person's turn. Without either, a
+    /// person's turn is [`Urgency::Interactive`] and a firing of a schedule is
+    /// [`UNATTENDED_URGENCY`].
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[must_use]
+    pub fn urgency(mut self, urgency: Urgency) -> Self {
+        self.urgency = Some(urgency);
+        self
+    }
+
+    /// The urgency the agent's **folder** asks for (`urgency:` of its file, [ADR 0098] decision 2): it
+    /// applies to a run nobody waits on (a firing of a schedule and its children,
+    /// [`is_unattended`]) and replaces [`UNATTENDED_URGENCY`] there. **It never applies to a person's
+    /// turn**: that is the floor, a turn is deferred only by the code that builds the agent
+    /// ([`urgency`](Self::urgency)), never by a folder. `None` (the default) leaves the default.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[must_use]
+    pub fn folder_urgency(mut self, urgency: Option<Urgency>) -> Self {
+        self.folder_urgency = urgency;
+        self
+    }
+
+    /// What the deployment allows of an urgency: a ceiling, the fallback, and whether a mechanism
+    /// that keeps data at the provider may be used ([`UrgencyPolicy`]). The default asks nothing.
+    #[must_use]
+    pub fn urgency_policy(mut self, policy: UrgencyPolicy) -> Self {
+        self.urgency_policy = policy;
+        self
+    }
+
+    /// The least a run waits between two polls of a provider job (60 seconds by default, never
+    /// less than a millisecond). A provider that suggests a longer wait is obeyed.
+    #[must_use]
+    pub fn job_poll(mut self, every: Duration) -> Self {
+        self.job_poll = every.max(Duration::from_millis(1));
+        self
+    }
+
+    /// Whether a run asks its person before its first call on another model, gateway or wire than
+    /// its last call's ([ADR 0097], decision 5): `On` (the default) parks the run on a question and
+    /// calls the new binding after a yes; `Off` says what the switch costs and goes on. A switch
+    /// nobody chose (the locked-model fallback) and a run nobody can answer never wait. See
+    /// [`crate::switch`].
+    ///
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    #[must_use]
+    pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
+        self.switch_confirm = confirm;
         self
     }
 
@@ -1965,10 +2654,17 @@ impl LlmAgentBuilder {
         };
         // The toolset never changes after the build, so what a request holds besides the history
         // (the instructions and the specs as the request shows them) is counted once, here, and
-        // never cloned or serialised again to answer `fixed_chars`.
+        // never cloned or serialised again to answer `fixed_chars`. The skills section is counted
+        // for the folder's own selection, the widest one a run can have: a session's narrows it.
         let mut shown = specs.clone();
         order::prepare(&mut shown, self.max_parallel > 1);
-        let fixed_chars = instructions.as_deref().map_or(0, |s| s.chars().count())
+        let fixed_catalog = self.catalog.as_ref().map(|catalog| catalog.section(None));
+        let fixed_system = system_prompt(
+            instructions.as_deref(),
+            fixed_catalog.as_deref(),
+            self.tail.as_deref(),
+        );
+        let fixed_chars = fixed_system.as_deref().map_or(0, |s| s.chars().count())
             + serde_json::to_string(&shown).map_or(0, |s| s.chars().count());
         let model = crate::gate::admitted(self.model, self.admission.as_ref(), &self.name);
         LlmAgent {
@@ -1976,6 +2672,8 @@ impl LlmAgentBuilder {
             model,
             model_alias: self.model_alias,
             instructions,
+            catalog: self.catalog,
+            tail: self.tail,
             tools,
             sources: self.sources,
             index,
@@ -1993,10 +2691,15 @@ impl LlmAgentBuilder {
             tool_retry: self.tool_retry,
             reasoning_effort: self.reasoning_effort,
             model_parking: self.model_parking,
+            urgency: self.urgency,
+            folder_urgency: self.folder_urgency,
+            urgency_policy: self.urgency_policy,
+            job_poll: self.job_poll,
+            switch_confirm: self.switch_confirm,
             fallback: self.fallback,
             choices: self.choices.into(),
-            images_cache: Arc::new(Mutex::new(ImageCache::new())),
-            run_chars: Arc::new(Mutex::new(RunChars::default())),
+            images_cache: Arc::new(Cell::new(ImageCache::new())),
+            run_chars: Arc::new(Cell::new(RunChars::default())),
             admission: self.admission,
             hooks: Arc::new(self.hooks),
             max_run_continuations: self.max_run_continuations.min(MAX_RUN_CONTINUATIONS),
@@ -2159,7 +2862,7 @@ impl LlmAgentBuilder {
 /// The journal, the run's error and what a front shows hold the reason, the status and the slug,
 /// never a header, a body or a credential.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 ///
 /// # Failure handling
 ///
@@ -2194,6 +2897,12 @@ pub struct LlmAgent {
     model: DynModel,
     model_alias: String,
     instructions: Option<String>,
+    /// The skills section, rendered per request for the session's selection ([`SkillCatalog`]),
+    /// when the agent has skills.
+    catalog: Option<DynSkillCatalog>,
+    /// What follows the skills section in every request: the session tools' guide, when the agent
+    /// has them.
+    tail: Option<String>,
     tools: Vec<DynTool>,
     sources: Vec<DynToolSource>,
     index: HashMap<String, usize>,
@@ -2221,16 +2930,27 @@ pub struct LlmAgent {
     reasoning_effort: Option<ReasoningEffort>,
     /// How a run waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     model_parking: ModelParking,
+    /// The urgency the code that built the agent asks for, for every run ([`LlmAgentBuilder::urgency`]).
+    urgency: Option<Urgency>,
+    /// The urgency the agent's folder asks for, for a run nobody waits on
+    /// ([`LlmAgentBuilder::folder_urgency`]).
+    folder_urgency: Option<Urgency>,
+    /// What the deployment allows of an urgency ([`LlmAgentBuilder::urgency_policy`]).
+    urgency_policy: UrgencyPolicy,
+    /// The floor between two polls of a job ([`LlmAgentBuilder::job_poll`]).
+    job_poll: Duration,
+    /// Whether a run asks before it calls another model, gateway or wire ([`LlmAgentBuilder::model_switch_confirm`]).
+    switch_confirm: adam_model::SwitchConfirm,
     /// The model a run continues on when its model is locked ([`LlmAgentBuilder::model_fallback`]).
     fallback: Option<ModelBinding>,
     /// The models a message may pick ([`LlmAgentBuilder::model_choices`]).
     choices: Arc<[ModelBinding]>,
     /// The bytes of the images already read and checked, by SHA-256, shared by every run of this
     /// agent: a turn reads an image file once, not once per model call.
-    images_cache: Arc<Mutex<ImageCache>>,
+    images_cache: Arc<Cell<ImageCache>>,
     /// The characters of each run's history as this worker last counted it: a turn counts only the
     /// messages appended since, not the whole transcript again.
-    run_chars: Arc<Mutex<RunChars>>,
+    run_chars: Arc<Cell<RunChars>>,
     /// The process's pools, when the deployment built some: every model call takes a seat of
     /// [`Pool::ModelCalls`] and every tool call one of [`Pool::ToolCalls`] (ADR 0065).
     admission: Option<DynAdmission>,
@@ -2296,6 +3016,8 @@ struct Absorbed {
     read: Option<String>,
     /// The approvals the person answered (ADR 0050, slice H8), in the order they were answered.
     approvals: Vec<ApprovalAnswer>,
+    /// The switches of model, gateway or wire the person answered (ADR 0097), decided.
+    switches: Vec<SwitchRecord>,
 }
 
 /// A person's answer to an approval, as [`Absorbed`] reports it.
@@ -2349,6 +3071,8 @@ impl LlmAgent {
             model,
             model_alias: model_alias.into(),
             instructions: None,
+            catalog: None,
+            tail: None,
             tools: Vec::new(),
             sources: Vec::new(),
             limits: Limits::default(),
@@ -2363,6 +3087,11 @@ impl LlmAgent {
             tool_retry: BTreeMap::new(),
             reasoning_effort: None,
             model_parking: ModelParking::default(),
+            urgency: None,
+            folder_urgency: None,
+            urgency_policy: UrgencyPolicy::default(),
+            job_poll: DEFAULT_JOB_POLL,
+            switch_confirm: adam_model::SwitchConfirm::default(),
             fallback: None,
             choices: Vec::new(),
             admission: None,
@@ -2373,6 +3102,12 @@ impl LlmAgent {
         }
     }
 
+    /// Whether a run of this agent asks before it switches model, gateway or wire
+    /// ([`LlmAgentBuilder::model_switch_confirm`]).
+    pub fn model_switch_confirm(&self) -> adam_model::SwitchConfirm {
+        self.switch_confirm
+    }
+
     /// How a run of this agent waits on a model that refused it ([`LlmAgentBuilder::model_parking`]).
     pub fn model_parking(&self) -> ModelParking {
         self.model_parking
@@ -2381,6 +3116,23 @@ impl LlmAgent {
     /// The limits in force.
     pub fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// The system prompt of a request ([`system_prompt`]): the folder's own text, the skills
+    /// section for the session's `skills` (the folder's own when it names none), the tail, then
+    /// the session's `instructions` under their heading ([`with_session_instructions`]).
+    fn system_for(&self, config: Option<&adam_runtime::SessionConfig>) -> Option<String> {
+        let selected = config.and_then(|c| c.skills.as_deref());
+        let catalog = self
+            .catalog
+            .as_ref()
+            .map(|catalog| catalog.section(selected));
+        let system = system_prompt(
+            self.instructions.as_deref(),
+            catalog.as_deref(),
+            self.tail.as_deref(),
+        );
+        with_session_instructions(system, config)
     }
 
     /// The most tool calls of a turn that run at the same time
@@ -2501,6 +3253,7 @@ impl LlmAgent {
         }
         let mut refusals = Vec::new();
         let mut approvals = Vec::new();
+        let mut switches = Vec::new();
         // The first message that the tool accepts answers the question; one it refuses leaves the
         // run parked on the question the tool asked in its place, and the next is read against that.
         while let Some(PendingWait::Question(q)) = &state.pending_wait {
@@ -2510,15 +3263,37 @@ impl LlmAgent {
                     refusals,
                     read,
                     approvals,
+                    switches,
                 };
             };
             let (call_id, tool, ui) = (q.call_id.clone(), q.tool.clone(), q.ui.clone());
+            // The question is a switch of model, gateway or wire (ADR 0097): a clear yes lets the
+            // call go to the new binding; any other answer keeps the old one when the deployment
+            // still serves it. No tool is asked, and no call is owed.
+            if let Some(pending) = state.pending_switch.take_if(|p| p.record.id == call_id) {
+                let mut record = pending.record;
+                state.pending_wait = None;
+                if approves(&answer) {
+                    record.decision = SwitchDecision::Confirmed;
+                } else {
+                    record.decision = SwitchDecision::Declined;
+                    if let Some(keep) = &record.keep {
+                        state.model_hold = Some(crate::switch::ModelHold {
+                            declined: record.to.model.clone(),
+                            keep: keep.clone(),
+                        });
+                    }
+                }
+                state.switches.push(record.clone());
+                switches.push(record);
+                continue;
+            }
             let given = |state: &mut Conversation, result: Message| {
                 state.pending_wait = None;
                 if state.pending_calls.first().is_some_and(|c| c.id == call_id) {
                     state.pending_calls.remove(0);
                 }
-                state.messages.push(result);
+                Arc::make_mut(&mut state.messages).push(result);
             };
             // The question is a hook's approval (ADR 0050, slice H8): a clear yes leaves the call
             // owed, approved, and the loop runs it next; any other answer refuses it with the
@@ -2583,16 +3358,17 @@ impl LlmAgent {
                 }
             }
         }
-        for (text, _, items, _) in texts {
-            let message = if items.is_empty() {
+        for (text, payload, items, _) in texts {
+            let mut message = if items.is_empty() {
                 Message::user_text(text)
             } else {
                 Message::User {
                     content: parts_of(&text, &items),
                 }
             };
+            crate::files::attach_files(&mut message, crate::files::parse_inbound_files(&payload));
             if state.pending_calls.is_empty() && !defer {
-                state.messages.push(message);
+                Arc::make_mut(&mut state.messages).push(message);
             } else {
                 state.deferred.push(message);
             }
@@ -2602,6 +3378,7 @@ impl LlmAgent {
             refusals,
             read,
             approvals,
+            switches,
         }
     }
 
@@ -2700,8 +3477,7 @@ impl LlmAgent {
             let items = self
                 .admit_step(ctx, state, "image:start", &pending, &mut gate)
                 .await?;
-            if let Some(Message::User { content }) = state
-                .messages
+            if let Some(Message::User { content }) = Arc::make_mut(&mut state.messages)
                 .iter_mut()
                 .rev()
                 .find(|m| matches!(m, Message::User { .. }))
@@ -2810,8 +3586,14 @@ impl LlmAgent {
         let bound = if state.model_switch.is_some() {
             self.fallback.as_ref()
         } else {
-            context_model(&state.context)
-                .and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
+            // A refused switch keeps the run on the model it was on, while the context still names
+            // the one the person refused (ADR 0097).
+            let named = context_model(&state.context);
+            let alias = match (named, &state.model_hold) {
+                (Some(n), Some(hold)) if n == hold.declined => Some(hold.keep.as_str()),
+                _ => named,
+            };
+            alias.and_then(|alias| self.choices.iter().find(|b| b.alias == alias))
         };
         let mut live = match bound {
             Some(b) => LiveModel {
@@ -2855,7 +3637,7 @@ impl LlmAgent {
     /// What this run's session asked for ([ADR 0054]): the `config` of the header of the round, an
     /// empty one for a run that is no round of a session.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn session_config<'a>(
         &self,
         state: &'a Conversation,
@@ -2872,7 +3654,7 @@ impl LlmAgent {
     ///
     /// A run that is no round of a session ignores it: it has no header to change.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn apply_edit(state: &mut Conversation, request: &SessionEditRequest) {
         let current = state.config().cloned().unwrap_or_default();
         let Some(header) = &mut state.session else {
@@ -2890,7 +3672,7 @@ impl LlmAgent {
     /// is no round of a session or a session that set none. Read at every model call, so a budget
     /// an edit raises applies from the next call.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn token_budget_of(&self, state: &Conversation) -> Option<u64> {
         self.session_config(state)
             .and_then(|config| config.token_budget)
@@ -2901,9 +3683,9 @@ impl LlmAgent {
     /// ([`Conversation::spent`]), which the header carries so that a listing and a send read it
     /// from the committed record ([ADR 0054], decision 6).
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn count_tokens(state: &mut Conversation, usage: adam_model::Usage) {
-        state.usage = state.usage.saturating_add(usage);
+        state.usage = std::mem::take(&mut state.usage).saturating_add(usage.clone());
         // A run that is nobody's round has no session to spend for: it keeps `0`, so its state is
         // the bytes it always was.
         if let Some(header) = &mut state.session {
@@ -2918,7 +3700,7 @@ impl LlmAgent {
     /// turn and goes on ([`MAX_REPORT_CORRECTIONS`] times, each a model call counted in
     /// `max_turns`); otherwise the round fails with [`REPORT_MISMATCH`].
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     fn report_gate(&self, state: &mut Conversation, answer: &str, retry: bool) -> Option<Flow> {
         let schema = self.session_config(state)?.report_schema.clone()?;
         let problems = match check_report(&schema, answer) {
@@ -2937,7 +3719,7 @@ impl LlmAgent {
             // would otherwise be checked again, and end the round, in place of the corrected words.
             state.announced = None;
             state.announced_final = false;
-            state.messages.push(Message::user_text(report_correction(
+            Arc::make_mut(&mut state.messages).push(Message::user_text(report_correction(
                 &problems,
                 first.then_some(&schema),
             )));
@@ -2975,6 +3757,149 @@ impl LlmAgent {
             Some(n) => self.max_parallel.min((n as usize).max(1)),
             None => self.max_parallel,
         }
+    }
+
+    /// What the next model call of this run would be made to.
+    fn binding_of(&self, state: &Conversation) -> CallBinding {
+        CallBinding {
+            model: self.live_model(state).alias.to_owned(),
+            wire: self.model.wire(),
+            endpoint: self.model.endpoint().map(str::to_owned),
+        }
+    }
+
+    /// Whether this agent can call the model `alias` (its own, a choice, or its fallback).
+    fn serves(&self, alias: &str) -> bool {
+        alias == self.model_alias
+            || self.choices.iter().any(|b| b.alias == alias)
+            || self.fallback.as_ref().is_some_and(|b| b.alias == alias)
+    }
+
+    /// A switch of model, gateway or wire, found against the last call of the run, before the next
+    /// one is made (ADR 0097, decision 5, amended 2026-11-29): the person is told what it costs, in
+    /// a step, and, with `MODEL_SWITCH_CONFIRM=on`, the run parks on a question and calls the new
+    /// binding only after a yes. `None` when there is no switch or it is decided, and the call goes
+    /// on. The notice is a journaled step (`switch:<turn>:<n>`): a replay neither tells nor asks
+    /// again, and no model call is made until the decision is in the state.
+    async fn switch_gate(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+    ) -> Result<Option<Flow>, AgentError> {
+        let Some(last) = state.last_call.clone() else {
+            return Ok(None);
+        };
+        let to = self.binding_of(state);
+        let Some(kind) = classify(&last.binding, &to) else {
+            return Ok(None);
+        };
+        // Decided already, for this very pair: a yes (or a notice) the call has not yet used.
+        if state.switches.last().is_some_and(|r| {
+            r.turn == state.turns
+                && r.from == last.binding
+                && r.to == to
+                && matches!(
+                    r.decision,
+                    SwitchDecision::Warned | SwitchDecision::Confirmed
+                )
+        }) {
+            return Ok(None);
+        }
+        let origin = match &state.model_switch {
+            Some(m) if m.from == last.binding.model && m.to == to.model => SwitchOrigin::Fallback,
+            _ => {
+                if context_model(&state.context).is_some_and(|c| c == to.model) {
+                    SwitchOrigin::Pick
+                } else {
+                    SwitchOrigin::Config
+                }
+            }
+        };
+        let ask = self.switch_confirm == adam_model::SwitchConfirm::On
+            // Nobody chose a fallback, nor the agent's own model that a later run goes back to
+            // (`Config` on the same gateway and wire): those are told, not asked.
+            && origin != SwitchOrigin::Fallback
+            && !(origin == SwitchOrigin::Config && kind == SwitchKind::Model)
+            && approvable(ctx, state);
+        let keep = (kind == SwitchKind::Model && self.serves(&last.binding.model))
+            .then(|| last.binding.model.clone());
+        let seen = SwitchRecord {
+            id: format!("switch:{}:{}", state.turns, state.switches.len()),
+            turn: state.turns,
+            from: last.binding.clone(),
+            to,
+            kind,
+            origin,
+            prompt_tokens: last.input_tokens,
+            cached_input_tokens: last.cached_input_tokens,
+            keep,
+            decision: if ask {
+                SwitchDecision::Asked
+            } else {
+                SwitchDecision::Warned
+            },
+        };
+        let id = seen.id.clone();
+        let emitter = ctx.emitter();
+        let told = seen.clone();
+        let recorded: Result<SwitchRecord, String> = ctx
+            .step(&id, move || async move {
+                let asked = told.decision == SwitchDecision::Asked;
+                let words = if asked {
+                    crate::switch::question(&told)
+                } else {
+                    crate::switch::warning(&told)
+                };
+                let state_of = if asked {
+                    StepState::Waiting
+                } else {
+                    StepState::Completed
+                };
+                emitter
+                    .emit(RunEvent::Step(
+                        StepEvent::new(
+                            told.id.clone(),
+                            StepKind::Tool,
+                            "Switching model",
+                            state_of,
+                        )
+                        .with_icon(StepIcon::Think)
+                        .with_detail(words.clone()),
+                    ))
+                    .await;
+                if asked {
+                    emitter
+                        .emit(RunEvent::Custom {
+                            kind: "input_required".into(),
+                            payload: json!({ "question": words, "call_id": told.id }),
+                        })
+                        .await;
+                }
+                Ok(told)
+            })
+            .await?;
+        let record = recorded.unwrap_or(seen);
+        tracing::info!(
+            run = %ctx.run_id(),
+            kind = record.kind.as_str(),
+            from = %record.from.model,
+            to = %record.to.model,
+            asked = record.decision == SwitchDecision::Asked,
+            "the run's next model call is on another binding"
+        );
+        if record.decision == SwitchDecision::Asked {
+            state.pending_wait = Some(PendingWait::Question(PendingQuestion {
+                call_id: record.id.clone(),
+                tool: MODEL_SWITCH_TOOL.into(),
+                question: crate::switch::question(&record),
+                ui: None,
+                stream: None,
+            }));
+            state.pending_switch = Some(PendingSwitch { record });
+            return Ok(Some(Flow::Park));
+        }
+        state.switches.push(record);
+        Ok(None)
     }
 
     /// A 402, the person's usage limit reached for the model the call named, takes the switch of a
@@ -3054,6 +3979,196 @@ impl LlmAgent {
         Flow::Next
     }
 
+    /// How this turn's call is made as a job, if it is ([ADR 0098] slice D3): the job the run
+    /// already waits on, or the mechanism [`adam_model::resolve`] picks for this agent's urgency
+    /// when that is not the stream. `Err` is a call no mechanism serves (class `Unsupported`).
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    fn job_plan(
+        &self,
+        ctx: &Ctx,
+        state: &mut Conversation,
+        alias: &str,
+    ) -> Result<Planned, ModelError> {
+        let existing = state.model_job.clone().filter(|j| j.turn == state.turns);
+        if existing.is_none() {
+            state.model_job = None;
+        }
+        if let Some(job) = existing {
+            if self.model.jobs().is_none() {
+                return Err(ModelError::unsupported(format!(
+                    "the run waits on the provider's job {}, and this client offers no jobs",
+                    job.id
+                )));
+            }
+            // The cap on the wait: the setting, else the mechanism's own window. The clock is the
+            // run's own, and the start is the job's journaled first park, so a restart neither
+            // resets nor shortens it.
+            let window = self
+                .model
+                .serves(alias)
+                .all()
+                .iter()
+                .find(|s| s.mechanism == job.mechanism)
+                .and_then(|s| s.window);
+            let overdue = self
+                .urgency_policy
+                .job_cap(window)
+                .is_some_and(|cap| ctx.now() - job.parked_since >= adam_core::time::span_of(cap));
+            // The job was submitted by an earlier transition: what it asked for is what this run
+            // asks for now, and the note is the one `resolve` gives again when it picks the
+            // mechanism the job was submitted by (it is pure). A job submitted again one level more
+            // immediate after it expired has no note: its cause is not known here.
+            let asked = self.urgency_of(ctx, state);
+            let note = adam_model::resolve(asked, &self.model.serves(alias), &self.urgency_policy)
+                .ok()
+                .filter(|resolution| resolution.mechanism() == job.mechanism)
+                .and_then(|resolution| resolution.note());
+            let urgency = CallUrgency {
+                asked,
+                mechanism: job.mechanism,
+                note,
+            };
+            return Ok((
+                Some(JobPlan {
+                    key: job.key.clone(),
+                    mechanism: job.mechanism,
+                    lookup: false,
+                    existing: Some(job),
+                    attempt: ctx.attempt(),
+                    policy: self.urgency_policy,
+                    overdue,
+                }),
+                None,
+                Urgency::Interactive,
+                Some(urgency),
+                None,
+            ));
+        }
+        let asked = self.urgency_of(ctx, state);
+        if asked == Urgency::Interactive {
+            return Ok((None, None, Urgency::Interactive, None, None));
+        }
+        let serves = self.model.serves(alias);
+        let resolution = adam_model::resolve(asked, &serves, &self.urgency_policy)?;
+        resolution.log();
+        let note = resolution.note();
+        let urgency = CallUrgency {
+            asked,
+            mechanism: resolution.mechanism(),
+            note,
+        };
+        if resolution.mechanism() == Mechanism::Stream {
+            return Ok((None, note, Urgency::Interactive, Some(urgency), None));
+        }
+        // A tier is one request through `complete` or `stream`, so no job and no park: the request
+        // carries the urgency and the client does the rest (it retries no capacity within its
+        // budget and falls back by itself, with its own note; ADR 0098 slice D7).
+        if resolution.mechanism() == Mechanism::Tier {
+            return Ok((None, note, resolution.served, Some(urgency), None));
+        }
+        // Off-peak (ADR 0098, slice D8): an ordinary call, made once the peak hours are over; the
+        // caller parks the run until then when `now` is inside them. The call itself is made as an
+        // interactive one: waiting is the mechanism, so no tier is asked of the client as well.
+        if resolution.mechanism() == Mechanism::OffPeak {
+            return Ok((
+                None,
+                note,
+                Urgency::Interactive,
+                Some(urgency),
+                resolution.support.peak_hours,
+            ));
+        }
+        if self.model.jobs().is_none() {
+            return Err(ModelError::unsupported(format!(
+                "the client serves {} but offers no jobs to park a run on",
+                resolution.mechanism()
+            )));
+        }
+        Ok((
+            Some(JobPlan {
+                key: JobKey::for_call(ctx.run_id(), state.turns),
+                mechanism: resolution.mechanism(),
+                lookup: resolution.support.lookup_by_key,
+                existing: None,
+                attempt: ctx.attempt(),
+                policy: self.urgency_policy,
+                overdue: false,
+            }),
+            note,
+            Urgency::Interactive,
+            Some(urgency),
+            None,
+        ))
+    }
+
+    /// The urgency this run's model calls ask for (ADR 0098 decision 2): what the code that built
+    /// the agent says, else, for a run nobody waits on, what the folder says or
+    /// [`UNATTENDED_URGENCY`], else [`Urgency::Interactive`]. **The floor**: a person's turn is
+    /// never given the folder's urgency, so a folder cannot defer it. The deployment's ceiling is
+    /// applied by [`adam_model::resolve`].
+    fn urgency_of(&self, ctx: &Ctx, state: &Conversation) -> Urgency {
+        if let Some(urgency) = self.urgency {
+            return urgency;
+        }
+        if is_unattended(ctx.conversation_id(), Some(&state.context)) {
+            self.folder_urgency.unwrap_or(UNATTENDED_URGENCY)
+        } else {
+            Urgency::Interactive
+        }
+    }
+
+    /// The call is a job the provider has not finished: keep it in the state and park until the
+    /// next poll (the journaled clock plus the poll interval, or what the provider suggested when
+    /// that is longer). The conversation is as it was before the call, so the same call, which now
+    /// polls, is made when the run wakes.
+    async fn parked_on_job(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        job: &RecordedJob,
+    ) -> Result<Flow, AgentError> {
+        let now = ctx.now_journaled().await?;
+        let previous = state.model_job.take().filter(|j| j.id == job.id);
+        let wait = job
+            .poll_after()
+            .map_or(self.job_poll, |asked| asked.max(self.job_poll));
+        let wake_at = now + adam_core::time::span_of(wait);
+        tracing::info!(
+            run = %ctx.run_id(),
+            id = %job.id,
+            mechanism = %job.mechanism,
+            wait_secs = wait.as_secs(),
+            "the model call is a provider job that has not finished: the run waits on a timer"
+        );
+        state.model_job = Some(ModelJob {
+            turn: state.turns,
+            key: job.key.clone(),
+            id: job.id.clone(),
+            scope: job.scope.clone(),
+            mechanism: job.mechanism,
+            seen: job.seen,
+            polls: previous.as_ref().map_or(0, |p| p.polls.saturating_add(1)),
+            parked_since: previous.map_or(now, |p| p.parked_since),
+            wake_at: Some(wake_at),
+        });
+        ctx.emit(RunEvent::Step(
+            StepEvent::new(
+                format!("model-job:{}", state.turns),
+                StepKind::Tool,
+                "Waiting for the model",
+                StepState::Waiting,
+            )
+            .with_icon(StepIcon::Think)
+            .with_detail(format!(
+                "The provider's {} job has not finished; the run looks again later",
+                job.mechanism
+            )),
+        ))
+        .await;
+        Ok(Flow::Sleep(wake_at))
+    }
+
     /// What a model call that failed with `failure` does when it parks the run ([ADR 0067]
     /// decisions 4, 6 and 8): `None` for a failure that does not park, which the caller handles as
     /// it always has.
@@ -3067,7 +4182,7 @@ impl LlmAgent {
     /// schedule's firing) fails on a park until woken. What is recorded is the reason, the status
     /// and the slug, never anything else of the answer.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     async fn parked_on_model(
         &self,
         ctx: &mut Ctx,
@@ -3182,7 +4297,7 @@ impl LlmAgent {
                 StepState::Failed,
             ),
         };
-        state.messages.push(message);
+        Arc::make_mut(&mut state.messages).push(message);
         if state
             .pending_calls
             .first()
@@ -3209,6 +4324,41 @@ impl LlmAgent {
     /// the copy it keeps of its own child's — a park is shown through each parent, one level at a
     /// time. `None` for a child that works or waits on something else, and for a wait this build
     /// cannot read.
+    /// The model wait of `round`, the first round of a session this run started and waits on,
+    /// copied into the run's wait on it (`/pending_wait/model_wait`, where a front reads it), as
+    /// [`PendingWait::Run`] keeps a child's: a message or a resume that woke this run (`waking`) is
+    /// forwarded to a round parked on the model as one resume. Returns whether the round is parked
+    /// until it is woken, so that this run waits with no timer.
+    async fn carry_round_park(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        round: RunId,
+        waking: Option<&str>,
+    ) -> Result<bool, AgentError> {
+        let look = ctx.child_look(round).await?;
+        let copy = look
+            .as_ref()
+            .filter(|look| !look.status.is_finished())
+            .and_then(|look| Self::model_wait_of(look.head.as_ref()));
+        let forwarded = match (&copy, waking) {
+            (Some(_), Some(waking)) => {
+                ctx.resume_child(round, forwarded_resume_id(waking, round))
+                    .await?;
+                true
+            }
+            _ => false,
+        };
+        let until_woken = !forwarded
+            && copy
+                .as_ref()
+                .is_some_and(|wait| wait.park == ModelPark::UntilWoken);
+        if let Some(PendingWait::Session(stored)) = &mut state.pending_wait {
+            stored.model_wait = if forwarded { None } else { copy };
+        }
+        Ok(until_woken)
+    }
+
     fn model_wait_of(head: Option<&Value>) -> Option<ModelWait> {
         let head = head?;
         let wait = head
@@ -3232,6 +4382,46 @@ impl LlmAgent {
         }
     }
 
+    /// [`LlmAgent::model_turn`] on the heap. A debug build gives an `await` of an `async fn` a stack
+    /// slot of the callee's whole future in the caller's frame, and the callers nest: a plain
+    /// round's chain reached 1.5 MiB of the 2 MiB of a worker thread before it called the model.
+    /// Building the future here keeps it out of the caller's frame, which holds a pointer.
+    fn model_turn_boxed<'s, 'c>(
+        &'s self,
+        ctx: &'c mut Ctx,
+        state: &'c mut Conversation,
+        context: Option<&'c Arc<Map<String, Value>>>,
+    ) -> BoxFuture<'c, TurnResult<'s>>
+    where
+        's: 'c,
+    {
+        Box::pin(self.model_turn(ctx, state, context))
+    }
+
+    /// [`LlmAgent::run_pending`] on the heap, for the reason of [`LlmAgent::model_turn_boxed`].
+    fn run_pending_boxed<'s, 'c>(
+        &'s self,
+        ctx: &'c mut Ctx,
+        state: &'c mut Conversation,
+        notices: &'c [(RunId, ChildStatus)],
+        context: Option<&'c Arc<Map<String, Value>>>,
+        early: &'c mut Option<Early<'s>>,
+    ) -> BoxFuture<'c, Result<Flow, AgentError>>
+    where
+        's: 'c,
+    {
+        Box::pin(self.run_pending(ctx, state, notices, context, early))
+    }
+
+    /// [`LlmAgent::step_unsigned`] on the heap, for the reason of [`LlmAgent::model_turn_boxed`].
+    fn step_unsigned_boxed<'a>(
+        &'a self,
+        ctx: &'a mut Ctx,
+        state: Conversation,
+    ) -> BoxFuture<'a, Result<Transition<Conversation>, AgentError>> {
+        Box::pin(self.step_unsigned(ctx, state))
+    }
+
     /// One journaled model call, then the assistant message into the state.
     #[tracing::instrument(skip_all, fields(run = %ctx.run_id(), turn = state.turns))]
     async fn model_turn(
@@ -3239,9 +4429,9 @@ impl LlmAgent {
         ctx: &mut Ctx,
         state: &mut Conversation,
         context: Option<&Arc<Map<String, Value>>>,
-    ) -> Result<(Flow, Option<Early<'_>>), AgentError> {
+    ) -> Result<(Flow, Option<Early<'_>>, Option<adam_plugin::HookAction>), AgentError> {
         if ctx.is_cancelled() {
-            return Ok((Flow::Fail(CANCELLED.into()), None));
+            return Ok((Flow::Fail(CANCELLED.into()), None, None));
         }
         // The run was reopened after its closing answer. With no message since (the answer is still
         // the last one), it ends with exactly that output again and calls no model. A message that
@@ -3252,7 +4442,7 @@ impl LlmAgent {
             if let Some(answer) = &hit.answer
                 && matches!(state.messages.last(), Some(Message::Assistant { .. }))
             {
-                return Ok((Flow::Done(answer.clone()), None));
+                return Ok((Flow::Done(answer.clone()), None, None));
             }
             hit.answered = false;
             hit.answer = None;
@@ -3267,7 +4457,7 @@ impl LlmAgent {
         // The session's tokens, the earlier rounds' and this one's, reached its budget ([ADR 0054],
         // decision 6): this model call is the closing turn and the round ends with it.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if state.limit.is_none()
             && self
                 .token_budget_of(state)
@@ -3279,11 +4469,17 @@ impl LlmAgent {
                 answer: None,
             });
         }
+        // A switch of model, gateway or wire is told, and by default asked about, before the call
+        // (ADR 0097): the run parks here, and no model is called until it is decided.
+        if let Some(flow) = self.switch_gate(ctx, state).await? {
+            return Ok((flow, None, None));
+        }
+        let call_binding = self.binding_of(state);
         let closing = state.limit.is_some();
         let live = self.live_model(state);
         let live_alias = live.alias.to_owned();
         let mut request = ModelRequest::new(live_alias.clone());
-        request.system = with_session_instructions(self.instructions.clone(), state.config());
+        request.system = self.system_for(state.config());
         // What is sent about an image is decided here, from the reference and the deployment's
         // settings now, and recorded nowhere: the same settings give the same lines every turn.
         let image_limits = self.model.input_modalities(&live_alias).images;
@@ -3292,8 +4488,7 @@ impl LlmAgent {
         // history and never in `system`: the stable prefix of ADR 0044 is the same bytes on every
         // turn of a conversation, and a language belongs to the message that named it.
         if let Some(tag) = context.and_then(|c| interface_language(c)) {
-            request
-                .messages
+            Arc::make_mut(&mut request.messages)
                 .push(Message::user_text(interface_language_turn(tag)));
         }
         request.tools = self.specs.clone();
@@ -3304,7 +4499,7 @@ impl LlmAgent {
             // The tools stay, so the prefix of the request is the one the provider has cached and
             // the calls in the history still have their tools; only the choice changes.
             request.tool_choice = ToolChoice::None;
-            request.messages.push(Message::user_text(CLOSING_TURN));
+            Arc::make_mut(&mut request.messages).push(Message::user_text(CLOSING_TURN));
         }
         request.max_output_tokens = (live.max_output_tokens > 0).then_some(live.max_output_tokens);
         // What the newest message activated wins over the agent's resolved default (ADR 0063).
@@ -3339,7 +4534,12 @@ impl LlmAgent {
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
-        let carried_before: Arc<[String]> = Arc::from(state.carried_tools.clone());
+        // The array the run fixed at its first call and what its history says was added since:
+        // read here, from the state, so the closure below decides the same on a replay.
+        let fixed_tools = state.fixed_tools.clone();
+        let fixed_system = state.fixed_system.clone();
+        let added_before = state.added_tools();
+        let wire = self.model.wire();
         let need_loaders = loaders_needed(state.turns, &state.loaders);
         let seen = state.messages.len();
         let run = ctx.run_id();
@@ -3398,6 +4598,7 @@ impl LlmAgent {
             images: self.image_gate(state),
             output_cut: state.output_cut,
             task: state.task().map(Arc::from),
+            skills: skills_of(state),
             loaded: Arc::from(state.loaded.clone()),
             removed_tools: Arc::from(state.removed_tools.clone()),
             narrowing: Arc::new(narrowing_of(
@@ -3416,13 +4617,57 @@ impl LlmAgent {
             },
             repeats: state.repeats.clone(),
         };
-        let early_slot: Arc<Mutex<Option<Early<'_>>>> = Arc::new(Mutex::new(None));
+        // The batch holds boxed futures that are `Send` and not `Sync`: an awaited tokio mutex, not a cell (ADR 0101).
+        let early_slot: Arc<tokio::sync::Mutex<Option<Early<'_>>>> =
+            Arc::new(tokio::sync::Mutex::new(None));
         let slot = Arc::clone(&early_slot);
         let agent = self;
         // The request is recorded for export (ADR 0087 decision 7) through the store's blobs; the
         // blobs the state already names are not sent again.
         let blob_writer = ctx.blob_writer();
         let known_request = state.request.clone();
+        // A call served as a job parks the run instead of streaming (ADR 0098, slice D3).
+        let (job_plan, urgency_note, served_urgency, call_urgency, peak_hours) =
+            match self.job_plan(ctx, state, &live_alias) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    return Ok((
+                        Flow::Fail(format!("model call failed: {error}")),
+                        None,
+                        None,
+                    ));
+                }
+            };
+        // A deferred call served by waiting for off-peak hours (slice D8): inside the peak hours the
+        // run does not call. It parks with the start of the next off-peak time as its wake time,
+        // which is the run's due time (ADR 0060). `now` is the journaled clock, so a replay
+        // computes the same instant; the conversation is as it was before the call, so the same
+        // call is made when the run wakes (and parks again if it woke inside the peak).
+        if let Some(hours) = peak_hours {
+            let now = ctx.now_journaled().await?;
+            if let Some(wake_at) = hours.next_off_peak(now) {
+                tracing::info!(
+                    run = %ctx.run_id(),
+                    peak_hours = %hours,
+                    %wake_at,
+                    "the model call is deferred to off-peak hours: the run waits for them"
+                );
+                ctx.emit(RunEvent::Step(
+                    StepEvent::new(
+                        format!("off-peak:{turn}"),
+                        StepKind::Tool,
+                        "Waiting for off-peak hours",
+                        StepState::Waiting,
+                    )
+                    .with_icon(StepIcon::Think)
+                    .with_detail(format!(
+                        "The model's peak hours are {hours}; the run calls it when they end"
+                    )),
+                ))
+                .await;
+                return Ok((Flow::Sleep(wake_at), None, None));
+            }
+        }
         let recorded: Result<Recorded, ModelFailure> = ctx
             .step(&format!("model:{turn}"), move || async move {
                 if !named.is_empty() {
@@ -3443,6 +4688,8 @@ impl LlmAgent {
                     own_order,
                     offered,
                     mut carried,
+                    restricted,
+                    words,
                 } = apply_sources(
                     &sources,
                     source_ctx.as_ref(),
@@ -3451,6 +4698,47 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The array of the run is its first call's and is never edited: what the sources
+                // offer now only adds (as a record in the history, or a suffix of the array, as
+                // the wire keeps its cache), and what the tier or a mode restricts narrows the
+                // choice and the call, not the array. The model is not told.
+                let settled = settle_tools(
+                    &request.tools,
+                    &restricted,
+                    &fixed_tools,
+                    &added_before,
+                    wire,
+                    &request.tool_choice,
+                );
+                request.tools = settled.array;
+                request.tool_choice = settled.choice;
+                if !settled.added.is_empty() {
+                    Arc::make_mut(&mut request.messages).push(Message::ToolsAdded {
+                        tools: settled.added.clone(),
+                    });
+                }
+                let (fixed_now, added_now, grew) = (settled.fixed, settled.added, settled.grew);
+                // The system prompt of the run is its first call's, byte for byte (slice W3b): what
+                // the sources say later (a group's words, a mode, the agents a person mentioned)
+                // is a record in the history, after the tools' and before the answer.
+                let own_text = request.system.take();
+                let said = settle_words(own_text.as_deref(), &words, fixed_system.as_ref());
+                request.system = said.system;
+                if let Some(change) = &said.change {
+                    Arc::make_mut(&mut request.messages).push(Message::WordsAdded {
+                        text: change.text.clone(),
+                    });
+                }
+                let (fixed_system_now, words_now) = (said.fixed, said.change);
+                if let Some(source_ctx) = source_ctx.as_ref() {
+                    carried = source_ctx
+                        .loaded()
+                        .iter()
+                        .flat_map(|one| one.tools.iter())
+                        .filter(|tool| settled.in_play.contains(tool))
+                        .cloned()
+                        .collect();
+                }
                 let loaders = match source_ctx.as_ref() {
                     Some(ctx) if need_loaders => {
                         Some(crate::source::loaders_offered(&sources, ctx).await)
@@ -3469,21 +4757,14 @@ impl LlmAgent {
                 if turn == 0 {
                     for one in &task_loaded {
                         for tool in &one.tools {
-                            if !carried.contains(tool)
-                                && request.tools.iter().any(|spec| spec.name == *tool)
-                            {
+                            if !carried.contains(tool) && settled.in_play.contains(tool) {
                                 carried.push(tool.clone());
                             }
                         }
                     }
                 }
-                // The growth is judged on the final request, so a tier that hides every loaded
-                // tool records none; the loaders and the task-loaded groups are journaled on the
-                // first turn, with the answer, so a replay decides the same.
-                let grew = turn > 0
-                    && carried
-                        .iter()
-                        .any(|tool| !carried_before.iter().any(|before| before == tool));
+                // The growth is the array's: a wire that appends records the turn it did, one that
+                // declares additions in the input never grows the array.
                 // The reports are appended last: after the history, which is what the request
                 // before this one started with.
                 let (reports, sessions_open) = match report_plan {
@@ -3493,6 +4774,7 @@ impl LlmAgent {
                 // The `model.request` hooks (ADR 0050, slice H3) run here, inside the step, on the
                 // final request: a replay of a recorded turn asks none. They may rewrite only the
                 // temperature and top-p, the bound on output tokens, the metadata, the headers and an extra body.
+                let mut step_action: Option<adam_plugin::HookAction> = None;
                 if !agent.hooks.is_empty() {
                     let mut temperature = request.temperature;
                     let mut top_p = request.top_p;
@@ -3510,7 +4792,21 @@ impl LlmAgent {
                         metadata: &mut metadata,
                     });
                     match verdict {
-                        Ok(Decision::Continue | Decision::Act(_)) => {
+                        Ok(Decision::Continue) => {
+                            apply_hooked(
+                                &mut request,
+                                temperature,
+                                top_p,
+                                headers,
+                                extra_body,
+                                max_output_tokens,
+                                metadata,
+                            )?;
+                        }
+                        Ok(Decision::Act(action)) => {
+                            // An action is a decision: the call goes on, the action is recorded in
+                            // the step, and the loop performs it as its own step after this one.
+                            step_action = Some(action);
                             apply_hooked(
                                 &mut request,
                                 temperature,
@@ -3547,13 +4843,17 @@ impl LlmAgent {
                 // that fails records nothing and never fails the call. No image is recorded: the
                 // images are in the messages, never in the system prompt or the tools.
                 let pending = crate::request::Pending::of(&blob_writer, turn, &request);
+                // A call served by a tier says so to the client; any other call is as it was built.
+                if job_plan.is_none() {
+                    request.urgency = served_urgency;
+                }
                 let recording = async {
                     match pending {
                         Some(pending) => pending.store(&blob_writer, known_request.as_ref()).await,
                         None => None,
                     }
                 };
-                if !stream_text {
+                if !stream_text || job_plan.is_some() {
                     // The request races the run's cancellation: a cancel drops it, and with it the
                     // connection, instead of letting the provider finish an answer nobody will read.
                     let span = model_span(&request.model, false);
@@ -3563,14 +4863,21 @@ impl LlmAgent {
                     let alias = request.model.clone();
                     let (recorded_request, (answer, elapsed)) = tokio::join!(recording, async {
                         let started = std::time::Instant::now();
-                        let answer = tokio::select! {
-                            biased;
-                            () = cancel.cancelled() => Err(ModelFailure::cancelled()),
-                            answer = model.complete(request).instrument(span.clone()) => answer.map_err(ModelFailure::from),
+                        let answer = match &job_plan {
+                            Some(plan) => plan.call(&model, request, seen, &cancel).instrument(span.clone()).await,
+                            None => tokio::select! {
+                                biased;
+                                () = cancel.cancelled() => Err(ModelFailure::cancelled()),
+                                answer = model.complete(request).instrument(span.clone()) => answer.map(|a| (a, seen)).map_err(ModelFailure::from),
+                            },
                         };
                         (answer, started.elapsed())
                     });
-                    let answer = answer?;
+                    let (mut answer, answered_seen) = match answer {
+                        Ok((answer, answered_seen)) => (answer, answered_seen),
+                        Err(failure) => return Err(failure),
+                    };
+                    answer.usage.urgency = noted(answer.usage.urgency, urgency_note);
                     span.record("input_tokens", answer.usage.input_tokens);
                     span.record("output_tokens", answer.usage.output_tokens);
                     crate::metrics::record_model_call(
@@ -3584,7 +4891,7 @@ impl LlmAgent {
                         response: unthought(&emitter, run, turn, false, answer).await,
                         stream: None,
                         notes,
-                        seen: Some(seen),
+                        seen: Some(answered_seen),
                         call: Some(call_id(run, turn)),
                         own_order,
                         reports,
@@ -3594,6 +4901,11 @@ impl LlmAgent {
                         loaders,
                         task_loaded,
                         grew,
+                        fixed: fixed_now,
+                        added: added_now,
+                        fixed_system: fixed_system_now,
+                        words: words_now,
+                        action: step_action,
                         request: recorded_request,
                     });
                 }
@@ -3629,8 +4941,10 @@ impl LlmAgent {
                 );
                 // The batch goes back to the turn, whatever the stream did with it: the calls that
                 // started are the turn's to settle (their steps are written only after it).
-                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(early);
-                let streamed = streamed.map_err(ModelFailure::from)?;
+                *slot.lock().await = Some(early);
+                let mut streamed = streamed.map_err(ModelFailure::from)?;
+                streamed.response.usage.urgency =
+                    noted(streamed.response.usage.urgency, urgency_note);
                 crate::metrics::record_model_call(
                     &opentelemetry::global::meter(crate::metrics::SCOPE),
                     &alias,
@@ -3652,23 +4966,75 @@ impl LlmAgent {
                     loaders,
                     task_loaded,
                     grew,
+                    fixed: fixed_now,
+                    added: added_now,
+                    fixed_system: fixed_system_now,
+                    words: words_now,
+                    action: step_action,
                     request: recorded_request,
                 })
             })
             .await?;
-        let early = early_slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let early = early_slot.lock().await.take();
+        self.model_turn_after(
+            ctx,
+            state,
+            Answered {
+                recorded,
+                early,
+                run,
+                turn,
+                live_alias,
+                call_effort,
+                call_urgency,
+                call_binding,
+                closing,
+                carried,
+                sent,
+            },
+        )
+        .await
+    }
+
+    /// What follows the model's answer in [`LlmAgent::model_turn`]: the usage report, the parks and
+    /// switches a refusal asks for, the message into the state and the calls it asked for. It is
+    /// its own function so that the frame of `model_turn`, which the model call is made under,
+    /// holds the stack slots of what comes before the call only (see [`LlmAgent::model_turn_boxed`]).
+    async fn model_turn_after<'s>(
+        &'s self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        answered: Answered<'s>,
+    ) -> Result<(Flow, Option<Early<'s>>, Option<adam_plugin::HookAction>), AgentError> {
+        let Answered {
+            recorded,
+            early,
+            run,
+            turn,
+            live_alias,
+            call_effort,
+            call_urgency,
+            call_binding,
+            closing,
+            carried,
+            sent,
+        } = answered;
         // The call completed (the provider answered): it is reported, every time this step is
         // passed, under the id its record holds, so a replay says the same report again. A
         // cancelled turn's call is reported too: it was made, though the turn is not kept.
         let usage = match &recorded {
             Ok(r) => {
-                let usage = r.response.usage.accounted();
+                let usage = r.response.usage.clone().accounted();
                 let call = r.call.clone().unwrap_or_else(|| old_call_id(run, turn));
-                self.report_usage(ctx, state, call, &live_alias, usage, call_effort)
-                    .await;
+                self.report_usage(
+                    ctx,
+                    state,
+                    call,
+                    &live_alias,
+                    usage.clone(),
+                    (call_effort, call_urgency),
+                )
+                .await;
                 usage
             }
             Err(_) => adam_model::Usage::default(),
@@ -3677,7 +5043,18 @@ impl LlmAgent {
         // already `Failed` in the store (that is what told the token), so this result is dropped
         // by the worker's commit.
         if ctx.is_cancelled() {
-            return Ok((Flow::Fail(CANCELLED.into()), early));
+            return Ok((Flow::Fail(CANCELLED.into()), early, None));
+        }
+        // The call is a job the provider has not finished (ADR 0098, slice D3): the run parks until
+        // its next poll, and the conversation stays as it was before the call.
+        if let Err(f) = &recorded
+            && let Some(job) = &f.job
+        {
+            if let Some(mut early) = early {
+                early.settle().await;
+            }
+            let flow = self.parked_on_job(ctx, state, job).await?;
+            return Ok((flow, None, None));
         }
         // A 402 is the person's usage limit reached for the model the call named: a run with another
         // model tries it once, and parks only when none is left (ADR 0064, amended 2026-11-25). The
@@ -3688,7 +5065,7 @@ impl LlmAgent {
             if let Some(mut early) = early {
                 early.settle().await;
             }
-            return Ok((flow, None));
+            return Ok((flow, None, None));
         }
         // A refusal that parks the run (ADR 0067): the conversation stays as it was before the call,
         // which is made again when the run wakes. The calls that started end; their results go.
@@ -3698,16 +5075,19 @@ impl LlmAgent {
             if let Some(mut early) = early {
                 early.settle().await;
             }
-            return Ok((flow, None));
+            return Ok((flow, None, None));
         }
         // Anything else the endpoint answered ends a wait on it; a retry keeps it, since the state of
         // a failed transition is not kept.
         if !matches!(&recorded, Err(f) if f.retryable) {
             state.model_wait = None;
+            // An answer (or a failure that is final) ends the job.
+            state.model_job = None;
         }
         let answered_stale: bool;
         let mut seen_at: usize;
         let own_order: Vec<String>;
+        let mut turn_action: Option<adam_plugin::HookAction> = None;
         let (response, stream) = match recorded {
             Ok(Recorded {
                 response,
@@ -3723,6 +5103,11 @@ impl LlmAgent {
                 loaders,
                 task_loaded,
                 grew,
+                fixed,
+                added,
+                fixed_system: fixed_system_now,
+                words,
+                action,
                 request,
             }) => {
                 // The last call's request, as recorded (or not) by this call, and its blobs named
@@ -3741,12 +5126,14 @@ impl LlmAgent {
                 }
                 state.note_task_loaded(task_loaded);
                 state.note_removed(&offered);
-                let explicit: Vec<String> = state
-                    .loaders
-                    .iter()
-                    .map(|loader| loader.name.clone())
-                    .collect();
-                state.note_tier_withheld(&explicit, &carried);
+                // The array the run sends from now on was decided by its first call.
+                if let Some(fixed) = fixed {
+                    state.fixed_tools = fixed;
+                }
+                // So was the system prompt: the words that came later are in the history.
+                if let Some(fixed_system) = fixed_system_now {
+                    state.fixed_system = Some(fixed_system);
+                }
                 state.note_growth(grew);
                 state.note_carried(carried);
                 seen_at = seen.unwrap_or(state.messages.len());
@@ -3760,6 +5147,24 @@ impl LlmAgent {
                 state.source_notes = notes;
                 // An answer recorded before a message that this transition read did not read it.
                 answered_stale = seen.is_some_and(|seen| seen < state.messages.len());
+                // What the request was given after the run's first call goes into the history in
+                // front of the answer, where the request carried it (the reports follow it, as
+                // they followed it there). An answer that did not read a message that arrived is
+                // not the last word: the next call finds the addition again.
+                if !answered_stale && !added.is_empty() {
+                    Arc::make_mut(&mut state.messages).push(Message::ToolsAdded { tools: added });
+                    seen_at += 1;
+                }
+                // The words the request was given after the run's first call follow the tools'.
+                if !answered_stale
+                    && let Some(change) = words
+                    && let Some(fixed) = state.fixed_system.as_mut()
+                {
+                    fixed.words = change.now;
+                    Arc::make_mut(&mut state.messages)
+                        .push(Message::WordsAdded { text: change.text });
+                    seen_at += 1;
+                }
                 // What the model was told goes into the history in front of its answer. An answer
                 // that did not read a message that arrived is not the last word, and nor is its
                 // listing: the reports are left for the next call, which finds them again.
@@ -3767,6 +5172,7 @@ impl LlmAgent {
                 // the ones the first try took): the rounds are counted either way, and only the
                 // history waits.
                 seen_at += self.told(ctx, state, &reports, !answered_stale).await?;
+                turn_action = action;
                 (response, stream)
             }
             // A recorded error is replayed forever on crash-replay, but a
@@ -3792,7 +5198,11 @@ impl LlmAgent {
             // The provider rejected the prompt as too long: the history is compacted once, in the
             // next transition, and the turn is tried again.
             Err(f) if f.context_length => {
-                return Ok((self.rejected_as_too_long(state, &f.message), early));
+                return Ok((
+                    self.rejected_as_too_long(state, &f.message),
+                    early,
+                    turn_action.clone(),
+                ));
             }
             // The provider refused the request itself: if images no earlier request carried are in
             // it, they may be why.
@@ -3802,14 +5212,14 @@ impl LlmAgent {
                     // Images left the history in place: count it afresh next turn.
                     self.forget_chars(run);
                 }
-                return Ok((flow, early));
+                return Ok((flow, early, turn_action.clone()));
             }
             Err(f) => {
                 let flow = match &f.locked {
                     Some(locked) => self.switched_on_lock(ctx, state, locked, &f.message).await,
                     None => Flow::Fail(format!("model call failed: {}", f.message)),
                 };
-                return Ok((flow, early));
+                return Ok((flow, early, turn_action.clone()));
             }
         };
 
@@ -3820,10 +5230,15 @@ impl LlmAgent {
             reasoning: _,
         } = response;
         // The call's tokens count whatever its answer was: the provider took them.
-        Self::count_tokens(state, usage);
+        Self::count_tokens(state, usage.clone());
+        state.last_call = Some(LastCall {
+            binding: call_binding,
+            input_tokens: usage.input_tokens,
+            cached_input_tokens: usage.cached_input_tokens,
+        });
         state
             .usage_totals
-            .add(self.model.provider(), &live_alias, usage);
+            .add(self.model.provider(), &live_alias, usage.clone());
         // What the provider counted of the prompt this call sent: the next estimate starts from it.
         state.last_prompt = (usage.input_tokens > 0).then_some(PromptSize {
             input_tokens: usage.input_tokens,
@@ -3833,6 +5248,7 @@ impl LlmAgent {
             return Ok((
                 Flow::Fail("model call failed: the response is not an assistant message".into()),
                 early,
+                turn_action.clone(),
             ));
         }
         state.turns += 1;
@@ -3854,7 +5270,7 @@ impl LlmAgent {
                 turn,
                 "the recorded answer predates a message the run has read: the model answers again"
             );
-            return Ok((Flow::Next, early));
+            return Ok((Flow::Next, early, turn_action.clone()));
         }
         // A message that reached the run while the model wrote its answer has not been read by it:
         // the answer is not the last word, and the run takes another turn instead of ending
@@ -3909,7 +5325,7 @@ impl LlmAgent {
             })
             .await;
         }
-        state.messages.push(message);
+        Arc::make_mut(&mut state.messages).push(message);
 
         if unread {
             tracing::debug!(
@@ -3917,33 +5333,37 @@ impl LlmAgent {
                 turn,
                 "a message arrived while the model answered: the run takes another turn"
             );
-            return Ok((Flow::Next, early));
+            return Ok((Flow::Next, early, turn_action.clone()));
         }
         if let Some(limit) = state.limit.as_ref().map(|hit| hit.limit) {
             let said = state.announced.clone().unwrap_or(text);
             if said.trim().is_empty() {
-                return Ok((Flow::Fail(self.limit_message(state, limit)), early));
+                return Ok((
+                    Flow::Fail(self.limit_message(state, limit)),
+                    early,
+                    turn_action.clone(),
+                ));
             }
             // No turn is left for a correction: an answer that does not match fails the round.
             if let Some(flow) = self.report_gate(state, &said, false) {
-                return Ok((flow, early));
+                return Ok((flow, early, turn_action.clone()));
             }
             let output = limited_output(state, limit, said, finish == FinishReason::Length, stream);
             if let Some(hit) = &mut state.limit {
                 hit.answered = true;
                 hit.answer = Some(output.clone());
             }
-            return Ok((Flow::Done(output), early));
+            return Ok((Flow::Done(output), early, turn_action.clone()));
         }
         if calls.is_empty() {
             // What a tool announced as the answer is the run's answer (the last announcement wins);
             // without one, the words that end the turn are.
             if let Some(announced) = state.announced.clone() {
                 if let Some(flow) = self.report_gate(state, &announced, true) {
-                    return Ok((flow, early));
+                    return Ok((flow, early, turn_action.clone()));
                 }
                 if self.run_ending(ctx, state, &announced).await? {
-                    return Ok((Flow::Next, early));
+                    return Ok((Flow::Next, early, turn_action.clone()));
                 }
                 return Ok((
                     Flow::Done(json!({
@@ -3951,6 +5371,7 @@ impl LlmAgent {
                         "artifacts": state.artifacts,
                     })),
                     early,
+                    turn_action.clone(),
                 ));
             }
             // Reasoning that filled the output limit before any word is no answer: the model is
@@ -3967,6 +5388,7 @@ impl LlmAgent {
                             state.thinking_cuts
                         )),
                         early,
+                        turn_action.clone(),
                     ));
                 }
                 // A cut turn with nothing the model will see (no reasoning echoed back, no raw
@@ -3977,19 +5399,19 @@ impl LlmAgent {
                     .last()
                     .is_some_and(Self::cut_turn_has_nothing_to_send)
                 {
-                    state.messages.pop();
+                    Arc::make_mut(&mut state.messages).pop();
                 }
                 // The next turn is the closing turn, which has its own instruction.
                 if state.turns < self.limits_of(state).max_turns {
-                    state.messages.push(Message::user_text(THINKING_CUT_TURN));
+                    Arc::make_mut(&mut state.messages).push(Message::user_text(THINKING_CUT_TURN));
                 }
-                return Ok((Flow::Next, early));
+                return Ok((Flow::Next, early, turn_action.clone()));
             }
             if let Some(flow) = self.report_gate(state, &text, true) {
-                return Ok((flow, early));
+                return Ok((flow, early, turn_action.clone()));
             }
             if self.run_ending(ctx, state, &text).await? {
-                return Ok((Flow::Next, early));
+                return Ok((Flow::Next, early, turn_action.clone()));
             }
             let mut output = json!({
                 "text": text,
@@ -4003,7 +5425,7 @@ impl LlmAgent {
             if let Some(stream) = stream {
                 output["stream"] = json!(stream);
             }
-            return Ok((Flow::Done(output), early));
+            return Ok((Flow::Done(output), early, turn_action.clone()));
         }
 
         let requested = u32::try_from(calls.len()).unwrap_or(u32::MAX);
@@ -4016,7 +5438,7 @@ impl LlmAgent {
                  (max_tool_calls = {})",
                 state.tool_calls, requested, max_tool_calls
             );
-            state.messages.extend(
+            Arc::make_mut(&mut state.messages).extend(
                 calls
                     .into_iter()
                     .map(|call| Message::tool_error(call.id, said.clone())),
@@ -4026,13 +5448,13 @@ impl LlmAgent {
                 answered: false,
                 answer: None,
             });
-            return Ok((Flow::Next, early));
+            return Ok((Flow::Next, early, turn_action.clone()));
         }
         state.tool_calls += requested;
         let (calls, ordered_calls) = ordered_by_the_model(calls, &own_order);
         state.pending_calls = calls;
         state.ordered_calls = ordered_calls;
-        Ok((Flow::Next, early))
+        Ok((Flow::Next, early, turn_action.clone()))
     }
 
     /// The budget of the history, in tokens (see [`compaction::budget`]).
@@ -4056,10 +5478,7 @@ impl LlmAgent {
 
     /// Forget the character count of a run that ends: nothing of its history is counted again.
     fn forget_chars(&self, run: RunId) {
-        self.run_chars
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .forget(run);
+        self.run_chars.with(|state| state.forget(run));
     }
 
     /// The estimate of the next request, in tokens.
@@ -4081,7 +5500,14 @@ impl LlmAgent {
         let limit = match (reason, self.history_budget(state)) {
             (CompactionReason::Budget, budget) => budget.unwrap_or(estimate),
             (CompactionReason::Overflow, budget) => budget.unwrap_or(estimate).min(estimate),
+            // A hook asked for one (ADR 0050, decision 11, slice H1d): within ADR 0044's bound
+            // (`MAX_COMPACTIONS`, above) the bound is its only cap — a requested compaction cuts
+            // even when fewer than two turns would drop.
+            (CompactionReason::Requested, budget) => budget.unwrap_or(estimate),
         };
+        if matches!(reason, CompactionReason::Requested) {
+            return compaction::cut_point_requested(&state.messages, limit);
+        }
         compaction::cut_point(&state.messages, limit)
     }
 
@@ -4192,18 +5618,20 @@ impl LlmAgent {
         let live = self.live_model(state);
         let live_alias = live.alias.to_owned();
         let mut request = ModelRequest::new(live_alias.clone());
-        request.system = with_session_instructions(self.instructions.clone(), state.config());
+        request.system = self.system_for(state.config());
         // The summary request is the request before it and one more message, so a provider's cache
         // serves it: its images are the ones the last request sent. A history that a provider
         // rejected as too long is sent shorter, with each image said in a few words.
         let image_limits = self.model.input_modalities(&live_alias).images;
         request.messages = match reason {
-            CompactionReason::Budget => for_sending(&state.messages, image_limits.as_ref()),
+            CompactionReason::Budget | CompactionReason::Requested => {
+                for_sending(&state.messages, image_limits.as_ref())
+            }
             CompactionReason::Overflow => {
-                described(&shortened_for_overflow(&state.messages[..cut.index]))
+                described(&shortened_for_overflow(&state.messages[..cut.index])).into()
             }
         };
-        request.messages.push(Message::user_text(COMPACTION_TURN));
+        Arc::make_mut(&mut request.messages).push(Message::user_text(COMPACTION_TURN));
         request.tools = self.specs.clone();
         request.tool_choice = ToolChoice::None;
         request.prompt_cache_key = ctx.conversation_id().map(prompt_cache_key);
@@ -4232,6 +5660,10 @@ impl LlmAgent {
             .with_loaded(Arc::from(state.loaded.clone()))
             .with_removed_tools(Arc::from(state.removed_tools.clone()))
         });
+        let fixed_tools = state.fixed_tools.clone();
+        let fixed_system = state.fixed_system.clone();
+        let added_before = state.added_tools();
+        let wire = self.model.wire();
         let run = ctx.run_id();
         let cancel = ctx.cancel_token();
         let at = cut.index;
@@ -4261,7 +5693,7 @@ impl LlmAgent {
                     )
                     .await;
                 }
-                apply_sources(
+                let Sourced { words, .. } = apply_sources(
                     &sources,
                     source_ctx.as_ref(),
                     &narrowing,
@@ -4269,16 +5701,41 @@ impl LlmAgent {
                     ordered,
                 )
                 .await;
+                // The summary request is the request before it and one message more: the run's
+                // own prompt, whose later words are in the history it carries (slice W3b). A run
+                // that never fixed one (a journal from before it) is asked with what the sources
+                // say now.
+                match &fixed_system {
+                    Some(fixed) if fixed.is_of(request.system.as_deref()) => {
+                        request.system = fixed.sent();
+                    }
+                    _ => {
+                        request.system =
+                            FixedSystem::first(request.system.as_deref(), words).sent();
+                    }
+                }
+                // The summary request is the request before it and one message more: the run's
+                // own array, whatever the sources offer now (ADR 0097). A run that never fixed
+                // one (a journal from before it) is asked with what the sources offer.
+                if !fixed_tools.is_empty() {
+                    request.tools = sent_array(&fixed_tools, &added_before, wire);
+                }
                 // The compaction hooks (ADR 0050, slice H9) run here, inside the journaled step:
                 // a replay of a recorded summary asks none. A hook may add context to the request
                 // or veto the summary, and the history is shortened instead; it never writes the
-                // summary itself.
+                // summary itself. An action is a decision: the summary goes on as asked, and the
+                // action is recorded in the step (slice H1d) so the loop performs it as its own
+                // step after this one.
+                let mut step_action: Option<adam_plugin::HookAction> = None;
                 if !hooks.is_empty() {
                     let mut context = String::new();
                     match hooks.compaction_before(&mut HookedCompaction {
                         context: &mut context,
                     }) {
-                        Ok(Decision::Continue | Decision::Act(_)) => {}
+                        Ok(Decision::Continue) => {}
+                        Ok(Decision::Act(action)) => {
+                            step_action = Some(action);
+                        }
                         Ok(Decision::Deny(reason)) => {
                             return Ok(Summarised {
                                 summary: None,
@@ -4286,6 +5743,7 @@ impl LlmAgent {
                                 usage: adam_model::Usage::default(),
                                 call: compaction_call_id(run, n),
                                 vetoed: Some(reason),
+                                action: step_action,
                             });
                         }
                         Ok(Decision::Stop(reason)) => {
@@ -4309,7 +5767,7 @@ impl LlmAgent {
                         }
                     }
                     if !context.is_empty() {
-                        request.messages.push(Message::user_text(context));
+                        Arc::make_mut(&mut request.messages).push(Message::user_text(context));
                     }
                     // The summary is a model call too: `model.request` sees it, and knows which
                     // kind it is (ADR 0050, slice H9).
@@ -4328,7 +5786,19 @@ impl LlmAgent {
                         max_output_tokens: &mut max_output_tokens,
                         metadata: &mut metadata,
                     }) {
-                        Ok(Decision::Continue | Decision::Act(_)) => {
+                        Ok(Decision::Continue) => {
+                            apply_hooked(
+                                &mut request,
+                                temperature,
+                                top_p,
+                                headers,
+                                extra_body,
+                                max_output_tokens,
+                                metadata,
+                            )?;
+                        }
+                        Ok(Decision::Act(action)) => {
+                            step_action = Some(action);
                             apply_hooked(
                                 &mut request,
                                 temperature,
@@ -4383,6 +5853,7 @@ impl LlmAgent {
                     usage: answer.usage.accounted(),
                     call: compaction_call_id(run, n),
                     vetoed: None,
+                    action: step_action,
                 })
             })
             .await?;
@@ -4443,12 +5914,19 @@ impl LlmAgent {
             Ok(done) => {
                 // The call was made and counts, whatever its summary is worth. A summary is a
                 // model call of the round: its tokens count toward the session's spend too.
-                self.report_usage(ctx, state, done.call.clone(), &live_alias, done.usage, None)
-                    .await;
-                Self::count_tokens(state, done.usage);
+                self.report_usage(
+                    ctx,
+                    state,
+                    done.call.clone(),
+                    &live_alias,
+                    done.usage.clone(),
+                    (None, None),
+                )
+                .await;
+                Self::count_tokens(state, done.usage.clone());
                 state
                     .usage_totals
-                    .add(self.model.provider(), &live_alias, done.usage);
+                    .add(self.model.provider(), &live_alias, done.usage.clone());
                 (done.summary, done.cut, state.overflow_message.take())
             }
             Err(f) if f.retryable => {
@@ -4535,9 +6013,12 @@ impl LlmAgent {
         call: String,
         alias: &str,
         usage: adam_model::Usage,
-        effort: Option<ReasoningEffort>,
+        (effort, urgency): (Option<ReasoningEffort>, Option<CallUrgency>),
     ) {
         let mut event = UsageEvent::new(call, alias, usage);
+        if let Some(urgency) = urgency {
+            event = event.with_urgency(urgency);
+        }
         if let Some(level) = effort {
             event = event.with_effort(level);
         }
@@ -4677,7 +6158,7 @@ impl LlmAgent {
             ))
             .await;
         }
-        state.messages.extend(messages);
+        Arc::make_mut(&mut state.messages).extend(messages);
         let rounds: Vec<RunId> = reports.iter().map(|r| r.round).collect();
         state.note_reported(&rounds);
         Ok(added)
@@ -4788,7 +6269,7 @@ impl LlmAgent {
         state.end_continuations += 1;
         state.announced = None;
         state.announced_final = false;
-        state.messages.push(Message::user_text(format!(
+        Arc::make_mut(&mut state.messages).push(Message::user_text(format!(
             "[A plugin ({plugin}) asked the run to go on instead of ending, not the person: {reason}]"
         )));
         Ok(true)
@@ -4991,15 +6472,13 @@ impl LlmAgent {
                     ),
                 )
                 .await;
-                state
-                    .messages
-                    .push(Message::tool_error(call.id.clone(), said));
+                Arc::make_mut(&mut state.messages).push(Message::tool_error(call.id.clone(), said));
                 state.pending_calls.remove(0);
                 if ending {
                     // The calls the turn still owed are answered too, so that no call is left without
                     // a result; the next model call is the closing turn.
                     for rest in std::mem::take(&mut state.pending_calls) {
-                        state.messages.push(Message::tool_error(
+                        Arc::make_mut(&mut state.messages).push(Message::tool_error(
                             rest.id,
                             "not run: the run is ending because a call was repeated with the same result",
                         ));
@@ -5057,6 +6536,7 @@ impl LlmAgent {
                         kept_left: MAX_RUN_KEPT_BYTES.saturating_sub(state.kept_bytes()),
                         images: self.image_gate(state),
                         task: state.task().map(Arc::from),
+                        skills: skills_of(state),
                         loaded: Arc::from(state.loaded.clone()),
                         removed_tools: Arc::from(state.removed_tools.clone()),
                         narrowing: Arc::new(narrowing_of(
@@ -5078,7 +6558,7 @@ impl LlmAgent {
                 state.approval = None;
             }
             state.sandbox_usage.merge(&reported);
-            let (message, artifacts) = match result {
+            let (message, artifacts, mut call_action) = match result {
                 ToolResult::Answered {
                     message,
                     artifacts,
@@ -5090,6 +6570,7 @@ impl LlmAgent {
                     reported,
                     pinned,
                     kept_images,
+                    action,
                 } => {
                     if pinned {
                         state.pinned_calls.push(call.id.clone());
@@ -5112,7 +6593,7 @@ impl LlmAgent {
                         state.note_reported(&reported);
                         Self::count_rounds(ctx, state, false).await?;
                     }
-                    (message, artifacts)
+                    (message, artifacts, action)
                 }
                 ToolResult::NeedsInput { question, ui } => {
                     state.repeats = None;
@@ -5250,6 +6731,7 @@ impl LlmAgent {
                         call_id: call.id.clone(),
                         tool: call.name.clone(),
                         session,
+                        model_wait: None,
                     }));
                     return Ok(Flow::Wait);
                 }
@@ -5287,9 +6769,17 @@ impl LlmAgent {
                 }
             };
             let effect = has_effect(&call.name);
-            state.messages.push(message);
+            Arc::make_mut(&mut state.messages).push(message);
             add_artifact_refs(&mut state.artifacts, artifacts);
             state.pending_calls.remove(0);
+            // A hook asked for an action (ADR 0050, decision 11, slice H1d): record it as a
+            // request the loop fulfils as its own step. `Compact` becomes the next transition's
+            // `compact:<n>:<turn>` (within ADR 0044's bound); a declared action becomes
+            // `action:<turn>:<i>`. Recorded in the step, never asked again on a replay.
+            if let Some(asked) = call_action.take() {
+                self.apply_requested_action(ctx, state, asked, state.turns)
+                    .await?;
+            }
             // Its result is committed before the next call runs (see `step`).
             if effect && !state.pending_calls.is_empty() {
                 return Ok(Flow::Next);
@@ -5305,6 +6795,108 @@ impl LlmAgent {
     /// nothing.
     fn access_of(&self, call: &ToolCall) -> ToolAccess {
         access_of(self.tool(&call.name), &self.sources, call)
+    }
+
+    /// Fulfill an action a deciding hook asked for (ADR 0050, decision 11, slice H1d). `Compact`
+    /// becomes the next transition's `compact:<n>:<turn>` step (within ADR 0044's bound), with
+    /// the reason `requested`. A declared action becomes the journaled step `action:<turn>:<i>`
+    /// in which the declaring plugin's `perform` runs and its `Value` is recorded. The action is
+    /// recorded in the step that asked, so a replay that finds it recorded asks no hook again
+    /// and re-runs the action step from its record.
+    ///
+    /// An action nobody declared, or a `perform` that errors, is recorded and the run goes on:
+    /// the class of the error decides whether the loop retries, as it does elsewhere. Never a
+    /// silent drop.
+    async fn apply_requested_action(
+        &self,
+        ctx: &mut Ctx,
+        state: &mut Conversation,
+        action: adam_plugin::HookAction,
+        turn: u32,
+    ) -> Result<(), AgentError> {
+        match action {
+            adam_plugin::HookAction::Compact => {
+                // The next transition's `compact_if_due` picks `compact_next = Some(Requested)` and
+                // runs the compaction step. ADR 0044's bound of `MAX_COMPACTIONS` is what the
+                // existing path checks: past it, the history is shortened instead.
+                state.compact_next = Some(CompactionReason::Requested);
+                Ok(())
+            }
+            adam_plugin::HookAction::Declared { name, version: _ } => {
+                let plugin = self.hooks.declarer_of(&name);
+                match plugin {
+                    None => {
+                        // No plugin declares the action: the step records the miss and the run
+                        // goes on. The class is `Invalid` (a broken declaration is a build-time
+                        // mistake), but we do not fail the run for it: a hook that asked for an
+                        // action nobody declared should not poison the whole run.
+                        let id = format!("action:{turn}:0");
+                        let reason = format!(
+                            "no plugin declares the action `{name}`; the loop did not perform it"
+                        );
+                        tracing::warn!(%reason, "an undeclared action was asked for");
+                        let outcome: Result<Option<adam_plugin::HookAction>, String> =
+                            ctx.step(&id, || async { Ok::<_, String>(None) }).await?;
+                        let _ = outcome;
+                        Ok(())
+                    }
+                    Some(plugin) => {
+                        let cx = adam_plugin::HookCtx {
+                            run: ctx.run_id().to_string(),
+                            root_run: state.root_run.unwrap_or_else(|| ctx.run_id()).to_string(),
+                            agent: self.name.clone(),
+                            point: "action",
+                            key: format!("action:{turn}:0"),
+                            attempt: 0,
+                            deadline: Duration::from_secs(5),
+                            cancelled: ctx.is_cancelled(),
+                        };
+                        let id = format!("action:{turn}:0");
+                        let action = adam_plugin::HookAction::Declared {
+                            name: name.clone(),
+                            version: 1,
+                        };
+                        let plugin = plugin.clone();
+                        let plugin_name = plugin.name().to_owned();
+                        let outcome: Result<adam_plugin::ActionOutcome, String> = ctx
+                            .step(&id, move || async move {
+                                let result = plugin.perform(&cx, &action).await;
+                                Ok(adam_plugin::ActionOutcome::from(result)
+                                    .with_plugin(plugin_name.clone()))
+                            })
+                            .await?;
+                        let outcome = match outcome {
+                            Ok(o) => o,
+                            Err(reason) => {
+                                let plugin_name = name.clone();
+                                return Err(AgentError::permanent(format!(
+                                    "the action `{plugin_name}` failed: {reason}"
+                                )));
+                            }
+                        };
+                        if let Some(error) = outcome.into_error() {
+                            // An error class decides retry (loop's policy), as the rest of the
+                            // loop does. `Invalid` ends the run for good; `Transient` lets the
+                            // runtime try again.
+                            return Err(AgentError::permanent(format!(
+                                "the action `{name}` failed in plugin `{}`: {}",
+                                error.plugin, error.reason
+                            )));
+                        }
+                        Ok(())
+                    }
+                }
+            }
+            // A new variant the loop does not know: an action a build that knew about it asked for,
+            // and the loop cannot perform it. The step records the miss and the run goes on (a
+            // host that adds a variant must also add an arm here).
+            _ => {
+                tracing::warn!(
+                    "an action the loop does not know was asked for; the loop did not perform it"
+                );
+                Ok(())
+            }
+        }
     }
 
     /// How many of the owed calls, from the first, run together as one segment: `1` when the first
@@ -5416,6 +7008,7 @@ impl LlmAgent {
                 kept_left: MAX_RUN_KEPT_BYTES.saturating_sub(state.kept_bytes()),
                 images: self.image_gate(state),
                 task: state.task().map(Arc::from),
+                skills: skills_of(state),
                 loaded: Arc::from(state.loaded.clone()),
                 removed_tools: Arc::from(state.removed_tools.clone()),
                 narrowing: Arc::new(narrowing_of(
@@ -5566,6 +7159,7 @@ impl LlmAgent {
                 reported,
                 pinned,
                 kept_images,
+                action: _,
             } = result
             else {
                 return Err(AgentError::permanent(
@@ -5591,7 +7185,7 @@ impl LlmAgent {
                 state.note_reported(&reported);
                 Self::count_rounds(ctx, state, false).await?;
             }
-            state.messages.push(message);
+            Arc::make_mut(&mut state.messages).push(message);
             add_artifact_refs(&mut state.artifacts, artifacts);
             state.pending_calls.remove(0);
         }
@@ -5956,6 +7550,7 @@ impl LlmAgent {
             kept_left,
             images,
             task,
+            skills,
             loaded,
             removed_tools,
             narrowing,
@@ -5969,6 +7564,7 @@ impl LlmAgent {
             .tool_ctx(ctx, context, root, notes, &call.id, &call.name)
             .with_note(note.cloned())
             .with_task(task.clone())
+            .with_skills(skills)
             .with_loaded(Arc::clone(&loaded))
             .with_removed_tools(Arc::clone(&removed_tools))
             .with_files_left((MAX_RUN_FILE_BYTES as u64).saturating_sub(files_used))
@@ -6002,7 +7598,7 @@ impl LlmAgent {
             narrowing,
             // What the call reported as sandbox usage rides in its result, which the step journals; a
             // call that ends in an error has no result to carry it, and leaves it here.
-            unjournaled: Arc::new(Mutex::new(SandboxUsage::new())),
+            unjournaled: Arc::new(Cell::new(SandboxUsage::new())),
             approvable,
         }
     }
@@ -6063,6 +7659,7 @@ impl LlmAgent {
                 ));
             }
             let mut hooks_run: Vec<HookDecision> = Vec::new();
+            let mut step_action: Option<adam_plugin::HookAction> = None;
             let args = match approved {
                 // Approved: the arguments the asking step recorded, and no hook asked again.
                 Some(args) => args,
@@ -6077,6 +7674,7 @@ impl LlmAgent {
                         (own.as_ref(), &sources),
                         approvable,
                         &mut hooks_run,
+                        &mut step_action,
                     )?;
                     if let Some(refusal) = refusal {
                         return Ok(refusal);
@@ -6139,7 +7737,14 @@ impl LlmAgent {
             // a tool printed is stored and shown as U+FFFD, before either (ADR 0051).
             let answered =
                 with_reported_sandbox(&tool_ctx, &unjournaled, called).map(ToolOutput::sanitized);
-            let output = decide_after(&hooks, &name, &args, answered, &mut hooks_run);
+            let output = decide_after(
+                &hooks,
+                &name,
+                &args,
+                answered,
+                &mut hooks_run,
+                &mut step_action,
+            );
             // What the call emitted is recorded with its result, so delivery reads the record.
             let events = tool_ctx.emitted_events();
             output.map(|output| HookedOutput {
@@ -6148,6 +7753,7 @@ impl LlmAgent {
                 args: rewritten.then_some(args),
                 events,
                 approval: None,
+                action: step_action,
             })
         }
         .boxed()
@@ -6276,7 +7882,7 @@ impl LlmAgent {
         notes: &[ToolNote],
         call: &ToolCall,
         outcome: Result<HookedOutput, ToolError>,
-        unjournaled: &Mutex<SandboxUsage>,
+        unjournaled: &Cell<SandboxUsage>,
         files_used: u64,
         live: Option<Live>,
         unattended: bool,
@@ -6338,10 +7944,7 @@ impl LlmAgent {
             Ok(hooked) => hooked.output.sandbox.clone(),
             // Tried again: only the try that is kept counts.
             Err(ToolError::Transient(_) | ToolError::Retryable { .. }) => SandboxUsage::new(),
-            Err(_) => unjournaled
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone(),
+            Err(_) => unjournaled.get(),
         };
         let answered = match outcome {
             // A hook asked a person to approve the call (ADR 0050, decision 12, slice H8). A call
@@ -6418,6 +8021,7 @@ impl LlmAgent {
                     reported,
                     pinned,
                     kept_images,
+                    action: hooked.action,
                 }
             }
             Err(ToolError::Permanent(reason)) => {
@@ -7009,7 +8613,7 @@ impl LlmAgent {
         context: Option<&Arc<Map<String, Value>>>,
     ) -> Result<Option<StepState>, AgentError> {
         let owed = |state: &mut Conversation, message: Message| {
-            state.messages.push(message);
+            Arc::make_mut(&mut state.messages).push(message);
             if state
                 .pending_calls
                 .first()
@@ -7321,11 +8925,38 @@ fn workspace_run_of(state: &Conversation) -> Option<RunId> {
     state.session.as_ref().and_then(|header| header.workspace)
 }
 
+/// The skills the run's session lists ([`adam_runtime::SessionConfig::skills`]), for the skills
+/// tools to refuse one outside it; `None` when the session names none, so the folder's whole
+/// selection stands.
+fn skills_of(state: &Conversation) -> Option<Arc<[String]>> {
+    state
+        .config()
+        .and_then(|config| config.skills.as_deref())
+        .map(|names| Arc::from(names.to_vec()))
+}
+
+/// Put the file references of `payload` on the last user message of `conversation`: the message the
+/// run starts with, or the one that continues another run.
+fn attach_to_last_user(conversation: &mut Conversation, payload: &Value) {
+    let files = crate::files::parse_inbound_files(payload);
+    if files.is_empty() {
+        return;
+    }
+    if let Some(message) = Arc::make_mut(&mut conversation.messages)
+        .iter_mut()
+        .rev()
+        .find(|message| matches!(message, Message::User { .. }))
+    {
+        crate::files::attach_files(message, files);
+    }
+}
+
 /// The first user message of a run, as a fresh [`Conversation`]. Shared by
 /// [`LlmAgent::init`] and [`LlmStarter::init`], so they cannot drift apart.
-fn start_conversation(input: Inbound) -> Result<Conversation, AgentError> {
+pub(crate) fn start_conversation(input: Inbound) -> Result<Conversation, AgentError> {
     let text = start_text(&input)?;
     let mut conversation = Conversation::new(text);
+    attach_to_last_user(&mut conversation, &input.payload);
     conversation.pending_images = parse_inbound_images(&input.payload);
     conversation.root_run = parse_root_run(&input.payload);
     conversation.model_run = parse_model_run(&input.payload);
@@ -7407,17 +9038,27 @@ fn ask_message(
         hooks.message_received(&mut message)
     };
     Ok(match decided {
+        // No plugin decided: the message goes on, possibly rewritten.
         Ok(None) => MessageDecision {
             text: (text != original).then_some(text),
             hook: None,
+            action: None,
         },
         Ok(Some(decided)) => {
             let plugin = decided.plugin;
             match decided.verdict {
-                // An action has nothing to perform yet (slice H1d): the message goes on as allowed.
-                Decision::Continue | Decision::Act(_) => MessageDecision {
+                Decision::Continue => MessageDecision {
                     text: (text != original).then_some(text),
                     hook: None,
+                    action: None,
+                },
+                // An action is a decision (slice H1d): the message goes on as allowed (possibly
+                // rewritten), and the action is recorded here so the loop performs it as its own
+                // journaled step after this one.
+                Decision::Act(action) => MessageDecision {
+                    text: (text != original).then_some(text),
+                    hook: None,
+                    action: Some(action),
                 },
                 Decision::Deny(reason) => MessageDecision {
                     text: None,
@@ -7429,6 +9070,7 @@ fn ask_message(
                         )
                         .by(plugin),
                     ),
+                    action: None,
                 },
                 Decision::Stop(reason) => MessageDecision {
                     text: None,
@@ -7440,6 +9082,7 @@ fn ask_message(
                         )
                         .by(plugin),
                     ),
+                    action: None,
                 },
                 // The point allows, rewrites or refuses: an ask is a verdict this point does not
                 // have, so it is a failure of the hook and the message does not go through.
@@ -7473,6 +9116,7 @@ fn refuse_at_message(plugin: &str, reason: &str) -> MessageDecision {
             )
             .by(plugin),
         ),
+        action: None,
     }
 }
 
@@ -7561,8 +9205,7 @@ fn last_user_text(state: &Conversation) -> Option<String> {
 /// Replace the text of the last user message, keeping its images: what a rewritten start message
 /// becomes in the history.
 fn rewrite_last_user(state: &mut Conversation, text: &str) {
-    if let Some(message) = state
-        .messages
+    if let Some(message) = Arc::make_mut(&mut state.messages)
         .iter_mut()
         .rev()
         .find(|message| matches!(message, Message::User { .. }))
@@ -7604,7 +9247,7 @@ fn continue_conversation(
             .cloned();
         let session = parse_session(&input.payload).or_else(|| prior.session.clone());
         let mut conversation = Conversation {
-            messages: last.into_iter().collect(),
+            messages: last.into_iter().collect::<Vec<_>>().into(),
             continued_from: Some(prior_run),
             context: prior.context.clone(),
             plan: prior.plan.clone(),
@@ -7614,13 +9257,13 @@ fn continue_conversation(
             ..Conversation::default()
         };
         // The carried answer was signed under the run it came from; this run signs it again.
-        crate::signing::unsign_from(&mut conversation.messages, 0);
+        crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages).as_mut_slice(), 0);
         return Ok(conversation);
     }
     // A round that only edits its session has no message either: it carries the header, which
     // already says what the session runs with, and nothing else ([ADR 0054], decision 11).
     //
-    // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     if asks_to_edit(&input.payload) {
         let session = parse_session(&input.payload).or_else(|| prior.session.clone());
         return Ok(Conversation {
@@ -7635,10 +9278,11 @@ fn continue_conversation(
     }
     let text = start_text(input)?;
     let mut conversation = prior.continued(text, prior_run);
+    attach_to_last_user(&mut conversation, &input.payload);
     // A carried row was signed under the run it came from, at its place in that run's chain. The
     // runtime verified it there before handing it over (`prior_state`); this run signs every row
     // again at its first commit, under its own id (ADR 0068 decision 5).
-    crate::signing::unsign_from(&mut conversation.messages, 0);
+    crate::signing::unsign_from(Arc::make_mut(&mut conversation.messages).as_mut_slice(), 0);
     conversation.pending_images = parse_inbound_images(&input.payload);
     // A round of a session works for the run that started it, as the first one did, and says what
     // the session is.
@@ -7774,6 +9418,7 @@ fn decide_before(
     (own, sources): (Option<&DynTool>, &[DynToolSource]),
     approvable: bool,
     recorded: &mut Vec<HookDecision>,
+    action: &mut Option<adam_plugin::HookAction>,
 ) -> Result<Option<HookedOutput>, ToolError> {
     if hooks.is_empty() {
         return Ok(None);
@@ -7801,7 +9446,10 @@ fn decide_before(
              schedule of the turn was not made from: the call is not run"
         )
     };
-    let mut refuse = |verdict: &str, reason: String, plugin: Option<&str>| {
+    let mut refuse = |verdict: &str,
+                      reason: String,
+                      plugin: Option<&str>,
+                      action: Option<&adam_plugin::HookAction>| {
         let decision = match plugin {
             Some(plugin) => {
                 HookDecision::new(HookDecision::TOOL_BEFORE, verdict, Some(&reason)).by(plugin)
@@ -7815,20 +9463,49 @@ fn decide_before(
             args: None,
             events: Vec::new(),
             approval: None,
+            action: action.cloned(),
         }
     };
     match verdict {
-        // An action has nothing to perform yet (slice H1d): the call runs as if it continued.
-        Ok(Decision::Continue | Decision::Act(_)) => {
+        // An action is a decision: the call still runs (the action is performed as the loop's own
+        // step after this one), and the action is recorded here for the journal.
+        Ok(Decision::Continue) => {
             if !changes_access(args) {
                 return Ok(None);
             }
-            Ok(Some(refuse(HookDecision::FAILED, changed_access(), None)))
+            Ok(Some(refuse(
+                HookDecision::FAILED,
+                changed_access(),
+                None,
+                action.as_ref(),
+            )))
         }
-        Ok(Decision::Deny(reason)) => Ok(Some(refuse(HookDecision::DENY, reason, None))),
+        Ok(Decision::Act(asked)) => {
+            *action = Some(asked);
+            if !changes_access(args) {
+                return Ok(None);
+            }
+            Ok(Some(refuse(
+                HookDecision::FAILED,
+                changed_access(),
+                None,
+                action.as_ref(),
+            )))
+        }
+        Ok(Decision::Deny(reason)) => Ok(Some(refuse(
+            HookDecision::DENY,
+            reason,
+            None,
+            action.as_ref(),
+        ))),
         Ok(Decision::Ask(question)) => {
             if changes_access(args) {
-                return Ok(Some(refuse(HookDecision::FAILED, changed_access(), None)));
+                return Ok(Some(refuse(
+                    HookDecision::FAILED,
+                    changed_access(),
+                    None,
+                    action.as_ref(),
+                )));
             }
             // Nobody can answer this run (ADR 0045 decision 9): the ask is read as a denial.
             if !approvable {
@@ -7836,6 +9513,7 @@ fn decide_before(
                     HookDecision::DENY,
                     format!("{NOT_APPROVABLE}. The question was: {question}"),
                     None,
+                    action.as_ref(),
                 )));
             }
             // The run parks for the person's approval (slice H8). The output is what a build that
@@ -7851,14 +9529,21 @@ fn decide_before(
                 args: (*args != call.arguments).then(|| args.clone()),
                 events: Vec::new(),
                 approval: Some(question),
+                action: action.as_ref().cloned(),
             }))
         }
-        Ok(Decision::Stop(reason)) => Ok(Some(refuse(HookDecision::STOP, reason, None))),
+        Ok(Decision::Stop(reason)) => Ok(Some(refuse(
+            HookDecision::STOP,
+            reason,
+            None,
+            action.as_ref(),
+        ))),
         Err(error) if error.is_retryable() => Err(ToolError::Transient(error.to_string())),
         Err(error) => Ok(Some(refuse(
             HookDecision::FAILED,
             format!("the hook `{}` failed: {}", error.plugin, error.reason),
             Some(&error.plugin),
+            action.as_ref(),
         ))),
     }
 }
@@ -7871,12 +9556,17 @@ fn decide_before(
 /// recorded as a failure and the result becomes an error, so nothing a hook was meant to hold back
 /// reaches the model. A hook that fails does the same, except that a retryable failure is the step's
 /// own, and the call runs again (at-least-once, as for any step that is not yet recorded).
+///
+/// An action is a decision with something to perform beyond the verdict (slice H1d): the answer
+/// goes on as rewritten, and the action is recorded in `action` so the loop performs it as its own
+/// journaled step after this one.
 fn decide_after(
     hooks: &HookSet,
     tool: &str,
     args: &Value,
     answered: Result<ToolOutput, ToolError>,
     recorded: &mut Vec<HookDecision>,
+    action: &mut Option<adam_plugin::HookAction>,
 ) -> Result<ToolOutput, ToolError> {
     let mut output = answered?;
     if hooks.is_empty() {
@@ -7908,8 +9598,14 @@ fn decide_after(
         refused.sanitized()
     };
     match verdict {
-        // An action has nothing to perform yet (slice H1d): the answer goes on as rewritten.
-        Ok(Decision::Continue | Decision::Act(_)) => {
+        Ok(Decision::Continue) => {
+            output.content = text;
+            Ok(output.sanitized())
+        }
+        Ok(Decision::Act(asked)) => {
+            // An action is recorded beside the verdict: the answer goes on as rewritten, and the
+            // action is performed as the loop's own step after this one.
+            *action = Some(asked);
             output.content = text;
             Ok(output.sanitized())
         }
@@ -7935,7 +9631,7 @@ fn decide_after(
 /// returned one, which the step journals, and else in `unjournaled`.
 fn with_reported_sandbox(
     tool_ctx: &ToolCtx,
-    unjournaled: &Mutex<SandboxUsage>,
+    unjournaled: &Cell<SandboxUsage>,
     result: Result<ToolOutput, ToolError>,
 ) -> Result<ToolOutput, ToolError> {
     let reported = tool_ctx.reported_sandbox();
@@ -7945,10 +9641,7 @@ fn with_reported_sandbox(
             Ok(output)
         }
         Err(error) => {
-            unjournaled
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .merge(&reported);
+            unjournaled.with(|state| state.merge(&reported));
             Err(error)
         }
     }
@@ -7982,6 +9675,7 @@ impl ToolResult {
             reported: Vec::new(),
             pinned: false,
             kept_images: Vec::new(),
+            action: None,
         }
     }
 }
@@ -8013,6 +9707,10 @@ enum ToolResult {
         /// The bytes of the images the result returns, for the run to keep in its own state (only
         /// when the agent has no image store), from a result that is not an error.
         kept_images: Vec<KeptImage>,
+        /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), when one was
+        /// recorded in the call's step. The loop performs it as its own journaled step after this
+        /// one. Absent when no hook asked for one.
+        action: Option<adam_plugin::HookAction>,
     },
     NeedsInput {
         question: String,
@@ -8470,7 +10168,7 @@ impl LlmAgent {
             keys,
             ctx.run_id(),
             ctx.conversation_id(),
-            &mut state.messages,
+            Arc::make_mut(&mut state.messages).as_mut_slice(),
         )
         .await
         .map_err(|e| AgentError::from_classified("signing the turns of a step failed", e))?;
@@ -8488,7 +10186,7 @@ impl LlmAgent {
         // decision 11). It is decided **before** a message that arrived can reopen the run: it
         // would read nothing, and asking for the reopen again on every commit would not end.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         if state.session.as_ref().is_some_and(|h| h.editing) {
             let output = json!({ "text": "", "artifacts": [], "edited": true });
             self.forget_chars(ctx.run_id());
@@ -8657,26 +10355,27 @@ impl LlmAgent {
             Compacted::No => {}
         }
         let mut counted = {
-            let mut totals = self
-                .run_chars
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            totals.begin(
-                run,
-                state.turns,
-                state.shortenings.len(),
-                state.compactions.len(),
-            )
+            self.run_chars.with(|totals| {
+                totals.begin(
+                    run,
+                    state.turns,
+                    state.shortenings.len(),
+                    state.compactions.len(),
+                )
+            })
         };
         if let Some(shortened) = record_shortenings_from(
-            &mut state.messages,
+            Arc::make_mut(&mut state.messages).as_mut_slice(),
             self.limits.max_history_tokens,
             &output_id_of,
             &mut counted,
         ) {
             // A shortened row's bytes changed, and every later row's `prv` with it: their turn
             // signatures no longer hold, and the commit signs them again (ADR 0068).
-            crate::signing::unsign_from(&mut state.messages, shortened.first);
+            crate::signing::unsign_from(
+                Arc::make_mut(&mut state.messages).as_mut_slice(),
+                shortened.first,
+            );
             state.shortenings.push(state.turns);
             // Counted in the run's usage, which the task carries (ADR 0090): a deployment sees
             // what moved the cached prompt prefix.
@@ -8694,16 +10393,14 @@ impl LlmAgent {
             state.drop_unnamed_images();
         }
         {
-            let mut totals = self
-                .run_chars
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            totals.end(
-                run,
-                counted,
-                state.shortenings.len(),
-                state.compactions.len(),
-            );
+            self.run_chars.with(|totals| {
+                totals.end(
+                    run,
+                    counted,
+                    state.shortenings.len(),
+                    state.compactions.len(),
+                );
+            })
         }
         let (finished, inbox): (Vec<_>, Vec<_>) = inbox
             .into_iter()
@@ -8730,7 +10427,7 @@ impl LlmAgent {
         // the next round. A round that ended before reading one leaves it in its inbox, where a
         // reader of the session finds it.
         //
-        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+        // [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
         let (edits, inbox): (Vec<_>, Vec<_>) =
             inbox.into_iter().partition(|i| i.kind == SESSION_EDIT_KIND);
         for edit in &edits {
@@ -8760,7 +10457,10 @@ impl LlmAgent {
             })
             .collect();
         let asked = match &state.pending_wait {
-            Some(PendingWait::Question(q)) => Some((q.tool.clone(), q.call_id.clone())),
+            // A switch's question has no tool step to end.
+            Some(PendingWait::Question(q)) if q.tool != MODEL_SWITCH_TOOL => {
+                Some((q.tool.clone(), q.call_id.clone()))
+            }
             _ => None,
         };
         // A message that arrived is decided before its images are admitted (ADR 0050, slice H1b):
@@ -8793,6 +10493,56 @@ impl LlmAgent {
         // A copy of a message the run has read, delivered again while this step runs, is not a
         // reason for another turn.
         ctx.read_already(&state.read_ids);
+        // The person answered a switch of model, gateway or wire (ADR 0097): the decision is a
+        // journaled step of its own, so a replay reads it and says nothing twice. A refusal the run
+        // cannot honour (the old binding is not served here any more) ends the run.
+        for decided in &absorbed.switches {
+            let emitter = ctx.emitter();
+            let told = decided.clone();
+            let _: Result<SwitchRecord, String> = ctx
+                .step(&format!("{}:decided", decided.id), move || async move {
+                    let (state_of, detail) = match told.decision {
+                        SwitchDecision::Confirmed => (
+                            StepState::Completed,
+                            format!("Switched to `{}`", told.to.model),
+                        ),
+                        _ => (
+                            StepState::Failed,
+                            match &told.keep {
+                                Some(keep) => format!("Not switched: staying on `{keep}`"),
+                                None => format!(
+                                    "Not switched: `{}` is not served here any more",
+                                    told.from.model
+                                ),
+                            },
+                        ),
+                    };
+                    emitter
+                        .emit(RunEvent::Step(
+                            StepEvent::new(
+                                told.id.clone(),
+                                StepKind::Tool,
+                                "Switching model",
+                                state_of,
+                            )
+                            .with_icon(StepIcon::Think)
+                            .with_detail(detail),
+                        ))
+                        .await;
+                    Ok(told)
+                })
+                .await?;
+            if decided.decision == SwitchDecision::Declined && decided.keep.is_none() {
+                self.forget_chars(ctx.run_id());
+                return Ok(Transition::Fail {
+                    state,
+                    error: format!(
+                        "the person declined the switch to `{}`, and the previous model `{}` is not served here any more",
+                        decided.to.model, decided.from.model
+                    ),
+                });
+            }
+        }
         // The person answered an approval (ADR 0050, slice H8): observers are told, keyed by the
         // message that answered, so a replay of this transition tells them again with the same key.
         for answer in &absorbed.approvals {
@@ -8931,8 +10681,8 @@ impl LlmAgent {
         // task's, with the session as the task).
         if let Some(PendingWait::Session(wait)) = state.pending_wait.clone() {
             let looking = PendingRemote {
-                call_id: wait.call_id,
-                tool: wait.tool,
+                call_id: wait.call_id.clone(),
+                tool: wait.tool.clone(),
                 task: wait.session.to_string(),
                 deadline: None,
             };
@@ -8950,7 +10700,22 @@ impl LlmAgent {
                     .await;
                 }
                 None => {
-                    let wake_at = Some(self.next_poll(ctx));
+                    // A start that waits waits on round 1, a child this call started: its park on
+                    // the model is carried up as a child run's is (ADR 0067 decision 5), so the
+                    // one-shot call of a subagent (ADR 0089 slice C4) waits as it did when it was
+                    // a tool of its own. A read that waits may be on a round of another run: it
+                    // keeps its look.
+                    let waking = absorbed
+                        .read
+                        .as_deref()
+                        .or_else(|| resumes.first().map(|i| i.id.as_str()));
+                    let until_woken = if wait.tool == crate::SUBAGENT_START {
+                        self.carry_round_park(ctx, &mut state, wait.session, waking)
+                            .await?
+                    } else {
+                        false
+                    };
+                    let wake_at = (!until_woken).then(|| self.next_poll(ctx));
                     return Ok(Transition::Park { state, wake_at });
                 }
             }
@@ -8960,11 +10725,15 @@ impl LlmAgent {
         // otherwise this step is a fresh model turn.
         let mut flow = Flow::Next;
         let mut early: Option<Early<'_>> = None;
+        let mut turn_action: Option<adam_plugin::HookAction> = None;
         if state.pending_calls.is_empty() {
-            state.messages.append(&mut state.deferred);
-            let (next, batch) = self.model_turn(ctx, &mut state, context.as_ref()).await?;
+            Arc::make_mut(&mut state.messages).append(&mut state.deferred);
+            let (next, batch, action) = self
+                .model_turn_boxed(ctx, &mut state, context.as_ref())
+                .await?;
             flow = next;
             early = batch;
+            turn_action = action;
             // A call that starts, sends to or closes a session has an effect no failed try can undo:
             // the turn and its calls are committed first, so a retry never asks the model again
             // (new call ids, so a second session) and the call runs under the id the history holds.
@@ -8974,12 +10743,42 @@ impl LlmAgent {
                 if let Some(mut batch) = early.take() {
                     batch.settle().await;
                 }
+                if let Some(action) = turn_action.take() {
+                    let turn = state.turns;
+                    self.apply_requested_action(ctx, &mut state, action, turn)
+                        .await?;
+                }
                 return Ok(Transition::Continue(state));
             }
         }
         if matches!(flow, Flow::Next) {
             flow = self
-                .run_pending(ctx, &mut state, &notices, context.as_ref(), &mut early)
+                .run_pending_boxed(ctx, &mut state, &notices, context.as_ref(), &mut early)
+                .await?;
+        }
+        self.step_closed(ctx, state, flow, early, turn_action).await
+    }
+
+    /// What ends a step after its turn and its calls: the action a hook asked for, the calls that
+    /// went unused, the answer a tool handed over, and the transition the turn's flow decides. It is
+    /// its own function so that the frame of [`LlmAgent::step_unsigned`], which the model is called
+    /// under, holds no stack slot of what comes after (see [`LlmAgent::model_turn_boxed`]).
+    async fn step_closed<'s>(
+        &'s self,
+        ctx: &mut Ctx,
+        mut state: Conversation,
+        flow: Flow,
+        early: Option<Early<'s>>,
+        mut turn_action: Option<adam_plugin::HookAction>,
+    ) -> Result<Transition<Conversation>, AgentError> {
+        // A deciding hook asked for an action during the model's turn or a tool call (ADR 0050,
+        // decision 11, slice H1d): the loop performs it as its own journaled step after this one.
+        // `Compact` becomes the next transition's `compact:<n>:<turn>` (within ADR 0044's bound),
+        // a declared action becomes `action:<turn>:<i>` with the plugin's `perform`. Recorded
+        // in the step, never asked again on a replay.
+        if let Some(action) = turn_action.take() {
+            let turn = state.turns;
+            self.apply_requested_action(ctx, &mut state, action, turn)
                 .await?;
         }
         // Whatever the turn did not use (a limit answered its calls, a barrier came first, a stream
@@ -9023,7 +10822,7 @@ impl LlmAgent {
                         return Ok(Transition::Done { state, output });
                     }
                     state.announced_final = false;
-                    state.messages.append(&mut state.deferred);
+                    Arc::make_mut(&mut state.messages).append(&mut state.deferred);
                 }
                 Transition::Continue(state)
             }
@@ -9087,13 +10886,38 @@ impl Agent for LlmAgent {
         Conversation::join(head, rows)
     }
 
+    /// A cancelled run cancels the provider job it waits on, so nobody pays for an answer nobody
+    /// will read ([ADR 0098] slice D3). Best effort, as the hook is: a failure is logged.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    async fn on_cancelled(&self, run: RunId, state: Value) {
+        let Some(job) = state
+            .get("model_job")
+            .and_then(|v| serde_json::from_value::<ModelJob>(v.clone()).ok())
+        else {
+            return;
+        };
+        let Some(jobs) = self.model.jobs() else {
+            tracing::warn!(%run, id = %job.id, "a cancelled run waits on a provider job, and this client offers no jobs to cancel it");
+            return;
+        };
+        match jobs.cancel(&job.id, &job.scope).await {
+            Ok(()) => {
+                tracing::info!(%run, id = %job.id, "the cancelled run's provider job is cancelled")
+            }
+            Err(error) => {
+                tracing::warn!(%run, id = %job.id, %error, "cancelling the provider job of a cancelled run failed");
+            }
+        }
+    }
+
     #[tracing::instrument(skip_all, fields(run = %ctx.run_id(), agent = %self.name))]
     async fn step(
         &self,
         ctx: &mut Ctx,
         state: Conversation,
     ) -> Result<Transition<Conversation>, AgentError> {
-        let transition = self.step_unsigned(ctx, state).await?;
+        let transition = self.step_unsigned_boxed(ctx, state).await?;
         self.sign_transition(ctx, transition).await
     }
 }
@@ -9346,6 +11170,11 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
+            fixed_system: None,
+            words: None,
+            action: None,
             request: None,
         };
         let json = serde_json::to_value(&streamed).unwrap();
@@ -9374,6 +11203,11 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
+            fixed_system: None,
+            words: None,
+            action: None,
             request: None,
         };
         assert_eq!(serde_json::to_value(&plain).unwrap(), bare);
@@ -9394,6 +11228,11 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
+            fixed_system: None,
+            words: None,
+            action: None,
             request: None,
         };
         let json = serde_json::to_value(&noted).unwrap();
@@ -9421,6 +11260,11 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
+            fixed_system: None,
+            words: None,
+            action: None,
             request: None,
         };
         let json = serde_json::to_value(&reported).unwrap();
@@ -9452,6 +11296,11 @@ mod failure_tests {
             loaders: None,
             task_loaded: Vec::new(),
             grew: false,
+            fixed: None,
+            added: Vec::new(),
+            fixed_system: None,
+            words: None,
+            action: None,
             request: None,
         };
         let json = serde_json::to_value(&told).unwrap();
@@ -9564,15 +11413,12 @@ mod admission_tests {
     /// asked for and under which conversation.
     #[derive(Default)]
     struct Recorder {
-        asks: Mutex<Vec<(Pool, String, u32)>>,
+        asks: Cell<Vec<(Pool, String, u32)>>,
     }
 
     impl Recorder {
         fn asks(&self) -> Vec<(Pool, String, u32)> {
-            self.asks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.asks.get()
         }
     }
 
@@ -9581,9 +11427,7 @@ mod admission_tests {
         async fn admit(&self, ask: Ask) -> Result<Permit, Refused> {
             let conversation = ask.conversation.as_str().to_owned();
             self.asks
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push((ask.pool, conversation, ask.units));
+                .with(|state| state.push((ask.pool, conversation, ask.units)));
             Ok(Permit::new(ask.pool, ask.conversation, ask.units, || {}))
         }
 
@@ -9759,7 +11603,7 @@ mod compaction_gate_tests {
     fn history(turns: usize, size: usize) -> Conversation {
         let mut state = Conversation::new("task");
         for n in 0..turns {
-            state.messages.push(Message::Assistant {
+            Arc::make_mut(&mut state.messages).push(Message::Assistant {
                 extra_content: None,
                 content: vec![],
                 tool_calls: vec![adam_model::ToolCall {
@@ -9771,8 +11615,7 @@ mod compaction_gate_tests {
                 reasoning: None,
                 provider: None,
             });
-            state
-                .messages
+            Arc::make_mut(&mut state.messages)
                 .push(Message::tool_result(format!("c{n}"), "x".repeat(size)));
         }
         state.turns = u32::try_from(turns).unwrap();
@@ -9930,6 +11773,59 @@ mod session_instructions_tests {
             Some("You are the coder.".into())
         );
     }
+
+    /// A fixed catalog, for the composition: the folder's own selection, or a session's names.
+    struct Fixed;
+
+    impl crate::catalog::SkillCatalog for Fixed {
+        fn section(&self, selected: Option<&[String]>) -> String {
+            match selected {
+                None => "catalog: alpha, beta".to_owned(),
+                Some(names) => format!("catalog: {}", names.join(", ")),
+            }
+        }
+    }
+
+    /// The prompt is `system_prompt`'s: the folder's text, the catalog for the session's `skills`,
+    /// the tail, then the session's `instructions` under their heading (ADR 0054, slice 7). A
+    /// root names no selection, so its prompt is the whole folder's; a narrowed session changes
+    /// only the catalog, and the folder's part stays first (ADR 0044's prefix).
+    ///
+    /// [ADR 0044]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0044-paged-tools-a-stable-prompt-prefix-a-plan-skills-commands-and-project-context.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    #[test]
+    fn a_sessions_skills_narrow_the_catalog_and_the_text_follows_it() {
+        let model: DynModel = Arc::new(adam_model::MockModel::new());
+        let agent = LlmAgent::builder("a", model, "m")
+            .instructions("You are the coder.")
+            .skill_catalog(Fixed)
+            .prompt_tail("Child sessions guide.")
+            .build();
+        let root = agent.system_for(None).expect("a prompt");
+        assert!(root.starts_with("You are the coder."), "{root}");
+        assert!(root.contains("catalog: alpha, beta"), "{root}");
+        assert!(root.ends_with("Child sessions guide."), "{root}");
+        let config = adam_runtime::SessionConfig::from_value(serde_json::json!({
+            "skills": ["alpha"],
+            "instructions": "Answer in one paragraph."
+        }))
+        .expect("a config");
+        let out = agent.system_for(Some(&config)).expect("a prompt");
+        // ADR 0044's prefix: everything the root's prompt holds before the catalog is the
+        // session's too, unchanged, and only the catalog differs after it.
+        let before_catalog = root
+            .split("catalog:")
+            .next()
+            .expect("the root has a catalog");
+        assert!(out.starts_with(before_catalog), "{out}");
+        assert!(out.contains("catalog: alpha\n"), "{out}");
+        assert!(!out.contains("beta"), "{out}");
+        assert!(out.ends_with("Answer in one paragraph."), "{out}");
+        assert!(
+            out.contains("Instructions from the parent agent or the person"),
+            "{out}"
+        );
+    }
 }
 
 /// The spans of a model call and a tool call ([ANR-1346]): their fields, and what is never one.
@@ -9938,19 +11834,17 @@ mod session_instructions_tests {
 #[cfg(test)]
 mod call_span_tests {
     use super::{model_span, tool_span};
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
     use tracing_subscriber::fmt::MakeWriter;
 
     /// A writer the test reads back: what the subscriber rendered.
     #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    struct Captured(Arc<Cell<Vec<u8>>>);
 
     impl std::io::Write for Captured {
         fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .extend_from_slice(buf);
+            self.0.with(|state| state.extend_from_slice(buf));
             Ok(buf.len())
         }
 
@@ -9983,11 +11877,7 @@ mod call_span_tests {
         tracing::subscriber::with_default(subscriber, || {
             make().in_scope(|| {});
         });
-        let bytes = sink
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let bytes = sink.0.get();
         String::from_utf8(bytes).expect("utf-8")
     }
 

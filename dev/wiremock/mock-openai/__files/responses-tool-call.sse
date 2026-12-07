@@ -1,0 +1,26 @@
+{{#assign 'rid'~}}resp_mock{{randomValue length=12 type='ALPHANUMERIC'}}{{~/assign}}
+{{~#assign 'fc'~}}fc_mock{{randomValue length=8 type='ALPHANUMERIC'}}{{~/assign}}
+{{~#assign 'call'~}}call_mock{{randomValue length=8 type='ALPHANUMERIC'}}{{~/assign}}
+{{~#assign 'model'~}}{{{toJson (jsonPath request.body '$.model' default='mock-model')}}}{{~/assign}}
+{{~#assign 'tool'~}}{{{toJson (jsonPath request.body '$.tools[0].name' default='mock_tool')}}}{{~/assign}}
+{{~#assign 'ts'~}}{{now format='unix'}}{{~/assign~}}
+event: response.created
+data: {"type":"response.created","response":{"id":"{{rid}}","object":"response","created_at":{{ts}},"status":"in_progress","model":{{{model}}},"output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"{{fc}}","call_id":"{{call}}","name":{{{tool}}},"arguments":"","status":"in_progress"}}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"{{fc}}","output_index":0,"delta":"{"}
+
+event: response.function_call_arguments.delta
+data: {"type":"response.function_call_arguments.delta","item_id":"{{fc}}","output_index":0,"delta":"}"}
+
+event: response.function_call_arguments.done
+data: {"type":"response.function_call_arguments.done","item_id":"{{fc}}","output_index":0,"arguments":"{}"}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","id":"{{fc}}","call_id":"{{call}}","name":{{{tool}}},"arguments":"{}","status":"completed"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"id":"{{rid}}","object":"response","created_at":{{ts}},"status":"completed","model":{{{model}}},"output":[{"type":"function_call","id":"{{fc}}","call_id":"{{call}}","name":{{{tool}}},"arguments":"{}","status":"completed"}],"usage":{"input_tokens":20,"output_tokens":8,"total_tokens":28}}}

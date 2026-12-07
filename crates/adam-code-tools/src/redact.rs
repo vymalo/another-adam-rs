@@ -15,9 +15,10 @@
 //! Values shorter than [`MIN_SECRET_LEN`] are not registered: replacing every
 //! `a` in the output would destroy it and protect nothing.
 
+use adam_cell::Cell;
 use std::borrow::Cow;
 use std::fmt;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
 use adam_llm_agent::StepIo;
 use aho_corasick::{AhoCorasick, AhoCorasickBuilder, AhoCorasickKind, MatchKind};
@@ -45,7 +46,7 @@ pub const MIN_SECRET_LEN: usize = 4;
 /// The coder's GitHub App keeps the tokens of up to 64 installations (`MAX_CACHED_INSTALLATIONS`
 /// of `adam-workspace`'s feature `github`), and one more of each while a refresh overlaps the old
 /// one: twice that many are remembered here, so no token the credentials can still hold, or hand
-/// out, is forgotten (a test of the coder pins the two together) ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
+/// out, is forgotten (a test of the coder pins the two together) ([ADR 0017](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0017-a-github-app-works-on-every-account-it-is-installed-on.md),
 /// D5). Sixteen, as before, was one live token with room to spare.
 pub const MAX_ADDED: usize = 128;
 
@@ -63,6 +64,11 @@ struct Registered {
     /// once per needle. `None` when the build failed (more needles than the machine can index):
     /// `scrub` then replaces them one at a time.
     automaton: Option<AhoCorasick>,
+    /// Whether [`automaton`] is out of date. [`rebuild`](Registered::rebuild) keeps the needles
+    /// current and leaves the scan structure to the first scrub after it: a token minted while the
+    /// process runs is added once and scrubbed many times, so building on every
+    /// [`add`](Redactor::add) paid the NFA build for values that were never scanned (ANR-1669).
+    automaton_stale: bool,
     /// The length of the longest needle (its base64 and other derived forms included).
     longest: usize,
 }
@@ -88,12 +94,26 @@ impl Registered {
         // replaced whole. A contiguous NFA, never the DFA the builder would pick for a few
         // needles: one secret of 150 KB (its Base64 forms are 200 KB) makes a DFA table hundreds
         // of megabytes and minutes of build, while the NFA stays linear in the needles.
-        self.automaton = AhoCorasickBuilder::new()
-            .match_kind(MatchKind::LeftmostLongest)
-            .kind(Some(AhoCorasickKind::ContiguousNFA))
-            .build(needles.iter().map(String::as_bytes))
-            .ok();
+        // The build itself waits for the first scrub (see `automaton_stale`).
+        self.automaton = None;
+        self.automaton_stale = true;
         self.needles = needles;
+    }
+
+    /// Build the scan structure if a secret was added since the last scrub. `false` when it could
+    /// not be built (more needles than the machine can index): the caller then replaces them one
+    /// at a time, as before.
+    fn scan(&mut self) -> Option<&AhoCorasick> {
+        if self.automaton_stale {
+            let built = AhoCorasickBuilder::new()
+                .match_kind(MatchKind::LeftmostLongest)
+                .kind(Some(AhoCorasickKind::ContiguousNFA))
+                .build(self.needles.iter().map(String::as_bytes))
+                .ok();
+            self.automaton = built;
+            self.automaton_stale = false;
+        }
+        self.automaton.as_ref()
     }
 }
 
@@ -103,12 +123,16 @@ impl Registered {
 /// them, which is how a token minted while the process runs reaches the tools' copies.
 #[derive(Clone, Default)]
 pub struct Redactor {
-    registered: Arc<RwLock<Registered>>,
+    registered: Arc<Cell<Registered>>,
 }
 
 impl fmt::Debug for Redactor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Redactor({} values)", self.read().needles.len())
+        write!(
+            f,
+            "Redactor({} values)",
+            self.registered.read(|state| state.needles.len())
+        )
     }
 }
 
@@ -125,14 +149,19 @@ impl Redactor {
         };
         registered.rebuild();
         Self {
-            registered: Arc::new(RwLock::new(registered)),
+            registered: Arc::new(Cell::new(registered)),
         }
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Registered> {
-        self.registered
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// Build the scan structure if a secret was added since the last scrub. A scrub is where it is
+    /// needed, and a token added between two scrubs never pays for a build of its own (ANR-1669).
+    fn ensure_scan(&self) {
+        if !self.registered.read(|state| state.automaton_stale) {
+            return;
+        }
+        self.registered.with(|known| {
+            known.scan();
+        })
     }
 
     /// Also redact `secret` (and its Base64 forms) from now on, in this redactor and every clone of
@@ -144,29 +173,27 @@ impl Redactor {
         if secret.len() < MIN_SECRET_LEN {
             return;
         }
-        {
-            let known = self.read();
-            if known.fixed.iter().chain(&known.added).any(|s| s == secret) {
-                return;
-            }
-        }
-        let mut registered = self
+        let known_already = self
             .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if registered
-            .fixed
-            .iter()
-            .chain(&registered.added)
-            .any(|s| s == secret)
-        {
+            .read(|known| known.fixed.iter().chain(&known.added).any(|s| s == secret));
+        if known_already {
             return;
         }
-        registered.added.push_back(secret.to_owned());
-        while registered.added.len() > MAX_ADDED {
-            registered.added.pop_front();
-        }
-        registered.rebuild();
+        self.registered.with(|registered| {
+            if registered
+                .fixed
+                .iter()
+                .chain(&registered.added)
+                .any(|s| s == secret)
+            {
+                return;
+            }
+            registered.added.push_back(secret.to_owned());
+            while registered.added.len() > MAX_ADDED {
+                registered.added.pop_front();
+            }
+            registered.rebuild();
+        })
     }
 
     /// Redact `secret` (and its Base64 forms) from now on, **for good**: unlike [`add`](Self::add) it
@@ -175,20 +202,22 @@ impl Redactor {
     /// header reads from the environment). Adding a known value changes nothing; a value too
     /// short to be safe to replace is ignored.
     pub fn add_fixed(&self, secret: &str) {
-        if secret.len() < MIN_SECRET_LEN || self.read().fixed.iter().any(|s| s == secret) {
+        if secret.len() < MIN_SECRET_LEN
+            || self
+                .registered
+                .with(|state| state.fixed.iter().any(|s| s == secret))
+        {
             return;
         }
-        let mut registered = self
-            .registered
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if registered.fixed.iter().any(|s| s == secret) {
-            return;
-        }
-        // It may have been added as a rotating value first: it is fixed now.
-        registered.added.retain(|s| s != secret);
-        registered.fixed.push(secret.to_owned());
-        registered.rebuild();
+        self.registered.with(|registered| {
+            if registered.fixed.iter().any(|s| s == secret) {
+                return;
+            }
+            // It may have been added as a rotating value first: it is fixed now.
+            registered.added.retain(|s| s != secret);
+            registered.fixed.push(secret.to_owned());
+            registered.rebuild();
+        })
     }
 
     /// Register the values of the environment variables `names` (looked up with `lookup`): the
@@ -222,7 +251,7 @@ impl Redactor {
 
     /// The length in bytes of the longest value this redactor replaces, derived forms included.
     pub fn longest(&self) -> usize {
-        self.read().longest
+        self.registered.read(|state| state.longest)
     }
 
     /// How far from the edge of a cut text a secret may still be only half there: the longest value
@@ -239,24 +268,25 @@ impl Redactor {
     /// replaced whole.
     pub fn partial_secret_len(&self, text: &str) -> usize {
         let bytes = text.as_bytes();
-        let known = self.read();
-        let mut best = 0;
-        for needle in &known.needles {
-            let needle = needle.as_bytes();
-            let longest = needle.len().saturating_sub(1).min(bytes.len());
-            for len in (best + 1..=longest).rev() {
-                if bytes.ends_with(&needle[..len]) {
-                    best = len;
-                    break;
+        self.registered.read(|known| {
+            let mut best = 0;
+            for needle in &known.needles {
+                let needle = needle.as_bytes();
+                let longest = needle.len().saturating_sub(1).min(bytes.len());
+                for len in (best + 1..=longest).rev() {
+                    if bytes.ends_with(&needle[..len]) {
+                        best = len;
+                        break;
+                    }
                 }
             }
-        }
-        best
+            best
+        })
     }
 
     /// Whether nothing is registered.
     pub fn is_empty(&self) -> bool {
-        self.read().needles.is_empty()
+        self.registered.read(|state| state.needles.is_empty())
     }
 
     /// `text` with every registered value replaced by [`REDACTED`].
@@ -266,26 +296,28 @@ impl Redactor {
     /// replaced whole. The mark is not scanned again: a value that happens to read like a part of
     /// `[redacted: secret removed, do not reuse]` is not rewritten inside it.
     pub fn scrub<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        let known = self.read();
-        let Some(automaton) = &known.automaton else {
-            // The automaton could not be built: redact one needle at a time, as before.
-            return sequential_scrub(&known.needles, text);
-        };
-        let mut out: Option<String> = None;
-        let mut copied = 0;
-        for found in automaton.find_iter(text.as_bytes()) {
-            let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
-            clean.push_str(&text[copied..found.start()]);
-            clean.push_str(REDACTED);
-            copied = found.end();
-        }
-        match out {
-            Some(mut clean) => {
-                clean.push_str(&text[copied..]);
-                Cow::Owned(clean)
+        self.ensure_scan();
+        self.registered.read(|known| {
+            let Some(automaton) = &known.automaton else {
+                // The automaton could not be built: redact one needle at a time, as before.
+                return sequential_scrub(&known.needles, text);
+            };
+            let mut out: Option<String> = None;
+            let mut copied = 0;
+            for found in automaton.find_iter(text.as_bytes()) {
+                let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                clean.push_str(&text[copied..found.start()]);
+                clean.push_str(REDACTED);
+                copied = found.end();
             }
-            None => Cow::Borrowed(text),
-        }
+            match out {
+                Some(mut clean) => {
+                    clean.push_str(&text[copied..]);
+                    Cow::Owned(clean)
+                }
+                None => Cow::Borrowed(text),
+            }
+        })
     }
 
     /// [`scrub`](Self::scrub) for an owned string: every occurrence, for a message. A failure text,
@@ -314,36 +346,38 @@ impl Redactor {
     /// layer scrubs the result) must not rewrite the mark it wrote, and a registered value that is
     /// a word of the mark (`secret`) would otherwise nest inside it.
     fn scrub_once(&self, text: &str, values_only: bool) -> Option<String> {
-        let known = self.read();
-        let Some(automaton) = &known.automaton else {
-            return match sequential_scrub_values(&known.needles, text, values_only) {
-                Cow::Borrowed(_) => None,
-                Cow::Owned(clean) => Some(clean),
+        self.ensure_scan();
+        self.registered.read(|known| {
+            let Some(automaton) = &known.automaton else {
+                return match sequential_scrub_values(&known.needles, text, values_only) {
+                    Cow::Borrowed(_) => None,
+                    Cow::Owned(clean) => Some(clean),
+                };
             };
-        };
-        let mut out: Option<String> = None;
-        let mut copied = 0;
-        for found in automaton.find_iter(text.as_bytes()) {
-            let len = found.end() - found.start();
-            let word = known
-                .needles
-                .get(found.pattern().as_usize())
-                .is_some_and(|needle| adam_llm_agent::is_ordinary_word(needle));
-            if inside_the_mark(text, found.start())
-                || (values_only
-                    && word
-                    && !adam_llm_agent::is_value_position(text, found.start(), len))
-            {
-                continue;
+            let mut out: Option<String> = None;
+            let mut copied = 0;
+            for found in automaton.find_iter(text.as_bytes()) {
+                let len = found.end() - found.start();
+                let word = known
+                    .needles
+                    .get(found.pattern().as_usize())
+                    .is_some_and(|needle| adam_llm_agent::is_ordinary_word(needle));
+                if inside_the_mark(text, found.start())
+                    || (values_only
+                        && word
+                        && !adam_llm_agent::is_value_position(text, found.start(), len))
+                {
+                    continue;
+                }
+                let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
+                clean.push_str(&text[copied..found.start()]);
+                clean.push_str(REDACTED);
+                copied = found.end();
             }
-            let clean = out.get_or_insert_with(|| String::with_capacity(text.len()));
-            clean.push_str(&text[copied..found.start()]);
-            clean.push_str(REDACTED);
-            copied = found.end();
-        }
-        out.map(|mut clean| {
-            clean.push_str(&text[copied..]);
-            clean
+            out.map(|mut clean| {
+                clean.push_str(&text[copied..]);
+                clean
+            })
         })
     }
 
@@ -813,7 +847,8 @@ mod tests {
         ] {
             assert_eq!(
                 r.scrub(&text),
-                sequential_scrub(&r.read().needles, &text),
+                r.registered
+                    .read(|state| sequential_scrub(&state.needles, &text)),
                 "{text}"
             );
         }
@@ -848,7 +883,10 @@ mod tests {
             .map(|n| format!("ghs_installation_token_{n:04}_abcdefghijklmnop"))
             .collect();
         let r = Redactor::new(&secrets);
-        assert_eq!(r.read().needles.len(), 5 * secrets.len());
+        assert_eq!(
+            r.registered.read(|state| state.needles.len()),
+            5 * secrets.len()
+        );
         let mut text = "x".repeat(1024 * 1024);
         for (n, secret) in secrets.iter().step_by(13).enumerate() {
             let at = 10_000 + n * 100_000;
@@ -872,13 +910,43 @@ mod tests {
     fn a_secret_of_150_kib_builds_a_linear_automaton() {
         let secret = "S".repeat(150_000);
         let r = Redactor::new([secret.as_str()]);
-        assert_eq!(
-            r.read().automaton.as_ref().unwrap().kind(),
-            AhoCorasickKind::ContiguousNFA
+        // The build waits for the first scrub (ANR-1669): registering a value never pays for it.
+        assert!(
+            r.registered.read(|state| state.automaton.is_none()),
+            "new built the automaton"
         );
         assert_eq!(
             r.scrub(&format!("a{secret}b")),
             "a[redacted: secret removed, do not reuse]b"
+        );
+        assert_eq!(
+            r.registered
+                .with(|state| state.automaton.as_ref().unwrap().kind()),
+            AhoCorasickKind::ContiguousNFA
+        );
+    }
+
+    /// A value added while the process runs (an installation token) builds nothing by itself: the
+    /// next scrub builds the structure that covers it, once (ANR-1669).
+    #[test]
+    fn an_added_value_builds_the_automaton_at_the_next_scrub() {
+        let r = Redactor::default();
+        r.add("ghs_a_token_that_is_long_enough");
+        assert!(
+            r.registered.read(|state| state.automaton.is_none()),
+            "an add built the automaton"
+        );
+        assert_eq!(
+            r.scrub("a ghs_a_token_that_is_long_enough b"),
+            "a [redacted: secret removed, do not reuse] b"
+        );
+        assert!(r.registered.read(|state| state.automaton.is_some()));
+        // A second add only marks it stale again; the scrub after it rebuilds.
+        r.add("ghs_another_token_that_is_long");
+        assert!(r.registered.read(|state| state.automaton.is_none()));
+        assert_eq!(
+            r.scrub("ghs_another_token_that_is_long"),
+            "[redacted: secret removed, do not reuse]"
         );
     }
 }

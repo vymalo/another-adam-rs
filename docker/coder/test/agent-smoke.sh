@@ -1,9 +1,10 @@
 #!/bin/sh
-# Container smoke test of adam-agent inside the coder image (the image carries both binaries; the
-# entrypoint is adam-coder, so this runs `tini -- adam-agent` instead): it refuses to start without an
-# agent folder (exit 78), and with the example folder mounted it starts as uid 10001 under tini, serves
-# that folder's card with fail-closed auth, completes a task against a stub model, and exits 0 on
-# SIGTERM within 15 s.
+# Container smoke test of adam-agent inside the coder image (the image's one binary, in its default
+# `chat` profile: the coder profile is `ADAM_PROFILE=coder`, container-smoke.sh): it refuses to start without an
+# agent folder (exit 78), and with the example folder mounted it starts as uid 10001 under tini and serves
+# that folder's card with fail-closed auth. By default it serves no standard binding and no docs; started again with
+# A2A_BINDINGS=standard and A2A_DOCS=true (ADR 0108) it serves both bindings and the docs and completes a task against a
+# stub model. It exits 0 on SIGTERM within 15 s.
 #
 #   agent-smoke.sh <image>
 #
@@ -60,21 +61,32 @@ esac
 python3 "$here/fake-model.py" "$model_port" &
 model_pid=$!
 
-docker rm -f "$name" >/dev/null 2>&1 || true
-docker run -d --name "$name" --network host --entrypoint tini \
-  -v "$folder:/etc/adam/agent:ro" \
-  -e ADAM_AGENT_DIR=/etc/adam/agent \
-  -e DATABASE_URL="$database_url" \
-  -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
-  -e MODEL_API_KEY=smoke-key \
-  -e MODEL=fake-model \
-  -e A2A_BEARER_TOKENS="$token" \
-  -e PUBLIC_URL="http://127.0.0.1:$agent_port/" \
-  -e LISTEN_ADDR="127.0.0.1:$agent_port" \
-  "$image" -- adam-agent >/dev/null
+# The image's defaults first, then the same image with the standard bindings and the docs opted in (ADR 0108).
+start() { # start [extra docker run args...]
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  docker run -d --name "$name" --network host --entrypoint tini \
+    -v "$folder:/etc/adam/agent:ro" \
+    -e ADAM_AGENT_DIR=/etc/adam/agent \
+    -e DATABASE_URL="$database_url" \
+    -e MODEL_BASE_URL="http://127.0.0.1:$model_port/v1" \
+    -e MODEL_API_KEY=smoke-key \
+    -e MODEL=fake-model \
+    -e MODEL_WIRE="${MODEL_WIRE:-responses}" \
+    -e A2A_BEARER_TOKENS="$token" \
+    -e PUBLIC_URL="http://127.0.0.1:$agent_port/" \
+    -e LISTEN_ADDR="127.0.0.1:$agent_port" \
+    "$@" \
+    "$image" -- adam-agent >/dev/null
+}
 
-# Liveness, the card of the folder, 401 without a token, and a task the agent answers.
-EXPECT_NAME=Assistant EXPECT_SKILL=conversation EXPECT_STATE=TASK_STATE_COMPLETED \
+# The defaults: the liveness, the card of the folder with no standard interface, no standard binding and no docs.
+start
+EXPECT_STANDARD=false EXPECT_NAME=Assistant EXPECT_SKILL=conversation \
+  sh "$here/http-smoke.sh" "http://127.0.0.1:$agent_port" "$token" || fail=1
+
+# Opted in (A2A_STANDARD, A2A_DOCS): both bindings, the docs, fail-closed auth, and a task the agent answers.
+start -e A2A_BINDINGS=standard -e A2A_DOCS=true
+EXPECT_STANDARD=true EXPECT_NAME=Assistant EXPECT_SKILL=conversation EXPECT_STATE=TASK_STATE_COMPLETED \
   sh "$here/http-smoke.sh" "http://127.0.0.1:$agent_port" "$token" || fail=1
 
 # The runtime user and the binary on PATH.

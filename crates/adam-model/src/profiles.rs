@@ -1,7 +1,7 @@
-//! The per-model profiles of `MODEL_ALIASES_FILE` ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md),
-//! [ADR 0064](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)):
+//! The per-model profiles of `MODEL_ALIASES_FILE` ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md),
+//! [ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)):
 //! which reasoning levels a model takes and how they are sent, its output cap, its context window
-//! ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)),
+//! ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)),
 //! the members merged into its requests, the deployment's endpoint label for it, and the named
 //! presets.
 //!
@@ -45,7 +45,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// How much a model reasons for one call, from the least to the most: the gateway's observed levels,
-/// a closed list on purpose ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)
+/// a closed list on purpose ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)
 /// decision 1). A new variant must fail to compile where a level is matched.
 ///
 /// `None` is a real level: some models reason unless it is sent. An **absent** value sends nothing and
@@ -140,7 +140,7 @@ impl FromStr for ReasoningEffort {
 }
 
 /// How a level reaches the model: the closed set of shapes a gateway was observed to take
-/// ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)
+/// ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)
 /// decision 2). A fourth shape is a new decision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -194,7 +194,7 @@ impl FromStr for ReasoningWire {
     }
 }
 
-/// The output cap a model call asks for when nothing else sets one ([ADR 0064](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)):
+/// The output cap a model call asks for when nothing else sets one ([ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)):
 /// the median of the flagship models' documented maximums in 2026, written as 128,000, the lowest
 /// reading of 128K. The assembly resolves it per model and clamps it to the model's
 /// `maxOutputTokensLimit` and context window; the loop's `Limits` default is the same value for a
@@ -210,7 +210,7 @@ pub const MAX_ENDPOINT_LABEL_LEN: usize = 128;
 /// document, and `DEFAULT_MODEL_CONTEXT_WINDOW` above it refuses to start.
 pub const MAX_CONTEXT_WINDOW: u64 = 9_007_199_254_740_991;
 
-/// The context window of a model, in tokens ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)
+/// The context window of a model, in tokens ([ADR 0088](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0088-the-context-window-follows-the-model-and-the-history-budget-is-200k.md)
 /// decision 1): its profile's `contextWindow`, else `configured` (the window the deployment set for
 /// that alias outside the profiles, `DEFAULT_MODEL_CONTEXT_WINDOW`), else `None`.
 ///
@@ -265,9 +265,9 @@ pub const RESERVED_EXTRA_BODY_KEYS: [&str; 8] = [
     "max_completion_tokens",
 ];
 
-/// One model's profile: the reasoning levels it takes and how they are sent ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)),
+/// One model's profile: the reasoning levels it takes and how they are sent ([ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)),
 /// its output cap, the members merged into its requests only, and the preset it starts from
-/// ([ADR 0064](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)).
+/// ([ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md)).
 /// Every member is optional; a profile may set only a cap or only an extra body. Unknown members are
 /// ignored.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -370,8 +370,8 @@ impl ModelProfiles {
     /// # Errors
     ///
     /// The problems, one per line, when the text is not JSON, is not an object, or breaks a rule of
-    /// [ADR 0063](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)
-    /// or [ADR 0064](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md).
+    /// [ADR 0063](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0063-a-reasoning-effort-is-one-setting.md)
+    /// or [ADR 0064](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0064-model-profiles-reasoning-effort-and-output-cap-follow-the-model.md).
     pub fn parse_json(text: &str) -> Result<Self, Vec<String>> {
         let value: Value = match serde_json::from_str(text) {
             Ok(value) => value,

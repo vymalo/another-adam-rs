@@ -17,6 +17,26 @@ from service.yaml, which every render contains, so they always run.
 {{- fail "database.enabled=false needs database.existingSecret.name (a Secret in the release namespace whose key, `uri` by default, holds the Postgres connection string): every pod needs DATABASE_URL" -}}
 {{- end -}}
 {{- /* The Cluster's PostgreSQL: 18 or later (adam ADR 0082, decision 11; the store refuses an older server at startup, exit 78). A tag whose major is below 18 is refused here, at render time. */ -}}
+{{- /* The database's pool and direct URL (adam ADR 0092): the bounds the process enforces at startup, refused here first. */ -}}
+{{- $dbPool := default dict .Values.database.pool -}}
+{{- $dbDirect := default dict .Values.database.directUrlSecret -}}
+{{- if and (not $dbDirect.name) (ne (default "uri" $dbDirect.key) "uri") -}}
+{{- fail "database.directUrlSecret.key is set but database.directUrlSecret.name is empty: name the Secret that holds the database's own URL" -}}
+{{- end -}}
+{{- if and $dbDirect.name (eq (toString $dbDirect.name) (toString $dbSecret)) (eq (default "uri" $dbDirect.key) (default "uri" .Values.database.existingSecret.key)) -}}
+{{- fail "database.directUrlSecret is the same Secret key as database.existingSecret: the direct URL must differ from DATABASE_URL (leave directUrlSecret empty to use DATABASE_URL)" -}}
+{{- end -}}
+{{- range $key, $bounds := dict "pool.maxConnections" (list $dbPool.maxConnections 2 65535) "pool.minConnections" (list $dbPool.minConnections 0 65535) "pool.acquireTimeoutMs" (list $dbPool.acquireTimeoutMs 1 2592000000) "pool.idleTimeoutMs" (list $dbPool.idleTimeoutMs 0 2592000000) "pool.maxLifetimeMs" (list $dbPool.maxLifetimeMs 0 2592000000) "statementTimeoutMs" (list .Values.database.statementTimeoutMs 0 86400000) -}}
+{{- $v := index $bounds 0 -}}
+{{- if not (kindIs "invalid" $v) -}}
+{{- if or (not (or (kindIs "float64" $v) (kindIs "int" $v) (kindIs "int64" $v))) (lt ($v | float64) (index $bounds 1 | float64)) (gt ($v | float64) (index $bounds 2 | float64)) (ne ($v | float64) (floor ($v | float64))) -}}
+{{- fail (printf "database.%s must be a whole number from %v to %v (or null for the default), got %v" $key (index $bounds 1) (index $bounds 2) $v) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if and (not (kindIs "invalid" $dbPool.minConnections)) (gt ($dbPool.minConnections | float64) (default 16 $dbPool.maxConnections | float64)) -}}
+{{- fail "database.pool.minConnections must not exceed database.pool.maxConnections (16 when unset)" -}}
+{{- end -}}
 {{- if .Values.database.enabled -}}
 {{- $dbImage := default "" .Values.database.imageName | toString | trim -}}
 {{- if not $dbImage -}}
@@ -24,6 +44,56 @@ from service.yaml, which every render contains, so they always run.
 {{- end -}}
 {{- if regexMatch ":([0-9]|1[0-7])([.@-]|$)" $dbImage -}}
 {{- fail (printf "database.imageName %s is older than PostgreSQL 18, the coder's floor (adam ADR 0082): the store refuses it at startup" $dbImage) -}}
+{{- end -}}
+{{- end -}}
+{{- /* The coder's memory (adam ADR 0081, decision 12: fail closed): a bad value is refused here, as the binary would refuse it at startup. */ -}}
+{{- if and .Values.config.siMemory (not (has (toString .Values.config.siMemory) (list "on" "off"))) -}}
+{{- fail (printf "config.siMemory must be on or off (or empty to leave SI_MEMORY unset), got %q" (toString .Values.config.siMemory)) -}}
+{{- end -}}
+{{- if and .Values.config.siMemoryDir (not (hasPrefix "/" (toString .Values.config.siMemoryDir))) -}}
+{{- fail "config.siMemoryDir must be an absolute path (it is mounted there and given to the binary as SI_MEMORY_DIR)" -}}
+{{- end -}}
+{{- if and .Values.config.siMemoryClaim (not .Values.config.siMemoryDir) -}}
+{{- fail "config.siMemoryClaim is set but config.siMemoryDir is empty: name the folder the claim is mounted at" -}}
+{{- end -}}
+{{- /* An agent is a single main process: a memory folder is locked by the process that opens it, so one claim cannot be mounted by several replicas (each would stop at startup, exit 78). Without a claim each pod has its own emptyDir. */ -}}
+{{- if and (gt (int .Values.replicaCount) 1) .Values.config.siMemoryClaim (include "coder.siMemoryDir" .) -}}
+{{- fail "config.siMemoryClaim with replicaCount > 1 would mount one memory folder in several pods: an agent is a single main process and the second pod stops at startup (exit 78). Leave config.siMemoryClaim empty (an emptyDir per pod), or keep replicaCount at 1 (see deploy/coder/README.md, One main process per memory folder)" -}}
+{{- end -}}
+{{- $memUrl := default dict (default dict .Values.config.memory).urlSecret -}}
+{{- if or (and $memUrl.name (not $memUrl.key)) (and $memUrl.key (not $memUrl.name)) -}}
+{{- fail "config.memory.urlSecret needs both name and key (the Secret and the key that hold MEMORY_URL), or neither" -}}
+{{- end -}}
+{{- /* The promotion pass (adam ADR 0096 decision 7): a bad value is refused here, as the binary would refuse it at startup (exit 78). */ -}}
+{{- $mp := default dict .Values.config.memoryPromotion -}}
+{{- $mpToken := default dict $mp.tokenSecret -}}
+{{- if and $mp.mode (not (has (toString $mp.mode) (list "off" "builtin" "a2a"))) -}}
+{{- fail (printf "config.memoryPromotion.mode must be off, builtin or a2a (or empty to leave MEMORY_PROMOTION unset), got %q" (toString $mp.mode)) -}}
+{{- end -}}
+{{- if has (toString $mp.mode) (list "builtin" "a2a") -}}
+{{- if not $memUrl.name -}}
+{{- fail (printf "config.memoryPromotion.mode %s needs an L2: set config.memory.urlSecret (or leave the mode empty)" $mp.mode) -}}
+{{- end -}}
+{{- if not .Values.config.siMemoryDir -}}
+{{- fail (printf "config.memoryPromotion.mode %s needs an L1 folder: set config.siMemoryDir (or leave the mode empty)" $mp.mode) -}}
+{{- end -}}
+{{- end -}}
+{{- if or (and $mpToken.name (not $mpToken.key)) (and $mpToken.key (not $mpToken.name)) -}}
+{{- fail "config.memoryPromotion.tokenSecret needs both name and key (the Secret and the key that hold MEMORY_PROMOTION_TOKEN), or neither" -}}
+{{- end -}}
+{{- if eq (toString $mp.mode) "a2a" -}}
+{{- if not $mp.url -}}
+{{- fail "config.memoryPromotion.mode a2a needs config.memoryPromotion.url, the delegate's A2A endpoint" -}}
+{{- end -}}
+{{- if not (regexMatch "^(https://|http://(localhost|127\\.0\\.0\\.1|\\[::1\\])([:/]|$))" (toString $mp.url)) -}}
+{{- fail "config.memoryPromotion.url must be an https URL, or http on a loopback host (localhost, 127.0.0.1, [::1])" -}}
+{{- end -}}
+{{- if not $mpToken.name -}}
+{{- fail "config.memoryPromotion.mode a2a needs config.memoryPromotion.tokenSecret: no token means no delegation" -}}
+{{- end -}}
+{{- else if eq (toString $mp.mode) "builtin" -}}
+{{- if or $mp.url $mpToken.name -}}
+{{- fail "config.memoryPromotion.url and .tokenSecret are for mode a2a only: the binary refuses them beside builtin" -}}
 {{- end -}}
 {{- end -}}
 {{- $placement := include "coder.placement" . -}}
@@ -214,6 +284,25 @@ from service.yaml, which every render contains, so they always run.
 {{- if and (include "coder.modelProfiles" .) (hasKey .Values.config.extraEnv "MODEL_ALIASES_FILE") -}}
 {{- fail "config.modelProfiles is set and config.extraEnv sets MODEL_ALIASES_FILE: the chart sets it itself, to the file it mounts" -}}
 {{- end -}}
+{{- /* config.modelWire: responses, chat or anthropic. */ -}}
+{{- if and .Values.config.modelWire (not (has (toString .Values.config.modelWire) (list "responses" "chat" "anthropic"))) -}}
+{{- fail (printf "config.modelWire must be empty, responses, chat or anthropic, got %q" (toString .Values.config.modelWire)) -}}
+{{- end -}}
+{{- if and .Values.config.modelWire (hasKey .Values.config.extraEnv "MODEL_WIRE") -}}
+{{- fail "config.modelWire is set and config.extraEnv sets MODEL_WIRE: set one" -}}
+{{- end -}}
+{{- /* config.modelAnthropicAuth and config.modelAnthropicVersion: settings of the anthropic wire only (MODEL_ANTHROPIC_*). */ -}}
+{{- if and .Values.config.modelAnthropicAuth (not (has (toString .Values.config.modelAnthropicAuth) (list "x-api-key" "bearer"))) -}}
+{{- fail (printf "config.modelAnthropicAuth must be empty, x-api-key or bearer, got %q" (toString .Values.config.modelAnthropicAuth)) -}}
+{{- end -}}
+{{- if and (or .Values.config.modelAnthropicAuth .Values.config.modelAnthropicVersion) (ne (toString .Values.config.modelWire) "anthropic") -}}
+{{- fail "config.modelAnthropicAuth and config.modelAnthropicVersion only fit config.modelWire: anthropic" -}}
+{{- end -}}
+{{- range $name := list "MODEL_ANTHROPIC_AUTH" "MODEL_ANTHROPIC_VERSION" -}}
+{{- if hasKey $.Values.config.extraEnv $name -}}
+{{- fail (printf "config.extraEnv sets %s: use config.modelAnthropicAuth or config.modelAnthropicVersion" $name) -}}
+{{- end -}}
+{{- end -}}
 {{- /* config.modelExtraBody: a JSON object (a map, or a string that parses to one); config.modelEchoReasoning: a member name. */ -}}
 {{- with include "coder.modelExtraBody" . -}}
 {{- $parsed := fromJson . -}}
@@ -246,6 +335,84 @@ from service.yaml, which every render contains, so they always run.
 {{- fail (printf "config.modelContextWindow is set and config.extraEnv sets %s: set one" .) -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- /* The urgency settings (ADR 0098): what the binary would refuse with exit 78, refused at render time. */ -}}
+{{- $words := dict "modelUrgencyCeiling" (list "interactive" "deferred" "bulk") "modelUrgencyFallback" (list "nearest" "fail") "modelUrgencyDeferredOrder" (list "tier-first" "off-peak-first") "modelUrgencyRetention" (list "allow" "forbid") "modelBackgroundWindow" (list "off" "soonest" "2h" "8h") "modelServiceTier" (list "flex" "spot") "modelProvider" (list "deepinfra" "openrouter" "together") -}}
+{{- $set := dict -}}
+{{- range $line := splitList "\n" (include "coder.urgencyKeys" .) -}}
+{{- $p := splitList " " $line -}}
+{{- $key := index $p 0 -}}
+{{- $var := index $p 1 -}}
+{{- with include "coder.urgencyText" (get $.Values.config $key) -}}
+{{- $txt := . -}}
+{{- $_ := set $set $key $txt -}}
+{{- if hasKey $.Values.config.extraEnv $var -}}
+{{- fail (printf "config.%s is set and config.extraEnv sets %s: set one" $key $var) -}}
+{{- end -}}
+{{- if hasKey $words $key -}}
+{{- if not (has $txt (get $words $key)) -}}
+{{- fail (printf "config.%s must be empty or one of %s (%s), got %q" $key (join ", " (get $words $key)) $var $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelBatch" -}}
+{{- if not (has $txt (list "true" "false")) -}}
+{{- fail (printf "config.modelBatch must be true or false (MODEL_BATCH), got %q" $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelTierBudgetRetries" -}}
+{{- if not (regexMatch "^([0-9]|10)$" $txt) -}}
+{{- fail (printf "config.modelTierBudgetRetries must be a whole number from 0 to 10 (MODEL_TIER_BUDGET_RETRIES), got %q" $txt) -}}
+{{- end -}}
+{{- else if or (eq $key "modelTierBudgetBackoff") (eq $key "modelTierBudgetMaxWait") -}}
+{{- /* A time: whole seconds, or a number with ms, s or m. Backoff 1ms to 5m, max wait 1ms to 10m. */ -}}
+{{- if not (regexMatch "^[0-9]{1,9}(ms|s|m)?$" $txt) -}}
+{{- fail (printf "config.%s must be a time such as 500ms, 2s or 1m (%s), got %q" $key $var $txt) -}}
+{{- end -}}
+{{- $n := int64 (regexFind "^[0-9]+" $txt) -}}
+{{- $ms := mul $n 1000 -}}
+{{- if hasSuffix "ms" $txt -}}{{- $ms = $n -}}{{- else if hasSuffix "m" $txt -}}{{- $ms = mul $n 60000 -}}{{- end -}}
+{{- $max := ternary 300000 600000 (eq $key "modelTierBudgetBackoff") -}}
+{{- if or (lt $ms 1) (gt $ms $max) -}}
+{{- fail (printf "config.%s must be from 1ms to %s (%s), got %q" $key (ternary "5m" "10m" (eq $key "modelTierBudgetBackoff")) $var $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelJobMaxWait" -}}
+{{- /* Whole seconds, or a number with s, m, h or d: 60s to 30d. */ -}}
+{{- if not (regexMatch "^[0-9]{1,9}(s|m|h|d)?$" $txt) -}}
+{{- fail (printf "config.modelJobMaxWait must be whole seconds or a number with s, m, h or d, like 6h (MODEL_JOB_MAX_WAIT), got %q" $txt) -}}
+{{- end -}}
+{{- $n := int64 (regexFind "^[0-9]+" $txt) -}}
+{{- $secs := $n -}}
+{{- if hasSuffix "m" $txt -}}{{- $secs = mul $n 60 -}}{{- else if hasSuffix "h" $txt -}}{{- $secs = mul $n 3600 -}}{{- else if hasSuffix "d" $txt -}}{{- $secs = mul $n 86400 -}}{{- end -}}
+{{- if or (lt $secs 60) (gt $secs 2592000) -}}
+{{- fail (printf "config.modelJobMaxWait must be from 60s to 30d (MODEL_JOB_MAX_WAIT), got %q" $txt) -}}
+{{- end -}}
+{{- else if eq $key "modelPeakHours" -}}
+{{- /* `<days> <hh:mm-hh:mm>[,<hh:mm-hh:mm>] UTC`, rules joined by `;`. */ -}}
+{{- $day := "(Mon|Tue|Wed|Thu|Fri|Sat|Sun)" -}}
+{{- $win := "([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]" -}}
+{{- $rule := printf "^(\\*|%s(-%s)?) %s(,%s)* UTC$" $day $day $win $win -}}
+{{- range $r := splitList ";" $txt -}}
+{{- if not (regexMatch $rule (trim $r)) -}}
+{{- fail (printf "config.modelPeakHours must be like 'Mon-Fri 01:00-04:00,06:00-10:00 UTC' (rules joined by ;, UTC only), got %q" $txt) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* What needs what: each is exit 78 in the binary. The other setting may come from config.extraEnv. */ -}}
+{{- $wire := default (default "responses" (get .Values.config.extraEnv "MODEL_WIRE" | toString)) (.Values.config.modelWire | toString | trim | lower) -}}
+{{- $tier := or (hasKey $set "modelServiceTier") (hasKey .Values.config.extraEnv "MODEL_SERVICE_TIER") -}}
+{{- range $k := list "modelTierBudgetRetries" "modelTierBudgetBackoff" "modelTierBudgetMaxWait" -}}
+{{- if and (hasKey $set $k) (not $tier) -}}
+{{- fail (printf "config.%s needs config.modelServiceTier: a tier budget without a tier is exit 78" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if and (hasKey $set "modelServiceTier") (ne $wire "chat") -}}
+{{- fail (printf "config.modelServiceTier needs the chat wire (config.modelWire: chat), the wire is %s" $wire) -}}
+{{- end -}}
+{{- if and (hasKey $set "modelBackgroundWindow") (ne (get $set "modelBackgroundWindow") "off") (ne $wire "responses") -}}
+{{- fail (printf "config.modelBackgroundWindow needs the responses wire, the wire is %s" $wire) -}}
+{{- end -}}
+{{- if and (hasKey $set "modelJobMaxWait") (not (eq (get $set "modelBatch") "true")) (not (and (hasKey $set "modelBackgroundWindow") (ne (get $set "modelBackgroundWindow") "off"))) (not (hasKey .Values.config.extraEnv "MODEL_BATCH")) (not (hasKey .Values.config.extraEnv "MODEL_BACKGROUND_WINDOW")) -}}
+{{- fail "config.modelJobMaxWait needs config.modelBatch or config.modelBackgroundWindow (exit 78 without one)" -}}
 {{- end -}}
 {{- /* config.maxParallelToolCalls: a whole number from 1 to 32, which the binary would otherwise refuse with exit 78. */ -}}
 {{- with include "coder.maxParallelToolCalls" . -}}
@@ -331,35 +498,116 @@ from service.yaml, which every render contains, so they always run.
 {{- fail "config.modelBaseUrlFromSecret is on: externalSecrets.properties.modelBaseUrl must name the AWS property that holds the gateway's URL (model_base_url)" -}}
 {{- end -}}
 {{- end -}}
-{{- /* The turn key (ADR 0068): a key is never a chart value, and the verify set needs the key. */ -}}
-{{- if and .Values.externalSecrets.properties.turnSigningKey (not .Values.externalSecrets.enabled) -}}
-{{- fail "externalSecrets.properties.turnSigningKey is set and externalSecrets.enabled=false: the turn key comes from the ExternalSecret only. Set externalSecrets.enabled=true, or empty the property" -}}
+{{- /* Model-call signing is gone (adam ADR 0104): a value that asked for it is refused, never ignored, so a deployment that believes its calls are signed hears it. */ -}}
+{{- if hasKey .Values "turnSigning" -}}
+{{- fail "turnSigning was removed: adam signs no model call (the person's envelope and its binding travel with each call). Remove the value" -}}
 {{- end -}}
-{{- if and .Values.turnSigning.keyId (not .Values.externalSecrets.properties.turnSigningKey) -}}
-{{- fail "turnSigning.keyId is set and externalSecrets.properties.turnSigningKey is empty: a key id names a key the chart is not given. Set the property, or empty turnSigning.keyId" -}}
+{{- range $name := list "turnSigningKey" "turnVerifyKeys" -}}
+{{- if hasKey $.Values.externalSecrets.properties $name -}}
+{{- fail (printf "externalSecrets.properties.%s was removed: adam signs no model call. Remove the value" $name) -}}
 {{- end -}}
-{{- if and .Values.externalSecrets.properties.turnVerifyKeys (not .Values.externalSecrets.properties.turnSigningKey) -}}
-{{- fail "externalSecrets.properties.turnVerifyKeys is set and externalSecrets.properties.turnSigningKey is empty: a verify set without a signing key is never read. Set the key's property, or empty the verify set's" -}}
 {{- end -}}
-{{- /* turnSigning.generate: the key is made in the cluster and pushed, so it is not also pulled. */ -}}
-{{- if .Values.turnSigning.generate.enabled -}}
-{{- if not .Values.externalSecrets.enabled -}}
-{{- fail "turnSigning.generate is on and externalSecrets.enabled=false: a generated key is pushed through the ExternalSecret's store, and there is none" -}}
+{{- if hasKey .Values.image "signedRepository" -}}
+{{- fail "image.signedRepository was removed: there is one coder image and it signs no model call. Remove the value" -}}
 {{- end -}}
-{{- if .Values.externalSecrets.properties.turnSigningKey -}}
-{{- fail "turnSigning.generate is on and externalSecrets.properties.turnSigningKey is set: the chart would pull a key and generate one. Empty the property, or turn generate off" -}}
-{{- end -}}
-{{- if not .Values.externalSecrets.key -}}
-{{- fail "turnSigning.generate is on and externalSecrets.key is empty: a generated key is pushed to that AWS secret" -}}
+{{- range $name, $_ := (.Values.config.extraEnv | default dict) -}}
+{{- if or (hasPrefix "RUN_CERT_" $name) (hasPrefix "TURN_SIGNING_" $name) (hasPrefix "TURN_VERIFY_" $name) -}}
+{{- fail (printf "config.extraEnv.%s was removed with model-call signing (adam ADR 0104): the coder exits 78 on it. Remove it" $name) -}}
 {{- end -}}
 {{- end -}}
 {{- /* config.modelAuth: MODEL_AUTH, a string, one of key, device or injector (the binary folds case but not whitespace; the chart normalises before rendering). */ -}}
 {{- if not (kindIs "string" .Values.config.modelAuth) -}}
-{{- fail (printf "config.modelAuth must be a string: key, device or injector, or empty for the binary's default (key); got %q" (toString .Values.config.modelAuth)) -}}
+{{- fail (printf "config.modelAuth must be a string: key, device, injector or leaf, or empty for the binary's default (leaf with leaf.enabled, else key); got %q" (toString .Values.config.modelAuth)) -}}
 {{- end -}}
 {{- $modelAuth := include "coder.modelAuth" . -}}
-{{- if not (has $modelAuth (list "" "key" "device" "injector")) -}}
-{{- fail (printf "config.modelAuth must be key, device or injector (or empty for the binary's default, key), got %q" $modelAuth) -}}
+{{- if not (has $modelAuth (list "" "key" "device" "injector" "leaf")) -}}
+{{- fail (printf "config.modelAuth must be key, device, injector or leaf (or empty for the binary's default, leaf with leaf.enabled, else key), got %q" $modelAuth) -}}
+{{- end -}}
+{{- /* mcp.caConfigMap: the private CA of the MCP servers and the thread-tools endpoint, a ConfigMap key mounted for MCP_CA_FILE. */ -}}
+{{- if .Values.mcp.caConfigMap.name -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" (toString .Values.mcp.caConfigMap.name)) -}}
+{{- fail (printf "mcp.caConfigMap.name must be the name of a ConfigMap, got %q" (toString .Values.mcp.caConfigMap.name)) -}}
+{{- end -}}
+{{- if not (regexMatch "^[-._a-zA-Z0-9]+$" (toString .Values.mcp.caConfigMap.key)) -}}
+{{- fail (printf "mcp.caConfigMap.key must be a key of the ConfigMap (letters, digits, - _ .), got %q" (toString .Values.mcp.caConfigMap.key)) -}}
+{{- end -}}
+{{- if hasKey .Values.config.extraEnv "MCP_CA_FILE" -}}
+{{- fail "mcp.caConfigMap is set and config.extraEnv sets MCP_CA_FILE: set only the ConfigMap (the chart renders the variable from it)" -}}
+{{- end -}}
+{{- end -}}
+{{- /* leaf (adam ADR 0109): the process's own signing leaf. */ -}}
+{{- if not (kindIs "bool" .Values.leaf.enabled) -}}
+{{- fail (printf "leaf.enabled must be true or false, got %q" (toString .Values.leaf.enabled)) -}}
+{{- end -}}
+{{- if .Values.leaf.enabled -}}
+{{- if not (kindIs "string" .Values.leaf.issuerUrl) -}}
+{{- fail "leaf.issuerUrl must be a string: the issuer's in-cluster address" -}}
+{{- end -}}
+{{- if not (regexMatch "^https?://[^/\\s]+" (.Values.leaf.issuerUrl | trim)) -}}
+{{- fail "leaf.issuerUrl is required with leaf.enabled: the issuer's in-cluster address, an absolute http or https URL (the chart names no default)" -}}
+{{- end -}}
+{{- if or (not (kindIs "string" .Values.leaf.audience)) (not (trim .Values.leaf.audience)) -}}
+{{- fail "leaf.audience must be the issuer's name, a non-empty string (the audience of the projected token)" -}}
+{{- end -}}
+{{- range $name := list "LEAF_SOURCE" "LEAF_ISSUER_URL" "LEAF_ISSUER_AUDIENCE" "LEAF_TOKEN_PATH" "LEAF_CHAIN_FILE" "LEAF_KEY_FILE" -}}
+{{- if hasKey $.Values.config.extraEnv $name -}}
+{{- fail (printf "leaf.enabled is set and config.extraEnv sets %s: set the leaf values (the chart renders the LEAF_* variables from them, and the key never goes in the environment)" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- /* config.a2aBindings: the bindings the agent serves (adam ADR 0108, amended 2026-12-06): `signed` and `standard`, each at most once; `signed` and `verify.enabled` go together. */ -}}
+{{- if hasKey .Values.config "a2aStandard" -}}
+{{- fail "config.a2aStandard is gone (the owner, 2026-12-06): set config.a2aBindings to a list of `signed` and `standard`, any, both or none" -}}
+{{- end -}}
+{{- if not (kindIs "slice" .Values.config.a2aBindings) -}}
+{{- fail (printf "config.a2aBindings must be a list of `signed` and `standard`, got %q" (toString .Values.config.a2aBindings)) -}}
+{{- end -}}
+{{- range $word := .Values.config.a2aBindings -}}
+{{- if not (has $word (list "signed" "standard")) -}}
+{{- fail (printf "config.a2aBindings names %q: the words are `signed` (the agent's own API on /rpc) and `standard` (the standard A2A bindings)" (toString $word)) -}}
+{{- end -}}
+{{- end -}}
+{{- if ne (len .Values.config.a2aBindings) (len (uniq .Values.config.a2aBindings)) -}}
+{{- fail "config.a2aBindings names a binding twice" -}}
+{{- end -}}
+{{- if and (has "signed" .Values.config.a2aBindings) (not .Values.verify.enabled) -}}
+{{- fail "config.a2aBindings names `signed`, which needs verify.enabled: the signed API is checked against the identity provider's records" -}}
+{{- end -}}
+{{- if and .Values.verify.enabled (not (has "signed" .Values.config.a2aBindings)) -}}
+{{- fail "verify.enabled needs `signed` in config.a2aBindings: the verify settings serve the signed API" -}}
+{{- end -}}
+{{- if not (kindIs "bool" .Values.config.a2aSchedules) -}}
+{{- fail (printf "config.a2aSchedules must be true or false, got %q" (toString .Values.config.a2aSchedules)) -}}
+{{- end -}}
+{{- /* verify and identity (adam ADRs 0108 and 0110): the check of a call on /rpc and who the user is. */ -}}
+{{- if not (kindIs "bool" .Values.verify.enabled) -}}
+{{- fail (printf "verify.enabled must be true or false, got %q" (toString .Values.verify.enabled)) -}}
+{{- end -}}
+{{- if .Values.verify.enabled -}}
+{{- if or (not .Values.verify.redisUrlSecret.name) (not .Values.verify.redisUrlSecret.key) -}}
+{{- fail "verify.enabled needs verify.redisUrlSecret.name and .key: the Secret and the key that hold VERIFY_REDIS_URL (a URL is never a value)" -}}
+{{- end -}}
+{{- if or (not (kindIs "string" .Values.verify.idpKey)) (not (trim .Values.verify.idpKey)) -}}
+{{- fail "verify.enabled needs verify.idpKey: the identity provider's Ed25519 public key that seals the records (base64url)" -}}
+{{- end -}}
+{{- if not (has .Values.identity.mode (list "" "stamp" "envelope")) -}}
+{{- fail (printf "identity.mode must be stamp or envelope (or empty for the binary's default, stamp), got %q" (toString .Values.identity.mode)) -}}
+{{- end -}}
+{{- if and (eq .Values.identity.mode "envelope") (not .Values.identity.promptAudience) -}}
+{{- fail "identity.mode=envelope needs identity.promptAudience: the origin the person's device signed for" -}}
+{{- end -}}
+{{- range $name := list "VERIFY_REDIS_URL" "VERIFY_IDP_KEY" "VERIFY_REDIS_CLUSTER" "VERIFY_REDIS_CA_FILE" "VERIFY_RECORDS_PREFIX" "VERIFY_REPLAY_PREFIX" "IDENTITY_MODE" "IDENTITY_PROMPT_AUDIENCE" "IDENTITY_AGENT_NAMES" -}}
+{{- if hasKey $.Values.config.extraEnv $name -}}
+{{- fail (printf "verify.enabled is set and config.extraEnv sets %s: set the verify and identity values (the chart renders these variables from them)" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- else -}}
+{{- if or .Values.identity.mode .Values.identity.promptAudience .Values.identity.agentNames .Values.verify.idpKey .Values.verify.caFile .Values.verify.recordsPrefix .Values.verify.replayPrefix .Values.verify.cluster -}}
+{{- fail "verify.enabled is off and a verify or identity value is set: turn verify.enabled on, or unset them (the agent serves no /rpc without it)" -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq $modelAuth "leaf") (not .Values.leaf.enabled) -}}
+{{- fail "config.modelAuth=leaf needs leaf.enabled=true: the process signs with a leaf it gets from the issuer (the coder exits 78 without a leaf source)" -}}
 {{- end -}}
 {{- if and $modelAuth (hasKey .Values.config.extraEnv "MODEL_AUTH") -}}
 {{- fail "config.modelAuth is set and config.extraEnv sets MODEL_AUTH: set one (the chart renders MODEL_AUTH from the value)" -}}
@@ -392,7 +640,7 @@ from service.yaml, which every render contains, so they always run.
 {{- fail "config.extraEnv sets ALLOW_COMMANDS_NEXT_TO_SECRETS: set runPods.allowCommandsNextToSecrets instead (the chart renders the variable from it, and only then)" -}}
 {{- end -}}
 {{- if and (include "coder.commandsReadTheAppKey" .) (not (include "coder.allowCommandsNextToSecrets" .)) -}}
-{{- fail "github.auth=app with runPods.enabled=false runs the commands of a run (run_command, run, run_checks) in the coder's own container, next to the App's private key file: a command can read the key, mint installation tokens and act as the App at any access tier, a `plan` included, and the coder refuses to start that way (exit 78), so a rollout would crash-loop. Set runPods.enabled=true (the commands then run in pods that have no key; needs Kubernetes 1.37 or later, the chart's floor), or set runPods.allowCommandsNextToSecrets=true to accept the risk (see deploy/coder/README.md, \"The access tiers\", and docs/guides/deploy-the-coder.md, \"Upgrading an App deployment\")" -}}
+{{- fail "github.auth=app with runPods.enabled=false runs the commands of a run (run_command, run, run_checks) in the coder's own container, next to the App's private key file: a command can read the key, mint installation tokens and act as the App at any access tier, a `plan` included, and the coder refuses to start that way (exit 78), so a rollout would crash-loop. Set runPods.enabled=true (the commands then run in pods that have no key; needs Kubernetes 1.37 or later, the chart's floor), or set runPods.allowCommandsNextToSecrets=true to accept the risk (see deploy/coder/README.md, \"The access tiers\", and docs/how-to/deploy-the-coder.md, \"Upgrading an App deployment\")" -}}
 {{- end -}}
 {{- if include "coder.runPods" . -}}
 {{- $rp := .Values.runPods -}}

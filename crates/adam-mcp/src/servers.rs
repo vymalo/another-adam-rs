@@ -157,6 +157,7 @@ impl McpServers {
             result_bytes,
             per_call,
             files,
+            uploads,
             instructions: want_instructions,
             prompts: want_prompts,
             parallel,
@@ -216,6 +217,7 @@ impl McpServers {
                     connect_timeout,
                     result_bytes,
                     files,
+                    uploads.clone(),
                     parallel,
                 ))
             })
@@ -398,6 +400,8 @@ struct Plan {
     per_call: Option<PerCall>,
     /// `files: true`: the files of its results are shared.
     files: bool,
+    /// Where a file of its results over the inline threshold goes ([`McpPolicy::file_uploads`]).
+    uploads: Option<crate::DynFileUploads>,
     /// `instructions` of the entry (on unless the file says `false`).
     instructions: bool,
     /// `prompts` of the entry (on unless the file says `false`).
@@ -549,6 +553,7 @@ impl Plan {
                         expanded_headers.clone(),
                         expander.redactor().clone(),
                         connect_timeout,
+                        policy.roots().clone(),
                     )
                 });
                 (
@@ -569,12 +574,15 @@ impl Plan {
                 transport,
                 redactor: Arc::new(redactor),
                 connect_timeout,
+                roots: policy.roots().clone(),
+                signer: None,
             },
             allow,
             call_timeout,
             result_bytes: policy.result_bytes_value(),
             per_call,
             files: server.shares_files(),
+            uploads: policy.file_uploads_value().cloned(),
             instructions: server.settings().instructions,
             prompts: server.settings().prompts,
             parallel: server.settings().parallel,

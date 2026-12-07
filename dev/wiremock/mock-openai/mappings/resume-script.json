@@ -1,0 +1,64 @@
+{
+  "mappings": [
+    {
+      "name": "resume script: the first call, held open so SIGTERM lands in flight",
+      "priority": 0,
+      "request": {
+        "method": "POST",
+        "urlPathPattern": "(/v1)?/responses",
+        "bodyPatterns": [
+          {
+            "matchesJsonPath": {
+              "expression": "$.model",
+              "equalTo": "mock-coder"
+            }
+          },
+          {
+            "doesNotContain": "function_call_output"
+          },
+          {
+            "doesNotContain": "coder-call-1"
+          },
+          {
+            "contains": "[mock:resume]"
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "jsonBody": {
+          "id": "resp-coder-script-coder-call-1",
+          "object": "response",
+          "created_at": 1700000000,
+          "status": "completed",
+          "model": "mock-coder",
+          "output": [
+            {
+              "type": "function_call",
+              "id": "fc-coder-call-1",
+              "call_id": "coder-call-1",
+              "name": "prepare_workspace",
+              "arguments": "{\"repo_url\":\"http://git-server:8080/local/sandbox.git\",\"base_branch\":\"main\"}",
+              "status": "completed"
+            }
+          ],
+          "usage": {
+            "input_tokens": 100,
+            "output_tokens": 20,
+            "total_tokens": 120,
+            "input_tokens_details": {
+              "cached_tokens": 64
+            },
+            "output_tokens_details": {
+              "reasoning_tokens": 5
+            }
+          }
+        },
+        "fixedDelayMilliseconds": 6000
+      }
+    }
+  ]
+}

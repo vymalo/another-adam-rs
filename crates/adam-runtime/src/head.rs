@@ -83,7 +83,7 @@ pub(crate) struct Head {
     /// The journal epoch the run started on ([ADR 0076]), carried from the envelope so a
     /// head-only commit keeps it. `0` for a run stored before the field existed.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     #[serde(default, skip_serializing_if = "crate::envelope::is_zero")]
     pub epoch: u32,
     /// The agent's head: its state without the messages.
@@ -138,7 +138,7 @@ pub(crate) struct Head {
     /// The runtime's signature of this head ([ADR 0068] decision 4, `crate::seal`); absent without
     /// turn keys. It is not a member of what it signs.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
     /// The `{len, chain}` of the rows this head names, so that a writer that leaves them alone signs
@@ -867,7 +867,7 @@ mod tests {
 
 /// The epoch on a head ([ADR 0076]): a head-only commit must not lose it.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[cfg(test)]
 mod epoch_tests {
     use super::{Head, Stored};

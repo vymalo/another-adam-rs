@@ -37,18 +37,19 @@ use std::time::Duration;
 use adam_a2a::push::{PushDeliverer, PushDeliveryOptions, PushSupport};
 use adam_a2a::{A2aServer, AgentCardConfig, AuthConfig, ServerOptions};
 use adam_a2a_runtime::InboundFn;
-use adam_core::{ClaimScope, DynStore, Store, StoreError};
+use adam_core::{ClaimScope, DynStore, PoolStats, Store, StoreError};
 use adam_error::BoxError;
 use adam_host::{Host, HostError, Placement, Role};
 #[cfg(feature = "store-postgres")]
 use adam_notify_postgres::PgNotify;
+use adam_otel::labels::StorePool;
 #[cfg(feature = "store-postgres")]
 use adam_postgres::PgConfig;
 use adam_runtime::{BroadcastSink, Runtime, RuntimeBuilder};
 #[cfg(feature = "store-mongodb")]
 use adam_store_mongodb::MongoStore;
 #[cfg(feature = "store-postgres")]
-use adam_store_postgres::{PgStore, pool_size_from_env};
+use adam_store_postgres::{PgStore, PoolSettings};
 #[cfg(feature = "store-sqlite")]
 use adam_store_sqlite::SqliteStore;
 use secrecy::{ExposeSecret as _, SecretString};
@@ -247,6 +248,11 @@ pub struct Agents {
     /// [`DEFAULT_UPLOADS_INLINE_MAX_BYTES`](adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES). Only the roles that
     /// serve A2A use it.
     pub uploads_inline_max_bytes: Option<u64>,
+    /// The process's leaf (ADR 0109), when it holds one: `GET /readyz` answers `503` until the first
+    /// leaf arrives and after the last one ended. `None`: readiness depends on no leaf. The binary
+    /// starts it ([`Signing::start`](crate::Signing::start)) before it builds the model client, which
+    /// signs with the same holder.
+    pub signing: Option<crate::Signing>,
     /// The components the binary adds to the worker tier ([`Agents::worker_component`]).
     components: Vec<(String, StartComponent)>,
 }
@@ -270,8 +276,17 @@ impl Agents {
             agent_modes: None,
             child_sessions: None,
             uploads_inline_max_bytes: None,
+            signing: None,
             components: Vec::new(),
         }
+    }
+
+    /// The process holds `signing`: readiness follows its leaf. See
+    /// [`Agents::signing`](struct@Agents#structfield.signing).
+    #[must_use]
+    pub fn signing(mut self, signing: Option<crate::Signing>) -> Self {
+        self.signing = signing;
+        self
     }
 
     /// Serve `card`.
@@ -550,6 +565,14 @@ pub enum ServeError {
     /// other code or configuration fixes it.
     #[error("setting up push notifications")]
     Push(#[source] BoxError),
+    /// The `a2a.catalog` section breaks a rule: a message that names each key and never a value. The configuration check
+    /// reports the same, so this is for a caller that built its configuration by hand.
+    #[error("the API catalogue: {0}")]
+    Catalog(String),
+    /// `VERIFY_REDIS_URL` is set and the check of a call on `/rpc` cannot be built: the CA file cannot be read, or the
+    /// identity provider's Redis does not answer. A mistake of the deployment: a restart with other settings fixes it.
+    #[error("setting up the check of calls on /rpc")]
+    Verify(#[source] crate::verify::VerifyError),
 }
 
 /// Deliver push notifications until `stop`, and let a status event of any run start a round at
@@ -593,16 +616,25 @@ pub(crate) fn options_for(config: &ServiceConfig, options: RuntimeOptions) -> Ru
 
 /// What the deployment turned on in the A2A server: the options of the router, and the delivery
 /// loop of push notifications (which runs beside the server, in the control plane).
-fn a2a_features(
+async fn a2a_features(
     config: &ServiceConfig,
     service: &Service,
+    agent: &str,
+    pool: Option<(StorePool, Arc<dyn PoolStats>)>,
 ) -> Result<(ServerOptions, Option<PushDeliverer>), ServeError> {
-    let mut options = ServerOptions::default().with_docs(config.a2a.docs);
+    let mut options = ServerOptions::default()
+        .with_standard(config.a2a.standard)
+        .with_docs(config.a2a.docs);
     // With a listener of its own the route is there only (ADR 0083): an A2A token never reads it.
     if config.activity.is_none() {
         options = options.with_protected_routes(crate::activity::router(
             service.runtime.store().clone(),
             service.runtime.agent_names(),
+            {
+                let runtime = service.runtime.clone();
+                move || runtime.epoch_range()
+            },
+            pool,
         ));
     }
     let mut deliverer = None;
@@ -622,6 +654,20 @@ fn a2a_features(
     }
     if let Some(signing) = &config.a2a.card_signing {
         options = options.with_card_signer(signing.signer.clone());
+    }
+    // `/rpc` on the compact signed wire (ADR 0108): served only where the identity provider's records can be read.
+    if config.a2a.signed
+        && let Some(verify) = &config.rpc.verify
+    {
+        let policy = verify
+            .policy(&config.rpc.identity, agent)
+            .await
+            .map_err(ServeError::Verify)?;
+        tracing::info!(
+            mode = config.rpc.identity.mode.as_str(),
+            "serving /rpc on the compact signed wire"
+        );
+        options = options.with_signed_rpc(policy);
     }
     Ok((options, deliverer))
 }
@@ -674,6 +720,7 @@ pub fn claim_scope_for(placement: Placement) -> ClaimScope {
 /// and MongoDB connects now, because both answer the store before the service is built.
 async fn choose_store(
     database_url: &SecretString,
+    database: &crate::database::DatabaseSettings,
     notify_local_only: bool,
     kind: StoreKind,
 ) -> Result<ChosenStore, ServeError> {
@@ -683,17 +730,49 @@ async fn choose_store(
         StoreKind::Postgres => {
             let pg_config = PgConfig::parse(database_url.expose_secret())
                 .map_err(|source| ServeError::Connect { backend, source })?;
-            let pool_size =
-                pool_size_from_env().map_err(|source| ServeError::Connect { backend, source })?;
-            let pg = PgStore::from_config(pg_config.clone(), pool_size)
+            for alias in &database.deprecated {
+                tracing::warn!(
+                    variable = alias,
+                    "this variable is deprecated: use its ADAM_DATABASE_* name"
+                );
+            }
+            // What cannot go through a transaction-mode pooler (the migration's session lock, the
+            // listener's `LISTEN`) uses the direct URL when there is one.
+            let direct = match database.direct_url_str() {
+                Some(url) => Some(
+                    PgConfig::parse(url)
+                        .map_err(|source| ServeError::Connect { backend, source })?,
+                ),
+                None => None,
+            };
+            let values = &database.pool;
+            let ms = std::time::Duration::from_millis;
+            let settings = PoolSettings {
+                max_connections: values.max_connections,
+                min_connections: values.min_connections,
+                acquire_timeout: ms(values.acquire_timeout_ms),
+                idle_timeout: (values.idle_timeout_ms > 0).then(|| ms(values.idle_timeout_ms)),
+                max_lifetime: (values.max_lifetime_ms > 0).then(|| ms(values.max_lifetime_ms)),
+                statement_timeout_ms: values.statement_timeout_ms,
+            };
+            let pg = PgStore::from_settings(pg_config.clone(), direct.clone(), &settings)
                 .map_err(|source| ServeError::Connect { backend, source })?;
+            // `queue` without the feature is refused here (exit 78); without pgmq in the database
+            // it is refused by `migrate`, which prepares the queue path.
+            let pg = pg
+                .with_write_path(match database.write_path {
+                    crate::database::WritePath::Direct => adam_store_postgres::WritePath::Direct,
+                    crate::database::WritePath::Queue => adam_store_postgres::WritePath::Queue,
+                })
+                .map_err(ServeError::Migrate)?;
+            let listen_config = direct.unwrap_or_else(|| pg_config.clone());
             let pool = pg.pool().clone();
             let store: DynStore = Arc::new(pg.clone());
             // Events and wake-up/cancel signals cross processes over `NOTIFY` on the store's own
             // pool. The listener opens its own connection; the runtime holds the two halves.
             let broadcast = adam_runtime::BroadcastSink::default();
             let notify =
-                PgNotify::new(pool, pg_config, broadcast.clone()).local_only(notify_local_only);
+                PgNotify::new(pool, listen_config, broadcast.clone()).local_only(notify_local_only);
             let live = LiveSignals {
                 broadcast: broadcast.clone(),
                 sink: Arc::new(notify.event_sink()),
@@ -775,9 +854,21 @@ async fn choose_store(
 /// [`ServeError::SqliteWithoutPath`] (exit 78), [`ServeError::Connect`] and [`ServeError::Migrate`]
 /// (the store's class decides).
 pub async fn open_store(database_url: &SecretString) -> Result<DynStore, ServeError> {
+    open_store_with(database_url, &crate::database::DatabaseSettings::default()).await
+}
+
+/// [`open_store`] with the database settings the caller read (the direct URL and the pool).
+///
+/// # Errors
+///
+/// As [`open_store`].
+pub async fn open_store_with(
+    database_url: &SecretString,
+    database: &crate::database::DatabaseSettings,
+) -> Result<DynStore, ServeError> {
     let kind = store_kind(database_url.expose_secret(), Role::All)?;
     // Events of this process stay in it: it starts and steps no run.
-    let chosen = choose_store(database_url, true, kind).await?;
+    let chosen = choose_store(database_url, database, true, kind).await?;
     chosen.ready().await?;
     Ok(chosen.store)
 }
@@ -877,6 +968,18 @@ pub fn inline_upload_threshold(folder: Option<u64>, env: Option<u64>) -> u64 {
         .unwrap_or(adam_a2a::DEFAULT_UPLOADS_INLINE_MAX_BYTES)
 }
 
+/// List `access-tier/v1` on `card` with `tiers`, unless the card lists it already.
+fn list_access_tiers(card: &mut adam_a2a::AgentCardConfig, tiers: &adam_a2a::AccessTiers) {
+    if !card
+        .extensions
+        .iter()
+        .any(|listed| listed.uri == adam_a2a::ACCESS_TIER_EXTENSION)
+    {
+        card.extensions
+            .push(adam_a2a::ExtensionConfig::access_tier(tiers));
+    }
+}
+
 async fn run(
     config: &ServiceConfig,
     agents: Agents,
@@ -898,6 +1001,7 @@ async fn run(
         agent_modes,
         child_sessions,
         uploads_inline_max_bytes,
+        signing,
         components,
     } = agents;
     if role.runs_control_plane() && card.is_none() {
@@ -906,34 +1010,55 @@ async fn run(
     // `DATABASE_URL`'s scheme picks the store (ADR 0053, decision 3). A scheme or a role the
     // binary cannot serve is a configuration error before anything connects.
     let kind = store_kind(config.database_url.expose_secret(), role)?;
-    let chosen = choose_store(&config.database_url, config.notify_local_only, kind).await?;
+    let chosen = choose_store(
+        &config.database_url,
+        &config.database,
+        config.notify_local_only,
+        kind,
+    )
+    .await?;
     let store = chosen.store.clone();
+    // The pool's numbers (ANR-1536): only an adapter that really has a pool answers, and only the
+    // PostgreSQL one can today — the MongoDB driver exposes no pool statistics, so its store is not
+    // named here rather than reporting zeros.
+    #[cfg(feature = "store-postgres")]
+    let pool: Option<(StorePool, Arc<dyn PoolStats>)> = chosen.postgres.as_ref().map(|pg| {
+        (
+            StorePool::Postgres,
+            Arc::new(pg.clone()) as Arc<dyn PoolStats>,
+        )
+    });
+    #[cfg(not(feature = "store-postgres"))]
+    let pool: Option<(StorePool, Arc<dyn PoolStats>)> = None;
     let push_events = chosen.live.broadcast.clone();
     let options = options_for(config, options);
     let workers = role.runs_workers().then_some(options.concurrency);
     let worker_id = options.worker_id.clone();
     let component_store = store.clone();
     let agent_name = name.clone();
-    let service = Service::new_with(
-        register(Runtime::builder(store)),
-        name,
-        &options,
-        chosen.live.clone(),
-    )
-    .with_inbound(inbound)
-    .with_access_tiers(access_tiers)
-    .with_model_choices(model_choices)
-    .with_reasoning_efforts(reasoning_efforts)
-    .with_commands(commands)
-    .with_agent_modes(agent_modes)
-    .with_child_sessions(child_sessions.clone());
+    let listed_tiers = access_tiers.clone();
+    // `schedules/v1` needs the scheduler of the agent on the runtime (a worker steps it; the control plane
+    // starts its runs): add it unless the binary registered it already.
+    let scheduler = adam_schedule::scheduler_agent_name(&name);
+    let mut builder = register(Runtime::builder(store));
+    if config.a2a.schedules.is_some() && !builder.is_registered(&scheduler) {
+        builder = builder.agent(adam_schedule::SchedulerAgent::new(&name));
+    }
+    let service = Service::new_with(builder, name, &options, chosen.live.clone())
+        .with_inbound(inbound)
+        .with_access_tiers(access_tiers)
+        .with_model_choices(model_choices)
+        .with_reasoning_efforts(reasoning_efforts)
+        .with_commands(commands)
+        .with_agent_modes(agent_modes)
+        .with_child_sessions(child_sessions.clone());
     // The card lists the extension if and only if this process serves it.
     let mut card = card;
     if let (Some(card), Some(locale)) = (card.as_mut(), &config.default_locale) {
         card.extensions
             .push(adam_a2a::ExtensionConfig::locale(locale));
     }
-    // Only a process whose model calls carry the statement lists the extension (ADR 0077): with a
+    // Only a process whose model calls carry the statement lists the extension (ADR 0104): with a
     // key or a device grant the headers are never sent, so no message is read for them.
     if let Some(card) = card.as_mut()
         && config.prompt_statement
@@ -944,6 +1069,24 @@ async fn run(
     {
         card.extensions
             .push(adam_a2a::ExtensionConfig::prompt_statement());
+    }
+    // `file-refs/v1`: a process whose model client sends a file by id (the Responses wire) lists it,
+    // and the card builder then lists the file types in `defaultInputModes`. Another wire refuses a
+    // file, so its card promises none. The inbound conversion reads a reference whatever the card
+    // says; the orchestrator sends one only to a card that lists the extension.
+    if let Some(card) = card.as_mut()
+        && config.file_refs
+        && !card
+            .extensions
+            .iter()
+            .any(|listed| listed.uri == adam_a2a::FILE_REFS_EXTENSION)
+    {
+        card.extensions.push(adam_a2a::ExtensionConfig::file_refs());
+    }
+    // `access-tier/v1`: listed exactly when the process serves it (the backend reads and says the
+    // tier). A card that already lists it, the coder's, keeps its own entry.
+    if let (Some(card), Some(tiers)) = (card.as_mut(), &listed_tiers) {
+        list_access_tiers(card, tiers);
     }
     // The card entry has no params (the contract's). The inline threshold is the folder's, else
     // the environment's, else the default (10 MiB); a tool that holds a file reads it through
@@ -1013,6 +1156,26 @@ async fn run(
         }
     }
 
+    // `schedules/v1`, only when the deployment turned it on and this process serves A2A: the card
+    // lists it and the backend honours it, or neither does.
+    let service = match (&config.a2a.schedules, role.runs_control_plane()) {
+        (Some(settings), true) => {
+            let schedules = adam_a2a_runtime::Schedules::new(
+                service.runtime.clone(),
+                service.backend.agent().to_owned(),
+                settings.limits,
+            );
+            if let (Some(card), Some(extension)) = (
+                card.as_mut(),
+                adam_a2a::ExtensionConfig::schedules(&schedules.info()),
+            ) {
+                card.extensions.push(extension);
+            }
+            service.with_schedules(schedules)
+        }
+        _ => service,
+    };
+
     // The process's own configuration is checked; now the store may connect (Postgres) and
     // migrate. SQLite and MongoDB were opened and migrated when they were chosen.
     chosen.ready().await?;
@@ -1062,6 +1225,11 @@ async fn run(
         crate::activity::router(
             service.runtime.store().clone(),
             service.runtime.agent_names(),
+            {
+                let runtime = service.runtime.clone();
+                move || runtime.epoch_range()
+            },
+            pool.clone(),
         )
     };
     // A worker's probe listener keeps the route only when it has no listener of its own.
@@ -1070,6 +1238,9 @@ async fn run(
     } else {
         A2aServer::health_router_with_routes(health_auth, activity_routes())
     };
+    // `GET /readyz` beside `/healthz` on whichever listener serves probes: liveness is `/healthz`; readiness
+    // follows the leaf (ADR 0109 decision 4), public like `/healthz` and answering nothing but the status.
+    let health_app = crate::leaf::with_readiness(health_app, signing.clone());
     let host = Host::new(role)
         .control_plane_drain(Some(SERVER_DRAIN))
         // Workers are never cut short here; the orchestrator's grace period bounds the wait.
@@ -1077,12 +1248,26 @@ async fn run(
     let mut push_delivery = None;
     let host = match card {
         Some(card) if role.runs_control_plane() => {
-            let (options, deliverer) = a2a_features(config, &service)?;
+            let (options, deliverer) =
+                a2a_features(config, &service, &card.name, pool.clone()).await?;
+            // The public API catalogue (ADR 0103), listed under the card's own name.
+            let options = options.with_catalog(config.catalog(&card.name).map_err(|errors| {
+                ServeError::Catalog(
+                    errors
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            })?);
             push_delivery = deliverer;
-            let app = service.router_with_options(
-                card,
-                AuthConfig::BearerTokens(config.a2a_bearer_tokens.clone()),
-                options,
+            let app = crate::leaf::with_readiness(
+                service.router_with_options(
+                    card,
+                    AuthConfig::BearerTokens(config.a2a_bearer_tokens.clone()),
+                    options,
+                ),
+                signing,
             );
             host.control_plane("a2a-server", |stop| async move {
                 axum::serve(listener, app)
@@ -1194,6 +1379,48 @@ mod tests {
             inline_upload_threshold(Some(2048), Some(4096)),
             2048,
             "the folder wins over the environment"
+        );
+    }
+
+    /// A process that serves `access-tier/v1` lists it, with the tiers up to its cap; a card that
+    /// lists it already (the coder's) keeps its own entry, once.
+    #[test]
+    fn the_card_lists_access_tier_when_the_process_serves_it_and_never_twice() {
+        use adam_a2a::{ACCESS_TIER_EXTENSION, AccessTier, AccessTiers, AgentCardConfig};
+        let mut card =
+            AgentCardConfig::new("a", "an agent", "https://a.example/".parse().unwrap(), "1");
+        list_access_tiers(
+            &mut card,
+            &AccessTiers::up_to(AccessTier::Edits, AccessTier::Auto),
+        );
+        let listed: Vec<_> = card
+            .extensions
+            .iter()
+            .filter(|e| e.uri == ACCESS_TIER_EXTENSION)
+            .collect();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(
+            listed[0].params["tiers"],
+            serde_json::json!(["plan", "edits"])
+        );
+        assert_eq!(
+            listed[0].params["default"], "edits",
+            "the default never exceeds the cap"
+        );
+        list_access_tiers(
+            &mut card,
+            &AccessTiers::up_to(AccessTier::Bypass, AccessTier::Auto),
+        );
+        let again: Vec<_> = card
+            .extensions
+            .iter()
+            .filter(|e| e.uri == ACCESS_TIER_EXTENSION)
+            .collect();
+        assert_eq!(again.len(), 1, "not listed twice");
+        assert_eq!(
+            again[0].params["tiers"],
+            serde_json::json!(["plan", "edits"]),
+            "the first entry stays"
         );
     }
 

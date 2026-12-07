@@ -79,7 +79,7 @@ pub fn default_prompt(view: &RunView) -> Option<String> {
 }
 
 /// The default [`InboundFn`]: the message's text parts (and data parts,
-/// rendered as JSON) joined by blank lines become `{"text": ...}` with kind
+/// each a marked `[data <media type>: <JSON>]` line, at most 4 KiB of JSON) joined by blank lines become `{"text": ...}` with kind
 /// `message` and the A2A `messageId` as the inbound id. The file parts are read as
 /// [`files_in`](crate) says: an image goes in the payload, any other file or link is a line of the
 /// text. A message without any text and without an image is rejected. A line of text that begins as a form's answer does is marked
@@ -91,7 +91,10 @@ pub fn default_inbound(message: &Message) -> Result<Inbound, String> {
     for part in &message.parts {
         match &part.content {
             a2a::PartContent::Text(t) => chunks.push(crate::vymalo::typed_text(t)),
-            a2a::PartContent::Data(v) => chunks.push(v.to_string()),
+            a2a::PartContent::Data(v) if crate::files_in::is_file_ref(part) => {
+                chunks.extend(files.reference(v)?);
+            }
+            a2a::PartContent::Data(v) => chunks.push(crate::files_in::data_line(part, v)),
             _ => chunks.extend(files.part(part)),
         }
     }
@@ -466,7 +469,7 @@ impl Mapped {
 /// entry was derived from answers from the entry, so a changed run derives only the artifacts it
 /// added or replaced. An entry holds what it compares: the data of an artifact that is not a file
 /// (a plan, a surface: JSON, never the bytes of a file), and the name and length of a file. A run
-/// never replaces a file ([ADR 0012](../../../docs/decisions/0012-files-as-a2a-artifacts.md)), and
+/// never replaces a file ([ADR 0012](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0012-files-as-a2a-artifacts.md)), and
 /// its bytes are what its id hashes.
 ///
 /// The cache holds one copy of every non-file artifact's data per subscription; file bytes are
@@ -668,6 +671,22 @@ mod tests {
     use adam_runtime::{ArtifactRef, FileRef};
 
     use super::*;
+
+    /// The conversation a caller's schedule fires in is the one this backend reads as the caller's.
+    #[test]
+    fn a_callers_firing_is_in_the_callers_conversation() {
+        let due = adam_core::time::Timestamp("2026-12-05T10:00:00Z".parse().unwrap());
+        for subject in ["token-0", "a:b", "100%", "x%3Ay"] {
+            let made = adam_schedule::owned_firing_conversation_id(subject, "id1", due);
+            assert_eq!(
+                made,
+                encode_conversation(subject, "schedule/id1@2026-12-05T10:00:00Z")
+            );
+            let (who, context) = decode_conversation(&made).unwrap();
+            assert_eq!(who, subject);
+            assert!(context.starts_with("schedule/"));
+        }
+    }
 
     /// A file sent by reference is the contract's data part: `{}`, the name and the type of the
     /// file and, under the extension's URI, the upload id. No bytes, no `raw`, no `url`.

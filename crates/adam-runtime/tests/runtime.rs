@@ -14,9 +14,11 @@
 
 mod common;
 
+use adam_cell::Cell;
+use adam_cell::OnceCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use adam_core::{
@@ -125,7 +127,7 @@ struct FnAgent {
     name: String,
     step: Arc<StepFn>,
     /// What `Agent::on_cancelled` was called with, in order.
-    cancelled: Arc<Mutex<Vec<(RunId, Value)>>>,
+    cancelled: Arc<Cell<Vec<(RunId, Value)>>>,
 }
 
 fn fn_agent(name: &str, step: Arc<StepFn>) -> FnAgent {
@@ -138,7 +140,7 @@ fn fn_agent(name: &str, step: Arc<StepFn>) -> FnAgent {
 
 impl FnAgent {
     fn hook_calls(&self) -> Vec<(RunId, Value)> {
-        self.cancelled.lock().expect("lock").clone()
+        self.cancelled.get()
     }
 }
 
@@ -159,7 +161,7 @@ impl Agent for FnAgent {
     }
 
     async fn on_cancelled(&self, run: RunId, state: Value) {
-        self.cancelled.lock().expect("lock").push((run, state));
+        self.cancelled.with(|inner| inner.push((run, state)));
     }
 }
 
@@ -247,23 +249,23 @@ impl Worker {
 /// timestamps the store stamps in real time (a new run is due at its
 /// `updated_at`) are never in its future.
 #[derive(Clone)]
-struct FrozenClock(Arc<Mutex<adam_core::time::Timestamp>>);
+struct FrozenClock(Arc<Cell<adam_core::time::Timestamp>>);
 
 impl FrozenClock {
     fn new() -> Self {
         let start = adam_core::store::now() + jiff::SignedDuration::from_mins(1);
-        Self(Arc::new(Mutex::new(start)))
+        Self(Arc::new(Cell::new(start)))
     }
 
     fn advance(&self, by: Duration) {
         let by = jiff::SignedDuration::try_from(by).expect("in range");
-        *self.0.lock().expect("lock") += by;
+        self.0.with(|state| *state += by);
     }
 }
 
 impl Clock for FrozenClock {
     fn now(&self) -> adam_core::time::Timestamp {
-        *self.0.lock().expect("lock")
+        self.0.get()
     }
 }
 
@@ -368,7 +370,7 @@ fn count(c: &AtomicUsize) -> usize {
 
 /// The runtime a parent's step starts its child on. A step is built before the runtime it runs on,
 /// so the runtime is put here afterwards.
-type RtCell = Arc<OnceLock<Runtime>>;
+type RtCell = Arc<OnceCell<Runtime>>;
 
 /// What a test learns about a parent from the outside.
 #[derive(Default)]
@@ -891,7 +893,7 @@ fn round_of(view: &RunView) -> Round {
 }
 
 /// A parent that records every message it is sent and finishes at the first one.
-fn collecting_parent(name: &str, seen: &Arc<Mutex<Vec<Inbound>>>) -> FnAgent {
+fn collecting_parent(name: &str, seen: &Arc<Cell<Vec<Inbound>>>) -> FnAgent {
     let seen = seen.clone();
     fn_agent(
         name,
@@ -905,7 +907,7 @@ fn collecting_parent(name: &str, seen: &Arc<Mutex<Vec<Inbound>>>) -> FnAgent {
                         wake_at: None,
                     });
                 }
-                seen.lock().unwrap().extend(inbox);
+                seen.with(|state| state.extend(inbox));
                 Ok(Transition::Done {
                     state,
                     output: json!(null),
@@ -1009,8 +1011,8 @@ mod cases {
         const RUNS: usize = 50;
         const STEPS: u64 = 5;
         let name = uniq("linear");
-        let active = Arc::new(Mutex::new(HashSet::<RunId>::new()));
-        let seen = Arc::new(Mutex::new(HashMap::<RunId, Vec<u64>>::new()));
+        let active = Arc::new(Cell::new(HashSet::<RunId>::new()));
+        let seen = Arc::new(Cell::new(HashMap::<RunId, Vec<u64>>::new()));
         let violations = Arc::new(AtomicUsize::new(0));
         let agent = fn_agent(
             &name,
@@ -1022,12 +1024,12 @@ mod cases {
                     async move {
                         let run = ctx.run_id();
                         let n = state.get("n").and_then(Value::as_u64).unwrap_or(0);
-                        if !active.lock().expect("lock").insert(run) {
+                        if !active.with(|state| state.insert(run)) {
                             violations.fetch_add(1, SeqCst);
                         }
-                        seen.lock().expect("lock").entry(run).or_default().push(n);
+                        seen.with(|state| state.entry(run).or_default().push(n));
                         tokio::time::sleep(Duration::from_millis(3)).await;
-                        active.lock().expect("lock").remove(&run);
+                        active.with(|state| state.remove(&run));
                         Ok(if n + 1 >= STEPS {
                             Transition::Done {
                                 state,
@@ -1067,11 +1069,12 @@ mod cases {
         }
 
         assert_eq!(count(&violations), 0, "two steps of one run overlapped");
-        let seen = seen.lock().expect("lock");
-        assert_eq!(seen.len(), RUNS);
-        for run in &runs {
-            assert_eq!(seen[run], (0..STEPS).collect::<Vec<_>>(), "run {run}");
-        }
+        seen.with(|seen| {
+            assert_eq!(seen.len(), RUNS);
+            for run in &runs {
+                assert_eq!(seen[run], (0..STEPS).collect::<Vec<_>>(), "run {run}");
+            }
+        })
     }
 
     /// Parks, `deliver` wakes it, the next step sees the message.
@@ -1427,7 +1430,7 @@ mod cases {
     pub async fn timers(store: DynStore) {
         let name = uniq("timer");
         let steps = Arc::new(AtomicUsize::new(0));
-        let stepped_at = Arc::new(Mutex::new(Vec::new()));
+        let stepped_at = Arc::new(Cell::new(Vec::new()));
         let agent = fn_agent(
             &name,
             step_fn({
@@ -1436,7 +1439,7 @@ mod cases {
                     let (steps, stepped_at) = (steps.clone(), stepped_at.clone());
                     async move {
                         steps.fetch_add(1, SeqCst);
-                        stepped_at.lock().expect("lock").push(ctx.now());
+                        stepped_at.with(|state| state.push(ctx.now()));
                         if phase(&state) == 0 {
                             return Ok(Transition::Park {
                                 state: json!({"phase": 1}),
@@ -1477,13 +1480,14 @@ mod cases {
         clock.advance(Duration::from_millis(1));
         wait_done(&rt, run).await;
         worker.stop().await;
-        let stepped_at = stepped_at.lock().expect("lock");
-        assert_eq!(stepped_at.len(), 2);
-        assert!(
-            stepped_at[1] >= wake_at,
-            "stepped at {} before {wake_at}",
-            stepped_at[1]
-        );
+        stepped_at.with(|stepped_at| {
+            assert_eq!(stepped_at.len(), 2);
+            assert!(
+                stepped_at[1] >= wake_at,
+                "stepped at {} before {wake_at}",
+                stepped_at[1]
+            );
+        })
     }
 
     /// Same with a timer of one hour, fired by advancing an injected clock.
@@ -1842,13 +1846,13 @@ mod cases {
     /// that keeps failing sees 2, 1 and 0, and the failure of the one that saw 0 fails the run.
     pub async fn retries_left_counts_down_to_the_failure_that_ends_the_run(store: DynStore) {
         let name = uniq("retries-left");
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Cell::new(Vec::new()));
         let agent = fn_agent(
             &name,
             step_fn({
                 let seen = seen.clone();
                 move |ctx, _state| {
-                    seen.lock().expect("lock").push(ctx.retries_left());
+                    seen.with(|state| state.push(ctx.retries_left()));
                     async move { Err(AgentError::transient("unreachable")) }.boxed()
                 }
             }),
@@ -1867,7 +1871,7 @@ mod cases {
                 .contains("gave up after 3 attempts: unreachable")
         );
         assert_eq!(
-            *seen.lock().expect("lock"),
+            seen.get(),
             vec![2, 1, 0],
             "one try per value, and none after the 0"
         );
@@ -1877,14 +1881,14 @@ mod cases {
     /// (as an agent parks on an unreachable model once its retries are spent): the run is not failed.
     pub async fn the_last_attempt_is_known_before_it_fails(store: DynStore) {
         let name = uniq("retries-last");
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Cell::new(Vec::new()));
         let agent = fn_agent(
             &name,
             step_fn({
                 let seen = seen.clone();
                 move |ctx, state| {
                     let left = ctx.retries_left();
-                    seen.lock().expect("lock").push(left);
+                    seen.with(|state| state.push(left));
                     async move {
                         if left == 0 {
                             Ok(Transition::Done {
@@ -1907,7 +1911,7 @@ mod cases {
         let done = wait_done(&rt, run).await;
         worker.stop().await;
         assert_eq!(done.output, Some(json!("waited instead")));
-        assert_eq!(*seen.lock().expect("lock"), vec![1, 0]);
+        assert_eq!(seen.get(), vec![1, 0]);
     }
 
     /// The runtime's own policy is recorded at a run's first failure too: a worker that steps the
@@ -2057,7 +2061,7 @@ mod cases {
     /// A transient error that clears ends `Done`, with the attempt reset.
     pub async fn retry_recovers_and_resets_attempt(store: DynStore) {
         let name = uniq("recover");
-        let attempts_seen = Arc::new(Mutex::new(Vec::new()));
+        let attempts_seen = Arc::new(Cell::new(Vec::new()));
         let agent = fn_agent(
             &name,
             step_fn({
@@ -2065,7 +2069,7 @@ mod cases {
                 move |ctx, state| {
                     let attempts_seen = attempts_seen.clone();
                     async move {
-                        attempts_seen.lock().expect("lock").push(ctx.attempt());
+                        attempts_seen.with(|state| state.push(ctx.attempt()));
                         if ctx.attempt() < 2 {
                             return Err(AgentError::transient("not yet"));
                         }
@@ -2092,7 +2096,7 @@ mod cases {
             done.attempt, 0,
             "a successful transition resets the attempt"
         );
-        assert_eq!(*attempts_seen.lock().expect("lock"), vec![0, 1, 2]);
+        assert_eq!(attempts_seen.get(), vec![0, 1, 2]);
     }
 
     /// `Permanent` fails at once, without retrying.
@@ -3526,7 +3530,7 @@ mod cases {
 
     /// ADR 0050, H4: one event per park, end, failed try and kept artifact, after the commit.
     pub async fn observers_get_one_event_per_park_end_failed_try_and_artifact(store: DynStore) {
-        struct Seen(Arc<Mutex<Vec<(String, String)>>>);
+        struct Seen(Arc<Cell<Vec<(String, String)>>>);
         impl adam_plugin::Plugin for Seen {
             fn name(&self) -> &str {
                 "seen"
@@ -3535,10 +3539,9 @@ mod cases {
                 &self,
                 event: &adam_plugin::HookEvent,
             ) -> Result<(), adam_plugin::HookError> {
-                self.0
-                    .lock()
-                    .unwrap()
-                    .push((event.kind.name().to_owned(), event.header.key.clone()));
+                self.0.with(|state| {
+                    state.push((event.kind.name().to_owned(), event.header.key.clone()))
+                });
                 Ok(())
             }
         }
@@ -3578,7 +3581,7 @@ mod cases {
                 }
             }),
         );
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Cell::new(Vec::new()));
         let rt = builder(&store, &uniq("w"), &agent)
             .retry(
                 RetryPolicy::new(3)
@@ -3593,7 +3596,7 @@ mod cases {
         wait_done(&rt, run).await;
         worker.stop().await;
 
-        let seen = seen.lock().unwrap().clone();
+        let seen = seen.get();
         let names: Vec<&str> = seen.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(
             names,
@@ -4911,7 +4914,7 @@ mod cases {
         runtimes: Vec<Runtime>,
         name: String,
         /// Per run, the workers that stepped it, in order.
-        seen: Arc<Mutex<HashMap<RunId, Vec<String>>>>,
+        seen: Arc<Cell<HashMap<RunId, Vec<String>>>>,
         /// The runs seeded by `seed_placement`, one per seeded worker, in `PLACEMENT_WORKERS` order.
         seeded: Vec<RunId>,
     }
@@ -4926,11 +4929,7 @@ mod cases {
 
         fn steps(&self, run: RunId) -> Vec<String> {
             self.seen
-                .lock()
-                .expect("lock")
-                .get(&run)
-                .cloned()
-                .unwrap_or_default()
+                .read(|state| state.get(&run).cloned().unwrap_or_default())
         }
     }
 
@@ -4943,7 +4942,7 @@ mod cases {
     /// seed only as many workers as the case needs.)
     async fn seed_placement(store: DynStore, scope: ClaimScope, seeds: usize) -> Placement {
         let name = uniq("placement");
-        let seen = Arc::new(Mutex::new(HashMap::<RunId, Vec<String>>::new()));
+        let seen = Arc::new(Cell::new(HashMap::<RunId, Vec<String>>::new()));
         // While set, the first step of a run waits, so the seeding worker cannot get past it
         // before it is told to stop.
         let hold = Arc::new(AtomicBool::new(true));
@@ -4961,11 +4960,12 @@ mod cases {
                             let hold = hold.clone();
                             async move {
                                 let n = state.get("n").and_then(Value::as_u64).unwrap_or(0);
-                                seen.lock()
-                                    .expect("lock")
-                                    .entry(ctx.run_id())
-                                    .or_default()
-                                    .push(worker.to_owned());
+                                seen.with(|state| {
+                                    state
+                                        .entry(ctx.run_id())
+                                        .or_default()
+                                        .push(worker.to_owned())
+                                });
                                 let deadline = Instant::now() + Duration::from_secs(30);
                                 while n == 0 && hold.load(SeqCst) && Instant::now() < deadline {
                                     tokio::time::sleep(Duration::from_millis(2)).await;
@@ -6012,12 +6012,28 @@ mod cases {
             .await
             .unwrap();
         let worker = spawn_worker(&rt);
-        wait_waiting(&rt, mid).await;
-        wait_waiting(&rt, leaf).await;
+        // Each look at a watched run parks it again a minute from the clock *as the look reads it*,
+        // so the clock moves only when no look is in flight. The leaf's park tells the mid child
+        // (`CHILD_PARKED_KIND`) after the leaf's own commit: the mid child is runnable once more,
+        // looks at that notice and parks again. Advancing before that look lets it read the
+        // advanced clock and park a minute past it, where nothing advances again.
+        wait_for(&rt, mid, "parked, told of the leaf and idle", |v| {
+            v.waiting && v.pending_inbox == 1 && !v.claimed
+        })
+        .await;
+        wait_for(&rt, leaf, "parked and idle", |v| v.waiting && !v.claimed).await;
+        let leaf_before = rt.view(leaf).await.unwrap().unwrap().version;
 
         rt.cancel(root, "stop").await.unwrap();
         clock.advance(Duration::from_secs(61));
         wait_failed(&rt, mid).await;
+        // The leaf is due at the same advance. Wait for its look (it parked again under the mid
+        // child, or already failed with it) and for it to let go of the run before the next advance:
+        // a look still reading the parent then would read the clock after that advance.
+        wait_for(&rt, leaf, "looked at once and idle", |v| {
+            (v.status == RunStatus::Failed || v.version > leaf_before) && !v.claimed
+        })
+        .await;
         clock.advance(Duration::from_secs(61));
         let ended = wait_failed(&rt, leaf).await;
         worker.stop().await;
@@ -6578,53 +6594,57 @@ mod cases {
     }
 
     /// The cancel watch of a running child reads its parent about once a second, not on every poll.
+    ///
+    /// The reads of the parent are counted on their own (`calls_about`), so the count does not depend
+    /// on how many times the watch polls the child, which a loaded machine changes. The bound is
+    /// the one the code guarantees: two reads are at least a second apart, so `n` reads take at
+    /// least `n - 1` seconds, measured on the real clock from before the first read counted.
     pub async fn the_watch_reads_the_parent_about_once_a_second(store: DynStore) {
         let (faulty, dynamic) = faulty(store);
-        let (name, child_name, alone_name) = (uniq("parent"), uniq("child"), uniq("alone"));
+        let (name, child_name) = (uniq("parent"), uniq("child"));
         let (started, saw) = (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
-        let (alone_started, alone_saw) =
-            (Arc::new(Notify::new()), Arc::new(AtomicBool::new(false)));
         let rt = builder(&dynamic, &uniq("w"), &child_parked(&name))
             .agent(child_listening(&child_name, &started, &saw))
-            .agent(child_listening(&alone_name, &alone_started, &alone_saw))
             .poll_interval(Duration::from_millis(10))
-            // The watch's own interval, so the window has polls to count (the production default
-            // would make the window one read).
+            // The watch's own interval: a poll every 10 ms, so a watch that did not limit its reads
+            // of the parent would make one per poll (the production default is 1 s).
             .cancel_poll_interval(Duration::from_millis(10))
             .build();
         let parent = rt.start(&name, inbound(), None).await.unwrap();
         let worker = spawn_worker(&rt);
         wait_waiting(&rt, parent).await;
 
-        // The same running step, with a parent and with none: the reads that differ are the parent's.
-        let window = Duration::from_millis(2500);
-        let mut reads = Vec::new();
-        for with_parent in [false, true] {
-            let id = RunId::new();
-            if with_parent {
-                rt.start_child(parent, id, &child_name, inbound())
-                    .await
-                    .unwrap();
-                notified(&started, "the child").await;
-            } else {
-                rt.start_with_id(id, &alone_name, inbound(), None)
-                    .await
-                    .unwrap();
-                notified(&alone_started, "the run").await;
+        let id = RunId::new();
+        rt.start_child(parent, id, &child_name, inbound())
+            .await
+            .unwrap();
+        notified(&started, "the child").await;
+        // From here: starting the child read its parent once, outside the watch. A watch read that
+        // lands before this point is simply not counted, which keeps the bound below true.
+        let before = faulty.calls_about(Method::RunHeader, parent);
+        let begun = Instant::now();
+        // Wait for the third read: it never comes if the watch does not read the parent, and a
+        // watch that reads on every poll has made it within a few polls.
+        let want = 3;
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let reads = loop {
+            let reads = faulty.calls_about(Method::RunHeader, parent) - before;
+            if reads >= want {
+                break reads;
             }
-            let before = faulty.calls(Method::RunHeader);
-            tokio::time::sleep(window).await;
-            reads.push(faulty.calls(Method::RunHeader) - before);
-            rt.cancel(id, "done measuring").await.unwrap();
-        }
+            assert!(
+                Instant::now() < deadline,
+                "the watch read the parent {reads} times in a minute"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        let elapsed = begun.elapsed();
+        rt.cancel(id, "done measuring").await.unwrap();
         worker.stop().await;
-        let extra = reads[1].saturating_sub(reads[0]);
-        // Without the limit every poll of the window would read the parent too, which doubles the reads; with it
-        // about 3 do. The two windows are measured one after the other, and on a real database the number of
-        // polls in a window varies by a few percent, so the bound is a share of the polls and not a count.
+        // Reads a second apart: `reads` of them take at least `reads - 1` seconds.
         assert!(
-            extra <= reads[0] / 4,
-            "the parent was read {extra} times more than a run with none: {reads:?}"
+            elapsed >= Duration::from_secs(reads - 1),
+            "the parent was read {reads} times in {elapsed:?}, more than once a second"
         );
     }
 
@@ -6924,7 +6944,7 @@ mod cases {
     /// of a run that is not the caller's child is in `child_status_reads_only_the_callers_children`.
     pub async fn resume_child_wakes_the_callers_child_with_its_id(store: DynStore) {
         let (name, child_name) = (uniq("parent"), uniq("child"));
-        let seen = Arc::new(Mutex::new(Vec::<Inbound>::new()));
+        let seen = Arc::new(Cell::new(Vec::<Inbound>::new()));
         let child_agent = {
             let seen = seen.clone();
             fn_agent(
@@ -6939,7 +6959,7 @@ mod cases {
                                 wake_at: None,
                             });
                         }
-                        seen.lock().unwrap().extend(inbox);
+                        seen.with(|state| state.extend(inbox));
                         Ok(Transition::Done {
                             state,
                             output: json!(null),
@@ -6992,22 +7012,23 @@ mod cases {
         // The parent does not wait for its child: it can finish before the child's step has taken
         // the resume from its inbox. The child's own effect is what is awaited.
         wait_until("the child to take the resume", || {
-            !seen.lock().unwrap().is_empty()
+            !seen.read(|state| state.is_empty())
         })
         .await;
         worker.stop().await;
         assert_eq!(done.output, Some(json!(null)));
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1, "{seen:?}");
-        assert_eq!(seen[0].kind, adam_runtime::RESUME_KIND);
-        assert_eq!(seen[0].id, "r-1");
+        seen.with(|seen| {
+            assert_eq!(seen.len(), 1, "{seen:?}");
+            assert_eq!(seen[0].kind, adam_runtime::RESUME_KIND);
+            assert_eq!(seen[0].id, "r-1");
+        })
     }
 
     /// A finished-child message only means something to the run it is addressed to: to an
     /// agent that does not read it, it is one more inbox entry, consumed like the rest.
     pub async fn the_notice_is_an_ordinary_inbound_with_the_childs_id(store: DynStore) {
         let (name, child_name) = (uniq("parent"), uniq("child"));
-        let seen = Arc::new(Mutex::new(Vec::<Inbound>::new()));
+        let seen = Arc::new(Cell::new(Vec::<Inbound>::new()));
         let agent = fn_agent(
             &name,
             step_fn({
@@ -7022,7 +7043,7 @@ mod cases {
                                 wake_at: None,
                             });
                         }
-                        seen.lock().unwrap().extend(inbox);
+                        seen.with(|state| state.extend(inbox));
                         Ok(Transition::Done {
                             state,
                             output: json!(null),
@@ -7045,14 +7066,15 @@ mod cases {
         wait_done(&rt, parent).await;
         worker.stop().await;
 
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].kind, RUN_FINISHED_KIND);
-        assert_eq!(seen[0].id, child.to_string());
-        assert_eq!(
-            seen[0].payload,
-            json!({"status": "failed", "error": "nope"})
-        );
+        seen.with(|seen| {
+            assert_eq!(seen.len(), 1);
+            assert_eq!(seen[0].kind, RUN_FINISHED_KIND);
+            assert_eq!(seen[0].id, child.to_string());
+            assert_eq!(
+                seen[0].payload,
+                json!({"status": "failed", "error": "nope"})
+            );
+        })
     }
 
     /// A new run continues a finished one from a front that only holds the starter: the state comes
@@ -7691,8 +7713,8 @@ mod cases {
     pub async fn the_notice_kind_depends_on_the_childs_conversation(store: DynStore) {
         let (agent, one_shot) = (uniq("round"), uniq("oneshot"));
         let (session_seen, shot_seen) = (
-            Arc::new(Mutex::new(Vec::<Inbound>::new())),
-            Arc::new(Mutex::new(Vec::<Inbound>::new())),
+            Arc::new(Cell::new(Vec::<Inbound>::new())),
+            Arc::new(Cell::new(Vec::<Inbound>::new())),
         );
         let (session_parent_name, shot_parent_name) = (uniq("sp"), uniq("op"));
         let rt = Runtime::builder(store.clone())
@@ -7735,31 +7757,33 @@ mod cases {
         wait_done(&rt, shot_parent).await;
         worker.stop().await;
 
-        let session_seen = session_seen.lock().unwrap();
-        assert_eq!(session_seen.len(), 1);
-        assert_eq!(session_seen[0].kind, CHILD_REPORTED_KIND);
-        assert_eq!(session_seen[0].id, round.to_string());
-        assert_eq!(
-            session_seen[0].payload,
-            json!({"status": "done", "output": {"text": "hi"}})
-        );
-        let (reported, status) = ChildStatus::from_report(&session_seen[0]).expect("a report");
-        assert_eq!(reported, round);
-        assert!(status.is_finished());
-        assert!(
-            ChildStatus::from_notice(&session_seen[0]).is_none(),
-            "a report is not a finished notice"
-        );
+        session_seen.with(|session_seen| {
+            assert_eq!(session_seen.len(), 1);
+            assert_eq!(session_seen[0].kind, CHILD_REPORTED_KIND);
+            assert_eq!(session_seen[0].id, round.to_string());
+            assert_eq!(
+                session_seen[0].payload,
+                json!({"status": "done", "output": {"text": "hi"}})
+            );
+            let (reported, status) = ChildStatus::from_report(&session_seen[0]).expect("a report");
+            assert_eq!(reported, round);
+            assert!(status.is_finished());
+            assert!(
+                ChildStatus::from_notice(&session_seen[0]).is_none(),
+                "a report is not a finished notice"
+            );
 
-        let shot_seen = shot_seen.lock().unwrap();
-        assert_eq!(shot_seen.len(), 1);
-        assert_eq!(shot_seen[0].kind, RUN_FINISHED_KIND);
-        assert_eq!(shot_seen[0].id, shot.to_string());
-        assert_eq!(
-            shot_seen[0].payload,
-            json!({"status": "done", "output": {"n": 1}})
-        );
-        assert!(ChildStatus::from_report(&shot_seen[0]).is_none());
+            shot_seen.with(|shot_seen| {
+                assert_eq!(shot_seen.len(), 1);
+                assert_eq!(shot_seen[0].kind, RUN_FINISHED_KIND);
+                assert_eq!(shot_seen[0].id, shot.to_string());
+                assert_eq!(
+                    shot_seen[0].payload,
+                    json!({"status": "done", "output": {"n": 1}})
+                );
+                assert!(ChildStatus::from_report(&shot_seen[0]).is_none());
+            })
+        })
     }
 
     /// The listing of a parent's sessions: the latest round of each, working first and then the
@@ -7945,7 +7969,7 @@ mod cases {
     pub async fn a_lost_round_report_is_recovered_by_reading_the_round(store: DynStore) {
         let (parent_name, agent) = (uniq("parent"), uniq("round"));
         let (faulty, dynamic) = faulty(store);
-        let session = Arc::new(Mutex::new(None::<RunId>));
+        let session = Arc::new(Cell::new(None::<RunId>));
         let parent_agent = fn_agent(
             &parent_name,
             step_fn({
@@ -7959,7 +7983,7 @@ mod cases {
                                 wake_at: None,
                             });
                         }
-                        let round = session.lock().unwrap().expect("the round was started");
+                        let round = session.with(|state| state.expect("the round was started"));
                         let status = ctx.child_status(round).await?;
                         Ok(Transition::Done {
                             state,
@@ -7982,7 +8006,7 @@ mod cases {
 
         faulty.fail_run(Method::CommitRun, parent, 1);
         let round = child_run_id(parent, "call-1");
-        *session.lock().unwrap() = Some(round);
+        session.set(Some(round));
         let conversation = session_conversation_id(&uniq("u:ctx"), round);
         rt.start_child_continuing(parent, round, &agent, say("hi"), &conversation, None)
             .await

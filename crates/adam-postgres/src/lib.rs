@@ -37,13 +37,14 @@
 //! # adam's own SQLSTATEs
 //!
 //! The store's database functions refuse with SQLSTATEs of the class `AD` ([`AdamSqlState`],
-//! [ADR 0082](../../docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
+//! [ADR 0082](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0082-the-sql-adapters-keep-their-rules-in-the-database.md),
 //! decision 4). That table and the mapping of PostgreSQL's own codes in [`classify`] are the one
 //! place a SQLSTATE gets its class.
 
 #![warn(missing_docs)]
 
 mod config;
+mod pool;
 mod sqlstate;
 
 use std::task::{Context, Poll};
@@ -56,6 +57,10 @@ use tokio_postgres::{AsyncMessage, Connection};
 
 pub use crate::config::{
     DEFAULT_CREATE_TIMEOUT, DEFAULT_RECYCLE_TIMEOUT, DEFAULT_WAIT_TIMEOUT, PgConfig,
+};
+pub use crate::pool::{
+    DEFAULT_POOL_SIZE, MAX_DURATION_MS, MAX_POOL_SIZE, MAX_STATEMENT_TIMEOUT_MS, MIN_POOL_SIZE,
+    PoolSettings, PoolSettingsError, maintain_once, spawn_maintenance,
 };
 pub use crate::sqlstate::{ADAM_SQLSTATE_CLASS, AdamSqlState};
 

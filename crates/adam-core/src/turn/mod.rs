@@ -12,27 +12,25 @@
 //!   `{"alg":"EdDSA","kid":"…","typ":"adam-turn/v1"}` ([`sign_detached`], [`verify_detached`]); the
 //!   turn's payload `{typ, run, cnv, idx, prv, msg}` ([`turn_payload`]) and the chain `prv`
 //!   ([`ChainHash`]); every byte string signed is RFC 8785 ([`crate::jcs`]).
-//! * The request signature: adam's signature of one model request as it sends it
-//!   (`adam-request/v1`, [`sign_request`], [`verify_request`]), its payload attached
-//!   ([`sign_attached`]) and carried in the header [`TURN_SIGNATURE_HEADER`].
+//! * A journal entry's signature (`adam-step/v1`, [`sign_step`], [`verify_step`]): the same form over
+//!   `{typ, run, seq, name, ok, payload}` ([`step_payload`]), detached and not chained.
 //! * [`testkit`]: the cases every `TurnKeys` passes, [`turn_keys_conformance!`](crate::turn_keys_conformance),
 //!   and [`testkit::Certified`], a key named by a certificate chain.
-//! * [`run_cert`]: the run's certificate ([ADR 0086]): [`RunCertIssuer`] (a CSR in, a chain out),
-//!   [`RunKeys`] (a `TurnKeys` that belongs to one run), and
-//!   [`run_cert_issuer_conformance!`](crate::run_cert_issuer_conformance).
 //!
 //! Slice T1 of the ADR builds the history's form; the turns are signed by the agent loop (T3a-1)
-//! and the head by the runtime (T3a-2, [`head_payload`]); nothing verifies a turn on its own yet. Every model request is signed when the host gives keys (`adam_model::SignedRequests`).
+//! and verified on re-entry (T3a-3), the head by the runtime (T3a-2, [`head_payload`]), and a
+//! journal entry by the runtime's `Ctx` when it writes one, checked when it replays one
+//! ([`sign_step`], [`verify_step`]). A model request is no longer signed by adam: the person's
+//! envelope and its binding travel with each call instead (ADR 0104).
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
-//! [ADR 0086]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0086-a-run-signs-its-model-requests-with-a-certificate.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 mod chain;
+mod cose;
 mod ed25519;
 mod form;
 mod key_set;
-mod request;
-pub mod run_cert;
+mod step;
 pub mod testkit;
 
 use std::fmt;
@@ -48,22 +46,15 @@ pub use chain::{
     ChainHash, ConversationHash, TurnPosition, head_payload, set_turn_signature, sign_head,
     sign_turn, turn_payload, turn_signature, verify_head, verify_turn,
 };
+pub use cose::{
+    COSE_KID_LEN, COSE_NONCE_LEN, CoseHeader, CoseKid, SignatureAlgorithm, cose_header,
+};
 pub use ed25519::{Ed25519TurnKeys, TurnKeyConfigError};
 pub use form::{
-    MAX_SIGNATURE_LEN, SignatureType, TurnSignatureError, sign_attached, sign_detached,
-    verify_attached, verify_detached,
+    MAX_SIGNATURE_LEN, SignatureType, TurnSignatureError, sign_detached, verify_detached,
 };
 pub use key_set::{KeySet, KeySetError, PublicKey};
-pub use request::{
-    ModelCall, REQUEST_MAX_AGE_SECS, REQUEST_MAX_SKEW_SECS, REQUEST_NONCE_LEN,
-    TURN_SIGNATURE_HEADER, VerifiedRequest, body_sha256, request_payload, sign_request,
-    sign_request_at, verify_request,
-};
-pub use run_cert::{
-    BadCertificateRequest, BadRenewFraction, BadRunSubject, CertificateRequest, DynRunCertIssuer,
-    DynRunKeys, RENEW_RETRY_SECS, RenewFraction, RunCertError, RunCertIssuer, RunClock,
-    RunKeyError, RunKeyring, RunKeys, RunSubject, SystemClock,
-};
+pub use step::{sign_step, step_payload, verify_step};
 
 /// Signs with the turn key and gives the keys a turn signature is verified with ([ADR 0068]
 /// decision 7). The host provides it, adam asks: as `ModelCredentials` does for a model call, and
@@ -76,7 +67,7 @@ pub use run_cert::{
 ///
 /// `Debug` of a `dyn TurnKeys`, and of what holds one, shows [`kind`](Self::kind) only.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[async_trait]
 pub trait TurnKeys: Send + Sync + 'static {
     /// The key that signs now: how it is named, and whether it is being renewed.
@@ -125,7 +116,7 @@ impl dyn TurnKeys {
     ///
     /// [`TurnKeyConfigError::NoRandomness`] when the system has no random numbers to give.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     pub fn ephemeral() -> Result<DynTurnKeys, TurnKeyConfigError> {
         Ok(Arc::new(Ed25519TurnKeys::ephemeral()?))
     }
@@ -203,6 +194,16 @@ impl KeyIdentity {
         match self {
             Self::Id(_) => None,
             Self::Certificate(chain) => Some(chain),
+        }
+    }
+
+    /// The 8-byte id a request signature names the key by: the first 8 bytes of the SHA-256 of
+    /// the leaf certificate's DER ([`CertificateChain::cose_kid`]), or, for a key named by its id
+    /// alone, [`CoseKid::of_key_id`]. A key set finds it with [`KeySet::by_cose_kid`].
+    pub fn cose_kid(&self) -> CoseKid {
+        match self {
+            Self::Id(kid) => CoseKid::of_key_id(kid),
+            Self::Certificate(chain) => chain.cose_kid(),
         }
     }
 }
@@ -329,6 +330,12 @@ impl CertificateChain {
     /// The certificates, leaf first, as DER.
     pub fn certificates(&self) -> &[Vec<u8>] {
         &self.der
+    }
+
+    /// The 8-byte id a request signature names the key by: the first 8 bytes of the SHA-256 of the
+    /// leaf's DER, whatever [`kid`](Self::kid) is.
+    pub fn cose_kid(&self) -> CoseKid {
+        CoseKid::of_certificate(&self.der[0])
     }
 }
 

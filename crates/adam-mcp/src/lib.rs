@@ -23,11 +23,14 @@ mod bearer;
 mod connection;
 mod error;
 mod expand;
+mod file_uploads;
 mod once;
 mod policy;
 mod prompts;
 mod redact;
+mod roots;
 mod servers;
+mod sign;
 mod text;
 mod tool;
 mod upload;
@@ -35,13 +38,16 @@ mod url;
 
 pub use error::{Error, UrlProblem, VarProblem};
 pub use expand::Env;
+pub use file_uploads::{DynFileUploads, FileUploads, send_by_reference};
 pub use once::{CallOptions, Endpoint, EndpointError, RemoteResult, RemoteTool};
 pub use policy::{
     CallBearer, DEFAULT_CALL_TIMEOUT, DEFAULT_CONNECT_TIMEOUT, DEFAULT_MAX_CALL,
     DEFAULT_RESULT_BYTES, DEFAULT_THREAD_TOOLS_MAX_CALL, MIN_RESULT_BYTES, McpPolicy,
 };
 pub use prompts::{PromptCommand, PromptError};
+pub use roots::{ExtraRoots, MAX_CA_FILE_BYTES, RootsError};
 pub use servers::{MAX_INSTRUCTIONS_BYTES, MAX_SERVER_INSTRUCTIONS_BYTES, McpServers};
+pub use sign::{RequestSigner, SIGNATURE_HEADER, SignError, SigningInput};
 #[allow(deprecated)] // the old name, kept for the consumers that still read it
 pub use text::MAX_RESULT_BYTES;
 pub use upload::{

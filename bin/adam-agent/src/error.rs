@@ -32,6 +32,9 @@ pub enum AgentError {
     /// The model client cannot be built from `MODEL_BASE_URL` and `MODEL_API_KEY`.
     #[error("building the model client")]
     Model(#[source] adam_service::OpenAiConfigError),
+    /// The process's own leaf cannot be started from `LEAF_SOURCE` (ADR 0109): the deployment's mistake.
+    #[error("starting the leaf source LEAF_SOURCE names")]
+    Leaf(#[source] adam_service::ConfigError),
     /// An MCP server of the folder cannot be connected, or the policy refuses it.
     #[error(
         "connecting the MCP servers of the agent files (MCP_ALLOW_STDIO, MCP_ALLOW_INSECURE and \
@@ -52,6 +55,15 @@ pub enum AgentError {
     /// the program.
     #[error("starting a hook program ADAM_HOOKS_FILE names")]
     Hooks(#[source] adam_hook_exec::Error),
+    /// The self-improvement memory's folder (`SI_MEMORY_DIR`) is held by another process. An agent
+    /// is a single main process, so this one stops (exit 78, fail closed); the reason names the
+    /// folder.
+    #[error("opening the self-improvement memory's folder (SI_MEMORY_DIR)")]
+    Memory(#[source] adam_memory::MemoryError),
+    /// The deployment asked for the promotion pass (`MEMORY_PROMOTION`, ADR 0096) and it cannot be
+    /// built: the delegate's URL or token is refused. The deployment's mistake: exit 78.
+    #[error("starting the promotion pass MEMORY_PROMOTION asks for")]
+    Promotion(#[source] adam_memory_a2a::BuildError),
     /// The service stopped or could not start: Postgres, the listen address, a component.
     #[error("running the service")]
     Serve(#[source] ServeError),
@@ -67,6 +79,7 @@ impl AgentError {
             // `HookExec::start` reports only the classes a restart does not fix (spawn, hello,
             // protocol, malformed, config): all `Invalid`, so exit 78.
             Self::Hooks(_) => Some(ErrorClass::Invalid),
+            Self::Promotion(_) | Self::Memory(_) | Self::Leaf(_) => Some(ErrorClass::Invalid),
             Self::Model(_) | Self::Serve(_) => None,
         }
     }
@@ -77,6 +90,12 @@ impl AgentError {
             Self::Folder { reason, .. } => diagnostics_of(reason),
             _ => &[],
         }
+    }
+}
+
+impl From<adam_service::ConfigError> for AgentError {
+    fn from(e: adam_service::ConfigError) -> Self {
+        Self::Leaf(e)
     }
 }
 

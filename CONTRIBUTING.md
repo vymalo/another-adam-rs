@@ -1,10 +1,8 @@
 # Contributing to adam-rs
 
-Thank you for helping. adam-rs is a Rust framework for **durable AI agents** and the home of the **coder**, the agent
-that takes a coding task to a verified pull request. It is one of four repositories. The product roadmap, with every
-open piece of work as a GitHub issue, is in
-[`ROADMAP.md` of another-agentic-system](https://github.com/vymalo/another-agentic-system/blob/main/ROADMAP.md).
-This repository's own library roadmap is [`docs/roadmap.md`](docs/roadmap.md).
+Thank you for helping. The adam-rs repository is a Rust framework for **durable AI agents**. It is also the home of
+the **coder**, the agent that takes a coding task to a verified pull request. It is one of four repositories.
+This repository's own library roadmap is [`ROADMAP.md`](ROADMAP.md).
 
 ## Find something to work on
 
@@ -14,7 +12,7 @@ This repository's own library roadmap is [`docs/roadmap.md`](docs/roadmap.md).
 3. On a large or security ticket, **agree the approach in the issue** before you write code.
 
 Read the ten rules in [`CLAUDE.md`](CLAUDE.md) first. Among them: every infrastructure boundary is a trait with a
-conformance testkit, closed enums stay closed, and the coder fails closed. [`docs/architecture.md`](docs/architecture.md)
+conformance testkit, closed enums stay closed, and the coder fails closed. [`docs/architecture/`](docs/architecture/README.md)
 is the map.
 
 ## Set up, build and test
@@ -28,9 +26,9 @@ export ADAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/adam_t
 export ADAM_TEST_MONGODB_URI=mongodb://127.0.0.1:27017
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo clippy --workspace --all-targets --locked --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp -- -D warnings
+cargo clippy --workspace --all-targets --locked --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-engine/mcp -- -D warnings
 cargo test --workspace --doc --locked
-cargo nextest run --workspace --locked --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp   # CI adds --profile ci
+cargo nextest run --workspace --locked --features adam-llm-agent/schema,adam-assembly/dev,adam/dev,adam-assembly/mcp,adam/mcp,adam-engine/mcp   # CI adds --profile ci
 cargo test -p adam --test ui              # #[tool] compile tests; the rustc-worded half needs ADAM_TRYBUILD=1 on the CI toolchain
 npm --prefix tools/docs-check ci          # once per clone
 node tools/docs-check/check-docs.mjs      # diagrams, links, anchors, crate READMEs, first-party skills
@@ -38,24 +36,25 @@ node tools/docs-check/check-docs.mjs      # diagrams, links, anchors, crate READ
 
 A database suite is skipped when its variable is unset, so `cargo test` works with no databases; CI sets
 `ADAM_TEST_REQUIRE_DB=1` so that it cannot pass by skipping. To run the coder on your machine against mocks, with no
-credential: [Run it locally](docs/guides/run-locally.md). Every suite and end-to-end script:
-[Testing](docs/guides/testing.md). CI is the reference: [`.github/workflows`](.github/workflows).
+credential: [Run it locally](docs/how-to/run-locally.md). Every suite and end-to-end script:
+[Testing](docs/how-to/testing.md). CI is the reference: [`.github/workflows`](.github/workflows).
 
 ## Conventions
 
 - **Conventional Commits:** `feat(scope): ...`, `fix`, `docs`, `test`, and so on. A pull request is squashed, so its
   **title** is the commit on main, and release-please reads it to pick the next version and write the changelog
-  ([Releases](docs/guides/releases.md)). The `Commit Lint` check refuses a title or a commit that is not one;
+  ([Releases](docs/how-to/releases.md)). The `Commit Lint` check refuses a title or a commit that is not one;
   `git config core.hooksPath .githooks` runs the same check (`tools/commit-lint.sh`) when you commit.
-- **Decisions are ADRs** in `docs/decisions/NNNN-kebab-title.md`, the next number, headed `# NNNN. Title` and
-  `Status: **Accepted** (date)`. Add a row to the table in [`docs/decisions/README.md`](docs/decisions/README.md). Change a past decision
-  with a dated *Amended* note, never silently. Use *Proposed* when the owner has yet to confirm it.
+  The same hooks also refuse a commit that stages Rust code `cargo fmt --all --check` would change (run `cargo fmt --all`).
+- **Decisions are ADRs**, kept in the maintainers' private context repository as `adr/another-adam-rs/NNNN-kebab-title.md`.
+  Take the next number. Head it `# NNNN. Title` and `Status: **Accepted** (date)`, and add a row to that folder's index.
+  Change a past decision with a dated *Amended* note, never silently. Use *Proposed* when the owner has yet to confirm it.
 - **Mark facts** about third parties, and about what has been tried, as *verified* (date and source) or *unverified*.
 - **Docs stay short and true.** Tables over prose, link instead of copying. A process gets a Mermaid pair: a
   `sequenceDiagram` and a `stateDiagram-v2`. A change that alters behaviour updates its page in the same pull request
-  ([writing docs](.agents/docs/writing-docs.md#which-page-a-change-updates) says which). `docs/` is for people;
+  ([writing docs](.agents/docs/how-to/write-these-docs.md#which-page-a-change-updates) says which). `docs/` is for people;
   evidence and procedures go on the agent page of the same path in `.agents/docs/`
-  ([ADR 0079](docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)). Comments in code only where the reason is not obvious.
+  ([ADR 0079](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0079-docs-for-people-and-docs-for-agents-live-apart.md)). Comments in code only where the reason is not obvious.
 - **Every crate has a `README.md`** next to its `Cargo.toml`. Update it in the same pull request as any change to the
   crate's public API, environment variables or tests. `docs-check` fails on a missing one.
 - **A new required trait method breaks implementers.** Say so in the pull request and in the crate README.

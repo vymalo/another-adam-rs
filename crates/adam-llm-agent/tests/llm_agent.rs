@@ -3,8 +3,9 @@
 //! like adam-runtime's `crash_safety` test.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, JournalEntry, MemoryStore, RunId, RunStatus};
@@ -360,7 +361,7 @@ async fn model_calls_tool_a_then_b_then_answers() {
         Message::assistant_text("all done"),
     ];
     let state = conversation(&rt, &view).await;
-    assert_eq!(state.messages, expected);
+    assert_eq!(state.messages.as_slice(), expected);
     assert_eq!((state.turns, state.tool_calls), (3, 2));
     assert!(state.pending_calls.is_empty() && state.pending_wait.is_none());
 
@@ -373,9 +374,9 @@ async fn model_calls_tool_a_then_b_then_answers() {
         assert_eq!(r.tools, vec![spec("a"), spec("b")]);
         assert_eq!(r.max_output_tokens, Some(321));
     }
-    assert_eq!(requests[0].messages, expected[..1]);
-    assert_eq!(requests[1].messages, expected[..3]);
-    assert_eq!(requests[2].messages, expected[..5]);
+    assert_eq!(requests[0].messages.as_slice(), &expected[..1]);
+    assert_eq!(requests[1].messages.as_slice(), &expected[..3]);
+    assert_eq!(requests[2].messages.as_slice(), &expected[..5]);
 
     assert_eq!(
         h.events(run),
@@ -436,8 +437,12 @@ async fn init_rejects_unreadable_start_input() {
     let h = Harness::new();
     let agent = h.agent().build();
     assert_eq!(
-        agent.init(user_message("hi")).expect("ok").messages,
-        vec![Message::user_text("hi")]
+        agent
+            .init(user_message("hi"))
+            .expect("ok")
+            .messages
+            .as_slice(),
+        &[Message::user_text("hi")]
     );
     assert!(agent.init(Inbound::new("x", json!("bare"))).is_ok());
     assert!(matches!(
@@ -469,8 +474,8 @@ async fn messages_delivered_mid_run_join_the_history() {
 
     let requests = h.mock.requests();
     assert_eq!(
-        requests[0].messages,
-        vec![Message::user_text("first"), Message::user_text("second")]
+        requests[0].messages.as_slice(),
+        &[Message::user_text("first"), Message::user_text("second")]
     );
     assert_eq!(conversation(&rt, &view).await.messages.len(), 5);
 }
@@ -550,7 +555,7 @@ async fn unknown_tool_and_tool_errors_go_back_to_the_model() {
 async fn artifacts_progress_and_context_reach_observers() {
     let h = Harness::new();
     type Seen = (String, Option<String>, u32, String);
-    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let seen: Arc<Cell<Vec<Seen>>> = Arc::default();
     let agent = h
         .agent()
         .tool({
@@ -558,12 +563,14 @@ async fn artifacts_progress_and_context_reach_observers() {
             AsyncTool(move |ctx: ToolCtx| {
                 let seen = seen.clone();
                 async move {
-                    seen.lock().expect("lock").push((
-                        ctx.call_id().to_owned(),
-                        ctx.conversation_id().map(str::to_owned),
-                        ctx.attempt(),
-                        ctx.tool_name().to_owned(),
-                    ));
+                    seen.with(|state| {
+                        state.push((
+                            ctx.call_id().to_owned(),
+                            ctx.conversation_id().map(str::to_owned),
+                            ctx.attempt(),
+                            ctx.tool_name().to_owned(),
+                        ))
+                    });
                     ctx.emit_progress("halfway").await;
                     Ok(ToolOutput::text("wrote it").with_artifact(Artifact::new(
                         "report.md",
@@ -587,7 +594,7 @@ async fn artifacts_progress_and_context_reach_observers() {
     worker.stop().await;
 
     assert_eq!(
-        seen.lock().expect("lock").clone(),
+        seen.get(),
         vec![("c1".into(), Some("conv-9".into()), 0, "async_tool".into())]
     );
     assert_eq!(
@@ -789,25 +796,26 @@ async fn a_call_is_told_what_the_run_may_still_share() {
     use adam_runtime::MAX_RUN_FILE_BYTES;
 
     let h = Harness::new();
-    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::new(Cell::new(Vec::new()));
     let record = Arc::clone(&seen);
     let agent = h
         .agent()
         .tool(AsyncTool(move |ctx: ToolCtx| {
             let record = Arc::clone(&record);
             async move {
-                let mut seen = record.lock().unwrap();
-                seen.push(ctx.files_left());
-                let nth = seen.len();
-                Ok(ToolOutput::text("a file").with_artifact(
-                    Artifact::file(
-                        format!("f{nth}"),
-                        "application/octet-stream",
-                        format!("f{nth}.bin"),
-                        vec![0; 1024 * 1024],
-                    )
-                    .unwrap(),
-                ))
+                record.with(|seen| {
+                    seen.push(ctx.files_left());
+                    let nth = seen.len();
+                    Ok(ToolOutput::text("a file").with_artifact(
+                        Artifact::file(
+                            format!("f{nth}"),
+                            "application/octet-stream",
+                            format!("f{nth}.bin"),
+                            vec![0; 1024 * 1024],
+                        )
+                        .unwrap(),
+                    ))
+                })
             }
         }))
         .build();
@@ -824,7 +832,7 @@ async fn a_call_is_told_what_the_run_may_still_share() {
     wait_done(&rt, run).await;
     worker.stop().await;
     let all = MAX_RUN_FILE_BYTES as u64;
-    assert_eq!(*seen.lock().unwrap(), [all, all - 1024 * 1024]);
+    assert_eq!(seen.get(), [all, all - 1024 * 1024]);
 }
 
 /// A tool named `async_tool` backed by an async closure.
@@ -848,13 +856,13 @@ where
 async fn transient_tool_error_retries_the_step() {
     let h = Harness::new();
     let calls = Arc::new(AtomicUsize::new(0));
-    let attempts = Arc::new(Mutex::new(Vec::new()));
+    let attempts = Arc::new(Cell::new(Vec::new()));
     let agent = h
         .agent()
         .tool({
             let (calls, attempts) = (calls.clone(), attempts.clone());
             fn_tool("flaky", move |ctx, _| {
-                attempts.lock().expect("lock").push(ctx.attempt());
+                attempts.with(|state| state.push(ctx.attempt()));
                 if calls.fetch_add(1, SeqCst) == 0 {
                     Err(ToolError::Transient("timeout".into()))
                 } else {
@@ -885,7 +893,7 @@ async fn transient_tool_error_retries_the_step() {
     worker.stop().await;
 
     assert_eq!(calls.load(SeqCst), 2);
-    assert_eq!(*attempts.lock().expect("lock"), vec![0, 1]);
+    assert_eq!(attempts.get(), vec![0, 1]);
     assert_eq!(view.output.clone().expect("output")["text"], "ok");
     assert_eq!(
         conversation(&rt, &view).await.messages[2],
@@ -1374,7 +1382,10 @@ async fn requests_after_a_cut(cut: ModelResponse) -> (Vec<Message>, Vec<Message>
     worker.stop().await;
     let requests = h.mock.requests();
     assert_eq!(requests.len(), 2);
-    (requests[0].messages.clone(), requests[1].messages.clone())
+    (
+        requests[0].messages.as_ref().clone(),
+        requests[1].messages.as_ref().clone(),
+    )
 }
 
 #[tokio::test]
@@ -1424,7 +1435,7 @@ async fn a_cut_before_the_closing_turn_is_not_told_to_call_a_tool() {
     let requests = h.mock.requests();
     assert_eq!(requests.len(), 2);
     let mut want = requests[0].messages.clone();
-    want.push(Message::user_text(CLOSING_TURN));
+    std::sync::Arc::make_mut(&mut want).push(Message::user_text(CLOSING_TURN));
     assert_eq!(requests[1].messages, want, "only the closing turn is said");
     let state = conversation(&rt, &view).await;
     assert!(
@@ -1899,7 +1910,7 @@ async fn a_run_that_continues_a_cancelled_one_answers_the_calls_that_were_owed()
     let history = h.mock.requests()[1].messages.clone();
     assert_calls_are_answered(&history);
     assert_eq!(
-        history,
+        history.as_slice(),
         [
             Message::user_text("do the thing"),
             Message::Assistant {
@@ -3303,7 +3314,7 @@ fn a_starter_inits_exactly_like_the_agent() {
 /// A conversation as a finished run leaves it: one task, one tool exchange, an answer.
 fn finished_conversation() -> Conversation {
     Conversation {
-        messages: vec![
+        messages: Arc::new(vec![
             Message::user_text("first task"),
             Message::Assistant {
                 extra_content: None,
@@ -3314,7 +3325,7 @@ fn finished_conversation() -> Conversation {
             },
             Message::tool_result("c1", "a-out"),
             Message::assistant_text("answer one"),
-        ],
+        ]),
         turns: 2,
         tool_calls: 1,
         ..Conversation::default()
@@ -3391,9 +3402,9 @@ async fn a_new_run_continues_a_finished_one_and_the_model_sees_the_earlier_messa
 
     // The model's only call for the second run saw everything before, then the new message.
     let requests = h.mock.requests();
-    let mut expected = earlier.clone();
+    let mut expected = earlier.as_ref().clone();
     expected.push(Message::user_text("second task"));
-    assert_eq!(requests.last().unwrap().messages, expected);
+    assert_eq!(requests.last().unwrap().messages.as_slice(), expected);
 
     let state = conversation(&rt, &view).await;
     assert_eq!(state.continued_from, Some(first));
@@ -3410,8 +3421,9 @@ async fn a_new_run_continues_a_finished_one_and_the_model_sees_the_earlier_messa
     assert_eq!(
         conversation(&rt, &rt.view(first).await.unwrap().unwrap())
             .await
-            .messages,
-        earlier
+            .messages
+            .as_slice(),
+        earlier.as_slice()
     );
 }
 
@@ -3452,7 +3464,7 @@ async fn a_start_only_front_continues_and_a_worker_steps() {
     );
     let started = conversation(&front, &front.view(second).await.unwrap().unwrap()).await;
     assert_eq!(
-        started.messages,
+        started.messages.as_slice(),
         [
             Message::user_text("first task"),
             Message::assistant_text("answer one"),
@@ -3502,7 +3514,7 @@ async fn a_run_cancelled_on_a_question_continues_without_the_stale_wait() {
     assert!(started.pending_wait.is_none() && started.pending_calls.is_empty());
     // The model keeps its call, is told it was stopped, and the new message follows.
     assert_eq!(
-        started.messages,
+        started.messages.as_slice(),
         [
             Message::user_text("deploy"),
             Message::Assistant {
@@ -3553,7 +3565,10 @@ fn the_carried_history_is_bounded_shortening_first_and_the_task_is_kept() {
 
     // Tool output is the bulk: shortening the oldest covers it, no turn is given up.
     let prior = Conversation {
-        messages: (0..3).flat_map(|i| turn(i, 100_000, 10)).collect(),
+        messages: (0..3)
+            .flat_map(|i| turn(i, 100_000, 10))
+            .collect::<Vec<_>>()
+            .into(),
         ..Conversation::default()
     };
     assert!(size(&prior) > MAX_CARRIED_BYTES);
@@ -3576,7 +3591,10 @@ fn the_carried_history_is_bounded_shortening_first_and_the_task_is_kept() {
     // What the assistant said is the bulk: nothing to shorten, so the oldest turns go, the task
     // stays as the first part of the first message, and the marker says how many.
     let prior = Conversation {
-        messages: (0..3).flat_map(|i| turn(i, 10, 100_000)).collect(),
+        messages: (0..3)
+            .flat_map(|i| turn(i, 10, 100_000))
+            .collect::<Vec<_>>()
+            .into(),
         ..Conversation::default()
     };
     assert!(size(&prior) > MAX_CARRIED_BYTES);
@@ -3630,7 +3648,7 @@ fn state_stored_before_continuation_existed_can_be_continued() {
     assert_eq!(next.omitted_turns, 0);
     // "deploy" had no answer, so "and then?" joins it as a second part.
     assert_eq!(
-        next.messages,
+        next.messages.as_slice(),
         [Message::User {
             content: vec![ContentPart::text("deploy"), ContentPart::text("and then?")]
         }]

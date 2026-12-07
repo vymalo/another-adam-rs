@@ -1,15 +1,14 @@
 ---
 name: adam-coder-deploy
-description: "Build, publish and deploy the adam-rs coder image (ghcr.io/vymalo/another-adam-rs/coder, which also carries adam-agent) and its Helm chart deploy/coder: image tags sha-<7> for development and releases X.Y.Z (signed images and the OCI chart, cut by release-please), the CI that builds and bumps image.tag, chart topologies and placements, secrets, render checks. Use when changing docker/coder or deploy/coder, releasing the image, or deploying the coder or a folder agent to Kubernetes."
+description: "Build, publish and deploy the adam-rs coder image (ghcr.io/vymalo/another-adam-rs/coder, which also carries adam-agent) and its Helm chart deploy/coder: image tags sha-<7> for development and releases X.Y.Z (the signed image and the OCI chart, cut by release-please), the CI that builds and bumps image.tag, chart topologies and placements, secrets, render checks. Use when changing docker/coder or deploy/coder, releasing the image, or deploying the coder or a folder agent to Kubernetes."
 ---
 
 # Build, publish and deploy the coder image and chart
 
-One image, `ghcr.io/vymalo/another-adam-rs/coder`, carries seven static binaries: `adam-coder` (the
+Two images (ADR 0102). The slim `ghcr.io/vymalo/another-adam-rs/agent` (`docker/agent/Dockerfile`, workflow `agent.yml`; `release.yml` jobs `agent-image-build` and `agent-image-publish`) is `adam-agent` and `tini` on distroless static, user 10001, entrypoint `tini -- adam-agent`, no shell: use it for an agent that is only a folder, and build on it for the rest. The coder image, `ghcr.io/vymalo/another-adam-rs/coder`, carries six static binaries: `adam-coder` (the
 entrypoint), `adam-agent` (run with `--entrypoint tini ... -- adam-agent`, see `adam-agent-folder`),
-`adam-kube-exec`, `adam-egress`, `run-signer` (the loopback sidecar that signs a run's model requests with
-the run's own certificate, ADR 0086), `adam-git-sandbox` and `adam-git` (run pods and the git sandbox, see
-`deploy/coder/README.md`). One Helm chart, `deploy/coder`, deploys the coder. There is no second image.
+`adam-kube-exec`, `adam-egress`, `adam-git-sandbox` and `adam-git` (run pods and the git sandbox, see
+`deploy/coder/README.md`). **adam signs no model call**: the person's signature rides on every call (the owner's decision of 2026-12-03), and the image exits 78 on any `TURN_*` or `RUN_CERT_*` setting. One Helm chart, `deploy/coder`, deploys the coder; it has no folder-agent mode, and it refuses the retired signing values.
 A release also publishes the chart as an OCI package, `oci://ghcr.io/vymalo/another-adam-rs/charts/coder`.
 
 On Kubernetes the coder (or a folder agent) can also run as `AgentService` and `AgentConfig` custom
@@ -33,19 +32,19 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
 ## Procedure
 
 1. **The image.** `docker/coder/Dockerfile` builds from the **repository root**
-   (`docker buildx build -f docker/coder/Dockerfile .`): stage 1 compiles the seven binaries for
+   (`docker buildx build -f docker/coder/Dockerfile .`): stage 1 compiles the six binaries for
    `x86_64-unknown-linux-musl` on a pinned `rust:1.98-trixie` (tag and digest, plus `musl-tools` and the
    target), statically linked with `mimalloc` as the global allocator, so they start in any x86-64 Linux
    image whatever its C library (ADR 0053 decision 11); stage 2 is the workspace image
    `ghcr.io/vymalo/another-agentic-images/workspace:${WORKSPACE_TAG}` (the `ARG WORKSPACE_TAG` is
    an immutable `<rust toolchain>-<sha7>` tag; it moves together with `runPods.image` of the chart) with the
-   binaries and the pinned `github-mcp-server` added. The image carries no devcontainer CLI and no container
+   binaries and the pinned `github-mcp-server` added. `coder.yml`'s job `image-push` pushes the one image on `main`. The image carries no devcontainer CLI and no container
    engine's client (ADR 0052). Runtime user is
    uid 10001, `/work` is the workspace volume, `EXPOSE 8080`, entrypoint
    `tini -- adam-coder`. The build argument `ADAM_BUILD_REVISION` (CI passes the commit) is baked into the
    binaries and shows on the card as the version's `+<sha7>` and in `build/v1` (ADR 0028). Tool pins carry a "verified <date>" comment: move a tag, its digest and
    the claims next to it together (the GitHub MCP server's are also in
-   `docs/decisions/0009-github-per-installation-read-through-mcp.md` and in
+   `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0009-github-per-installation-read-through-mcp.md` and in
    `.github/workflows/ci.yml`, job `conformance`).
 2. **The tag.** Images are tagged `sha-<first 7 of the commit>`. The `coder` workflow
    (`.github/workflows/coder.yml`) builds the image on every pull request that touches the
@@ -56,7 +55,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `deploy/coder/bump-tag.sh deploy/coder/values.yaml sha-<7>` and pushes
    `chore(deploy): bump coder to sha-<7>` to main (it is idempotent, edits only `image.tag`, and
    skips when `main` moved on). Pull requests get a dry run that shows the edit. Do not edit
-   `image.tag` by hand in a pull request. This is development: `sha-<7>` images are unsigned.
+   `image.tag` by hand in a pull request. 
 4. **Releases (ADR 0084).** release-please (`.github/workflows/release-please.yml`,
    `release-please-config.json`, `.release-please-manifest.json`) keeps one release pull request,
    `chore: release main`, open on `main`; merging it tags `vX.Y.Z`. One version for the repository:
@@ -95,7 +94,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      takes an offline major upgrade on the release that brings the pin (back it up first; keep its
      distribution: `deploy/coder/README.md`, "PostgreSQL 18").
    * `workspace.placement`: empty, `isolated`, `affinity` or `shared` (ADR 0002,
-     `docs/decisions/0002-workspace-placement.md`); `replicaCount` above 1 needs one.
+     `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md`); `replicaCount` above 1 needs one.
    * `github.auth: token` (default) or `app` (`github.app.id`, `.privateKeySecret`, and exactly
      one of `.installationId`, a pin to one installation, or `.owners`, the accounts the App may
      act for, the installation of each found with the App's key: `GITHUB_APP_OWNERS`, ADR 0017;
@@ -120,7 +119,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      Service port `activity`, and a NetworkPolicy rule that gives `activity.allowedNamespace` that port alone. The A2A
      port then stops serving the route; without it the route stays on the A2A port behind the A2A tokens
      (**deprecated**). An activity token that is also an A2A token, or the address without tokens, is exit 78 (ADR 0083,
-     `docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md`; chart README, "The activity port").
+     `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0083-the-activity-route-has-a-listener-and-tokens-of-its-own.md`; chart README, "The activity port").
      The chart's render is read by another-agentic-platform's parity goldens: say so in the pull request.
    * The model gateway's URL (`MODEL_BASE_URL`) is the literal `config.modelBaseUrl` (a placeholder by
      default). To keep it out of git set `config.modelBaseUrlFromSecret: true`: the workers read it by
@@ -142,6 +141,25 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      run parks up to `MODEL_PARK_LIMIT` (`NOTES.txt` warns when the placeholder is still there). Workers only.
      `MODEL_CA_FILE` has no chart value yet (ADR 0067 decision 9, a later slice). Chart only, no image dependency
      (chart README, "Model authentication").
+   * `config.modelWire` (empty): `MODEL_WIRE` (ADR 0097), `responses`, `chat` or `anthropic`, rendered **only when
+     set**, so the default render and every golden are unchanged (`deploy/coder` is read by another repository's parity
+     goldens: the contract is that a value not set renders nothing new). The binary's default is `responses`, **a
+     breaking flip for a Chat-Completions-only gateway: set `chat` before moving the image**; `anthropic` is Anthropic Messages, with
+     `config.modelAnthropicAuth` (`x-api-key` or `bearer`) and `config.modelAnthropicVersion`, rendered only when set and
+     refused without `modelWire: anthropic`. Refused beside `config.extraEnv.MODEL_WIRE`. Workers only. **Image dependency**: an image older than
+     the slice ignores the variable and speaks chat (`render-check.sh`, "The model wire").
+   * The urgency settings of ADR 0098, each empty/null by default and then not rendered (the default render, and so
+     the goldens another-agentic-platform reads, do not move): `config.modelUrgencyCeiling` (`interactive|deferred|bulk`),
+     `modelUrgencyFallback` (`nearest|fail`), `modelUrgencyDeferredOrder` (`tier-first|off-peak-first`),
+     `modelUrgencyRetention` (`allow|forbid`), `modelBackgroundWindow` (`off|soonest|2h|8h`), `modelBatch` (bool; `false`
+     is rendered), `modelServiceTier` (`flex|spot`), `modelTierBudgetRetries` (0 to 10), `modelTierBudgetBackoff`
+     (1ms to 5m), `modelTierBudgetMaxWait` (1ms to 10m), `modelJobMaxWait` (60s to 30d), `modelPeakHours`
+     (`Mon-Fri 01:00-04:00 UTC`, rules joined by `;`), `modelProvider` (`deepinfra|openrouter|together`). Each renders its
+     `model.*` key of adam.yaml (workers only) and is refused beside the same variable in `config.extraEnv`;
+     `_validate.tpl` refuses what the binary exits 78 on: a bad word or time, a tier budget without a tier, a tier off
+     the `chat` wire, a batch on it, a background window off the `responses` wire, a job wait without a batch or window.
+     The effective wire is `modelWire`, else `extraEnv.MODEL_WIRE`, else `responses`. Tests: `render-check.sh`, "The
+     urgency settings". Chart only: an image without ADR 0098 refuses the unknown keys (exit 78).
    * `config.modelContextWindow` (null): `DEFAULT_MODEL_CONTEXT_WINDOW` (ADR 0088; it rendered `MODEL_CONTEXT_WINDOW`,
      now the binary's deprecated alias, before 2026-11-28), the model's window in tokens when its profile names no
      `contextWindow`, said by each usage report, and the output cap's window: the cap is clamped to the window less
@@ -165,12 +183,12 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      (`AgentConfig.environment.cache.existingClaim`), and this value names the claims a **run pod** may mount besides
      the work claim — the admission policy refuses any other. A claim is one trust domain, its root must be writable
      by uid and gid 10001, and cargo takes no lock on NFS (ADR 0040, amended 2026-11-26,
-     `docs/decisions/0040-a-shared-package-cache-at-cache.md`; chart README, "The package cache"). The image must be
+     `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0040-a-shared-package-cache-at-cache.md`; chart README, "The package cache"). The image must be
      on the workspace base `1.98.1-8c297d3` or later, which has the caches under `/cache`.
    * No Ingress: the service is cluster-internal and reached over A2A with a bearer token.
    * A repository's own environment is a run pod of its image, never a container engine in the coder
      (ADR 0052). The chart's answer is `runPods.enabled` (off by default and then invisible): each active run's processes run in a pod of its own
-     (`RUN_ENVIRONMENT=kubernetes`, ADR 0019, `docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md`). The
+     (`RUN_ENVIRONMENT=kubernetes`, ADR 0019, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0019-a-runs-processes-in-a-pod-of-their-own.md`). The
      chart renders the pod template (a ConfigMap; image, resources and volumes are values), a `PriorityClass` and a
      `ResourceQuota` scoped to it (a quota cannot select pods by label), a ServiceAccount with a Role for `pods` and
      `pods/exec`, a `ValidatingAdmissionPolicy` that refuses every pod of that ServiceAccount but the intended one,
@@ -181,7 +199,7 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
      `/opt/adam/bin/adam-exec` for the pod's init container (no `opencode`, ADR 0038) (chart README, "Run pods").
      A repository may bring its own `devcontainer.json`: with `runPods.repositoryImages.allowedPrefixes` (empty by
      default) the coder offers `use_repository_environment` and the policy admits an image under a prefix for the `run`
-     container alone (ADR 0052, `docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md`).
+     container alone (ADR 0052, `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0052-no-podman-a-repositorys-own-environment-is-a-run-pod-of-its-image.md`).
    * The deployment's hook programs are **not** a chart value yet (ADR 0050, slice P3): the binaries
      already read `ADAM_HOOKS_FILE` (a mounted JSON file of `programs`) and `HOOKS_ALLOW_PROGRAMS=true`,
      start the programs that apply to the agent they serve, and exit 78 when one cannot start. Until
@@ -195,12 +213,25 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
    `kubeVersion` floor is **Kubernetes 1.37**: `helm template --kube-version 1.36.0` fails. Helm 4 installs with
    server-side apply, `--wait` is the kstatus watcher (`--wait=legacy` for the old behaviour) and `--atomic` is
    deprecated for `--rollback-on-failure`.
+   **The settings are a file (ADR 0099, slice C4).** The chart renders every setting that is not a secret and not per pod
+   into the ConfigMap `<release>-config` (`adam.yaml`, split adds `<release>-coder-front-config`), mounted read-only at
+   `/etc/adam/adam.yaml`, with a `checksum/config` annotation on the pod. The pod's `env` keeps the secrets (`secretKeyRef`,
+   which the file names as `${VAR}`), `ROLE`, `RUN_POD_INSTANCE`, `WORKER_ID`, `RUN_POD_NAMESPACE` and `config.extraEnv`, which
+   still wins (the binary reads the environment above the file). There is **no `config.mode: env` escape**; no value is renamed.
+   The mechanism is `templates/_config.tpl`: `coder.workerEnvRaw` and `coder.frontEnvRaw` hold the env the templates always
+   wrote, `coder.configSplit` moves each variable with a row of its key table to the file, typed by the row. **A new setting is
+   a row in the Rust key table first (`adam_coder::config::keys()`, which regenerates `docs/reference/adam-coder.config.schema.json`),
+   then the same `VARIABLE key kind` line in `_config.tpl`**: `render-check.sh` compares the two tables. A variable with no row
+   stays in `env`. Read the effective settings of a pod with `kubectl exec <pod> -- adam-coder config print --sources` (each secret is `<redacted>`, each value says `default`, `file` or `env`); check a rendered file before you roll it with `adam-coder config check --config <file>` (exit 0 or 78; set the variables its `${VAR}` references name). A secret is never a literal in the file: it is `${VAR}` or `${file:/path}`. A consumer moving across C4 reads the `adam-upgrade` row of ADR 0099.
+   `coder.yml` runs `adam-coder config check` on each rendered file in the built image
+   (`deploy/coder/tests/config-check-in-image.sh`). Rendering the goldens again changes the platform's parity goldens
+   (another-agentic-platform, its parity `regen.sh`): say so in the pull request.
 7. **Deploy a folder agent from the same image**: run the image with the entrypoint
    `tini -- adam-agent`, the folder mounted at `ADAM_AGENT_DIR`, readable by uid 10001
    (`adam-agent-folder`). The chart deploys the coder only. For a folder agent use an `AgentService`
    (the platform's operator, https://github.com/vymalo/another-agentic-platform/blob/main/deploy/operator/README.md) or write your own manifest, using the chart's StatefulSet as a model for the variables.
 8. **Local stack**: `docker compose --profile app up -d --build --wait` (see `compose.yaml` and
-   `docs/guides/run-locally.md` and `docs/reference/dev-stack.md`).
+   `docs/how-to/run-locally.md` and `docs/reference/dev-stack.md`).
 
 ## Verify
 
@@ -208,19 +239,22 @@ https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md.
 helm lint deploy/coder
 helm template coder deploy/coder --namespace <ns> > /dev/null
 sh deploy/coder/tests/render-check.sh        # from the repository root
+sh deploy/coder/tests/config-check-in-image.sh coder:smoke   # the rendered adam.yaml passes `adam-coder config check` in the image (needs helm, docker, jq)
 sh deploy/coder/tests/bump-tag-test.sh
 sh tools/release/check-versions.sh           # every version a release moves is marked, and the Cargo lines agree
 sh deploy/coder/tests/render-goldens.sh && git diff --exit-code deploy/coder/tests/golden   # goldens are the chart's render
 shellcheck deploy/coder/bump-tag.sh deploy/coder/tests/*.sh docker/coder/test/*.sh dev/*.sh
 docker buildx build -f docker/coder/Dockerfile -t coder:smoke --load .
-sh docker/coder/test/static-smoke.sh coder:smoke    # `file` says static; each starts in debian:bookworm-slim and alpine (run-signer also on loopback, stopped by SIGTERM)
+sh docker/coder/test/static-smoke.sh coder:smoke    # `file` says static; each starts in debian:bookworm-slim and alpine
 sh docker/coder/test/container-smoke.sh coder:smoke   # needs a reachable Postgres, see the script header; EXPECT_REVISION=<sha> checks the build argument
 sh docker/coder/test/agent-smoke.sh coder:smoke
 ```
 
-The smoke tests also check that `/docs` and `/openapi.json` are public and that `GET /tasks` (the HTTP+JSON binding) needs
-the token (`docker/coder/test/http-smoke.sh`,
-https://github.com/vymalo/another-adam-rs/blob/main/docker/coder/test/http-smoke.sh).
+The smoke tests start the image twice (`docker/coder/test/http-smoke.sh`,
+https://github.com/vymalo/another-adam-rs/blob/main/docker/coder/test/http-smoke.sh): with the defaults they check that
+the card lists no interface and that the standard bindings, `/docs` and `/openapi.json` are not served; with
+`A2A_BINDINGS=standard` and `A2A_DOCS=true` (ADR 0108) they check that `/docs` and `/openapi.json` are public and that `GET /tasks`
+(the HTTP+JSON binding) needs the token.
 
 **Swagger UI on the cluster.** The chart has no Ingress and adds no route to the docs; reach them with a port-forward
 to the Service (the release `coder` in `another-agentic-system` here):
@@ -232,7 +266,7 @@ kubectl -n another-agentic-system port-forward svc/coder 8080:8080
 
 Try it out calls the address the page was opened from, so it works through the port-forward. `config.extraEnv.A2A_DOCS:
 "false"` turns the docs off (chart README, "Swagger UI",
-https://github.com/vymalo/another-adam-rs/blob/main/deploy/coder/README.md#swagger-ui).
+https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/deploy/coder/README.md#swagger-ui).
 
 Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 (`dev/coder-e2e.sh`, `dev/greeting-e2e.sh`, `dev/agent-e2e.sh`, `dev/coder-choices-e2e.sh`,
@@ -274,9 +308,9 @@ Then the compose scenarios of the `image` job in `.github/workflows/coder.yml`
 
 ## See also
 
-* `deploy/coder/README.md`, `bin/adam-coder/README.md`, `bin/adam-agent/README.md`
-  ("Image and compose"), `docs/guides/deploy-the-coder.md`.
+* `deploy/coder/README.md`, `crates/adam-coder/README.md`, `bin/adam-agent/README.md`
+  ("Image and compose"), `docs/how-to/deploy-the-coder.md`.
 * `adam-agent-folder`, `adam-upgrade`.
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/coder.yml
 * https://github.com/vymalo/another-adam-rs/blob/main/.github/workflows/release.yml and
-  https://github.com/vymalo/another-adam-rs/blob/main/docs/guides/releases.md
+  https://github.com/vymalo/another-adam-rs/blob/main/docs/how-to/releases.md

@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 use adam_model::{
     ContentPart, FinishReason, ImageData, ImageRef, Message, ModelDelta, ModelError, ModelProfiles,
     ModelRequest, ModelResponse, ProviderTurn, ReasoningEffort, ReasoningWire, ToolCall,
-    ToolChoice, Usage, strip_adam_member,
+    ToolChoice, Usage, Wire, strip_adam_member,
 };
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::errors::from_error_object;
 use crate::{MaxTokensField, ReasoningField};
+use adam_model_http::from_error_object;
 
 /// The members of a body that the runtime owns: `MODEL_EXTRA_BODY` may not set them.
 pub(crate) const RESERVED_BODY_KEYS: [&str; 5] =
@@ -31,6 +31,9 @@ pub(crate) struct RequestOptions<'a> {
     pub(crate) echo_reasoning: Option<ReasoningField>,
     /// Send [`ModelRequest::prompt_cache_key`] as the body's `prompt_cache_key` (when the request has one).
     pub(crate) prompt_cache_key: bool,
+    /// The service tier this call is made on (`service_tier`, ADR 0098 slice D7); `None` sends no
+    /// member. A member of [`extra_body`](Self::extra_body) of the same name wins.
+    pub(crate) service_tier: Option<&'a str>,
     /// The client's stable id of the endpoint it speaks to. A provider's opaque members go back
     /// only to the endpoint (and model alias) that produced them.
     pub(crate) endpoint: &'a str,
@@ -66,6 +69,8 @@ struct WireRequest<'a> {
     metadata: Option<&'a BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_cache_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -114,6 +119,9 @@ pub(crate) fn build_request(
     stream: bool,
     options: RequestOptions<'_>,
 ) -> Result<Vec<u8>, ModelError> {
+    // A file is named by id to the gateway, which only the Responses wire can do: refuse it with a
+    // class, never drop it (ADR 0112).
+    req.refuse_files("chat completions")?;
     let max_tokens_field = options.max_tokens_field;
     if let Some(t) = req.temperature
         && !t.is_finite()
@@ -135,7 +143,13 @@ pub(crate) fn build_request(
     // the run, so each body's `messages` starts with the one before it: what the placement depends
     // on is only what came before.
     let mut tool_images: Vec<(&str, &ImageRef)> = Vec::new();
-    for message in &req.messages {
+    for message in req.messages.iter() {
+        // Chat completions has no place for a tool added mid-run in the history: the loop gives
+        // this wire the tools as a suffix of `tools` (ADR 0097, decision 4), so the record says
+        // nothing here and takes no part in where the images of a run of results go.
+        if matches!(message, Message::ToolsAdded { .. }) {
+            continue;
+        }
         if !matches!(message, Message::Tool { .. }) && !tool_images.is_empty() {
             messages.push(tool_images_message(
                 std::mem::take(&mut tool_images),
@@ -183,7 +197,10 @@ pub(crate) fn build_request(
 
     // `tool_choice` is only valid alongside `tools`.
     let tool_choice = (!tools.is_empty()).then(|| match &req.tool_choice {
-        ToolChoice::Auto => json!("auto"),
+        // An allowed set is not sent: Chat Completions has no member for it that every gateway
+        // takes, so the array stays whole and the choice is `auto`; what the set holds back is
+        // refused when the call is made, as the loop does on every wire (ADR 0097, decision 4).
+        ToolChoice::Auto | ToolChoice::Allowed(_) => json!("auto"),
         ToolChoice::None => json!("none"),
         ToolChoice::Required => json!("required"),
         ToolChoice::Tool(name) => json!({"type": "function", "function": {"name": name}}),
@@ -210,6 +227,7 @@ pub(crate) fn build_request(
             .prompt_cache_key
             .as_deref()
             .filter(|key| options.prompt_cache_key && !key.is_empty()),
+        service_tier: options.service_tier,
     };
     let not_serializable =
         |e| ModelError::invalid_request("request is not serializable").with_source(e);
@@ -401,7 +419,8 @@ fn content_value(parts: &[ContentPart], data: &ImageData) -> Option<Value> {
             .iter()
             .map(|part| match part {
                 ContentPart::Text { text } => text.as_str(),
-                ContentPart::Image(_) => "",
+                // `build_request` refused a request with a file before it got here.
+                ContentPart::Image(_) | ContentPart::File(_) => "",
             })
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -413,6 +432,8 @@ fn content_value(parts: &[ContentPart], data: &ImageData) -> Option<Value> {
             ContentPart::Text { text } if text.is_empty() => {}
             ContentPart::Text { text } => typed.push(json!({"type": "text", "text": text})),
             ContentPart::Image(image) => typed.push(image_part(image, data)),
+            // `build_request` refused a request with a file before it got here.
+            ContentPart::File(_) => {}
         }
     }
     Some(Value::Array(typed))
@@ -466,6 +487,16 @@ fn wire_message<'a>(
     data: &ImageData,
 ) -> Result<WireMessage<'a>, ModelError> {
     Ok(match message {
+        // Skipped by the caller; the loop never hands this wire one that matters.
+        Message::ToolsAdded { .. } => {
+            return Err(ModelError::invalid_request(
+                "a tools-added record has no chat message",
+            ));
+        }
+        // Words the run was given after its first call: a user message at the point they came, so
+        // `system` keeps the bytes of the first call (ADR 0097, slice W3b). Not a second `system`
+        // message: gateways and chat templates differ on one that is not the first.
+        Message::WordsAdded { text } => text_message("user", text),
         Message::User { content } => WireMessage {
             role: "user",
             // An empty user message is still a message; send an empty string.
@@ -488,7 +519,7 @@ fn wire_message<'a>(
             // produced them: a run that switched model drops them.
             let bound = provider
                 .as_ref()
-                .filter(|turn| turn.is_bound_to(model, endpoint));
+                .filter(|turn| turn.is_bound_to(model, Wire::Chat, endpoint));
             let mut wire_calls = Vec::with_capacity(tool_calls.len());
             for call in tool_calls {
                 // A call whose text was not JSON goes back as `{}`: the text is not echoed.
@@ -676,8 +707,11 @@ pub(crate) fn parse_completion(body: &[u8]) -> Result<ModelResponse, ModelError>
         *provider = Some(ProviderTurn {
             model: String::new(),
             endpoint: String::new(),
+            wire: Wire::Chat,
             members: opaque,
             reasoning: raw,
+            items: Vec::new(),
+            response: None,
         });
     }
     Ok(response)
@@ -779,6 +813,9 @@ struct WireUsage {
     prompt_tokens_details: Option<Value>,
     #[serde(default)]
     completion_tokens_details: Option<Value>,
+    /// The model gateway's debit id; a value that is not a string is ignored, not an error.
+    #[serde(default)]
+    billing_id: Option<Value>,
 }
 
 impl From<WireUsage> for Usage {
@@ -793,6 +830,9 @@ impl From<WireUsage> for Usage {
         usage.reasoning_tokens = detail(&u.completion_tokens_details, "reasoning_tokens");
         usage.cached_input_tokens = detail(&u.prompt_tokens_details, "cached_tokens");
         usage.cache_write_input_tokens = detail(&u.prompt_tokens_details, "cache_write_tokens");
+        usage.billing_id = u
+            .billing_id
+            .and_then(|id| Usage::billing_id_of(&json!({ "billing_id": id })));
         // A gateway that counts a part beside its total, not in it, has the part added in.
         usage.accounted()
     }
@@ -966,6 +1006,35 @@ struct DeltaToolCall {
 /// cannot collide with an assistant message's fields and replaying it is harmless.
 const STREAM_MESSAGE_MODELLED_KEYS: [&str; 9] = MESSAGE_MODELLED_KEYS;
 
+/// Fold one streamed opaque member into the ones seen so far. Two objects merge member-wise
+/// (`extra_content` may arrive in pieces: `{"google": {...}}` on one delta, a sibling on another),
+/// recursively; anything else is replaced by the later value. A string is never concatenated: no
+/// provider we know streams a signature as fragments (*unverified* for Google's streamed chunks,
+/// whose shape its docs do not show, checked 2026-12-03).
+fn merge_member(members: &mut BTreeMap<String, Value>, key: String, value: Value) {
+    fn merge(into: &mut Value, value: Value) {
+        match (into, value) {
+            (Value::Object(into), Value::Object(value)) => {
+                for (key, value) in value {
+                    match into.get_mut(&key) {
+                        Some(slot) => merge(slot, value),
+                        None => {
+                            into.insert(key, value);
+                        }
+                    }
+                }
+            }
+            (slot, value) => *slot = value,
+        }
+    }
+    match members.get_mut(&key) {
+        Some(slot) => merge(slot, value),
+        None => {
+            members.insert(key, value);
+        }
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct DeltaFunction {
     name: Option<String>,
@@ -1086,7 +1155,7 @@ impl Assembler {
                 // `message`.
                 for (key, value) in delta.opaque {
                     if !STREAM_MESSAGE_MODELLED_KEYS.contains(&key.as_str()) {
-                        self.message_members.insert(key, value);
+                        merge_member(&mut self.message_members, key, value);
                     }
                 }
             }
@@ -1095,7 +1164,7 @@ impl Assembler {
             if let Some(message) = choice.message {
                 for (key, value) in message.opaque {
                     if !STREAM_MESSAGE_MODELLED_KEYS.contains(&key.as_str()) {
-                        self.message_members.insert(key, value);
+                        merge_member(&mut self.message_members, key, value);
                     }
                 }
                 if let Some(raw) = raw_reasoning(&[
@@ -1129,9 +1198,10 @@ impl Assembler {
                 call.arguments.push_str(&args);
             }
         }
-        // Last value wins per key; a member seen once is kept.
+        // A member seen once is kept; objects merge member-wise across deltas, a scalar's last
+        // value wins.
         for (key, value) in delta.opaque {
-            call.opaque.insert(key, value);
+            merge_member(&mut call.opaque, key, value);
         }
         if !call.started && !call.name.is_empty() {
             call.started = true;
@@ -1200,8 +1270,11 @@ impl Assembler {
             *provider = Some(ProviderTurn {
                 model: String::new(),
                 endpoint: String::new(),
+                wire: Wire::Chat,
                 members: self.message_members,
                 reasoning: self.reasoning_raw,
+                items: Vec::new(),
+                response: None,
             });
         }
         Ok(response)
@@ -1210,6 +1283,8 @@ impl Assembler {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use adam_model::{ModelProfile, ReasoningEffort, ReasoningWire, ToolSpec};
 
     use super::*;
@@ -1217,7 +1292,7 @@ mod tests {
     fn request() -> ModelRequest {
         let mut req = ModelRequest::new("gw-model");
         req.system = Some("sys".into());
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("hi"),
             Message::Assistant {
                 extra_content: None,
@@ -1232,7 +1307,7 @@ mod tests {
                 provider: None,
             },
             Message::tool_result("c1", "sunny"),
-        ];
+        ]);
         req.tools = vec![ToolSpec {
             name: "weather".into(),
             description: "Get weather".into(),
@@ -1842,14 +1917,59 @@ mod tests {
         assert_eq!(sent["prompt_cache_key"], "from-the-deployment");
     }
 
+    /// ADR 0097, decision 4: the chat wire has no record for a tool added mid-run (the loop appends
+    /// it to `tools`), so the record is not a message, and an allowed set is not sent (the call is
+    /// refused when it is made).
+    #[test]
+    fn a_tools_added_record_and_an_allowed_set_send_nothing_on_chat() {
+        let plain = request();
+        let mut with = request();
+        std::sync::Arc::make_mut(&mut with.messages).insert(
+            2,
+            Message::ToolsAdded {
+                tools: plain.tools.clone(),
+            },
+        );
+        std::sync::Arc::make_mut(&mut with.messages).push(Message::ToolsAdded {
+            tools: plain.tools.clone(),
+        });
+        with.tool_choice = ToolChoice::Allowed(vec!["weather".into()]);
+        assert_eq!(
+            body(&plain, false, MaxTokensField::MaxTokens),
+            body(&with, false, MaxTokensField::MaxTokens),
+            "no message and `auto`: the array is the loop's, the refusal is at call time"
+        );
+    }
+
+    /// ADR 0097, slice W3b: words the run was given after its first call are a user message at
+    /// their place, so `system` is the first call's bytes and the body before it is a prefix.
+    #[test]
+    fn words_added_are_a_user_message_and_the_system_does_not_move() {
+        let plain = request();
+        let mut with = request();
+        std::sync::Arc::make_mut(&mut with.messages).push(Message::WordsAdded {
+            text: "Instructions added during this run.\n\n## docs".into(),
+        });
+        let a = body(&plain, false, MaxTokensField::MaxTokens);
+        let b = body(&with, false, MaxTokensField::MaxTokens);
+        assert_eq!(a["messages"][0], b["messages"][0], "system");
+        assert_eq!(a["tools"], b["tools"]);
+        let n = a["messages"].as_array().unwrap().len();
+        assert_eq!(b["messages"].as_array().unwrap().len(), n + 1);
+        assert_eq!(
+            b["messages"][n],
+            json!({"role": "user", "content": "Instructions added during this run.\n\n## docs"})
+        );
+    }
+
     /// The body of a request that appends messages to another's starts with the other's bytes
     /// (through the last of the shared messages), and what follows the messages is the same.
     #[test]
     fn appending_messages_keeps_the_body_prefix() {
         let first = request();
         let mut second = request();
-        second.messages.push(Message::assistant_text("it is sunny"));
-        second.messages.push(Message::user_text("and tomorrow?"));
+        Arc::make_mut(&mut second.messages).push(Message::assistant_text("it is sunny"));
+        Arc::make_mut(&mut second.messages).push(Message::user_text("and tomorrow?"));
         for stream in [false, true] {
             let a = String::from_utf8(
                 build_request(&first, stream, options(MaxTokensField::MaxTokens)).unwrap(),
@@ -1875,7 +1995,8 @@ mod tests {
 
     fn thinking_history() -> ModelRequest {
         let mut req = request();
-        req.messages[1] = Message::Assistant {
+        let mut messages = req.messages.as_slice().to_vec();
+        messages[1] = Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![ToolCall {
@@ -1887,6 +2008,7 @@ mod tests {
             reasoning: Some("I should look it up".into()),
             provider: None,
         };
+        req.messages = messages.into();
         req
     }
 
@@ -2019,9 +2141,9 @@ mod tests {
     #[test]
     fn multi_part_text_content_is_one_string_and_a_null_schema_is_an_object() {
         let mut req = ModelRequest::new("m");
-        req.messages = vec![Message::User {
+        req.messages = Arc::new(vec![Message::User {
             content: vec![ContentPart::text("a"), ContentPart::text("b")],
-        }];
+        }]);
         req.tools = vec![ToolSpec {
             name: "t".into(),
             description: "d".into(),
@@ -2165,13 +2287,13 @@ mod tests {
             ..Default::default()
         };
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![Message::Assistant {
+        req.messages = Arc::new(vec![Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![call],
             reasoning: None,
             provider: Some(provider),
-        }];
+        }]);
         let options = RequestOptions {
             endpoint: "openai:test",
             ..RequestOptions::default()
@@ -2207,13 +2329,13 @@ mod tests {
             ..ToolCall::new("c", "weather", json!({}))
         };
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![Message::Assistant {
+        req.messages = Arc::new(vec![Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![call],
             reasoning: Some("text".into()),
             provider: Some(provider),
-        }];
+        }]);
         let options = RequestOptions {
             endpoint: "openai:other",
             ..RequestOptions::default()
@@ -2247,7 +2369,7 @@ mod tests {
             ("google".to_owned(), json!({"thought_signature": "G"})),
         ]);
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("hi"),
             Message::Assistant {
                 content: vec![],
@@ -2273,7 +2395,7 @@ mod tests {
                     json!({"turn_signature": "SIG2"}),
                 )])),
             },
-        ];
+        ]);
         req
     }
 
@@ -2302,7 +2424,7 @@ mod tests {
             "extra_content".to_owned(),
             json!({"google": {"thought_signature": "G2"}}),
         )]);
-        if let Message::Assistant { provider, .. } = &mut req.messages[1] {
+        if let Message::Assistant { provider, .. } = &mut Arc::make_mut(&mut req.messages)[1] {
             *provider = Some(turn);
         }
         let send = |model: &str| {
@@ -2735,6 +2857,60 @@ mod tests {
         assert_eq!(cached.usage.cached_input_tokens, Some(400));
     }
 
+    /// `usage.billing_id` is read from a whole completion and from the last chunk of a stream; it is
+    /// absent for a call that was not debited, and a value that is not a string is ignored.
+    #[test]
+    fn the_gateways_billing_id_is_kept_when_present_and_absent_otherwise() {
+        let id = "0b8c1f5e-4d1a-4a0e-9a53-1f6f3a7d2c11";
+        let whole = |usage: &str| {
+            parse_completion(
+                format!(
+                    r#"{{"choices":[{{"message":{{"content":"hi"}},"finish_reason":"stop"}}],"usage":{usage}}}"#
+                )
+                .as_bytes(),
+            )
+            .unwrap()
+        };
+        let billed = whole(&format!(
+            r#"{{"prompt_tokens":3,"completion_tokens":4,"billing_id":"{id}"}}"#
+        ));
+        assert_eq!(billed.usage, Usage::new(3, 4).with_billing_id(id));
+        assert_eq!(
+            whole(r#"{"prompt_tokens":3,"completion_tokens":4}"#)
+                .usage
+                .billing_id,
+            None
+        );
+        assert_eq!(
+            whole(r#"{"prompt_tokens":3,"completion_tokens":4,"billing_id":7}"#).usage,
+            Usage::new(3, 4)
+        );
+
+        let mut asm = Assembler::default();
+        feed(
+            &mut asm,
+            &[
+                r#"{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}],"usage":null}"#,
+                &format!(
+                    r#"{{"choices":[],"usage":{{"prompt_tokens":3,"completion_tokens":4,"billing_id":"{id}"}}}}"#
+                ),
+            ],
+        );
+        assert_eq!(
+            asm.finish().unwrap().usage,
+            Usage::new(3, 4).with_billing_id(id)
+        );
+        let mut plain = Assembler::default();
+        feed(
+            &mut plain,
+            &[
+                r#"{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}"#,
+                r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":4}}"#,
+            ],
+        );
+        assert_eq!(plain.finish().unwrap().usage.billing_id, None);
+    }
+
     /// The last chunk of a stream (`stream_options.include_usage`: empty `choices`, the usage of the
     /// whole request) carries the same details; the chunks before it say `"usage": null`.
     #[test]
@@ -2962,10 +3138,10 @@ mod tests {
     #[test]
     fn a_user_image_is_a_data_url_part() {
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![Message::user_with_images(
+        req.messages = Arc::new(vec![Message::user_with_images(
             "what is this",
             vec![png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)],
-        )];
+        )]);
         with_data(&mut req, "s1", b"\x89PNG0123");
         let sent = messages(&req);
         assert_eq!(
@@ -2976,19 +3152,19 @@ mod tests {
             ]})
         );
         // An image-only message has no empty text part.
-        req.messages = vec![Message::User {
+        req.messages = Arc::new(vec![Message::User {
             content: vec![
                 ContentPart::text(""),
                 ContentPart::Image(png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)),
             ],
-        }];
+        }]);
         assert_eq!(messages(&req)[0]["content"].as_array().unwrap().len(), 1);
     }
 
     #[test]
     fn tool_images_follow_the_tool_block_as_one_user_message() {
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("go"),
             Message::Assistant {
                 extra_content: None,
@@ -3010,7 +3186,7 @@ mod tests {
                 "an image",
                 vec![png_ref("s2", "b.png", adam_model::ImageOrigin::Workspace)],
             ),
-        ];
+        ]);
         with_data(&mut req, "s1", b"one");
         with_data(&mut req, "s2", b"two");
         let sent = messages(&req);
@@ -3027,7 +3203,7 @@ mod tests {
         assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,b25l");
         // A next turn goes after the user message, and a request that ends with it is its prefix.
         let mut next = req.clone();
-        next.messages.push(Message::assistant_text("it is a cat"));
+        Arc::make_mut(&mut next.messages).push(Message::assistant_text("it is a cat"));
         let longer = messages(&next);
         assert_eq!(longer[..5], sent[..]);
         assert_eq!(longer[5]["role"], "assistant");
@@ -3036,7 +3212,7 @@ mod tests {
     #[test]
     fn a_missing_image_is_its_stand_in() {
         let mut req = ModelRequest::new("gw-model");
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_with_images(
                 "look",
                 vec![png_ref("gone", "shot.png", adam_model::ImageOrigin::Person)],
@@ -3046,7 +3222,7 @@ mod tests {
                 "an image",
                 vec![png_ref("gone", "b.png", adam_model::ImageOrigin::Workspace)],
             ),
-        ];
+        ]);
         let sent = messages(&req);
         let text = sent[0]["content"][1]["text"].as_str().unwrap();
         assert!(
@@ -3060,14 +3236,14 @@ mod tests {
     fn each_body_with_images_starts_with_the_one_before() {
         let mut req = ModelRequest::new("gw-model");
         req.system = Some("sys".into());
-        req.messages = vec![Message::user_with_images(
+        req.messages = Arc::new(vec![Message::user_with_images(
             "look",
             vec![png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)],
-        )];
+        )]);
         with_data(&mut req, "s1", b"bytes-of-the-first-image");
         let mut previous = messages(&req);
         for turn in 0..3 {
-            req.messages.push(Message::Assistant {
+            Arc::make_mut(&mut req.messages).push(Message::Assistant {
                 extra_content: None,
                 content: vec![],
                 tool_calls: vec![ToolCall::new(format!("c{turn}"), "read_file", json!({}))],
@@ -3075,7 +3251,7 @@ mod tests {
                 provider: None,
             });
             let sha = format!("t{turn}");
-            req.messages.push(Message::tool_result_with_images(
+            Arc::make_mut(&mut req.messages).push(Message::tool_result_with_images(
                 format!("c{turn}"),
                 "an image",
                 vec![png_ref(&sha, "x.png", adam_model::ImageOrigin::Workspace)],
@@ -3095,7 +3271,7 @@ mod tests {
     fn a_part_flips_where_the_bytes_vanish_and_back_when_they_return() {
         let mut req = ModelRequest::new("gw-model");
         req.system = Some("sys".into());
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_with_images(
                 "look",
                 vec![png_ref("s1", "shot.png", adam_model::ImageOrigin::Person)],
@@ -3112,7 +3288,7 @@ mod tests {
                 "an image",
                 vec![png_ref("t0", "x.png", adam_model::ImageOrigin::Workspace)],
             ),
-        ];
+        ]);
         with_data(&mut req, "s1", b"bytes-of-the-first-image");
         with_data(&mut req, "t0", b"bytes-of-the-tool-image");
         let whole = messages(&req);

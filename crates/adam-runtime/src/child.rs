@@ -5,7 +5,7 @@
 //! the parent whose payload is a [`ChildStatus`]. That message is a hint that saves the parent a
 //! wait: it is sent after the child's commit, so a crash in between loses it, and the parent
 //! therefore keeps a timer and reads the child with [`Ctx::child_status`](crate::Ctx::child_status)
-//! when the timer fires. See "Child runs" in `docs/architecture.md`.
+//! when the timer fires. See "Child runs" in `https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/architecture.md`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,7 +40,7 @@ pub const CHILD_REPORTED_KIND: &str = "adam.child.reported";
 /// reopens a finishing run nor counts as an arrival ([`Ctx::arrived`](crate::Ctx::arrived)); one
 /// delivered to a parked run wakes it, as any message does. Its payload is not read.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const RESUME_KIND: &str = "adam.resume";
 
 /// [`Inbound::kind`] of the message a child run sends its parent when it **parks** ([ADR 0067]
@@ -52,7 +52,7 @@ pub const RESUME_KIND: &str = "adam.resume";
 /// commit, like [`RUN_FINISHED_KIND`], and **not** when its own look at a parked child parks it
 /// again ([`Runtime::run_worker`](crate::Runtime::run_worker)): nothing changed then.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 pub const CHILD_PARKED_KIND: &str = "adam.child.parked";
 
 /// How many of the messages in `inbox` after its first `base` a run that is finishing has to read:
@@ -597,7 +597,7 @@ impl ChildStatus {
 /// not decode, in which case the status says so for a terminal child, as a [`ChildStatus`] read from
 /// the same record would.
 ///
-/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+/// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChildLook {
     /// The child's status and result.

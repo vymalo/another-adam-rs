@@ -10,14 +10,15 @@ rust-version.workspace = true
 
 [dependencies]
 adam-budget.workspace = true
+adam-cell.workspace = true
 async-trait.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true }
 
 [dev-dependencies]
-adam-admission-testkit = { path = "../adam-admission-testkit" }
+adam-admission-testkit = { workspace = true }
 adam-device-state.workspace = true
 adam-error.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

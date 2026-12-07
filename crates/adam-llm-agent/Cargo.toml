@@ -17,6 +17,7 @@ schema = ["dep:schemars", "schemars/derive"]
 
 [dependencies]
 adam-budget.workspace = true
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-core.workspace = true
 adam-otel.workspace = true
@@ -46,18 +47,21 @@ uuid.workspace = true
 adam-memory.workspace = true
 
 [dev-dependencies]
+# The reference candidate the reviewer tests judge.
+adam-memory-testkit.workspace = true
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # The call-span tests of `agent` (ANR-1346): a subscriber that captures what a span renders.
 tracing-subscriber.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 schemars = { workspace = true, features = ["derive"] }
 proptest.workspace = true
-adam-store-mongodb = { path = "../adam-store-mongodb", version = "0.7.0" } # x-release-please-version
-adam-store-postgres = { path = "../adam-store-postgres", version = "0.7.0" } # x-release-please-version
+adam-store-mongodb = { workspace = true }
+adam-store-postgres = { workspace = true }
 adam-store-testkit.workspace = true
-adam-model-openai = { workspace = true, features = ["aws-lc"] }
+adam-model-responses = { workspace = true, features = ["aws-lc"] }
 secrecy.workspace = true
 wiremock.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

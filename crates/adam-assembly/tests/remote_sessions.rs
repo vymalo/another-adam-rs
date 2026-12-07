@@ -7,10 +7,11 @@
 
 mod common;
 
+use adam_cell::Cell;
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use a2a::{Artifact, Message, Part, Role, Task, TaskState, TaskStatus};
@@ -98,14 +99,14 @@ struct Book {
 /// that task and made no task of its own.
 #[derive(Clone)]
 struct Remote {
-    book: Arc<Mutex<Book>>,
+    book: Arc<Cell<Book>>,
     done_after: Arc<AtomicUsize>,
     lose_first_response: Arc<AtomicBool>,
     fail_next_cancel: Arc<AtomicBool>,
     /// Refuse a steer, as a remote whose task just ended does.
     refuse_steer: Arc<AtomicBool>,
     /// Cancel this round once, while the first `SendMessage` is being answered.
-    cancel_on_submit: Arc<Mutex<Option<(Runtime, RunId)>>>,
+    cancel_on_submit: Arc<Cell<Option<(Runtime, RunId)>>>,
 }
 
 impl Remote {
@@ -121,23 +122,23 @@ impl Remote {
     }
 
     fn submits(&self) -> Vec<Submit> {
-        self.book.lock().unwrap().submits.clone()
+        self.book.with(|state| state.submits.clone())
     }
 
     fn made(&self) -> Vec<(String, String)> {
-        self.book.lock().unwrap().made.clone()
+        self.book.with(|state| state.made.clone())
     }
 
     fn cancels(&self) -> Vec<String> {
-        self.book.lock().unwrap().cancels.clone()
+        self.book.with(|state| state.cancels.clone())
     }
 
     fn cancel_attempts(&self) -> usize {
-        self.book.lock().unwrap().cancel_attempts
+        self.book.with(|state| state.cancel_attempts)
     }
 
     fn gets(&self) -> usize {
-        self.book.lock().unwrap().gets
+        self.book.with(|state| state.gets)
     }
 
     /// Let every task end at its next look.
@@ -170,64 +171,67 @@ impl TaskBackend for Remote {
             .flatten()
             .any(|e| e == STEER_EXTENSION);
         if steering && self.refuse_steer.load(SeqCst) {
-            self.book.lock().unwrap().submits.push(Submit {
-                message_id: message.message_id.clone(),
-                text,
-                task_id,
-                context_id,
-                reference_task_ids: Vec::new(),
-                extensions: vec![STEER_EXTENSION.to_owned()],
-                subject: caller.subject.clone(),
+            self.book.with(|state| {
+                state.submits.push(Submit {
+                    message_id: message.message_id.clone(),
+                    text,
+                    task_id,
+                    context_id,
+                    reference_task_ids: Vec::new(),
+                    extensions: vec![STEER_EXTENSION.to_owned()],
+                    subject: caller.subject.clone(),
+                })
             });
             return Err(BackendError::UnsupportedOperation("the task ended".into()));
         }
         let task = {
-            let mut book = self.book.lock().unwrap();
-            let extensions = message.extensions.clone().unwrap_or_default();
-            book.submits.push(Submit {
-                message_id: message.message_id.clone(),
-                text: text.clone(),
-                task_id: task_id.clone(),
-                context_id: context_id.clone(),
-                reference_task_ids: message.reference_task_ids.clone().unwrap_or_default(),
-                extensions: extensions.clone(),
-                subject: caller.subject.clone(),
-            });
-            if let Some(known) = book.by_message.get(&message.message_id).cloned() {
-                book.tasks[&known].task.clone()
-            } else if let Some(entry) = task_id
-                .as_ref()
-                .filter(|_| extensions.iter().any(|e| e == STEER_EXTENSION))
-                .and_then(|id| book.tasks.get_mut(id))
-            {
-                entry.text.push_str(&format!(" + {text}"));
-                entry.task.clone()
-            } else {
-                let id = a2a::new_task_id();
-                let context = context_id.unwrap_or_else(a2a::new_context_id);
-                let task = Task {
-                    id: id.clone(),
-                    context_id: context.clone(),
-                    status: status(TaskState::Working, None),
-                    artifacts: None,
-                    history: None,
-                    metadata: None,
-                };
-                book.by_message
-                    .insert(message.message_id.clone(), id.clone());
-                book.made.push((id.clone(), context));
-                book.tasks.insert(
-                    id,
-                    Entry {
-                        task: task.clone(),
-                        text,
-                        gets: 0,
-                    },
-                );
-                task
-            }
+            self.book.with(|book| {
+                let extensions = message.extensions.clone().unwrap_or_default();
+                book.submits.push(Submit {
+                    message_id: message.message_id.clone(),
+                    text: text.clone(),
+                    task_id: task_id.clone(),
+                    context_id: context_id.clone(),
+                    reference_task_ids: message.reference_task_ids.clone().unwrap_or_default(),
+                    extensions: extensions.clone(),
+                    subject: caller.subject.clone(),
+                });
+                if let Some(known) = book.by_message.get(&message.message_id).cloned() {
+                    book.tasks[&known].task.clone()
+                } else if let Some(entry) = task_id
+                    .as_ref()
+                    .filter(|_| extensions.iter().any(|e| e == STEER_EXTENSION))
+                    .and_then(|id| book.tasks.get_mut(id))
+                {
+                    entry.text.push_str(&format!(" + {text}"));
+                    entry.task.clone()
+                } else {
+                    let id = a2a::new_task_id();
+                    let context = context_id.unwrap_or_else(a2a::new_context_id);
+                    let task = Task {
+                        id: id.clone(),
+                        context_id: context.clone(),
+                        status: status(TaskState::Working, None),
+                        artifacts: None,
+                        history: None,
+                        metadata: None,
+                    };
+                    book.by_message
+                        .insert(message.message_id.clone(), id.clone());
+                    book.made.push((id.clone(), context));
+                    book.tasks.insert(
+                        id,
+                        Entry {
+                            task: task.clone(),
+                            text,
+                            gets: 0,
+                        },
+                    );
+                    task
+                }
+            })
         };
-        let hook = self.cancel_on_submit.lock().unwrap().take();
+        let hook = self.cancel_on_submit.with(|state| state.take());
         if let Some((rt, run)) = hook {
             rt.cancel(run, "stop").await.unwrap();
         }
@@ -238,52 +242,54 @@ impl TaskBackend for Remote {
     }
 
     async fn get(&self, _caller: &Caller, task_id: &str) -> Result<Option<Task>, BackendError> {
-        let mut book = self.book.lock().unwrap();
-        book.gets += 1;
-        let Some(entry) = book.tasks.get_mut(task_id) else {
-            return Ok(None);
-        };
-        entry.gets += 1;
-        if entry.gets >= self.done_after.load(SeqCst)
-            && entry.task.status.state == TaskState::Working
-        {
-            if entry.text.contains("[fail]") {
-                entry.task.status = status(TaskState::Failed, Some("out of budget"));
-            } else if entry.text.contains("[input]") {
-                entry.task.status = status(TaskState::InputRequired, Some("which invoice?"));
-            } else {
-                entry.task.status = status(TaskState::Completed, None);
-                entry.task.artifacts = Some(vec![Artifact {
-                    artifact_id: a2a::new_artifact_id(),
-                    name: None,
-                    description: None,
-                    parts: vec![Part::text(format!("done: {}", entry.text))],
-                    metadata: None,
-                    extensions: None,
-                }]);
+        self.book.with(|book| {
+            book.gets += 1;
+            let Some(entry) = book.tasks.get_mut(task_id) else {
+                return Ok(None);
+            };
+            entry.gets += 1;
+            if entry.gets >= self.done_after.load(SeqCst)
+                && entry.task.status.state == TaskState::Working
+            {
+                if entry.text.contains("[fail]") {
+                    entry.task.status = status(TaskState::Failed, Some("out of budget"));
+                } else if entry.text.contains("[input]") {
+                    entry.task.status = status(TaskState::InputRequired, Some("which invoice?"));
+                } else {
+                    entry.task.status = status(TaskState::Completed, None);
+                    entry.task.artifacts = Some(vec![Artifact {
+                        artifact_id: a2a::new_artifact_id(),
+                        name: None,
+                        description: None,
+                        parts: vec![Part::text(format!("done: {}", entry.text))],
+                        metadata: None,
+                        extensions: None,
+                    }]);
+                }
             }
-        }
-        Ok(Some(entry.task.clone()))
+            Ok(Some(entry.task.clone()))
+        })
     }
 
     async fn cancel(&self, _caller: &Caller, task_id: &str) -> Result<Task, BackendError> {
-        let mut book = self.book.lock().unwrap();
-        book.cancel_attempts += 1;
-        if self.fail_next_cancel.swap(false, SeqCst) {
-            return Err(BackendError::unavailable("the cancel was lost"));
-        }
-        let Some(entry) = book.tasks.get_mut(task_id) else {
-            return Err(BackendError::TaskNotFound(task_id.to_owned()));
-        };
-        // Cancelling a task that is cancelled already changes nothing: the closing round of a
-        // session asks again, as a backstop.
-        let again = entry.task.status.state == TaskState::Canceled;
-        entry.task.status = status(TaskState::Canceled, None);
-        let task = entry.task.clone();
-        if !again {
-            book.cancels.push(task_id.to_owned());
-        }
-        Ok(task)
+        self.book.with(|book| {
+            book.cancel_attempts += 1;
+            if self.fail_next_cancel.swap(false, SeqCst) {
+                return Err(BackendError::unavailable("the cancel was lost"));
+            }
+            let Some(entry) = book.tasks.get_mut(task_id) else {
+                return Err(BackendError::TaskNotFound(task_id.to_owned()));
+            };
+            // Cancelling a task that is cancelled already changes nothing: the closing round of a
+            // session asks again, as a backstop.
+            let again = entry.task.status.state == TaskState::Canceled;
+            entry.task.status = status(TaskState::Canceled, None);
+            let task = entry.task.clone();
+            if !again {
+                book.cancels.push(task_id.to_owned());
+            }
+            Ok(task)
+        })
     }
 
     fn subscribe(
@@ -319,8 +325,8 @@ impl Server {
         let auth = AuthConfig::BearerTokens(vec![TOKEN.to_owned().into()]);
         let card_hits = Arc::new(AtomicUsize::new(0));
         let counter = card_hits.clone();
-        let app =
-            A2aServer::router(card, Arc::new(backend), auth).layer(axum::middleware::from_fn(
+        let app = A2aServer::standard_router(card, Arc::new(backend), auth).layer(
+            axum::middleware::from_fn(
                 move |request: axum::extract::Request, next: axum::middleware::Next| {
                     let counter = counter.clone();
                     async move {
@@ -330,7 +336,8 @@ impl Server {
                         next.run(request).await
                     }
                 },
-            ));
+            ),
+        );
         tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -1126,7 +1133,7 @@ async fn a_cancel_between_the_send_and_its_commit_still_cancels_the_task() {
         // The round is cancelled while the remote is answering its send: the task id never reaches
         // the round's state.
         let round = child_run_id(parent, "c1");
-        *rig.remote.cancel_on_submit.lock().unwrap() = Some((rt.clone(), round));
+        rig.remote.cancel_on_submit.set(Some((rt.clone(), round)));
         let worker = spawn_worker(&rt);
         wait_for("the CancelTask", || async {
             (!rig.remote.cancels().is_empty()).then_some(())

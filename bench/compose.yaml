@@ -1,4 +1,4 @@
-# The benchmark stack (bench/README.md, "The stack"): the pieces of the dev stack that a headless adam-coder
+# The benchmark stack (bench/docs/the-stack.md): the pieces of the dev stack that a headless adam-coder
 # needs, one git sandbox and one meter relay for each slot, and the relays the host reaches. The arms and the
 # grading are host containers of the task image, started by the harness on the host's Docker (lib/containers.mjs,
 # lib/stack.mjs): they are not services of this file. Each image is in the host's store once.
@@ -42,7 +42,7 @@ x-wiremock: &wiremock
     retries: 30
     start_period: 5s
 
-x-image: &image ghcr.io/vymalo/another-adam-rs/coder:sha-9a9e6c5@sha256:638358b171881ea6bf2f9529a4002e6b27e0b59261aaaeac931f15132d0a269d
+x-image: &image ghcr.io/vymalo/another-adam-rs/coder:sha-f6824bb@sha256:1c1d32ae270d4f403a3c45726b7452cce275f9cf3fe78f09426f8056c68c60c9
 
 x-relay: &relay
   image: *image

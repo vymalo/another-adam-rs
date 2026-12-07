@@ -18,36 +18,46 @@ name = "adam-agent"
 path = "src/main.rs"
 
 [dependencies]
+adam-cell.workspace = true
+# The `coder` profile (ADR 0109, decision 7).
+adam-coder.workspace = true
 # The L1 self-improvement memory's folder adapter (ADR 0081 decision 2).
 adam-memory.workspace = true
 # L2's adapters, chosen by `MEMORY_URL` (ADR 0081 decisions 4 and 11).
+adam-memory-a2a.workspace = true
+adam-memory-redis.workspace = true
 adam-store-mongodb = { workspace = true, features = ["memory"] }
 adam-store-postgres = { workspace = true, features = ["memory"] }
-adam = { workspace = true, features = ["a2a", "mcp"] }
-adam-a2a.workspace = true
-adam-a2a-runtime.workspace = true
+adam = { workspace = true, default-features = true, features = ["a2a", "compact", "mcp"] }
+adam-a2a = { workspace = true, default-features = true }
+adam-a2a-runtime = { workspace = true, default-features = true }
 adam-error.workspace = true
 adam-export.workspace = true
 adam-hook-exec.workspace = true
 adam-llm-agent.workspace = true
 adam-model.workspace = true
+adam-config.workspace = true
 adam-otel = { workspace = true, features = ["aws-lc"] }
 adam-runtime.workspace = true
 # The folder's schedules: the scheduler agent and `reconcile_store` (ADR 0060).
-adam-schedule = { path = "../../crates/adam-schedule", version = "0.7.0" } # x-release-please-version
+adam-schedule = { workspace = true }
 adam-service = { workspace = true, features = ["mcp", "export"] }
-adam-ui.workspace = true
+adam-ui = { workspace = true, default-features = true }
 anyhow.workspace = true
 mimalloc.workspace = true
 secrecy.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+# For the coder profile's tests of the binary (`tests/coder_*.rs`), which share the helpers of `adam-coder`'s tests.
+adam-workspace = { workspace = true, default-features = true, features = ["test-util"] }
+base64.workspace = true
+adam-config = { workspace = true, features = ["testkit"] }
 a2a-client-lf.workspace = true
 a2a-lf.workspace = true
 adam-core.workspace = true
@@ -57,7 +67,7 @@ async-trait.workspace = true
 axum.workspace = true
 futures.workspace = true
 adam-postgres.workspace = true
-tokio-postgres = { version = "0.7", features = ["with-jiff-0_2", "with-serde_json-1", "with-uuid-1"] }
+tokio-postgres = { workspace = true, features = ["with-jiff-0_2", "with-serde_json-1", "with-uuid-1"] }
 tempfile.workspace = true
 uuid.workspace = true
 wiremock.workspace = true

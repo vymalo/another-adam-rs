@@ -11,6 +11,8 @@ use secrecy::SecretString;
 use serde_json::{Map, Value};
 use url::Url;
 
+use crate::roots::ExtraRoots;
+
 /// How long [`McpServers::connect`](crate::McpServers::connect) waits for one server to start,
 /// initialize and list its tools (the default of [`McpPolicy::connect_timeout`]).
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -31,7 +33,7 @@ pub const DEFAULT_THREAD_TOOLS_MAX_CALL: Duration = Duration::from_secs(3600);
 /// The most bytes of an MCP result the model reads whole when the deployment says nothing (the
 /// default of [`McpPolicy::result_bytes`]): 16 KiB, the default of the coder's
 /// `CHECK_OUTPUT_TAIL_BYTES`, so that a call costs the same whichever kind of tool made it
-/// ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md),
+/// ([ADR 0090](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0090-a-tool-result-is-bounded-when-it-is-made-and-a-command-that-succeeds-says-so.md),
 /// decision 2). A longer result is kept and shown as a first page within the bound, which
 /// `read_output` pages on.
 pub const DEFAULT_RESULT_BYTES: usize = 16 * 1024;
@@ -85,6 +87,12 @@ pub trait CallBearer: Send + Sync + 'static {
         tool: &str,
         arguments: &Map<String, Value>,
     ) -> Result<SecretString, ToolError>;
+
+    /// The signer of every request to this server, beside the token: a `Request-Signature` over the audience, the method, the path, the
+    /// query and the body ([`RequestSigner`](crate::RequestSigner)). `None` (the default): requests are not signed.
+    fn signer(&self) -> Option<Arc<dyn crate::RequestSigner>> {
+        None
+    }
 }
 
 /// A server name bound to an origin and a [`CallBearer`].
@@ -131,7 +139,10 @@ pub struct McpPolicy {
     max_call: Duration,
     thread_tools_max_call: Duration,
     result_bytes: usize,
+    roots: ExtraRoots,
     bindings: BTreeMap<String, Binding>,
+    uploads: Option<crate::DynFileUploads>,
+    thread_tools_signer: Option<Arc<dyn crate::RequestSigner>>,
 }
 
 impl std::fmt::Debug for McpPolicy {
@@ -152,7 +163,9 @@ impl std::fmt::Debug for McpPolicy {
             .field("max_call", &self.max_call)
             .field("thread_tools_max_call", &self.thread_tools_max_call)
             .field("result_bytes", &self.result_bytes)
+            .field("roots", &self.roots)
             .field("bearer_per_call", &bound)
+            .field("file_uploads", &self.uploads.is_some())
             .finish()
     }
 }
@@ -169,7 +182,10 @@ impl Default for McpPolicy {
             max_call: DEFAULT_MAX_CALL,
             thread_tools_max_call: DEFAULT_THREAD_TOOLS_MAX_CALL,
             result_bytes: DEFAULT_RESULT_BYTES,
+            roots: ExtraRoots::default(),
             bindings: BTreeMap::new(),
+            uploads: None,
+            thread_tools_signer: None,
         }
     }
 }
@@ -196,6 +212,17 @@ impl McpPolicy {
     #[must_use]
     pub fn allow_insecure(mut self, allow: bool) -> Self {
         self.allow_insecure = allow;
+        self
+    }
+
+    /// Trust `roots` for every remote server and the thread-tools endpoint, **beside** the default
+    /// roots (`MCP_CA_FILE`). For a server in the deployment's own network whose certificate a
+    /// private CA signed: with its CA here it is reached over `https`, and
+    /// [`allow_insecure`](Self::allow_insecure) stays off. The roots reach nothing but the HTTP
+    /// clients of this crate (the model endpoint has its own, `MODEL_CA_FILE`). Default: none.
+    #[must_use]
+    pub fn trust_roots(mut self, roots: ExtraRoots) -> Self {
+        self.roots = roots;
         self
     }
 
@@ -315,6 +342,25 @@ impl McpPolicy {
         self.allow_stdio
     }
 
+    /// Sign every request to the thread-tools endpoint ([`Endpoint`](crate::Endpoint)) with `signer`: a `Request-Signature` the
+    /// orchestration layer's agents' listener checks beside the token. It is for that endpoint alone, never for the servers of an
+    /// `mcp.json`. None by default.
+    #[must_use]
+    pub fn thread_tools_signer(mut self, signer: Arc<dyn crate::RequestSigner>) -> Self {
+        self.thread_tools_signer = Some(signer);
+        self
+    }
+
+    /// The signer of the thread-tools endpoint, if the deployment gave one.
+    pub fn thread_tools_signer_value(&self) -> Option<&Arc<dyn crate::RequestSigner>> {
+        self.thread_tools_signer.as_ref()
+    }
+
+    /// The extra roots remote servers are trusted with: none by default.
+    pub fn roots(&self) -> &ExtraRoots {
+        &self.roots
+    }
+
     /// Whether plain `http` to other machines is allowed.
     pub fn insecure_allowed(&self) -> bool {
         self.allow_insecure
@@ -350,6 +396,23 @@ impl McpPolicy {
     pub fn result_bytes(mut self, bytes: usize) -> Self {
         self.result_bytes = bytes.max(MIN_RESULT_BYTES);
         self
+    }
+
+    /// Where a file of a `files: true` result that is over the inline threshold goes: by reference
+    /// (`uploads/v1`), through `uploads`. **Without it** (the default) such a file stays inline,
+    /// capped at 4 MiB, as it always was; with it, a file over
+    /// [`FileUploads::threshold`](crate::FileUploads::threshold) goes by reference when the run can
+    /// ([`FileUploads::available`](crate::FileUploads::available)), and is refused, never inlined,
+    /// when it cannot.
+    #[must_use]
+    pub fn file_uploads(mut self, uploads: crate::DynFileUploads) -> Self {
+        self.uploads = Some(uploads);
+        self
+    }
+
+    /// The uploader ([`file_uploads`](Self::file_uploads)), if one is set.
+    pub fn file_uploads_value(&self) -> Option<&crate::DynFileUploads> {
+        self.uploads.as_ref()
     }
 
     /// The bound of a tool's result ([`result_bytes`](Self::result_bytes)).

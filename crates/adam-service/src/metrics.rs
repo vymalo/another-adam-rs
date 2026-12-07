@@ -12,7 +12,7 @@
 //! counters and sizes the admission does not keep. [`Usage`] carries what is held now, not a
 //! running total, so this renders gauges only.
 //!
-//! [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+//! [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
 
 use std::fmt::Write as _;
 

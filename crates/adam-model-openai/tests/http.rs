@@ -1,6 +1,7 @@
 //! HTTP-level tests against a local mock server. No network needed.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_model::{
@@ -34,7 +35,7 @@ fn client(server: &MockServer) -> OpenAiCompatible {
 fn request() -> ModelRequest {
     let mut req = ModelRequest::new("gw-model");
     req.system = Some("be brief".into());
-    req.messages.push(Message::user_text("weather in Paris?"));
+    Arc::make_mut(&mut req.messages).push(Message::user_text("weather in Paris?"));
     req.tools = vec![ToolSpec {
         name: "weather".into(),
         description: "Get the weather".into(),
@@ -179,7 +180,7 @@ async fn tool_results_round_trip_into_the_next_request() {
     )
     .await;
     let mut req = request();
-    req.messages.push(Message::Assistant {
+    Arc::make_mut(&mut req.messages).push(Message::Assistant {
         extra_content: None,
         content: vec![],
         tool_calls: vec![adam_model::ToolCall {
@@ -191,7 +192,7 @@ async fn tool_results_round_trip_into_the_next_request() {
         reasoning: None,
         provider: None,
     });
-    req.messages.push(Message::tool_result("call_9", "18C"));
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("call_9", "18C"));
     client(&server).complete(req).await.unwrap();
 
     let body = sent_body(&server).await;
@@ -240,8 +241,8 @@ async fn a_tool_calls_extra_content_survives_the_next_request() {
     let first = client.complete(req.clone()).await.unwrap();
     assert_eq!(first.finish, FinishReason::ToolCalls);
 
-    req.messages.push(first.message);
-    req.messages.push(Message::tool_result("call_g", "18C"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("call_g", "18C"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -285,8 +286,8 @@ async fn a_message_level_extra_content_survives_the_next_request() {
     let mut req = request();
     let first = client.complete(req.clone()).await.unwrap();
     assert_eq!(first.message.text(), "Paris is sunny.");
-    req.messages.push(first.message);
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -329,8 +330,8 @@ async fn a_reasoning_block_is_echoed_raw_by_a_client_that_echoes_reasoning() {
     // A block is not reasoning text: it is not in `Message::reasoning`, only in the carrier.
     assert_eq!(first.reasoning, None);
     assert_eq!(first.message.reasoning(), None);
-    req.messages.push(first.message);
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -376,8 +377,8 @@ async fn a_reasoning_block_is_not_echoed_by_a_client_that_does_not() {
         "the block is not stored without echo: {:?}",
         first.message
     );
-    req.messages.push(first.message);
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -425,8 +426,8 @@ async fn a_reasoning_block_alone_is_not_stored_without_echo() {
         "no carrier is stored for a block with echo off: {:?}",
         first.message
     );
-    req.messages.push(first.message);
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -475,8 +476,8 @@ async fn a_reasoning_block_is_cleared_but_members_stay_without_echo() {
         provider.members["extra_content"],
         json!({"google": {"thought_signature": "kept-sig"}})
     );
-    req.messages.push(first.message);
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -532,8 +533,8 @@ async fn streamed_tool_call_extra_content_survives_the_next_request() {
         "the finished call keeps the member"
     );
 
-    req.messages.push(response.message.clone());
-    req.messages.push(Message::tool_result("call_s", "18C"));
+    Arc::make_mut(&mut req.messages).push(response.message.clone());
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("call_s", "18C"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -580,8 +581,8 @@ async fn a_message_shaped_chunk_keeps_its_opaque_members() {
         panic!("{deltas:?}")
     };
     assert_eq!(response.message.text(), "hi");
-    req.messages.push(response.message.clone());
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(response.message.clone());
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -591,6 +592,64 @@ async fn a_message_shaped_chunk_keeps_its_opaque_members() {
         json!({"google": {"thought_signature": "final-sig"}}),
         "{body}"
     );
+}
+
+/// `extra_content` may arrive on a later delta of a call, and in pieces: the objects merge
+/// member-wise, a second call with none stays without. The assembled turn goes through serde (the
+/// journal) and the next request carries the members byte for byte (adam-rs#322).
+#[tokio::test]
+async fn a_streamed_extra_content_split_across_deltas_is_merged_and_survives_a_journal_round_trip()
+{
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .respond_with(sse(&[
+            r#"{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"c0","type":"function","function":{"name":"weather","arguments":"{\"city\":"}},{"index":1,"id":"c1","type":"function","function":{"name":"weather","arguments":"{\"city\":\"Oslo\"}"}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"extra_content":{"google":{"thought_signature":"sig-0"}},"function":{"arguments":"\"Paris\"}"}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"extra_content":{"google":{"other":1}}}]}}]}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}"#,
+            "[DONE]",
+        ]))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    mount(
+        &server,
+        ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]
+        })),
+    )
+    .await;
+
+    let client = client(&server);
+    let mut req = request();
+    let stream = client.stream(req.clone()).await.unwrap();
+    let deltas: Vec<ModelDelta> = collect(stream)
+        .await
+        .into_iter()
+        .map(|item| item.unwrap())
+        .collect();
+    let Some(ModelDelta::Finished(response)) = deltas.last() else {
+        panic!("{deltas:?}")
+    };
+    let journaled: Message =
+        serde_json::from_str(&serde_json::to_string(&response.message).unwrap()).unwrap();
+    assert_eq!(journaled, response.message, "serde keeps the turn whole");
+
+    Arc::make_mut(&mut req.messages).push(journaled);
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("c0", "9C"));
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("c1", "3C"));
+    client.complete(req).await.unwrap();
+
+    let requests = server.received_requests().await.expect("recording");
+    let body: Value = requests[1].body_json().expect("json body");
+    let calls = &body["messages"][2]["tool_calls"];
+    assert_eq!(
+        calls[0]["extra_content"],
+        json!({"google": {"thought_signature": "sig-0", "other": 1}}),
+        "{body}"
+    );
+    assert!(calls[1].get("extra_content").is_none(), "{body}");
 }
 
 /// A delta can carry a message-level member: it is kept and sent back, like a `message`-shaped
@@ -628,8 +687,8 @@ async fn a_delta_message_level_extra_content_survives_the_next_request() {
         panic!("{deltas:?}")
     };
     assert_eq!(response.message.text(), "hi");
-    req.messages.push(response.message.clone());
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(response.message.clone());
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -680,8 +739,8 @@ async fn an_output_only_delta_member_is_not_carried() {
         "an output-only member is no carrier: {:?}",
         response.message
     );
-    req.messages.push(response.message.clone());
-    req.messages.push(Message::user_text("thanks"));
+    Arc::make_mut(&mut req.messages).push(response.message.clone());
+    Arc::make_mut(&mut req.messages).push(Message::user_text("thanks"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -737,8 +796,8 @@ async fn the_client_stamps_the_requests_own_model_alias() {
         "the request's alias, not a constant"
     );
 
-    req.messages.push(first.message);
-    req.messages.push(Message::tool_result("call_a", "18C"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("call_a", "18C"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -783,8 +842,8 @@ async fn opaque_members_are_dropped_when_the_run_changes_model() {
     let mut req = request();
     let first = client.complete(req.clone()).await.unwrap();
     req.model = "another-model".into();
-    req.messages.push(first.message);
-    req.messages.push(Message::tool_result("call_m", "18C"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("call_m", "18C"));
     client.complete(req).await.unwrap();
 
     let requests = server.received_requests().await.expect("recording");
@@ -827,8 +886,8 @@ async fn opaque_members_are_dropped_at_another_endpoint() {
 
     let mut req = request();
     let first = client(&first_server).complete(req.clone()).await.unwrap();
-    req.messages.push(first.message);
-    req.messages.push(Message::tool_result("call_e", "18C"));
+    Arc::make_mut(&mut req.messages).push(first.message);
+    Arc::make_mut(&mut req.messages).push(Message::tool_result("call_e", "18C"));
     client(&second_server).complete(req).await.unwrap();
 
     let body = sent_body(&second_server).await;
@@ -872,7 +931,7 @@ async fn an_invalid_call_is_echoed_with_empty_object_arguments() {
     )
     .await;
     let mut req = request();
-    req.messages.push(Message::Assistant {
+    Arc::make_mut(&mut req.messages).push(Message::Assistant {
         extra_content: None,
         content: vec![],
         tool_calls: vec![adam_model::ToolCall::with_invalid_arguments(
@@ -883,7 +942,7 @@ async fn an_invalid_call_is_echoed_with_empty_object_arguments() {
         reasoning: None,
         provider: None,
     });
-    req.messages.push(Message::tool_error("c", "not JSON"));
+    Arc::make_mut(&mut req.messages).push(Message::tool_error("c", "not JSON"));
     client(&server).complete(req).await.unwrap();
     let body = sent_body(&server).await;
     assert_eq!(
@@ -1365,7 +1424,7 @@ async fn a_completions_reasoning_is_the_responses_not_the_messages() {
 async fn reasoning_goes_back_only_through_a_client_set_to_echo_it() {
     let history = || {
         let mut req = request();
-        req.messages.push(Message::Assistant {
+        Arc::make_mut(&mut req.messages).push(Message::Assistant {
             extra_content: None,
             content: vec![],
             tool_calls: vec![adam_model::ToolCall {
@@ -1377,7 +1436,7 @@ async fn reasoning_goes_back_only_through_a_client_set_to_echo_it() {
             reasoning: Some("I should call the tool.".into()),
             provider: None,
         });
-        req.messages.push(Message::tool_result("call_1", "18C"));
+        Arc::make_mut(&mut req.messages).push(Message::tool_result("call_1", "18C"));
         req
     };
     let ok = || {

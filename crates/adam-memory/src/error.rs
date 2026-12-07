@@ -74,6 +74,27 @@ pub enum MemoryError {
         /// The bound.
         limit: usize,
     },
+    /// The scope already held as many evidence records as it may.
+    #[error("the scope holds {limit} evidence records already")]
+    EvidenceFull {
+        /// The bound.
+        limit: usize,
+    },
+    /// An evidence record carried more last outcomes than it may.
+    #[error("an evidence record carries {outcomes} last outcomes, over the bound of {limit}")]
+    TooManyOutcomes {
+        /// How many it carried.
+        outcomes: usize,
+        /// The bound.
+        limit: usize,
+    },
+    /// An evidence record's counts or times contradict each other (for example more distinct runs
+    /// than observations, or a last observation before the first).
+    #[error("inconsistent evidence: {reason}")]
+    InconsistentEvidence {
+        /// What contradicts what.
+        reason: &'static str,
+    },
     /// No lesson with this root cause is in the audience.
     #[error("no lesson {0:?} for this audience")]
     LessonNotFound(String),
@@ -96,9 +117,9 @@ pub enum MemoryError {
     /// No problem with this root cause is in the scope.
     #[error("no problem {0:?} in this scope")]
     ProblemNotFound(String),
-    /// No attempt with this id is in the problem.
-    #[error("no attempt {0} in problem {1:?}")]
-    AttemptNotFound(String, String),
+    /// No problem in the scope holds an attempt with this id.
+    #[error("no problem in this scope holds the attempt {0}")]
+    AttemptNotFound(String),
     /// A file in the memory folder does not parse, or belongs to another scope.
     #[error("corrupt memory file {path}: {reason}")]
     Corrupt {
@@ -106,6 +127,18 @@ pub enum MemoryError {
         path: String,
         /// What is wrong with it.
         reason: String,
+    },
+    /// The folder is already open by another process. An agent is a single main process (it may
+    /// have subprocesses, never a second main process), so a folder memory is held by one process
+    /// at a time. Nothing was opened.
+    #[error(
+        "the memory folder {path} is already open by another process: an agent is a single \
+         process (subprocesses are fine, a second main process is not), so one folder memory \
+         belongs to one process; give each process its own folder"
+    )]
+    Locked {
+        /// The folder.
+        path: String,
     },
     /// The folder could not be read or written. An adapter chooses the class; a local file system
     /// failure is transient at run time (ADR 0081 decision 12).
@@ -138,10 +171,14 @@ impl Classify for MemoryError {
             | Self::EmptyScope { .. }
             | Self::EmptyField { .. }
             | Self::TooManyAnchors { .. }
-            | Self::TooManySources { .. } => ErrorClass::Invalid,
-            Self::ScopeFull { .. } | Self::ProblemFull { .. } | Self::AudienceFull { .. } => {
-                ErrorClass::Rejected
-            }
+            | Self::TooManySources { .. }
+            | Self::TooManyOutcomes { .. }
+            | Self::InconsistentEvidence { .. }
+            | Self::Locked { .. } => ErrorClass::Invalid,
+            Self::ScopeFull { .. }
+            | Self::ProblemFull { .. }
+            | Self::AudienceFull { .. }
+            | Self::EvidenceFull { .. } => ErrorClass::Rejected,
             Self::ProblemNotFound(_) | Self::AttemptNotFound(..) | Self::LessonNotFound(_) => {
                 ErrorClass::NotFound
             }
@@ -202,6 +239,18 @@ mod tests {
             (MemoryError::ScopeFull { limit: 1 }, ErrorClass::Rejected),
             (MemoryError::ProblemFull { limit: 1 }, ErrorClass::Rejected),
             (MemoryError::AudienceFull { limit: 1 }, ErrorClass::Rejected),
+            (MemoryError::EvidenceFull { limit: 1 }, ErrorClass::Rejected),
+            (
+                MemoryError::TooManyOutcomes {
+                    outcomes: 2,
+                    limit: 1,
+                },
+                ErrorClass::Invalid,
+            ),
+            (
+                MemoryError::InconsistentEvidence { reason: "r" },
+                ErrorClass::Invalid,
+            ),
             (
                 MemoryError::TooManyAnchors {
                     anchors: 2,
@@ -221,7 +270,7 @@ mod tests {
                 ErrorClass::NotFound,
             ),
             (
-                MemoryError::AttemptNotFound("a".to_owned(), "p".to_owned()),
+                MemoryError::AttemptNotFound("a".to_owned()),
                 ErrorClass::NotFound,
             ),
             (

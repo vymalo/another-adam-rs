@@ -9,6 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+adam-cell.workspace = true
 adam-core.workspace = true
 adam-error.workspace = true
 adam-export.workspace = true
@@ -19,7 +20,7 @@ serde_json.workspace = true
 
 [dev-dependencies]
 adam-runtime.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

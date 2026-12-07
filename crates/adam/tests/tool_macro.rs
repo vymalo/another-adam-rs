@@ -433,7 +433,8 @@ async fn tool_results(rt: &Runtime, view: &RunView) -> Vec<(String, bool)> {
     conversation(rt, view)
         .await
         .messages
-        .into_iter()
+        .iter()
+        .cloned()
         .filter_map(|m| match m {
             Message::Tool {
                 content, is_error, ..

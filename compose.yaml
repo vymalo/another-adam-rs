@@ -6,7 +6,7 @@
 #   docker compose --profile app up -d --build --wait   # ... and the coder and the agent
 #   docker compose down -v               # stop and forget all state
 #
-# See docs/guides/run-locally.md to use it and docs/reference/dev-stack.md for the endpoints,
+# See docs/how-to/run-locally.md to use it and docs/reference/dev-stack.md for the endpoints,
 # the mocks, their scenario switches and the scripted models.
 
 
@@ -45,7 +45,7 @@ services:
 
   mongodb:
     # Standalone mongod is enough: the store uses no multi-document transactions.
-    image: mongo:7
+    image: mongo:8.0
     ports: ["127.0.0.1:${MONGODB_PORT:-27017}:27017"]
     volumes:
       - mongodb-data:/data/db
@@ -70,9 +70,33 @@ services:
       interval: 2s
       retries: 30
 
+  # Faults on the wire (profile `faults`, ADR 0095, T3b): a toxiproxy between the stronger tests and the two
+  # databases. The tests make their own proxies over the API (a proxy of PostgreSQL on 15432, of MongoDB on
+  # 17017) and put a toxic on them for the length of one call. Start it with `--profile faults`; the stack's
+  # PostgreSQL and MongoDB are the proxies' upstreams, by service name, so run the tests with
+  #   ADAM_TEST_TOXIPROXY_URL=http://127.0.0.1:8474 ADAM_TEST_POSTGRES_UPSTREAM=postgres:5432
+  #   ADAM_TEST_MONGODB_UPSTREAM=mongodb:27017   (docs/how-to/testing.md has the whole list)
+  # 2.13.0 by tag and digest (the manifest list of ghcr.io/shopify/toxiproxy:2.13.0, *verified 2026-12-03*
+  # from the registry; 2.13.0 is the newest release tag there). The image has no shell: its healthcheck is
+  # its own CLI.
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.13.0@sha256:5d3dae09bc185dcc5ff6cf43abf6062a4a720aff0c4306a471e773acdcd107aa
+    profiles: ["faults"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      mongodb: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${TOXIPROXY_PORT:-8474}:8474"
+      - "127.0.0.1:${POSTGRES_PROXY_PORT:-15432}:15432"
+      - "127.0.0.1:${MONGODB_PROXY_PORT:-17017}:17017"
+    healthcheck:
+      test: ["CMD", "/toxiproxy-cli", "list"]
+      interval: 2s
+      retries: 30
+
   # ---------------------------------------------------------------- mocks --
 
-  # OpenAI-compatible chat completions (also `/chat/completions` without /v1):
+  # OpenAI-compatible Responses (`POST /v1/responses`, also `/responses` without /v1):
   # text and tool-call answers, streaming and not, and error scenarios.
   # Base URL for clients: http://127.0.0.1:8081/v1
   mock-openai:
@@ -166,7 +190,7 @@ services:
   #
   # The agent's files (prompt, card, skills) are read at startup from the folder
   # mounted at /etc/adam/agent (ADAM_AGENT_DIR), so a change to them needs a
-  # restart, not a build: edit bin/adam-coder/agent/instructions.md, or point
+  # restart, not a build: edit crates/adam-coder/agent/instructions.md, or point
   # CODER_AGENT_DIR at a copy, and `docker compose --profile app up -d coder`.
   # Unset ADAM_AGENT_DIR (remove the two lines) and the copy embedded in the
   # image is used. The folder must be readable by uid 10001 (chmod -R a+rX).
@@ -191,8 +215,13 @@ services:
       mock-github-mcp:
         condition: service_healthy
     environment:
+      # The image's binary is `adam-agent` (ADR 0109): this service is its `coder` profile.
+      ADAM_PROFILE: coder
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/adam_test
       MODEL_BASE_URL: http://mock-openai:8080/v1
+      # The default wire is Responses (ADR 0097), which the scripted models (mock-coder, mock-assistant, ...)
+      # of the mock answer; `MODEL_WIRE=chat` is the opt-in for a gateway of Chat Completions only.
+      MODEL_WIRE: ${MODEL_WIRE:-}
       MODEL_API_KEY: mock-api-key # dummy: the mock accepts anything
       # Scripted models (see above). CODER_MODEL=mock-model gives the canned
       # answers of the other mocks back: text, no tool call, no pull request.
@@ -211,6 +240,8 @@ services:
       GITHUB_TOKEN: ${MOCK_GITHUB_TOKEN-dev-github-token}
       # Dummy bearer token for the A2A endpoint; never reuse it anywhere real.
       A2A_BEARER_TOKENS: dev-token
+      # The standard bindings (JSON-RPC, HTTP+JSON) for the dev scripts, which call them with curl and a bearer token (ADR 0108).
+      A2A_BINDINGS: "standard"
       PUBLIC_URL: http://127.0.0.1:${CODER_PORT:-8080}/
       WORKSPACE_ROOT: /work
       # Repositories may live only on git-server, and plain http is accepted:
@@ -237,7 +268,7 @@ services:
     ports: ["127.0.0.1:${CODER_PORT:-8080}:8080"]
     volumes:
       - coder-work:/work
-      - ${CODER_AGENT_DIR:-./bin/adam-coder/agent}:/etc/adam/agent:ro
+      - ${CODER_AGENT_DIR:-./crates/adam-coder/agent}:/etc/adam/agent:ro
       # The shipped mcp.json names the real github-mcp-server, the sidecar below; the dev stack reads
       # GitHub through the mock instead. This file (no credential in it: the coder sends each call's)
       # goes over the folder's mcp.json, so the folder in CODER_AGENT_DIR must have one (a copy of the
@@ -287,7 +318,7 @@ services:
 
   # A general agent: `adam-agent` serving the folder mounted at /etc/adam/agent (ADAM_AGENT_DIR), a
   # chat persona by default (dev/agents/assistant/agent). It runs from the coder's image, which carries
-  # both binaries: only the entrypoint differs (`adam-agent` for `adam-coder`), so there is no second
+  # one binary with two profiles (ADR 0109): only `ADAM_PROFILE` differs (`chat` here, `coder` above), so there is no second
   # image to build or publish. The agent is files, read at startup: edit the folder, or point
   # AGENT_FOLDER at a copy, and `docker compose --profile app up -d agent` (a restart, no rebuild). It
   # has no tools of its own but the screen's (`ask_user`, `show`, `ui_catalog`), no workspace and no GitHub: its model is `mock-assistant`,
@@ -310,13 +341,20 @@ services:
       mock-openai:
         condition: service_healthy
     environment:
+      # The default profile, named here so that the two services of one image read side by side (ADR 0109).
+      ADAM_PROFILE: chat
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/adam_test
       MODEL_BASE_URL: http://mock-openai:8080/v1
+      # The default wire is Responses (ADR 0097), which the scripted models (mock-coder, mock-assistant, ...)
+      # of the mock answer; `MODEL_WIRE=chat` is the opt-in for a gateway of Chat Completions only.
+      MODEL_WIRE: ${MODEL_WIRE:-}
       MODEL_API_KEY: mock-api-key # dummy: the mock accepts anything
       # Scripted by the persona lines of the folder (see above).
       MODEL: ${AGENT_MODEL:-mock-assistant}
       # Dummy bearer token for the A2A endpoint; never reuse it anywhere real.
       A2A_BEARER_TOKENS: dev-token
+      # The standard bindings (JSON-RPC, HTTP+JSON) for the dev scripts, which call them with curl and a bearer token (ADR 0108).
+      A2A_BINDINGS: "standard"
       PUBLIC_URL: http://127.0.0.1:${AGENT_PORT:-8084}/
       # The mounted folder below: what the agent says and offers, read at startup.
       ADAM_AGENT_DIR: /etc/adam/agent

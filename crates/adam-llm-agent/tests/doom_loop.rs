@@ -2,8 +2,9 @@
 //! as the two before it is not run, and a model that does it again is ended with the closing turn.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -31,7 +32,7 @@ fn call(id: &str, name: &str, args: Value) -> ToolCall {
 struct Scripted {
     name: &'static str,
     calls: Arc<AtomicUsize>,
-    answers: Mutex<Vec<&'static str>>,
+    answers: Cell<Vec<&'static str>>,
 }
 
 impl Scripted {
@@ -41,7 +42,7 @@ impl Scripted {
             Self {
                 name,
                 calls: calls.clone(),
-                answers: Mutex::new(answers.iter().rev().copied().collect()),
+                answers: Cell::new(answers.iter().rev().copied().collect()),
             },
             calls,
         )
@@ -59,13 +60,14 @@ impl Tool for Scripted {
     }
     async fn call(&self, _ctx: &ToolCtx, _args: Value) -> Result<ToolOutput, ToolError> {
         self.calls.fetch_add(1, SeqCst);
-        let mut answers = self.answers.lock().unwrap();
-        let answer = if answers.len() > 1 {
-            answers.pop().unwrap()
-        } else {
-            answers.last().copied().unwrap_or("done")
-        };
-        Ok(ToolOutput::text(answer))
+        self.answers.with(|answers| {
+            let answer = if answers.len() > 1 {
+                answers.pop().unwrap()
+            } else {
+                answers.last().copied().unwrap_or("done")
+            };
+            Ok(ToolOutput::text(answer))
+        })
     }
 }
 

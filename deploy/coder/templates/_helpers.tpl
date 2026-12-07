@@ -60,6 +60,32 @@ refuses to get here without one, see coder.validate). Indent it to the env list.
 {{- end -}}
 
 {{/*
+The database settings beyond DATABASE_URL (adam ADR 0092): ADAM_DATABASE_DIRECT_URL from
+`database.directUrlSecret` and the pool's numbers from `database.pool.*` and
+`database.statementTimeoutMs`. A value left null renders nothing, so the default render is the one
+before these values existed. `0` is a value (min, idle, lifetime and the statement timeout use it for
+"none"). Indent it to the env list; it may be empty.
+*/}}
+{{- define "coder.databasePoolEnv" -}}
+{{- $db := .Values.database -}}
+{{- $pool := default dict $db.pool -}}
+{{- $direct := default dict $db.directUrlSecret -}}
+{{- if $direct.name }}
+- name: ADAM_DATABASE_DIRECT_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ $direct.name }}
+      key: {{ default "uri" $direct.key }}
+{{- end }}
+{{- range $env, $value := dict "ADAM_DATABASE_POOL_MAX_CONNECTIONS" $pool.maxConnections "ADAM_DATABASE_POOL_MIN_CONNECTIONS" $pool.minConnections "ADAM_DATABASE_POOL_ACQUIRE_TIMEOUT_MS" $pool.acquireTimeoutMs "ADAM_DATABASE_POOL_IDLE_TIMEOUT_MS" $pool.idleTimeoutMs "ADAM_DATABASE_POOL_MAX_LIFETIME_MS" $pool.maxLifetimeMs "ADAM_DATABASE_STATEMENT_TIMEOUT_MS" $db.statementTimeoutMs }}
+{{- if not (kindIs "invalid" $value) }}
+- name: {{ $env }}
+  value: {{ $value | int64 | quote }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
 accessTiers.max (the highest access tier a person may pick), trimmed and folded to lower case. Empty
 means the coder's own default, auto, and nothing is rendered.
 */}}
@@ -89,7 +115,7 @@ plane starts runs without them (see docs/architecture.md, "Roles").
 {{- end -}}
 
 {{/*
-config.modelAuth (MODEL_AUTH): `key`, `device` or `injector`. The chart normalises it before rendering
+config.modelAuth (MODEL_AUTH): `key`, `device`, `injector` or `leaf`. The chart normalises it before rendering
 (trim and lower case), so the binary sees one of the three words; the binary folds case but not
 whitespace. Empty means nothing is rendered and the binary's own default, `key`, applies.
 */}}
@@ -116,6 +142,36 @@ string is used as written, and empty (or an empty map) is nothing at all.
 {{- else if $v -}}
 {{- toJson $v -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+The urgency settings of ADR 0098: "<values key> <VARIABLE>" for each. Nothing is rendered for a value that is null or empty;
+`false` of modelBatch and `0` of the tier retries are values and are rendered.
+*/}}
+{{- define "coder.urgencyKeys" -}}
+modelUrgencyCeiling MODEL_URGENCY_CEILING
+modelUrgencyFallback MODEL_URGENCY_FALLBACK
+modelUrgencyDeferredOrder MODEL_URGENCY_DEFERRED_ORDER
+modelUrgencyRetention MODEL_URGENCY_RETENTION
+modelBackgroundWindow MODEL_BACKGROUND_WINDOW
+modelBatch MODEL_BATCH
+modelServiceTier MODEL_SERVICE_TIER
+modelTierBudgetRetries MODEL_TIER_BUDGET_RETRIES
+modelTierBudgetBackoff MODEL_TIER_BUDGET_BACKOFF
+modelTierBudgetMaxWait MODEL_TIER_BUDGET_MAX_WAIT
+modelJobMaxWait MODEL_JOB_MAX_WAIT
+modelPeakHours MODEL_PEAK_HOURS
+modelProvider MODEL_PROVIDER
+{{- end -}}
+
+{{/*
+One urgency value as the text its variable holds (argument: the value): trimmed, a whole float in full, a bool as
+true or false; null and empty are nothing at all. Words are lower-cased by _validate.tpl's own list, not here, so a
+wrong case is refused rather than guessed.
+*/}}
+{{- define "coder.urgencyText" -}}
+{{- if kindIs "bool" . -}}{{- . -}}
+{{- else -}}{{- include "coder.settingText" . -}}{{- end -}}
 {{- end -}}
 
 {{/*
@@ -193,93 +249,11 @@ Push notifications are on when the allow-list is not empty; the card signature w
 {{- define "coder.a2aCardSigningDir" -}}/var/run/secrets/card-signing{{- end -}}
 
 {{/*
-The turn key (values `externalSecrets.properties.turnSigningKey`, adam ADR 0068). Every role reads
-it, so it is not under coder.runsWorkers. On when the ExternalSecret is enabled and names the
-property; the chart never carries the key itself.
+The image of every container that runs the coder's own binaries: `image.repository` at `image.tag`. adam signs no
+model call (adam ADR 0104), so there is one image.
 */}}
-{{- define "coder.turnSigning" -}}
-{{- if include "coder.turnKeyGenerated" . -}}true
-{{- else if and .Values.externalSecrets.enabled .Values.externalSecrets.properties.turnSigningKey -}}true{{- end -}}
-{{- end -}}
-{{/* Whether the turn key is generated in the cluster and pushed, rather than pulled. */}}
-{{- define "coder.turnKeyGenerated" -}}
-{{- if and .Values.externalSecrets.enabled .Values.turnSigning.generate.enabled -}}true{{- end -}}
-{{- end -}}
-{{/*
-The Secret and the PushSecret that hold the key, and the Job that writes it. The first two must keep their name for
-the life of the release (the Secret is what the pods mount); the Job's carries a hash of its pod template (see
-`coder.turnKeyJobHash`). Every one of them stays within 63 characters, the limit a Job's name meets through the
-`job-name` label its pods carry, so the fullname is shortened before the suffix is added rather than after.
-*/}}
-{{- define "coder.turnKeyJobName" -}}{{ printf "%s-turn-key" (include "coder.fullname" . | trunc 54 | trimSuffix "-") }}{{- end -}}
-{{/* The Job's own name: the fullname shortened to 45 so that `-turn-key-<8 hex>` fits in 63. */}}
-{{- define "coder.turnKeyJobResourceName" -}}{{ printf "%s-turn-key-%s" (include "coder.fullname" . | trunc 45 | trimSuffix "-") (include "coder.turnKeyJobHash" .) }}{{- end -}}
-{{/*
-The script the generating Job runs: idempotent, it writes the key only when the Secret holds none.
-It is a helper so that the Job's name can hash it (`coder.turnKeyJobHash`).
-*/}}
-{{- define "coder.turnKeyScript" -}}
-set -eu
-name={{ include "coder.turnKeySecretName" . }}
-if kubectl -n "$NAMESPACE" get secret "$name" -o jsonpath='{.data.private-key\.pem}' 2>/dev/null | grep -q .; then
-  echo "the turn key already exists in $name; nothing to do"
-  exit 0
-fi
-openssl genpkey -algorithm ed25519 -out /tmp/private-key.pem
-kubectl -n "$NAMESPACE" create secret generic "$name" --from-file=private-key.pem=/tmp/private-key.pem --dry-run=client -o yaml \
-  | kubectl -n "$NAMESPACE" apply -f -
-rm -f /tmp/private-key.pem
-{{- end -}}
-{{/*
-The ServiceAccount the generating Job runs as. Its own, not the namespace's `default` and not the coder's: the coder's
-Role deliberately holds no Secret verb (run-pods-rbac.yaml), and the default account is granted nothing.
-*/}}
-{{- define "coder.turnKeyServiceAccountName" -}}{{ printf "%s-turn-key" (include "coder.fullname" . | trunc 54 | trimSuffix "-") }}{{- end -}}
-{{/*
-The Job's name carries a hash of what its pod template holds (the image, the account and the script): a Job's template
-is immutable, so a change makes a **new** Job instead of failing `helm upgrade` with "field is immutable" for as long
-as `ttlSecondsAfterFinished` keeps the finished one. The Secret and the PushSecret keep the stable name above.
-*/}}
-{{- define "coder.turnKeyJobHash" -}}
-{{- printf "%s|%s|%s" .Values.turnSigning.generate.image (include "coder.turnKeyServiceAccountName" .) (include "coder.turnKeyScript" .) | sha256sum | trunc 8 }}
-{{- end -}}
-{{/* The Secret the key lives in: the generated one, or the ExternalSecret's. */}}
-{{- define "coder.turnKeySecretName" -}}
-{{- if include "coder.turnKeyGenerated" . -}}
-{{ include "coder.turnKeyJobName" . }}
-{{- else -}}
-{{ include "coder.secretName" . }}
-{{- end -}}
-{{- end -}}
-{{/* The Secret's key that holds the PEM: `private-key.pem` when generated, `TURN_SIGNING_KEY.pem` when pulled. */}}
-{{- define "coder.turnKeyItemKey" -}}
-{{- if include "coder.turnKeyGenerated" . -}}private-key.pem{{- else -}}TURN_SIGNING_KEY.pem{{- end -}}
-{{- end -}}
-
-{{/* Where the turn key's Secret is mounted. */}}
-{{- define "coder.turnSigningDir" -}}/var/run/secrets/turn-signing{{- end -}}
-{{/* The verify set, when the ExternalSecret also copies one. */}}
-{{- define "coder.turnVerifyKeys" -}}
-{{- if and (include "coder.turnSigning" .) .Values.externalSecrets.properties.turnVerifyKeys -}}true{{- end -}}
-{{- end -}}
-
-{{/*
-The environment of the turn key, as list items for a container's `env`. Include it in every role:
-a control plane signs and verifies too (ADR 0068 decision 9).
-*/}}
-{{- define "coder.turnSigningEnv" -}}
-{{- if include "coder.turnSigning" . }}
-- name: TURN_SIGNING_KEY_FILE
-  value: {{ printf "%s/private-key.pem" (include "coder.turnSigningDir" .) | quote }}
-{{- with .Values.turnSigning.keyId }}
-- name: TURN_SIGNING_KEY_ID
-  value: {{ . | quote }}
-{{- end }}
-{{- if include "coder.turnVerifyKeys" . }}
-- name: TURN_VERIFY_KEYS_FILE
-  value: {{ printf "%s/verify-keys.json" (include "coder.turnSigningDir" .) | quote }}
-{{- end }}
-{{- end }}
+{{- define "coder.image" -}}
+{{ .Values.image.repository }}:{{ .Values.image.tag }}
 {{- end -}}
 
 {{/*
@@ -367,7 +341,7 @@ command). Renders "true" or nothing, like coder.runsWorkers. ALLOW_COMMANDS_NEXT
 Whether a command of a run can read the GitHub App's private key: the pod authenticates as an App, whose key the
 chart always mounts as a file, and the commands run in the coder's own container (no run pods: ADR 0052 removed
 every other place they could run). The chart refuses it unless it is accepted, as the coder does
-(`WorkerConfig::commands_can_read_the_app_key`, bin/adam-coder/src/config.rs). Renders "true" or nothing.
+(`WorkerConfig::commands_can_read_the_app_key`, crates/adam-coder/src/config.rs). Renders "true" or nothing.
 */}}
 {{- define "coder.commandsReadTheAppKey" -}}
 {{- if and (include "coder.githubApp" .) (not (include "coder.runPods" .)) -}}true{{- end -}}
@@ -614,6 +588,40 @@ The coder's read-only references (values config.references): a JSON file of repo
 {{- if and .Values.config.references (include "coder.runsWorkers" .) -}}true{{- end -}}
 {{- end -}}
 
+{{/*
+The folder the coder's L1 self-improvement memory lives in (values config.siMemoryDir, SI_MEMORY_DIR; ADR 0081
+decision 2). Workers only. Renders the path, or nothing when it is unset.
+*/}}
+{{- define "coder.siMemoryDir" -}}
+{{- if and .Values.config.siMemoryDir (include "coder.runsWorkers" .) -}}{{ .Values.config.siMemoryDir }}{{- end -}}
+{{- end -}}
+
+{{/*
+The Secret and key that hold MEMORY_URL, the deployment's L2 store (values config.memory.urlSecret). Workers only.
+Renders "true" or nothing. The URL may carry a password, so it is never a value of the chart.
+*/}}
+{{- define "coder.memoryUrlSecret" -}}
+{{- $m := default dict .Values.config.memory -}}
+{{- $s := default dict $m.urlSecret -}}
+{{- if and $s.name (include "coder.runsWorkers" .) -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+The promotion pass's settings (values config.memoryPromotion, MEMORY_PROMOTION*; adam ADR 0096). Workers only.
+Renders the mode, or nothing when it is empty, so a chart that does not set it renders as it always did.
+*/}}
+{{- define "coder.memoryPromotionMode" -}}
+{{- $p := default dict .Values.config.memoryPromotion -}}
+{{- if and $p.mode (include "coder.runsWorkers" .) -}}{{ $p.mode }}{{- end -}}
+{{- end -}}
+
+{{/* The Secret and key that hold MEMORY_PROMOTION_TOKEN. Renders "true" or nothing; `a2a` only. */}}
+{{- define "coder.memoryPromotionTokenSecret" -}}
+{{- $p := default dict .Values.config.memoryPromotion -}}
+{{- $s := default dict $p.tokenSecret -}}
+{{- if and $s.name (eq (include "coder.memoryPromotionMode" .) "a2a") -}}true{{- end -}}
+{{- end -}}
+
 {{- define "coder.referencesConfigMapName" -}}{{ include "coder.fullname" . }}-references{{- end -}}
 
 {{- define "coder.referencesFile" -}}/etc/adam/references.json{{- end -}}
@@ -635,3 +643,24 @@ change at all.
   value: {{ $.Values.otel.serviceName | default (include "coder.fullname" $) | quote }}
 {{- end }}
 {{- end }}
+
+{{/*
+The process's own signing leaf (adam ADR 0109, values `leaf`). `coder.leaf` renders "true" when it is on, else nothing.
+The token is projected into its own volume, a directory of its own, and read by the coder container alone.
+*/}}
+{{- define "coder.leaf" -}}
+{{- if .Values.leaf.enabled -}}true{{- end -}}
+{{- end -}}
+{{- define "coder.leafTokenDir" -}}/var/run/secrets/another/issuer{{- end -}}
+{{- define "coder.leafTokenPath" -}}{{ include "coder.leafTokenDir" . }}/token{{- end -}}
+{{/*
+The private CA of the MCP servers and the thread-tools endpoint (values `mcp.caConfigMap`): a ConfigMap key mounted read-only in a
+directory of its own, and MCP_CA_FILE names the file. `coder.mcpCa` renders "true" when a ConfigMap is named.
+*/}}
+{{- define "coder.mcpCa" -}}
+{{- if .Values.mcp.caConfigMap.name -}}true{{- end -}}
+{{- end -}}
+{{- define "coder.mcpCaDir" -}}/etc/adam/ca{{- end -}}
+{{- define "coder.mcpCaPath" -}}{{ include "coder.mcpCaDir" . }}/{{ .Values.mcp.caConfigMap.key }}{{- end -}}
+{{/* The readiness route: it follows the leaf when there is one; without one, /healthz is what it always was. */}}
+{{- define "coder.readinessPath" -}}{{ if include "coder.leaf" . }}/readyz{{ else }}/healthz{{ end }}{{- end -}}

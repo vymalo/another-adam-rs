@@ -417,7 +417,7 @@ impl HookSet {
     }
 
     /// Offers `events`, in order, to every plugin's `observe`, in declaration order, when the
-    /// plugin's [`subscriptions`](crate::Plugin::subscriptions) match the event.
+    /// plugin's `crate::Plugin::subscriptions` match the event.
     ///
     /// An observer's error, panic or missed deadline is counted in the report and dropped: the
     /// next plugin and the next event are offered as if it had answered. Once the flush has taken

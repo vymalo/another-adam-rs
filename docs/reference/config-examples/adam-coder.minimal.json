@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json",
+  "database": { "url": "${DATABASE_URL}" },
+  "a2a": {
+    "public_url": "https://coder.example.com/",
+    "bearer_tokens": ["${A2A_BEARER_TOKENS}"]
+  },
+  "github": { "token": "${GITHUB_TOKEN}" },
+  "model": {
+    "alias": "coder-large",
+    "base_url": "https://gateway.example.com/v1",
+    "api_key": "${MODEL_API_KEY}"
+  }
+}

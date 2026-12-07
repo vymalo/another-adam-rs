@@ -10,6 +10,9 @@
 //!
 //! A case panics on a failure: it is test code.
 //!
+//! [`prompt_signature`] is the unsigned shape of a COSE prompt signature, for tests of code that
+//! carries one.
+//!
 //! [`Certified`] is a key named by a certificate chain (`KeyIdentity::Certificate`), over an
 //! [`Ed25519TurnKeys`]: what a PKI adapter looks like to a signer, for the tests of code that
 //! writes `x5c`.
@@ -73,7 +76,7 @@ impl TurnKeys for Certified {
 
     async fn key_set(&self) -> Result<Arc<KeySet>, TurnKeyError> {
         let mut set = KeySet::new();
-        set.insert(self.chain.kid().clone(), self.inner.public_key())
+        set.insert_certified(&self.chain, self.inner.public_key())
             .map_err(|e| TurnKeyError::Unavailable(Box::new(e)))?;
         Ok(Arc::new(set))
     }
@@ -81,6 +84,20 @@ impl TurnKeys for Certified {
     fn kind(&self) -> &'static str {
         "certificate"
     }
+}
+
+/// The shape of a prompt signature (a statement or a person's envelope) in the COSE form: an
+/// untagged `COSE_Sign1`, base64url, whose protected header carries `nonce`, with `payload`
+/// attached (or `null`). **Not signed**: the signature is 64 zero bytes. For tests of code that
+/// carries prompt signatures and reads their nonce, never verifies them.
+pub fn prompt_signature(nonce: [u8; super::COSE_NONCE_LEN], payload: Option<&[u8]>) -> String {
+    let protected = super::CoseHeader {
+        kid: super::CoseKid::from_bytes([0x70; super::COSE_KID_LEN]),
+        iat: 1_800_000_000,
+        nonce,
+    }
+    .to_bytes();
+    super::cose::CoseSign1::write(&protected, payload, &[0; 64])
 }
 
 /// The names of the cases, in the order [`turn_keys_conformance!`](crate::turn_keys_conformance)

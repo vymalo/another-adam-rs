@@ -1,0 +1,157 @@
+//! `schedules/v1`: a caller creates, lists and deletes schedules of their own.
+//!
+//! * A message that **activated** the extension carries `metadata[<URI>] = {"op": "create" | "list" |
+//!   "delete", ..}` and **starts no run**. The answer is a task that is already `completed`, in the
+//!   message's context (`schedules` when it names none), with one artifact named `schedules` whose
+//!   data part is the result: `{"schedule": {..}}` for `create`, `{"schedules": [..]}` for `list`,
+//!   `{"deleted": "<id>"}` for `delete`. That task is the answer only: it is not stored, so `GetTask`
+//!   does not return it.
+//! * `create` takes exactly one of `cron`, `at`, `after`, an optional `timezone`, and a `prompt`;
+//!   `delete` takes `id`. Every schedule is the authenticated caller's ([`Caller::subject`]): another
+//!   caller's id is "no such schedule", and the anonymous caller, who is every client at once, may
+//!   make none.
+//! * A metadata member under the URI that is not honoured (the deployment has the extension off, or
+//!   the request did not activate it) is refused, never read as a plain message.
+//! * Each firing is a run of the agent in the caller's context `schedule/<id>@<due>`: an ordinary
+//!   task of the caller's for `ListTasks`, `GetTask` and push notifications.
+
+use std::collections::HashMap;
+
+use a2a::{Artifact, Message, Part, Role, Task, TaskState, TaskStatus};
+use adam_a2a::{BackendError, Caller, SCHEDULES_EXTENSION, SchedulesInfo};
+use adam_runtime::{Classify, Runtime};
+use adam_schedule::{NewSchedule, OwnedError, OwnedLimits, OwnedSchedules};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::backend::map_err;
+
+/// The context of an answer to a message that names none.
+const ANSWER_CONTEXT: &str = "schedules";
+
+/// What a deployment that turned `schedules/v1` on serves: the caller-made schedules of one agent.
+#[derive(Debug, Clone)]
+pub struct Schedules {
+    owned: OwnedSchedules,
+}
+
+impl Schedules {
+    /// The schedules of `agent` on `runtime`, which must have `SchedulerAgent::new(agent)`
+    /// registered (a worker steps them) or a starter of that name.
+    pub fn new(runtime: Runtime, agent: impl Into<String>, limits: OwnedLimits) -> Self {
+        Self {
+            owned: OwnedSchedules::new(runtime, agent, limits),
+        }
+    }
+
+    /// The limits as the card lists them ([`adam_a2a::ExtensionConfig::schedules`]).
+    pub fn info(&self) -> SchedulesInfo {
+        let limits = self.owned.limits();
+        SchedulesInfo {
+            max_per_caller: u32::try_from(limits.max_per_caller).unwrap_or(u32::MAX),
+            min_interval_secs: limits.min_interval.as_secs(),
+            max_prompt_bytes: u32::try_from(limits.max_prompt_bytes).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// Answer a message that names the extension.
+    pub(crate) async fn call(
+        &self,
+        caller: &Caller,
+        entry: &Value,
+        context_id: Option<&str>,
+    ) -> Result<Task, BackendError> {
+        if !caller.has_extension(SCHEDULES_EXTENSION) {
+            return Err(BackendError::InvalidParams(
+                "schedules/v1 is not activated by this request".into(),
+            ));
+        }
+        if caller.subject == Caller::ANONYMOUS {
+            return Err(BackendError::InvalidParams(
+                "schedules/v1 needs an authenticated caller: the anonymous caller is every client"
+                    .into(),
+            ));
+        }
+        let op = entry.get("op").and_then(Value::as_str).ok_or_else(|| {
+            BackendError::InvalidParams("`op` is a string: create, list or delete".into())
+        })?;
+        let (summary, data) = match op {
+            "create" => {
+                let new: NewSchedule = serde_json::from_value(entry.clone()).map_err(|_| {
+                    BackendError::InvalidParams(
+                        "a schedule takes `cron`, `at` or `after`, `timezone` and `prompt`, all text".into(),
+                    )
+                })?;
+                let made = self
+                    .owned
+                    .create(&caller.subject, &new)
+                    .await
+                    .map_err(refuse)?;
+                ("Schedule created.".to_owned(), json!({ "schedule": made }))
+            }
+            "list" => {
+                let all = self.owned.list(&caller.subject).await.map_err(refuse)?;
+                (
+                    format!("{} schedule(s).", all.len()),
+                    json!({ "schedules": all }),
+                )
+            }
+            "delete" => {
+                let id = entry.get("id").and_then(Value::as_str).ok_or_else(|| {
+                    BackendError::InvalidParams("`id` is the schedule's id, text".into())
+                })?;
+                self.owned
+                    .delete(&caller.subject, id)
+                    .await
+                    .map_err(refuse)?;
+                ("Schedule deleted.".to_owned(), json!({ "deleted": id }))
+            }
+            _ => {
+                return Err(BackendError::InvalidParams(
+                    "`op` is create, list or delete".into(),
+                ));
+            }
+        };
+        Ok(answer(context_id.unwrap_or(ANSWER_CONTEXT), &summary, data))
+    }
+}
+
+/// A refusal as the A2A error: a wrong request or a schedule that is not the caller's is
+/// `invalid params`, the cap is `unsupported operation`, the runtime's failure as everywhere.
+fn refuse(error: OwnedError) -> BackendError {
+    match error {
+        OwnedError::Invalid(_) | OwnedError::NotFound(_) => {
+            BackendError::InvalidParams(error.to_string())
+        }
+        OwnedError::TooMany(_) => BackendError::UnsupportedOperation(error.to_string()),
+        OwnedError::Runtime(e) => {
+            tracing::debug!(class = ?e.class(), "a schedule call failed in the runtime");
+            map_err(e)
+        }
+    }
+}
+
+fn answer(context: &str, summary: &str, data: Value) -> Task {
+    let id = Uuid::new_v4().to_string();
+    let mut message = Message::new(Role::Agent, vec![Part::text(summary.to_owned())]);
+    message.message_id = Uuid::new_v4().to_string();
+    Task {
+        id,
+        context_id: context.to_owned(),
+        status: TaskStatus {
+            state: TaskState::Completed,
+            message: Some(message),
+            timestamp: Some(chrono::Utc::now()),
+        },
+        artifacts: Some(vec![Artifact {
+            artifact_id: Uuid::new_v4().to_string(),
+            name: Some("schedules".into()),
+            description: None,
+            parts: vec![Part::data(data)],
+            metadata: None::<HashMap<String, Value>>,
+            extensions: None,
+        }]),
+        history: None,
+        metadata: None,
+    }
+}

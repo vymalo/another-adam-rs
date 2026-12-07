@@ -35,7 +35,7 @@
 //! The binaries and the configuration that reaches them are later cards (ANR-1385, ANR-1386);
 //! this crate is the foundation.
 //!
-//! [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
+//! [ADR 0075]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0075-metrics-and-traces-are-off-by-default-and-say-nothing-about-a-person.md
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -51,6 +51,6 @@ pub mod labels;
 pub mod logs;
 
 #[cfg(feature = "sdk")]
-pub use install::init;
+pub use install::{init, init_with};
 #[cfg(feature = "sdk")]
 pub use sdk::*;

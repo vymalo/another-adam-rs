@@ -12,6 +12,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+adam-cell.workspace = true
 adam-error.workspace = true
 adam-plugin.workspace = true
 serde.workspace = true
@@ -26,7 +27,7 @@ adam-llm-agent.workspace = true
 adam-model.workspace = true
 adam-runtime.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 # The protocol's test program (ADR 0050, slice P1): a bin, so an integration test can run it as the
 # child the adapter starts (`env!("CARGO_BIN_EXE_adam-hook-exec-test-program")`).

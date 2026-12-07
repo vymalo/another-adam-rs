@@ -45,6 +45,7 @@ pub mod push;
 pub mod query;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -293,6 +294,36 @@ pub struct BodyWrite {
     pub writer: Uuid,
 }
 
+/// The idempotency key of one commit ([ADR 0094](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0094-the-adapters-are-thin-and-every-store-operation-is-a-database-procedure.md),
+/// K1): the caller's name for the **intended** commit, fixed across its retries.
+///
+/// A commit that landed and whose acknowledgement was lost is retried at the old version. Without a
+/// key that is a [`StoreError::Conflict`] with `actual = expected + 1`, indistinguishable from
+/// another writer's commit. With the key the store compares it with the one the run's last commit
+/// carried: the same key at the next version is the same commit, and the store returns what it
+/// recorded and writes nothing; a different or absent key at the same version is still a
+/// `Conflict`. A key names one intended commit: reusing it for a different one is the caller's bug.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct WriteKey(String);
+
+impl WriteKey {
+    /// A key from any text the caller keeps stable across the retries of one commit (for example
+    /// the attempt's id and the commit's version).
+    pub fn new(key: impl Into<String>) -> Self {
+        Self(key.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for WriteKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Input for [`Store::commit_run`]: the next state of the run.
 ///
 /// The returned record does not echo `state` ([`Store::commit_run`]): the caller wrote it, and a
@@ -325,6 +356,13 @@ pub struct RunUpdate {
     /// stores no blobs behaves exactly as before.
     pub blobs: Vec<BlobId>,
     pub wake_at: Option<Timestamp>,
+    /// The commit's idempotency key, or `None` for a commit that is never retried as such (see
+    /// [`WriteKey`]). The store keeps the key of the run's **last** commit.
+    ///
+    /// **A break for implementers** (ADR 0094, K1): a store that destructures `RunUpdate` no longer
+    /// compiles until it names this field. Build the update with [`RunUpdate::new`], never by
+    /// literal, so the next field breaks no caller.
+    pub write_key: Option<WriteKey>,
 }
 
 impl RunUpdate {
@@ -336,7 +374,15 @@ impl RunUpdate {
             body: None,
             blobs: Vec::new(),
             wake_at: None,
+            write_key: None,
         }
+    }
+
+    /// Key this commit so a retry after a lost acknowledgement lands once (see [`WriteKey`]).
+    #[must_use]
+    pub fn write_key(mut self, key: WriteKey) -> Self {
+        self.write_key = Some(key);
+        self
     }
 
     /// Write `head` with this commit (see [`head`](Self::head)).
@@ -389,12 +435,55 @@ impl RunRecord {
 }
 
 /// What a store says about its work (see [`Store::activity`]): no secret, no run content.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StoreActivity {
     /// Open runs with a live lease: a worker is stepping them.
     pub busy: u64,
     /// The earliest due time of an open run no worker holds, if there is one.
     pub next_due_at: Option<Timestamp>,
+    /// Open runs by the journal epoch they started on ([ADR 0076]), ascending: the counts a
+    /// rolling deploy's drain reads to keep an old workload until its own runs end.
+    ///
+    /// `None` for a store that cannot project a run's epoch yet — SQLite, PostgreSQL and MongoDB
+    /// until ANR-1575 — so the answer says **unknown** rather than "no open runs", which a drain
+    /// reads as permission to retire the old workload. A store that can answer gives `Some`, an
+    /// empty map included when nothing is open.
+    ///
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub open_runs: Option<BTreeMap<u32, u64>>,
+}
+
+/// What a store's connection pool says about itself (ADR 0075, ANR-1505): the numbers an operator
+/// watches, and **nothing** about a run, a person or a statement.
+///
+/// A store that has no pool of its own — the in-memory one — does not implement [`PoolStats`], which
+/// is information: a metric that reported a confident zero would be worse than a missing one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PoolNumbers {
+    /// Connections the pool holds open right now, idle or in use.
+    pub open: u64,
+    /// Connections idle and ready to be handed out.
+    pub idle: u64,
+    /// The pool's ceiling, when the adapter has one.
+    pub max: Option<u64>,
+    /// How many waiters gave up or were refused since the process started.
+    pub timed_out: u64,
+}
+
+/// A store that can report its pool's numbers ([`PoolNumbers`]).
+///
+/// Additive: a store that cannot does not implement it, and a caller that needs the numbers asks for
+/// this trait rather than every store answering `None` through [`StoreActivity`]. No driver type
+/// appears here (CLAUDE.md rule 2), and the error carries a class like every other store error.
+#[async_trait::async_trait]
+pub trait PoolStats: Send + Sync {
+    /// The pool's numbers as the adapter can read them.
+    ///
+    /// # Errors
+    ///
+    /// A classified [`StoreError`]: a pool that cannot answer (a closed pool, a backend that
+    /// refuses the query) is `Transient` or `Invalid`, never a panic.
+    async fn pool_numbers(&self) -> Result<PoolNumbers, StoreError>;
 }
 
 /// A run without its state: what a reader that only needs the run's own bookkeeping reads — its
@@ -459,7 +548,7 @@ pub fn claimed(status: RunStatus, lease_until: Option<Timestamp>, now: Timestamp
 ///
 /// A run has an *owner*: the worker that first claimed it with [`ClaimScope::Pinned`]. The
 /// owner is store-side scheduling data, not part of the run's state, and the pure state machine
-/// never sees it. See ADR 0002 (`docs/decisions/0002-workspace-placement.md`).
+/// never sees it. See ADR 0002 (`https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0002-workspace-placement.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum ClaimScope {
     /// Any due run, whoever owns it. The owner is neither read nor written. This is how claiming
@@ -490,6 +579,15 @@ pub struct JournalEntry {
     /// Serialized step output (or error).
     pub payload: Value,
     pub recorded_at: Timestamp,
+    /// The runtime's signature of this entry ([ADR 0068] decision 2, `adam-step/v1`), or `None` for
+    /// an entry written before the feature or by a runtime without turn keys.
+    ///
+    /// A detached compact JWS (RFC 7515 appendix F) over `{typ, run, seq, name, ok, payload}`
+    /// ([`step_payload`](crate::turn::step_payload)); the store keeps the string byte for byte and
+    /// never signs or checks it. `recorded_at` is not covered.
+    ///
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
+    pub signature: Option<String>,
 }
 
 impl JournalEntry {
@@ -500,6 +598,7 @@ impl JournalEntry {
             ok: true,
             payload,
             recorded_at: now(),
+            signature: None,
         }
     }
 
@@ -770,7 +869,8 @@ pub trait Store: Send + Sync + 'static {
     ///
     /// The entry returned is the stored one, payload included: the payload went through
     /// [`storable`], and the loop decodes the step's outcome from what is returned, so it must be
-    /// the bytes a replay will read.
+    /// the bytes a replay will read. Its [`signature`](JournalEntry::signature) is stored and
+    /// returned byte for byte: the store never signs or checks it (ADR 0068).
     async fn journal_put(&self, run: RunId, entry: JournalEntry) -> StoreResult<JournalEntry>;
 
     /// All journal entries of a run, ordered by `seq`.
@@ -964,7 +1064,7 @@ pub trait Store: Send + Sync + 'static {
     /// dies with the process signs with an ephemeral key, as the history does. An adapter that
     /// forgets this method is treated as durable, so the mistake fails closed.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     fn outlives_the_process(&self) -> bool {
         true
     }
@@ -980,8 +1080,10 @@ pub trait Store: Send + Sync + 'static {
 
     /// Delete the body generations of `run` other than `keep_generation` that were written before
     /// `before`, and return how many rows went. The generation a head names is never collected,
-    /// however old it is; a superseded one is collected by the next commit of the run, with a
-    /// grace period, or by an explicit call with its own cutoff.
+    /// however old it is **and whatever `keep_generation` says**: a call that names another
+    /// generation collects the superseded ones and leaves the head's rows alone, so a head never
+    /// names rows that are gone. A superseded one is collected by the next commit of the run, with
+    /// a grace period, or by an explicit call with its own cutoff.
     ///
     /// A store that keeps no bodies ([`keeps_bodies`](Self::keeps_bodies)) answers `0`.
     async fn gc_body(
@@ -1123,7 +1225,7 @@ pub fn set_head_body(head: &mut Value, generation: Uuid, len: u32) -> StoreResul
 /// refused it would make a run's bytes depend on the store behind it. Every adapter applies this
 /// one rule before it writes a state, a journal payload or a push configuration, and returns what
 /// it stored, so a tool that printed a NUL (a command's output, an MCP result) neither fails the
-/// run nor replays differently ([ADR 0051](../../../../docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
+/// run nor replays differently ([ADR 0051](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0051-a-nul-is-stored-as-the-replacement-character.md)).
 /// Borrowed when there is nothing to replace, so the common path copies nothing.
 pub fn storable(value: &Value) -> Cow<'_, Value> {
     if !holds_a_nul(value) {

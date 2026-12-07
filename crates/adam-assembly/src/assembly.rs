@@ -4,13 +4,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use adam_agent_fs::{AgentManifest, ModelRef, RemoteAgent, ToolsLoading};
+use adam_agent_fs::{AgentManifest, ModelRef, RemoteAgent, Subagent, ToolsLoading};
 use adam_budget::DynAdmission;
 use adam_llm_agent::{
     DynTool, DynToolSource, Limits, LlmAgent, LlmAgentBuilder, ModelBinding, ModelParking,
     SESSION_TOOLS, SessionAgent, SessionTools, StepIo, ToolSource, WINDOW_MARGIN_TOKENS,
 };
-use adam_model::{DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ModelProfiles, Preset, ReasoningEffort};
+use adam_model::{
+    DEFAULT_MAX_OUTPUT_TOKENS, DynModel, ModelProfiles, Preset, ReasoningEffort, Urgency,
+};
 use adam_runtime::{RuntimeBuilder, SessionBounds, SessionLimits};
 
 use crate::bounds::parallel_limit;
@@ -42,6 +44,8 @@ pub struct BoundDef {
     wait_poll: Option<Duration>,
     max_parallel: Option<usize>,
     model_parking: Option<ModelParking>,
+    switch_confirm: Option<adam_model::SwitchConfirm>,
+    urgency_policy: Option<adam_model::UrgencyPolicy>,
     admission: Option<DynAdmission>,
     session_limits: SessionLimits,
     #[cfg(feature = "sessions")]
@@ -75,13 +79,14 @@ impl std::fmt::Debug for BoundDef {
 }
 
 /// What one agent is built with, beyond its node and its tools: its model alias, the reasoning
-/// effort and the output cap resolved for that alias, and — for the root — the session tools whose
-/// bounds are now known (ADR 0054 slice 1 part 2).
+/// effort and the output cap resolved for that alias, and — for an agent with subagents — the
+/// session tools whose bounds are now known (ADR 0054 slice 1 part 2).
 struct Built<'a> {
     alias: &'a str,
     effort: Option<ReasoningEffort>,
     cap: u32,
     sessions: Option<&'a SessionTools>,
+    urgency: Option<Urgency>,
 }
 
 impl BoundDef {
@@ -117,6 +122,8 @@ impl BoundDef {
             wait_poll: None,
             max_parallel: None,
             model_parking: None,
+            switch_confirm: None,
+            urgency_policy: None,
             admission: None,
             session_limits,
             #[cfg(feature = "sessions")]
@@ -233,17 +240,39 @@ impl BoundDef {
     /// whether an unreachable endpoint parks (`MODEL_AUTH=injector`). Without it the loop's
     /// default: a limit of 24 hours, and an unreachable endpoint that fails the run.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[must_use]
     pub fn model_parking(mut self, parking: ModelParking) -> Self {
         self.model_parking = Some(parking);
         self
     }
 
+    /// Whether every agent asks its person before it calls another model, gateway or wire than its
+    /// last call's ([`LlmAgentBuilder::model_switch_confirm`], [ADR 0097]): the deployment's
+    /// `MODEL_SWITCH_CONFIRM`. Without it the loop's default: `on`.
+    ///
+    /// [ADR 0097]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md
+    #[must_use]
+    pub fn model_switch_confirm(mut self, confirm: adam_model::SwitchConfirm) -> Self {
+        self.switch_confirm = Some(confirm);
+        self
+    }
+
+    /// What the deployment allows of a model call's urgency ([`LlmAgentBuilder::urgency_policy`],
+    /// [ADR 0098]): its `MODEL_URGENCY_CEILING`, `_FALLBACK` and `_RETENTION`, given to every agent
+    /// built here. Without it the policy that asks nothing ([`adam_model::UrgencyPolicy::default`]).
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[must_use]
+    pub fn urgency_policy(mut self, policy: adam_model::UrgencyPolicy) -> Self {
+        self.urgency_policy = Some(policy);
+        self
+    }
+
     /// The process's pools ([`adam_budget::Admission`], [ADR 0065]): every agent built here asks it
     /// for every model call and every tool call. Without one, nothing is admitted.
     ///
-    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
+    /// [ADR 0065]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0065-resource-governance-admission-pools-and-os-limits.md
     #[must_use]
     pub fn admission(mut self, admission: DynAdmission) -> Self {
         self.admission = Some(admission);
@@ -348,21 +377,23 @@ impl BoundDef {
     /// * [`Error::Build`] when a tool needs state that [`state`](Self::state) did not give.
     pub fn model(self, model: DynModel, alias: impl Into<String>) -> Result<Assembly, Error> {
         let default_alias = alias.into();
-        // The six session tools are made once, here, because their bounds need what `bind` does
-        // not know: the deployment's `MAX_PARALLEL_TOOL_CALLS` (ADR 0054 slice 1 part 2). The root
-        // is the only agent that has them, and the root is built first.
-        let session_tools = match self.nodes.first() {
-            Some(root) => self.session_tools(root),
-            None => None,
-        };
+        // The six session tools are made here, once per agent that has subagents, because their
+        // bounds need what `bind` does not know: the deployment's `MAX_PARALLEL_TOOL_CALLS` (ADR
+        // 0054 slice 1 part 2). The root's are what its A2A front admits a person's start by.
+        let session_tools: Vec<Option<SessionTools>> = self
+            .nodes
+            .iter()
+            .map(|node| self.session_tools(node))
+            .collect();
         let session_bounds = session_tools
-            .as_ref()
+            .first()
+            .and_then(Option::as_ref)
             .map(SessionTools::bounds)
             .unwrap_or_default();
         let mut resolved: Vec<String> = Vec::with_capacity(self.nodes.len());
         let mut agents = Vec::with_capacity(self.nodes.len());
         let mut info = Vec::with_capacity(self.nodes.len());
-        for node in &self.nodes {
+        for (node, sessions) in self.nodes.iter().zip(&session_tools) {
             let origin = Origin::new(node.name.clone(), node.file.clone());
             let alias = match (&node.model, node.parent) {
                 (ModelRef::Alias(alias), _) => alias.clone(),
@@ -374,6 +405,7 @@ impl BoundDef {
             };
             self.check_alias(&origin, &alias)?;
             let effort = self.default_effort(node, &origin, &alias)?;
+            let urgency = Self::folder_urgency(node, &origin)?;
             let cap = self.output_cap(node, &origin, &alias, &model, false)?;
             let fallback = self.fallback_of(node, &origin, &alias, &model)?;
             let choices = self.choices_of(node, &origin, &alias, &model);
@@ -389,11 +421,8 @@ impl BoundDef {
                     alias: &alias,
                     effort,
                     cap,
-                    sessions: if node.parent.is_none() {
-                        session_tools.as_ref()
-                    } else {
-                        None
-                    },
+                    sessions: sessions.as_ref(),
+                    urgency,
                 },
                 fallback,
                 choices,
@@ -410,14 +439,23 @@ impl BoundDef {
                 model_fallback,
                 model_choices,
                 reasoning_effort: effort,
-                prompt: node.prompt.clone(),
+                urgency,
+                prompt: adam_llm_agent::system_prompt(
+                    Some(&node.prompt),
+                    node.catalog
+                        .as_ref()
+                        .map(|catalog| catalog.section(None))
+                        .as_deref(),
+                    node.tail.as_deref(),
+                )
+                .unwrap_or_default(),
                 tools: {
                     let mut tools: Vec<String> =
                         node.tools.iter().map(|(name, _)| name.clone()).collect();
                     // The six session tools are built at `model`, not at `bind` (ADR 0054
                     // slice 1 part 2): they come after everything `bind` made, as they always
                     // have.
-                    if node.parent.is_none() && !node.session_targets.is_empty() {
+                    if sessions.is_some() {
                         tools.extend(SESSION_TOOLS.iter().map(|name| (*name).to_owned()));
                     }
                     tools
@@ -667,6 +705,20 @@ impl BoundDef {
         Ok(Some(effort))
     }
 
+    /// The urgency the agent's file asks for (ADR 0098), parsed. The loader refuses an unknown word
+    /// already; a definition made in code is refused here.
+    fn folder_urgency(node: &Node, origin: &Origin) -> Result<Option<Urgency>, Error> {
+        node.urgency
+            .as_deref()
+            .map(|word| {
+                Urgency::parse(word).ok_or_else(|| Error::InvalidUrgency {
+                    origin: origin.clone(),
+                    word: word.to_owned(),
+                })
+            })
+            .transpose()
+    }
+
     /// The preset the agent's `model_preset` names, when it names one (ADR 0064). An undeclared
     /// name is refused here, whether or not another setting wins over the preset's values.
     fn named_preset<'a>(
@@ -811,36 +863,40 @@ impl BoundDef {
         if node.session_targets.is_empty() {
             return None;
         }
-        let mut agents = Vec::with_capacity(node.session_targets.len());
-        for target in &node.session_targets {
-            agents.push(SessionAgent {
+        // The manifest whose subagents the roster names: the root's, or the subagent's own.
+        let manifest = manifest_of(&self.manifest, &node.name)?;
+        let agents: Vec<SessionAgent> = node
+            .session_targets
+            .iter()
+            .map(|target| SessionAgent {
                 name: target.name.clone(),
                 agent: target.agent.clone(),
                 description: target.description.clone(),
                 within: target.within,
                 remote: target.remote,
-                bounds: self.bounds_of(target),
+                bounds: self.bounds_of(manifest, target),
                 session: target.session,
-            });
-        }
+            })
+            .collect();
         Some(SessionTools::new(agents).with_limits(self.session_limits))
     }
 
-    /// The bounds of one subagent a session may be started on (ADR 0054 decision 2): the one
-    /// function of `crate::bounds`, which `AgentDef::session_bounds` calls too, so a worker's tools
-    /// and a control plane's A2A front agree on every number. They differ in one fact only a worker
-    /// has: the names of the tools the subagent is bound with
+    /// The bounds of one subagent of `manifest` a session may be started on (ADR 0054 decision 2):
+    /// the one function of `crate::bounds`, which `AgentDef::session_bounds` calls too, so a
+    /// worker's tools and a control plane's A2A front agree on every number. They differ in one fact
+    /// only a worker has: the names of the tools the subagent is bound with
     /// ([`bound_tool_names`](Self::bound_tool_names)).
-    fn bounds_of(&self, target: &SessionTarget) -> SessionBounds {
+    fn bounds_of(&self, manifest: &AgentManifest, target: &SessionTarget) -> SessionBounds {
         let (names, complete) = self.bound_tool_names(target);
         crate::bounds::bounds_of(
-            &self.manifest,
+            manifest,
             target,
             self.max_parallel,
             self.session_limits.max_rounds(),
             self.aliases.clone().unwrap_or_default(),
             names,
             complete,
+            target.skills.clone(),
         )
     }
 
@@ -910,14 +966,13 @@ impl BoundDef {
     ///
     /// This is the seam the next slices extend. `bind` has already made the prompt and the tool
     /// list final: the catalog after the prompt (slice S7), and the tools in the order the model
-    /// sees them: the agent's own, `load_skill` and `read_skill_file`, then one
-    /// [`SubagentTool`](crate::SubagentTool) per local subagent (slice S9). They are added at
-    /// bind, not here, so that a name clash is found before a model is needed, and so that
-    /// [`AgentInfo::tools`] and the agent cannot disagree. This function only hands them over.
-    /// The remote subagents (slice S9b) join the same list in `bind`, where their names meet the
-    /// local ones, and so do the MCP tools of `mcp.json` (slice S11), which `tools:` selects. A
-    /// server whose `when` loads it only when a run's task matches gets a source of its own here,
-    /// so its tools are withheld from a run that does not load it.
+    /// sees them: the agent's own (the MCP tools of `mcp.json`, slice S11, among them, as `tools:`
+    /// selects them), then `load_skill` and `read_skill_file`. They are added at bind, not here, so
+    /// that a name clash is found before a model is needed, and so that [`AgentInfo::tools`] and
+    /// the agent cannot disagree. This function only hands them over, and adds the five session
+    /// tools of an agent with subagents after them, whose bounds need the model (ADR 0054 slice 1
+    /// part 2). A server whose `when` loads it only when a run's task matches gets a source of its
+    /// own here, so its tools are withheld from a run that does not load it.
     fn build(
         &self,
         node: &Node,
@@ -928,6 +983,7 @@ impl BoundDef {
             effort,
             cap,
             sessions,
+            urgency,
         }: Built<'_>,
         fallback: Option<ModelBinding>,
         choices: Vec<ModelBinding>,
@@ -941,6 +997,15 @@ impl BoundDef {
             .max_parallel(self.parallel_of(node))
             .reasoning_effort(effort)
             .model_choices(choices);
+        // The skills catalog and the session tools' guide are rendered per run, after the folder's
+        // text (ADR 0054 slice 7): the loop composes them, with a session's selection when it has
+        // one.
+        if let Some(catalog) = &node.catalog {
+            builder = builder.dyn_skill_catalog(Arc::clone(catalog));
+        }
+        if let Some(tail) = &node.tail {
+            builder = builder.prompt_tail(tail.clone());
+        }
         if let Some(fallback) = fallback {
             builder = builder.model_fallback(fallback);
         }
@@ -950,6 +1015,15 @@ impl BoundDef {
         if let Some(parking) = self.model_parking {
             builder = builder.model_parking(parking);
         }
+        if let Some(confirm) = self.switch_confirm {
+            builder = builder.model_switch_confirm(confirm);
+        }
+        // The folder's urgency never reaches a person's turn: `LlmAgent` applies it to a run
+        // nobody waits on only (ADR 0098 decision 2).
+        builder = builder.folder_urgency(urgency);
+        if let Some(policy) = self.urgency_policy {
+            builder = builder.urgency_policy(policy);
+        }
         if let Some(admission) = &self.admission {
             builder = builder.admission(Arc::clone(admission));
         }
@@ -958,14 +1032,23 @@ impl BoundDef {
         }
         // The host's hooks first (`hooks`), then the plugins the file names.
         let host = self.hooks.as_ref().filter(|hooks| !hooks.is_empty());
-        if host.is_some() || !node.plugins.is_empty() {
+        if host.is_some() || !node.plugins.is_empty() || node.outcome_observer.is_some() {
             let hooks = node
                 .plugins
                 .iter()
                 .fold(host.cloned().unwrap_or_default(), |hooks, (_, plugin)| {
                     hooks.with(Arc::clone(plugin))
                 });
+            // The deployment's outcome observer (ADR 0081 decision 7) runs after the file's
+            // plugins, and its event is the agent's, so the check tool may emit it.
+            let hooks = match &node.outcome_observer {
+                Some(observer) => hooks.with(Arc::clone(observer)),
+                None => hooks,
+            };
             builder = builder.hooks(hooks);
+        }
+        if node.outcome_observer.is_some() {
+            builder = builder.event(adam_llm_agent::si_check_event());
         }
         if let Some(step_io) = &self.step_io {
             builder = builder.step_io(step_io.clone());
@@ -1030,6 +1113,9 @@ pub struct AgentInfo {
     /// `model_preset`, the model profile and the profile's preset (ADR 0063 decision 4), or `None`
     /// when none of them sets one.
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// The urgency its folder asks for (`urgency:`, its parent's when it says none), which applies
+    /// to a run nobody waits on and never to a person's turn (ADR 0098), or `None`.
+    pub urgency: Option<Urgency>,
     /// The system prompt the model sees: the instructions with the vars substituted, then the
     /// instructions of its **eager** MCP servers, then the skills catalog and the preloaded skills.
     /// A server with a `when` adds its section to a run, when the run loads it.
@@ -1082,10 +1168,13 @@ pub struct RemoteInfo {
 ///
 /// A subagent is an agent of its own, registered under `<parent>/<name>` with its own prompt,
 /// tools, skills, model alias and limits, and it inherits nothing from its parent: not the tools
-/// (a subagent with no `tools:` has none), not the skills, not the history. Its parent gets one
-/// tool named after it ([`SubagentTool`](crate::SubagentTool)) whose call starts the subagent as a
-/// durable child run on the runtime that steps the parent, so **every agent of the assembly must
-/// be registered on that runtime**, which [`register`](Self::register) does.
+/// (a subagent with no `tools:` has none), not the skills, not the history. Its parent gets the
+/// six session tools of `adam-llm-agent`, whose `subagent_start` starts the subagent as a round of
+/// a session, a durable child run on the runtime that steps the parent ([ADR 0089]: no tool is
+/// named after a subagent), so **every agent of the assembly must be registered on that runtime**,
+/// which [`register`](Self::register) does.
+///
+/// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
 #[derive(Debug)]
 pub struct Assembly {
     manifest: AgentManifest,
@@ -1115,7 +1204,7 @@ impl Assembly {
     /// [`SessionTools`] the root was built with, so a card and a client see what the tool enforces.
     /// Empty when the root has no subagent.
     ///
-    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
     pub fn session_bounds(&self) -> &[(String, SessionBounds)] {
         &self.session_bounds
     }
@@ -1149,13 +1238,14 @@ impl Assembly {
         &self.agents[0]
     }
 
-    /// Register every agent on a runtime builder: the root and each subagent. A subagent tool
-    /// starts its child on the runtime that steps the parent, and finds it by the name it is
-    /// registered under, so there is no handle to attach and nothing to forget: what registers the
-    /// agents makes the tools work. A runtime that steps the root but does not know a subagent
-    /// (a process that registered `assembly.root()` alone) refuses the call for good, and the model
-    /// sees an error result naming the missing agent. In a split deployment, register the
-    /// subagents as starters on the process that steps the parent.
+    /// Register every agent on a runtime builder: the root, each subagent and the agent of each
+    /// remote subagent's rounds. `subagent_start` starts its round on the runtime that steps the
+    /// parent, and finds the subagent by the name it is registered under, so there is no handle to
+    /// attach and nothing to forget: what registers the agents makes the tools work. A runtime that
+    /// steps the root but does not know a subagent (a process that registered `assembly.root()`
+    /// alone) refuses the start, and the model sees an error result naming the missing agent. In
+    /// a split deployment, register the subagents as starters on the process that steps the
+    /// parent.
     pub fn register(&self, builder: RuntimeBuilder) -> RuntimeBuilder {
         let builder = self
             .agents
@@ -1164,8 +1254,8 @@ impl Assembly {
         self.rounds.register(builder)
     }
 
-    /// The agents that work the rounds of a session on a remote subagent of the root, registered
-    /// as `<root>/<subagent>`: [`register`](Self::register) registers them with the rest. A
+    /// The agents that work the rounds of a session on a remote subagent, registered as
+    /// `<parent>/<subagent>` (`<root>/<subagent>` for one of the root's): [`register`](Self::register) registers them with the rest. A
     /// composition root that registers [`agents`](Self::agents) one by one registers these too, or
     /// `subagent_start` on a remote subagent is refused in a process that does not know the name.
     /// Only with the feature `remote`.
@@ -1206,8 +1296,23 @@ impl Assembly {
     }
 }
 
+/// The manifest of the agent registered as `name` within the tree of `root` (`coder` is the root,
+/// `coder/researcher` its local subagent `researcher`), or `None` when the tree has no such agent.
+fn manifest_of<'a>(root: &'a AgentManifest, name: &str) -> Option<&'a AgentManifest> {
+    if name == root.name {
+        return Some(root);
+    }
+    let path = name.strip_prefix(root.name.as_str())?.strip_prefix('/')?;
+    path.split('/').try_fold(root, |manifest, segment| {
+        manifest.subagents.iter().find_map(|sub| match sub {
+            Subagent::Local(child) if child.name == segment => Some(child.as_ref()),
+            _ => None,
+        })
+    })
+}
+
 /// The agents that work the rounds of the sessions on remote subagents, one per remote subagent of
-/// the root. Always empty without the feature `remote`, where no remote subagent binds.
+/// any agent of the assembly. Always empty without the feature `remote`, where no remote subagent binds.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Rounds {
     #[cfg(feature = "remote")]

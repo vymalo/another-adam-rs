@@ -11,22 +11,39 @@
 //! fires schedules as parked runs, and [`reconcile`] reads the store and the runtime's clock to
 //! make an agent's scheduler runs match its schedules.
 //!
-//! [ADR 0060]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0060-schedules-are-parked-runs.md
+//! [ADR 0060]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0060-schedules-are-parked-runs.md
 
 #![warn(missing_docs)]
 
 mod agent;
 mod due;
 mod ids;
+mod owned;
+mod promotion;
+mod promotion_settings;
 mod reconcile;
 
 pub use adam_agent_fs::{At, Cron, When};
 pub use agent::{
-    FIRE_RETRY, FIRING_KIND, FIRINGS_KEPT, Firing, SCHEDULER_START_KIND, SCHEDULER_SUFFIX,
+    FIRE_RETRY, FIRING_KIND, FIRINGS_KEPT, Firing, Owner, SCHEDULER_START_KIND, SCHEDULER_SUFFIX,
     ScheduleRecord, SchedulerAgent, SchedulerState, scheduler_agent_name,
 };
 pub use due::{Due, MISSED_MAX};
 pub use ids::{Trigger, fired_conversation_id, fired_run_id, schedule_conversation_id, trigger_of};
+pub use owned::{
+    DELETED_REASON, NewSchedule, OwnedError, OwnedLimits, OwnedSchedule, OwnedSchedules,
+    owned_firing_conversation_id, owned_schedule_conversation_id, owned_schedule_prefix, validate,
+};
+pub use promotion::{
+    PASSES_KEPT, PROMOTION_CHANGED_REASON, PROMOTION_START_KIND, PROMOTION_SUFFIX, PassRecord,
+    PromotionAgent, PromotionReconciled, PromotionState, promotion_agent_name,
+    promotion_conversation_id, promotion_until_stopped, reconcile_promotion,
+};
+pub use promotion_settings::{
+    DEFAULT_SCHEDULE, DEFAULT_TIMEOUT, MEMORY_PROMOTION_ENV, MEMORY_PROMOTION_LABEL_KEY_ENV,
+    MEMORY_PROMOTION_SCHEDULE_ENV, MEMORY_PROMOTION_TIMEOUT_ENV, MEMORY_PROMOTION_TOKEN_ENV,
+    MEMORY_PROMOTION_URL_ENV, PromotionMode, PromotionSettings, parse_promotion,
+};
 pub use reconcile::{
     CHANGED_REASON, REMOVED_REASON, ReconcileError, Reconciled, reconcile, reconcile_store,
     reconcile_until_stopped,

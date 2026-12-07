@@ -22,18 +22,32 @@
 
 pub mod counting;
 pub mod fault;
+#[cfg(feature = "stronger")]
+pub mod kill;
+#[cfg(feature = "stronger")]
+pub mod model;
+#[cfg(feature = "stronger")]
+pub mod properties;
+#[cfg(feature = "stronger")]
+pub mod proxy;
+#[cfg(feature = "stronger")]
+pub mod races;
+
+mod load;
+pub use load::Load;
 
 pub use adam_core::testing::skipped;
 
 use std::collections::HashSet;
 use std::time::Duration;
 
-use adam_core::store::{now, truncate_ms};
+use adam_core::store::{add_ttl, now, truncate_ms};
 use adam_core::time::Timestamp;
+use adam_core::turn::{TurnKeys, sign_step, verify_step};
 use adam_core::{
     BlobId, BodyRow, BodyWrite, ClaimScope, ConversationScope, DynStore, JournalEntry,
     NewPushConfig, NewRun, PushProgress, PushState, RunId, RunQuery, RunRecord, RunStatus,
-    RunUpdate, StoreError, canonicalize,
+    RunUpdate, StoreError, WriteKey, canonicalize,
 };
 use futures::future::join_all;
 use jiff::SignedDuration;
@@ -56,7 +70,10 @@ macro_rules! store_conformance {
             create_duplicate_id, load_missing,
             run_header_matches_the_record,
             commit_advances_version, commit_stale_version_conflicts, commit_missing_run,
+            commit_retry_after_a_lost_acknowledgement_lands_once,
+            commit_different_write_same_version_conflicts,
             concurrent_commits_single_winner, journal_roundtrip_and_order,
+            journal_signature_roundtrip,
             journal_first_writer_wins, journal_concurrent_writers_agree,
             journal_detects_nondeterminism, journal_requires_run,
             claim_respects_due_rules, claim_filters_agents_and_limit, claim_skips_busy_runs,
@@ -165,6 +182,9 @@ macro_rules! blob_conformance {
             blob_a_run_reference_keeps_the_blob_alive,
             blob_a_shared_digest_survives_until_the_last_run_is_purged,
             blob_purge_respects_before, blob_purge_finished_removes_the_refs_and_the_blob,
+            blob_a_commit_to_a_missing_run_records_no_reference,
+            blob_a_stale_commit_records_no_reference_and_drops_none,
+            blob_a_commit_refused_as_busy_records_no_reference_and_drops_none,
         );
     };
     (@cases $make:path; $($case:ident),* $(,)?) => {
@@ -208,6 +228,7 @@ macro_rules! body_conformance {
             body_an_unknown_generation_is_empty,
             body_a_nul_is_stored_as_the_replacement_character,
             body_a_row_canonicalizes_as_it_was_written,
+            body_a_commit_refused_as_busy_writes_no_row,
         );
     };
     (@cases $make:path; $($case:ident),* $(,)?) => {
@@ -262,6 +283,25 @@ macro_rules! worker_leases_conformance {
                 $crate::cases::$case(store).await;
             }
         )*
+    };
+}
+
+/// Generate the per-epoch activity case for a store that does or does not project a run's journal
+/// epoch yet: `activity_epoch_conformance!(make_store, true)` for a store that answers the counts,
+/// `false` for one that answers `None` until ANR-1575. A store that declares `true` and answers
+/// unknown **fails**, so a regression is not mistaken for an adapter that has not caught up.
+#[macro_export]
+macro_rules! activity_epoch_conformance {
+    ($make:path, $projects:literal) => {
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn activity_counts_open_runs_by_epoch() {
+            let Some(store) = $make().await else {
+                $crate::skipped("activity_counts_open_runs_by_epoch: store not configured");
+                return;
+            };
+            store.migrate().await.expect("migrate");
+            $crate::cases::activity_counts_open_runs_by_epoch(store, $projects).await;
+        }
     };
 }
 
@@ -815,6 +855,149 @@ pub mod cases {
         assert_eq!(store.get_blob(&other).await.unwrap(), None);
     }
 
+    /// A blob put and old enough for a sweep: the sweep that follows collects it unless a run
+    /// references it.
+    async fn put_unreferenced(store: &DynStore, what: &str) -> (BlobId, Vec<u8>) {
+        let bytes = unique_bytes(what);
+        let id = blob_digest(&bytes);
+        store.put_blob(&id, &bytes).await.unwrap();
+        (id, bytes)
+    }
+
+    /// A refused commit changes nothing (ADR 0094, decision 2): a commit to a run that does not
+    /// exist answers `NotFound` (not a backend error from a reference to a missing run) and
+    /// records no reference, so the sweep collects the blob.
+    pub async fn blob_a_commit_to_a_missing_run_records_no_reference(store: DynStore) {
+        let _turn = BLOB_SUITE.lock().await;
+        keeps_blobs(&store);
+        let (id, _) =
+            put_unreferenced(&store, "named by a commit to a run that is not there").await;
+        let missing = RunId::new();
+        let err = store
+            .commit_run(
+                missing,
+                1,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![id.clone()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::NotFound(x) if x == missing),
+            "a missing run is NotFound: {err:?}"
+        );
+        store
+            .purge_blobs(now() + jiff::SignedDuration::from_hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_blob(&id).await.unwrap(),
+            None,
+            "the refused commit left no reference to keep the blob alive"
+        );
+    }
+
+    /// A commit that loses the version check records no reference of its own, and does not drop
+    /// the reference an earlier commit made to the same digest.
+    pub async fn blob_a_stale_commit_records_no_reference_and_drops_none(store: DynStore) {
+        let _turn = BLOB_SUITE.lock().await;
+        keeps_blobs(&store);
+        let agent = agent();
+        let (held, held_bytes) = put_unreferenced(&store, "held by the winning commit").await;
+        let (other, _) = put_unreferenced(&store, "named only by the stale commit").await;
+        let run = store
+            .create_run(NewRun::new(&agent, json!({"turn": 0})))
+            .await
+            .unwrap();
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 1})).blobs(vec![held.clone()]),
+            )
+            .await
+            .unwrap();
+        // The same expected version again: it lost, and names the held digest and a new one.
+        let err = store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 1, "loser": true}))
+                    .blobs(vec![held.clone(), other.clone()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict { .. }), "{err:?}");
+        store
+            .purge_blobs(now() + jiff::SignedDuration::from_hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_blob(&held).await.unwrap(),
+            Some(held_bytes),
+            "the loser did not take the winner's reference with it"
+        );
+        assert_eq!(
+            store.get_blob(&other).await.unwrap(),
+            None,
+            "the loser's own reference is not recorded"
+        );
+    }
+
+    /// A commit refused with `ConversationBusy` (re-opening a finished run whose conversation has
+    /// another open run) records no reference of its own, and keeps the ones the run had.
+    pub async fn blob_a_commit_refused_as_busy_records_no_reference_and_drops_none(
+        store: DynStore,
+    ) {
+        let _turn = BLOB_SUITE.lock().await;
+        keeps_blobs(&store);
+        let agent = agent();
+        let (held, held_bytes) = put_unreferenced(&store, "held before the refused commit").await;
+        let (other, _) = put_unreferenced(&store, "named only by the refused commit").await;
+        let first = store
+            .create_run(NewRun::new(&agent, json!({"turn": 0})).conversation("c"))
+            .await
+            .unwrap();
+        store
+            .commit_run(
+                first.id,
+                first.version,
+                RunUpdate::new(RunStatus::Done, json!({"turn": 1})).blobs(vec![held.clone()]),
+            )
+            .await
+            .unwrap();
+        store
+            .create_run(NewRun::new(&agent, json!({"turn": 0})).conversation("c"))
+            .await
+            .unwrap();
+        let err = store
+            .commit_run(
+                first.id,
+                first.version + 1,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}))
+                    .blobs(vec![held.clone(), other.clone()]),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::ConversationBusy { .. }),
+            "{err:?}"
+        );
+        store
+            .purge_blobs(now() + jiff::SignedDuration::from_hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get_blob(&held).await.unwrap(),
+            Some(held_bytes),
+            "the refused commit did not drop the earlier reference"
+        );
+        assert_eq!(
+            store.get_blob(&other).await.unwrap(),
+            None,
+            "the refused commit recorded no reference"
+        );
+    }
+
     pub async fn blob_a_shared_digest_survives_until_the_last_run_is_purged(store: DynStore) {
         let _turn = BLOB_SUITE.lock().await;
         keeps_blobs(&store);
@@ -1121,6 +1304,83 @@ pub mod cases {
         let head = store.load_head(run.id).await.unwrap().unwrap().state;
         assert_eq!(generation_of(&head), generation);
         assert_eq!(head["body"]["len"], 2, "the winner's head did not move");
+    }
+
+    /// A commit refused with `ConversationBusy` writes no row: `body_list` of the generation holds
+    /// what the head names and nothing the refused append carried.
+    pub async fn body_a_commit_refused_as_busy_writes_no_row(store: DynStore) {
+        keeps_bodies(&store);
+        let agent = agent();
+        let first = store
+            .create_run(NewRun::new(&agent, json!({})).conversation("c"))
+            .await
+            .unwrap();
+        let generation = Uuid::new_v4();
+        store
+            .commit_run(
+                first.id,
+                first.version,
+                RunUpdate::new(RunStatus::Done, json!({"turn": 1}))
+                    .head(head_doc(2))
+                    .body(rows(Some(generation), Uuid::new_v4(), &["a", "b"])),
+            )
+            .await
+            .unwrap();
+        store
+            .create_run(NewRun::new(&agent, json!({})).conversation("c"))
+            .await
+            .unwrap();
+        let err = store
+            .commit_run(
+                first.id,
+                first.version + 1,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}))
+                    .head(head_doc(3))
+                    .body(rows(None, Uuid::new_v4(), &["a", "b", "c"])),
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, StoreError::ConversationBusy { .. }),
+            "{err:?}"
+        );
+        assert_eq!(
+            messages(&store.body_list(first.id, generation).await.unwrap()),
+            vec![json!("a"), json!("b")],
+            "the refused append left no row behind"
+        );
+        let head = store.load_head(first.id).await.unwrap().unwrap().state;
+        assert_eq!(head["body"]["len"], 2, "the head did not move");
+
+        // The refusal is not sticky: once the other run finishes, the same append lands.
+        let other = store
+            .open_run_for_conversation(&agent, "c")
+            .await
+            .unwrap()
+            .unwrap();
+        store
+            .commit_run(
+                other.id,
+                other.version,
+                RunUpdate::new(RunStatus::Done, json!({})),
+            )
+            .await
+            .unwrap();
+        store
+            .commit_run(
+                first.id,
+                first.version + 1,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2}))
+                    .head(head_doc(3))
+                    .body(rows(None, Uuid::new_v4(), &["a", "b", "c"])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            messages(&store.body_list(first.id, generation).await.unwrap()),
+            vec![json!("a"), json!("b"), json!("c")],
+            "after the other run is done the append lands"
+        );
     }
 
     /// A v4 run has no current head: its first split writes the whole transcript, whether the
@@ -1899,6 +2159,99 @@ pub mod cases {
         );
     }
 
+    /// K1 (ADR 0094): a commit that landed and whose acknowledgement was lost is retried with the
+    /// same key at the old version, and the store returns what it recorded and writes nothing.
+    pub async fn commit_retry_after_a_lost_acknowledgement_lands_once(store: DynStore) {
+        let run = store
+            .create_run(NewRun::new(agent(), json!({})))
+            .await
+            .unwrap();
+        let key = WriteKey::new(format!("attempt-{}", RunId::new()));
+        let update = || {
+            RunUpdate::new(RunStatus::Parked, json!({"turn": 1}))
+                .write_key(key.clone())
+                .wake_at(add_ttl(now(), Duration::from_secs(600)))
+        };
+        let first = store.commit_run(run.id, 1, update()).await.unwrap();
+        assert_eq!(first.version, 2);
+        // The acknowledgement is lost; the caller retries the same commit at the old version.
+        let again = store.commit_run(run.id, 1, update()).await.unwrap();
+        assert_eq!(again, first, "the retry returns the recorded result");
+        let loaded = store.load_run(run.id).await.unwrap().unwrap();
+        assert_eq!(loaded.version, 2, "the retry wrote nothing");
+        assert_eq!(loaded.state, json!({"turn": 1}));
+        assert_eq!(loaded.updated_at, first.updated_at);
+        // A later commit moves the run on: the key no longer names its last commit, so the same
+        // retry is a plain conflict, not a second application.
+        store
+            .commit_run(
+                run.id,
+                2,
+                RunUpdate::new(RunStatus::Runnable, json!({"turn": 2})),
+            )
+            .await
+            .unwrap();
+        let err = store.commit_run(run.id, 1, update()).await.unwrap_err();
+        assert!(
+            matches!(
+                err,
+                StoreError::Conflict {
+                    expected: 1,
+                    actual: 3,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// K1: a different commit at an already-used version is still a `Conflict`, whatever its key.
+    pub async fn commit_different_write_same_version_conflicts(store: DynStore) {
+        let run = store
+            .create_run(NewRun::new(agent(), json!({})))
+            .await
+            .unwrap();
+        let key = WriteKey::new(format!("attempt-{}", RunId::new()));
+        store
+            .commit_run(
+                run.id,
+                1,
+                RunUpdate::new(RunStatus::Runnable, json!("first")).write_key(key.clone()),
+            )
+            .await
+            .unwrap();
+        let other = WriteKey::new(format!("attempt-{}", RunId::new()));
+        for update in [
+            RunUpdate::new(RunStatus::Runnable, json!("second")).write_key(other),
+            RunUpdate::new(RunStatus::Runnable, json!("third")),
+        ] {
+            let err = store.commit_run(run.id, 1, update).await.unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    StoreError::Conflict {
+                        expected: 1,
+                        actual: 2,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+        }
+        // The first commit's key at a version that is not the next one is no replay either.
+        let err = store
+            .commit_run(
+                run.id,
+                7,
+                RunUpdate::new(RunStatus::Runnable, json!("far")).write_key(key),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StoreError::Conflict { .. }), "{err:?}");
+        let loaded = store.load_run(run.id).await.unwrap().unwrap();
+        assert_eq!((loaded.version, loaded.state), (2, json!("first")));
+    }
+
     pub async fn commit_missing_run(store: DynStore) {
         let id = RunId::new();
         let err = store
@@ -1908,12 +2261,21 @@ pub mod cases {
         assert!(matches!(err, StoreError::NotFound(x) if x == id), "{err:?}");
     }
 
+    /// 16 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn concurrent_commits_single_winner(store: DynStore) {
+        let load = Load::smoke(16);
+        for _ in 0..load.rounds {
+            concurrent_commits_single_winner_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn concurrent_commits_single_winner_round(store: DynStore, workers: usize) {
         let run = store
             .create_run(NewRun::new(agent(), json!({})))
             .await
             .unwrap();
-        let attempts = (0..16).map(|i| {
+        let attempts = (0..workers).map(|i| {
             let store = store.clone();
             tokio::spawn(async move {
                 store
@@ -1993,6 +2355,92 @@ pub mod cases {
         );
     }
 
+    /// A journal entry's signature (ADR 0068, `adam-step/v1`) is stored and returned byte for byte,
+    /// and an entry changed after it was signed does not verify: what a replay refuses. An entry
+    /// with no signature round-trips as `None`, so a journal written before the feature still
+    /// replays.
+    pub async fn journal_signature_roundtrip(store: DynStore) {
+        let keys = <dyn TurnKeys>::ephemeral().unwrap();
+        let set = keys.key_set().await.unwrap();
+        let run = store
+            .create_run(NewRun::new(agent(), json!({})))
+            .await
+            .unwrap();
+
+        // A signed entry: the write and every read give back the same bytes.
+        let mut signed = JournalEntry::ok(0, "tool:charge", json!({"receipt": "r-1", "n": 2}));
+        signed.signature = Some(sign_step(keys.as_ref(), run.id, &signed).await.unwrap());
+        let stored = store.journal_put(run.id, signed.clone()).await.unwrap();
+        assert_eq!(stored, signed, "the write returns the entry as stored");
+        let read = store.journal_get(run.id, 0).await.unwrap().unwrap();
+        assert_eq!(
+            read.signature, signed.signature,
+            "the signature round-trips"
+        );
+        assert_eq!(read, signed);
+        verify_step(&set, run.id, &read).unwrap();
+
+        // An entry with no signature round-trips as `None`.
+        let unsigned = JournalEntry::ok(1, "tool:refund", json!({"receipt": "r-2"}));
+        assert_eq!(unsigned.signature, None);
+        let stored = store.journal_put(run.id, unsigned.clone()).await.unwrap();
+        assert_eq!(stored, unsigned);
+        assert_eq!(
+            store
+                .journal_get(run.id, 1)
+                .await
+                .unwrap()
+                .unwrap()
+                .signature,
+            None
+        );
+
+        // The list carries both, and the signature survives it.
+        let list = store.journal_list(run.id).await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].signature, signed.signature);
+        assert_eq!(list[1].signature, None);
+
+        // An entry the store altered after it was signed is refused on re-entry: the payload, the
+        // name, the sequence, the outcome and the run are each bound.
+        for (what, altered) in [
+            ("a changed payload", {
+                let mut e = read.clone();
+                e.payload = json!({"receipt": "r-9", "n": 2});
+                e
+            }),
+            ("a changed name", {
+                let mut e = read.clone();
+                e.name = "tool:refund".into();
+                e
+            }),
+            ("a changed outcome", {
+                let mut e = read.clone();
+                e.ok = false;
+                e
+            }),
+            ("a moved entry", {
+                let mut e = read.clone();
+                e.seq = 7;
+                e
+            }),
+            ("a stripped signature", {
+                let mut e = read.clone();
+                e.signature = None;
+                e
+            }),
+        ] {
+            assert!(
+                verify_step(&set, run.id, &altered).is_err(),
+                "{what} must not verify"
+            );
+        }
+        assert!(
+            verify_step(&set, RunId::new(), &read).is_err(),
+            "an entry of another run must not verify"
+        );
+    }
+
     pub async fn journal_first_writer_wins(store: DynStore) {
         let run = store
             .create_run(NewRun::new(agent(), json!({})))
@@ -2009,12 +2457,21 @@ pub mod cases {
         assert_eq!(store.journal_get(run.id, 0).await.unwrap(), Some(first));
     }
 
+    /// 16 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn journal_concurrent_writers_agree(store: DynStore) {
+        let load = Load::smoke(16);
+        for _ in 0..load.rounds {
+            journal_concurrent_writers_agree_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn journal_concurrent_writers_agree_round(store: DynStore, workers: usize) {
         let run = store
             .create_run(NewRun::new(agent(), json!({})))
             .await
             .unwrap();
-        let writers = (0..16).map(|i| {
+        let writers = (0..workers).map(|i| {
             let store = store.clone();
             tokio::spawn(async move {
                 store
@@ -2286,7 +2743,16 @@ pub mod cases {
         }
     }
 
+    /// 8 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn claim_is_exclusive_under_concurrency(store: DynStore) {
+        let load = Load::smoke(8);
+        for _ in 0..load.rounds {
+            claim_is_exclusive_under_concurrency_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn claim_is_exclusive_under_concurrency_round(store: DynStore, workers: usize) {
         let agent = agent();
         let total = 60;
         for i in 0..total {
@@ -2296,7 +2762,7 @@ pub mod cases {
                 .unwrap();
         }
         let now = now() + jiff::SignedDuration::from_secs(1);
-        let workers = (0..8).map(|w| {
+        let workers = (0..workers).map(|w| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -2529,22 +2995,89 @@ pub mod cases {
         );
         store.release_lease(run.id, "w1").await.unwrap();
         assert_eq!(store.activity(&agents, claim_at).await.unwrap().busy, 0);
-        assert_eq!(
-            store
-                .activity(&["another-agent".into()], claim_at)
-                .await
-                .unwrap(),
-            adam_core::StoreActivity::default(),
-            "another agent's runs are not counted"
+        let other = store
+            .activity(&["another-agent".into()], claim_at)
+            .await
+            .unwrap();
+        assert_eq!(other.busy, 0, "another agent's runs are not counted");
+        assert!(
+            other.open_runs.as_ref().is_none_or(|open| open.is_empty()),
+            "and they are in no epoch's count"
         );
     }
 
-    /// With no open run, `busy` is 0 and there is no next due time.
+    /// With no open run, `busy` is 0, there is no next due time, and the per-epoch view is empty —
+    /// `Some` of an empty map for a store that projects the epoch, `None` for one that cannot yet
+    /// (ANR-1575).
     pub async fn activity_is_empty_without_open_runs(store: DynStore) {
         let agents = vec![agent()];
+        let activity = store.activity(&agents, now()).await.unwrap();
+        assert_eq!(activity.busy, 0);
+        assert!(activity.next_due_at.is_none());
+        assert!(
+            activity
+                .open_runs
+                .as_ref()
+                .is_none_or(|open| open.is_empty()),
+            "{:?}",
+            activity.open_runs
+        );
+    }
+
+    /// Open runs are counted by the journal epoch they started on ([ADR 0076], ANR-1574): a run at
+    /// epoch 1 and one at epoch 2 give both counts, and a store with none gives an empty map. An
+    /// adapter that cannot project a run's epoch yet answers `None` — unknown, never "no open
+    /// runs" — and the case says which card adds it.
+    ///
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    pub async fn activity_counts_open_runs_by_epoch(store: DynStore, projects_epochs: bool) {
+        let agent = agent();
+        let agents = vec![agent.clone()];
+        let t = now();
+        if store
+            .activity(&agents, t)
+            .await
+            .unwrap()
+            .open_runs
+            .is_none()
+        {
+            assert!(
+                !projects_epochs,
+                "this adapter projects a run's journal epoch, and answered unknown"
+            );
+            // Not a skip: the database is there, and the adapter declared (`projects_epochs` is
+            // false) that it does not project epochs yet. `ADAM_TEST_REQUIRE_DB=1` forbids a missing
+            // database, not a capability the adapter says it lacks; one that declares it and
+            // answers unknown fails above.
+            eprintln!(
+                "activity_counts_open_runs_by_epoch: this adapter does not project a run's journal \
+                 epoch yet (ANR-1575); nothing more to check"
+            );
+            return;
+        }
+        // A run carries its epoch in its state: the v4 envelope's `epoch`, which is where a run
+        // started before the head format existed keeps it too.
+        for epoch in [1, 2] {
+            store
+                .create_run(NewRun::new(&agent, json!({ "n": epoch, "epoch": epoch })))
+                .await
+                .unwrap();
+        }
+        // A parked run with no wake time waits on a person or a message: it is open, and a
+        // rolling deploy must not retire an old workload under it.
+        let mut waiting = NewRun::new(&agent, json!({ "n": 3, "epoch": 3 }));
+        waiting.status = RunStatus::Parked;
+        store.create_run(waiting).await.unwrap();
+        let open = store
+            .activity(&agents, t)
+            .await
+            .unwrap()
+            .open_runs
+            .expect("projected above");
         assert_eq!(
-            store.activity(&agents, now()).await.unwrap(),
-            adam_core::StoreActivity::default()
+            open,
+            std::collections::BTreeMap::from([(1, 1), (2, 1), (3, 1)]),
+            "every open run by its epoch, a parked one with no due time included"
         );
     }
 
@@ -2831,7 +3364,23 @@ pub mod cases {
 
     /// Workers racing on pinned claims split the runs exactly once, and each worker then gets
     /// back exactly the runs it first took.
+    /// 4 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn pinned_claims_are_exclusive_and_stable_under_concurrency(store: DynStore) {
+        let load = Load::smoke(4);
+        for _ in 0..load.rounds {
+            pinned_claims_are_exclusive_and_stable_under_concurrency_round(
+                store.clone(),
+                load.workers,
+            )
+            .await;
+        }
+    }
+
+    async fn pinned_claims_are_exclusive_and_stable_under_concurrency_round(
+        store: DynStore,
+        workers: usize,
+    ) {
         let agent = agent();
         let total = 48;
         for i in 0..total {
@@ -2842,7 +3391,7 @@ pub mod cases {
         }
         let t = now() + jiff::SignedDuration::from_secs(1);
         let ttl = Duration::from_secs(60);
-        let workers = (0..4).map(|w| {
+        let workers = (0..workers).map(|w| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -2998,9 +3547,18 @@ pub mod cases {
         );
     }
 
+    /// 16 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn conversation_race_single_winner(store: DynStore) {
+        let load = Load::smoke(16);
+        for _ in 0..load.rounds {
+            conversation_race_single_winner_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn conversation_race_single_winner_round(store: DynStore, workers: usize) {
         let agent = agent();
-        let attempts = (0..16).map(|i| {
+        let attempts = (0..workers).map(|i| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -3384,7 +3942,16 @@ pub mod cases {
         assert_eq!(theirs[0].id, "x");
     }
 
+    /// 8 workers and one round by default; `ADAM_TEST_RACE_WORKERS` and `ADAM_TEST_RACE_ROUNDS` scale it
+    /// ([`Load::smoke`], ADR 0095 T7); the stronger suite's `races` cases hold the same invariant under more.
     pub async fn push_claim_is_exclusive_under_concurrency(store: DynStore) {
+        let load = Load::smoke(8);
+        for _ in 0..load.rounds {
+            push_claim_is_exclusive_under_concurrency_round(store.clone(), load.workers).await;
+        }
+    }
+
+    async fn push_claim_is_exclusive_under_concurrency_round(store: DynStore, workers: usize) {
         let agent = agent();
         let run = store
             .create_run(NewRun::new(&agent, json!({})))
@@ -3398,7 +3965,7 @@ pub mod cases {
                 .unwrap();
         }
         let at = now() + jiff::SignedDuration::from_secs(1);
-        let workers = (0..8).map(|w| {
+        let workers = (0..workers).map(|w| {
             let store = store.clone();
             let agent = agent.clone();
             tokio::spawn(async move {
@@ -4041,4 +4608,90 @@ pub mod cases {
 /// A unique agent name, so concurrent test cases never see each other's runs.
 pub fn agent() -> String {
     format!("testkit-{}", uuid::Uuid::now_v7().simple())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The pool numbers (ANR-1505): what a store's pool says about itself, and the invariants every
+// adapter must hold. A store with no pool does not implement the port at all.
+// ---------------------------------------------------------------------------------------------
+
+/// The one case every [`adam_core::PoolStats`] implementation must pass: the numbers it reports are
+/// coherent, and asking twice answers rather than failing.
+///
+/// Exposed as a function as well as through [`pool_stats_conformance!`] so that a double can be run
+/// against it and seen to fail.
+pub async fn the_pool_numbers_are_coherent(stats: &dyn adam_core::PoolStats) {
+    let numbers = stats
+        .pool_numbers()
+        .await
+        .expect("a pool reports its numbers");
+    assert!(
+        numbers.idle <= numbers.open,
+        "idle {} exceeds open {}: an idle connection is an open one",
+        numbers.idle,
+        numbers.open
+    );
+    if let Some(max) = numbers.max {
+        assert!(
+            numbers.open <= max,
+            "open {} exceeds the pool's own ceiling {}",
+            numbers.open,
+            max
+        );
+    }
+    let again = stats
+        .pool_numbers()
+        .await
+        .expect("a pool reports its numbers twice");
+    assert!(
+        again.idle <= again.open,
+        "the second answer is incoherent: idle {} exceeds open {}",
+        again.idle,
+        again.open
+    );
+}
+
+/// A pool whose numbers cannot be true: more idle connections than open ones. The conformance case
+/// must reject it, which is what `a_broken_pool_is_rejected` below proves.
+pub struct BrokenPool;
+
+#[async_trait::async_trait]
+impl adam_core::PoolStats for BrokenPool {
+    async fn pool_numbers(&self) -> Result<adam_core::PoolNumbers, adam_core::StoreError> {
+        Ok(adam_core::PoolNumbers {
+            open: 1,
+            idle: 2,
+            max: None,
+            timed_out: 0,
+        })
+    }
+}
+
+/// Generate the conformance test for one `PoolStats` implementation.
+///
+/// `$make` is a path to an `async fn() -> Option<Arc<dyn adam_core::PoolStats>>`; `None` skips the
+/// case when its database is not configured, unless `ADAM_TEST_REQUIRE_DB=1` is set.
+#[macro_export]
+macro_rules! pool_stats_conformance {
+    ($make:path) => {
+        #[tokio::test]
+        async fn the_pool_numbers_are_coherent() {
+            let Some(stats) = $make().await else {
+                return;
+            };
+            $crate::the_pool_numbers_are_coherent(&*stats).await;
+        }
+    };
+}
+
+#[cfg(test)]
+mod pool_stats_tests {
+    use super::*;
+
+    /// The suite is only evidence if it can fail: the broken double must be rejected.
+    #[tokio::test]
+    #[should_panic(expected = "idle 2 exceeds open 1")]
+    async fn a_broken_pool_is_rejected() {
+        the_pool_numbers_are_coherent(&BrokenPool).await;
+    }
 }

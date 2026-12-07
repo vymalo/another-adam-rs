@@ -4,8 +4,9 @@
 //! real `LlmAgent` with a scripted model, and over HTTP through the server.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, PartContent, Role, TaskState};
@@ -35,13 +36,15 @@ type Script = Vec<(Duration, Result<ModelDelta, ModelError>)>;
 
 /// A model whose every call is the next script.
 struct Dribbling {
-    script: Mutex<VecDeque<Script>>,
+    script: Cell<VecDeque<Script>>,
 }
 
 #[async_trait]
 impl ModelClient for Dribbling {
     async fn complete(&self, _: ModelRequest) -> Result<ModelResponse, ModelError> {
-        let mut items = self.script.lock().unwrap().pop_front().expect("a script");
+        let mut items = self
+            .script
+            .with(|state| state.pop_front().expect("a script"));
         match items.pop().expect("a non-empty script").1 {
             Ok(ModelDelta::Finished(response)) => Ok(response),
             Err(error) => Err(error),
@@ -53,7 +56,9 @@ impl ModelClient for Dribbling {
         &self,
         _: ModelRequest,
     ) -> Result<BoxStream<'static, Result<ModelDelta, ModelError>>, ModelError> {
-        let items = self.script.lock().unwrap().pop_front().expect("a script");
+        let items = self
+            .script
+            .with(|state| state.pop_front().expect("a script"));
         Ok(stream::iter(items)
             .then(|(pause, item)| async move {
                 tokio::time::sleep(pause).await;
@@ -88,7 +93,7 @@ fn rig(
     build: impl FnOnce(adam_llm_agent::LlmAgentBuilder) -> LlmAgent,
 ) -> Rig {
     let model: DynModel = Arc::new(Dribbling {
-        script: Mutex::new(script.into()),
+        script: Cell::new(script.into()),
     });
     let agent = build(LlmAgent::builder("llm", model, "m"));
     let events = BroadcastSink::default();
@@ -515,7 +520,7 @@ async fn over_http(rig: &Rig, header: Option<&str>) -> (String, Vec<Value>) {
         "0.1.0",
     )
     .with_extension(ExtensionConfig::text_stream());
-    let app = A2aServer::router(
+    let app = A2aServer::standard_router(
         card,
         Arc::new(rig.backend.clone()),
         AuthConfig::AllowAnonymous,

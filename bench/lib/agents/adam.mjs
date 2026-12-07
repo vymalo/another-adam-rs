@@ -16,16 +16,20 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { DEFAULT_WIRE, WIRES } from '../wires.mjs';
 import { A2AClient, driveTask } from '../a2a.mjs';
 import { externalFailure } from '../classify.mjs';
 import { ensureAgentFolder, hostRepoUrl, lsRemoteHeads, pushScript, runRepoName, stackRepoUrl } from '../gitops.mjs';
 import { InfraError, WorktreeError, crossCheckBranch, locateWorktree, patchOfTree, saveRaw, untrackedHeavyDirs } from './common.mjs';
 
 /** The coder's per-run settings. Pure. Every value is plain: a settings file has no quoting. */
-export function adamSettings({ meterBaseUrl, bearer, contextWindow }) {
+export function adamSettings({ meterBaseUrl, bearer, contextWindow, wire = DEFAULT_WIRE }) {
+  if (!WIRES.includes(wire)) throw new Error(`no such wire: ${String(wire).slice(0, 20)}`);
   if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) throw new Error('the context window is required: both agents are given the same one');
   return {
     MODEL_BASE_URL: meterBaseUrl,
+    // The configuration's wire (ADR 0097 W7), adam's own default when it names none: the meter serves all three.
+    MODEL_WIRE: wire,
     A2A_BEARER_TOKENS: bearer,
     MODEL_CONTEXT_WINDOW: String(contextWindow),
   };
@@ -42,8 +46,8 @@ export function ranTaskImage(containers, task) {
 }
 
 export class AdamAgent {
-  constructor({ name = 'adam', variant = 'full', pins, home, repoDir, contextWindow, drive = driveTask, heads = lsRemoteHeads, newBearer = () => crypto.randomBytes(24).toString('base64url'), makeClient = (o) => new A2AClient(o), ensureFolder = ensureAgentFolder, now = Date.now, sleep }) {
-    Object.assign(this, { name, variant, pins, home, repoDir, contextWindow, drive, heads, newBearer, makeClient, ensureFolder, now, sleep });
+  constructor({ name = 'adam', variant = 'full', pins, home, repoDir, contextWindow, wire = DEFAULT_WIRE, drive = driveTask, heads = lsRemoteHeads, newBearer = () => crypto.randomBytes(24).toString('base64url'), makeClient = (o) => new A2AClient(o), ensureFolder = ensureAgentFolder, now = Date.now, sleep }) {
+    Object.assign(this, { name, variant, pins, home, repoDir, contextWindow, wire, drive, heads, newBearer, makeClient, ensureFolder, now, sleep });
     this.agentDir = null;
     this.runs = new Map(); // run -> { client, bearer, repo }; the bearer is here and in the client, nowhere else
   }
@@ -59,7 +63,7 @@ export class AdamAgent {
     await stack.resetDatabase(slot);
     await stack.pushBase(slot, pushScript({ base: base.containerRepo, url: stackRepoUrl(repo) }));
     const bearer = this.newBearer();
-    const env = adamSettings({ meterBaseUrl: ctx.meter.baseUrl, bearer, contextWindow: this.contextWindow });
+    const env = adamSettings({ meterBaseUrl: ctx.meter.baseUrl, bearer, contextWindow: this.contextWindow, wire: this.wire });
     await stack.startCoder(slot, env, { image: ctx.task.image.ref });
     Object.assign(this.runs.get(ctx.run), { client: this.makeClient({ url: stack.coderUrl(slot), bearer }), bearer });
     fs.mkdirSync(ctx.paths.scratch, { recursive: true });

@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
 use crate::backend::Caller;
+#[cfg(feature = "standard")]
 use crate::docs;
 
 /// Header the auth layer uses to hand the authenticated subject to the
@@ -64,6 +65,12 @@ pub(crate) struct Authenticator {
     /// Whether Swagger UI and the OpenAPI document need no credential (they exist only when the
     /// docs are on).
     public_docs: bool,
+    /// Whether `/.well-known/api-catalog` needs no credential, for every method (the route answers `405` to what it does not
+    /// serve). It exists only when the host gave the server a catalogue.
+    public_catalog: bool,
+    /// Whether `/rpc/...` needs no bearer token: it has a credential of its own, the signed body (ADR 0108), which a layer in
+    /// front of its router checks. It exists only when the host gave the server a check for it.
+    signed_rpc: bool,
 }
 
 /// Where the public key set of the card signature is served, when there is one.
@@ -114,6 +121,8 @@ impl Authenticator {
             mode,
             public_jwks: false,
             public_docs: false,
+            public_catalog: false,
+            signed_rpc: false,
         }
     }
 
@@ -125,19 +134,46 @@ impl Authenticator {
     }
 
     /// Serve Swagger UI and the OpenAPI document ([`docs::is_docs_path`]) without a credential.
+    #[cfg(feature = "standard")]
     #[must_use]
     pub(crate) fn with_public_docs(mut self) -> Self {
         self.public_docs = true;
         self
     }
 
+    /// Let the API catalogue's path through for every method: the route itself answers `405`.
+    pub(crate) fn with_public_catalog(mut self) -> Self {
+        self.public_catalog = true;
+        self
+    }
+
+    /// Leave `/rpc/...` to the signed wire's own check: the bearer token is not read there.
+    pub(crate) fn with_signed_rpc(mut self) -> Self {
+        self.signed_rpc = true;
+        self
+    }
+
     /// Whether `method path` needs no credential: [`is_public`], and the key set and the docs when
     /// they are served.
     fn is_open(&self, method: &Method, path: &str) -> bool {
-        is_public(method, path)
+        (self.signed_rpc && path.starts_with("/rpc/"))
+            || (self.public_catalog && path == crate::catalog::WELL_KNOWN_PATH)
+            || is_public(method, path)
             || (method == Method::GET
-                && ((self.public_jwks && path == JWKS_PATH)
-                    || (self.public_docs && docs::is_docs_path(path))))
+                && ((self.public_jwks && path == JWKS_PATH) || self.is_public_docs(path)))
+    }
+
+    /// Whether `path` is the docs (Swagger UI or the OpenAPI document) and they are served without a credential.
+    fn is_public_docs(&self, path: &str) -> bool {
+        #[cfg(feature = "standard")]
+        {
+            self.public_docs && docs::is_docs_path(path)
+        }
+        #[cfg(not(feature = "standard"))]
+        {
+            let _ = (path, self.public_docs);
+            false
+        }
     }
 
     /// Whether requests carry credentials (drives the card's security scheme).
@@ -239,6 +275,19 @@ pub(crate) async fn authenticate(
     }
 }
 
+/// The body of a 401 outside the JSON-RPC endpoint: a `google.rpc.Status` (the HTTP+JSON binding's envelope) with the standard
+/// bindings compiled in, a plain JSON message without.
+fn unauthorized_status_body() -> Result<Vec<u8>, serde_json::Error> {
+    #[cfg(feature = "standard")]
+    {
+        serde_json::to_vec(&crate::rest::unauthorized_body(UNAUTHORIZED_MESSAGE))
+    }
+    #[cfg(not(feature = "standard"))]
+    {
+        serde_json::to_vec(&serde_json::json!({"error": UNAUTHORIZED_MESSAGE}))
+    }
+}
+
 const UNAUTHORIZED_MESSAGE: &str = "unauthorized: missing or invalid bearer token";
 
 /// 401 with `WWW-Authenticate: Bearer` and the error envelope of the binding the path belongs to,
@@ -255,7 +304,7 @@ fn unauthorized(path: &str) -> Response {
             },
         ))
     } else {
-        serde_json::to_vec(&crate::rest::unauthorized_body(UNAUTHORIZED_MESSAGE))
+        unauthorized_status_body()
     }
     .unwrap_or_default();
     let mut response = Response::new(Body::from(body));

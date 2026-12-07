@@ -7,7 +7,7 @@
 //! a person's included), and the chain is folded once, in order, over the messages **as stored**
 //! (with the signature just set). A person's message is chained, never signed.
 //!
-//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+//! [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 
 use std::collections::BTreeMap;
 
@@ -51,7 +51,9 @@ fn needs_signature(message: &Message) -> bool {
         Message::Assistant { extra_content, .. } | Message::Tool { extra_content, .. } => {
             extra_content
         }
-        Message::User { .. } => return false,
+        Message::User { .. } | Message::ToolsAdded { .. } | Message::WordsAdded { .. } => {
+            return false;
+        }
     };
     !extra
         .as_ref()

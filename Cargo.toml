@@ -5,7 +5,7 @@ resolver = "3"
 members = ["crates/*", "bin/*"]
 
 [workspace.package]
-version = "0.7.0" # x-release-please-version
+version = "0.23.1" # x-release-please-version
 edition = "2024"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/vymalo/another-adam-rs"
@@ -16,58 +16,78 @@ unwrap_used = "warn"
 expect_used = "warn"
 
 [workspace.dependencies]
-adam = { path = "crates/adam", version = "0.7.0" } # x-release-please-version
-adam-a2a = { path = "crates/adam-a2a", version = "0.7.0" } # x-release-please-version
-adam-a2a-runtime = { path = "crates/adam-a2a-runtime", version = "0.7.0" } # x-release-please-version
-adam-acp = { path = "crates/adam-acp", version = "0.7.0" } # x-release-please-version
-adam-admission-local = { path = "crates/adam-admission-local", version = "0.7.0" } # x-release-please-version
-adam-admission-testkit = { path = "crates/adam-admission-testkit", version = "0.7.0" } # x-release-please-version
-adam-assembly = { path = "crates/adam-assembly", version = "0.7.0" } # x-release-please-version
-adam-budget = { path = "crates/adam-budget", version = "0.7.0" } # x-release-please-version
-adam-agent-fs = { path = "crates/adam-agent-fs", version = "0.7.0" } # x-release-please-version
-adam-code-tools = { path = "crates/adam-code-tools", version = "0.7.0" } # x-release-please-version
-adam-code-tools-testkit = { path = "crates/adam-code-tools-testkit", version = "0.7.0" } # x-release-please-version
-adam-confine = { path = "crates/adam-confine", version = "0.7.0" } # x-release-please-version
-adam-confine-testkit = { path = "crates/adam-confine-testkit", version = "0.7.0" } # x-release-please-version
-adam-core = { path = "crates/adam-core", version = "0.7.0" } # x-release-please-version
-adam-device-state = { path = "crates/adam-device-state", version = "0.7.0" } # x-release-please-version
-adam-device-state-testkit = { path = "crates/adam-device-state-testkit", version = "0.7.0" } # x-release-please-version
-adam-env-kubernetes = { path = "crates/adam-env-kubernetes", version = "0.7.0" } # x-release-please-version
-adam-error = { path = "crates/adam-error", version = "0.7.0" } # x-release-please-version
-adam-export = { path = "crates/adam-export", version = "0.7.0" } # x-release-please-version
-adam-export-testkit = { path = "crates/adam-export-testkit", version = "0.7.0" } # x-release-please-version
-adam-git-sandbox = { path = "crates/adam-git-sandbox", version = "0.7.0", default-features = false } # x-release-please-version
-adam-hook-exec = { path = "crates/adam-hook-exec", version = "0.7.0" } # x-release-please-version
-adam-host = { path = "crates/adam-host", version = "0.7.0" } # x-release-please-version
-adam-llm-agent = { path = "crates/adam-llm-agent", version = "0.7.0" } # x-release-please-version
-adam-macros = { path = "crates/adam-macros", version = "0.7.0" } # x-release-please-version
-adam-mcp = { path = "crates/adam-mcp", version = "0.7.0" } # x-release-please-version
-adam-mcp-testkit = { path = "crates/adam-mcp-testkit", version = "0.7.0" } # x-release-please-version
-adam-memory = { path = "crates/adam-memory", version = "0.7.0" } # x-release-please-version
-adam-memory-redis = { path = "crates/adam-memory-redis", version = "0.7.0" } # x-release-please-version
-adam-memory-testkit = { path = "crates/adam-memory-testkit", version = "0.7.0" } # x-release-please-version
-adam-model = { path = "crates/adam-model", version = "0.7.0" } # x-release-please-version
-adam-model-oauth = { path = "crates/adam-model-oauth", version = "0.7.0", default-features = false } # x-release-please-version
-adam-model-openai = { path = "crates/adam-model-openai", version = "0.7.0", default-features = false } # x-release-please-version
-adam-notify-postgres = { path = "crates/adam-notify-postgres", version = "0.7.0" } # x-release-please-version
-adam-notify-testkit = { path = "crates/adam-notify-testkit", version = "0.7.0" } # x-release-please-version
+adam = { path = "crates/adam", version = "0.23.1", default-features = false } # x-release-please-version
+adam-a2a = { path = "crates/adam-a2a", version = "0.23.1", default-features = false } # x-release-please-version
+adam-a2a-runtime = { path = "crates/adam-a2a-runtime", version = "0.23.1", default-features = false } # x-release-please-version
+adam-acp = { path = "crates/adam-acp", version = "0.23.1" } # x-release-please-version
+adam-admission-local = { path = "crates/adam-admission-local", version = "0.23.1" } # x-release-please-version
+adam-admission-testkit = { path = "crates/adam-admission-testkit", version = "0.23.1" } # x-release-please-version
+adam-agent-fixture = { path = "crates/adam-agent-fixture" }
+adam-assembly = { path = "crates/adam-assembly", version = "0.23.1", default-features = false } # x-release-please-version
+adam-budget = { path = "crates/adam-budget", version = "0.23.1" } # x-release-please-version
+adam-cell = { path = "crates/adam-cell", version = "0.23.1" } # x-release-please-version
+adam-agent-fs = { path = "crates/adam-agent-fs", version = "0.23.1" } # x-release-please-version
+adam-coder = { path = "crates/adam-coder", version = "0.23.1" } # x-release-please-version
+adam-code-tools = { path = "crates/adam-code-tools", version = "0.23.1", default-features = false } # x-release-please-version
+adam-code-tools-testkit = { path = "crates/adam-code-tools-testkit", version = "0.23.1" } # x-release-please-version
+adam-config = { path = "crates/adam-config", version = "0.23.1" } # x-release-please-version
+adam-confine = { path = "crates/adam-confine", version = "0.23.1" } # x-release-please-version
+adam-confine-testkit = { path = "crates/adam-confine-testkit", version = "0.23.1" } # x-release-please-version
+adam-core = { path = "crates/adam-core", version = "0.23.1" } # x-release-please-version
+adam-device-state = { path = "crates/adam-device-state", version = "0.23.1" } # x-release-please-version
+adam-device-state-testkit = { path = "crates/adam-device-state-testkit", version = "0.23.1" } # x-release-please-version
+adam-env-kubernetes = { path = "crates/adam-env-kubernetes", version = "0.23.1" } # x-release-please-version
+adam-error = { path = "crates/adam-error", version = "0.23.1" } # x-release-please-version
+adam-export = { path = "crates/adam-export", version = "0.23.1" } # x-release-please-version
+adam-export-testkit = { path = "crates/adam-export-testkit", version = "0.23.1" } # x-release-please-version
+adam-git-sandbox = { path = "crates/adam-git-sandbox", version = "0.23.1", default-features = false } # x-release-please-version
+adam-hook-exec = { path = "crates/adam-hook-exec", version = "0.23.1" } # x-release-please-version
+adam-host = { path = "crates/adam-host", version = "0.23.1" } # x-release-please-version
+adam-llm-agent = { path = "crates/adam-llm-agent", version = "0.23.1" } # x-release-please-version
+adam-macros = { path = "crates/adam-macros", version = "0.23.1" } # x-release-please-version
+adam-mcp = { path = "crates/adam-mcp", version = "0.23.1" } # x-release-please-version
+adam-mcp-testkit = { path = "crates/adam-mcp-testkit", version = "0.23.1" } # x-release-please-version
+adam-memory = { path = "crates/adam-memory", version = "0.23.1" } # x-release-please-version
+adam-memory-a2a = { path = "crates/adam-memory-a2a", version = "0.23.1" } # x-release-please-version
+adam-memory-redis = { path = "crates/adam-memory-redis", version = "0.23.1" } # x-release-please-version
+adam-memory-testkit = { path = "crates/adam-memory-testkit", version = "0.23.1" } # x-release-please-version
+adam-model = { path = "crates/adam-model", version = "0.23.1" } # x-release-please-version
+adam-model-anthropic = { path = "crates/adam-model-anthropic", version = "0.23.1", default-features = false } # x-release-please-version
+adam-model-http = { path = "crates/adam-model-http", version = "0.23.1", default-features = false } # x-release-please-version
+adam-model-oauth = { path = "crates/adam-model-oauth", version = "0.23.1", default-features = false } # x-release-please-version
+adam-model-openai = { path = "crates/adam-model-openai", version = "0.23.1", default-features = false } # x-release-please-version
+adam-model-responses = { path = "crates/adam-model-responses", version = "0.23.1", default-features = false } # x-release-please-version
+adam-notify-postgres = { path = "crates/adam-notify-postgres", version = "0.23.1" } # x-release-please-version
+adam-model-testkit = { path = "crates/adam-model-testkit", version = "0.23.1" } # x-release-please-version
+adam-notify-testkit = { path = "crates/adam-notify-testkit", version = "0.23.1" } # x-release-please-version
 # The layer links a TLS provider only where a binary exports: a library that depends on it must not
 # put aws-lc-rs into an embedding host's graph (tools/tls-provider/check.sh, ANR-118). With no
 # feature the crate is its label sets alone; a binary that exports names `sdk` (plain `http`) or
 # `aws-lc` (`https` too).
-adam-otel = { path = "crates/adam-otel", version = "0.7.0", default-features = false } # x-release-please-version
-adam-plugin = { path = "crates/adam-plugin", version = "0.7.0" } # x-release-please-version
-adam-plugin-testkit = { path = "crates/adam-plugin-testkit", version = "0.7.0" } # x-release-please-version
-adam-postgres = { path = "crates/adam-postgres", version = "0.7.0" } # x-release-please-version
-adam-run-cert-broker = { path = "crates/adam-run-cert-broker", version = "0.7.0" } # x-release-please-version
-adam-runtime = { path = "crates/adam-runtime", version = "0.7.0" } # x-release-please-version
-adam-service = { path = "crates/adam-service", version = "0.7.0" } # x-release-please-version
-adam-store-mongodb = { path = "crates/adam-store-mongodb", version = "0.7.0" } # x-release-please-version
-adam-store-postgres = { path = "crates/adam-store-postgres", version = "0.7.0" } # x-release-please-version
-adam-store-sqlite = { path = "crates/adam-store-sqlite", version = "0.7.0" } # x-release-please-version
-adam-store-testkit = { path = "crates/adam-store-testkit", version = "0.7.0" } # x-release-please-version
-adam-ui = { path = "crates/adam-ui", version = "0.7.0" } # x-release-please-version
-adam-workspace = { path = "crates/adam-workspace", version = "0.7.0" } # x-release-please-version
+adam-otel = { path = "crates/adam-otel", version = "0.23.1", default-features = false } # x-release-please-version
+adam-plugin = { path = "crates/adam-plugin", version = "0.23.1" } # x-release-please-version
+adam-plugin-testkit = { path = "crates/adam-plugin-testkit", version = "0.23.1" } # x-release-please-version
+adam-postgres = { path = "crates/adam-postgres", version = "0.23.1" } # x-release-please-version
+adam-questions = { path = "crates/adam-questions", version = "0.23.1" } # x-release-please-version
+adam-runtime = { path = "crates/adam-runtime", version = "0.23.1" } # x-release-please-version
+adam-schedule = { path = "crates/adam-schedule", version = "0.23.1" } # x-release-please-version
+adam-service = { path = "crates/adam-service", version = "0.23.1" } # x-release-please-version
+adam-store-mongodb = { path = "crates/adam-store-mongodb", version = "0.23.1" } # x-release-please-version
+adam-store-postgres = { path = "crates/adam-store-postgres", version = "0.23.1" } # x-release-please-version
+adam-store-sqlite = { path = "crates/adam-store-sqlite", version = "0.23.1" } # x-release-please-version
+adam-store-testkit = { path = "crates/adam-store-testkit", version = "0.23.1" } # x-release-please-version
+adam-ui = { path = "crates/adam-ui", version = "0.23.1", default-features = false } # x-release-please-version
+adam-workspace = { path = "crates/adam-workspace", version = "0.23.1", default-features = false } # x-release-please-version
+
+# The public stream repository (ADR 0109): the codec of a signed request, the workload's own signing leaf and the check of
+# a signed request (ADR 0108). One revision for all three, so one copy of each is in the graph. Pinned to the merge commit of
+# vaam-apps/adam-stream#12 (the Redis store behind the `redis` feature of `adam-request-verify`).
+adam-cose-stream = { version = "2.0.0", git = "https://github.com/vaam-apps/adam-stream", rev = "f16ee7301601b5587bf019b3f5e2d0fd150b7d6b" }
+adam-leaf = { version = "0.1.0", git = "https://github.com/vaam-apps/adam-stream", rev = "f16ee7301601b5587bf019b3f5e2d0fd150b7d6b" }
+adam-request-verify = { version = "0.1.0", git = "https://github.com/vaam-apps/adam-stream", rev = "f16ee7301601b5587bf019b3f5e2d0fd150b7d6b", default-features = false }
+# CrateStack (ADR 0108): the procedures-only facade, the schema's generated server and client. An exact version, as the
+# orchestrator and the model gateway pin theirs.
+cratestack = { package = "cratestack-api", version = "=0.23.1" }
 
 a2a-client-lf = "0.2"
 a2a-lf = "0.3"
@@ -85,14 +105,19 @@ axum = "0.8"
 base64 = "0.22"
 # A model request body sent twice (a retry after a 401, ADR 0058) without a copy; already in the tree under reqwest.
 bytes = "1"
+# The signed wire's refusal is CBOR (adam-model-http reads its code); already in the tree under adam-cose-stream.
+ciborium = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", default-features = false, features = ["std", "derive"] }
 # The turn signature of ADR 0068 (adam-core): pure Rust, so the engine's tree, which may hold no C crypto
 # (`aws-lc-rs` and `ring` are forbidden there, tools/embedded-deps/check.sh), signs and verifies too.
 # `fast`: the precomputed tables; `zeroize`: the private key is wiped on drop; `alloc` and `pkcs8`:
 # the SPKI of a run key's CSR (ADR 0086), which x509-cert reads through the same `spki` 0.8 types.
+deadpool-postgres = "0.14"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast", "zeroize", "pkcs8", "alloc"] }
 futures = "0.3"
+# The type of an SSE event in `adam-mcp`'s signing client (rmcp's own dependency, so no new crate in the tree).
+sse-stream = "0.2"
 # The seed of an ephemeral turn key (adam-core, ADR 0068): already in the tree under uuid.
 getrandom = "0.4"
 # `find_files` (adam-coder): a glob compiled to the same linear-time regex engine.
@@ -119,6 +144,7 @@ memchr = "2"
 # The global allocator of the image's six binaries (ADR 0053 decision 11): musl's own is slow under
 # many threads. The crate compiles mimalloc's C sources with `cc`, so a musl build needs `musl-gcc`.
 mimalloc = "0.1"
+mongodb = "3.9"
 notify = "8"
 # The OTel layer of ADR 0075 (adam-otel): the SDK, the tracing bridge and the OTLP/HTTP exporter.
 # The exporter's HTTP client is the workspace `reqwest` below (`reqwest-client`, never
@@ -127,23 +153,30 @@ notify = "8"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "logs", "internal-logs"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "internal-logs", "experimental_trace_batch_span_processor_with_async_runtime", "experimental_metrics_periodicreader_with_async_runtime", "experimental_logs_batch_log_processor_with_async_runtime", "rt-tokio"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-client", "trace", "metrics", "logs", "internal-logs"] }
+percent-encoding = "2"
 proc-macro2 = "1"
 proptest = "1"
 quote = "1"
-# The Redis L2 memory adapter (adam-memory-redis): client only. `tls-rustls-webpki-roots` lets a
-# deployment reach `rediss://` through bundled roots; the defaults (acl, streams, geospatial,
-# script, num-bigint) are command sets nothing here uses.
-redis = { version = "1.8", default-features = false, features = ["tls-rustls-webpki-roots"] }
+# The Redis L2 memory adapter (adam-memory-redis): the async client (`tokio-rustls-comp`: the port is
+# async, ADR 0093). `tls-rustls-webpki-roots` lets a
+# deployment reach `rediss://` through bundled roots; `script` is `EVALSHA` with the `NOSCRIPT` fallback
+# (ADR 0094 D1); the other defaults (acl, streams, geospatial, num-bigint) are command sets nothing
+# here uses.
+redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp", "tls-rustls-webpki-roots", "script"] }
 # Client only, and only the transports adam-mcp uses; the crate picks its own features.
 rmcp = { version = "3.9", default-features = false }
 # `search_files` (adam-coder): a linear-time engine, with no backtracking and a size limit.
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "stream", "json", "query"] }
-# The SQLite store (adam-store-sqlite): bundled SQLite, on the minor cratestack-rusqlite uses
-# (0.41.1), so an application that links both has one libsqlite3-sys (ADR 0053 decision 2).
-rusqlite = { version = "0.41.1", default-features = false, features = ["bundled"] }
+# The SQLite store (adam-store-sqlite): bundled SQLite. A range, so an application that links the store beside another
+# crate's `rusqlite` (cratestack-rusqlite on 0.41, Servo on 0.38) has one libsqlite3-sys: Cargo picks the minor the
+# application accepts (ADR 0053 decision 2, amended 2026-12-01). This repository's lock stays on 0.41.1.
+rusqlite = { version = ">=0.38, <0.42", default-features = false, features = ["bundled", "cache", "trace"] }
 # The process-wide TLS provider (adam-env-kubernetes): kube builds its TLS configuration with it, and a binary whose tree enables both providers
 # (the coder's does) has to name one. Already in the tree under rustls.
+# The tests of the leaf (adam-service) make a key and a certificate; already in the tree under adam-leaf.
+ring = "0.17"
+rustix = { version = "1", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["std"] }
 # Reads the PEM of a GitHub App's private key (adam-workspace): already in the tree under rustls.
 rustls-pki-types = "1"
@@ -160,8 +193,12 @@ subtle = "2"
 syn = { version = "3", default-features = false, features = ["full", "parsing", "printing", "proc-macro", "clone-impls"] }
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = { version = "0.14", default-features = false }
 tokio-stream = "0.1"
+# Parses `budgets.toml` of the performance gate (adam-store-postgres tests, ADR 0095): already in the tree under trybuild.
+toml = "1"
 tokio-util = { version = "0.7", features = ["compat"] }
 tower-test = "0.4"
 trybuild = "1"
@@ -174,6 +211,7 @@ url = "2"
 # `utoipa-swagger-ui-vendored` crate, so the build downloads nothing; `minified`: no source maps.
 utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["vendored", "minified"] }
 uuid = { version = "1", features = ["v4", "v7", "serde"] }
+webpki-roots = "1"
 wiremock = "0.6"
 # The run's certificate (ADR 0086, adam-core): a PKCS#10 CSR built and a leaf certificate read as DER,
 # signed with the `ed25519-dalek` the workspace already carries. Pure Rust (RFC 5280's types over
@@ -181,6 +219,15 @@ wiremock = "0.6"
 # (tools/embedded-deps/check.sh); it signs through `signature`'s traits, which `ed25519-dalek`
 # implements, so no second crypto provider arrives.
 x509-cert = { version = "0.3", default-features = false, features = ["std", "builder"] }
+
+# A development build carries line tables for this workspace and no debug info for a dependency: a
+# backtrace keeps its file and line in adam's own frames, and `target/` — the largest thing a build
+# host holds — is a fraction of what full debug info makes it (ANR-1669).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # The shipped binaries: `docker/coder/Dockerfile` builds them with `cargo build --release`, so this
 # profile is what the image carries. `codegen-units = 1` and `strip = "symbols"` take the coder binary

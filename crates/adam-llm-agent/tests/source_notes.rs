@@ -7,7 +7,9 @@
 //! What these assert is recorded: the run's events, state and output, and what the model was sent.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::sync::{Arc, Mutex};
+use adam_cell::Cell;
+
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -133,11 +135,11 @@ async fn conversation(rt: &Runtime, view: &RunView) -> Conversation {
 /// A source with two tools: `relay__search`, whose system reports its own steps and may take 125 s,
 /// and `plain`, which says nothing. It records the notes and the call ids its calls were given.
 struct Relay {
-    calls: Arc<Mutex<Vec<Seen>>>,
+    calls: Arc<Cell<Vec<Seen>>>,
     instructions: Option<String>,
     /// When set, the first call of `relay__search` makes the next journal write fail before it
     /// reaches the store: the step that records the call is lost, so it runs again.
-    arm: Mutex<Option<Arc<FaultyStore>>>,
+    arm: Cell<Option<Arc<FaultyStore>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -149,13 +151,13 @@ struct Seen {
 }
 
 impl Relay {
-    fn new() -> (Self, Arc<Mutex<Vec<Seen>>>) {
-        let calls = Arc::new(Mutex::new(Vec::new()));
+    fn new() -> (Self, Arc<Cell<Vec<Seen>>>) {
+        let calls = Arc::new(Cell::new(Vec::new()));
         (
             Self {
                 calls: calls.clone(),
                 instructions: None,
-                arm: Mutex::new(None),
+                arm: Cell::new(None),
             },
             calls,
         )
@@ -193,14 +195,16 @@ impl ToolSource for Relay {
         if name != "relay__search" && name != "plain" {
             return None;
         }
-        self.calls.lock().unwrap().push(Seen {
-            tool: name.to_owned(),
-            call_id: ctx.call_id().to_owned(),
-            run: ctx.run_id(),
-            note: ctx.note().cloned(),
+        self.calls.with(|state| {
+            state.push(Seen {
+                tool: name.to_owned(),
+                call_id: ctx.call_id().to_owned(),
+                run: ctx.run_id(),
+                note: ctx.note().cloned(),
+            })
         });
         if name == "relay__search"
-            && let Some(faulty) = self.arm.lock().unwrap().take()
+            && let Some(faulty) = self.arm.with(|state| state.take())
         {
             faulty.fail(Method::JournalPut, 1);
         }
@@ -237,7 +241,7 @@ async fn a_tool_whose_system_reports_its_steps_gets_none_of_the_agents_and_the_o
     assert_eq!(view.output.expect("output")["text"], "done");
 
     // The call of the relayed tool was given what its listing said; the other, nothing.
-    let seen = seen.lock().unwrap().clone();
+    let seen = seen.get();
     assert_eq!(
         seen[0].note,
         Some(
@@ -294,7 +298,7 @@ async fn an_agents_own_tool_wins_the_name_and_keeps_its_step() {
         ],
         "the call is the agent's own tool's: it reports its step"
     );
-    assert!(seen.lock().unwrap().is_empty());
+    assert!(seen.read(|state| state.is_empty()));
 }
 
 /// A source's tool with a title in its note is drawn under that title, from the first report to the
@@ -387,7 +391,7 @@ async fn a_retried_step_sees_the_same_run_and_call_id_and_the_same_note() {
     let faulty = Arc::new(FaultyStore::new(Arc::new(MemoryStore::new())));
     let rig = Rig::with_store(faulty.clone());
     let (source, seen) = Relay::new();
-    *source.arm.lock().unwrap() = Some(faulty.clone());
+    source.arm.set(Some(faulty.clone()));
     let agent = rig.agent().tool_source(source).build();
     rig.mock
         .push_tool_calls(vec![call("c1", "relay__search", json!({}))])
@@ -399,7 +403,7 @@ async fn a_retried_step_sees_the_same_run_and_call_id_and_the_same_note() {
         1,
         "the write was lost once"
     );
-    let seen = seen.lock().unwrap().clone();
+    let seen = seen.get();
     assert_eq!(
         seen.len(),
         2,

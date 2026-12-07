@@ -25,7 +25,7 @@ pub(crate) struct Envelope {
     /// `0` for a run stored before the field existed, and for an agent that never bumps it: a
     /// stored envelope without the field decodes as `0`, so an old run reads as the oldest epoch.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     /// [`Agent::replay_epoch`]: crate::Agent::replay_epoch
     #[serde(default, skip_serializing_if = "is_zero")]
     pub epoch: u32,
@@ -93,7 +93,7 @@ pub(crate) struct Envelope {
     /// The runtime's signature of this document ([ADR 0068] decision 4, `crate::seal`): present
     /// only when the runtime has turn keys. It is not a member of what it signs.
     ///
-    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+    /// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
 }
@@ -130,7 +130,7 @@ impl Envelope {
 
     /// Record the journal epoch the run starts on ([ADR 0076]), as its agent declares it.
     ///
-    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+    /// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
     pub fn with_epoch(mut self, epoch: u32) -> Self {
         self.epoch = epoch;
         self
@@ -401,7 +401,7 @@ mod tests {
 
 /// The journal epoch of a run ([ADR 0076]): written once at start, read by every worker.
 ///
-/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
+/// [ADR 0076]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0076-a-run-records-the-journal-epoch-it-started-on.md
 #[cfg(test)]
 mod epoch_tests {
     use super::Envelope;

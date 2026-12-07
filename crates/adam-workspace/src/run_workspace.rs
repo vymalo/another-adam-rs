@@ -11,7 +11,7 @@
 //!   repository by [`copy_into`], and its history stays here.
 //!
 //! The layout, the locks and the lifecycle are in the [`Workspaces`] documentation and in the
-//! crate README; the decision is [ADR 0008](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0008-a-workspace-holds-several-repositories.md).
+//! crate README; the decision is [ADR 0008](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0008-a-workspace-holds-several-repositories.md).
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};

@@ -6,9 +6,10 @@
 //! Nothing sleeps for a fixed time: the 60 s wait timer is moved with a `ManualClock`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::Cell;
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, MemoryStore, RunId, RunStatus};
@@ -46,10 +47,10 @@ fn uniq(prefix: &str) -> String {
 }
 
 /// What the "remote system" answers to each look, in order; the last answer repeats.
-type Script = Arc<Mutex<VecDeque<Result<RemotePoll, ToolError>>>>;
+type Script = Arc<Cell<VecDeque<Result<RemotePoll, ToolError>>>>;
 
 fn script(answers: Vec<Result<RemotePoll, ToolError>>) -> Script {
-    Arc::new(Mutex::new(answers.into()))
+    Arc::new(Cell::new(answers.into()))
 }
 
 /// A tool that "starts a task" (counting the starts) and waits for it.
@@ -100,12 +101,13 @@ impl Tool for RemoteTool {
         }
         assert!(task.starts_with("task-of-"), "{task}");
         self.polls.fetch_add(1, SeqCst);
-        let mut answers = self.answers.lock().unwrap();
-        if answers.len() > 1 {
-            answers.pop_front().unwrap()
-        } else {
-            answers.front().cloned().expect("an answer")
-        }
+        self.answers.with(|answers| {
+            if answers.len() > 1 {
+                answers.pop_front().unwrap()
+            } else {
+                answers.front().cloned().expect("an answer")
+            }
+        })
     }
 }
 
@@ -564,6 +566,8 @@ async fn the_default_poll_refuses_and_a_user_message_queues_behind_the_result() 
                 Message::User { .. } => "user",
                 Message::Assistant { .. } => "assistant",
                 Message::Tool { .. } => "tool",
+                Message::WordsAdded { .. } => "words_added",
+                Message::ToolsAdded { .. } => "tools_added",
             })
             .collect();
         assert_eq!(

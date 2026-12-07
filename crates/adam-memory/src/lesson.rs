@@ -377,37 +377,62 @@ pub fn prepare(
     })
 }
 
-fn root_cause(raw: &str, settings: &LessonSettings) -> MemoryResult<String> {
+/// A root cause: non-empty, scrubbed, address-checked and bounded by characters. Shared with the
+/// evidence rules, which are a lesson's.
+pub(crate) fn root_cause_text(
+    raw: &str,
+    scrubber: &Scrubber,
+    max_chars: usize,
+) -> MemoryResult<String> {
     if raw.trim().is_empty() {
         return Err(MemoryError::EmptyField {
             field: "root cause",
         });
     }
-    let clean = scrub_text("root cause", raw, &settings.scrubber, true)?;
+    let clean = scrub_text("root cause", raw, scrubber, true)?;
     let chars = clean.chars().count();
-    if chars > settings.limits.root_cause_chars {
+    if chars > max_chars {
         return Err(MemoryError::TooManyChars {
             field: "root cause",
             chars,
-            limit: settings.limits.root_cause_chars,
+            limit: max_chars,
         });
     }
     Ok(clean)
 }
 
-/// A lesson's own text: scrubbed, address-checked and bounded by bytes.
+fn root_cause(raw: &str, settings: &LessonSettings) -> MemoryResult<String> {
+    root_cause_text(raw, &settings.scrubber, settings.limits.root_cause_chars)
+}
+
+/// A lesson's own text: scrubbed, address-checked and bounded by bytes. Shared with the evidence
+/// rules.
+pub(crate) fn body_text(
+    field: &'static str,
+    raw: &str,
+    scrubber: &Scrubber,
+    max_bytes: usize,
+) -> MemoryResult<String> {
+    let clean = scrub_text(field, raw, scrubber, true)?;
+    bytes(field, clean, max_bytes)
+}
+
 fn text(field: &'static str, raw: &str, settings: &LessonSettings) -> MemoryResult<String> {
-    let clean = scrub_text(field, raw, &settings.scrubber, true)?;
-    bytes(field, clean, settings.limits.field_bytes)
+    body_text(field, raw, &settings.scrubber, settings.limits.field_bytes)
 }
 
 /// The audience: validated and bounded, never scrubbed. It must not be scrubbed, because `recall`
 /// and `retire` look the stored audience up by the same text; a scrub would make the lookup miss.
 fn key(field: &'static str, raw: &str, settings: &LessonSettings) -> MemoryResult<String> {
+    key_text(field, raw, settings.limits.field_bytes)
+}
+
+/// A key: non-empty and bounded, never scrubbed. Shared with the evidence rules.
+pub(crate) fn key_text(field: &'static str, raw: &str, max_bytes: usize) -> MemoryResult<String> {
     if raw.trim().is_empty() {
         return Err(MemoryError::EmptyField { field });
     }
-    bytes(field, raw.to_owned(), settings.limits.field_bytes)
+    bytes(field, raw.to_owned(), max_bytes)
 }
 
 /// A provenance label: scrubbed and bounded, with the marker check, and no address check (a label

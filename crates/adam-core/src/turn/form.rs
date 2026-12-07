@@ -1,7 +1,5 @@
-//! The form of a signature: a compact JWS, its payload detached (RFC 7515 appendix F,
-//! `BASE64URL(header)..BASE64URL(signature)`) for what adam keeps, or attached
-//! (`BASE64URL(header).BASE64URL(payload).BASE64URL(signature)`) for a model request, whose
-//! verifier cannot rebuild the payload ([`SignatureType::Request`]).
+//! The form of a history signature: a compact JWS, its payload detached (RFC 7515 appendix F,
+//! `BASE64URL(header)..BASE64URL(signature)`). adam signs no model request (ADR 0104).
 
 use adam_error::{Classify, ErrorClass};
 use base64::Engine as _;
@@ -20,18 +18,18 @@ pub const MAX_SIGNATURE_LEN: usize = 16 * 1024;
 ///
 /// Closed on purpose: each is its own payload.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SignatureType {
     /// An assistant or tool message at its place in a run (`adam-turn/v1`, [`turn_payload`](super::turn_payload)).
     Turn,
-    /// A run's head (`adam-head/v1`; its payload is slice T3's).
+    /// A run's head (`adam-head/v1`; its payload is [`head_payload`](super::head_payload)).
     Head,
-    /// A journal entry (`adam-step/v1`; its payload is slice T3's).
+    /// A journal entry (`adam-step/v1`, [`step_payload`](super::step_payload)).
     Step,
-    /// One model request as adam sends it (`adam-request/v1`, [`request_payload`](super::request_payload)):
-    /// the payload is **attached** ([`sign_attached`]), never kept, and a history signature never
-    /// verifies as one ([ADR 0068], *Amended 2026-11-25 (the request signature)*).
+    /// One model request as adam sends it (`adam-request/v1`): kept for adam's bookkeeping, not
+    /// the wire. adam signs no model request (ADR 0104), so a history signature made as this type
+    /// is never a request signature.
     Request,
 }
 
@@ -84,25 +82,6 @@ pub async fn sign_detached(
     Ok(format!("{protected}..{signature}"))
 }
 
-/// Sign `payload` as `typ` with the current key of `keys`, the payload **attached**:
-/// `BASE64URL(header).BASE64URL(payload).BASE64URL(signature)`. The header and the signing input
-/// are byte for byte those of [`sign_detached`]; only the middle segment differs.
-///
-/// # Errors
-///
-/// [`TurnKeyError`] from the keys.
-pub async fn sign_attached(
-    keys: &(impl TurnKeys + ?Sized),
-    typ: SignatureType,
-    payload: &[u8],
-) -> Result<String, TurnKeyError> {
-    let (protected, signature) = sign_compact(keys, typ, payload).await?;
-    Ok(format!(
-        "{protected}.{}.{signature}",
-        URL_SAFE_NO_PAD.encode(payload)
-    ))
-}
-
 /// The protected header and the signature, each base64url, of `payload` signed as `typ`.
 async fn sign_compact(
     keys: &(impl TurnKeys + ?Sized),
@@ -143,44 +122,6 @@ pub fn verify_detached(
         return Err(TurnSignatureError::Malformed);
     };
     verify_compact(set, typ, protected, payload, signature)
-}
-
-/// Verify that `jws` is an attached signature as `typ` by a key of `set` ([`sign_attached`]): the
-/// id of the key that made it and the payload it carries. What the payload says is the caller's to
-/// check ([`verify_request`](super::verify_request) for a request).
-///
-/// Fails closed as [`verify_detached`] does, and on an empty or detached payload.
-///
-/// # Errors
-///
-/// [`TurnSignatureError`], all of class `Corrupt`.
-pub fn verify_attached(
-    set: &KeySet,
-    typ: SignatureType,
-    jws: &str,
-) -> Result<(KeyId, Vec<u8>), TurnSignatureError> {
-    if jws.len() > MAX_SIGNATURE_LEN {
-        return Err(TurnSignatureError::TooLong);
-    }
-    let mut parts = jws.split('.');
-    let (Some(protected), Some(encoded), Some(signature), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(TurnSignatureError::Malformed);
-    };
-    if encoded.is_empty() {
-        return Err(TurnSignatureError::Malformed);
-    }
-    let payload = URL_SAFE_NO_PAD
-        .decode(encoded)
-        .map_err(|_| TurnSignatureError::Malformed)?;
-    // One encoding only: the segment must be the payload's own base64url, so the bytes signed
-    // (`header.segment`) are the bytes the payload re-encodes to.
-    if URL_SAFE_NO_PAD.encode(&payload) != encoded {
-        return Err(TurnSignatureError::Malformed);
-    }
-    let kid = verify_compact(set, typ, protected, &payload, signature)?;
-    Ok((kid, payload))
 }
 
 fn verify_compact(
@@ -257,7 +198,7 @@ fn read_x5c(x5c: &Value) -> Result<CertificateChain, TurnSignatureError> {
 /// history that does not verify was not made by adam, or was changed ([ADR 0068] decision 6). It
 /// names the key by its id, never by its bytes, and holds nothing of the signed content.
 ///
-/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0068-adam-signs-its-own-history.md
+/// [ADR 0068]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0068-adam-signs-its-own-history.md
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TurnSignatureError {
@@ -267,8 +208,9 @@ pub enum TurnSignatureError {
     /// The signature is longer than [`MAX_SIGNATURE_LEN`]; it was not read.
     #[error("turn signature: longer than {MAX_SIGNATURE_LEN} bytes")]
     TooLong,
-    /// It is not the form adam writes.
-    #[error("turn signature: not a detached EdDSA JWS of the form adam writes")]
+    /// It is not the form adam writes: a detached EdDSA JWS for a history, a detached
+    /// `COSE_Sign1` for a model request.
+    #[error("turn signature: not of the form adam writes")]
     Malformed,
     /// It was made for another payload type (a head's signature on a turn).
     #[error("turn signature: made for another type of payload")]
@@ -290,13 +232,6 @@ pub enum TurnSignatureError {
     Invalid {
         /// The key the signature names.
         kid: KeyId,
-    },
-    /// A request signature verifies, and covers another request: the member named differs from
-    /// the request it came with (`run`, `method`, `path`, `body_sha256`, `prompt_jti`).
-    #[error("turn signature: its `{member}` is not the request's")]
-    Mismatch {
-        /// The payload member that differs. Never its value.
-        member: &'static str,
     },
     /// A request signature verifies, and its `iat` is outside the window.
     #[error("turn signature: its `iat` is outside the window")]

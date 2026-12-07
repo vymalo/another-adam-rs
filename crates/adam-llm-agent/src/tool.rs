@@ -1,7 +1,8 @@
 //! The [`Tool`] trait and the values that flow through it.
 
+use adam_cell::Cell;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use adam_core::RunId;
@@ -154,7 +155,7 @@ pub trait Tool: Send + Sync + 'static {
     /// [`ToolSet::wrap`](crate::ToolSet::wrap)) must forward it, as it forwards
     /// [`time_limit`](Self::time_limit).
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     fn retry_policy(&self) -> Option<RetryPolicy> {
         None
     }
@@ -499,7 +500,7 @@ pub struct ToolOutput {
     /// them, so a call of a segment of several that reports rounds is answered with an error that
     /// tells the model to call the tool alone.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reported: Vec<adam_core::RunId>,
     /// The result is **pinned**: a compaction that drops it from the history copies it into the
@@ -732,7 +733,7 @@ impl ToolOutput {
 }
 
 /// One decision a hook set made about a call, as the call's step records it
-/// ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
+/// ([ADR 0050](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0050-hooks-around-the-agent-loop-compiled-first-and-programs-second.md),
 /// decision 2).
 ///
 /// The point and the verdict are words, not closed enums, because the journal is read by whatever
@@ -831,6 +832,13 @@ pub struct HookedOutput {
     /// outside the crate names it (`approval: None`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<String>,
+    /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
+    /// step itself: a replay that finds the step recorded asks no hook again, and the loop
+    /// performs the action as its own journaled step after this one (`Compact` as the next
+    /// `compact:<n>:<turn>`, a declared action as `action:<turn>:<i>`). Absent when no hook asked
+    /// for one, and from a record written before H1d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<adam_plugin::HookAction>,
 }
 
 impl HookedOutput {
@@ -843,6 +851,7 @@ impl HookedOutput {
             args: None,
             events: Vec::new(),
             approval: None,
+            action: None,
         }
     }
 
@@ -860,6 +869,13 @@ impl HookedOutput {
             .find(|decision| decision.verdict == HookDecision::STOP)
             .map(|decision| decision.reason.as_deref().unwrap_or_default())
     }
+
+    /// The action a hook asked for (slice H1d), recorded in the step so a replay asks no hook
+    /// again. The loop performs it as its own journaled step after this one.
+    #[must_use]
+    pub fn action(&self) -> Option<&adam_plugin::HookAction> {
+        self.action.as_ref()
+    }
 }
 
 /// What the step that takes a person's message in records (`message.received`, ADR 0050 decision 9).
@@ -876,6 +892,12 @@ pub struct MessageDecision {
     /// `failed` hook (a hook that cannot decide never lets a message through).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hook: Option<HookDecision>,
+    /// The action a deciding hook asked for (ADR 0050, decision 11, slice H1d), recorded in the
+    /// step itself: a replay that finds the step recorded asks no hook again, and the loop
+    /// performs the action as its own journaled step after this one. Absent when no hook asked
+    /// for one, and from a record written before H1d.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<adam_plugin::HookAction>,
 }
 
 impl MessageDecision {
@@ -921,7 +943,7 @@ pub enum ToolError {
     /// `transient`. A build older than the one that wrote it cannot read the journal entry: roll a
     /// deployment forward, not back.
     ///
-    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0061-a-step-names-its-retry-policy.md
+    /// [ADR 0061]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0061-a-step-names-its-retry-policy.md
     #[error("retryable tool error: {message}")]
     Retryable {
         /// What happened.
@@ -990,7 +1012,7 @@ pub enum ToolError {
     /// session stands with [`Tool::poll_remote`], the session id as the `task`, in a journaled step,
     /// until the tool answers [`RemotePoll::Ready`] with the report.
     ///
-    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
+    /// [ADR 0045]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0045-a-subagent-can-run-in-the-background-as-a-session.md
     #[error("tool awaits session {session}")]
     AwaitSession {
         /// The session whose round is awaited: the run id of its first round.
@@ -1119,7 +1141,7 @@ pub struct ToolCtx {
     workspace_run: RunId,
     /// The run this run's model calls name (ADR 0067), handed to its children and its sessions.
     model_run: RunId,
-    /// The run's prompt statement and the person's envelope (ADR 0077), handed to its children and
+    /// The run's person envelope and its binding (ADR 0104), handed to its children and
     /// its sessions' rounds. Its `Debug` holds no value.
     prompt_statement: Option<adam_model::PromptStatement>,
     /// The step of the root run this run works under, when it is a child (see
@@ -1135,7 +1157,7 @@ pub struct ToolCtx {
     files_left: Arc<std::sync::atomic::AtomicU64>,
     /// What the call reported with [`report_sandbox`](Self::report_sandbox). Shared by the clones of
     /// the context, so a tool may hand one to a task it spawns.
-    sandbox: Arc<Mutex<SandboxUsage>>,
+    sandbox: Arc<Cell<SandboxUsage>>,
     /// The bytes the run may still keep in its own state ([`kept_left`](Self::kept_left)). Shared by
     /// the clones of the context and spent by whatever the call keeps there, an image included.
     kept_left: Arc<std::sync::atomic::AtomicUsize>,
@@ -1152,6 +1174,9 @@ pub struct ToolCtx {
     removed_tools: Arc<[String]>,
     /// The words the run was started with ([`task`](Self::task)).
     task: Option<Arc<str>>,
+    /// The skills the run's session lists ([`skills`](Self::skills)), when it narrowed the
+    /// catalog: a skills tool refuses one outside it (ADR 0054, slice 7).
+    skills: Option<Arc<[String]>>,
     /// What scrubs secrets out of a text ([`scrub`](Self::scrub)); `None` scrubs nothing.
     scrub: Option<Scrubber>,
     /// What the call needs to admit images ([`keep_image`](crate::keep_image)); `None` for a
@@ -1216,6 +1241,7 @@ impl ToolCtx {
             loaded: Arc::default(),
             removed_tools: Arc::default(),
             task: None,
+            skills: None,
             scrub: None,
             kept_left: Arc::default(),
             kept: Arc::default(),
@@ -1279,7 +1305,7 @@ impl ToolCtx {
     pub(crate) fn with_images(mut self, gate: ImageGate, scope: String, root_run: String) -> Self {
         let store = self.state::<ImageStore>().map(|s| (*s).clone());
         self.images = Some(Arc::new(ImagePolicy {
-            gate: std::sync::Mutex::new(gate),
+            gate: Cell::new(gate),
             store,
             scope,
             root_run,
@@ -1311,23 +1337,17 @@ impl ToolCtx {
     /// Whether the model of this run can see images at all: a tool that would read or fetch an
     /// image only to have it replaced by a line may say so instead, and not read it.
     pub fn sees_images(&self) -> bool {
-        self.images.as_ref().is_some_and(|p| {
-            p.gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .sees()
-        })
+        self.images
+            .as_ref()
+            .is_some_and(|p| p.gate.with(|state| state.sees()))
     }
 
     /// Whether the model sees images that come from `origin`: it sees them and the deployment
     /// sends that source.
     pub fn sees_images_from(&self, origin: adam_model::ImageOrigin) -> bool {
-        self.images.as_ref().is_some_and(|p| {
-            p.gate
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .sees_from(origin)
-        })
+        self.images
+            .as_ref()
+            .is_some_and(|p| p.gate.with(|state| state.sees_from(origin)))
     }
 
     pub(crate) fn image_policy(&self) -> Option<&ImagePolicy> {
@@ -1456,6 +1476,23 @@ impl ToolCtx {
     /// the first part of its first message, the same text at every call of the run.
     pub fn task(&self) -> Option<&str> {
         self.task.as_deref()
+    }
+
+    /// Say which skills the run's session lists ([`skills`](Self::skills)); the agent loop does it
+    /// for every call, from the round's header.
+    #[must_use]
+    pub fn with_skills(mut self, skills: Option<Arc<[String]>>) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// The skills the run's session lists (ADR 0054, slice 7), or `None` when it names none and
+    /// the folder's whole selection stands: a skills tool refuses a skill outside this list, so a
+    /// session sees the catalog it asked for and nothing more.
+    ///
+    /// [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+    pub fn skills(&self) -> Option<&[String]> {
+        self.skills.as_deref()
     }
 
     /// Say how many bytes the run may still keep in its own state and what it keeps there:
@@ -1665,7 +1702,7 @@ impl ToolCtx {
         self
     }
 
-    /// With the run's prompt statement and the person's envelope (ADR 0077), which a child this
+    /// With the run's person envelope and its binding (ADR 0104), which a child this
     /// call starts, and a round of a session it opens or sends to, start with.
     #[must_use]
     pub(crate) fn with_prompt_statement(
@@ -1808,7 +1845,8 @@ impl ToolCtx {
     }
 
     /// Start `agent` as a **one-shot session** of this run ([ADR 0089] slice C1) and return its
-    /// id, what to put in [`ToolError::AwaitRun`]: what a subagent's own tool does. It is
+    /// id, what to put in [`ToolError::AwaitRun`]: what a host's own tool that waits on a child does
+    /// (a subagent's own tool did until [ADR 0089] slice C4 removed it). It is
     /// [`start_child_within`](Self::start_child_within) for a child that is round 1 of a session of
     /// this run's conversation instead of a run with no conversation:
     ///
@@ -1820,7 +1858,7 @@ impl ToolCtx {
     /// * the session is **closed from the start**: it closes when its round ends, and a message to
     ///   it, from the parent's `subagent_send` or from a person, is refused while it works;
     /// * its first message is [`start_child`](Self::start_child)'s, plus the session's header, and
-    ///   no session limit (open, working) is checked, as none was for a subagent's tool before.
+    ///   no session limit (open, working) is checked.
     ///
     /// The parent's loop counts the round as reported when the wait on it ends, so the end of the
     /// child is told to the model once, as the call's result, and never again as a session report.
@@ -1829,7 +1867,7 @@ impl ToolCtx {
     ///
     /// As [`start_child`](Self::start_child).
     ///
-    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
+    /// [ADR 0089]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0089-every-child-is-a-session-and-the-one-shot-subagent-tool-goes.md
     pub async fn start_one_shot_session(
         &self,
         agent: &str,
@@ -1864,8 +1902,8 @@ impl ToolCtx {
             );
             // The step of the root the child works under: this call's own when this run is the
             // root, the one this run works under when it is a child itself.
-            // The prompt statement of this run is the child's: its model calls carry the same
-            // headers (ADR 0077).
+            // The person's pair of this run is the child's: its model calls carry the same
+            // headers (ADR 0104).
             if let Some(prompt) = &self.prompt_statement
                 && let Ok(value) = serde_json::to_value(prompt)
             {
@@ -1986,18 +2024,12 @@ impl ToolCtx {
     /// too; one that fails with [`ToolError::Transient`] is tried again and counts only the try that
     /// is kept.
     pub fn report_sandbox(&self, usage: &SandboxUsage) {
-        self.sandbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .merge(usage);
+        self.sandbox.with(|state| state.merge(usage));
     }
 
     /// What the call has reported with [`report_sandbox`](Self::report_sandbox) so far.
     pub fn reported_sandbox(&self) -> SandboxUsage {
-        self.sandbox
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.sandbox.get()
     }
 
     /// The id of this call's own step: `tool:<call id>`. The agent reports its start before the

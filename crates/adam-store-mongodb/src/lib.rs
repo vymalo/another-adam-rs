@@ -7,14 +7,17 @@
 //! * `adam_runs`: one document per run. `_id` is the run's UUID (BSON binary
 //!   subtype 4), `state` is a real BSON document (see [`codec`] for how keys
 //!   like `$ref` are escaped), so runs are queryable from `mongosh`.
-//! * `adam_journal`: one document per recorded step, `_id` = `"<run>:<seq>"`.
+//! * `adam_journal`: one document per recorded step, `_id` = `"<run>:<seq>"`, with `signature` a
+//!   string or `null` (the runtime's `adam-step/v1` signature, ADR 0068).
 //! * `adam_push` (schema version 3): one document per A2A push-notification configuration,
 //!   `_id` = `"<run>:<config id>"` (a run id is 36 characters, so the join is unambiguous).
 //!   `config` holds the webhook **with its credentials, as the client gave them**; `cursor` is how
 //!   far delivery got. Deleted with its run by the purge.
 //! * `adam_blob` (schema version 5, part 1): file bytes out of the run. `_id` is the digest (64
 //!   lower-case hex), `bytes` the content, `size` its length, `created_at` when it was first
-//!   written. Global and content-addressed: every run that names a digest shares it.
+//!   written. Global and content-addressed: every run that names a digest shares it. `gc`
+//!   (schema version 6) is the **sweep candidate marker**: a token that is present while the blob
+//!   may be unreferenced and absent once a sweep has seen a run name it (see `sweep_blobs`).  `gc_after` is when it becomes eligible for a sweep (first write or last `put_blob`).
 //! * `adam_run_blob` (schema version 5, part 1): the append-only set of digests one run
 //!   references, `_id` = `"<run>:<digest>"`, deleted with its run by the purge.
 //! * `adam_body` (schema version 5, part 2): one document per transcript row, `_id` =
@@ -40,24 +43,27 @@
 //!   so a head never names a partial set. A duplicate slot is resolved by content and age: an
 //!   identical foreign row is adopted, a differing one older than the orphan grace is collected and
 //!   the insert retried once, and a live attempt's differing row is a `Conflict`.
-//! * Journal: `insertOne` with a deterministic `_id = "<run>:<seq>"`; a duplicate key means an
-//!   earlier writer won, and their entry is read back and returned. After an insert, one check
-//!   that the run still exists (a purge that removed it must not leave an orphan), so a journaled
-//!   step is two round trips rather than the four of read, check, insert, check.
+//! * Journal: one upsert on the deterministic `_id = "<run>:<seq>"`, `findOneAndUpdate` with an
+//!   update pipeline that fills the fields only when the entry is not stored, asked for the
+//!   document as it was before. `null` means this call wrote it: one check follows that the run
+//!   still lives and is not being purged (a purge tombstones the run before it deletes the journal,
+//!   so the check after the write is safe), and the entry goes back out when it does not. A
+//!   document means an earlier writer won: it is compared and returned, one round trip.
 //! * Blobs: `insertOne` on `_id = <digest>`; a duplicate key is a no-op, because the bytes behind
 //!   a digest never change. The references are one unordered `insertMany`, duplicates ignored.
-//! * Claiming: read a page of due candidates, then `updateMany` them with the
-//!   due/lease conditions re-checked in the filter and a fresh `lease_token`,
-//!   then read back what carries that token. MongoDB re-evaluates the filter
-//!   per document under its write lock, so two workers can't both lease a run.
+//! * Claiming: one `findOneAndUpdate` per run leased (filter: due, no live lease, not busy; sort:
+//!   `sched_at`, `_id`), which returns the document it leased and ends at the first `null`.
+//!   MongoDB re-evaluates the filter under the document's lock, so two workers can't both lease a
+//!   run, with no candidate read, no read-back and no retry.
 //! * Owner: a pinned claim (`ClaimScope::Pinned`) adds `owner: null or worker` to the same
-//!   filter and `$set`s `owner` in the same `updateMany`. `{ owner: null }` matches a missing
+//!   filter and `$set`s `owner` in the same update. `{ owner: null }` matches a missing
 //!   field, so runs written before schema version 2 need no migration. Releasing a lease
 //!   leaves `owner` alone.
 //! * Push configurations: claiming is a loop of `findOneAndUpdate` (filter: active, due, no live
 //!   lease; sort: `next_attempt_at`), each one atomic on its document; progress is
-//!   `findOneAndUpdate({_id, version: expected}, ..)`; putting an id again is an update that
-//!   bumps `version`, or an insert at 1 when there is none.
+//!   `findOneAndUpdate({_id, version: expected}, ..)`; putting an id is one upsert (`$inc` of
+//!   `version`, so 1 when new) and a check that the run lives.
+//! * Activity: one aggregation (`$match`, `$group`).
 //! * One open run per conversation: every run has an `open_key` with a plain
 //!   unique index. Open runs with a conversation use
 //!   `open_conversation_key(agent, conversation)`; every other run uses
@@ -65,6 +71,8 @@
 //!   sparse indexes, which not every MongoDB-compatible server supports.
 
 pub mod codec;
+#[cfg(feature = "memory")]
+pub mod evidence;
 #[cfg(feature = "memory")]
 pub mod memory;
 
@@ -89,6 +97,7 @@ use mongodb::bson::{self, Bson, Document, doc};
 use mongodb::error::{ErrorKind, WriteFailure};
 use mongodb::options::{
     CollectionOptions, IndexOptions, ReadPreference, ReturnDocument, SelectionCriteria,
+    UpdateModifications, WriteConcern,
 };
 use mongodb::{Client, Collection, Database, IndexModel};
 use serde_json::Value;
@@ -112,12 +121,32 @@ use codec::{bson_to_json, json_to_bson};
 /// * 5, part 2: the shadow. `head` and `head_version` on a run document, and `adam_body` (one
 ///   document per transcript row). Nothing is rewritten either: a version 4 document has neither
 ///   field, and a commit that writes no head leaves the stored one alone.
-pub const SCHEMA_VERSION: i32 = 5;
+/// * 6: the sweep candidate marker `gc` on a blob (`adam_blob_candidate`, a partial index on it).
+///   `migrate()` marks every blob an earlier version stored, once, so the first sweep examines
+///   them all and clears the referenced ones; from then on a sweep reads the candidates only.
+pub const SCHEMA_VERSION: i32 = 6;
 
 const DUPLICATE_KEY: i32 = 11000;
 const OPEN_CONVERSATION_INDEX: &str = "adam_open_conversation";
 /// Purge deletes in batches of this many runs.
 const PURGE_BATCH: i64 = 500;
+
+/// The field of a blob document that marks it a sweep candidate (schema version 6), and the
+/// partial index over the marked blobs.
+const BLOB_MARK: &str = "gc";
+/// When a candidate becomes eligible for the sweep: the time the blob was first written, or last
+/// put again. The sweep's cutoff reads this, so a blob that was just put is never taken, whatever
+/// `created_at` (first written) says.
+const BLOB_AFTER: &str = "gc_after";
+const BLOB_CANDIDATE_INDEX: &str = "adam_blob_candidate";
+
+/// The write concern of every collection: the database handle's (the URI's `w`, `wtimeoutMS`, `journal`), with `j: true`
+/// added, never removed.
+fn journaled(inherited: Option<&WriteConcern>) -> WriteConcern {
+    let mut concern = inherited.cloned().unwrap_or_default();
+    concern.journal = Some(true);
+    concern
+}
 
 /// A test-only hook that runs after a commit's rows and refs are written and before its CAS, so a
 /// test can force a real lost race (another commit lands in the gap).
@@ -140,20 +169,24 @@ impl std::fmt::Debug for BeforeCas {
 #[derive(Clone, Debug)]
 pub struct MongoStore {
     db: Database,
-    prefix: String,
     runs: Collection<Document>,
     journal: Collection<Document>,
     push: Collection<Document>,
     blobs: Collection<Document>,
     run_blobs: Collection<Document>,
     body: Collection<Document>,
+    meta: Collection<Document>,
     /// A test-only hook, shared by clones, run after the rows/refs and before the CAS.
     #[cfg(test)]
-    before_cas: std::sync::Arc<std::sync::Mutex<Option<BeforeCas>>>,
+    before_cas: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
     /// A test-only hook, shared by clones, run after the commit context is read and before the
     /// body rows are inserted: a test can let a winner commit in that gap.
     #[cfg(test)]
-    before_body_insert: std::sync::Arc<std::sync::Mutex<Option<BeforeCas>>>,
+    before_body_insert: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
+    /// A test-only hook, shared by clones, run after a commit inserted its blob references and
+    /// before it re-tokens the blobs: a test can let a sweep delete in that gap.
+    #[cfg(test)]
+    before_pin: std::sync::Arc<adam_cell::Cell<Option<BeforeCas>>>,
 }
 
 impl MongoStore {
@@ -191,48 +224,58 @@ impl MongoStore {
         // Every read must see this store's own preceding writes (claim
         // read-back, journal winner lookup), so pin reads to the primary even
         // if the connection string prefers secondaries.
+        //
+        // Every write is acknowledged **from the journal** (`j: true`): the contract is that an
+        // acknowledged write survives a crash, and a standalone `mongod` on its default (`w: 1`, no
+        // `j`) acknowledges before the journal is flushed, so a SIGKILL loses it. The write concern
+        // of the database handle (the URI's `w`, `wtimeoutMS`, `journal`) is kept as it is; only
+        // `j` is raised to true, so what the URI asks is never weakened.
         let primary = CollectionOptions::builder()
             .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
+            .write_concern(journaled(db.write_concern()))
             .build();
         let runs = db.collection_with_options(&format!("{prefix}runs"), primary.clone());
         let journal = db.collection_with_options(&format!("{prefix}journal"), primary.clone());
         let push = db.collection_with_options(&format!("{prefix}push"), primary.clone());
         let blobs = db.collection_with_options(&format!("{prefix}blob"), primary.clone());
         let run_blobs = db.collection_with_options(&format!("{prefix}run_blob"), primary.clone());
-        let body = db.collection_with_options(&format!("{prefix}body"), primary);
+        let body = db.collection_with_options(&format!("{prefix}body"), primary.clone());
+        let meta = db.collection_with_options(&format!("{prefix}meta"), primary);
         Self {
             db,
-            prefix,
             runs,
             journal,
             push,
             blobs,
             run_blobs,
             body,
+            meta,
             #[cfg(test)]
-            before_cas: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            before_cas: std::sync::Arc::new(adam_cell::Cell::new(None)),
             #[cfg(test)]
-            before_body_insert: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            before_body_insert: std::sync::Arc::new(adam_cell::Cell::new(None)),
+            #[cfg(test)]
+            before_pin: std::sync::Arc::new(adam_cell::Cell::new(None)),
         }
     }
 
     /// Install the test-only hook that runs after a commit's rows and refs and before its CAS.
     #[cfg(test)]
     fn set_before_cas(&self, hook: BeforeCas) {
-        *self
-            .before_cas
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+        self.before_cas.set(Some(hook));
+    }
+
+    /// Install the test-only hook that runs between a commit's reference insert and its re-token.
+    #[cfg(test)]
+    fn set_before_pin(&self, hook: BeforeCas) {
+        self.before_pin.set(Some(hook));
     }
 
     /// Install the test-only hook that runs after the commit context is read and before the body
     /// rows are inserted.
     #[cfg(test)]
     fn set_before_body_insert(&self, hook: BeforeCas) {
-        *self
-            .before_body_insert
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(hook);
+        self.before_body_insert.set(Some(hook));
     }
 
     /// Whether the run exists and is not being purged.
@@ -274,11 +317,32 @@ impl MongoStore {
                 "agent": 1, "conversation_id": 1, "parent_id": 1, "version": 1, "created_at": 1,
                 // The head's `body` is all a commit resolves; its agent and artifacts are not
                 // transferred on every commit.
-                "head.body": 1, "head_version": 1
+                "head.body": 1, "head_version": 1, "last_write_key": 1
             })
             .await
             .map_err(classify)?;
         found.as_ref().map(commit_context_from_doc).transpose()
+    }
+
+    /// The version to report when a live attempt of another writer holds a body slot this attempt
+    /// needs. That attempt has usually not moved the version yet (it inserted its rows and is about
+    /// to compare-and-set), and a `Conflict` that says "expected 3, found 3" names no writer that
+    /// moved anything. The version is read again, a bounded number of round trips, until it has
+    /// moved; if it never does (the other attempt died: its rows wait for the orphan grace) the
+    /// answer is the version it is, which is all there is to say.
+    async fn version_after_a_live_conflict(
+        &self,
+        id: RunId,
+        expected: u64,
+    ) -> StoreResult<Option<u64>> {
+        let mut seen = self.live_version(id).await?;
+        for _ in 0..LIVE_CONFLICT_READS {
+            if seen != Some(expected) {
+                break;
+            }
+            seen = self.live_version(id).await?;
+        }
+        Ok(seen)
     }
 
     /// The version of a live run, or `None` if it is gone (or tombstoned by a purge): what a failed
@@ -302,27 +366,158 @@ impl MongoStore {
         found.as_ref().map(entry_from_doc).transpose()
     }
 
-    /// Append the blob references of `run`, ignoring the digests it already references: the set is
-    /// append-only, and a commit that is retried writes each row once.
-    async fn insert_run_blobs(&self, run: RunId, digests: &[BlobId]) -> StoreResult<()> {
+    /// Append the blob references of one commit attempt of `run`, and return the `(_id, digest)` of
+    /// each document written.
+    ///
+    /// **One document per attempt and digest** (ADR 0095, T2): the `_id` carries the attempt's own
+    /// token, so a commit that loses removes exactly the documents it wrote and never the one a
+    /// racing commit of the same digest relies on. With one document per `(run, digest)` two
+    /// attempts naming the same digest meet at one `_id`: one inserts it, the other skips it as
+    /// present, and if the inserter loses and cleans up, the winner's reference is gone. Readers ask
+    /// "does a document with this `digest` exist" and "which documents has this `run_id`", so a
+    /// digest named twice by one run is two documents and the same answers. A commit that is
+    /// retried after a lost acknowledgement is answered by the replay and writes none.
+    async fn insert_run_blobs(
+        &self,
+        run: RunId,
+        digests: &[BlobId],
+        attempt: Uuid,
+    ) -> StoreResult<Vec<(String, BlobId)>> {
         let mut seen = HashSet::new();
-        let docs: Vec<Document> = digests
+        let fresh: Vec<(String, BlobId)> = digests
             .iter()
             .filter(|digest| seen.insert(digest.as_str()))
-            .map(|digest| {
+            .map(|digest| (run_blob_id(run, digest, attempt), digest.clone()))
+            .collect();
+        let docs: Vec<Document> = fresh
+            .iter()
+            .map(|(id, digest)| {
                 doc! {
-                    "_id": run_blob_id(run, digest),
+                    "_id": id.as_str(),
                     "run_id": uuid(run),
                     "digest": digest.as_str(),
                 }
             })
             .collect();
-        match self.run_blobs.insert_many(docs).ordered(false).await {
-            Ok(_) => Ok(()),
-            Err(err) if only_duplicate_keys(&err) => Ok(()),
-            Err(err) => Err(classify(err)),
+        self.run_blobs
+            .insert_many(docs)
+            .ordered(false)
+            .await
+            .map_err(classify)?;
+        #[cfg(test)]
+        {
+            let hook = self.before_pin.with(|state| state.take());
+            if let Some(BeforeCas(hook)) = hook {
+                hook().await;
+            }
         }
+        // A sweep that read one of these blobs as a candidate and found no reference before the
+        // insert above must not delete it: changing the token (after the insert, in a separate
+        // statement) makes that sweep's conditional delete match nothing. Blobs that are not
+        // candidates need no pin: no sweep reads them.
+        self.mark_blobs(fresh.iter().map(|(_, digest)| digest.as_str()), true)
+            .await?;
+        Ok(fresh)
     }
+
+    /// Give each of `digests` a new candidate token. With `only_candidates` a blob that is not a
+    /// candidate is left alone (a commit's pin: nothing reads it); without it the blob becomes a
+    /// candidate (a reference is going away, or just went: the sweep must look at it again).
+    ///
+    /// A new token on every call is what fences the sweep: it deletes or clears a blob only if the
+    /// token is still the one it read (`sweep_blobs`).
+    async fn mark_blobs<'a>(
+        &self,
+        digests: impl IntoIterator<Item = &'a str>,
+        only_candidates: bool,
+    ) -> StoreResult<()> {
+        let digests: Vec<&str> = digests.into_iter().collect();
+        for chunk in digests.chunks(MARK_CHUNK) {
+            let mut filter = doc! { "_id": { "$in": chunk } };
+            if only_candidates {
+                filter.insert(BLOB_MARK, doc! { "$exists": true });
+            }
+            self.blobs
+                .update_many(filter, doc! { "$set": { BLOB_MARK: mark_token() } })
+                .await
+                .map_err(classify)?;
+        }
+        Ok(())
+    }
+
+    /// Which of `digests` are stored, as hex strings.
+    async fn stored_among(&self, digests: &[BlobId]) -> StoreResult<HashSet<String>> {
+        self.stored_among_names(digests.iter().map(BlobId::as_str))
+            .await
+    }
+
+    async fn stored_among_names<'a>(
+        &self,
+        digests: impl IntoIterator<Item = &'a str>,
+    ) -> StoreResult<HashSet<String>> {
+        let digests: Vec<&str> = digests.into_iter().collect();
+        let mut found = HashSet::new();
+        for chunk in digests.chunks(MARK_CHUNK) {
+            let docs = self
+                .blobs
+                .find(doc! { "_id": { "$in": chunk } })
+                .projection(doc! { "_id": 1 })
+                .await
+                .map_err(classify)?
+                .try_collect::<Vec<Document>>()
+                .await
+                .map_err(classify)?;
+            found.extend(
+                docs.iter()
+                    .filter_map(|doc| doc.get_str("_id").ok().map(str::to_owned)),
+            );
+        }
+        Ok(found)
+    }
+
+    /// Delete the references matching `filter` (each one a document of `run_blobs`), and mark the
+    /// blobs they named as sweep candidates. `digests` are the digests of the references that go
+    /// (read by the caller before the delete).
+    ///
+    /// The mark is written **before and after** the delete. After: the digest may now be
+    /// unreferenced, and a sweep that cleared it while the references stood must see it again.
+    /// Before: a crash between the delete and the second mark would leave an unreferenced blob
+    /// unmarked for ever, and the references that could name it again are gone; with the first mark
+    /// the blob stays a candidate unless a sweep cleared it in that one gap.
+    async fn drop_refs(&self, filter: Document, digests: &[String]) -> StoreResult<()> {
+        self.mark_blobs(digests.iter().map(String::as_str), false)
+            .await?;
+        self.run_blobs.delete_many(filter).await.map_err(classify)?;
+        self.mark_blobs(digests.iter().map(String::as_str), false)
+            .await
+    }
+
+    /// The distinct digests of the references matching `filter`.
+    async fn ref_digests(&self, filter: Document) -> StoreResult<Vec<String>> {
+        Ok(self
+            .run_blobs
+            .distinct("digest", filter)
+            .await
+            .map_err(classify)?
+            .into_iter()
+            .filter_map(|digest| match digest {
+                Bson::String(digest) => Some(digest),
+                _ => None,
+            })
+            .collect())
+    }
+}
+
+/// How many digests one marking statement names.
+const MARK_CHUNK: usize = 1000;
+
+/// How many times `put_blob` retries when a sweep removes the blob it found stored.
+const PUT_ATTEMPTS: usize = 5;
+
+/// A fresh candidate token. Unique per marking, so a sweep that read a blob before a later marking
+/// can tell it changed.
+fn mark_token() -> String {
+    Uuid::new_v4().to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -342,14 +537,20 @@ fn opt_date(t: Option<Timestamp>) -> Bson {
     t.map(date).unwrap_or(Bson::Null)
 }
 
+/// How many times a refused attempt re-reads the version while a live attempt of another writer has
+/// not moved it yet (see `version_after_a_live_conflict`).
+const LIVE_CONFLICT_READS: usize = 200;
+
 fn journal_id(run: RunId, seq: u64) -> String {
     format!("{run}:{seq}")
 }
 
-/// The `_id` of one run's reference to a digest: a run id is 36 characters, so the join is
-/// unambiguous.
-fn run_blob_id(run: RunId, digest: &BlobId) -> String {
-    format!("{run}:{digest}")
+/// The `_id` of one commit attempt's reference to a digest. A run id is 36 characters and a digest
+/// 64, so the join is unambiguous; the attempt token (a fresh UUID per commit call) keeps two racing
+/// attempts apart, so each removes only its own document. Documents written before this form are
+/// `<run>:<digest>`; readers never parse the `_id`.
+fn run_blob_id(run: RunId, digest: &BlobId, attempt: Uuid) -> String {
+    format!("{run}:{digest}:{attempt}")
 }
 
 /// A body generation id as BSON.
@@ -670,6 +871,8 @@ struct CommitContext {
     head: Option<serde_json::Value>,
     /// The version the head was written at; a stale head names no current generation.
     head_version: Option<u64>,
+    /// The key of the run's last commit (ADR 0094, K1).
+    last_write_key: Option<String>,
 }
 
 fn commit_context_from_doc(d: &Document) -> StoreResult<CommitContext> {
@@ -689,6 +892,7 @@ fn commit_context_from_doc(d: &Document) -> StoreResult<CommitContext> {
         created_at: get_date(d, "created_at")?.ok_or_else(|| bad("created_at"))?,
         head,
         head_version,
+        last_write_key: get_str(d, "last_write_key")?,
     })
 }
 
@@ -699,6 +903,13 @@ fn entry_from_doc(d: &Document) -> StoreResult<JournalEntry> {
         ok: d.get_bool("ok").map_err(|_| bad("ok"))?,
         payload: bson_to_json(d.get("payload").ok_or_else(|| bad("payload"))?)?,
         recorded_at: get_date(d, "recorded_at")?.ok_or_else(|| bad("recorded_at"))?,
+        signature: match d.get("signature") {
+            // A document written before the feature carries no member, and the writer stores
+            // `null` for an entry without a signature (ADR 0068).
+            None | Some(Bson::Null) => None,
+            Some(Bson::String(signature)) => Some(signature.clone()),
+            Some(_) => return Err(bad("signature")),
+        },
     })
 }
 
@@ -736,7 +947,7 @@ fn classify(err: mongodb::error::Error) -> StoreError {
     }
 }
 
-fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
+pub(crate) fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
     match err.kind.as_ref() {
         ErrorKind::Write(WriteFailure::WriteError(e)) => e.code == DUPLICATE_KEY,
         ErrorKind::Command(e) => e.code == DUPLICATE_KEY,
@@ -745,18 +956,6 @@ fn is_duplicate_key(err: &mongodb::error::Error) -> bool {
             .as_ref()
             .is_some_and(|errs| errs.iter().any(|w| w.code == DUPLICATE_KEY)),
         _ => false,
-    }
-}
-
-/// Whether every write of an unordered `insert_many` failed only because the document is already
-/// there: the operation's answer for "the rows I asked for exist".
-fn only_duplicate_keys(err: &mongodb::error::Error) -> bool {
-    match err.kind.as_ref() {
-        ErrorKind::InsertMany(e) => e
-            .write_errors
-            .as_ref()
-            .is_some_and(|errs| !errs.is_empty() && errs.iter().all(|w| w.code == DUPLICATE_KEY)),
-        _ => is_duplicate_key(err),
     }
 }
 
@@ -831,10 +1030,24 @@ impl Store for MongoStore {
         // Schema version 5, part 1: the blob sweep asks "which blobs were written before the
         // cutoff", its reference check asks "does any run name this digest", and a purge (or a
         // lost-CAS cleanup) asks "which digests does this run name".
-        let blob_indexes = [IndexModel::builder()
-            .keys(doc! { "created_at": 1 })
-            .options(named("adam_blob_gc"))
-            .build()];
+        // Schema version 6: the sweep reads the candidates, in `(created_at, _id)` order, from a
+        // partial index that holds only the marked blobs, so its cost follows the blobs that may be
+        // orphans and not every blob stored.
+        let blob_indexes = [
+            IndexModel::builder()
+                .keys(doc! { "created_at": 1 })
+                .options(named("adam_blob_gc"))
+                .build(),
+            IndexModel::builder()
+                .keys(doc! { "gc_after": 1, "_id": 1 })
+                .options(
+                    mongodb::options::IndexOptions::builder()
+                        .name(BLOB_CANDIDATE_INDEX.to_string())
+                        .partial_filter_expression(doc! { BLOB_MARK: { "$exists": true } })
+                        .build(),
+                )
+                .build(),
+        ];
         let run_blob_indexes = [
             IndexModel::builder()
                 .keys(doc! { "digest": 1 })
@@ -868,8 +1081,28 @@ impl Store for MongoStore {
         // The earlier S2a shape indexed `commit_id`; `ensure_indexes` matches by name, so drop it
         // if it is there. A fresh database has no such index and the error is ignored.
         let _ = self.body.drop_index("adam_body_run").await;
-        self.db
-            .collection::<Document>(&format!("{}meta", self.prefix))
+        // Version 6: a blob stored by an earlier version has no candidate marker, so no sweep would
+        // ever read it. Mark them all once, before the version is raised (a crash reruns this, and
+        // the update is idempotent). A database with no version row has no blobs: version 5 wrote
+        // the row in its first `migrate()`, before any blob.
+        let stored = self
+            .meta
+            .find_one(doc! { "_id": "schema_version" })
+            .await
+            .map_err(classify)?;
+        if let Some(stored) = stored
+            && let Ok(version) = stored.get_i32("value")
+            && version < 6
+        {
+            self.blobs
+                .update_many(
+                    doc! { BLOB_MARK: { "$exists": false } },
+                    vec![doc! { "$set": { BLOB_MARK: "migrated", BLOB_AFTER: "$created_at" } }],
+                )
+                .await
+                .map_err(classify)?;
+        }
+        self.meta
             .update_one(
                 doc! { "_id": "schema_version" },
                 doc! { "$setOnInsert": { "value": SCHEMA_VERSION } },
@@ -878,8 +1111,7 @@ impl Store for MongoStore {
             .await
             .map_err(classify)?;
         // Raise an older version; never lower a newer one.
-        self.db
-            .collection::<Document>(&format!("{}meta", self.prefix))
+        self.meta
             .update_one(
                 doc! { "_id": "schema_version", "value": { "$lt": SCHEMA_VERSION } },
                 doc! { "$set": { "value": SCHEMA_VERSION } },
@@ -1027,14 +1259,6 @@ impl Store for MongoStore {
             .commit_context(id)
             .await?
             .ok_or(StoreError::NotFound(id))?;
-        if current.version != expected {
-            return Err(StoreError::Conflict {
-                run: id,
-                expected,
-                actual: current.version,
-            });
-        }
-        let t = now();
         let RunUpdate {
             status,
             state,
@@ -1042,7 +1266,34 @@ impl Store for MongoStore {
             body,
             blobs,
             wake_at,
+            write_key,
         } = update;
+        let write_key = write_key.map(|key| key.as_str().to_owned());
+        if current.version != expected {
+            // The retry of a commit that landed (K1): the next version, under this key. What it
+            // wrote is read back; nothing is written again.
+            if write_key.is_some()
+                && current.version == expected + 1
+                && write_key == current.last_write_key
+            {
+                let found = self
+                    .runs
+                    .find_one(doc! { "_id": uuid(id), "purging": { "$ne": true } })
+                    .projection(doc! { "state": 0, "head": 0 })
+                    .await
+                    .map_err(classify)?;
+                if let Some(found) = found {
+                    return run_from_doc_with_state(&found, Value::Null);
+                }
+                return Err(StoreError::NotFound(id));
+            }
+            return Err(StoreError::Conflict {
+                run: id,
+                expected,
+                actual: current.version,
+            });
+        }
+        let t = now();
         let wake_at = wake_at.map(truncate_ms);
         let state = storable_owned(state);
         // The generation this commit writes to: a compaction names a new one, an append keeps the
@@ -1102,13 +1353,30 @@ impl Store for MongoStore {
                 written_at: t,
             });
         }
+        // Every refusal that needs no write (a state or a version that cannot be stored) comes
+        // before the first one: a refused commit writes nothing.
+        let mut set = doc! {
+            "status": status.as_str(),
+            "state": json_to_bson(&state)?,
+            "wake_at": opt_date(wake_at),
+            "sched_at": opt_date(sched_at(status, wake_at, t)),
+            "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
+            "updated_at": date(t),
+            "last_write_key": write_key.map_or(Bson::Null, Bson::String),
+        };
+        // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
+        // the filter cannot reach the arithmetic.
+        let expected_i = to_i64(expected, "version")?;
+        if let Some(head) = head {
+            let head_version = expected_i.checked_add(1).ok_or_else(|| {
+                StoreError::InvalidInput(format!("version {expected} of run {id} cannot advance"))
+            })?;
+            set.insert("head", json_to_bson(&storable(&head))?);
+            set.insert("head_version", head_version);
+        }
         #[cfg(test)]
         if body_plan.is_some() {
-            let hook = self
-                .before_body_insert
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = self.before_body_insert.with(|state| state.take());
             if let Some(BeforeCas(hook)) = hook {
                 hook().await;
             }
@@ -1123,7 +1391,7 @@ impl Store for MongoStore {
             // this attempt's rows (if any landed) are not named by anything and go with the
             // conflict, the foreign attempt's stay. The version is read on the error path, so the
             // conflict reports where the run is now rather than echoing `expected`.
-            let actual = self.live_version(id).await?;
+            let actual = self.version_after_a_live_conflict(id, expected).await?;
             self.delete_loser(id, Some((plan.generation, plan.writer)), &[])
                 .await?;
             return match actual {
@@ -1138,34 +1406,47 @@ impl Store for MongoStore {
         // The refs go first, as the head that names them would: there is no multi-document
         // transaction, so a commit that loses the CAS deletes them. They are ignored by every
         // reader and deleted with the run's purge.
-        if !blobs.is_empty() {
-            self.insert_run_blobs(id, &blobs).await?;
-        }
-        let mut set = doc! {
-            "status": status.as_str(),
-            "state": json_to_bson(&state)?,
-            "wake_at": opt_date(wake_at),
-            "sched_at": opt_date(sched_at(status, wake_at, t)),
-            "open_key": open_key(id, &current.agent, current.conversation_id.as_deref(), status),
-            "updated_at": date(t),
+        // What this commit added is what a refusal removes: a reference an earlier commit made
+        // stays.
+        //
+        // **A commit never names a blob a sweep took** (the sweep-versus-commit race, no
+        // transaction). All reads and writes here go to the primary (the collections' selection
+        // criteria) with the store's journaled write concern, so each statement sees the ones
+        // before it. The commit: (1) reads which of its digests are stored, (2) inserts its
+        // references, (3) re-tokens those blobs that are candidates (`insert_run_blobs`), (4) reads
+        // again that every digest stored in (1) still is. The sweep: reads a candidate and its
+        // token, checks the references, deletes with the token as a condition. If the sweep's
+        // delete is before (3), (4) sees the blob gone; if it is after, the token changed and the
+        // delete matches nothing. Either way no run is committed naming a blob the sweep took: the
+        // commit undoes its rows and references and answers a `Conflict`-class error, and the
+        // caller stores the blob again (`blob_stored` is false) and retries. A digest that was not
+        // stored at (1) was never uploaded (or was taken before this commit began): that stays
+        // what it always was, a reference the caller answers for.
+        let added = if blobs.is_empty() {
+            Vec::new()
+        } else {
+            let stored = self.stored_among(&blobs).await?;
+            let added = self.insert_run_blobs(id, &blobs, Uuid::new_v4()).await?;
+            if !stored.is_empty() {
+                let still: HashSet<String> = self
+                    .stored_among_names(stored.iter().map(String::as_str))
+                    .await?;
+                if let Some(gone) = stored.iter().find(|digest| !still.contains(*digest)) {
+                    self.undo_refused(id, body_plan.as_ref(), &added).await?;
+                    return Err(StoreError::Backend {
+                        class: ErrorClass::Conflict,
+                        source: Box::new(std::io::Error::other(format!(
+                            "blob {gone} was collected while run {id} committed a reference to \
+                             it; store it again and retry"
+                        ))),
+                    });
+                }
+            }
+            added
         };
-        // Hoisted so the bound is visible at `expected + 1` below: a version that does not fit
-        // the filter cannot reach the arithmetic.
-        let expected_i = to_i64(expected, "version")?;
-        if let Some(head) = head {
-            let head_version = expected_i.checked_add(1).ok_or_else(|| {
-                StoreError::InvalidInput(format!("version {expected} of run {id} cannot advance"))
-            })?;
-            set.insert("head", json_to_bson(&storable(&head))?);
-            set.insert("head_version", head_version);
-        }
         #[cfg(test)]
         {
-            let hook = self
-                .before_cas
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
+            let hook = self.before_cas.with(|state| state.take());
             if let Some(BeforeCas(hook)) = hook {
                 hook().await;
             }
@@ -1211,10 +1492,8 @@ impl Store for MongoStore {
                 None => {
                     // The run was purged between the rows/refs and the CAS: no head can ever name
                     // them, and nothing else would collect them.
-                    self.run_blobs
-                        .delete_many(doc! { "run_id": uuid(id) })
-                        .await
-                        .map_err(classify)?;
+                    let named = self.ref_digests(doc! { "run_id": uuid(id) }).await?;
+                    self.drop_refs(doc! { "run_id": uuid(id) }, &named).await?;
                     self.body
                         .delete_many(doc! { "run_id": uuid(id) })
                         .await
@@ -1225,12 +1504,7 @@ impl Store for MongoStore {
                     // The loser removes its own rows and refs, but never a row or a digest the
                     // winner's head names. A commit with refs but no body (a v4 commit) cleans
                     // its refs too.
-                    if let Some(plan) = &body_plan {
-                        self.delete_loser(id, Some((plan.generation, plan.writer)), &blobs)
-                            .await?;
-                    } else if !blobs.is_empty() {
-                        self.delete_loser(id, None, &blobs).await?;
-                    }
+                    self.undo_refused(id, body_plan.as_ref(), &added).await?;
                     Err(StoreError::Conflict {
                         run: id,
                         expected,
@@ -1238,11 +1512,21 @@ impl Store for MongoStore {
                     })
                 }
             },
-            Err(err) if is_duplicate_key(&err) => Err(StoreError::ConversationBusy {
-                agent: current.agent,
-                conversation_id: current.conversation_id.unwrap_or_default(),
-            }),
-            Err(err) => Err(classify(err)),
+            // Re-opening would give the conversation a second open run: refused, and a refused
+            // write changes nothing (ADR 0094 decision 2), so the rows and refs written before
+            // the CAS go, as they do for a lost one.
+            Err(err) if is_duplicate_key(&err) => {
+                self.undo_refused(id, body_plan.as_ref(), &added).await?;
+                Err(StoreError::ConversationBusy {
+                    agent: current.agent,
+                    conversation_id: current.conversation_id.unwrap_or_default(),
+                })
+            }
+            Err(err) => {
+                // Any other refusal after the writes leaves them behind the same way.
+                let _ = self.undo_refused(id, body_plan.as_ref(), &added).await;
+                Err(classify(err))
+            }
         }
     }
 
@@ -1270,6 +1554,7 @@ impl Store for MongoStore {
             ok,
             payload,
             recorded_at,
+            signature,
         } = entry;
         let entry = JournalEntry {
             seq,
@@ -1277,8 +1562,21 @@ impl Store for MongoStore {
             ok,
             payload: storable_owned(payload),
             recorded_at: truncate_ms(recorded_at),
+            signature,
         };
         let id = journal_id(run, entry.seq);
+        // The run is checked **before** the write, so a call for a run that is gone writes nothing,
+        // and any entry found under its id is an orphan (a write that raced a purge, or one whose
+        // check below was cut by a lost reply): it goes, and the answer is `NotFound`. A run is never
+        // revived (its id is a v4 UUID), so an orphan never becomes legitimate, and the replay branch
+        // below can trust the entry it finds: the run existed when this call looked.
+        if !self.run_exists(run).await? {
+            self.journal
+                .delete_one(doc! { "_id": &id })
+                .await
+                .map_err(classify)?;
+            return Err(StoreError::NotFound(run));
+        }
         let doc = doc! {
             "_id": &id,
             "run_id": uuid(run),
@@ -1287,33 +1585,59 @@ impl Store for MongoStore {
             "ok": entry.ok,
             "payload": json_to_bson(&entry.payload)?,
             "recorded_at": date(entry.recorded_at),
+            // Kept byte for byte, or `null`: the store never signs or checks it (ADR 0068).
+            "signature": entry.signature.as_deref(),
         };
-        // Insert first: the write is one round trip, and a duplicate key means an earlier writer
-        // won and their entry is the one to return. (A pre-read would add a round trip to every
-        // step to save one on the replay that only a crash causes.)
-        match self.journal.insert_one(&doc).await {
-            Ok(_) => {
-                // The insert and the run check are not atomic: if a purge removed the run in
-                // between, don't leave an orphan behind for a future run with the same
-                // (deterministic) id to replay.
-                if !self.run_exists(run).await? {
-                    self.journal
-                        .delete_one(doc! { "_id": &id })
-                        .await
-                        .map_err(classify)?;
-                    return Err(StoreError::NotFound(run));
+        // One upsert that returns what was there before: `null` means this call wrote the entry, a
+        // document means an earlier writer did (their entry is the one to compare and return).
+        // `$setOnInsert` writes the fields only when the entry is not stored yet, so a replay
+        // changes nothing. It is not an update pipeline: a pipeline's `$cond` per field, evaluated
+        // by the server on every call, cost 0.3 ms more than an insert (phase G of ADR 0094).
+        let set: Document = doc
+            .iter()
+            .filter(|(field, _)| field.as_str() != "_id")
+            .map(|(field, value)| (field.clone(), value.clone()))
+            .collect();
+        let mut before = None;
+        for attempt in 0..2 {
+            // Two first writers of one entry can both miss and both insert; the loser gets a
+            // duplicate key and goes round once more, to find the winner's document.
+            match self
+                .journal
+                .find_one_and_update(
+                    doc! { "_id": &id },
+                    UpdateModifications::Document(doc! { "$setOnInsert": set.clone() }),
+                )
+                .upsert(true)
+                .return_document(ReturnDocument::Before)
+                .await
+            {
+                Ok(found) => {
+                    before = found;
+                    break;
                 }
-                // The entry this call wrote, not a conversion of the document back.
-                Ok(entry)
+                Err(err) if attempt == 0 && is_duplicate_key(&err) => {}
+                Err(err) => return Err(classify(err)),
             }
-            Err(err) if is_duplicate_key(&err) => {
-                let existing = self.find_journal(run, entry.seq).await?.ok_or_else(|| {
-                    StoreError::Corrupt(format!("journal entry {run}/{} vanished", entry.seq))
-                })?;
-                check_same_step(run, existing, entry)
-            }
-            Err(err) => Err(classify(err)),
         }
+        if let Some(existing) = before {
+            // A replay: the run was checked above, before the write was looked for.
+            return check_same_step(run, entry_from_doc(&existing)?, entry);
+        }
+        // The write and this check are not atomic, and the order is what makes them safe: a purge
+        // tombstones the run before it deletes the journal, so either the check sees the tombstone
+        // (and this call removes its own entry) or the purge's delete comes after the write.
+        // A reply cut after the write leaves the entry of a live run, or the orphan of a purge, which
+        // the check before the write of the retry removes.
+        if !self.run_exists(run).await? {
+            self.journal
+                .delete_one(doc! { "_id": &id })
+                .await
+                .map_err(classify)?;
+            return Err(StoreError::NotFound(run));
+        }
+        // The entry this call wrote, not a conversion of the document back.
+        Ok(entry)
     }
 
     async fn journal_list(&self, run: RunId) -> StoreResult<Vec<JournalEntry>> {
@@ -1351,11 +1675,9 @@ impl Store for MongoStore {
             "sched_at": { "$lte": date(now) },
             "$or": [ { "lease_until": Bson::Null }, { "lease_until": { "$lte": date(now) } } ],
         };
-        let token = Uuid::now_v7().to_string();
         let mut set = doc! {
             "lease_owner": worker,
             "lease_until": date(until),
-            "lease_token": &token,
         };
         match scope {
             ClaimScope::Any => {}
@@ -1368,64 +1690,26 @@ impl Store for MongoStore {
                 set.insert("owner", worker);
             }
         }
-        let mut claimed = 0_usize;
-        let mut tried: Vec<Bson> = Vec::new();
-        // A few rounds, because candidates read in step 1 can be taken by
-        // another worker before step 2; retrying fills the page when more due
-        // runs are available.
-        for _ in 0..3 {
-            let want = limit - claimed;
-            let candidates: Vec<Bson> = self
+        // One `findOneAndUpdate` per run claimed: the server picks the first due run, re-checks the
+        // filter under the document's lock and returns the document it leased, so two claimers can
+        // never lease one run and no read-back is needed. It ends at the first `null`.
+        let mut leases = Vec::new();
+        for _ in 0..limit {
+            let found = self
                 .runs
-                .find(claimable.clone())
+                .find_one_and_update(claimable.clone(), doc! { "$set": &set })
                 .sort(doc! { "sched_at": 1, "_id": 1 })
-                .limit(i64::try_from(want).unwrap_or(i64::MAX))
-                .projection(doc! { "_id": 1 })
-                .await
-                .map_err(classify)?
-                .try_collect::<Vec<Document>>()
-                .await
-                .map_err(classify)?
-                .into_iter()
-                .filter_map(|d| d.get("_id").cloned())
-                .collect();
-            if candidates.is_empty() {
-                break;
-            }
-            let mut filter = claimable.clone();
-            filter.insert("_id", doc! { "$in": &candidates });
-            tried.extend(candidates.iter().cloned());
-            let updated = self
-                .runs
-                .update_many(filter, doc! { "$set": &set })
+                .return_document(ReturnDocument::After)
                 .await
                 .map_err(classify)?;
-            claimed += usize::try_from(updated.modified_count).unwrap_or(usize::MAX);
-            if claimed >= limit || updated.modified_count as usize == candidates.len() {
-                break;
-            }
+            let Some(found) = found else { break };
+            leases.push(Lease {
+                run: served_from_doc(&found)?,
+                worker: worker.to_owned(),
+                until,
+            });
         }
-        if claimed == 0 {
-            return Ok(Vec::new());
-        }
-        let docs: Vec<Document> = self
-            .runs
-            .find(doc! { "_id": { "$in": tried }, "lease_token": &token, "lease_owner": worker })
-            .sort(doc! { "sched_at": 1, "_id": 1 })
-            .await
-            .map_err(classify)?
-            .try_collect()
-            .await
-            .map_err(classify)?;
-        docs.iter()
-            .map(|d| {
-                Ok(Lease {
-                    run: served_from_doc(d)?,
-                    worker: worker.to_owned(),
-                    until,
-                })
-            })
-            .collect()
+        Ok(leases)
     }
 
     async fn renew_lease(
@@ -1499,29 +1783,43 @@ impl Store for MongoStore {
 
     async fn activity(&self, agents: &[String], now: Timestamp) -> StoreResult<StoreActivity> {
         let at = date(now);
-        let busy = self
-            .runs
-            .count_documents(doc! {
+        // One aggregation: the runs under a lease, and the earliest `sched_at` of those without a
+        // live one. `$min` skips `null`; a missing `lease_until` is read as free.
+        let pipeline = vec![
+            doc! { "$match": {
                 "agent": { "$in": agents },
                 "sched_at": { "$ne": Bson::Null },
-                "lease_until": { "$gt": at.clone() },
-            })
-            .await
-            .map_err(classify)?;
-        let next = self
+            } },
+            doc! { "$group": {
+                "_id": Bson::Null,
+                "busy": { "$sum": { "$cond": [ { "$gt": [ "$lease_until", at.clone() ] }, 1, 0 ] } },
+                "next": { "$min": { "$cond": [
+                    { "$lte": [ { "$ifNull": [ "$lease_until", at.clone() ] }, at ] },
+                    "$sched_at",
+                    Bson::Null,
+                ] } },
+            } },
+        ];
+        let row = self
             .runs
-            .find_one(doc! {
-                "agent": { "$in": agents },
-                "sched_at": { "$ne": Bson::Null },
-                "$or": [ { "lease_until": Bson::Null }, { "lease_until": { "$lte": at } } ],
-            })
-            .sort(doc! { "sched_at": 1 })
-            .projection(doc! { "sched_at": 1 })
+            .aggregate(pipeline)
+            .await
+            .map_err(classify)?
+            .try_next()
             .await
             .map_err(classify)?;
+        let (busy, next_due_at) = match row {
+            None => (0, None),
+            Some(row) => {
+                let busy = get_u64(&row, "busy")?;
+                (busy, get_date(&row, "next")?)
+            }
+        };
         Ok(StoreActivity {
             busy,
-            next_due_at: next.map_or(Ok(None), |d| get_date(&d, "sched_at"))?,
+            next_due_at,
+            // ANR-1575 groups the open runs by epoch here; until then the answer says unknown.
+            open_runs: None,
         })
     }
 
@@ -1533,9 +1831,6 @@ impl Store for MongoStore {
     }
 
     async fn push_put(&self, new: NewPushConfig) -> StoreResult<PushRecord> {
-        if !self.run_exists(new.run).await? {
-            return Err(StoreError::NotFound(new.run));
-        }
         let key = push_key(new.run, &new.id);
         let t = now();
         let fresh = doc! {
@@ -1551,35 +1846,34 @@ impl Store for MongoStore {
             "lease_until": Bson::Null,
             "updated_at": date(t),
         };
+        // One upsert: an existing configuration is replaced and its version moves by one, a new one
+        // is created at version 1 (`$inc` of a missing field). Two first puts of one id can both
+        // miss and both insert; the loser gets a duplicate key and goes round once more.
         let mut stored = None;
-        // Replace an existing config, or insert it. Two puts of one id can race, so a duplicate
-        // key on insert means "it exists now": go round once more and replace it.
-        for _ in 0..2 {
-            let replaced = self
+        for attempt in 0..2 {
+            match self
                 .push
                 .find_one_and_update(
                     doc! { "_id": &key },
-                    doc! { "$set": fresh.clone(), "$inc": { "version": 1_i64 } },
+                    doc! {
+                        "$set": fresh.clone(),
+                        "$inc": { "version": 1_i64 },
+                        "$setOnInsert": {
+                            "run_id": uuid(new.run),
+                            "id": &new.id,
+                            "created_at": date(t),
+                        },
+                    },
                 )
+                .upsert(true)
                 .return_document(ReturnDocument::After)
                 .await
-                .map_err(classify)?;
-            if let Some(found) = replaced {
-                stored = Some(found);
-                break;
-            }
-            let mut inserted = fresh.clone();
-            inserted.insert("_id", &key);
-            inserted.insert("run_id", uuid(new.run));
-            inserted.insert("id", &new.id);
-            inserted.insert("version", 1_i64);
-            inserted.insert("created_at", date(t));
-            match self.push.insert_one(&inserted).await {
-                Ok(_) => {
-                    stored = Some(inserted);
+            {
+                Ok(found) => {
+                    stored = found;
                     break;
                 }
-                Err(err) if is_duplicate_key(&err) => {}
+                Err(err) if attempt == 0 && is_duplicate_key(&err) => {}
                 Err(err) => return Err(classify(err)),
             }
         }
@@ -1588,8 +1882,9 @@ impl Store for MongoStore {
                 "push config {key} neither exists nor can be created"
             ))
         })?;
-        // The run check above and the write are not atomic: a purge that removed the run in
-        // between must not leave an orphan for a future run with the same id.
+        // The write and this check are not atomic, and the order is what makes them safe (the
+        // purge tombstones the run before it deletes the configurations): a run that is gone or
+        // being purged takes the configuration back out, so none outlives its run.
         if !self.run_exists(new.run).await? {
             self.push
                 .delete_one(doc! { "_id": &key })
@@ -1753,10 +2048,11 @@ impl Store for MongoStore {
                 .delete_many(doc! { "run_id": { "$in": &doomed } })
                 .await
                 .map_err(classify)?;
-            self.run_blobs
-                .delete_many(doc! { "run_id": { "$in": &doomed } })
-                .await
-                .map_err(classify)?;
+            let named = self
+                .ref_digests(doc! { "run_id": { "$in": &doomed } })
+                .await?;
+            self.drop_refs(doc! { "run_id": { "$in": &doomed } }, &named)
+                .await?;
             // The transcript goes with the run, as its journal and references do.
             self.body
                 .delete_many(doc! { "run_id": { "$in": &doomed } })
@@ -1816,22 +2112,51 @@ impl Store for MongoStore {
     }
 
     async fn put_blob(&self, id: &BlobId, bytes: &[u8]) -> StoreResult<()> {
-        let doc = doc! {
-            "_id": id.as_str(),
-            "bytes": Bson::Binary(bson::Binary {
-                subtype: bson::spec::BinarySubtype::Generic,
-                bytes: bytes.to_vec(),
-            }),
-            "size": to_i64(bytes.len() as u64, "blob size")?,
-            "created_at": date(now()),
-        };
-        // Idempotent: the bytes behind a digest never change, so a duplicate key is the row that is
-        // already there.
-        match self.blobs.insert_one(&doc).await {
-            Ok(_) => Ok(()),
-            Err(err) if is_duplicate_key(&err) => Ok(()),
-            Err(err) => Err(classify(err)),
+        // The bytes behind a digest never change, so a duplicate key is the blob that is already
+        // there. But a put says "I am about to name this blob": the stored one is re-tokened and
+        // made ineligible for the sweep until the cutoff passes the time of this put (`gc_after`),
+        // so a sweep that read it a moment ago deletes nothing (its delete is fenced on the old
+        // token) and a later one leaves it for the grace the cutoff means. `created_at` keeps
+        // meaning "first written". If the sweep deleted the blob between the failed insert and the
+        // update, the update matches nothing and the insert is tried again.
+        for _ in 0..PUT_ATTEMPTS {
+            let t = now();
+            let doc = doc! {
+                "_id": id.as_str(),
+                "bytes": Bson::Binary(bson::Binary {
+                    subtype: bson::spec::BinarySubtype::Generic,
+                    bytes: bytes.to_vec(),
+                }),
+                "size": to_i64(bytes.len() as u64, "blob size")?,
+                "created_at": date(t),
+                // A blob is stored before any run names it: it starts as a sweep candidate.
+                BLOB_MARK: mark_token(),
+                BLOB_AFTER: date(t),
+            };
+            match self.blobs.insert_one(&doc).await {
+                Ok(_) => return Ok(()),
+                Err(err) if is_duplicate_key(&err) => {
+                    let touched = self
+                        .blobs
+                        .update_one(
+                            doc! { "_id": id.as_str() },
+                            doc! { "$set": { BLOB_MARK: mark_token(), BLOB_AFTER: date(t) } },
+                        )
+                        .await
+                        .map_err(classify)?;
+                    if touched.matched_count > 0 {
+                        return Ok(());
+                    }
+                }
+                Err(err) => return Err(classify(err)),
+            }
         }
+        Err(StoreError::Backend {
+            class: ErrorClass::Conflict,
+            source: Box::new(std::io::Error::other(format!(
+                "blob {id} was deleted by a sweep again and again while it was stored"
+            ))),
+        })
     }
 
     async fn blob_stored(&self, id: &BlobId) -> StoreResult<bool> {
@@ -1865,6 +2190,25 @@ impl Store for MongoStore {
 }
 
 impl MongoStore {
+    /// Take back what a refused commit wrote before its compare-and-set: the rows of its `writer`
+    /// and the references it added, never what the current head names. Nothing is written for a
+    /// commit that carried no rows and no new reference, so a refusal of that kind costs nothing.
+    async fn undo_refused(
+        &self,
+        id: RunId,
+        plan: Option<&BodyPlan>,
+        added: &[(String, BlobId)],
+    ) -> StoreResult<()> {
+        match plan {
+            Some(plan) => {
+                self.delete_loser(id, Some((plan.generation, plan.writer)), added)
+                    .await
+            }
+            None if !added.is_empty() => self.delete_loser(id, None, added).await,
+            None => Ok(()),
+        }
+    }
+
     /// Delete the rows a losing commit inserted (its `writer`), and the references it added,
     /// except what the current head names. The head is read whether or not it is current: in the
     /// expand release its artifacts still name the state's file bytes, and its `body` names the
@@ -1873,7 +2217,7 @@ impl MongoStore {
         &self,
         id: RunId,
         rows: Option<(Uuid, Uuid)>,
-        refs: &[BlobId],
+        refs: &[(String, BlobId)],
     ) -> StoreResult<()> {
         let found = self
             .runs
@@ -1908,14 +2252,17 @@ impl MongoStore {
         }
         let doomed: Vec<&str> = refs
             .iter()
-            .filter(|digest| !keep_digests.contains(*digest))
-            .map(BlobId::as_str)
+            .filter(|(_, digest)| !keep_digests.contains(digest))
+            .map(|(id, _)| id.as_str())
             .collect();
         if !doomed.is_empty() {
-            self.run_blobs
-                .delete_many(doc! { "run_id": uuid(id), "digest": { "$in": doomed } })
-                .await
-                .map_err(classify)?;
+            let digests: Vec<String> = refs
+                .iter()
+                .filter(|(_, digest)| !keep_digests.contains(digest))
+                .map(|(_, digest)| digest.as_str().to_owned())
+                .collect();
+            self.drop_refs(doc! { "_id": { "$in": doomed } }, &digests)
+                .await?;
         }
         Ok(())
     }
@@ -2047,9 +2394,9 @@ impl MongoStore {
     }
 
     /// Delete the body generations of `run` other than `keep_generation` that were written before
-    /// `before`, and return how many rows went. The generation a commit names is never collected,
-    /// however old it is; a superseded one is collected by the next commit of the run, with a
-    /// one-hour grace.
+    /// `before`, and return how many rows went. The generation the run's head names is never
+    /// collected, however old it is and whatever `keep_generation` says; a superseded one is
+    /// collected by the next commit of the run, with a one-hour grace.
     ///
     /// Exposed so a test (or an operator) can collect with an explicit cutoff: the grace is a
     /// constant of the commit path, not a value a caller has to guess.
@@ -2059,11 +2406,26 @@ impl MongoStore {
         keep_generation: Uuid,
         before: Timestamp,
     ) -> StoreResult<u64> {
+        // The generation the run's head names is never collected, whatever `keep_generation` is:
+        // a head must not name rows that are gone (an append after it would write nothing and
+        // succeed). The head is read first: the document that names a generation is the run's.
+        let head = self
+            .runs
+            .find_one(doc! { "_id": uuid(run) })
+            .projection(doc! { "head": 1 })
+            .await
+            .map_err(classify)?;
+        let mut keep = vec![generation_uuid(keep_generation)];
+        if let Some(Bson::Document(head)) = head.as_ref().and_then(|d| d.get("head"))
+            && let Some((named, _)) = head_body(&bson_to_json(&Bson::Document(head.clone()))?)
+        {
+            keep.push(generation_uuid(named));
+        }
         let deleted = self
             .body
             .delete_many(doc! {
                 "run_id": uuid(run),
-                "generation": { "$ne": generation_uuid(keep_generation) },
+                "generation": { "$nin": keep },
                 "written_at": { "$lt": date(before) },
             })
             .await
@@ -2073,65 +2435,174 @@ impl MongoStore {
 
     /// Delete unreferenced blobs written before `before`, in batches; returns how many.
     ///
-    /// Candidates are paged by `_id` (the digest) so a batch that is entirely referenced still
+    /// **The sweep reads the candidates, not every blob** (schema version 6). A blob is a
+    /// *candidate* while its document carries the marker `gc` (a token): it is marked when it is
+    /// stored (no run names it yet) and whenever a reference to it goes away (a purge, a lost
+    /// commit's cleanup), and the sweep clears the marker of a candidate it finds a run still
+    /// names. So the unreferenced blobs are always among the candidates, and a sweep costs what
+    /// the candidates cost, not what the database holds (nightly deep run, issue #784: the cost of
+    /// a sweep followed every blob stored, a deep MongoDB run took over 54 minutes).
+    ///
+    /// Candidates eligible before `before` are read in `(gc_after, _id)` order from the partial index
+    /// `adam_blob_candidate` and paged by that key, so a page that is entirely referenced still
     /// moves the cursor: a digest a surviving run names is kept, however old it is, and a shared
     /// digest is deleted only with the last run that references it.
+    ///
+    /// **Races** (there is no transaction). A sweep is three steps: [`sweep_read`] a page of
+    /// candidates with the token of each, [`sweep_check`] which digests any run names, and
+    /// [`sweep_delete`] the unreferenced ones with a **conditional** delete `{_id, gc: <the token
+    /// it read>}`, evaluated by the server on the one document. Every writer that changes what a
+    /// sweep concluded changes the token: a commit inserts its references, re-tokens the blobs
+    /// that are candidates and then checks that the blobs it named are still stored
+    /// (`commit_run`); a purge or a cleanup re-tokens the blobs it released; a `put_blob` of a
+    /// stored blob re-tokens it and moves its eligibility time. A blob whose token moved since the
+    /// page was read is left for the next sweep, and so is the clearing of a referenced blob
+    /// (`$unset` is conditional the same way), so a reference removed after the sweep saw it
+    /// cannot leave an unreferenced blob unmarked.
+    ///
+    /// The sweep is read token, check references, fenced delete; the commit is insert references,
+    /// re-token, check stored. If the delete comes before the re-token the commit's check finds the
+    /// blob gone and the commit fails (its references and rows undone, no run written); if it comes
+    /// after, the token no longer matches and the delete removes nothing. So a referenced blob is
+    /// never lost, and the only cost of the race is a retried commit.
     async fn sweep_blobs(&self, before: Timestamp) -> StoreResult<u64> {
         let mut total = 0;
-        let mut last: Option<String> = None;
+        let mut after = None;
         loop {
-            let mut filter = doc! { "created_at": { "$lt": date(before) } };
-            if let Some(last) = &last {
-                filter.insert("_id", doc! { "$gt": last });
-            }
-            let candidates: Vec<String> = self
-                .blobs
-                .find(filter)
-                .projection(doc! { "_id": 1 })
-                .sort(doc! { "_id": 1 })
-                .limit(PURGE_BATCH)
-                .await
-                .map_err(classify)?
-                .try_collect::<Vec<Document>>()
-                .await
-                .map_err(classify)?
-                .into_iter()
-                .filter_map(|doc| doc.get_str("_id").ok().map(str::to_owned))
-                .collect();
-            let Some(page_end) = candidates.last().cloned() else {
-                return Ok(total);
-            };
-            last = Some(page_end);
-            let referenced: HashSet<String> = self
-                .run_blobs
-                .find(doc! { "digest": { "$in": candidates.clone() } })
-                .projection(doc! { "digest": 1 })
-                .await
-                .map_err(classify)?
-                .try_collect::<Vec<Document>>()
-                .await
-                .map_err(classify)?
-                .into_iter()
-                .filter_map(|doc| doc.get_str("digest").ok().map(str::to_owned))
-                .collect();
-            let doomed: Vec<String> = candidates
-                .iter()
-                .filter(|digest| !referenced.contains(*digest))
-                .cloned()
-                .collect();
-            if !doomed.is_empty() {
-                let deleted = self
-                    .blobs
-                    .delete_many(doc! { "_id": { "$in": doomed } })
-                    .await
-                    .map_err(classify)?;
-                total += deleted.deleted_count;
-            }
-            if (candidates.len() as i64) < PURGE_BATCH {
+            let page = self.sweep_read(before, after.as_ref()).await?;
+            if page.entries.is_empty() {
                 return Ok(total);
             }
+            let referenced = self.sweep_check(&page).await?;
+            total += self.sweep_delete(&page, &referenced).await?;
+            if page.last {
+                return Ok(total);
+            }
+            after = page.next;
         }
     }
+
+    /// Step 1 of the sweep: a page of the candidates eligible before `before`, in `(gc_after,
+    /// _id)` order from the cursor `after`, each with the token it carries now.
+    async fn sweep_read(
+        &self,
+        before: Timestamp,
+        after: Option<&(bson::DateTime, String)>,
+    ) -> StoreResult<SweepPage> {
+        let mut filter = doc! { BLOB_MARK: { "$exists": true } };
+        match after {
+            None => {
+                filter.insert(BLOB_AFTER, doc! { "$lt": date(before) });
+            }
+            Some((at, id)) => {
+                filter.insert(
+                    "$or",
+                    vec![
+                        doc! { BLOB_AFTER: { "$gt": *at, "$lt": date(before) } },
+                        doc! { BLOB_AFTER: *at, "_id": { "$gt": id } },
+                    ],
+                );
+            }
+        }
+        let docs = self
+            .blobs
+            .find(filter)
+            .projection(doc! { "_id": 1, BLOB_AFTER: 1, BLOB_MARK: 1 })
+            .sort(doc! { BLOB_AFTER: 1, "_id": 1 })
+            .hint(mongodb::options::Hint::Name(
+                BLOB_CANDIDATE_INDEX.to_string(),
+            ))
+            .limit(PURGE_BATCH)
+            // One round trip for the page: the default first batch is 101 documents.
+            .batch_size(PURGE_BATCH as u32)
+            .await
+            .map_err(classify)?
+            .try_collect::<Vec<Document>>()
+            .await
+            .map_err(classify)?;
+        let mut page = SweepPage {
+            entries: Vec::new(),
+            next: None,
+            last: (docs.len() as i64) < PURGE_BATCH,
+        };
+        if let Some(last) = docs.last() {
+            page.next = Some((
+                *last.get_datetime(BLOB_AFTER).map_err(|_| {
+                    StoreError::Corrupt("a candidate blob has no `gc_after`".into())
+                })?,
+                last.get_str("_id")
+                    .map_err(|_| StoreError::Corrupt("a blob has no string `_id`".into()))?
+                    .to_owned(),
+            ));
+        }
+        page.entries = docs
+            .iter()
+            .filter_map(|doc| {
+                Some((
+                    doc.get_str("_id").ok()?.to_owned(),
+                    doc.get_str(BLOB_MARK).ok()?.to_owned(),
+                ))
+            })
+            .collect();
+        Ok(page)
+    }
+
+    /// Step 2: which of the page's digests does any run still name? `distinct` over the
+    /// `adam_run_blob_digest` index answers with one value per digest. A `find` returned one row
+    /// per *reference* instead (a digest shared by many runs is many rows), so a sweep read, and
+    /// the client decoded, every reference in the database.
+    async fn sweep_check(&self, page: &SweepPage) -> StoreResult<HashSet<String>> {
+        let ids: Vec<&str> = page.entries.iter().map(|(id, _)| id.as_str()).collect();
+        Ok(self
+            .ref_digests(doc! { "digest": { "$in": &ids } })
+            .await?
+            .into_iter()
+            .collect())
+    }
+
+    /// Step 3: delete the page's unreferenced blobs, each only if its token is still the one read
+    /// in step 1, and clear the marker of the referenced ones the same way. Returns how many went.
+    async fn sweep_delete(
+        &self,
+        page: &SweepPage,
+        referenced: &HashSet<String>,
+    ) -> StoreResult<u64> {
+        let fenced = |wanted: bool| -> Vec<Document> {
+            page.entries
+                .iter()
+                .filter(|(id, _)| referenced.contains(id) == wanted)
+                .map(|(id, token)| doc! { "_id": id, BLOB_MARK: token })
+                .collect()
+        };
+        let mut total = 0;
+        let doomed = fenced(false);
+        if !doomed.is_empty() {
+            let deleted = self
+                .blobs
+                .delete_many(doc! { "$or": doomed })
+                .await
+                .map_err(classify)?;
+            total += deleted.deleted_count;
+        }
+        // A candidate a run names is no candidate: clear it, unless it was re-tokened since the
+        // page was read (a reference may have gone in between).
+        let named = fenced(true);
+        if !named.is_empty() {
+            self.blobs
+                .update_many(doc! { "$or": named }, doc! { "$unset": { BLOB_MARK: "" } })
+                .await
+                .map_err(classify)?;
+        }
+        Ok(total)
+    }
+}
+
+/// One page of the sweep: the candidates read (`_id`, token), the cursor to read the next page
+/// from, and whether this was the last page.
+struct SweepPage {
+    entries: Vec<(String, String)>,
+    next: Option<(bson::DateTime, String)>,
+    last: bool,
 }
 
 /// Create the indexes that don't exist yet. Re-issuing `createIndexes` for
@@ -2237,7 +2708,7 @@ mod classify_tests {
 
 #[cfg(test)]
 mod round_trip_tests {
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     use mongodb::event::EventHandler;
     use mongodb::event::command::CommandEvent;
@@ -2248,15 +2719,15 @@ mod round_trip_tests {
 
     /// A store whose client reports every command it starts, so a test can count the round trips
     /// of one operation. The callback runs on the operation's own task, so nothing races.
-    async fn counted() -> Option<(MongoStore, Arc<Mutex<Vec<String>>>)> {
+    async fn counted() -> Option<(MongoStore, Arc<adam_cell::Cell<Vec<String>>>)> {
         let uri = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI")?;
         let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
-        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(adam_cell::Cell::new(Vec::new()));
         let sink = Arc::clone(&seen);
         let mut options = ClientOptions::parse(&uri).await.expect("options");
         options.command_event_handler = Some(EventHandler::callback(move |event: CommandEvent| {
             if let CommandEvent::Started(event) = event {
-                sink.lock().unwrap().push(event.command_name);
+                sink.with(|state| state.push(event.command_name));
             }
         }));
         let client = Client::with_options(options).expect("client");
@@ -2265,26 +2736,29 @@ mod round_trip_tests {
 
     /// The commands a store operation sent since the last call, ignoring the driver's own
     /// handshakes.
-    fn sent(seen: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
-        let mut names = seen.lock().unwrap();
-        let taken = names.clone();
-        names.clear();
-        taken
-            .into_iter()
-            .filter(|name| {
-                !matches!(
-                    name.as_str(),
-                    "hello" | "isMaster" | "ismaster" | "ping" | "endSessions"
-                )
-            })
-            .collect()
+    fn sent(seen: &Arc<adam_cell::Cell<Vec<String>>>) -> Vec<String> {
+        seen.with(|names| {
+            let taken = names.clone();
+            names.clear();
+            taken
+                .into_iter()
+                .filter(|name| {
+                    !matches!(
+                        name.as_str(),
+                        "hello" | "isMaster" | "ismaster" | "ping" | "endSessions"
+                    )
+                })
+                .collect()
+        })
     }
 
     /// A journaled step is `journal_get` (one read) plus `journal_put`. `journal_put` used to cost
     /// four round trips (read, run check, insert, run check); an upsert that returns the winner
-    /// costs one write and the run check.
+    /// costs one write. The run is checked before the write, so a call for a run that is gone
+    /// writes nothing, and once more after a first write, so a write that raced a purge removes
+    /// itself (#753). A replay is the check before and the upsert: it wrote nothing.
     #[tokio::test(flavor = "current_thread")]
-    async fn a_journal_entry_is_one_write_and_one_check() {
+    async fn a_journal_entry_is_one_write_and_the_checks_around_it() {
         let Some((store, seen)) = counted().await else {
             return;
         };
@@ -2301,15 +2775,10 @@ mod round_trip_tests {
             .expect("put");
         assert_eq!(entry.payload, json!({"x": 1}));
         let commands = sent(&seen);
-        assert!(
-            commands.len() <= 2,
-            "a journal entry costs at most two round trips: {commands:?}"
-        );
-        assert!(
-            commands
-                .iter()
-                .any(|name| name == "findAndModify" || name == "update" || name == "insert"),
-            "one of them writes: {commands:?}"
+        assert_eq!(
+            commands,
+            vec!["find", "findAndModify", "find"],
+            "the check that the run lives, the upsert, and the check that it still lives"
         );
 
         // A replay writes nothing new: the winner's document comes back in the same round trip.
@@ -2319,15 +2788,120 @@ mod round_trip_tests {
             .expect("put");
         assert_eq!(again.payload, json!({"x": 1}), "the first writer wins");
         let commands = sent(&seen);
-        assert!(
-            commands.len() <= 2,
-            "a replay costs at most two round trips: {commands:?}"
+        assert_eq!(
+            commands,
+            vec!["find", "findAndModify"],
+            "a replay is the check and the one upsert: the winner comes back with it"
         );
         assert_eq!(
             store.journal_get(run.id, 0).await.unwrap().unwrap(),
             entry,
             "the stored entry is the first one"
         );
+    }
+
+    /// G1: a claim is one `findAndModify` per run it leases, and one more only when it asked for
+    /// more than was due. There is no read of candidates and no read-back.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_claim_is_one_command_per_run() {
+        let Some((store, seen)) = counted().await else {
+            return;
+        };
+        store.migrate().await.expect("migrate");
+        let agent = format!("claim-{}", Uuid::now_v7());
+        for _ in 0..2 {
+            store
+                .create_run(NewRun::new(&agent, json!({})))
+                .await
+                .expect("create");
+        }
+        sent(&seen);
+        let ttl = Duration::from_secs(30);
+        let one = store
+            .claim_due(
+                std::slice::from_ref(&agent),
+                "w",
+                ClaimScope::Any,
+                &[],
+                now(),
+                ttl,
+                1,
+            )
+            .await
+            .expect("claim");
+        assert_eq!(one.len(), 1);
+        assert_eq!(sent(&seen), vec!["findAndModify"]);
+        let rest = store
+            .claim_due(
+                std::slice::from_ref(&agent),
+                "w",
+                ClaimScope::Pinned,
+                &[],
+                now(),
+                ttl,
+                5,
+            )
+            .await
+            .expect("claim");
+        assert_eq!(rest.len(), 1);
+        assert_eq!(
+            sent(&seen),
+            vec!["findAndModify", "findAndModify"],
+            "the second run, then the one that finds nothing"
+        );
+    }
+
+    /// G1: the activity is one aggregation, not a count and a find.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_activity_is_one_aggregation() {
+        let Some((store, seen)) = counted().await else {
+            return;
+        };
+        store.migrate().await.expect("migrate");
+        let agent = format!("activity-{}", Uuid::now_v7());
+        store
+            .create_run(NewRun::new(&agent, json!({})))
+            .await
+            .expect("create");
+        sent(&seen);
+        let activity = store
+            .activity(std::slice::from_ref(&agent), now())
+            .await
+            .expect("activity");
+        assert_eq!(activity.busy, 0);
+        assert!(activity.next_due_at.is_some());
+        assert_eq!(sent(&seen), vec!["aggregate"]);
+    }
+
+    /// G1: putting a push configuration is one upsert and the check that its run still lives.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_push_configuration_is_one_upsert_and_one_check() {
+        let Some((store, seen)) = counted().await else {
+            return;
+        };
+        store.migrate().await.expect("migrate");
+        let run = store
+            .create_run(NewRun::new("push-trip", json!({})))
+            .await
+            .expect("create");
+        sent(&seen);
+        let config = NewPushConfig {
+            run: run.id,
+            id: "cfg".to_owned(),
+            agent: "push-trip".to_owned(),
+            owner: "me".to_owned(),
+            config: json!({"url": "x"}),
+            cursor: json!(null),
+        };
+        let first = store.push_put(config.clone()).await.expect("put");
+        assert_eq!(first.version, 1);
+        assert_eq!(sent(&seen), vec!["findAndModify", "find"]);
+        let second = store.push_put(config).await.expect("put again");
+        assert_eq!(
+            second.version, 2,
+            "a replaced configuration moves its version"
+        );
+        assert_eq!(sent(&seen), vec!["findAndModify", "find"]);
     }
 }
 
@@ -2345,6 +2919,38 @@ mod time_tests {
             panic!("a timestamp is stored as a BSON date");
         };
         assert_eq!(stored.timestamp_millis(), -1);
+    }
+}
+
+#[cfg(test)]
+mod write_concern_tests {
+    use mongodb::options::Acknowledgment;
+
+    use super::*;
+
+    /// A store acknowledges from the journal, and what the URI asked for stays.
+    #[test]
+    fn the_journal_is_added_and_the_uris_own_concern_is_kept() {
+        let none = journaled(None);
+        assert_eq!(none.journal, Some(true));
+        assert_eq!(
+            none.w, None,
+            "no `w` is invented: the server's default applies"
+        );
+
+        let uri = WriteConcern::builder()
+            .w(Acknowledgment::Majority)
+            .w_timeout(Duration::from_secs(5))
+            .journal(false)
+            .build();
+        let kept = journaled(Some(&uri));
+        assert_eq!(kept.w, Some(Acknowledgment::Majority));
+        assert_eq!(kept.w_timeout, Some(Duration::from_secs(5)));
+        assert_eq!(
+            kept.journal,
+            Some(true),
+            "`journal=false` is raised, never kept"
+        );
     }
 }
 
@@ -2654,17 +3260,13 @@ mod body_loser_tests {
             .insert_many(&rows)
             .await
             .expect("insert the loser rows");
-        store
-            .insert_run_blobs(run.id, &[digest.clone(), other.clone()])
+        let added = store
+            .insert_run_blobs(run.id, &[digest.clone(), other.clone()], Uuid::new_v4())
             .await
             .expect("refs");
 
         store
-            .delete_loser(
-                run.id,
-                Some((generation, loser)),
-                &[digest.clone(), other.clone()],
-            )
+            .delete_loser(run.id, Some((generation, loser)), &added)
             .await
             .expect("delete the loser");
         let rows = store.body_list(run.id, generation).await.expect("rows");
@@ -3712,7 +4314,7 @@ mod body_loser_tests {
     /// run still carries is not transferred. The driver's command monitor is the witness.
     #[tokio::test(flavor = "current_thread")]
     async fn load_head_projects_the_head_and_never_the_state() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
 
         use mongodb::Client;
         use mongodb::event::EventHandler;
@@ -3724,15 +4326,12 @@ mod body_loser_tests {
         };
         let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
         let prefix = format!("head_proj_{}_", &Uuid::new_v4().simple().to_string()[..12]);
-        let seen: Arc<Mutex<Vec<Document>>> = Arc::default();
+        let seen: Arc<adam_cell::Cell<Vec<Document>>> = Arc::default();
         let recorder = seen.clone();
         let mut options = ClientOptions::parse(&uri).await.expect("options");
         options.command_event_handler = Some(EventHandler::callback(move |event| {
             if let CommandEvent::Started(started) = event {
-                recorder
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push(started.command);
+                recorder.with(|state| state.push(started.command));
             }
         }));
         let client = Client::with_options(options).expect("client");
@@ -3764,9 +4363,7 @@ mod body_loser_tests {
             .await
             .expect("commit");
 
-        seen.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        seen.with(|state| state.clear());
         let served = store
             .load_head(run.id)
             .await
@@ -3777,28 +4374,485 @@ mod body_loser_tests {
         // Take the guard, copy what the assertions need, and release it before the await below
         // (the command handler locks the same mutex).
         let (finds, state, head, head_version) = {
-            let commands = seen
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let runs = format!("{prefix}runs");
-            let finds: Vec<&Document> = commands
-                .iter()
-                .filter(|c| c.get_str("find").ok() == Some(runs.as_str()))
-                .collect();
-            let projection = finds
-                .first()
-                .and_then(|c| c.get_document("projection").ok());
-            (
-                finds.len(),
-                projection.and_then(|p| p.get_i32("state").ok()),
-                projection.and_then(|p| p.get_i32("head").ok()),
-                projection.and_then(|p| p.get_i32("head_version").ok()),
-            )
+            seen.with(|commands| {
+                let runs = format!("{prefix}runs");
+                let finds: Vec<&Document> = commands
+                    .iter()
+                    .filter(|c| c.get_str("find").ok() == Some(runs.as_str()))
+                    .collect();
+                let projection = finds
+                    .first()
+                    .and_then(|c| c.get_document("projection").ok());
+                (
+                    finds.len(),
+                    projection.and_then(|p| p.get_i32("state").ok()),
+                    projection.and_then(|p| p.get_i32("head").ok()),
+                    projection.and_then(|p| p.get_i32("head_version").ok()),
+                )
+            })
         };
         assert_eq!(finds, 1, "one find for the current head");
         assert_eq!(state, None, "state is never asked for");
         assert_eq!(head, Some(1));
         assert_eq!(head_version, Some(1));
+        clean(&store, &prefix).await;
+    }
+}
+
+#[cfg(test)]
+mod blob_sweep_tests {
+    use std::sync::Arc;
+
+    use mongodb::event::EventHandler;
+    use mongodb::event::command::CommandEvent;
+    use mongodb::options::ClientOptions;
+    use serde_json::json;
+
+    use super::*;
+
+    /// A store over its own collections whose client records every command it starts.
+    async fn recorded() -> Option<(MongoStore, String, Arc<adam_cell::Cell<Vec<Document>>>)> {
+        let uri = adam_core::testing::test_env("ADAM_TEST_MONGODB_URI")?;
+        let db = std::env::var("ADAM_TEST_MONGODB_DB").unwrap_or_else(|_| "adam_test".into());
+        let prefix = format!("sweep_{}_", &Uuid::new_v4().simple().to_string()[..12]);
+        let seen: Arc<adam_cell::Cell<Vec<Document>>> = Arc::default();
+        let recorder = seen.clone();
+        let mut options = ClientOptions::parse(&uri).await.expect("options");
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(started) = event {
+                recorder.with(|state| state.push(started.command));
+            }
+        }));
+        let client = Client::with_options(options).expect("client");
+        let store = MongoStore::new(client.database(&db))
+            .with_collection_prefix(&prefix)
+            .expect("prefix");
+        store.migrate().await.expect("migrate");
+        Some((store, prefix, seen))
+    }
+
+    async fn clean(store: &MongoStore, prefix: &str) {
+        for name in [
+            "runs", "journal", "push", "blob", "run_blob", "body", "meta",
+        ] {
+            let _ = store
+                .database()
+                .collection::<Document>(&format!("{prefix}{name}"))
+                .drop()
+                .await;
+        }
+    }
+
+    fn digest(n: u32) -> BlobId {
+        BlobId::from_hex(&format!("{n:064x}")).expect("a digest")
+    }
+
+    fn later() -> Timestamp {
+        now() + SignedDuration::from_secs(3600)
+    }
+
+    async fn marked(store: &MongoStore) -> u64 {
+        store
+            .blobs
+            .count_documents(doc! { BLOB_MARK: { "$exists": true } })
+            .await
+            .expect("count")
+    }
+
+    /// The point of the marker: a sweep reads the blobs that may be orphans, not every blob. After
+    /// one sweep has cleared the referenced blobs the next reads nothing (one `find`, no reference
+    /// check, no write), however many blobs are stored; releasing the references (a purge) makes
+    /// exactly those blobs candidates again.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_sweep_reads_only_the_candidates() {
+        let Some((store, prefix, seen)) = recorded().await else {
+            return;
+        };
+        let blobs: Vec<BlobId> = (0..40).map(digest).collect();
+        for blob in &blobs {
+            store.put_blob(blob, b"bytes").await.expect("put");
+        }
+        assert_eq!(marked(&store).await, 40, "a stored blob is a candidate");
+        let run = store
+            .create_run(NewRun::new("sweep-agent", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Done, json!({})).blobs(blobs[..30].to_vec()),
+            )
+            .await
+            .expect("commit");
+
+        assert_eq!(
+            store.purge_blobs(later()).await.expect("sweep"),
+            10,
+            "the ten blobs no run names went"
+        );
+        assert_eq!(marked(&store).await, 0, "the referenced blobs are cleared");
+        assert_eq!(store.blobs.count_documents(doc! {}).await.expect("n"), 30);
+
+        seen.with(|state| state.clear());
+        assert_eq!(store.purge_blobs(later()).await.expect("sweep"), 0);
+        let commands = seen.with(std::mem::take);
+        let names: Vec<&str> = commands
+            .iter()
+            .filter_map(|command| command.keys().next().map(String::as_str))
+            .filter(|name| !matches!(*name, "hello" | "isMaster" | "ismaster" | "ping"))
+            .collect();
+        assert_eq!(
+            names,
+            vec!["find"],
+            "a sweep with no candidate is one read of the candidates: no reference check, no write"
+        );
+        assert!(
+            commands.iter().any(|command| command.contains_key("hint")),
+            "the candidates are read through their own index"
+        );
+
+        // Releasing the references makes their blobs candidates, and only them.
+        assert_eq!(
+            store
+                .purge_finished("sweep-agent", later())
+                .await
+                .expect("purge"),
+            1
+        );
+        assert_eq!(store.blobs.count_documents(doc! {}).await.expect("n"), 0);
+        clean(&store, &prefix).await;
+    }
+
+    /// A blob a surviving run still names is never deleted, however it is marked: another run's
+    /// reference keeps it when one run is purged.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_shared_blob_survives_the_purge_of_one_run() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let (shared, own) = (digest(1), digest(2));
+        for blob in [&shared, &own] {
+            store.put_blob(blob, b"bytes").await.expect("put");
+        }
+        let finished = store
+            .create_run(NewRun::new("sweep-finished", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                finished.id,
+                finished.version,
+                RunUpdate::new(RunStatus::Done, json!({})).blobs(vec![shared.clone(), own.clone()]),
+            )
+            .await
+            .expect("commit");
+        let live = store
+            .create_run(NewRun::new("sweep-live", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                live.id,
+                live.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![shared.clone()]),
+            )
+            .await
+            .expect("commit");
+        assert_eq!(store.purge_blobs(later()).await.expect("sweep"), 0);
+
+        assert_eq!(
+            store
+                .purge_finished("sweep-finished", later())
+                .await
+                .expect("purge"),
+            1
+        );
+        assert!(store.blob_stored(&shared).await.expect("stored"));
+        assert!(!store.blob_stored(&own).await.expect("stored"));
+        // The shared blob is a candidate again (its reference went) and the sweep cleared it
+        // once more because the live run names it.
+        assert_eq!(marked(&store).await, 0);
+        clean(&store, &prefix).await;
+    }
+
+    /// A blob stored by version 5 has no marker; `migrate` marks it, so the first sweep examines it:
+    /// the referenced one is kept and cleared, the orphan is deleted.
+    #[tokio::test(flavor = "current_thread")]
+    async fn blobs_of_the_previous_schema_are_swept_after_migrate() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let (kept, orphan) = (digest(10), digest(11));
+        for blob in [&kept, &orphan] {
+            store.put_blob(blob, b"bytes").await.expect("put");
+        }
+        let run = store
+            .create_run(NewRun::new("sweep-legacy", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![kept.clone()]),
+            )
+            .await
+            .expect("commit");
+        // Make the database look as version 5 left it: no marker, an older version.
+        store
+            .blobs
+            .update_many(doc! {}, doc! { "$unset": { BLOB_MARK: "" } })
+            .await
+            .expect("unmark");
+        store
+            .meta
+            .update_one(
+                doc! { "_id": "schema_version" },
+                doc! { "$set": { "value": 5 } },
+            )
+            .await
+            .expect("version");
+        assert_eq!(
+            store.purge_blobs(later()).await.expect("sweep"),
+            0,
+            "an unmarked blob is invisible to the sweep: that is why migrate marks them"
+        );
+
+        store.migrate().await.expect("migrate");
+        assert_eq!(marked(&store).await, 2, "migrate marked both");
+        assert_eq!(store.purge_blobs(later()).await.expect("sweep"), 1);
+        assert!(store.blob_stored(&kept).await.expect("stored"));
+        assert!(!store.blob_stored(&orphan).await.expect("stored"));
+        assert_eq!(marked(&store).await, 0);
+        clean(&store, &prefix).await;
+    }
+
+    /// The sweep's delete is conditional on the token it read: a blob re-tokened in between (a
+    /// commit pinning it, a purge releasing it) is left for the next sweep.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_commit_pins_the_candidates_it_references() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(20);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let read = |store: &MongoStore| {
+            let store = store.clone();
+            async move {
+                store
+                    .blobs
+                    .find_one(doc! { "_id": digest(20).as_str() })
+                    .await
+                    .expect("find")
+                    .and_then(|doc| doc.get_str(BLOB_MARK).ok().map(str::to_owned))
+            }
+        };
+        let before = read(&store).await.expect("a candidate");
+        let run = store
+            .create_run(NewRun::new("sweep-pin", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect("commit");
+        let after = read(&store).await.expect("still a candidate");
+        assert_ne!(before, after, "the commit re-tokened the candidate");
+
+        // A delete fenced by the stale token removes nothing.
+        let stale = store
+            .blobs
+            .delete_many(doc! { "$or": [ { "_id": blob.as_str(), BLOB_MARK: &before } ] })
+            .await
+            .expect("delete");
+        assert_eq!(stale.deleted_count, 0);
+        assert!(store.blob_stored(&blob).await.expect("stored"));
+        clean(&store, &prefix).await;
+    }
+
+    /// The sweep's steps and a commit, in the order a race could put them. The sweep read the
+    /// candidate and found it unreferenced; then the whole commit runs; then the sweep's fenced
+    /// delete. The commit's re-token changed the token, so the delete removes nothing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_commit_between_the_sweeps_check_and_its_delete_keeps_the_blob() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(30);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let page = store.sweep_read(later(), None).await.expect("read");
+        assert_eq!(page.entries.len(), 1);
+        let referenced = store.sweep_check(&page).await.expect("check");
+        assert!(referenced.is_empty(), "no run names it yet");
+
+        let run = store
+            .create_run(NewRun::new("sweep-race-a", json!({})))
+            .await
+            .expect("create");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Runnable, json!({})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect("the commit wins");
+
+        assert_eq!(
+            store
+                .sweep_delete(&page, &referenced)
+                .await
+                .expect("delete"),
+            0,
+            "the token moved: the fenced delete matches nothing"
+        );
+        assert!(store.blob_stored(&blob).await.expect("stored"));
+        assert_eq!(
+            store
+                .run_blobs
+                .count_documents(doc! { "run_id": uuid(run.id) })
+                .await
+                .expect("count"),
+            1
+        );
+        clean(&store, &prefix).await;
+    }
+
+    /// The other order: the sweep's delete lands after the commit inserted its reference and
+    /// before it re-tokened. The commit finds the blob gone, undoes what it wrote and answers a
+    /// conflict-class error: no run is committed naming a blob that is not there, and no reference
+    /// is left dangling. Storing the blob again and retrying succeeds.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_delete_between_the_commits_insert_and_its_pin_fails_the_commit() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(31);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let page = Arc::new(store.sweep_read(later(), None).await.expect("read"));
+        let referenced = Arc::new(store.sweep_check(&page).await.expect("check"));
+        let deleted = Arc::new(adam_cell::Cell::new(0_u64));
+        store.set_before_pin(BeforeCas(Arc::new({
+            let store = store.clone();
+            let (page, referenced, deleted) = (page.clone(), referenced.clone(), deleted.clone());
+            move || {
+                let store = store.clone();
+                let (page, referenced, deleted) =
+                    (page.clone(), referenced.clone(), deleted.clone());
+                Box::pin(async move {
+                    let n = store
+                        .sweep_delete(&page, &referenced)
+                        .await
+                        .expect("delete");
+                    deleted.with(|count| *count += n);
+                })
+            }
+        })));
+
+        let run = store
+            .create_run(NewRun::new("sweep-race-b", json!({})))
+            .await
+            .expect("create");
+        let failed = store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Done, json!({"x": 1})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect_err("the blob was taken under the commit");
+        assert_eq!(deleted.with(|count| *count), 1, "the sweep did delete it");
+        assert_eq!(adam_error::Classify::class(&failed), ErrorClass::Conflict);
+        assert!(adam_error::Classify::class(&failed).is_retryable());
+        assert_eq!(
+            store
+                .run_blobs
+                .count_documents(doc! { "run_id": uuid(run.id) })
+                .await
+                .expect("count"),
+            0,
+            "no dangling reference"
+        );
+        let after = store.load_run(run.id).await.expect("load").expect("exists");
+        assert_eq!(after.version, run.version, "no run write happened");
+        assert_eq!(after.status, RunStatus::Runnable);
+
+        store.put_blob(&blob, b"bytes").await.expect("store again");
+        store
+            .commit_run(
+                run.id,
+                run.version,
+                RunUpdate::new(RunStatus::Done, json!({"x": 1})).blobs(vec![blob.clone()]),
+            )
+            .await
+            .expect("the retry commits");
+        clean(&store, &prefix).await;
+    }
+
+    /// A put of a stored blob makes it ineligible until the cutoff passes the time of the put, and
+    /// re-tokens it, so a sweep that read it before deletes nothing. `created_at` stays the first
+    /// write.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_second_put_moves_the_blobs_eligibility() {
+        let Some((store, prefix, _)) = recorded().await else {
+            return;
+        };
+        let blob = digest(40);
+        store.put_blob(&blob, b"bytes").await.expect("put");
+        let first = store
+            .blobs
+            .find_one(doc! { "_id": blob.as_str() })
+            .await
+            .expect("find")
+            .expect("stored");
+        let stale = store.sweep_read(later(), None).await.expect("read");
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        let cutoff = now();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        store.put_blob(&blob, b"bytes").await.expect("put again");
+
+        assert!(
+            store
+                .sweep_read(cutoff, None)
+                .await
+                .expect("read")
+                .entries
+                .is_empty(),
+            "put again after the cutoff: not eligible for it"
+        );
+        assert_eq!(
+            store
+                .sweep_read(later(), None)
+                .await
+                .expect("read")
+                .entries
+                .len(),
+            1
+        );
+        assert_eq!(
+            store
+                .sweep_delete(&stale, &HashSet::new())
+                .await
+                .expect("delete"),
+            0,
+            "the sweep that read it before the put deletes nothing"
+        );
+        let second = store
+            .blobs
+            .find_one(doc! { "_id": blob.as_str() })
+            .await
+            .expect("find")
+            .expect("stored");
+        assert_eq!(
+            first.get_datetime("created_at").unwrap(),
+            second.get_datetime("created_at").unwrap(),
+            "created_at is the first write"
+        );
         clean(&store, &prefix).await;
     }
 }

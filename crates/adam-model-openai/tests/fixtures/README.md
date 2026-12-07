@@ -1,7 +1,8 @@
 # Test fixtures: a CA and a server certificate
 
 **Test only.** These files sign and serve nothing but the `MODEL_CA_FILE` tests (`tests/ca_file.rs` here and
-`crates/adam-service/tests/model_auth.rs`). The private key is not a secret: never trust this CA anywhere else.
+`crates/adam-service/tests/model_auth.rs`) and the `MCP_CA_FILE` tests (`crates/adam-mcp/tests/ca_file.rs`,
+`crates/adam-service/src/config.rs`). The private key is not a secret: never trust this CA anywhere else.
 
 | File | What |
 |---|---|

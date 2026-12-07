@@ -64,7 +64,7 @@ pub enum ModelError {
     /// `retry_after`), `503` [`Transient`](ErrorClass::Transient), any other
     /// [`Rejected`](ErrorClass::Rejected).
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[error("the model endpoint refused the call: HTTP {status}{}", .slug.as_deref().map(|s| format!(" {s}")).unwrap_or_default())]
     Refused {
         /// The status code.
@@ -76,14 +76,50 @@ pub enum ModelError {
         /// What the provider said: never [`Park::No`], which keeps the error the call has without a park.
         park: Park,
     },
+    /// The model produced output that cannot be used: its tool-call arguments are not valid JSON (the
+    /// upstream says so, or the gateway's code `model_output_invalid`). The same request degenerates
+    /// the same way, so it is not sent again unchanged: the error is final for the call
+    /// ([`ErrorClass::Rejected`]) and its text holds no upstream body.
+    #[error(
+        "model_output_invalid: the model's tool-call arguments were not valid JSON; the request is not sent again unchanged"
+    )]
+    OutputInvalid,
     /// The endpoint does not allow this model at all (the problem type `model_locked`, for every
     /// provider, [ADR 0067] decision 7): waiting cures nothing.
     ///
-    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
+    /// [ADR 0067]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0067-a-model-call-through-an-injector-names-its-run-and-a-refusal-parks-the-run.md
     #[error("the model endpoint does not allow the model `{model}`")]
     ModelLocked {
         /// The model the request named (its alias, [`ModelRequest::model`](crate::ModelRequest::model)).
         model: String,
+    },
+    /// The call asks for something this client or this deployment does not offer: an urgency no
+    /// mechanism serves under the policy ([`resolve`](crate::resolve), ADR 0098). Permanent: the
+    /// same call never succeeds, so a caller decides from [`ErrorClass::Unsupported`].
+    #[error("unsupported model call: {message}")]
+    Unsupported {
+        /// What was asked and what is missing.
+        message: String,
+    },
+    /// A job the provider does not know (an id that was never issued, or that expired): polling it
+    /// again never helps ([`ModelJobs`](crate::ModelJobs)).
+    #[error("unknown model job: {message}")]
+    NotFound {
+        /// What was looked for.
+        message: String,
+    },
+    /// A cheaper service tier (flex, spot) had no capacity for the call: DeepInfra's flex that waited
+    /// and then answered `429`, a Fireworks spot answer of `429` or `503` ([ADR 0098] slice D7).
+    /// Not an ordinary rate limit and not the call's fault, so it is classed
+    /// [`Transient`](ErrorClass::Transient): a client that made a tier call retries it within its
+    /// budget and then makes the call again without the tier. It was **not billed**, and it never
+    /// carries usage.
+    ///
+    /// [ADR 0098]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md
+    #[error("the service tier has no capacity for the call{}", .retry_after.map(|d| format!(" (retry after {d:?})")).unwrap_or_default())]
+    NoCapacity {
+        /// How long the provider asked us to wait, when it said.
+        retry_after: Option<Duration>,
     },
     /// No connection to the endpoint could be made (refused, no route, a name that does not
     /// resolve): not a timeout, not a stream cut off. Retryable, so a short drop costs seconds.
@@ -115,6 +151,20 @@ impl ModelError {
     /// No connection to the endpoint could be made ([`Unreachable`](Self::Unreachable)).
     pub fn unreachable() -> Self {
         Self::Unreachable { source: None }
+    }
+
+    /// A call no mechanism can serve ([`Unsupported`](Self::Unsupported)).
+    pub fn unsupported(message: impl Into<String>) -> Self {
+        Self::Unsupported {
+            message: message.into(),
+        }
+    }
+
+    /// A job the provider does not know ([`NotFound`](Self::NotFound)).
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::NotFound {
+            message: message.into(),
+        }
     }
 
     /// A response that cannot be understood ([`Protocol`](Self::Protocol)).
@@ -152,7 +202,9 @@ impl Classify for ModelError {
     fn class(&self) -> ErrorClass {
         match self {
             Self::RateLimited { .. } => ErrorClass::RateLimited,
-            Self::Transient { .. } | Self::Unreachable { .. } => ErrorClass::Transient,
+            Self::Transient { .. } | Self::Unreachable { .. } | Self::NoCapacity { .. } => {
+                ErrorClass::Transient
+            }
             Self::ContextLength(_) | Self::InvalidRequest { .. } => ErrorClass::Invalid,
             Self::Auth(_) => ErrorClass::Unauthenticated,
             Self::Protocol { .. } => ErrorClass::Corrupt,
@@ -162,13 +214,16 @@ impl Classify for ModelError {
                 503 => ErrorClass::Transient,
                 _ => ErrorClass::Rejected,
             },
-            Self::ModelLocked { .. } => ErrorClass::Rejected,
+            Self::ModelLocked { .. } | Self::OutputInvalid => ErrorClass::Rejected,
+            Self::Unsupported { .. } => ErrorClass::Unsupported,
+            Self::NotFound { .. } => ErrorClass::NotFound,
         }
     }
 
     fn retry_after(&self) -> Option<Duration> {
         match self {
             Self::RateLimited { retry_after }
+            | Self::NoCapacity { retry_after }
             | Self::Refused {
                 status: 429,
                 retry_after,
@@ -202,8 +257,14 @@ mod tests {
                 503 => (ErrorClass::Transient, true),
                 _ => (ErrorClass::Rejected, false),
             },
-            ModelError::ModelLocked { .. } => (ErrorClass::Rejected, false),
-            ModelError::Unreachable { .. } => (ErrorClass::Transient, true),
+            ModelError::ModelLocked { .. } | ModelError::OutputInvalid => {
+                (ErrorClass::Rejected, false)
+            }
+            ModelError::Unreachable { .. } | ModelError::NoCapacity { .. } => {
+                (ErrorClass::Transient, true)
+            }
+            ModelError::Unsupported { .. } => (ErrorClass::Unsupported, false),
+            ModelError::NotFound { .. } => (ErrorClass::NotFound, false),
         }
     }
 
@@ -219,6 +280,7 @@ mod tests {
     fn samples() -> Vec<ModelError> {
         vec![
             ModelError::RateLimited { retry_after: None },
+            ModelError::NoCapacity { retry_after: None },
             ModelError::transient("x"),
             ModelError::ContextLength("x".into()),
             ModelError::invalid_request("x"),
@@ -237,6 +299,9 @@ mod tests {
                 model: "big-model".into(),
             },
             ModelError::unreachable(),
+            ModelError::OutputInvalid,
+            ModelError::unsupported("no mechanism serves bulk"),
+            ModelError::not_found("job j1"),
         ]
     }
 

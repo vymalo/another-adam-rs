@@ -2,6 +2,7 @@ name: release
 
 # A release, on the tag `vX.Y.Z` that release-please.yml cuts when its pull request merges (ADR 0084):
 #
+#   ghcr.io/vymalo/another-adam-rs/agent:X.Y.Z and :X.Y     the slim adam-agent image (ADR 0102), the same way
 #   ghcr.io/vymalo/another-adam-rs/coder:X.Y.Z and :X.Y     the image, with buildx provenance (mode=max) and
 #                                                          an SBOM in its index, signed with cosign, keyless
 #   oci://ghcr.io/vymalo/another-adam-rs/charts/coder      the chart deploy/coder at version X.Y.Z, whose
@@ -25,8 +26,8 @@ name: release
 # The image is built again here, from the tag's commit, with the build arguments coder.yml uses. It is
 # not a retag of coder.yml's `sha-<7>`: that image is loaded into the runner's Docker and pushed with
 # `docker push`, which carries no provenance or SBOM, and those exist only when buildx builds and pushes
-# the image itself. So the release (1) waits for coder.yml's image job to pass on this very commit (the
-# smoke tests and every compose scenario), (2) builds with the cache main wrote and pushes the result by
+# the image itself. So the release (1) waits for coder.yml's `image-push` job to pass on this very commit (it runs
+# only after the build, smoke tests and every compose scenario passed), (2) builds with the cache main wrote and pushes the result by
 # digest only, with no tag, (3) runs the container smoke tests on that digest, (4) signs it, and only
 # then (5) names it X.Y.Z and X.Y. A tag therefore only ever points at a signed, smoke-tested digest.
 # The release digest is not the digest of `sha-<7>`.
@@ -60,6 +61,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/vymalo/another-adam-rs/coder
+  AGENT_IMAGE: ghcr.io/vymalo/another-adam-rs/agent
   CHART: ghcr.io/vymalo/another-adam-rs/charts/coder
   CHART_REPO: oci://ghcr.io/vymalo/another-adam-rs/charts
   HELM_VERSION: v4.3.2
@@ -104,7 +106,9 @@ jobs:
       - name: Wait for coder.yml's image job to pass on this commit
         env:
           GH_TOKEN: ${{ github.token }}
-          JOB: build, smoke-test and push the image
+          # The job that pushes the image, after the checks. Its name is a contract with coder.yml
+          # (tools/release/check-gate-job.sh fails CI when coder.yml has no job so named).
+          JOB: push the image once the checks pass
         run: |
           set -eu
           deadline=$(( $(date +%s) + 140 * 60 ))
@@ -197,7 +201,7 @@ jobs:
           set -eu
           docker pull "$IMAGE@$DIGEST"
           docker tag "$IMAGE@$DIGEST" coder:release
-      - name: The seven binaries are static and start in a foreign image
+      - name: The six binaries are static and start in a foreign image
         run: sh docker/coder/test/static-smoke.sh coder:release
       - name: Container smoke test
         env:
@@ -336,6 +340,121 @@ jobs:
             echo "helm install coder $CHART_REPO/coder --version $VERSION"
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # The slim image of adam-agent (ADR 0102), beside the coder's: built from the tag's commit with provenance and an
+  # SBOM, pushed by digest only, smoke-tested on that digest, signed, and only then named X.Y.Z and X.Y. It needs
+  # `gate` and nothing from the coder's jobs, so a failure here never unpublishes the coder (re-run the failed jobs).
+  agent-image-build:
+    name: build and smoke-test the release agent image
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    services:
+      postgres:
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: docker/agent/Dockerfile
+          platforms: linux/amd64
+          build-args: |
+            ADAM_BUILD_REVISION=${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.gate.outputs.version }}
+          outputs: type=image,name=${{ env.AGENT_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=agent
+      - name: Pull the pushed digest for the smoke test
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -eu
+          docker pull "$AGENT_IMAGE@$DIGEST"
+          docker tag "$AGENT_IMAGE@$DIGEST" agent:release
+      - name: Container smoke test of the agent image
+        env:
+          EXPECT_REVISION: ${{ github.sha }}
+        run: sh docker/agent/test/smoke.sh agent:release
+
+  agent-image-publish:
+    name: sign and tag the release agent image
+    needs: [gate, agent-image-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.gate.outputs.version }}
+      MINOR: ${{ needs.gate.outputs.minor }}
+      DIGEST: ${{ needs.agent-image-build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign the image
+        run: |
+          set -eu
+          case "$DIGEST" in sha256:*) ;; *) echo "::error::no digest from the build job"; exit 1 ;; esac
+          cosign sign --yes "$AGENT_IMAGE@$DIGEST"
+      # A published X.Y.Z is never moved, as for the coder: the same digest is a re-run, another one stops the release.
+      - name: Name the signed digest X.Y.Z and X.Y
+        env:
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          rc=0
+          current=$(sh tools/release/registry-digest.sh "$AGENT_IMAGE" "$VERSION") || rc=$?
+          if [ "$rc" -eq 0 ] && [ "$current" != "$DIGEST" ]; then
+            echo "::error::$AGENT_IMAGE:$VERSION is already published at $current; this run built $DIGEST. A released tag is never moved."
+            exit 1
+          elif [ "$rc" -ne 0 ] && [ "$rc" -ne 3 ]; then
+            echo "::error::could not tell whether $AGENT_IMAGE:$VERSION is published; not tagging past that"
+            exit 1
+          fi
+          docker buildx imagetools create --prefer-index=false \
+            -t "$AGENT_IMAGE:$VERSION" -t "$AGENT_IMAGE:$MINOR" "$AGENT_IMAGE@$DIGEST"
+          for tag in "$VERSION" "$MINOR"; do
+            got=$(sh tools/release/registry-digest.sh "$AGENT_IMAGE" "$tag")
+            if [ "$got" != "$DIGEST" ]; then
+              echo "::error::$AGENT_IMAGE:$tag is $got, not the signed $DIGEST"
+              exit 1
+            fi
+          done
+          echo "$AGENT_IMAGE:$VERSION@$DIGEST (also :$MINOR)" >> "$GITHUB_STEP_SUMMARY"
+
   # ---------------------------------------------------------------------------------------------------------
   # adam-agent through Homebrew (ANR-1203). Nothing below touches the image or the chart: it needs `gate` and
   # nothing from `build` or `publish`, so a failed Homebrew job never unpublishes an image, and a failed image
@@ -418,7 +537,7 @@ jobs:
           echo "assets=$assets" >> "$GITHUB_OUTPUT"
 
   # One native build per target; nothing is cross-compiled. The Linux targets are musl, so the binary is static
-  # and runs on any distribution (ADR 0053 decision 11, the coder image's seven binaries are the same). The macOS
+  # and runs on any distribution (ADR 0053 decision 11, the coder image's six binaries are the same). The macOS
   # targets are built on GitHub-hosted macOS runners because there is no way to link for Apple targets from
   # Linux without Apple's SDK; the Intel one runs natively on `macos-26-intel`, so its binary is started, not
   # just built. The arm64 Linux target is a native build on `ubuntu-24.04-arm`.

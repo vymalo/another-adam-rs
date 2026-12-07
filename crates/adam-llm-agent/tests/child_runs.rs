@@ -7,8 +7,9 @@
 //! wait for a state with a deadline.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
+use adam_cell::OnceCell;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use adam_core::{DynStore, JournalEntry, MemoryStore, NewRun, RunId, RunStatus};
@@ -87,7 +88,7 @@ fn spec(name: &str) -> ToolSpec {
     }
 }
 
-type RtCell = Arc<OnceLock<Runtime>>;
+type RtCell = Arc<OnceCell<Runtime>>;
 
 /// A gate a step waits at until the test lets it go.
 #[derive(Default)]
@@ -515,7 +516,7 @@ mod cases {
         let child = child_run_id(parent, "c1");
         assert_eq!(
             rig.child_mock.requests()[0].messages,
-            vec![Message::user_text("review it")]
+            std::sync::Arc::new(vec![Message::user_text("review it")])
         );
         let record = store.load_run(child).await.unwrap().unwrap();
         assert_eq!(record.parent_id, Some(parent));

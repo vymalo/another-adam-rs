@@ -28,8 +28,8 @@
 //! them keeps none, because a loader that can load nothing is not handed out. Nothing widens: once
 //! the group is loaded, its members go through this narrowing like every other tool.
 //!
-//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
-//! [ADR 0066]: https://github.com/vymalo/another-adam-rs/blob/main/docs/decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md
+//! [ADR 0054]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0054-a-child-session-can-be-configured-within-what-its-folder-allows.md
+//! [ADR 0066]: https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0066-a-first-request-is-lean-and-tools-load-in-groups.md
 
 use adam_model::ToolSpec;
 use adam_runtime::{SessionConfig, glob};
@@ -177,7 +177,7 @@ impl SessionNarrowing {
     /// The one tool `name`, if it is held back, with the words its call answers.
     pub(crate) fn hold(&self, name: &str) -> Option<Withheld> {
         self.holds_back(name)
-            .then(|| Withheld::new(name, refusal(name)))
+            .then(|| Withheld::unlisted(name, refusal(name)))
     }
 
     /// Which of `tools` are held back.

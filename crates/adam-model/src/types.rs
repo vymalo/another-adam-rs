@@ -14,9 +14,11 @@ pub struct ModelRequest {
     /// System prompt, sent ahead of `messages`.
     #[serde(default)]
     pub system: Option<String>,
-    /// Conversation so far.
+    /// Conversation so far, shared with the caller's history rather than copied: a request clones
+    /// this `Arc` (one refcount), so a retry, a child round or a second call of a turn never copies
+    /// the history. It still reads as a slice at every adapter (an `Arc<Vec<T>>` derefs to `[T]`).
     #[serde(default)]
-    pub messages: Vec<Message>,
+    pub messages: Arc<Vec<Message>>,
     /// Tools the model may call.
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
@@ -59,7 +61,7 @@ pub struct ModelRequest {
     /// context), which an injector in front of the model reads to find the run's credential (ADR 0067).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
-    /// The prompt statement of the run and the person's envelope (`prompt-statement/v1`, ADR 0077),
+    /// The person's envelope and its binding for the run (`prompt-statement/v1`, ADR 0104),
     /// from the run's state, for a provider that sends them ([`InjectedRun`](crate::InjectedRun)).
     /// Not serialized, like [`image_data`](Self::image_data): no journal holds it, and the body of
     /// a call never carries it.
@@ -71,6 +73,18 @@ pub struct ModelRequest {
     /// image. A reference with no entry here is sent as its stand-in text.
     #[serde(skip)]
     pub image_data: ImageData,
+    /// How long this call may wait for its answer (ADR 0098). [`Urgency::Interactive`](crate::Urgency::Interactive) (the
+    /// default) streams or completes as before. A client that serves a lazier level
+    /// ([`ModelClient::serves`](crate::ModelClient::serves)) answers it by its mechanism: the
+    /// Responses client's background mode for [`Urgency::Deferred`](crate::Urgency::Deferred). A client that does not serve
+    /// the level refuses the call with class `Unsupported`; the caller [`resolve`](crate::resolve)s
+    /// first and asks for what was resolved.
+    #[serde(default, skip_serializing_if = "is_interactive")]
+    pub urgency: crate::Urgency,
+}
+
+fn is_interactive(urgency: &crate::Urgency) -> bool {
+    *urgency == crate::Urgency::Interactive
 }
 
 /// The body members a client owns: no extra body may set them.
@@ -143,6 +157,24 @@ impl ModelRequest {
             ..Self::default()
         }
     }
+
+    /// Refuse the request when any message names a file by id, for a client whose wire cannot send
+    /// one: [`ModelError::InvalidRequest`](crate::ModelError::InvalidRequest), class `Invalid`. A client that cannot send a file calls
+    /// this first, so a file is never dropped without a word. `wire` names the client in the
+    /// error, which never holds an id or a name.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidRequest` when a message holds a [`ContentPart::File`].
+    pub fn refuse_files(&self, wire: &str) -> Result<(), crate::ModelError> {
+        let files: usize = self.messages.iter().map(|m| m.files().len()).sum();
+        if files == 0 {
+            return Ok(());
+        }
+        Err(crate::ModelError::invalid_request(format!(
+            "the {wire} client cannot send a file by id ({files} in this request)"
+        )))
+    }
 }
 
 /// How the model may use the tools of a request.
@@ -158,25 +190,84 @@ pub enum ToolChoice {
     Required,
     /// The model must call the named tool.
     Tool(String),
+    /// The model decides, but only among the named tools: the array of `tools` stays whole and
+    /// only these may be called (ADR 0097, decision 4). How the access tier and a mode narrow a
+    /// run without editing the array. On the Responses wire it is `tool_choice`
+    /// `{type: "allowed_tools", mode: "auto"}`; a wire with no such member does not send it, and
+    /// the call is refused when it is made, which the loop does on every wire (rule 4).
+    Allowed(Vec<String>),
 }
 
-/// Opaque members a provider attached to a turn, kept value for value and bound to the model alias
-/// and endpoint that produced them. Never interpreted, never sent to another model.
+/// The protocol a model client speaks ([ADR 0097](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0097-adam-speaks-three-model-wires-responses-by-default-and-a-switch-says-what-it-costs.md)).
+///
+/// Part of the binding of a [`ProviderTurn`]: what one wire's provider attached to a turn (typed
+/// items, signatures) means to that wire alone. Closed on purpose: a new wire must fail to compile
+/// in every host and store that matches on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wire {
+    /// Chat completions (`POST /chat/completions`), the wire adam spoke before the others: the
+    /// default of a turn that names none, so a journal written before the wire existed still binds.
+    #[default]
+    Chat,
+    /// The Responses API (`POST /responses`).
+    Responses,
+    /// Anthropic's Messages API (`POST /messages`).
+    Anthropic,
+}
+
+impl Wire {
+    /// The name as a journal and a setting spell it: `chat`, `responses`, `anthropic`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Chat => "chat",
+            Self::Responses => "responses",
+            Self::Anthropic => "anthropic",
+        }
+    }
+
+    /// Whether this is [`Wire::Chat`]: the default, which a turn does not write.
+    #[must_use]
+    pub const fn is_chat(&self) -> bool {
+        matches!(self, Self::Chat)
+    }
+}
+
+impl std::fmt::Display for Wire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// What a provider attached to a turn, kept value for value and bound to the model alias, the wire
+/// and the endpoint that produced it. Never interpreted here, never sent to another binding.
 ///
 /// A provider may attach members this client does not model (Gemini's
 /// `extra_content.google.thought_signature`, and siblings) to an assistant message or to one of its
-/// tool calls. They are part of the next request's bytes or the provider refuses it, so they ride
-/// the conversation's JSON (journal, stored history, a resume, a compaction) and are sent back
-/// unchanged — but only to the model alias and endpoint that made them. A run that switches model
-/// (the frontier fallback, a person's choice) drops them: [`Message::Assistant::provider`]'s
-/// `model` and `endpoint` must both match the request's.
+/// tool calls, and a typed wire attaches whole items ([`items`](Self::items): the Responses API's
+/// encrypted `reasoning` items, Anthropic's `thinking` blocks with their signatures). They are part
+/// of the next request's bytes or the provider refuses it (or forgets what the model thought), so
+/// they ride the conversation's JSON (journal, stored history, a resume, a compaction) and are sent
+/// back unchanged — but only to the model alias, wire and endpoint that made them. A run that
+/// switches model, wire or gateway (the frontier fallback, a person's choice, a configuration
+/// change) renders the turn from its neutral fields instead ([`Message::Assistant`]'s `content`,
+/// `tool_calls` and `reasoning`), so a switch loses what the provider kept and nothing else.
+///
+/// A turn written before the wire existed has none and is [`Wire::Chat`]'s; its bytes are the same
+/// as before, and so are the bytes of every turn of that wire ([`wire`](Self::wire) is not written
+/// for it).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProviderTurn {
     /// The request's model alias that produced these members.
     pub model: String,
-    /// The endpoint's stable id (the client computes it; not a secret, but a fingerprint of the
-    /// base URL: it confirms a guess).
+    /// The endpoint's stable id (the client computes it, with a prefix of its wire's; not a secret,
+    /// but a fingerprint of the base URL: it confirms a guess).
     pub endpoint: String,
+    /// The wire of the client that produced them. Absent in a journal written before it existed
+    /// (chat completions, the only wire then) and not written for chat completions.
+    #[serde(default, skip_serializing_if = "Wire::is_chat")]
+    pub wire: Wire,
     /// The assistant message's members this client does not model (`extra_content`, and siblings).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub members: BTreeMap<String, Value>,
@@ -185,29 +276,107 @@ pub struct ProviderTurn {
     /// reasoning at all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<Value>,
+    /// The provider's output items of the turn, value for value, in the order it sent them
+    /// (Responses: `reasoning` with `encrypted_content`, `message`, `function_call`; Anthropic:
+    /// `thinking` blocks with their signatures). A request to the same binding replays them
+    /// ([`replay_items`](Self::replay_items)); any other renders the neutral fields. Empty for a
+    /// wire that has none (chat completions), and then not written. Opaque and large: never logged,
+    /// never shown.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<Value>,
+    /// Where the provider holds this turn, when it does: the id of the response that made it and a
+    /// fingerprint of everything the provider has read up to and including it
+    /// ([`ResponseLink`]). The Responses wire chains the next request to it
+    /// (`previous_response_id`) and sends only what came after, while the fingerprint still
+    /// matches the history. Absent for a wire that holds no state, and then not written; a journal
+    /// that has none is read as before and sends the whole history. Boxed so that a message that
+    /// has none does not grow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response: Option<Box<ResponseLink>>,
+}
+
+/// Where a provider holds an assistant turn: a stored response, and the history it covers.
+///
+/// `prefix` is a fingerprint (hex SHA-256) of the input items of the request that made the turn and
+/// of the turn's own output items, in order. A later request may chain to `id` only if the first
+/// items of its own history, up to the end of this turn, have the same fingerprint: a compaction,
+/// an edit or a switch of binding changes it, and the request is then sent in full. The id is
+/// the provider's data: the client checks that it is safe to send before it trusts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseLink {
+    /// The id of the stored response (`resp_...`).
+    pub id: String,
+    /// The fingerprint of the history the provider read to make it, and its output (hex SHA-256).
+    /// Empty until the client that made the request has set it, and then never matches.
+    pub prefix: String,
+}
+
+impl ResponseLink {
+    /// A link to the response `id`, covering the history fingerprinted by `prefix`.
+    pub fn new(id: impl Into<String>, prefix: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            prefix: prefix.into(),
+        }
+    }
 }
 
 impl ProviderTurn {
-    /// A turn with no members, bound to the model alias `model` and the endpoint id `endpoint`.
+    /// A turn of chat completions with no members and no items, bound to the model alias `model` and
+    /// the endpoint id `endpoint`. [`with_wire`](Self::with_wire) says another wire.
     pub fn new(model: impl Into<String>, endpoint: impl Into<String>) -> Self {
         Self {
             model: model.into(),
             endpoint: endpoint.into(),
+            wire: Wire::Chat,
             members: BTreeMap::new(),
             reasoning: None,
+            items: Vec::new(),
+            response: None,
         }
     }
 
-    /// Whether this turn was produced by the model alias `model` at `endpoint`. Both sides must be
-    /// non-empty: an unstamped turn, or a client that does not know its endpoint, matches nothing
-    /// (fail closed).
-    pub fn is_bound_to(&self, model: &str, endpoint: &str) -> bool {
+    /// The same turn, produced by `wire`.
+    #[must_use]
+    pub fn with_wire(mut self, wire: Wire) -> Self {
+        self.wire = wire;
+        self
+    }
+
+    /// The same turn with the provider's `items`, in the order it sent them.
+    #[must_use]
+    pub fn with_items(mut self, items: Vec<Value>) -> Self {
+        self.items = items;
+        self
+    }
+
+    /// The same turn, held by the provider as the response `link`.
+    #[must_use]
+    pub fn with_response(mut self, link: ResponseLink) -> Self {
+        self.response = Some(Box::new(link));
+        self
+    }
+
+    /// Whether this turn was produced by the model alias `model` over `wire` at `endpoint`. All
+    /// three must match, and the model and the endpoint must be non-empty on both sides: an
+    /// unstamped turn, or a client that does not know its endpoint, matches nothing (fail closed).
+    pub fn is_bound_to(&self, model: &str, wire: Wire, endpoint: &str) -> bool {
         !self.model.is_empty()
             && !self.endpoint.is_empty()
             && !model.is_empty()
             && !endpoint.is_empty()
             && self.model == model
+            && self.wire == wire
             && self.endpoint == endpoint
+    }
+
+    /// The raw items to send back in place of this turn's neutral fields: `Some` only when the
+    /// turn is bound to the request's model, wire and endpoint ([`is_bound_to`](Self::is_bound_to))
+    /// and holds items; `None` otherwise, and the request renders the neutral fields. This is the
+    /// one place the rule is decided, so a wire never replays what another produced.
+    pub fn replay_items(&self, model: &str, wire: Wire, endpoint: &str) -> Option<&[Value]> {
+        (self.is_bound_to(model, wire, endpoint) && !self.items.is_empty())
+            .then_some(self.items.as_slice())
     }
 }
 
@@ -265,6 +434,30 @@ pub enum Message {
         /// The same carrier as [`Message::Assistant::extra_content`].
         #[serde(default, skip_serializing_if = "Option::is_none")]
         extra_content: Option<BTreeMap<String, Value>>,
+    },
+    /// Tools the run was given **after** its first call, at this point of the history (ADR 0097,
+    /// decision 4): a group it loaded, a server a person attached. The tools array of a run is
+    /// never edited, so an addition is recorded where it happened and each wire renders it the
+    /// way it keeps its cache: Responses as an `additional_tools` item here, chat completions
+    /// as a suffix of the array. Written by the loop, never by a model. A binary older than this
+    /// variant cannot read a journal that holds one (drain, then upgrade).
+    ToolsAdded {
+        /// The added tools, in the order they were appended. Stored with each `parameters` as
+        /// JSON text ([`stored_tools`]), so a store that re-orders keys keeps their bytes.
+        #[serde(with = "stored_tools")]
+        tools: Vec<ToolSpec>,
+    },
+    /// Words the run was given **after** its first call, at this point of the history (ADR 0097,
+    /// slice W3b): a group it loaded, a mode a message picked. The system prompt of a run is the
+    /// bytes of its first call and is never edited, so the words are recorded where they came and
+    /// each wire renders them in the input, after the cache breakpoint of the system: Responses as
+    /// a `developer` message, chat completions and Anthropic as a user message. Written by the loop,
+    /// never by a model; the text is complete (the lead-in is part of it), so every wire sends the
+    /// same words. A binary older than this variant cannot read a journal that holds one (drain,
+    /// then upgrade).
+    WordsAdded {
+        /// The words, as the model reads them.
+        text: String,
     },
 }
 
@@ -355,6 +548,8 @@ impl Message {
                 content.iter().map(ContentPart::as_text).collect()
             }
             Self::Tool { content, .. } => content.clone(),
+            Self::ToolsAdded { .. } => String::new(),
+            Self::WordsAdded { text } => text.clone(),
         }
     }
 
@@ -366,10 +561,26 @@ impl Message {
                 .iter()
                 .filter_map(|part| match part {
                     ContentPart::Image(image) => Some(image),
-                    ContentPart::Text { .. } => None,
+                    ContentPart::Text { .. } | ContentPart::File(_) => None,
                 })
                 .collect(),
             Self::Tool { images, .. } => images.iter().collect(),
+            Self::ToolsAdded { .. } | Self::WordsAdded { .. } => Vec::new(),
+        }
+    }
+
+    /// The files of the message, named by id: the file parts of a user message, in order; empty for
+    /// every other role.
+    pub fn files(&self) -> Vec<&FileRef> {
+        match self {
+            Self::User { content } => content
+                .iter()
+                .filter_map(|part| match part {
+                    ContentPart::File(file) => Some(file),
+                    ContentPart::Text { .. } | ContentPart::Image(_) => None,
+                })
+                .collect(),
+            _ => Vec::new(),
         }
     }
 
@@ -403,6 +614,10 @@ pub enum ContentPart {
     /// An image, by reference. The bytes are not here: they are kept by the agent and reach the
     /// model through [`ModelRequest::image_data`].
     Image(ImageRef),
+    /// A file the person uploaded, named by its id. No byte of it is here or anywhere in adam: the
+    /// model gateway reads the file by id, for the person's own account only. Closed on purpose:
+    /// every client handles it or refuses it with a class ([`FileRef`]).
+    File(FileRef),
 }
 
 impl ContentPart {
@@ -411,12 +626,64 @@ impl ContentPart {
         Self::Text { text: text.into() }
     }
 
-    /// The text of this part: empty for an image.
+    /// The text of this part: empty for an image or a file.
     pub fn as_text(&self) -> &str {
         match self {
             Self::Text { text } => text,
-            Self::Image(_) => "",
+            Self::Image(_) | Self::File(_) => "",
         }
+    }
+}
+
+/// A file a message names by id: no byte of it, no link and no path.
+///
+/// An id is the gateway's word for a file the person uploaded; it means nothing outside the
+/// person's own account. A client that can send a file (the Responses client) names it to the
+/// gateway by `file_id`; a client that cannot refuses the request with a classed error and never
+/// drops the part. `Debug` shows the type and never the id or the name.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    /// The file's id.
+    pub file_id: String,
+    /// The file's media type, such as `image/png` or `application/pdf`.
+    pub media_type: String,
+    /// The file's name, for the gateway to quote: a file name, never a path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+impl FileRef {
+    /// A file `file_id` of `media_type`, with no name.
+    pub fn new(file_id: impl Into<String>, media_type: impl Into<String>) -> Self {
+        Self {
+            file_id: file_id.into(),
+            media_type: media_type.into(),
+            name: None,
+        }
+    }
+
+    /// This file with a name.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// Whether the file is an image, by its media type: the Responses wire names an image as
+    /// `input_image` and any other file as `input_file`.
+    pub fn is_image(&self) -> bool {
+        self.media_type
+            .split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().to_ascii_lowercase().starts_with("image/"))
+    }
+}
+
+impl std::fmt::Debug for FileRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FileRef")
+            .field("media_type", &self.media_type)
+            .finish_non_exhaustive()
     }
 }
 
@@ -556,6 +823,97 @@ pub struct ToolSpec {
     pub parameters: Value,
 }
 
+/// Serde for tools a run **stores** (the fixed array, [`Message::ToolsAdded`]): each tool's
+/// `parameters` is kept as its JSON **text**, not as an object. A store may keep state in a
+/// form that re-orders object keys (PostgreSQL `jsonb` sorts them by length, then bytes); the
+/// tools array of a run must come back byte for byte (ADR 0097, decision 4; ADR 0044), and a
+/// string survives any JSON store unchanged. Reading also accepts `parameters` as an object.
+pub mod stored_tools {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde_json::Value;
+
+    use super::ToolSpec;
+
+    #[derive(Serialize)]
+    struct Out<'a> {
+        name: &'a str,
+        description: &'a str,
+        parameters: String,
+    }
+
+    #[derive(Deserialize)]
+    struct In {
+        name: String,
+        description: String,
+        parameters: Value,
+    }
+
+    /// Write each tool with its `parameters` as JSON text.
+    pub fn serialize<S: Serializer>(tools: &[ToolSpec], serializer: S) -> Result<S::Ok, S::Error> {
+        let mut out = Vec::with_capacity(tools.len());
+        for tool in tools {
+            let parameters =
+                serde_json::to_string(&tool.parameters).map_err(serde::ser::Error::custom)?;
+            out.push(Out {
+                name: &tool.name,
+                description: &tool.description,
+                parameters,
+            });
+        }
+        out.serialize(serializer)
+    }
+
+    /// Read tools whose `parameters` is JSON text (as written) or an object.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<ToolSpec>, D::Error> {
+        read(Vec::<In>::deserialize(deserializer)?)
+    }
+
+    fn read<E: serde::de::Error>(raw: Vec<In>) -> Result<Vec<ToolSpec>, E> {
+        raw.into_iter()
+            .map(|tool| {
+                let parameters = match tool.parameters {
+                    Value::String(text) => serde_json::from_str(&text).map_err(E::custom)?,
+                    other => other,
+                };
+                Ok(ToolSpec {
+                    name: tool.name,
+                    description: tool.description,
+                    parameters,
+                })
+            })
+            .collect()
+    }
+
+    /// The same for an `Option<Vec<ToolSpec>>` (null is `None`).
+    pub mod optional {
+        use serde::{Deserialize, Deserializer, Serializer};
+
+        use super::{In, ToolSpec};
+
+        /// Write `Some` tools as the parent module does, `None` as null.
+        pub fn serialize<S: Serializer>(
+            tools: &Option<Vec<ToolSpec>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            match tools {
+                Some(tools) => super::serialize(tools, serializer),
+                None => serializer.serialize_none(),
+            }
+        }
+
+        /// Read null as `None`, anything else as the parent module does.
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Vec<ToolSpec>>, D::Error> {
+            Option::<Vec<In>>::deserialize(deserializer)?
+                .map(super::read)
+                .transpose()
+        }
+    }
+}
+
 /// The `arguments` of a call whose text was not JSON.
 pub const INVALID_ARGUMENTS_MARKER: &str = "arguments were not valid JSON";
 
@@ -685,7 +1043,7 @@ pub enum FinishReason {
 /// Build one with [`Usage::new`] and the `with_*` methods; the struct is `#[non_exhaustive]`, so a
 /// later count is not a breaking change. Every member but the two totals is left out of the JSON
 /// while it is `None`, so a usage recorded before the parts existed reads the same.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Usage {
     /// Tokens in the prompt: every prompt token the call was charged for, cached ones included.
@@ -703,7 +1061,21 @@ pub struct Usage {
     /// when the provider says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_write_input_tokens: Option<u64>,
+    /// Set when the call ran more immediately, so dearer, than it asked: what it asked for and
+    /// what it got ([ADR 0098](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0098-a-model-call-has-an-urgency-and-each-provider-declares-which-urgencies-it-can-serve.md),
+    /// decision 4). `None` when it ran as asked, and then left out of the JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub urgency: Option<crate::UrgencyNote>,
+    /// The model gateway's `billing_id` for the call: an opaque string of at most
+    /// [`MAX_BILLING_ID_BYTES`] bytes that says which debit paid for it. `None` when the gateway
+    /// sent none (the call was not debited, or the provider is not a gateway). It belongs to one
+    /// call, so a sum of calls has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub billing_id: Option<String>,
 }
+
+/// The most bytes of a gateway's `billing_id` that [`Usage`] keeps.
+pub const MAX_BILLING_ID_BYTES: usize = 128;
 
 impl Usage {
     /// `input` prompt tokens and `output` generated ones, no parts.
@@ -734,6 +1106,31 @@ impl Usage {
     pub fn with_cache_write_input_tokens(mut self, tokens: u64) -> Self {
         self.cache_write_input_tokens = Some(tokens);
         self
+    }
+
+    /// With the note of a call that ran more immediately than it asked.
+    #[must_use]
+    pub fn with_urgency(mut self, note: crate::UrgencyNote) -> Self {
+        self.urgency = Some(note);
+        self
+    }
+
+    /// With the gateway's `billing_id`. An empty one, or one longer than [`MAX_BILLING_ID_BYTES`]
+    /// bytes, is not kept: the contract bounds it, and a cut id would name another debit.
+    #[must_use]
+    pub fn with_billing_id(mut self, id: impl Into<String>) -> Self {
+        let id = id.into();
+        self.billing_id = (!id.is_empty() && id.len() <= MAX_BILLING_ID_BYTES).then_some(id);
+        self
+    }
+
+    /// `billing_id` of a provider's `usage` object, when it is a string [`with_billing_id`]
+    /// keeps.
+    ///
+    /// [`with_billing_id`]: Self::with_billing_id
+    pub fn billing_id_of(usage: &serde_json::Value) -> Option<String> {
+        let id = usage.get("billing_id")?.as_str()?;
+        Self::default().with_billing_id(id).billing_id
     }
 
     /// `input_tokens + output_tokens`, saturating.
@@ -780,6 +1177,14 @@ impl Usage {
                 self.cache_write_input_tokens,
                 other.cache_write_input_tokens,
             ),
+            // Two calls have no one note: it survives only when both say the same.
+            urgency: if self.urgency == other.urgency {
+                self.urgency
+            } else {
+                None
+            },
+            // A debit belongs to one call: a sum of calls has no one id.
+            billing_id: None,
         }
     }
 }
@@ -793,6 +1198,10 @@ impl Usage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
+// `Finished` carries the whole response, whose provider turn now holds the wire and the provider's
+// items (ADR 0097): one per call, and boxing it would break every consumer's pattern for a call
+// that costs a network round trip.
+#[allow(clippy::large_enum_variant)]
 pub enum ModelDelta {
     /// A piece of generated text.
     Text(String),
@@ -832,11 +1241,179 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::Classify;
 
     fn roundtrip<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: T) {
         let json = serde_json::to_string(&value).expect("serialize");
         let back: T = serde_json::from_str(&json).expect("deserialize");
         assert_eq!(value, back, "via {json}");
+    }
+
+    #[test]
+    fn a_file_part_is_named_by_id_and_says_nothing_else() {
+        let file = FileRef::new("file-t-abc", "application/pdf").named("plan.pdf");
+        roundtrip(ContentPart::File(file.clone()));
+        assert_eq!(
+            serde_json::to_value(ContentPart::File(file.clone())).unwrap(),
+            json!({"type": "file", "file_id": "file-t-abc", "media_type": "application/pdf", "name": "plan.pdf"})
+        );
+        // A part with no name writes none, and one written without a name reads back.
+        let bare = ContentPart::File(FileRef::new("f", "image/png"));
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({"type": "file", "file_id": "f", "media_type": "image/png"})
+        );
+        roundtrip(bare);
+        assert_eq!(ContentPart::File(file.clone()).as_text(), "");
+        let shown = format!("{file:?}");
+        assert!(shown.contains("application/pdf"), "{shown}");
+        assert!(
+            !shown.contains("file-t-abc") && !shown.contains("plan"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn an_image_type_is_read_whatever_its_case_or_parameters() {
+        for (kind, image) in [
+            ("image/png", true),
+            ("IMAGE/WEBP", true),
+            ("image/jpeg; q=1", true),
+            ("application/pdf", false),
+            ("text/plain", false),
+            ("images", false),
+        ] {
+            assert_eq!(FileRef::new("f", kind).is_image(), image, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_request_with_a_file_is_refused_for_a_client_that_cannot_send_one() {
+        let mut req = ModelRequest::new("m");
+        assert!(req.refuse_files("chat completions").is_ok());
+        std::sync::Arc::make_mut(&mut req.messages).push(Message::user_text("hi"));
+        assert!(req.refuse_files("chat completions").is_ok());
+        std::sync::Arc::make_mut(&mut req.messages).push(Message::User {
+            content: vec![ContentPart::File(FileRef::new("file-secret", "image/png"))],
+        });
+        let error = req.refuse_files("chat completions").unwrap_err();
+        assert_eq!(error.class(), crate::ErrorClass::Invalid);
+        let shown = error.to_string();
+        assert!(
+            shown.contains("chat completions") && !shown.contains("secret"),
+            "{shown}"
+        );
+        assert_eq!(req.messages[1].files().len(), 1);
+        assert!(req.messages[0].files().is_empty());
+    }
+
+    /// Re-order every object's keys the way PostgreSQL `jsonb` does: shorter keys first, then by
+    /// bytes.
+    fn jsonb_order(value: Value) -> Value {
+        match value {
+            Value::Object(map) => {
+                let mut entries: Vec<(String, Value)> = map.into_iter().collect();
+                entries.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(&b.0)));
+                Value::Object(
+                    entries
+                        .into_iter()
+                        .map(|(k, v)| (k, jsonb_order(v)))
+                        .collect(),
+                )
+            }
+            Value::Array(items) => Value::Array(items.into_iter().map(jsonb_order).collect()),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn a_stored_tool_keeps_its_bytes_through_a_store_that_reorders_keys() {
+        let parameters: Value = serde_json::from_str(
+            r#"{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string"},"mode":{"type":"string"}}}"#,
+        )
+        .expect("schema");
+        let sent = serde_json::to_string(&parameters).expect("text");
+        let message = Message::ToolsAdded {
+            tools: vec![ToolSpec {
+                name: "subagent_start".into(),
+                description: "Start one.".into(),
+                parameters,
+            }],
+        };
+        let written = serde_json::to_value(&message).expect("value");
+        // Text, whatever `serde_json`'s map order is in this build: only text keeps its bytes.
+        assert_eq!(
+            written["tools"][0]["parameters"],
+            Value::String(sent.clone())
+        );
+        let stored = jsonb_order(written);
+        let back: Message = serde_json::from_value(stored).expect("read");
+        let Message::ToolsAdded { tools } = back else {
+            panic!("not ToolsAdded");
+        };
+        assert_eq!(
+            serde_json::to_string(&tools[0].parameters).expect("text"),
+            sent
+        );
+    }
+
+    /// ADR 0097, slice W3b: the record of words added mid-run is a string, so a store that
+    /// re-orders keys cannot move a byte of it; it round trips in the shape a journal holds and
+    /// says its words as its text.
+    #[test]
+    fn a_words_added_record_round_trips_through_a_store_that_reorders_keys() {
+        let message = Message::WordsAdded {
+            text: "## docs\n\n> the {\"b\":1,\"a\":2} words".into(),
+        };
+        let written = serde_json::to_value(&message).expect("value");
+        assert_eq!(written["role"], "words_added");
+        let back: Message = serde_json::from_value(jsonb_order(written)).expect("read");
+        assert_eq!(back, message);
+        assert_eq!(back.text(), "## docs\n\n> the {\"b\":1,\"a\":2} words");
+        assert!(back.images().is_empty());
+    }
+
+    #[test]
+    fn a_stored_tool_reads_parameters_written_as_an_object() {
+        let back: Message = serde_json::from_value(json!({
+            "role": "tools_added",
+            "tools": [{"name": "t", "description": "d", "parameters": {"type": "object"}}],
+        }))
+        .expect("read");
+        let Message::ToolsAdded { tools } = back else {
+            panic!("not ToolsAdded");
+        };
+        assert_eq!(tools[0].parameters, json!({"type": "object"}));
+    }
+
+    /// ADR 0097: the record of an addition and the allowed set round trip, in the shape a journal
+    /// holds, and the messages written before them are the same bytes.
+    #[test]
+    fn a_tools_added_record_and_an_allowed_set_round_trip_and_older_messages_do_not_move() {
+        let added = Message::ToolsAdded {
+            tools: vec![ToolSpec {
+                name: "late__ping".into(),
+                description: "pings".into(),
+                parameters: json!({"type": "object"}),
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&added).unwrap(),
+            json!({"role": "tools_added", "tools": [{
+                "name": "late__ping", "description": "pings", "parameters": "{\"type\":\"object\"}"
+            }]})
+        );
+        roundtrip(added.clone());
+        assert_eq!(added.text(), "");
+        roundtrip(ToolChoice::Allowed(vec!["a".into(), "b".into()]));
+        assert_eq!(
+            serde_json::to_value(ToolChoice::Allowed(vec!["a".into()])).unwrap(),
+            json!({"allowed": ["a"]})
+        );
+        // A message of the three older roles is read and written as it was.
+        let old = json!({"role": "user", "content": [{"type": "text", "text": "hi"}]});
+        let message: Message = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), old);
     }
 
     #[test]
@@ -891,11 +1468,11 @@ mod tests {
     fn request_roundtrip() {
         let mut req = ModelRequest::new("gpt");
         req.system = Some("be brief".into());
-        req.messages = vec![
+        req.messages = Arc::new(vec![
             Message::user_text("hi"),
             Message::assistant_text("hello"),
             Message::tool_result("c", "ok"),
-        ];
+        ]);
         req.tools = vec![ToolSpec {
             name: "weather".into(),
             description: "Get weather".into(),
@@ -908,6 +1485,26 @@ mod tests {
         req.metadata.insert("run".into(), "r1".into());
         roundtrip(req);
         roundtrip(ModelRequest::default());
+    }
+
+    /// `messages` is shared behind an `Arc`: a retried request clones one refcount, not the history,
+    /// and it still goes on the wire as a plain array, so a body built from it is the bytes it
+    /// always was and a request written before the change still reads.
+    #[test]
+    fn a_request_shares_its_history_and_writes_a_plain_array() {
+        let history = Arc::new(vec![Message::user_text("hi")]);
+        let mut req = ModelRequest::new("m");
+        req.messages = Arc::clone(&history);
+        let retried = req.clone();
+        assert!(
+            Arc::ptr_eq(&retried.messages, &history),
+            "a clone shares the history, it does not copy it"
+        );
+        let wire = json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}]);
+        assert_eq!(serde_json::to_value(&retried).unwrap()["messages"], wire);
+        let old: ModelRequest =
+            serde_json::from_value(json!({"model": "m", "messages": wire})).unwrap();
+        assert_eq!(old.messages.as_slice(), history.as_slice());
     }
 
     #[test]
@@ -1156,18 +1753,21 @@ mod tests {
                 "reasoning": {"blocks": [{"text": "thought"}]},
             })
         );
-        assert!(provider.is_bound_to("gw-model", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("other", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("gw-model", "openai:fedcba9876543210"));
+        assert!(provider.is_bound_to("gw-model", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("other", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("gw-model", Wire::Chat, "openai:fedcba9876543210"));
         // Fail closed when either side is empty: an unstamped turn, or a client that does not
         // know its endpoint, matches nothing.
         assert!(
-            !ProviderTurn::new("", "openai:0123456789abcdef")
-                .is_bound_to("", "openai:0123456789abcdef")
+            !ProviderTurn::new("", "openai:0123456789abcdef").is_bound_to(
+                "",
+                Wire::Chat,
+                "openai:0123456789abcdef"
+            )
         );
-        assert!(!ProviderTurn::new("gw-model", "").is_bound_to("gw-model", ""));
-        assert!(!provider.is_bound_to("", "openai:0123456789abcdef"));
-        assert!(!provider.is_bound_to("gw-model", ""));
+        assert!(!ProviderTurn::new("gw-model", "").is_bound_to("gw-model", Wire::Chat, ""));
+        assert!(!provider.is_bound_to("", Wire::Chat, "openai:0123456789abcdef"));
+        assert!(!provider.is_bound_to("gw-model", Wire::Chat, ""));
     }
 
     #[test]
@@ -1235,7 +1835,7 @@ mod tests {
         assert_eq!(beside.reasoning_tokens, Some(300));
         // Within the total: a part, nothing changes.
         let within = Usage::new(10, 500).with_reasoning_tokens(300);
-        assert_eq!(within.accounted(), within);
+        assert_eq!(within.clone().accounted(), within);
         // Cache reads and writes beside a smaller input are added in, together.
         let cached = Usage::new(100, 1)
             .with_cached_input_tokens(80)
@@ -1243,10 +1843,10 @@ mod tests {
             .accounted();
         assert_eq!(cached.input_tokens, 220);
         let fits = Usage::new(100, 1).with_cached_input_tokens(80);
-        assert_eq!(fits.accounted(), fits);
+        assert_eq!(fits.clone().accounted(), fits);
         // Twice is once.
-        assert_eq!(beside.accounted(), beside);
-        assert_eq!(cached.accounted(), cached);
+        assert_eq!(beside.clone().accounted(), beside);
+        assert_eq!(cached.clone().accounted(), cached);
     }
 
     #[test]
@@ -1260,9 +1860,55 @@ mod tests {
         assert_eq!(sum.cached_input_tokens, Some(5));
         assert_eq!(sum.cache_write_input_tokens, None);
         let full = Usage::new(u64::MAX, u64::MAX).with_reasoning_tokens(u64::MAX);
-        let over = full.saturating_add(full);
+        let over = full.clone().saturating_add(full);
         assert_eq!(over.input_tokens, u64::MAX);
         assert_eq!(over.reasoning_tokens, Some(u64::MAX));
+    }
+
+    #[test]
+    fn billing_id_is_bounded_serialised_only_when_set_and_not_summed() {
+        let plain = Usage::new(3, 4);
+        assert_eq!(plain.billing_id, None);
+        assert!(
+            serde_json::to_value(&plain)
+                .unwrap()
+                .get("billing_id")
+                .is_none()
+        );
+        let billed = Usage::new(3, 4).with_billing_id("b-1");
+        assert_eq!(billed.billing_id.as_deref(), Some("b-1"));
+        assert_eq!(serde_json::to_value(&billed).unwrap()["billing_id"], "b-1");
+        let old: Usage =
+            serde_json::from_value(serde_json::json!({"input_tokens": 3, "output_tokens": 4}))
+                .unwrap();
+        assert_eq!(old, plain);
+        // Empty and over-long ids are not kept; 128 bytes is.
+        assert_eq!(Usage::new(1, 1).with_billing_id("").billing_id, None);
+        assert_eq!(
+            Usage::new(1, 1).with_billing_id("x".repeat(129)).billing_id,
+            None
+        );
+        assert!(
+            Usage::new(1, 1)
+                .with_billing_id("x".repeat(128))
+                .billing_id
+                .is_some()
+        );
+        // `accounted` keeps it; a sum of calls has none.
+        assert_eq!(
+            billed.clone().accounted().billing_id.as_deref(),
+            Some("b-1")
+        );
+        assert_eq!(billed.clone().saturating_add(billed).billing_id, None);
+        // Read from a provider's usage object: strings only.
+        let read = |v: serde_json::Value| Usage::billing_id_of(&v);
+        assert_eq!(
+            read(serde_json::json!({"billing_id": "u"})).as_deref(),
+            Some("u")
+        );
+        assert_eq!(read(serde_json::json!({"billing_id": 7})), None);
+        assert_eq!(read(serde_json::json!({"billing_id": null})), None);
+        assert_eq!(read(serde_json::json!({})), None);
     }
 
     #[test]

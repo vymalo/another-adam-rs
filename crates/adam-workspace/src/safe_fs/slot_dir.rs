@@ -32,6 +32,7 @@
 //! a tripwire that narrows the window and does not close it. What closes it is that the slot's
 //! directory cannot be renamed at all in the run's pod (a mount point).
 
+use adam_cell::OnceCell;
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -41,8 +42,8 @@ use std::ops::Deref;
 use std::os::fd::OwnedFd;
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags, RawMode, Stat};
 use rustix::io::Errno;
@@ -67,8 +68,8 @@ pub enum Backend {
 impl Backend {
     /// The backend this system supports, probed once.
     pub fn detect() -> Self {
-        static DETECTED: OnceLock<Backend> = OnceLock::new();
-        *DETECTED.get_or_init(|| {
+        static DETECTED: OnceCell<Backend> = OnceCell::const_new();
+        *adam_cell::get_or_init(&DETECTED, || {
             if kernel_has_openat2() {
                 Backend::Kernel
             } else {

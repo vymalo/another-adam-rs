@@ -1,0 +1,4459 @@
+[
+ {
+  "name": "other-ask-id",
+  "code": "not_pending",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-old",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ]
+  },
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "over-16-kib",
+  "code": "too_large",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss",
+      "ssssssssssssssssssss"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ]
+  },
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "unknown-question",
+  "code": "unknown_question",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "ghost",
+     "value": "x"
+    }
+   ]
+  },
+  "question": "ghost",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "question-answered-twice",
+  "code": "unknown_question",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-21"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "investigate-unknown-question",
+  "code": "unknown_question",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "investigate": {
+    "question": "ghost",
+    "option": "x"
+   }
+  },
+  "question": "ghost"
+ },
+ {
+  "name": "required-has-no-entry",
+  "code": "missing_required",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "required-day-has-no-entry",
+  "code": "missing_required",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "required-text-empty",
+  "code": "missing_required",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "name",
+     "value": ""
+    }
+   ]
+  },
+  "question": "name",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "required-number-no-value",
+  "code": "missing_required",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "empty-answers",
+  "code": "missing_required",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": []
+  },
+  "question": "venue"
+ },
+ {
+  "name": "required-skipped",
+  "code": "cannot_skip",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "skipped": true
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "single-no-choice",
+  "code": "too_few",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue"
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "single-empty-choices",
+  "code": "too_few",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": []
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "multiple-under-min",
+  "code": "too_few",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "activities",
+     "choices": []
+    }
+   ]
+  },
+  "question": "activities",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "single-two-choices",
+  "code": "too_many",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba",
+      "framotel"
+     ]
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "single-choice-and-other",
+  "code": "too_many",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "other": "x"
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "multiple-over-max",
+  "code": "too_many",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls",
+      "market"
+     ]
+    }
+   ]
+  },
+  "question": "activities",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "choice-not-an-option",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": [
+      "hilton"
+     ]
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "choice-twice",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "beach"
+     ]
+    }
+   ]
+  },
+  "question": "activities",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "value-on-single",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "value": "x"
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "choices-on-date",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20",
+     "choices": [
+      "a"
+     ]
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "files-on-text",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "name",
+     "value": "x",
+     "files": [
+      "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     ]
+    }
+   ]
+  },
+  "question": "name",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "skipped-with-a-value",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "notes",
+     "skipped": true,
+     "value": "x"
+    }
+   ]
+  },
+  "question": "notes",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "skipped-with-a-note",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "notes",
+     "skipped": true,
+     "description": "x"
+    }
+   ]
+  },
+  "question": "notes",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "unknown-member-in-an-entry",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach.",
+     "colour": "red"
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "unknown-member-in-the-answer",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ],
+   "colour": "red"
+  },
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "not-now-with-answers",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    }
+   ],
+   "skipped": true
+  },
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "not-now-with-investigate",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "skipped": true,
+   "investigate": {
+    "question": "venue",
+    "option": "framotel"
+   }
+  }
+ },
+ {
+  "name": "investigate-an-option-with-a-spike",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "investigate": {
+    "question": "venue",
+    "option": "ilomba"
+   }
+  },
+  "question": "venue"
+ },
+ {
+  "name": "investigate-an-option-with-no-explore",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "investigate": {
+    "question": "venue",
+    "option": "pic"
+   }
+  },
+  "question": "venue"
+ },
+ {
+  "name": "empty-other",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "other": ""
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "empty-note",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": ""
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "file-named-twice",
+  "code": "not_offered",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+     ]
+    }
+   ]
+  },
+  "question": "guests",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "other-2001-characters",
+  "code": "text_too_long",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "other": "ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo"
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "text-over-max-length",
+  "code": "text_too_long",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "name",
+     "value": "xxxxxxxxxxx"
+    }
+   ]
+  },
+  "question": "name",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "text-2001-characters",
+  "code": "text_too_long",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "notes",
+     "value": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    }
+   ]
+  },
+  "question": "notes",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "note-2001-characters",
+  "code": "description_too_long",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+   ]
+  },
+  "question": "venue",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-comma",
+  "code": "not_a_number",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45,000"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-words",
+  "code": "not_a_number",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "lots"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-exponent",
+  "code": "not_a_number",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "1e3"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-plus",
+  "code": "not_a_number",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "+5"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-trailing-dot",
+  "code": "not_a_number",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "5."
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-31-characters",
+  "code": "not_a_number",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "1111111111111111111111111111111"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-below-min",
+  "code": "below_min",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "15000"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-negative-below-min",
+  "code": "below_min",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "-5000"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "decimal-below-min",
+  "code": "below_min",
+  "set": "decimals",
+  "answers": {
+   "askId": "ask-dec",
+   "answers": [
+    {
+     "id": "temp",
+     "value": "-2"
+    }
+   ]
+  },
+  "question": "temp"
+ },
+ {
+  "name": "day-before-min",
+  "code": "below_min",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-15"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-above-max",
+  "code": "above_max",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "150001"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "decimal-above-max",
+  "code": "above_max",
+  "set": "decimals",
+  "answers": {
+   "askId": "ask-dec",
+   "answers": [
+    {
+     "id": "temp",
+     "value": "2.51"
+    }
+   ]
+  },
+  "question": "temp"
+ },
+ {
+  "name": "day-after-max",
+  "code": "above_max",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-28"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-off-step",
+  "code": "off_step",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "47500"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "number-off-step-by-a-hair",
+  "code": "off_step",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000.0001"
+    }
+   ]
+  },
+  "question": "budget",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "decimal-off-step",
+  "code": "off_step",
+  "set": "decimals",
+  "answers": {
+   "askId": "ask-dec",
+   "answers": [
+    {
+     "id": "temp",
+     "value": "0.3"
+    }
+   ]
+  },
+  "question": "temp"
+ },
+ {
+  "name": "date-february-30",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-02-30"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "date-month-13",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-13-01"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "date-words",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "20 Nov 2026"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "date-no-zero-pad",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-1-20"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "date-slashes",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026/11/20"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "date-with-time",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20T10:00:00Z"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "date-not-a-leap-year",
+  "code": "not_a_date",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2025-02-29"
+    }
+   ]
+  },
+  "question": "day",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "file-of-the-wrong-type",
+  "code": "wrong_type",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+     ]
+    }
+   ]
+  },
+  "question": "guests",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "file-not-in-the-thread",
+  "code": "file_not_in_thread",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t2-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     ]
+    }
+   ]
+  },
+  "question": "guests",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "file-of-no-file",
+  "code": "file_not_in_thread",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-nothing"
+     ]
+    }
+   ]
+  },
+  "question": "guests",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "three-files-for-two",
+  "code": "too_many_files",
+  "set": "kitchen",
+  "answers": {
+   "askId": "ask-kitchen",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ],
+     "description": "Half the team asked for the beach."
+    },
+    {
+     "id": "activities",
+     "choices": [
+      "beach",
+      "falls"
+     ],
+     "explored": [
+      "session-1"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "name",
+     "value": "Offsite"
+    },
+    {
+     "id": "notes",
+     "skipped": true
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     ]
+    }
+   ]
+  },
+  "question": "guests",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ },
+ {
+  "name": "two-files-for-one",
+  "code": "too_many_files",
+  "set": "offsite",
+  "answers": {
+   "askId": "ask-7f3a",
+   "answers": [
+    {
+     "id": "venue",
+     "choices": [
+      "ilomba"
+     ]
+    },
+    {
+     "id": "day",
+     "value": "2026-11-20"
+    },
+    {
+     "id": "budget",
+     "value": "45000"
+    },
+    {
+     "id": "guests",
+     "files": [
+      "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+     ]
+    }
+   ]
+  },
+  "question": "guests",
+  "threadFiles": [
+   "file-t1-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+   "file-t1-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+  ],
+  "fileTypes": {
+   "file-t1-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": "text/csv",
+   "file-t1-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc": "image/png",
+   "file-t1-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd": "application/pdf"
+  }
+ }
+]

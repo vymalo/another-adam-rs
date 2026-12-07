@@ -661,7 +661,8 @@ async fn a_rejected_insert_command_aborts_before_the_cas() {
 /// so the driver's command is what proves the write win.
 #[tokio::test]
 async fn an_append_sends_only_the_delta() {
-    use std::sync::{Arc, Mutex};
+    use adam_cell::Cell;
+    use std::sync::Arc;
 
     use adam_core::{BodyRow, BodyWrite, NewRun, RunStatus, RunUpdate, Store};
     use mongodb::Client;
@@ -679,7 +680,7 @@ async fn an_append_sends_only_the_delta() {
         "s2a_delta_{}_",
         &uuid::Uuid::new_v4().simple().to_string()[..12]
     );
-    let seen = Arc::new(Mutex::new(Vec::<(String, usize)>::new()));
+    let seen = Arc::new(Cell::new(Vec::<(String, usize)>::new()));
     let sink = Arc::clone(&seen);
     let mut options = ClientOptions::parse(&uri).await.expect("options");
     options.command_event_handler = Some(EventHandler::callback(move |event: CommandEvent| {
@@ -689,9 +690,7 @@ async fn an_append_sends_only_the_delta() {
                 .get_array("documents")
                 .map(Vec::len)
                 .unwrap_or(0);
-            sink.lock()
-                .expect("lock")
-                .push((event.command_name, documents));
+            sink.with(|state| state.push((event.command_name, documents)));
         }
     }));
     let client = Client::with_options(options).expect("client");
@@ -727,7 +726,7 @@ async fn an_append_sends_only_the_delta() {
         )
         .await
         .expect("the first split");
-    seen.lock().expect("lock").clear();
+    seen.with(|state| state.clear());
     store
         .commit_run(
             run.id,
@@ -738,13 +737,13 @@ async fn an_append_sends_only_the_delta() {
         )
         .await
         .expect("the append");
-    let inserts: Vec<usize> = seen
-        .lock()
-        .expect("lock")
-        .iter()
-        .filter(|(name, _)| name == "insert")
-        .map(|(_, documents)| *documents)
-        .collect();
+    let inserts: Vec<usize> = seen.read(|state| {
+        state
+            .iter()
+            .filter(|(name, _)| name == "insert")
+            .map(|(_, documents)| *documents)
+            .collect()
+    });
     assert_eq!(
         inserts,
         vec![2],
@@ -770,3 +769,4 @@ async fn an_append_sends_only_the_delta() {
     }
 }
 adam_store_testkit::activity_conformance!(make_store);
+adam_store_testkit::activity_epoch_conformance!(make_store, false);

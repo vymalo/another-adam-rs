@@ -11,23 +11,27 @@ rust-version.workspace = true
 [dependencies]
 adam-agent-fs.workspace = true
 adam-core.workspace = true
+adam-error.workspace = true
+adam-memory.workspace = true
 adam-runtime.workspace = true
 async-trait.workspace = true
 # The bundled time-zone database, never the host's (ADR 0060, decision 6).
 jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 # `reconcile_until_stopped`: `select!` on the stop, and the backoff's sleep.
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true }
 tokio-util.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+adam-cell.workspace = true
 adam-store-testkit.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true }
 
 [lints]
 workspace = true

@@ -255,15 +255,15 @@ async fn send_starts_then_continues() {
     rig.stop().await;
 }
 
-/// A device's envelope given with a `Say` reaches the model calls of the run it starts; the next run
-/// of the conversation is its own prompt, and a `Say` with none carries none. The
-/// host's client sends and signs it (`SignedRequests`); this checks the engine hands it over.
+/// The person's pair given with a `Say` reaches the model calls of the run it starts; the next run
+/// of the conversation is its own prompt, and a `Say` with none carries none. The host's client sends
+/// it (`InjectedRun`); this checks the engine hands it over.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_say_carries_the_persons_envelope_to_every_model_call() {
     use adam_engine::adam_model::PromptStatement;
-    // opengrep-ignore: a fake prompt envelope fixture, not a token (its body is {"typ":"prompt/v1"})
-    const ENVELOPE: &str =
-        "eyJhbGciOiJFZERTQSIsIm5vbmNlIjoibi0xIn0.eyJ0eXAiOiJwcm9tcHQvdjEifQ.c2ln";
+    // The shape of a COSE envelope; not signed.
+    let envelope_value = adam_core::turn::testkit::prompt_signature([0x11; 8], Some(b"p"));
+    let envelope_text = envelope_value.as_str();
     let rig = Rig::new(None).await;
     rig.mock
         .push_text("one")
@@ -273,7 +273,8 @@ async fn a_say_carries_the_persons_envelope_to_every_model_call() {
         .engine
         .send(
             None,
-            Say::new("hi").with_prompt_statement(PromptStatement::envelope(ENVELOPE).unwrap()),
+            Say::new("hi")
+                .with_prompt_statement(PromptStatement::new(envelope_text, "hGFhYWJj").unwrap()),
         )
         .await
         .unwrap();
@@ -291,30 +292,18 @@ async fn a_say_carries_the_persons_envelope_to_every_model_call() {
         .unwrap();
     rig.wait(plain.run, RunState::Done).await;
 
-    let carried: Vec<Option<(Option<String>, Option<String>)>> = rig
+    let carried: Vec<Option<(String, String)>> = rig
         .mock
         .requests()
         .iter()
         .map(|r| {
-            r.prompt_statement.as_ref().map(|p| {
-                (
-                    p.statement().map(str::to_owned),
-                    p.user().map(str::to_owned),
-                )
-            })
+            r.prompt_statement
+                .as_ref()
+                .map(|p| (p.user().to_owned(), p.binding().to_owned()))
         })
         .collect();
-    let envelope = Some((None, Some(ENVELOPE.to_owned())));
-    assert_eq!(carried, vec![envelope, None, None]);
-    assert_eq!(
-        rig.mock.requests()[0]
-            .prompt_statement
-            .as_ref()
-            .unwrap()
-            .prompt_jti()
-            .unwrap(),
-        "n-1"
-    );
+    let pair = Some((envelope_text.to_owned(), "hGFhYWJj".to_owned()));
+    assert_eq!(carried, vec![pair, None, None]);
     rig.stop().await;
 }
 
@@ -537,8 +526,8 @@ async fn refused(def: AgentDef, alias: &str) -> EngineError {
 }
 
 /// `start` fails closed: an empty model alias, a tool nobody registered, an MCP server and a
-/// remote subagent (no MCP or A2A client is linked, whatever features the build unifies) build no
-/// engine.
+/// remote subagent without the feature `remote` (no MCP or A2A client is linked, whatever features
+/// the build unifies) build no engine.
 #[tokio::test]
 async fn start_refuses_what_it_cannot_build() {
     let alias = refused(chat(), "").await;
@@ -570,6 +559,7 @@ async fn start_refuses_what_it_cannot_build() {
         "{mcp:?}"
     );
 
+    #[cfg(not(feature = "remote"))]
     let remote = refused(
         agent(&[
             ("agent/instructions.md", CHAT),
@@ -581,8 +571,9 @@ async fn start_refuses_what_it_cannot_build() {
         "m",
     )
     .await;
+    #[cfg(not(feature = "remote"))]
     assert!(
-        matches!(&remote, EngineError::Invalid(why) if why.contains("runs no remote subagent")),
+        matches!(&remote, EngineError::Invalid(why) if why.contains("without its feature `remote`")),
         "{remote:?}"
     );
 
@@ -629,9 +620,11 @@ async fn start_refuses_what_it_cannot_build() {
         .expect_err("a ring over 65 536 events is refused");
     assert!(matches!(huge, EngineError::Invalid(_)), "{huge:?}");
 
-    for error in [&alias, &tool, &mcp, &remote, &nested, &lease, &ring, &huge] {
+    for error in [&alias, &tool, &mcp, &nested, &lease, &ring, &huge] {
         assert_eq!(error.class(), ErrorClass::Invalid, "{error}");
     }
+    #[cfg(not(feature = "remote"))]
+    assert_eq!(remote.class(), ErrorClass::Invalid, "{remote}");
     assert_eq!(format!("{:?}", default_secrets()), "SecretSource(none)");
 }
 
@@ -1379,7 +1372,7 @@ async fn a_reader_behind_a_running_run_gets_a_snapshot() {
     rig.stop().await;
 }
 
-// --- parity with the binaries (docs/reference/parity.md) -----------------------------------------
+// --- parity with the binaries (https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/parity.md) -----------------------------------------
 
 /// A folder's `schedules/` run in the engine as in `adam-agent` (ADR 0060, #269, #289): the scheduler is
 /// registered, the reconcile at `start` starts it, and the firing is a run of the agent, in the
@@ -2483,8 +2476,14 @@ async fn the_builders_level_never_reaches_a_subagent() {
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![ToolCall {
         id: "call-1".into(),
-        name: "worker".into(),
-        arguments: json!({ "message": "do the piece" }),
+        name: "subagent_start".into(),
+        arguments: json!({
+            "agent": "worker",
+            "description": "the piece",
+            "prompt": "do the piece",
+            "mode": "one_shot",
+            "wait": true,
+        }),
         ..Default::default()
     }]);
     mock.push_text("the piece is done").push_text("all done");

@@ -9,9 +9,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/version: "0.23.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.7.0
+    helm.sh/chart: coder-0.23.1
 spec:
   podSelector:
     matchLabels:
@@ -34,6 +34,90 @@ spec:
           port: 8080
 
 ---
+# Source: coder/templates/config-configmap.yaml
+# The settings of the coder as a file (ADR 0099, slice C4): adam.yaml, mounted at /etc/adam/adam.yaml. The combined
+# StatefulSet and the split worker read this one. No secret is in it: a secret is a ${VAR} reference to a variable
+# the pod gets from a Secret.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coder-config
+  labels:
+    app.kubernetes.io/name: coder
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+data:
+  adam.yaml: |
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
+    # Rendered by the chart (ADR 0099): the settings of this deployment. The environment of the pod wins over it, and
+    # a secret is a reference, ${VAR}, to a variable the pod gets from a Secret. A change is a restart.
+    a2a:
+      listen_addr: 0.0.0.0:8080
+    coder:
+      allowed_repo_hosts:
+      - github.com
+      checks:
+        max_cycles: 3
+        timeout_secs: 900
+      git_author:
+        email: adam-coder@users.noreply.github.com
+        name: adam-coder
+      pr_draft: false
+      workspace:
+        root: /work
+        sweep_secs: 300
+    database:
+      url: ${DATABASE_URL}
+    github:
+      api_url: https://api.github.com
+      mcp_url: http://127.0.0.1:8082
+      token: ${GITHUB_TOKEN}
+    mcp:
+      allow_stdio: true
+    model:
+      alias: coder
+      api_key: ${MODEL_API_KEY}
+      base_url: https://gateway.example.invalid/v1
+    workers: 4
+
+---
+# Source: coder/templates/front-config-configmap.yaml
+# topology=split: the settings of the control plane, which reads fewer than the worker (no model, GitHub or
+# workspace), so it has a file of its own (ADR 0099, slice C4).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: coder-front-config
+  labels:
+    app.kubernetes.io/name: coder-front
+    app.kubernetes.io/instance: coder
+    app.kubernetes.io/component: front
+    app.kubernetes.io/version: "0.23.1"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: coder-0.23.1
+data:
+  adam.yaml: |
+    # yaml-language-server: $schema=https://raw.githubusercontent.com/vymalo/another-adam-rs/main/docs/reference/adam-coder.config.schema.json
+    # Rendered by the chart (ADR 0099): the settings of this deployment. The environment of the pod wins over it, and
+    # a secret is a reference, ${VAR}, to a variable the pod gets from a Secret. A change is a restart.
+    a2a:
+      bearer_tokens:
+      - ${A2A_BEARER_TOKENS}
+      card_signing:
+        key_file: /var/run/secrets/card-signing/private-key.pem
+      listen_addr: 0.0.0.0:8080
+      public_url: http://coder.coder-ns.svc.cluster.local:8080/
+      push:
+        allowed_urls:
+        - hooks.example.com
+        give_up_after_secs: 3600
+        request_timeout_secs: 15
+    database:
+      url: ${DATABASE_URL}
+
+---
 # Source: coder/templates/service.yaml
 # ClusterIP only, never exposed: the orchestrator reaches it in-cluster over A2A
 # with a bearer token. This is also the StatefulSet's governing service.
@@ -44,9 +128,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/version: "0.23.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.7.0
+    helm.sh/chart: coder-0.23.1
 spec:
   type: ClusterIP
   selector:
@@ -72,9 +156,9 @@ metadata:
     app.kubernetes.io/name: coder-front
     app.kubernetes.io/instance: coder
     app.kubernetes.io/component: front
-    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/version: "0.23.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.7.0
+    helm.sh/chart: coder-0.23.1
 spec:
   replicas: 1
   selector:
@@ -88,6 +172,8 @@ spec:
         app.kubernetes.io/name: coder-front
         app.kubernetes.io/instance: coder
         app.kubernetes.io/component: front
+      annotations:
+        checksum/config: 3b481f9202b4a36ba2374f0320160a848b774fb12828c480598c661515cb859c
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
@@ -113,16 +199,13 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            - name: LISTEN_ADDR
-              value: "0.0.0.0:8080"
+            - name: ADAM_PROFILE
+              value: "coder"
             - name: ROLE
               value: "control-plane"
-            - name: PUBLIC_URL
-              value: "http://coder.coder-ns.svc.cluster.local:8080/"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  # Created by CloudNativePG for the app database and owner.
                   name: coder-db-app
                   key: uri
             - name: A2A_BEARER_TOKENS
@@ -130,14 +213,6 @@ spec:
                 secretKeyRef:
                   name: coder
                   key: A2A_BEARER_TOKENS
-            - name: A2A_PUSH_ALLOWED_URLS
-              value: "hooks.example.com"
-            - name: A2A_PUSH_GIVE_UP_AFTER_SECS
-              value: "3600"
-            - name: A2A_PUSH_REQUEST_TIMEOUT_SECS
-              value: "15"
-            - name: A2A_CARD_SIGNING_KEY_FILE
-              value: "/var/run/secrets/card-signing/private-key.pem"
           startupProbe:
             httpGet:
               path: /healthz
@@ -164,10 +239,19 @@ spec:
               cpu: 100m
               memory: 256Mi
           volumeMounts:
+            - name: config
+              mountPath: /etc/adam/adam.yaml
+              subPath: adam.yaml
+              readOnly: true
             - name: card-signing
               mountPath: /var/run/secrets/card-signing
               readOnly: true
       volumes:
+        - name: config
+          configMap:
+            name: coder-front-config
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
         - name: card-signing
           secret:
             secretName: coder-card-key
@@ -186,9 +270,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/version: "0.23.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.7.0
+    helm.sh/chart: coder-0.23.1
 spec:
   replicas: 1
   serviceName: coder
@@ -204,6 +288,8 @@ spec:
       labels:
         app.kubernetes.io/name: coder
         app.kubernetes.io/instance: coder
+      annotations:
+        checksum/config: d071c5a73cfb4625d76a80a2df48cbf277c43aa96b74af0adfaef272d1ea9d11
     spec:
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 120
@@ -260,42 +346,13 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            - name: LISTEN_ADDR
-              value: "0.0.0.0:8080"
-            - name: WORKSPACE_ROOT
-              value: /work
+            - name: ADAM_PROFILE
+              value: "coder"
             - name: ROLE
               value: "worker"
-            - name: MODEL_BASE_URL
-              value: "https://gateway.example.invalid/v1"
-            - name: MODEL
-              value: "coder"
-            - name: WORKERS
-              value: "4"
-            - name: MAX_CHECK_CYCLES
-              value: "3"
-            - name: CHECK_TIMEOUT_SECS
-              value: "900"
-            - name: WORKSPACE_SWEEP_SECS
-              value: "300"
-            - name: MCP_ALLOW_STDIO
-              value: "true"
-            - name: GITHUB_MCP_URL
-              value: "http://127.0.0.1:8082"
-            - name: ALLOWED_REPO_HOSTS
-              value: "github.com"
-            - name: GITHUB_API_URL
-              value: "https://api.github.com"
-            - name: PR_DRAFT
-              value: "false"
-            - name: GIT_AUTHOR_NAME
-              value: "adam-coder"
-            - name: GIT_AUTHOR_EMAIL
-              value: "adam-coder@users.noreply.github.com"
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  # Created by CloudNativePG for the app database and owner.
                   name: coder-db-app
                   key: uri
             - name: MODEL_API_KEY
@@ -336,6 +393,16 @@ spec:
           volumeMounts:
             - name: work
               mountPath: /work
+            - name: config
+              mountPath: /etc/adam/adam.yaml
+              subPath: adam.yaml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: coder-config
+            # The deployment's settings: no secret in it, only ${VAR} references.
+            defaultMode: 0444
   volumeClaimTemplates:
     - metadata:
         name: work
@@ -361,9 +428,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/version: "0.23.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.7.0
+    helm.sh/chart: coder-0.23.1
 spec:
   instances: 1
   imageName: "ghcr.io/cloudnative-pg/postgresql:18.7-system-trixie@sha256:c437b7c6c00aa7e66f5d6de1dd83602391fdebd4ff776ffb1ab7aaba5e7351ad"
@@ -386,9 +453,9 @@ metadata:
   labels:
     app.kubernetes.io/name: coder
     app.kubernetes.io/instance: coder
-    app.kubernetes.io/version: "0.7.0"
+    app.kubernetes.io/version: "0.23.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: coder-0.7.0
+    helm.sh/chart: coder-0.23.1
 spec:
   refreshInterval: 1h
   secretStoreRef:
