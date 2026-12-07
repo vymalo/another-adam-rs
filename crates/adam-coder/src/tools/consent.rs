@@ -69,6 +69,11 @@ pub(crate) fn is_answered_by_the_person(tool: &str) -> bool {
     tool == QUESTIONS || is_consent_tool(tool)
 }
 
+/// Whether `tool` asks the person a set of its own writing: a consent tool, and the merge.
+pub(crate) fn asks_a_set(tool: &str) -> bool {
+    is_consent_tool(tool) || tool == super::admin::MERGE_PULL_REQUEST
+}
+
 /// Whether `call` is a question about reading a repository as a reference. Its answer is a consent
 /// to that and **names no repository**, whether it came back as a form or as words: the words of a
 /// yes (`Yes, read acme/lib`) hold the address, and a person who typed them did not name it as the

@@ -3015,17 +3015,21 @@ async fn publishing_tools_refuse_to_act_for_a_cancelled_run() {
 #[tokio::test]
 async fn questions_needs_input_with_the_question() {
     let rig = Rig::new().await;
-    // The coder's `questions` is the screen's (`adam-ui`), under the coder's own words about when to
-    // ask: with no choices it is the question, as text.
+    // The coder's `questions` is the screen's (`adam-ui`): a plain question is a set of one text
+    // question, shown as its prompt.
     let ask = rig.fx.env.ui.tools().get("questions").cloned().unwrap();
     assert!(ask.asks_user());
     let out = ask
         .call(
             &rig.ctx,
-            json!({"questions": [{"kind": "text", "prompt": " Which repo? "}]}),
+            json!({"questions": [{"kind": "text", "prompt": "Which repo?"}]}),
         )
         .await;
-    assert_eq!(out, Err(ToolError::needs_input("Which repo?")));
+    let Err(ToolError::NeedsInput { question, ui }) = out else {
+        panic!("a question was expected: {out:?}");
+    };
+    assert_eq!(question, "Which repo?");
+    assert_eq!(ui.unwrap()["questions"][0]["kind"], "text");
     assert!(is_error(&ask.call(&rig.ctx, Value::Null).await));
 }
 
@@ -7092,7 +7096,13 @@ async fn create(rig: &Rig, args: Value) -> Result<ToolOutput, ToolError> {
 
 fn question_of(out: Result<ToolOutput, ToolError>) -> (String, bool) {
     match out {
-        Err(ToolError::NeedsInput { question, ui }) => (question, ui.is_some()),
+        Err(ToolError::NeedsInput { question, ui }) => {
+            let intro = ui
+                .as_ref()
+                .and_then(|set| set["intro"].as_str())
+                .unwrap_or_default();
+            (format!("{intro}\n{question}"), ui.is_some())
+        }
         other => panic!("the person should have been asked: {other:?}"),
     }
 }
@@ -7158,14 +7168,11 @@ async fn the_person_is_asked_first_with_a_question_the_tool_wrote_and_nothing_is
         question.contains(
             "May I create the repository acme/fib on github.com? It will be private and empty."
         ) && question.contains("Description: \"the 'first' seven numbers\"")
-            && question.contains("a) Create acme/fib")
-            && question.contains("b) Don't create it"),
+            && question.contains("Create acme/fib")
+            && question.contains("Don't create it"),
         "{question}"
     );
-    assert!(
-        !has_form,
-        "no screen was announced: the options are in the text"
-    );
+    assert!(has_form, "the question is a set");
     assert!(host.created().is_empty());
     // A public one is another question, in other words.
     answer(&rig, "acme/fib:private", true).await;

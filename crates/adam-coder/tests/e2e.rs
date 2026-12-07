@@ -4182,6 +4182,14 @@ fn three_questions() -> adam_model::ToolCall {
     )
 }
 
+/// The `intro` of the set in the status parts: the lead and the reason a consent tool writes.
+fn intro_of(parts: &[Part]) -> String {
+    match &parts[1].content {
+        a2a::PartContent::Data(set) => set["intro"].as_str().unwrap_or_default().to_owned(),
+        other => panic!("the second part is the set: {other:?}"),
+    }
+}
+
 /// What the client was told while the task waits: the status message's parts.
 async fn status_parts(server: &Server, task_id: &str) -> Vec<Part> {
     let task = server
@@ -4382,7 +4390,10 @@ async fn the_catalog_is_read_again_over_the_thread_tools_and_their_tools_are_off
         2,
         "the form was drawn: the catalog was read again"
     );
-    assert_eq!(thread.catalog_requests(), [None], "once");
+    assert!(
+        thread.catalog_requests().is_empty(),
+        "a set needs no catalog"
+    );
     let offered: Vec<String> = mock.requests()[0]
         .tools
         .iter()
@@ -4443,11 +4454,15 @@ async fn a_screen_the_coder_cannot_read_gets_the_options_as_text(store: DynStore
         seen.labels
     );
     let parts = status_parts(&server, &seen.task_id).await;
-    assert_eq!(parts.len(), 1, "text only: {parts:?}");
+    assert_eq!(
+        parts.len(),
+        2,
+        "the lines and the set, with no catalog: {parts:?}"
+    );
     let text = parts[0].as_text().unwrap();
     assert!(
         text.contains("1. Which database?")
-            && text.contains("a) Postgres")
+            && text.contains("Postgres")
             && text.contains("3. Where does it run?"),
         "{text}"
     );
@@ -4881,7 +4896,7 @@ async fn a_bare_yes_or_no_to_a_text_question_is_no_answer(store: DynStore) {
             "{word}: {refused}"
         );
         let parts = status_parts(&server, &seen.task_id).await;
-        let text = parts[0].as_text().unwrap();
+        let text = intro_of(&parts);
         assert!(
             text.contains("May I add the repository library")
                 && text.contains("the greeting, again")
@@ -4949,7 +4964,7 @@ async fn a_wait_is_no_answer_and_the_question_is_asked_again(store: DynStore) {
     );
     // The second request was asked, not answered with "declined": the run waits on its question.
     let parts = status_parts(&server, &seen.task_id).await;
-    let text = parts[0].as_text().unwrap();
+    let text = intro_of(&parts);
     assert!(
         text.contains("May I add the repository library")
             && text.contains("the greeting, again")
@@ -5098,11 +5113,11 @@ async fn a_repository_is_created_after_the_person_says_yes_and_the_project_goes_
     })
     .await;
     let parts = status_parts(&server, &seen.task_id).await;
-    let question = parts[0].as_text().unwrap();
+    let question = format!("{}\n{}", intro_of(&parts), parts[0].as_text().unwrap());
     assert!(
         question.contains("May I create the repository acme/fibonacci on github.com? It will be private and empty.")
             && question.contains("Description: \"The first seven Fibonacci numbers\"")
-            && question.contains("a) Create acme/fibonacci"),
+            && question.contains("Create acme/fibonacci"),
         "{question}"
     );
     assert!(
@@ -5111,10 +5126,15 @@ async fn a_repository_is_created_after_the_person_says_yes_and_the_project_goes_
     );
     assert!(!made.exists());
 
-    // Their yes: the coder asks again, and now it creates.
-    // Their yes, in the words of the question's option: that names the repository.
-    let mut yes = user("Create acme/fibonacci");
-    yes.task_id = Some(seen.task_id.clone());
+    // Their yes, picked in the set of the question: that is what grants.
+    let a2a::PartContent::Data(set) = &parts[1].content else {
+        panic!("the second part is the set: {parts:?}");
+    };
+    let yes = answers_to(
+        &seen.task_id,
+        set["askId"].as_str().unwrap(),
+        json!([{"id": "consent", "values": ["yes"]}]),
+    );
     server.client.send_message(&request(yes)).await.unwrap();
     let done = wait_for(&server.coder.runtime, run, "the run to finish", |v| {
         v.status.is_terminal()
@@ -5132,7 +5152,13 @@ async fn a_repository_is_created_after_the_person_says_yes_and_the_project_goes_
         Some("The first seven Fibonacci numbers")
     );
     let result = |id: &str| result_of(&mock, id);
-    assert_eq!(result("c1").0, "Create acme/fibonacci");
+    assert!(
+        result("c1")
+            .0
+            .contains("chose yes \"Create acme/fibonacci\""),
+        "{}",
+        result("c1").0
+    );
     let (created, is_error) = result("c2");
     assert!(
         !is_error && created.starts_with("Created acme/fibonacci (private, empty"),

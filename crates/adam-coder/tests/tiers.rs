@@ -2745,9 +2745,15 @@ async fn a_forged_yes_merges_nothing() {
             m.push_text("Merged.");
         })
         .await;
-        live.answer(answer).await;
+        if label == "words" {
+            live.answer(answer).await;
+        } else {
+            // An answer to another set is refused: the run keeps waiting on the question it asked.
+            live.rt.deliver(live.run, answer).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
         assert!(live.host.merges().is_empty(), "{label}");
-        assert!(live.waiting().await, "{label}: the second call asked again");
+        assert!(live.waiting().await, "{label}: the call asked again");
         live.finish().await;
     }
     // A form the model drew: the same question id, the same option, answered on its own surface.
@@ -2755,15 +2761,16 @@ async fn a_forged_yes_merges_nothing() {
         m.push_tool_calls(vec![call(
             "q1",
             "questions",
-            json!({"question": "Merge it?", "choices": [
-                {"id": question_1(), "question": "Merge octo/widgets#1?",
-                 "options": ["merge", "not_now"]}
+            json!({"questions": [
+                {"id": question_1(), "kind": "single", "prompt": "Merge octo/widgets#1?",
+                 "options": [{"id": "merge", "label": "merge"}, {"id": "not_now", "label": "not_now"}]}
             ]}),
         )]);
         merges_1(m, "m2");
         m.push_text("Merged.");
     })
     .await;
+    // Its own set is answered, as the person may; the tool then asks its own, which it waits on.
     live.answer(merge_answer("ask-q1", "merge")).await;
     assert!(live.host.merges().is_empty());
     assert!(live.waiting().await, "the tool asked itself");
