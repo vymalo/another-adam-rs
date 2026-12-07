@@ -21,7 +21,8 @@
 //! [`Engine::send`] starts or continues a conversation, [`Engine::steer`] and [`Engine::answer`]
 //! reach a run that works or waits, [`Engine::approve`] answers a hook's ask to run a tool call
 //! ([`RunState::AwaitingApproval`], the host's hooks given with [`EngineBuilder::plugin`]),
-//! [`Engine::cancel`] ends one, and [`Engine::list`] and
+//! [`Engine::answer_questions`] answers a `questions/v1` set typed (the set is
+//! [`RunInfo::questions`]), [`Engine::cancel`] ends one, and [`Engine::list`] and
 //! [`Engine::get`] read them. [`Engine::events`] follows a run's events to its end, bounded in
 //! memory however slowly it is read ([`RunEvents`]). No A2A type is in a signature: inside, every
 //! call is the code the A2A server calls (`RuntimeTaskBackend`).
@@ -56,6 +57,7 @@ pub use adam_llm_agent;
 #[cfg(feature = "mcp")]
 pub use adam_mcp;
 pub use adam_model;
+pub use adam_questions;
 pub use adam_runtime;
 pub use adam_schedule;
 pub use adam_ui;

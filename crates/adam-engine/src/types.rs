@@ -282,7 +282,7 @@ impl RunState {
 }
 
 /// A run as the store has it now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct RunInfo {
     /// The run.
@@ -303,6 +303,12 @@ pub struct RunInfo {
     /// The call the person is asked to approve, while it is
     /// [`AwaitingApproval`](RunState::AwaitingApproval); `None` in every other state.
     pub approval: Option<ApprovalRequest>,
+    /// The set the run asked while it is [`Waiting`](RunState::Waiting) on a `questions/v1` set
+    /// (the `questions` tool, a consent): the typed set a host draws a step at a time and answers
+    /// with [`answer_questions`](crate::Engine::answer_questions). [`question`](Self::question)
+    /// holds the same set as the text a person can answer in words. `None` in every other state, for
+    /// a plain question, and for a set that cannot be read.
+    pub questions: Option<adam_questions::QuestionSet>,
 }
 
 /// A tool call a hook asked the person to approve ([`RunState::AwaitingApproval`]): what a host
@@ -371,6 +377,10 @@ impl RunInfo {
             .as_ref()
             .and_then(|m| m.text())
             .map(str::to_owned);
+        let questions = match state {
+            RunState::Waiting => task.status.message.as_ref().and_then(question_set),
+            _ => None,
+        };
         let (question, output, error) = match state {
             RunState::Waiting | RunState::AwaitingApproval => (said, None, None),
             RunState::Done => (None, said, None),
@@ -385,6 +395,7 @@ impl RunInfo {
             output,
             error,
             approval: None,
+            questions,
         })
     }
 
@@ -398,8 +409,21 @@ impl RunInfo {
     }
 }
 
+/// The set `message` carries: its data part of the `questions/v1` media type, when the part reads as
+/// a set. A part the contract's reader refuses is no set, and the run is read by its text.
+fn question_set(message: &a2a::Message) -> Option<adam_questions::QuestionSet> {
+    message.parts.iter().find_map(|part| match &part.content {
+        a2a::PartContent::Data(data)
+            if part.media_type.as_deref() == Some(adam_a2a::QUESTIONS_MEDIA_TYPE) =>
+        {
+            serde_json::from_value(data.clone()).ok()
+        }
+        _ => None,
+    })
+}
+
 /// What [`send`](crate::Engine::send) did.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Turn {
     /// The conversation: the one given, or the new one a first message started.
@@ -536,7 +560,7 @@ impl FiringQuery {
 /// and what fired it. Its [`RunInfo::conversation`] is the firing's own, not one to
 /// [`send`](crate::Engine::send) to: a message to it is [`EngineError::NotFound`](crate::EngineError::NotFound).
 /// Not `adam_schedule::Firing`, the scheduler's record of a due time it fired.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Firing {
     /// The run.

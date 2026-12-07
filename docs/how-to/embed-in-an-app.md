@@ -10,7 +10,7 @@ For agents: [the evidence and the proofs](../../.agents/docs/how-to/embed-in-an-
 ## What the engine is
 
 A typed Rust API over adam's runtime, on the host's tokio runtime: `Engine::builder(store, agent, model, alias)`,
-`start`, then `send`, `steer`, `answer`, `approve`, `cancel`, `list`, `get`, `events` and `shutdown`. No A2A type is in a
+`start`, then `send`, `steer`, `answer`, `answer_questions`, `approve`, `cancel`, `list`, `get`, `events` and `shutdown`. No A2A type is in a
 signature. Inside, every call is the code the A2A server calls, so follow-ups, steering and answers behave the same.
 The calls, their refusals and their defaults: the [crate README](../../crates/adam-engine/README.md).
 
@@ -187,6 +187,28 @@ stateDiagram-v2
 The ask is recorded in the call's step. Neither a restart of the application nor a replay asks again, and an
 approved call never runs twice. A run nobody can answer, a schedule's firing or a child run, reads the ask as a refusal.
 Approvals do not reach A2A clients yet: that is a new extension, not built.
+
+## Questions
+
+When the agent asks a set of questions (`questions/v1`: the `questions` tool, or a consent), the host reads and answers
+it as typed values, with no A2A part:
+
+1. **Read the set.** The run is `Waiting`, `RunInfo::questions` is the `QuestionSet`, and the stream says
+   `EngineEvent::QuestionsAsked` once per set. `RunInfo::question` is the same set as text.
+2. **Answer it.** `answer_questions(run, ask_id, Answers)` checks the answer with the contract's checks and resumes the
+   run: the model reads the same summary the A2A answer gives. `skipped: Some(true)` is Not now. A `file` question
+   takes its files with `answer_questions_with_files`.
+3. **Handle a refusal.** `EngineError::answer_code()` is the contract's closed code (`not_offered`, `missing_required`,
+   `not_pending`, and so on). Nothing is delivered and the run keeps waiting, so the host shows the code's sentence
+   and lets the person fix the answer.
+
+```rust
+let set = info.questions.expect("a set");
+match engine.answer_questions(run, &set.ask_id, answers).await {
+    Ok(info) => { /* the run works again */ }
+    Err(e) => if let Some(code) = e.answer_code() { /* show `code` and ask again */ },
+}
+```
 
 ## A local agent over the person's directory
 

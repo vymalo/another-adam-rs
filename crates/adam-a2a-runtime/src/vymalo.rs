@@ -259,8 +259,9 @@ pub(crate) fn typed_text(text: &str) -> String {
 }
 
 /// Whether `message` carries the answer to a question set: a data part of
-/// [`QUESTIONS_ANSWER_MEDIA_TYPE`].
-pub(crate) fn carries_questions_answer(message: &Message) -> bool {
+/// [`QUESTIONS_ANSWER_MEDIA_TYPE`]. A host with its own inbound function reads such a message with
+/// [`vymalo_inbound`], so that the answer reaches the run as the payload's [`PAYLOAD_QUESTIONS_ANSWER`].
+pub fn carries_questions_answer(message: &Message) -> bool {
     message.parts.iter().any(|part| {
         matches!(&part.content, PartContent::Data(_))
             && claims_media(part, QUESTIONS_ANSWER_MEDIA_TYPE)

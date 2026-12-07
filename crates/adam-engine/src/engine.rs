@@ -12,7 +12,10 @@ use adam_a2a::{
     BackendError, CHILD_SESSIONS_EXTENSION, Caller, PROMPT_STATEMENT_EXTENSION, STEER_EXTENSION,
     TaskBackend, TaskQuery,
 };
-use adam_a2a_runtime::{Commands, FILE_REF_TYPE, RuntimeTaskBackend, default_inbound, task_id_for};
+use adam_a2a_runtime::{
+    Commands, FILE_REF_TYPE, RuntimeTaskBackend, carries_questions_answer, default_inbound,
+    task_id_for, vymalo_inbound,
+};
 use adam_agent_fs::{AgentManifest, Command, Subagent};
 use adam_assembly::AgentDef;
 use adam_budget::{DeviceRules, DynAdmission, Throttled};
@@ -1239,6 +1242,136 @@ impl Engine {
         }
     }
 
+    /// The set `view` waits on, when the run is parked on a `questions/v1` set: the object at
+    /// `pending_wait.ui` of the run's state, as the typed set.
+    fn pending_set(view: &RunView) -> Option<adam_questions::QuestionSet> {
+        if view.status != RunStatus::Parked || !view.waiting {
+            return None;
+        }
+        serde_json::from_value(view.state.pointer("/pending_wait/ui")?.clone()).ok()
+    }
+
+    /// Answer the `questions/v1` set `run` waits on ([`RunInfo::questions`]), typed: no A2A part
+    /// in the host's code. `ask_id` is the set's, and the answer's own `ask_id` is checked against
+    /// it too.
+    ///
+    /// The answer is checked now with the checks of the contract (`adam_questions`'
+    /// `validate_answers_with`, the ones the `questions` tool makes), before anything is delivered.
+    /// A good answer, or Not now (`skipped`), is then sent as the data part the A2A answer is: the run
+    /// reads it once, in the same journaled step, and goes on working. An answer that breaks a rule
+    /// is refused with its code ([`EngineError::answer_code`]) and the run keeps waiting for the
+    /// set. Two sends of the same answer to the same park are read once.
+    ///
+    /// For a `file` question, the files the answer names are given with
+    /// [`answer_questions_with_files`](Self::answer_questions_with_files).
+    ///
+    /// # Errors
+    ///
+    /// * [`EngineError::Questions`] with the [`AnswerCode`](adam_questions::AnswerCode): class
+    ///   `Invalid`, or `Rejected` for `not_pending` (the run waits on no set, or on another);
+    ///   nothing is delivered;
+    /// * [`EngineError::NotWaiting`] for a run that works, [`EngineError::Finished`] for one that
+    ///   has ended, [`EngineError::NotFound`] for one this engine has not;
+    /// * [`EngineError::Stopped`] after [`shutdown`](Self::shutdown), and the store's failures.
+    pub async fn answer_questions(
+        &self,
+        run: RunId,
+        ask_id: &str,
+        answers: adam_questions::Answers,
+    ) -> Result<RunInfo, EngineError> {
+        self.answer_questions_with_files(run, ask_id, answers, Vec::new())
+            .await
+    }
+
+    /// [`answer_questions`](Self::answer_questions) for an answer that names files: `files` are the
+    /// [`SayPart::File`]s the person uploaded, sent with the answer as the A2A message sends their
+    /// references, so that `file_not_in_thread` and `wrong_type` are checked against them.
+    ///
+    /// # Errors
+    ///
+    /// As [`answer_questions`](Self::answer_questions), and [`EngineError::Invalid`] for a part that
+    /// is not a file.
+    pub async fn answer_questions_with_files(
+        &self,
+        run: RunId,
+        ask_id: &str,
+        answers: adam_questions::Answers,
+        files: Vec<SayPart>,
+    ) -> Result<RunInfo, EngineError> {
+        use adam_questions::{ANSWER_MEDIA_TYPE, AnswerCode, AnswerError};
+
+        let _writing = self.writable().await?;
+        if files.iter().any(|f| !matches!(f, SayPart::File { .. })) {
+            return Err(EngineError::Invalid(
+                "the files of an answer are file parts".to_owned(),
+            ));
+        }
+        let shared = &self.shared;
+        let view = shared
+            .backend
+            .owned_view(&shared.caller, &run.to_string())
+            .await
+            .map_err(|e| EngineError::of_backend(e, Some(run)))?
+            .ok_or_else(|| EngineError::NotFound(format!("run {run}")))?;
+        if view.status.is_terminal() {
+            return Err(EngineError::Finished { run });
+        }
+        if view.status != RunStatus::Parked || !view.waiting {
+            return Err(self.refused(run, Expected::Waiting).await);
+        }
+        let not_pending = |detail: String| {
+            EngineError::Questions(AnswerError {
+                code: AnswerCode::NotPending,
+                question: None,
+                detail,
+            })
+        };
+        let Some(set) = Self::pending_set(&view) else {
+            return Err(not_pending("the run waits on no question set".to_owned()));
+        };
+        if set.ask_id != ask_id {
+            return Err(not_pending(
+                "this is not the set the run waits on".to_owned(),
+            ));
+        }
+        let value = serde_json::to_value(&answers)
+            .map_err(|e| EngineError::Invalid(format!("the answer cannot be written: {e}")))?;
+        let mut parts = vec![SayPart::Data {
+            media_type: ANSWER_MEDIA_TYPE.to_owned(),
+            value,
+        }];
+        parts.extend(files);
+        // Under an id of this set at this park: a second send reaches the same message, which the
+        // run reads once.
+        let say = Say::with_id(
+            format!("questions:{run}:{ask_id}:{}", view.version),
+            String::new(),
+        )
+        .with_parts(parts);
+        say.check()?;
+        let message = message(&say);
+        // The check of the `questions` tool, on the payload the run would read.
+        let read = inbound(&message).map_err(EngineError::Invalid)?;
+        match adam_ui::read_answers(&set, &read.payload) {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Err(EngineError::internal(
+                    "an answer to a set was read as no answer",
+                ));
+            }
+            Err(error) => return Err(EngineError::Questions(error)),
+        }
+        let answered = shared
+            .backend
+            .submit(shared.caller.clone(), message, Some(run.to_string()), None)
+            .await;
+        match answered {
+            Ok(task) => self.info(&task).await,
+            Err(BackendError::InvalidParams(_)) => Err(self.refused(run, Expected::Waiting).await),
+            Err(e) => Err(EngineError::of_backend(e, Some(run))),
+        }
+    }
+
     /// What became of the approval of `call_id` in `run`, as the store has it: `Some(true)` for a
     /// yes (the call's step `tool:<call id>:approved` is in the journal, or the head says it is
     /// approved), `Some(false)` for a no
@@ -2026,7 +2159,13 @@ const ACCESS_TIER_KEY: &str = adam_llm_agent::ACCESS_TIER_CONTEXT_KEY;
 /// names (its metadata under [`MODEL_KEY`]) goes into the run's context. Only this engine reads it
 /// there: a served agent's front does not, so a remote caller cannot pick a run's model.
 fn inbound(message: &Message) -> Result<adam_runtime::Inbound, String> {
-    let mut inbound = default_inbound(message)?;
+    // The answer to a question set is read as the A2A server reads it: its JSON is the payload's
+    // `questionsAnswer`, which the tool that asked the set checks and the run reads once.
+    let mut inbound = if carries_questions_answer(message) {
+        vymalo_inbound(message)?
+    } else {
+        default_inbound(message)?
+    };
     let mut context = serde_json::Map::new();
     if let Some(alias) = message
         .metadata
@@ -2050,7 +2189,16 @@ fn inbound(message: &Message) -> Result<adam_runtime::Inbound, String> {
         );
     }
     if let (false, Some(payload)) = (context.is_empty(), inbound.payload.as_object_mut()) {
-        payload.insert("context".to_owned(), serde_json::Value::Object(context));
+        // `vymalo_inbound` has put its own context in: add to it.
+        match payload
+            .get_mut("context")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            Some(existing) => existing.extend(context),
+            None => {
+                payload.insert("context".to_owned(), serde_json::Value::Object(context));
+            }
+        }
     }
     Ok(inbound)
 }

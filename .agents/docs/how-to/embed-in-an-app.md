@@ -30,6 +30,24 @@ built the local agent (re-cited after the asking hook became fail-closed and the
 6. **No more than the step**: `ApprovalRequest::arguments` is `StepIo::shown_input`, never the raw arguments, and both
    questions go through `StepIo::redacted`.
 
+## Questions: where the code is
+
+Checked on 2026-12-07 against `questions/v1` part 2, section 11 (*In-process agents*).
+
+| Claim | Code |
+|---|---|
+| a paused run exposes its typed set | `RunInfo::questions`, read by `question_set` (`crates/adam-engine/src/types.rs`) from the status message's data part of `QUESTIONS_MEDIA_TYPE`, in `Waiting` only |
+| the stream says it once per set | `Follow::question_set` (`crates/adam-engine/src/events.rs`), keyed by `ask_id`, after the `Snapshot` |
+| the typed answer is checked by the tool's own reader | `Engine::answer_questions_with_files` calls `adam_ui::read_answers` (`crates/adam-ui/src/questions.rs`), which `check_answer` of the `questions` tool calls too: one `validate_answers_with` |
+| the A2A message and the typed one reach the run the same | `inbound` of `crates/adam-engine/src/engine.rs` reads a message with an answer part by `vymalo_inbound`; `answer_questions` sends the message `message(&say)` builds for `answer` |
+| a refusal is classed | `EngineError::Questions(AnswerError)`, class `AnswerCode::class`; `answer_code()` |
+
+Invariants: nothing is delivered for a refused answer (the check comes before the submit); the set a run waits on is
+read from the run's head (`pending_wait.ui`), never from the host's copy, so `not_pending` is the store's decision.
+Proofs, in `crates/adam-engine/tests/questions.rs`: the set reads back, a valid answer resumes, a refused one names its
+code and the run keeps waiting, Not now, and
+`the_typed_answer_and_the_a2a_answer_leave_the_same_journal`.
+
 ## The proofs
 
 `crates/adam-engine/tests/approval.rs`, each seen failing once against the change in the last column, then passing:
