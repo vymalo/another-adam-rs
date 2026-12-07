@@ -31,13 +31,16 @@
 # 1.98.1-trixie has the same digest. The workspace's rust-version is 1.98.
 # Written inline in FROM (not through an ARG) so hadolint can see the tag.
 
-# The official GitHub MCP server (github.com/github/github-mcp-server), pinned by tag and digest of
-# its image index: the coder reads GitHub through it, read-only (crates/adam-coder/agent/mcp.json,
-# ADR 0009). Only its binary is taken: a static Go binary (CGO_ENABLED=0, no libc), at /server/ in
-# the upstream image (distroless). Verified 2026-10-01: an anonymous ghcr.io token and a manifest
-# request for the tag v1.12.2 (also 1.12.2) returned this index digest (amd64 and arm64), whose
-# labels say version 1.12.2, revision 85598ba. v1.13.0 was published the same day and has not been
-# verified; move the tag, the digest and the claims in ADR 0009 together.
+# The official GitHub MCP server (github.com/github/github-mcp-server), v1.12.2, built here from its source at the
+# pinned commit with a current Go toolchain: the coder reads GitHub through it, read-only
+# (crates/adam-coder/agent/mcp.json, ADR 0009). The published v1.12.2 binary was built with Go 1.27.1 and links
+# golang.org/x/net v0.55.0 and golang.org/x/text v0.37.0, which carry fixable HIGH findings (the newest release,
+# v2.3.0, still links x/net v0.61.0), so this stage builds it with Go 1.27.4 and moves x/net to v0.62.0 (CVE-2026-78661;
+# `go get` takes x/text to v0.43.0, the version x/net asks for). Drop the `go get` when a release carries them. The result is a static binary
+# (CGO_ENABLED=0, no libc) at /server/. The tag v1.12.2 is commit 85598ba6e1256f7ebf4867b95d63b833c4549264 (verified
+# 2026-12-07, git clone of the tag); the tool list is the one of that tag, which the build below still runs over stdio.
+# The UI assets of the upstream image (MCP apps) are not built: the coder uses the tools only.
+# Go builder pinned by tag and digest (library/golang 1.27.4-trixie, Docker Hub registry API, verified 2026-12-07).
 
 # Tag of the runtime base image, of the form <rust toolchain>-<sha7>: immutable,
 # published by vymalo/another-agentic-images (merged in #7 as bc97d51). Deployments
@@ -91,7 +94,16 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       > /tmp/binaries.file \
  && test "$(grep -Ec 'statically linked|static-pie linked' /tmp/binaries.file)" = 5
 
-FROM ghcr.io/github/github-mcp-server:v1.12.2@sha256:508a0857ec762b1ab1cece29193345b501fab1dd9d1228a7b617062954cecac6 AS github-mcp
+FROM golang:1.27.4-trixie@sha256:0265811751813d84b20ece57dc7af6c2f9832595c5e8dc3d138f05aca9f9bf28 AS github-mcp
+ARG GITHUB_MCP_VERSION=v1.12.2
+ARG GITHUB_MCP_COMMIT=85598ba6e1256f7ebf4867b95d63b833c4549264
+WORKDIR /src
+RUN git clone --quiet https://github.com/github/github-mcp-server . \
+ && git checkout --quiet "$GITHUB_MCP_COMMIT" \
+ && go get golang.org/x/net@v0.62.0 \
+ && CGO_ENABLED=0 go build -trimpath \
+      -ldflags="-s -w -X main.version=$GITHUB_MCP_VERSION -X main.commit=$GITHUB_MCP_COMMIT -X main.date=1970-01-01T00:00:00Z" \
+      -o /server/github-mcp-server ./cmd/github-mcp-server
 
 FROM ghcr.io/vymalo/another-agentic-images/workspace:${WORKSPACE_TAG}
 
@@ -101,6 +113,13 @@ LABEL org.opencontainers.image.source="https://github.com/vymalo/another-adam-rs
 
 # hadolint ignore=DL3066
 USER root
+# The Debian packages of the base are upgraded at build time: the base is rebuilt on its own schedule, and a fixed
+# linux-libc-dev, krb5, openssl, apt, libpcre2, libzstd1 or zlib1g that is already in the archive must not wait for it.
+# hadolint ignore=DL3005,DL3008
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/*
 # The five binaries are static (x86_64-unknown-linux-musl): they carry their own C library and need no
 # loader from this base or from a task image that runs them (ADR 0053 decision 11). The paths do not change.
 COPY --from=build /out/adam-agent /out/adam-kube-exec /out/adam-egress /out/adam-git-sandbox /out/adam-git /usr/local/bin/
