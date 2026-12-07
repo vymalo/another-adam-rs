@@ -28,6 +28,7 @@ mod serve;
 mod service;
 pub mod settings;
 pub mod store_busy;
+pub mod store_pool;
 pub mod verify;
 
 pub use adam_model_anthropic::{AuthStyle as AnthropicAuth, DEFAULT_VERSION as ANTHROPIC_VERSION};

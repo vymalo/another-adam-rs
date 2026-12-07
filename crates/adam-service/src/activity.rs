@@ -13,7 +13,8 @@
 //! **omitted** — not empty — when the store cannot project a run's epoch yet: a drain reads a
 //! missing count as "keep the old workload", and an empty map as "nothing left to finish".
 
-use adam_core::{DynStore, store::now};
+use adam_core::{DynStore, PoolStats, store::now};
+use adam_otel::labels::StorePool;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
@@ -31,17 +32,37 @@ pub(crate) fn router(
     store: DynStore,
     agents: Vec<String>,
     epochs: impl Fn() -> Option<(u32, u32)> + Send + Sync + 'static,
+    pool: PoolSource,
 ) -> Router {
     Router::new()
         .route("/internal/activity", get(activity))
-        .with_state((store, agents, Arc::new(epochs)))
+        .with_state((store, agents, Arc::new(epochs), pool))
 }
 
 type EpochSource = Arc<dyn Fn() -> Option<(u32, u32)> + Send + Sync>;
 
+/// The store's pool, when it has one that can answer: the adapter's name and its numbers.
+type PoolSource = Option<(StorePool, Arc<dyn PoolStats>)>;
+
+/// What the route's state carries: the store, the agents' names, the epoch range and the pool.
+type ActivityState = (DynStore, Vec<String>, EpochSource, PoolSource);
+
 async fn activity(
-    State((store, agents, epochs)): State<(DynStore, Vec<String>, EpochSource)>,
+    State((store, agents, epochs, pool)): State<ActivityState>,
 ) -> Result<Json<Value>, StatusCode> {
+    if let Some((kind, stats)) = &pool {
+        match stats.pool_numbers().await {
+            Ok(numbers) => crate::store_pool::record_pool(
+                &opentelemetry::global::meter(crate::store_pool::SCOPE),
+                *kind,
+                &numbers,
+            ),
+            Err(error) => tracing::warn!(
+                error = %adam_error::report(&error),
+                "reading the store's pool numbers failed"
+            ),
+        }
+    }
     match store.activity(&agents, now()).await {
         Ok(activity) => {
             crate::store_busy::record_store_busy(

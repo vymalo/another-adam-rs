@@ -86,6 +86,7 @@ stateDiagram-v2
 
 With `ACTIVITY_LISTEN_ADDR` set, every role also runs `activity` (in the control-plane tier on `all` and `control-plane`, in the
 worker tier on `worker`): the activity route alone on its own listener ([below](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/crates/adam-service/README.md#get-internalactivity)).
+That route also records the PostgreSQL pool as OTel gauges (`adam.store.pool.*`, [`store_pool`](src/store_pool.rs)).
 
 `notify` exists only for a Postgres store: SQLite's signals are in-process (`LocalNotifier`) and
 MongoDB has none, so a worker polls.
@@ -99,9 +100,8 @@ with a host error). The coder's sweep of the workspaces of finished runs is one.
 `notify` (Postgres only) is the `adam-notify-postgres` listener and publisher: live events and wake-up/cancel signals cross
 processes over `LISTEN`/`NOTIFY`, so a worker takes a run another process started at once and a control plane
 streams the progress of a run a worker steps. It is a latency optimisation: polling stays on and correctness
-never depends on a notification. With a worker it stops only after the worker has finished, then sends what is
-still queued, so the last step's events normally still reach other processes (best effort, like any
-notification).
+never depends on a notification. With a worker it stops after the worker, then flushes what is queued (best
+effort, like any notification).
 
 `Agents::access_tiers` (`access-tier/v1`) makes the backend read, check and say the tier of a message, and `serve` lists the extension on the
 card with those tiers unless the card lists it already (the coder lists its own, the same tiers). `parse_access_tier` reads a `MAX_ACCESS_TIER`-style variable
