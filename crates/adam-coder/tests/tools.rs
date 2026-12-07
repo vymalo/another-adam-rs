@@ -449,7 +449,7 @@ async fn prepare_workspace_refuses_foreign_hosts_and_local_paths_in_production()
 
 /// The owner's report: given only "Hi" the model invented `rust-lang/rust-clippy`. A repository the
 /// person did not name is refused as a tool error (not a failure of the run) that sends the model
-/// to `ask_user`, before anything is fetched or created; one the person named is accepted, and
+/// to `questions`, before anything is fetched or created; one the person named is accepted, and
 /// naming another later does not unlock the first.
 #[tokio::test]
 async fn prepare_workspace_refuses_a_repository_the_person_did_not_name() {
@@ -464,7 +464,7 @@ async fn prepare_workspace_refuses_a_repository_the_person_did_not_name() {
         "a tool error for the model, not a failed run: {out:?}"
     );
     let message = text(out);
-    assert!(message.contains("ask_user"), "{message}");
+    assert!(message.contains("questions"), "{message}");
     assert!(message.contains("rust-clippy"), "{message}");
     assert!(
         message.contains("has not named any repository"),
@@ -478,14 +478,14 @@ async fn prepare_workspace_refuses_a_repository_the_person_did_not_name() {
     // The local remote, unnamed, is refused too (the fixture policy allows local paths).
     let local = json!({"repo_url": rig.fx.remote_url(), "base_branch": "main"});
     let out = PrepareWorkspace.call(&rig.ctx, local.clone()).await;
-    assert!(is_error(&out) && text(out).contains("ask_user"));
+    assert!(is_error(&out) && text(out).contains("questions"));
 
     // The person names a different repository: the invented one is still refused, and the
     // refusal says what was named.
     rig.say("please work on acme/widgets").await;
     let message = text(PrepareWorkspace.call(&rig.ctx, invented.clone()).await);
     assert!(
-        message.contains("ask_user") && message.contains("github.com/acme/widgets"),
+        message.contains("questions") && message.contains("github.com/acme/widgets"),
         "{message}"
     );
 
@@ -496,7 +496,7 @@ async fn prepare_workspace_refuses_a_repository_the_person_did_not_name() {
     .await;
     let payload = json!({"repo_url": "https://github.com/evil/payload", "base_branch": "main"});
     let message = text(PrepareWorkspace.call(&rig.ctx, payload).await);
-    assert!(message.contains("ask_user"), "{message}");
+    assert!(message.contains("questions"), "{message}");
     let listed = message.split("named:").nth(1).expect("the named list");
     assert!(
         listed.contains("github.com/acme/widgets")
@@ -507,7 +507,7 @@ async fn prepare_workspace_refuses_a_repository_the_person_did_not_name() {
 
     // A repository that merely shares a name with a named one is another repository.
     let lookalike = json!({"repo_url": "https://github.com/evil/widgets", "base_branch": "main"});
-    assert!(text(PrepareWorkspace.call(&rig.ctx, lookalike).await).contains("ask_user"));
+    assert!(text(PrepareWorkspace.call(&rig.ctx, lookalike).await).contains("questions"));
 
     // The person names the local remote: accepted, and the worktree exists.
     rig.say(&format!(
@@ -520,7 +520,7 @@ async fn prepare_workspace_refuses_a_repository_the_person_did_not_name() {
     assert!(rig.worktree().join("README.md").is_file());
     // And still not the invented one.
     let out = PrepareWorkspace.call(&rig.ctx, invented).await;
-    assert!(is_error(&out) && text(out).contains("ask_user"));
+    assert!(is_error(&out) && text(out).contains("questions"));
 }
 
 /// Every way of writing a repository the person named opens the gate for it (and only it): the
@@ -558,7 +558,7 @@ async fn every_written_form_of_a_named_repository_passes_the_gate() {
     let ctx = ToolCtx::detached("tool", "call-x", Arc::new(CollectingSink::new()))
         .with_state(env.clone());
     let out = PrepareWorkspace.call(&ctx, argument.clone()).await;
-    assert!(text(out).contains("ask_user"));
+    assert!(text(out).contains("questions"));
     assert!(mirror.received_requests().await.unwrap().is_empty());
 
     for written in [
@@ -578,7 +578,7 @@ async fn every_written_form_of_a_named_repository_passes_the_gate() {
         let out = PrepareWorkspace.call(&ctx, argument.clone()).await;
         let message = text(out);
         assert!(
-            !message.contains("ask_user"),
+            !message.contains("questions"),
             "{written:?} names the repository: {message}"
         );
         let after = mirror.received_requests().await.unwrap().len();
@@ -686,7 +686,7 @@ async fn an_unnamed_repository_is_not_probed_for_its_default_branch() {
 
     let out = PrepareWorkspace.call(&ctx, probe.clone()).await;
     assert!(is_error(&out), "{out:?}");
-    assert!(text(out).contains("ask_user"));
+    assert!(text(out).contains("questions"));
     assert!(
         remote.received_requests().await.unwrap().is_empty(),
         "no request reached the remote"
@@ -749,7 +749,7 @@ async fn an_owner_refusal_carries_no_advice_about_a_branch() {
     let said = text(out);
     assert!(said.contains("GITHUB_APP_OWNERS"), "{said}");
     assert!(!said.contains("base_branch"), "{said}");
-    assert!(!said.contains("ask_user"), "{said}");
+    assert!(!said.contains("questions"), "{said}");
 }
 
 #[tokio::test]
@@ -3013,16 +3013,23 @@ async fn publishing_tools_refuse_to_act_for_a_cancelled_run() {
 }
 
 #[tokio::test]
-async fn ask_user_needs_input_with_the_question() {
+async fn questions_needs_input_with_the_question() {
     let rig = Rig::new().await;
-    // The coder's `ask_user` is the screen's (`adam-ui`), under the coder's own words about when to
-    // ask: with no choices it is the question, as text.
-    let ask = rig.fx.env.ui.tools().get("ask_user").cloned().unwrap();
+    // The coder's `questions` is the screen's (`adam-ui`): a plain question is a set of one text
+    // question, shown as its prompt.
+    let ask = rig.fx.env.ui.tools().get("questions").cloned().unwrap();
     assert!(ask.asks_user());
     let out = ask
-        .call(&rig.ctx, json!({"question": " Which repo? "}))
+        .call(
+            &rig.ctx,
+            json!({"questions": [{"kind": "text", "prompt": "Which repo?"}]}),
+        )
         .await;
-    assert_eq!(out, Err(ToolError::needs_input("Which repo?")));
+    let Err(ToolError::NeedsInput { question, ui }) = out else {
+        panic!("a question was expected: {out:?}");
+    };
+    assert_eq!(question, "Which repo?");
+    assert_eq!(ui.unwrap()["questions"][0]["kind"], "text");
     assert!(is_error(&ask.call(&rig.ctx, Value::Null).await));
 }
 
@@ -3492,7 +3499,7 @@ async fn a_recorded_base_that_is_gone_is_not_to_be_replaced() {
     assert!(
         out.content.contains("branch gone does not exist")
             && out.content.contains("fixed by that pull request")
-            && out.content.contains("ask_user"),
+            && out.content.contains("questions"),
         "{}",
         out.content
     );
@@ -3520,7 +3527,7 @@ async fn a_missing_toolchain_is_reported_and_costs_nothing() {
         assert!(
             said.contains("The workspace has no `no-such-toolchain`")
                 && said.contains("no check cycle was used")
-                && said.contains("ask_user")
+                && said.contains("questions")
                 && said.contains("do not try to install it"),
             "{said}"
         );
@@ -3654,7 +3661,7 @@ async fn a_project_dependency_is_to_be_installed_and_a_nested_not_found_is_a_fai
             .content
             .contains("The workspace has no `zzz-local-tool`")
             && second.content.contains("still missing")
-            && second.content.contains("ask_user")
+            && second.content.contains("questions")
             && !second.content.contains("pnpm install"),
         "{}",
         second.content
@@ -4187,7 +4194,7 @@ async fn a_continued_branch_that_moved_on_the_remote_is_not_overwritten_by_open_
     let refused = text(refused);
     assert!(
         refused.contains("the branch moved on the remote since this task started")
-            && refused.contains("ask_user")
+            && refused.contains("questions")
             && refused.contains(&branch)
             && refused.contains(&own),
         "{refused}"
@@ -6331,7 +6338,7 @@ async fn publish_scratch_works_only_on_a_repository_the_person_named() {
     let message = text(out);
     assert!(
         message.contains("not a repository the person named")
-            && message.contains("ask_user")
+            && message.contains("questions")
             && message.contains("publish_scratch"),
         "{message}"
     );
@@ -6602,7 +6609,7 @@ async fn a_repository_that_has_files_needs_a_directory_or_permission_to_overwrit
         message.contains("already has files")
             && message.contains("`path`")
             && message.contains("overwrite")
-            && message.contains("ask_user"),
+            && message.contains("questions"),
         "{message}"
     );
     let repo_dir = slot_of(&rig, "lib");
@@ -7089,7 +7096,13 @@ async fn create(rig: &Rig, args: Value) -> Result<ToolOutput, ToolError> {
 
 fn question_of(out: Result<ToolOutput, ToolError>) -> (String, bool) {
     match out {
-        Err(ToolError::NeedsInput { question, ui }) => (question, ui.is_some()),
+        Err(ToolError::NeedsInput { question, ui }) => {
+            let intro = ui
+                .as_ref()
+                .and_then(|set| set["intro"].as_str())
+                .unwrap_or_default();
+            (format!("{intro}\n{question}"), ui.is_some())
+        }
         other => panic!("the person should have been asked: {other:?}"),
     }
 }
@@ -7155,14 +7168,11 @@ async fn the_person_is_asked_first_with_a_question_the_tool_wrote_and_nothing_is
         question.contains(
             "May I create the repository acme/fib on github.com? It will be private and empty."
         ) && question.contains("Description: \"the 'first' seven numbers\"")
-            && question.contains("a) Create acme/fib")
-            && question.contains("b) Don't create it"),
+            && question.contains("Create acme/fib")
+            && question.contains("Don't create it"),
         "{question}"
     );
-    assert!(
-        !has_form,
-        "no screen was announced: the options are in the text"
-    );
+    assert!(has_form, "the question is a set");
     assert!(host.created().is_empty());
     // A public one is another question, in other words.
     answer(&rig, "acme/fib:private", true).await;
@@ -7529,15 +7539,14 @@ async fn share_file_returns_the_file_as_an_artifact_and_tells_the_model_one_line
         .await
         .unwrap();
     assert!(!out.is_error, "{}", out.content);
-    // The line for any shared image, then the file's hash: how an `ask_user` option names a picture.
+    // The line for any shared image, then the file's hash: how a `questions` option attaches a picture.
     let hash = out.artifacts[0].file_sha256().expect("a file artifact");
     assert_eq!(hash.len(), 64);
     assert_eq!(
         out.content,
         format!(
             "Shared chart.svg ({} bytes, image/svg+xml). To show it in your answer, write \
-             ![description](chart.svg). To use it as the picture of an `ask_user` option, pass \
-             image {{sha256: \"{hash}\", alt}}. In a `show` block, an `Image` names it: \
+             ![description](chart.svg). To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. In a `show` block, an `Image` names it: \
              {{component: \"Image\", artifact: \"{hash}\", alt}}.",
             SVG.len()
         )

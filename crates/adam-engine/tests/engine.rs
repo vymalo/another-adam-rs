@@ -193,8 +193,8 @@ impl Rig {
 fn ask(question: &str) -> ToolCall {
     ToolCall {
         id: "ask-1".into(),
-        name: "ask_user".into(),
-        arguments: json!({ "question": question }),
+        name: "questions".into(),
+        arguments: json!({"questions": [{"kind": "text", "prompt": question}]}),
         ..Default::default()
     }
 }
@@ -341,7 +341,7 @@ async fn steer_reaches_a_working_run() {
     rig.stop().await;
 }
 
-/// `ask_user` parks the run with its question; `answer` resumes it to the end. An answer to a run
+/// `questions` parks the run with its question; `answer` resumes it to the end. An answer to a run
 /// that works is refused as the run's state forbids it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn answer_resumes_a_question() {
@@ -1648,7 +1648,7 @@ async fn a_file_the_agent_hands_over_is_read_by_its_digest() {
 #[tokio::test]
 async fn a_host_tool_named_as_the_engines_is_refused() {
     let ask = FnTool::raw(
-        "ask_user",
+        "questions",
         "Not the engine's.",
         json!({"type": "object", "properties": {}}),
         |_ctx, _args| async move { Ok::<_, ToolError>(ToolOutput::text("mine")) },

@@ -212,7 +212,7 @@ async fn wait_for(
 }
 
 /// A run with nothing more to do: it waits for the person (its last reply asked, or it called
-/// `ask_user`), or it is over (its reply asked nothing, and no repository work was left).
+/// `questions`), or it is over (its reply asked nothing, and no repository work was left).
 fn settled(view: &RunView) -> bool {
     view.waiting || view.status.is_terminal()
 }
@@ -497,7 +497,7 @@ async fn add_hello_txt_streams_working_progress_checks_artifact_completed(store:
             // and never edited (ADR 0097); the choice below leaves them out.
             "rename_repository",
             "delete_repository",
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -720,7 +720,7 @@ async fn the_coder_shares_the_svg_it_made_as_an_a2a_file_artifact(store: DynStor
         .unwrap_or_else(|| panic!("the line of a shared image: {told}"));
     assert!(
         hint.starts_with(
-            " To use it as the picture of an `ask_user` option, pass image {sha256: \""
+            " To attach it to an option of a `questions` question, pass attachments [{sha256: \""
         ),
         "{hint}"
     );
@@ -1051,13 +1051,13 @@ async fn a_scratch_project_is_published_to_the_repository_the_person_names(store
 
 // ------------------------------------------------------------------ input-required
 
-async fn ask_user_parks_and_an_a2a_follow_up_resumes(store: DynStore) {
+async fn questions_parks_and_an_a2a_follow_up_resumes(store: DynStore) {
     let fx = Fixture::new().await;
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![call(
         "q1",
-        "ask_user",
-        json!({"question": "Which base branch should I use?"}),
+        "questions",
+        json!({"questions": [{"kind": "text", "prompt": "Which base branch should I use?"}]}),
     )])
     .push_text("Understood: main.");
     let server = Server::start(coder_with(&fx, &mock, store)).await;
@@ -1167,7 +1167,7 @@ async fn a_firing_that_stops_on_a_question_fails_instead_of_waiting(store: DynSt
 // ----------------------------------------------- a stop with nothing delivered
 
 /// The owner's report: the person typed "Hi", the model answered in plain text without calling
-/// `ask_user`. A text that asks something is a question, not a completion: the task is
+/// `questions`. A text that asks something is a question, not a completion: the task is
 /// `input-required` with the text as the question, the run waits with no timer, and the answer
 /// resumes it (the model sees it, names the repository, and the run goes on to a pull request).
 /// What does not ask is a completed turn: see `an_answer_that_asks_nothing_completes_the_task`.
@@ -1248,7 +1248,7 @@ async fn a_plain_text_stop_is_a_question_and_the_answer_resumes_the_run(store: D
         shape,
         [
             "user:Hi".to_owned(),
-            format!("assistant:{greeting}:ask_user"),
+            format!("assistant:{greeting}:questions"),
             format!("tool:{answer}"),
         ],
         "the model sees its own stop as the question it was, then the answer"
@@ -1763,7 +1763,7 @@ async fn a_question_is_answered_from_a_look_around_and_costs_no_check_cycles(sto
     );
     let (_, no_mvn, is_error) = by_id("q4");
     assert!(
-        is_error && no_mvn.contains("no `nosuchbuild`") && no_mvn.contains("ask_user"),
+        is_error && no_mvn.contains("no `nosuchbuild`") && no_mvn.contains("questions"),
         "{no_mvn}"
     );
     let (_, branches, is_error) = by_id("q5");
@@ -1853,8 +1853,8 @@ async fn an_invented_repository_is_refused_and_the_model_must_ask(store: DynStor
     )])
     .push_tool_calls(vec![call(
         "c2",
-        "ask_user",
-        json!({"question": "Which repository should I work on?"}),
+        "questions",
+        json!({"questions": [{"kind": "text", "prompt": "Which repository should I work on?"}]}),
     )]);
     happy_script(&mock, &fx.remote_url());
     let server = Server::start(coder_with(&fx, &mock, store)).await;
@@ -1876,7 +1876,7 @@ async fn an_invented_repository_is_refused_and_the_model_must_ask(store: DynStor
     assert_eq!(refusal.len(), 1, "{refusal:?}");
     let (id, text, is_error) = &refusal[0];
     assert_eq!(id, "c1");
-    assert!(*is_error && text.contains("ask_user"), "{text}");
+    assert!(*is_error && text.contains("questions"), "{text}");
     assert!(
         !fx.root.join("git").exists() && !fx.root.join("workspaces").exists(),
         "nothing was fetched or created for the invented repository"
@@ -2134,7 +2134,7 @@ async fn a_repository_in_quoted_findings_is_not_named(store: DynStore) {
     let results = tool_results(&mock.requests().last().unwrap().messages);
     let by_id = |id: &str| results.iter().find(|(c, _, _)| c == id).unwrap().clone();
     let (_, refused, is_error) = by_id("c1");
-    assert!(is_error && refused.contains("ask_user"), "{refused}");
+    assert!(is_error && refused.contains("questions"), "{refused}");
     assert!(
         !refused
             .split("named:")
@@ -2518,11 +2518,11 @@ async fn a_continued_task_refuses_what_only_the_model_or_a_fence_mentions(store:
     let by_id = |id: &str| results.iter().find(|(c, _, _)| c == id).unwrap().clone();
     let (_, said_by_the_model, is_error) = by_id("e1");
     assert!(
-        is_error && said_by_the_model.contains("ask_user"),
+        is_error && said_by_the_model.contains("questions"),
         "{said_by_the_model}"
     );
     let (_, quoted, is_error) = by_id("e2");
-    assert!(is_error && quoted.contains("ask_user"), "{quoted}");
+    assert!(is_error && quoted.contains("questions"), "{quoted}");
     let (_, not_pushed, is_error) = by_id("e3");
     assert!(
         is_error && not_pushed.contains("Refused") && not_pushed.contains(&branch),
@@ -2917,8 +2917,8 @@ async fn a_pull_request_with_red_checks_needs_explicit_acceptance(store: DynStor
     )])
     .push_tool_calls(vec![call(
         "c6",
-        "ask_user",
-        json!({"question": "Checks are red. Open the PR anyway?"}),
+        "questions",
+        json!({"questions": [{"kind": "text", "prompt": "Checks are red. Open the PR anyway?"}]}),
     )])
     .push_tool_calls(vec![call(
         "c7",
@@ -4066,8 +4066,8 @@ async fn another_caller_cannot_see_or_resume_the_task(store: DynStore) {
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![call(
         "q1",
-        "ask_user",
-        json!({"question": "Which repo?"}),
+        "questions",
+        json!({"questions": [{"kind": "text", "prompt": "Which repo?"}]}),
     )]);
     let coder = coder_with(&fx, &mock, store);
     let worker = spawn_worker(&coder);
@@ -4141,17 +4141,19 @@ fn from_the_screen(text: &str, inline: bool, grant: Option<serde_json::Value>) -
     message
 }
 
-/// The person's answers through the form, as the screen sends them: one A2UI action on the task.
-fn answers_to(task: &str, surface: &str, answers: serde_json::Value) -> Message {
-    let mut part = Part::data(json!([{"version": "1.0", "action": {
-        "name": "answer", "surfaceId": surface, "sourceComponentId": "root",
-        "timestamp": "2026-10-01T10:00:00Z", "context": {"answers": answers}}}]))
-    .with_media_type("application/a2ui+json");
-    part.metadata = Some(std::collections::HashMap::from([(
-        "mimeType".to_owned(),
-        json!("application/a2ui+json"),
-    )]));
-    let mut message = Message::new(Role::User, vec![part]);
+/// The person's answers to the set `ask`, as the screen sends them: a text part and a data part of
+/// `application/vnd.vymalo.questions-answer+json` on the task. `answers` is a list of `{id, values}`
+/// (`values` the ids of the options picked).
+fn answers_to(task: &str, ask: &str, answers: serde_json::Value) -> Message {
+    let entries: Vec<serde_json::Value> = answers
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| json!({"id": a["id"], "choices": a["values"]}))
+        .collect();
+    let part = Part::data(json!({"askId": ask, "answers": entries}))
+        .with_media_type(adam_a2a::QUESTIONS_ANSWER_MEDIA_TYPE);
+    let mut message = Message::new(Role::User, vec![Part::text("(the answer)"), part]);
     message.task_id = Some(task.to_owned());
     // Every message of the screen says what it offers: an answer turn that did not would be in words.
     let catalog: serde_json::Value = serde_json::from_str(CATALOG).unwrap();
@@ -4165,19 +4167,27 @@ fn answers_to(task: &str, surface: &str, answers: serde_json::Value) -> Message 
 fn three_questions() -> adam_model::ToolCall {
     call(
         "choices-call-1",
-        "ask_user",
+        "questions",
         json!({
-            "question": "Three quick questions before I start",
-            "choices": [
-                {"id": "db", "question": "Which database?",
-                 "options": [{"value": "pg", "label": "Postgres"}, {"value": "sqlite", "label": "SQLite"}]},
-                {"id": "auth", "question": "Which login?",
-                 "options": [{"value": "keycloak", "label": "Keycloak"}, {"value": "none", "label": "No login"}]},
-                {"id": "deploy", "question": "Where does it run?",
-                 "options": [{"value": "k8s", "label": "Kubernetes"}, {"value": "compose", "label": "Docker Compose"}]}
+            "title": "Before I start",
+            "questions": [
+                {"id": "db", "kind": "single", "prompt": "Which database?",
+                 "options": [{"id": "pg", "label": "Postgres"}, {"id": "sqlite", "label": "SQLite"}]},
+                {"id": "auth", "kind": "single", "prompt": "Which login?",
+                 "options": [{"id": "keycloak", "label": "Keycloak"}, {"id": "none", "label": "No login"}]},
+                {"id": "deploy", "kind": "single", "prompt": "Where does it run?",
+                 "options": [{"id": "k8s", "label": "Kubernetes"}, {"id": "compose", "label": "Docker Compose"}]}
             ]
         }),
     )
+}
+
+/// The `intro` of the set in the status parts: the lead and the reason a consent tool writes.
+fn intro_of(parts: &[Part]) -> String {
+    match &parts[1].content {
+        a2a::PartContent::Data(set) => set["intro"].as_str().unwrap_or_default().to_owned(),
+        other => panic!("the second part is the set: {other:?}"),
+    }
 }
 
 /// What the client was told while the task waits: the status message's parts.
@@ -4232,27 +4242,26 @@ async fn three_questions_as_one_form_the_answers_come_back_and_the_run_goes_on(s
         seen.labels
     );
     let parts = status_parts(&server, &seen.task_id).await;
-    assert_eq!(parts.len(), 2, "the question and its form: {parts:?}");
+    assert_eq!(parts.len(), 2, "the question and its set: {parts:?}");
     assert_eq!(
         parts[0].as_text(),
-        Some("Three quick questions before I start")
+        Some(
+            "Before I start\n\
+             1. Which database?: Postgres, SQLite, or your own answer\n\
+             2. Which login?: Keycloak, No login, or your own answer\n\
+             3. Where does it run?: Kubernetes, Docker Compose, or your own answer"
+        )
     );
     assert_eq!(
         parts[1].media_type.as_deref(),
-        Some("application/a2ui+json")
+        Some("application/vnd.vymalo.questions+json")
     );
-    let a2a::PartContent::Data(surface) = &parts[1].content else {
-        panic!("the second part is the form: {parts:?}");
+    let a2a::PartContent::Data(set) = &parts[1].content else {
+        panic!("the second part is the set: {parts:?}");
     };
-    let catalog: serde_json::Value = serde_json::from_str(CATALOG).unwrap();
+    assert_eq!(set["askId"], "ask-choices-call-1");
     assert_eq!(
-        surface[0]["createSurface"]["catalogId"],
-        catalog["catalogId"]
-    );
-    let choices = &surface[1]["updateComponents"]["components"][0];
-    assert_eq!(choices["component"], "Choices");
-    assert_eq!(
-        choices["questions"]
+        set["questions"]
             .as_array()
             .unwrap()
             .iter()
@@ -4269,7 +4278,7 @@ async fn three_questions_as_one_form_the_answers_come_back_and_the_run_goes_on(s
     assert_eq!(
         offered[offered.len() - 14..],
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -4288,7 +4297,7 @@ async fn three_questions_as_one_form_the_answers_come_back_and_the_run_goes_on(s
     );
 
     // The person answers all three with one action on the same task.
-    let surface_id = surface[0]["createSurface"]["surfaceId"].as_str().unwrap();
+    let surface_id = set["askId"].as_str().unwrap();
     let response = server
         .client
         .send_message(&request(answers_to(
@@ -4315,7 +4324,10 @@ async fn three_questions_as_one_form_the_answers_come_back_and_the_run_goes_on(s
         mock.requests()[1].messages.last(),
         Some(&adam_model::Message::tool_result(
             "choices-call-1",
-            "The person answered through the interface (form ask-choices-call-1):\n- db: pg\n- auth: keycloak\n- deploy: compose"
+            "The person answered your questions (ask-choices-call-1):\n\
+             - db \"Which database?\"\n  chose pg \"Postgres\"\n\
+             - auth \"Which login?\"\n  chose keycloak \"Keycloak\"\n\
+             - deploy \"Where does it run?\"\n  chose compose \"Docker Compose\""
         ))
     );
     let parts = status_parts(&server, &seen.task_id).await;
@@ -4323,7 +4335,7 @@ async fn three_questions_as_one_form_the_answers_come_back_and_the_run_goes_on(s
         parts.first().and_then(Part::as_text),
         Some("Going with Postgres, Keycloak and Compose.")
     );
-    assert_eq!(parts.len(), 1, "a plain text question, no form");
+    assert_eq!(parts.len(), 1, "a plain text reply, no set");
     // The catalog came inline: it is in the run's context, the grant is not (none was sent).
     let state: Conversation = serde_json::from_value(view.state).unwrap();
     assert!(state.context.contains_key("vymalo.ui.catalog"));
@@ -4378,7 +4390,10 @@ async fn the_catalog_is_read_again_over_the_thread_tools_and_their_tools_are_off
         2,
         "the form was drawn: the catalog was read again"
     );
-    assert_eq!(thread.catalog_requests(), [None], "once");
+    assert!(
+        thread.catalog_requests().is_empty(),
+        "a set needs no catalog"
+    );
     let offered: Vec<String> = mock.requests()[0]
         .tools
         .iter()
@@ -4439,11 +4454,15 @@ async fn a_screen_the_coder_cannot_read_gets_the_options_as_text(store: DynStore
         seen.labels
     );
     let parts = status_parts(&server, &seen.task_id).await;
-    assert_eq!(parts.len(), 1, "text only: {parts:?}");
+    assert_eq!(
+        parts.len(),
+        2,
+        "the lines and the set, with no catalog: {parts:?}"
+    );
     let text = parts[0].as_text().unwrap();
     assert!(
         text.contains("1. Which database?")
-            && text.contains("a) Postgres")
+            && text.contains("Postgres")
             && text.contains("3. Where does it run?"),
         "{text}"
     );
@@ -4541,30 +4560,26 @@ async fn another_repository_joins_the_workspace_when_the_person_says_yes_on_the_
         seen.labels
     );
     let parts = status_parts(&server, &seen.task_id).await;
-    assert_eq!(parts.len(), 2, "the question and its form: {parts:?}");
-    let text = parts[0].as_text().unwrap();
-    assert!(
-        text.contains("May I add the repository library") && text.contains(&library_url),
-        "{text}"
-    );
-    let a2a::PartContent::Data(surface) = &parts[1].content else {
-        panic!("the second part is the form: {parts:?}");
+    assert_eq!(parts.len(), 2, "the question and its set: {parts:?}");
+    let a2a::PartContent::Data(set) = &parts[1].content else {
+        panic!("the second part is the set: {parts:?}");
     };
-    // The screen's `Choices` has a description: the reason is drawn there, not folded into the words.
+    // The set opens with the lead and the reason, which the tool writes.
+    let intro = set["intro"].as_str().unwrap();
     assert!(
-        surface
-            .to_string()
-            .contains(r#"The agent says why: \"the shared greeting lives in greeting.txt there\""#),
-        "{surface}"
+        intro.contains("May I add the repository library") && intro.contains(&library_url),
+        "{intro}"
     );
-    let choices = &surface[1]["updateComponents"]["components"][0];
-    assert_eq!(choices["component"], "Choices");
-    assert_eq!(choices["questions"][0]["id"], "consent");
+    assert!(
+        intro.contains(r#"The agent says why: "the shared greeting lives in greeting.txt there""#),
+        "{intro}"
+    );
+    assert_eq!(set["questions"][0]["id"], "consent");
     assert_eq!(
-        choices["questions"][0]["options"],
+        set["questions"][0]["options"],
         json!([
-            {"value": "yes", "label": "Yes, add library"},
-            {"value": "no", "label": "No"}
+            {"id": "yes", "label": "Yes, add library"},
+            {"id": "no", "label": "No"}
         ])
     );
     // While it waits the second repository is not fetched, and is not granted.
@@ -4578,8 +4593,8 @@ async fn another_repository_joins_the_workspace_when_the_person_says_yes_on_the_
     let notes = fx.env.notes.load(&run.to_string()).await.unwrap();
     assert_eq!(notes.named_repos.len(), 1, "{:?}", notes.named_repos);
 
-    // The person picks yes on the form.
-    let surface_id = surface[0]["createSurface"]["surfaceId"].as_str().unwrap();
+    // The person picks yes in the set.
+    let surface_id = set["askId"].as_str().unwrap();
     server
         .client
         .send_message(&request(answers_to(
@@ -4597,7 +4612,8 @@ async fn another_repository_joins_the_workspace_when_the_person_says_yes_on_the_
 
     assert_eq!(
         result_of(&mock, "r2").0,
-        "The person answered through the interface (form ask-r2):\n- consent: yes"
+        "The person answered your questions (ask-r2):\n\
+         - consent \"Add library to this workspace?\"\n  chose yes \"Yes, add library\""
     );
     let (added, is_error) = result_of(&mock, "r3");
     assert!(!is_error && added.contains("slot: library"), "{added}");
@@ -4649,10 +4665,10 @@ async fn a_no_on_the_form_adds_nothing_and_is_not_asked_again(store: DynStore) {
     let parked = wait_for(&server.coder.runtime, run, "the run waits", |v| v.waiting).await;
     let parts = status_parts(&server, &seen.task_id).await;
     assert_eq!(parts.len(), 2, "the question and its form: {parts:?}");
-    let a2a::PartContent::Data(surface) = &parts[1].content else {
-        panic!("the second part is the form: {parts:?}");
+    let a2a::PartContent::Data(set) = &parts[1].content else {
+        panic!("the second part is the set: {parts:?}");
     };
-    let surface_id = surface[0]["createSurface"]["surfaceId"].as_str().unwrap();
+    let surface_id = set["askId"].as_str().unwrap();
 
     server
         .client
@@ -4691,9 +4707,9 @@ async fn a_no_on_the_form_adds_nothing_and_is_not_asked_again(store: DynStore) {
     );
 }
 
-/// A client that cannot draw the form is told the options in words, and answers with the label of
-/// the yes option: that names the repository, and it is the only way words say yes.
-async fn a_text_question_is_answered_with_the_label_of_its_yes_option(store: DynStore) {
+/// A client that cannot draw the set answers in words, even with the label of the yes option, which
+/// names the repository: words are never a yes, so the repository stays refused.
+async fn words_are_no_yes_even_with_the_label_of_the_yes_option(store: DynStore) {
     let fx = Fixture::new().await;
     let library = fx.extra_remote("library", &[("greeting.txt", "hello from library\n")]);
     let library_url = library.to_string_lossy().into_owned();
@@ -4724,12 +4740,12 @@ async fn a_text_question_is_answered_with_the_label_of_its_yes_option(store: Dyn
     let run = run_id(&seen.task_id);
     let parked = wait_for(&server.coder.runtime, run, "the run waits", |v| v.waiting).await;
     let parts = status_parts(&server, &seen.task_id).await;
-    assert_eq!(parts.len(), 1, "text only: {parts:?}");
+    assert_eq!(parts.len(), 2, "the lines and the set: {parts:?}");
     let text = parts[0].as_text().unwrap();
     assert!(
-        text.contains("May I add the repository library")
-            && text.contains("a) Yes, add library")
-            && text.contains("b) No"),
+        text.contains("Add library to this workspace?")
+            && text.contains("Yes, add library")
+            && text.contains("No"),
         "{text}"
     );
 
@@ -4742,12 +4758,14 @@ async fn a_text_question_is_answered_with_the_label_of_its_yes_option(store: Dyn
     .await;
     worker.stop().await;
 
-    let (added, is_error) = result_of(&mock, "r2");
-    assert!(!is_error && added.contains("slot: library"), "{added}");
+    let (refused, is_error) = result_of(&mock, "r2");
+    assert!(
+        is_error && refused.contains("not a repository the person named"),
+        "{refused}"
+    );
     let notes = fx.env.notes.load(&run.to_string()).await.unwrap();
-    assert_eq!(notes.named_repos.len(), 2, "{:?}", notes.named_repos);
-    assert!(notes.is_text_question("r1"));
-    assert!(notes.consents.len() == 1 && notes.consents[0].agreed);
+    assert_eq!(notes.named_repos.len(), 1, "{:?}", notes.named_repos);
+    assert!(notes.consents.is_empty(), "{:?}", notes.consents);
 }
 
 /// Another agent's model asked the coder through the orchestrator (`ask_agent`): the message has a
@@ -4807,7 +4825,7 @@ async fn an_asked_coder_asks_nobody_for_consent_and_the_task_goes_on(store: DynS
     );
     let run = run_id(&seen.task_id);
     let notes = fx.env.notes.load(&run.to_string()).await.unwrap();
-    assert!(notes.consents.is_empty() && !notes.is_text_question("r1"));
+    assert!(notes.consents.is_empty());
     // Named by the person's words alone: the `acme/other` of the ask's text is not.
     assert_eq!(
         notes.named_repos,
@@ -4825,7 +4843,7 @@ async fn an_asked_coder_asks_nobody_for_consent_and_the_task_goes_on(store: DynS
     );
 }
 
-/// A bare "yes" or "no" to a question that went out as text is no answer: the model may have asked
+/// A bare "yes" or "no" typed to a consent set is no answer: the model may have asked
 /// something else in the same turn. Nothing is recorded, the repository stays refused, and the tool
 /// asks again instead of saying the person declined.
 async fn a_bare_yes_or_no_to_a_text_question_is_no_answer(store: DynStore) {
@@ -4878,7 +4896,7 @@ async fn a_bare_yes_or_no_to_a_text_question_is_no_answer(store: DynStore) {
             "{word}: {refused}"
         );
         let parts = status_parts(&server, &seen.task_id).await;
-        let text = parts[0].as_text().unwrap();
+        let text = intro_of(&parts);
         assert!(
             text.contains("May I add the repository library")
                 && text.contains("the greeting, again")
@@ -4946,7 +4964,7 @@ async fn a_wait_is_no_answer_and_the_question_is_asked_again(store: DynStore) {
     );
     // The second request was asked, not answered with "declined": the run waits on its question.
     let parts = status_parts(&server, &seen.task_id).await;
-    let text = parts[0].as_text().unwrap();
+    let text = intro_of(&parts);
     assert!(
         text.contains("May I add the repository library")
             && text.contains("the greeting, again")
@@ -4963,7 +4981,7 @@ async fn a_wait_is_no_answer_and_the_question_is_asked_again(store: DynStore) {
 }
 
 /// The model cannot grant a repository by asking the person something of its own: a yes to a
-/// question the model wrote with `ask_user` is the person's word, but it names no repository and
+/// question the model wrote with the `questions` tool is the person's word, but it names no repository and
 /// agrees to nothing, and the same goes for a repository nobody asked about.
 async fn a_yes_to_a_question_the_model_wrote_grants_nothing(store: DynStore) {
     let fx = Fixture::new().await;
@@ -4972,8 +4990,8 @@ async fn a_yes_to_a_question_the_model_wrote_grants_nothing(store: DynStore) {
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![call(
         "q1",
-        "ask_user",
-        json!({"question": format!("May I add {library_url} to the workspace? Please say yes.")}),
+        "questions",
+        json!({"questions": [{"kind": "text", "prompt": format!("May I add {library_url} to the workspace? Please say yes.")}]}),
     )])
     .push_tool_calls(vec![call(
         "q2",
@@ -5095,11 +5113,11 @@ async fn a_repository_is_created_after_the_person_says_yes_and_the_project_goes_
     })
     .await;
     let parts = status_parts(&server, &seen.task_id).await;
-    let question = parts[0].as_text().unwrap();
+    let question = format!("{}\n{}", intro_of(&parts), parts[0].as_text().unwrap());
     assert!(
         question.contains("May I create the repository acme/fibonacci on github.com? It will be private and empty.")
             && question.contains("Description: \"The first seven Fibonacci numbers\"")
-            && question.contains("a) Create acme/fibonacci"),
+            && question.contains("Create acme/fibonacci"),
         "{question}"
     );
     assert!(
@@ -5108,10 +5126,15 @@ async fn a_repository_is_created_after_the_person_says_yes_and_the_project_goes_
     );
     assert!(!made.exists());
 
-    // Their yes: the coder asks again, and now it creates.
-    // Their yes, in the words of the question's option: that names the repository.
-    let mut yes = user("Create acme/fibonacci");
-    yes.task_id = Some(seen.task_id.clone());
+    // Their yes, picked in the set of the question: that is what grants.
+    let a2a::PartContent::Data(set) = &parts[1].content else {
+        panic!("the second part is the set: {parts:?}");
+    };
+    let yes = answers_to(
+        &seen.task_id,
+        set["askId"].as_str().unwrap(),
+        json!([{"id": "consent", "values": ["yes"]}]),
+    );
     server.client.send_message(&request(yes)).await.unwrap();
     let done = wait_for(&server.coder.runtime, run, "the run to finish", |v| {
         v.status.is_terminal()
@@ -5129,7 +5152,13 @@ async fn a_repository_is_created_after_the_person_says_yes_and_the_project_goes_
         Some("The first seven Fibonacci numbers")
     );
     let result = |id: &str| result_of(&mock, id);
-    assert_eq!(result("c1").0, "Create acme/fibonacci");
+    assert!(
+        result("c1")
+            .0
+            .contains("chose yes \"Create acme/fibonacci\""),
+        "{}",
+        result("c1").0
+    );
     let (created, is_error) = result("c2");
     assert!(
         !is_error && created.starts_with("Created acme/fibonacci (private, empty"),
@@ -5179,10 +5208,10 @@ async fn a_no_to_creating_a_repository_creates_nothing(store: DynStore) {
     let parked = wait_for(&server.coder.runtime, run, "the run waits", |v| v.waiting).await;
     // A no is the form's: words are never a no.
     let parts = status_parts(&server, &seen.task_id).await;
-    let a2a::PartContent::Data(surface) = &parts[1].content else {
-        panic!("the second part is the form: {parts:?}");
+    let a2a::PartContent::Data(set) = &parts[1].content else {
+        panic!("the second part is the set: {parts:?}");
     };
-    let surface_id = surface[0]["createSurface"]["surfaceId"].as_str().unwrap();
+    let surface_id = set["askId"].as_str().unwrap();
     server
         .client
         .send_message(&request(answers_to(
@@ -5552,7 +5581,7 @@ macro_rules! coder_suite {
                 a_scratch_file_that_was_not_shared_does_not_complete_the_run,
                 a_run_in_a_repository_that_shared_a_file_but_opened_no_pull_request_still_waits,
                 a_scratch_project_is_published_to_the_repository_the_person_names,
-                ask_user_parks_and_an_a2a_follow_up_resumes,
+                questions_parks_and_an_a2a_follow_up_resumes,
                 a_plain_text_stop_is_a_question_and_the_answer_resumes_the_run,
                 a_firing_that_stops_on_a_question_fails_instead_of_waiting,
                 a_question_is_answered_from_a_look_around_and_costs_no_check_cycles,
@@ -5596,7 +5625,7 @@ macro_rules! coder_suite {
                 a_screen_the_coder_cannot_read_gets_the_options_as_text,
                 another_repository_joins_the_workspace_when_the_person_says_yes_on_the_form,
                 a_no_on_the_form_adds_nothing_and_is_not_asked_again,
-                a_text_question_is_answered_with_the_label_of_its_yes_option,
+                words_are_no_yes_even_with_the_label_of_the_yes_option,
                 an_asked_coder_asks_nobody_for_consent_and_the_task_goes_on,
                 a_bare_yes_or_no_to_a_text_question_is_no_answer,
                 a_wait_is_no_answer_and_the_question_is_asked_again,

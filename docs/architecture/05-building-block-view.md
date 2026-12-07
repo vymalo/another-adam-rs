@@ -221,7 +221,7 @@ flowchart LR
 | | `coder` ([`adam-coder`](../../crates/adam-coder/README.md)) | `chat` ([`adam-agent`](../../bin/adam-agent/README.md), the default) |
 |---|---|---|
 | Does | Adam: answers, researches, writes documents, and takes a coding task to a verified pull request | serves **any agent folder** |
-| Tools | the coder's 17 own tools (workspace, files, checks, git, pull request) plus the screen's `ask_user`, `show`, `ui_catalog` and the plan's `plan_work`, `plan_check`, `plan_add` | the folder's MCP and skill tools, the screen's and the plan's tools, one per subagent |
+| Tools | the coder's 17 own tools (workspace, files, checks, git, pull request) plus the screen's `questions`, `show`, `ui_catalog` and the plan's `plan_work`, `plan_check`, `plan_add` | the folder's MCP and skill tools, the screen's and the plan's tools, one per subagent |
 | Needs | model, GitHub, a workspace | a model; no workspace, no GitHub |
 | State | Postgres, plus files under `WORKSPACE_ROOT` | Postgres |
 | Prompt and card | `crates/adam-coder/agent` (embedded, or `ADAM_AGENT_DIR`) | `ADAM_AGENT_DIR`, required |

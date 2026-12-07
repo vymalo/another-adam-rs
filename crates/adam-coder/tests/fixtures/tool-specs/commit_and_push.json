@@ -10,7 +10,6 @@
       },
       "pull_request": {
         "type": "object",
-        "description": "The pull request to open (or update) after the push, in this same call. Leave it out to commit only.",
         "properties": {
           "title": {
             "type": "string",
@@ -28,7 +27,8 @@
         "required": [
           "title",
           "body"
-        ]
+        ],
+        "description": "The pull request to open (or update) after the push, in this same call. Leave it out to commit only."
       },
       "repo": {
         "type": "string",

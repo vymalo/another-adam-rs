@@ -288,7 +288,7 @@ pub struct PendingQuestion {
     /// question to the person, as the coder does with a reply that delivers nothing), so that the A2A
     /// server states them under that stream's id and a client that read the pieces knows this text
     /// for what they were. Absent from state written before it existed, and not written while it is
-    /// `None`; a tool's own question (`ask_user`) has none.
+    /// `None`; a tool's own question (`questions`) has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream: Option<String>,
 }

@@ -156,7 +156,7 @@ async fn an_announced_answer_is_the_answer_and_the_end_of_the_turn() {
     assert_eq!(
         names(&requests[0]),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -254,7 +254,7 @@ async fn an_endpoint_without_the_tool_changes_nothing() {
     assert_eq!(
         names(&rig.model.requests()[0]),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",

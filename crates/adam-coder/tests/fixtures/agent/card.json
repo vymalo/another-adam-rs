@@ -133,6 +133,12 @@
       "params": {}
     },
     {
+      "uri": "https://agents.vymalo.com/a2a/extensions/questions/v1",
+      "description": "Asks the person a set of questions, one step each, and reads the answers.",
+      "required": false,
+      "params": {}
+    },
+    {
       "uri": "https://agents.vymalo.com/a2a/extensions/steer/v1",
       "description": "Reads a message sent to its running task at its next step.",
       "required": false,

@@ -75,9 +75,9 @@ mod tests {
 
     #[test]
     fn typos_are_suggested() {
-        let tools = ["prepare_workspace", "run_checks", "ask_user"];
+        let tools = ["prepare_workspace", "run_checks", "questions"];
         assert_eq!(closest("run_check", tools), Some("run_checks"));
-        assert_eq!(closest("ask_usr", tools), Some("ask_user"));
+        assert_eq!(closest("questio", tools), Some("questions"));
         assert_eq!(
             closest("prepare_workspce", tools),
             Some("prepare_workspace")
@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn nothing_far_is_suggested() {
-        assert_eq!(closest("zzz", ["prepare_workspace", "ask_user"]), None);
+        assert_eq!(closest("zzz", ["prepare_workspace", "questions"]), None);
         assert_eq!(closest("x", Vec::<&str>::new()), None);
         assert_eq!(closest("", ["a"]), None);
     }

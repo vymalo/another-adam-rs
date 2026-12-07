@@ -1136,8 +1136,8 @@ async fn a_park_on_the_person_stops_the_commands() {
         )]);
         m.push_tool_calls(vec![call(
             "c3",
-            "ask_user",
-            json!({"question": "Shall I go on?"}),
+            "questions",
+            json!({"questions": [{"kind": "text", "prompt": "Shall I go on?"}]}),
         )]);
     });
     let run = driven.start(&format!("look at {url}")).await;
@@ -1916,8 +1916,8 @@ async fn a_park_stepped_by_another_worker_stops_the_command_within_a_sweep() {
         )]);
         m.push_tool_calls(vec![call(
             "c3",
-            "ask_user",
-            json!({"question": "Shall I go on?"}),
+            "questions",
+            json!({"questions": [{"kind": "text", "prompt": "Shall I go on?"}]}),
         )]);
     });
     let run = driven.start(&format!("look at {url}")).await;

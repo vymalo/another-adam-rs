@@ -285,7 +285,7 @@ impl Artifact {
     /// What a tool tells the model it shared, in place of the bytes: `Shared report.pdf (84.0 KiB,
     /// application/pdf).` for a file artifact; for an image, also how to use it, by the file's name
     /// inline in the answer (what the person's screen resolves an image's source against, never a
-    /// path) and by its SHA-256 as the picture of an `ask_user` option and in a `show` `Image`
+    /// path) and by its SHA-256 as an attachment of a `questions` option and in a `show` `Image`
     /// block:
     ///
     /// ```text
@@ -327,7 +327,7 @@ impl Artifact {
             ));
             if let Some(hash) = sha256 {
                 line.push_str(&format!(
-                    " To use it as the picture of an `ask_user` option, pass image {{sha256: \"{hash}\", alt}}. \
+                    " To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. \
                      In a `show` block, an `Image` names it: {{component: \"Image\", artifact: \"{hash}\", alt}}."
                 ));
             }
@@ -754,8 +754,7 @@ mod tests {
             file.shared_line(),
             format!(
                 "Shared chart.png (1.5 KiB, image/png). To show it in your answer, write \
-                 ![description](chart.png). To use it as the picture of an `ask_user` option, \
-                 pass image {{sha256: \"{hash}\", alt}}. In a `show` block, an `Image` names it: \
+                 ![description](chart.png). To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. In a `show` block, an `Image` names it: \
                  {{component: \"Image\", artifact: \"{hash}\", alt}}."
             )
         );

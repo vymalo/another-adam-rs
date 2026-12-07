@@ -19,6 +19,7 @@ const NO_THREAD_TOOLS: &str = "this agent has no thread tools";
 #[derive(Clone)]
 pub struct UiUploads {
     client: Option<Arc<ThreadToolsClient>>,
+    files: Arc<crate::files::FileIndex>,
     threshold: u64,
 }
 
@@ -31,8 +32,16 @@ impl std::fmt::Debug for UiUploads {
 }
 
 impl UiUploads {
-    pub(crate) fn new(client: Option<Arc<ThreadToolsClient>>, threshold: u64) -> Self {
-        Self { client, threshold }
+    pub(crate) fn new(
+        client: Option<Arc<ThreadToolsClient>>,
+        files: Arc<crate::files::FileIndex>,
+        threshold: u64,
+    ) -> Self {
+        Self {
+            client,
+            files,
+            threshold,
+        }
     }
 }
 
@@ -61,6 +70,8 @@ impl FileUploads for UiUploads {
         let access = client
             .upload_access(context)
             .map_err(UploadError::BadSlot)?;
-        client.upload(&access, request, bytes).await
+        let uploaded = client.upload(&access, request, bytes).await?;
+        self.files.record(request, &uploaded);
+        Ok(uploaded)
     }
 }

@@ -64,7 +64,7 @@ pub fn reads(name: &str) -> bool {
 pub fn needs(tool: &str) -> AccessTier {
     match tool {
         // Look, read, ask, think: nothing changes anywhere that matters.
-        "ask_user" | "show" | "ui_catalog" | "plan_work" | "plan_check" | "plan_add"
+        "questions" | "show" | "ui_catalog" | "plan_work" | "plan_check" | "plan_add"
         | "ask_agent" | "subagent_start" | "subagent_send" | "subagent_read" | "subagent_edit"
         | "subagent_close" | "subagent_list" | "load_skill" | "read_skill_file" | "read_output"
         | "turn_output" | "read_file" | "read_files" | "list_files" | "find_files"
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_tool_needs_the_tier_its_name_and_kind_say_and_an_unknown_one_needs_auto() {
-        assert_eq!(needs("ask_user"), AccessTier::Plan);
+        assert_eq!(needs("questions"), AccessTier::Plan);
         assert_eq!(needs("read_file"), AccessTier::Plan);
         assert_eq!(needs("write_file"), AccessTier::Edits);
         assert_eq!(needs("gh__list_issues"), AccessTier::Plan);

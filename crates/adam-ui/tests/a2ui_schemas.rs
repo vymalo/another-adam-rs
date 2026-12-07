@@ -258,7 +258,7 @@ fn assert_valid_surface(validator: &jsonschema::Validator, what: &str, surface: 
 }
 
 /// Every golden that holds a surface (a list of A2UI operations) validates, and says `"1.0"`. The goldens
-/// that are one component (`ask_form_v5.json`, `ask_form_v7.json`) are validated as the component of
+/// that are one component are validated as the component of
 /// catalog 9 their `component` names.
 #[test]
 fn every_golden_validates_against_agent_to_renderer_with_catalog_nine() {
@@ -292,7 +292,7 @@ fn every_golden_validates_against_agent_to_renderer_with_catalog_nine() {
             components += 1;
         }
     }
-    assert_eq!((surfaces, components), (5, 2), "the goldens of this crate");
+    assert_eq!((surfaces, components), (2, 0), "the goldens of this crate");
 }
 
 fn screen_context() -> serde_json::Map<String, Value> {
@@ -321,35 +321,11 @@ async fn call(name: &str, args: Value) -> Result<adam_llm_agent::ToolOutput, Too
     .await
 }
 
-/// Fresh output of the three tools that draw — `ask_user`, `show` and `plan_work` — on a screen with
+/// Fresh output of the tools that draw — `show` and `plan_work` — on a screen with
 /// catalog 9 validates, so a change to a writer that the goldens do not cover is caught too.
 #[tokio::test]
-async fn fresh_ask_show_and_plan_output_validates_against_agent_to_renderer() {
+async fn fresh_show_and_plan_output_validates_against_agent_to_renderer() {
     let validator = agent_to_renderer();
-
-    let questions = json!({
-        "question": "Before I ship.",
-        "choices": [
-            {"id": "plan", "question": "Which layout?", "options": ["A", "B"],
-             "show": [
-                {"component": "Text", "text": "Two layouts fit."},
-                {"component": "Mermaid", "code": "graph TD; A-->B"},
-                {"component": "Code", "code": "let x = 1;", "language": "rust"}]},
-            {"id": "risk", "question": "Go on?", "type": "confirm",
-             "show": [
-                {"component": "Cards", "cards": [{"title": "Option A"}, {"title": "Option B"}]},
-                {"component": "Callout", "tone": "warning", "title": "Heads up", "text": "This cannot be undone."},
-                {"component": "Chart", "type": "bar", "labels": ["Mon", "Tue"], "series": [{"name": "Runs", "values": [3, 4]}]}]},
-            {"id": "n", "question": "How many?", "type": "number"},
-            {"id": "when", "question": "When?", "type": "date"}
-        ]
-    });
-    match call("ask_user", questions).await {
-        Err(ToolError::NeedsInput { ui: Some(ui), .. }) => {
-            assert_valid_surface(&validator, "ask_user", &ui);
-        }
-        other => panic!("ask_user should park with a form: {other:?}"),
-    }
 
     let shown = call(
         "show",

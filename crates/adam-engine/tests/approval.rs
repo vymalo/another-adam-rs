@@ -48,13 +48,13 @@ const QUESTION: &str = "may I write the file? (token hunter2-hunter2)";
 /// The one secret of these tests, which the host's redactor knows.
 const SECRET: &str = "hunter2-hunter2";
 
-/// The agent: the host's `effect` tool and the engine's `ask_user`.
+/// The agent: the host's `effect` tool and the engine's `questions`.
 fn agent() -> AgentDef {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("agent")).unwrap();
     std::fs::write(
         dir.path().join("agent/instructions.md"),
-        "---\nname: chat\ntools: [effect, ask_user]\n---\nYou chat.\n",
+        "---\nname: chat\ntools: [effect, questions]\n---\nYou chat.\n",
     )
     .unwrap();
     AgentDef::from_source(&Dir::new(dir.path()), Strictness::Lenient)
@@ -661,8 +661,8 @@ async fn an_answer_for_another_call_or_no_approval_is_refused() {
                 .push_text("written")
                 .push_tool_calls(vec![ToolCall {
                     id: "ask-1".into(),
-                    name: "ask_user".into(),
-                    arguments: json!({ "question": "which file?" }),
+                    name: "questions".into(),
+                    arguments: json!({"questions": [{"kind": "text", "prompt": "which file?"}]}),
                     ..Default::default()
                 }]);
         },

@@ -62,9 +62,12 @@ fn unavailable(resolved: Resolved) -> Result<Arc<Catalog>, ToolOutput> {
         Resolved::NoCatalog => Err(ToolOutput::error(
             "this screen has no component catalog; answer in text",
         )),
-        Resolved::Unreadable(_) => Err(ToolOutput::error(
-            "the screen's components could not be read; answer in text",
-        )),
+        Resolved::Unreadable(reason) => {
+            tracing::debug!(%reason, "the screen's components could not be read; the answer is in text");
+            Err(ToolOutput::error(
+                "the screen's components could not be read; answer in text",
+            ))
+        }
     }
 }
 
@@ -125,8 +128,7 @@ fn components(
         if component == CHOICES {
             return Err(format!(
                 "block {n} is a `{CHOICES}` form, which `show` cannot draw: nobody could answer it, so it \
-                 would be a dead form. To ask the person something, call `ask_user` with `question` and \
-                 `choices`; the form is drawn and its answers come back as the result"
+                 would be a dead form. To ask the person something, call `questions`: the set is drawn a step at a time and the answers come back as the result"
             ));
         }
         let mut instance: Map<String, Value> = props.clone();
@@ -165,7 +167,7 @@ fn base_description() -> String {
          diagram, a diff, a picture of a file you shared (an `Image` block names its sha256, which \
          `share_file` returns). A file to keep goes with `share_file`, and a short answer stays in \
          your text. Never use it to ask the person something: a `{CHOICES}` form drawn here has \
-         nobody to answer it, so `show` refuses it. Ask with `ask_user`, which takes `choices`. \
+         nobody to answer it, so `show` refuses it. Ask with `questions`. \
          Call `ui_catalog` first; a block that breaks a component's schema is refused with the \
          reason, and you can correct it. The result is \"Shown to the person.\", and you still \
          answer in text. Example: {{\"blocks\": [{{\"component\": \"Callout\", \"tone\": \
@@ -182,7 +184,7 @@ pub(crate) fn describe_show(catalog: &Catalog) -> String {
     for component in catalog.components() {
         let about = if component.name() == CHOICES {
             // The catalog may say what the form is for; here only what `show` does with it.
-            "a form of questions: not for `show`, ask with `ask_user` and `choices`".to_owned()
+            "a form of questions: not for `show`, ask with `questions`".to_owned()
         } else {
             first_sentence(component.description())
         };
@@ -227,7 +229,7 @@ fn first_sentence(text: &str) -> String {
 /// It draws what is to be **looked at**. A `Choices` block is refused: a form drawn by `show` is
 /// not a question the conversation waits on, so it accepts no answer (the screen enables a form only
 /// while the conversation is blocked on one), and the person would see a form that is dead. The
-/// refusal tells the model to ask with [`AskUser`](crate::AskUser).
+/// refusal tells the model to ask with [`Questions`](crate::Questions).
 ///
 /// Its description is the one this crate makes ([`ThreadTools`](crate::ThreadTools) rewrites it each
 /// turn, from the conversation's catalog, to list the screen's components); in a composition that

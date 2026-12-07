@@ -163,7 +163,7 @@ const TOOLS: [&str; 43] = [
     "merge_pull_request",
     "rename_repository",
     "delete_repository",
-    "ask_user",
+    "questions",
     "show",
     "ui_catalog",
     "plan_work",
@@ -215,7 +215,7 @@ async fn every_tool_of_the_coder_has_a_title_for_its_step() {
     assert_eq!(title("run_checks"), Some("Run the checks"));
     assert_eq!(title("read_output"), Some("Read an output"));
     assert_eq!(title("start_scratch"), Some("Start a scratch project"));
-    assert_eq!(title("ask_user"), Some("Ask you"));
+    assert_eq!(title("questions"), Some("Ask you"));
     assert_eq!(title("plan_work"), Some("Write the plan"));
     assert_eq!(title("plan_check"), Some("Update the plan"));
     assert_eq!(title("plan_add"), Some("Add to the plan"));
@@ -225,7 +225,7 @@ async fn every_tool_of_the_coder_has_a_title_for_its_step() {
     assert_eq!(unique.len(), titles.len(), "two tools share a title");
 }
 
-/// A step is drawn with a picture: every tool of the coder, and `ask_user` of the screen, says which
+/// A step is drawn with a picture: every tool of the coder, and `questions` of the screen, says which
 /// (`steps/v1` `icon`), by what the call does to the person's work. The table is the contract of the
 /// coder's README ("A step's picture"): a tool added later must be put in it, or this test fails.
 #[tokio::test]
@@ -265,7 +265,7 @@ async fn every_tool_of_the_coder_has_an_icon_for_its_step() {
         ("publish_scratch", Git),
         ("share_file", File),
         ("request_repository", Think),
-        ("ask_user", Think),
+        ("questions", Think),
         ("plan_work", Think),
         ("plan_check", Think),
         ("plan_add", Think),
@@ -315,7 +315,7 @@ async fn the_prompt_carries_the_rules_the_code_relies_on() {
     for needle in [
         "Never open a pull request while the last check run failed",
         "accept_red_checks: true",
-        "ask_user",
+        "questions",
         "CLAUDE.md",
         "justfile",
         "small, focused commits",
@@ -965,14 +965,14 @@ async fn a_folder_may_narrow_the_tools() {
     let mock = Arc::new(MockModel::new());
     let tmp = folder();
     edit_instructions(&tmp, |text| {
-        text.replacen("limits:", "tools: [run_command, ask_user]\nlimits:", 1)
+        text.replacen("limits:", "tools: [run_command, questions]\nlimits:", 1)
     });
     let agent = coder_from(&files_of(&tmp), &fx, &mock);
     assert_eq!(
         agent.assembly().info()[0].tools,
         [
             "run_command",
-            "ask_user",
+            "questions",
             "load_skill",
             "read_skill_file",
             "subagent_start",

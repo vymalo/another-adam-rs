@@ -2,7 +2,7 @@
 name: coder
 description: Turns a coding task into a verified pull request.
 model: coder-large
-tools: [prepare_workspace, run_checks, ask_user, "linear__*"]
+tools: [prepare_workspace, run_checks, questions, "linear__*"]
 skills: all
 limits:
   max_turns: 200

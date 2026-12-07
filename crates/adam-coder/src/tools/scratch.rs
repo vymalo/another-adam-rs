@@ -154,7 +154,7 @@ pub async fn start_scratch(
 /// copied all or nothing: a file that is already there with other content stops the copy unless
 /// `overwrite` is true. A repository that already has files needs `path` (the directory of the
 /// repository to put the project in, for example `apps/fib`) or `overwrite`: ask the person which
-/// with ask_user, do not guess. It works only on a repository the person named. Afterwards the
+/// with the `questions` tool, do not guess. It works only on a repository the person named. Afterwards the
 /// result says whether the checks you ran on the project still hold for the code in the
 /// repository: if not, run them again in the new slot, then commit_and_push and
 /// open_pull_request with `repo` set to that slot.
@@ -262,7 +262,7 @@ pub async fn publish_scratch(
     {
         return Ok(ToolOutput::error(format!(
             "{url} already has files on {}. Do not guess where the project goes: ask the person \
-             with ask_user which directory of the repository to put it in (call publish_scratch \
+             with the `questions` tool which directory of the repository to put it in (call publish_scratch \
              again with `path`), or whether its files may replace the ones that are there \
              (`overwrite: true`). Nothing was copied.",
             wt.repo().base_branch
@@ -397,7 +397,7 @@ fn collisions_said(report: &CopyReport, project: &str, slot: &str) -> String {
         ));
     }
     text.push_str(
-        "\nAsk the person with ask_user: put the project in another directory of the repository \
+        "\nAsk the person with the `questions` tool: put the project in another directory of the repository \
          (call publish_scratch again with `path`), or may it replace the files that differ \
          (`overwrite: true`; a directory or a symbolic link in the way is never replaced)?",
     );
@@ -473,7 +473,7 @@ async fn find_or_make_slot(
             Err(e) => {
                 return match super::prepare::default_branch_refusal(
                     &e,
-                    "Pass base_branch, or ask the person which branch to use with ask_user.",
+                    "Pass base_branch, or ask the person which branch to use with the `questions` tool.",
                 ) {
                     Some(said) => Err(Ok(ToolOutput::error(said))),
                     None => Err(Err(env.delivery_error(ctx, &e).await)),

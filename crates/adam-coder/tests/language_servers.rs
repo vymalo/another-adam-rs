@@ -1945,8 +1945,8 @@ async fn a_park_on_the_person_stops_the_servers() {
         script_calls(&url, m);
         m.push_tool_calls(vec![call(
             "c4",
-            "ask_user",
-            json!({"question": "Shall I go on?"}),
+            "questions",
+            json!({"questions": [{"kind": "text", "prompt": "Shall I go on?"}]}),
         )]);
     });
     let run = driven.start(&format!("look at {url}")).await;

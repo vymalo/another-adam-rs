@@ -298,7 +298,7 @@ impl Artifact {
     }
 
     /// The SHA-256 of the file's bytes, as 64 lower-case hexadecimal digits: the name the person's
-    /// screen keeps the file under, and what a form's picture of it (`ask_user`'s `image.sha256`)
+    /// screen keeps the file under, and what an attachment of an option of `questions` (`attachments[].sha256`)
     /// refers to. `None` for a JSON artifact.
     pub fn file_sha256(&self) -> Option<String> {
         self.file

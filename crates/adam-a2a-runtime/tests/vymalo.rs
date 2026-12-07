@@ -31,23 +31,19 @@ const CATALOG_ID: &str = "https://agents.vymalo.com/a2ui/catalogs/chat";
 const DIGEST: &str = "sha256:4ed91bcc9db52d5e2262aef2091d2b3eeccbf5bfe51519d7326fdc6641fb7856";
 
 fn surface() -> Value {
-    json!([
-        {"version": "1.0", "createSurface": {"surfaceId": "ask-1", "catalogId": CATALOG_ID}},
-        {"version": "1.0", "updateComponents": {"surfaceId": "ask-1", "components": [
-            {"id": "root", "component": "Choices", "questions": [
-                {"id": "db", "question": "Which database?", "options": [
-                    {"value": "pg", "label": "Postgres"}, {"value": "sqlite", "label": "SQLite"}]}]}]}}
-    ])
+    json!({"v": 1, "askId": "ask-c1", "questions": [
+        {"id": "db", "kind": "single", "prompt": "Which database?", "options": [
+            {"id": "pg", "label": "Postgres"}, {"id": "sqlite", "label": "SQLite"}]}]})
 }
 
-/// Asks "Which database?" with the surface above.
+/// Asks "Which database?" with the set above.
 struct AskWithUi;
 
 #[async_trait]
 impl Tool for AskWithUi {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "ask_user".into(),
+            name: "questions".into(),
             description: "ask".into(),
             parameters: json!({"type": "object", "properties": {}}),
         }
@@ -136,16 +132,10 @@ fn with_metadata(mut message: Message, metadata: Value) -> Message {
     message
 }
 
-fn a2ui_action(answers: Value) -> Message {
-    let mut part = Part::data(json!([{"version": "1.0", "action": {
-        "name": "answer", "surfaceId": "ask-1", "sourceComponentId": "root",
-        "timestamp": "2026-10-01T10:00:00Z", "context": {"answers": answers}}}]))
-    .with_media_type(A2UI_MEDIA_TYPE);
-    part.metadata = Some(HashMap::from([(
-        "mimeType".to_owned(),
-        json!(A2UI_MEDIA_TYPE),
-    )]));
-    Message::new(Role::User, vec![part])
+fn answer_message(answers: Value) -> Message {
+    let part = Part::data(json!({"askId": "ask-c1", "answers": answers}))
+        .with_media_type(adam_a2a::QUESTIONS_ANSWER_MEDIA_TYPE);
+    Message::new(Role::User, vec![Part::text("Postgres"), part])
 }
 
 #[tokio::test]
@@ -308,13 +298,13 @@ async fn the_mentions_of_a_message_are_the_runs_context_and_the_next_task_does_n
 }
 
 #[tokio::test]
-async fn a_question_with_an_interface_is_input_required_with_text_and_a_2ui_part_and_the_answer_comes_back()
+async fn a_question_with_a_set_is_input_required_with_text_and_a_set_part_and_the_answer_comes_back()
  {
     let rig = Rig::new();
     rig.model
         .push_tool_calls(vec![ToolCall {
             id: "c1".into(),
-            name: "ask_user".into(),
+            name: "questions".into(),
             arguments: json!({}),
             ..Default::default()
         }])
@@ -337,11 +327,9 @@ async fn a_question_with_an_interface_is_input_required_with_text_and_a_2ui_part
     assert_eq!(status.text(), Some("Which database?"));
     let ui = &status.parts[1];
     assert_eq!(ui.content, PartContent::Data(surface()));
-    assert_eq!(ui.media_type.as_deref(), Some(A2UI_MEDIA_TYPE));
     assert_eq!(
-        ui.metadata.as_ref().and_then(|m| m.get("mimeType")),
-        Some(&json!(A2UI_MEDIA_TYPE)),
-        "both spellings of the media type"
+        ui.media_type.as_deref(),
+        Some("application/vnd.vymalo.questions+json")
     );
 
     // The id follows the status, not the read.
@@ -350,7 +338,7 @@ async fn a_question_with_an_interface_is_input_required_with_text_and_a_2ui_part
         again.status.message.as_ref().unwrap().message_id,
         status.message_id
     );
-    // A stream that opens now is told the same status once, with the interface.
+    // A stream that opens now is told the same status once, with the set.
     let mut events = rig.backend.subscribe(&alice(), &task.id);
     let first = events.next().await.unwrap().unwrap();
     let TaskEvent::Snapshot(snapshot) = first else {
@@ -359,11 +347,11 @@ async fn a_question_with_an_interface_is_input_required_with_text_and_a_2ui_part
     assert_eq!(snapshot.status.message.as_ref().unwrap().parts.len(), 2);
     drop(events);
 
-    // The person answers through the interface: an A2UI action on the same task.
+    // The person answers: an answer data part on the same task.
     rig.backend
         .submit(
             alice(),
-            a2ui_action(json!([{"id": "db", "values": ["pg"]}])),
+            answer_message(json!([{"id": "db", "choices": ["pg"]}])),
             Some(task.id.clone()),
             Some("ctx".into()),
         )
@@ -380,10 +368,7 @@ async fn a_question_with_an_interface_is_input_required_with_text_and_a_2ui_part
     let requests = rig.model.requests();
     assert_eq!(
         requests[1].messages.last(),
-        Some(&ModelMessage::tool_result(
-            "c1",
-            "The person answered through the interface (form ask-1):\n- db: pg"
-        ))
+        Some(&ModelMessage::tool_result("c1", "Postgres"))
     );
 }
 

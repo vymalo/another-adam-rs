@@ -14,6 +14,20 @@ agent; [`adam-coder`](../../crates/adam-coder/README.md) uses it.
 
 `default_inbound` and `vymalo_inbound` read the file parts of a message (`src/files_in.rs`): a `raw` part that is a PNG, JPEG, GIF or WebP (by its bytes) goes in the payload's `images` (`{name, mediaType, data}`), at most `MAX_INBOUND_IMAGES` (4) and `MAX_INBOUND_IMAGE_BYTES` (2 MiB) a message, the inbox being in the run's durable state; past either, or any other `raw` part, or a `url` part, it is **one line of the text** (`[image not shown: ...]`, `[attached: report.pdf (pdf, 84.0 KiB); only images are read]`, `[linked: <url>]`). **A link is never fetched.** A message that is only a picture is accepted; one with no text and no image is still `invalid params`, but **a message whose only part is a file that is not a picture** (a PDF), which was `invalid params` too, is now a message of one line, `[attached: ...; only images are read]`. A name is a file name before a line quotes it (`adam_runtime::safe_file_name`: letters, digits, `.`, `_`, `-`, every other character `_`, at most 64) and a type is a `type/subtype` token. Every line is built by `adam_runtime::SystemLine`, and a reader of the person's words skips them (`is_system_line`). A **data part** is one marked line, `[data <media type>: <JSON>]` (`SystemLine::Data`), in place of the raw JSON: the JSON is on one line, at most `MAX_DATA_LINE_BYTES` (4 KiB) of it, cut with `...`, and the media type is the part's own cleaned to `type/subtype` (`application/json` when it names none). A title or a field inside it cannot pose as the person's words or an instruction, and a reader of the person's words skips the line. A data part of `application/vnd.vymalo.file-ref+json` (`file-refs/v1`) is never a data line: a valid reference (`fileId` `file-<thread>-<sha256>`, `mediaType`, `size` as a JSON number that may read `2048.0`, `filename?`) of a type in `adam_a2a::FILE_INPUT_TYPES` goes in the payload's `files`, at most `MAX_INBOUND_FILE_REFS` (10) a message, and the agent loop makes a file part of it (a message of only references is a message); another type or an eleventh is an `[attached: ...]` line, and a **malformed reference refuses the message** (`invalid params`, naming the member and never its value). The id is never quoted. The caps equal `adam-llm-agent`'s (a test holds them). The picture of it, with the states, is in [the A2A server](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/reference/a2a-server.md#images-in).
 
+## Question sets (`questions/v1`)
+
+A run parked on a question whose interface (`pending_wait.ui`) is a question set (an object with a non-empty
+`questions`, what `adam-ui`'s `questions` tool stores) reads as `input-required` with two parts in its status
+message: the question's text, and a data part of `application/vnd.vymalo.questions+json` holding the set (the
+status key and the message id follow the set's digest, so another set is another status). A data part of
+`application/vnd.vymalo.questions-answer+json` in an inbound message goes, as it came, in the payload's
+`questionsAnswer` (`PAYLOAD_QUESTIONS_ANSWER`; over 16 KiB it is `{"oversize": true}`, more than one part adds
+`answerParts`), and the tool that asked reads it. A message that is only an answer is a message. A line of a
+person's words that starts as the summary of an answer (`ANSWER_HEAD`, `The person answered your questions`)
+is marked `(typed) `, so that only a tool's own summary reads as an answer (`answered_set(line)` reads the set
+a summary is for). A2UI actions are the generic `The person used the interface: ...` line: no surface is a
+form's any more.
+
 ## Listing tasks
 
 ## Listing tasks

@@ -18,7 +18,7 @@
 //! | `use_repository_environment { repo?, config?, off? }` | [`environment`] (offered only with run pods, an allowed image prefix and a configuration) |
 //! | `commit_and_push { message }` / `open_pull_request { title, body }` | [`publish`] |
 //! | `merge_pull_request { repo, number, method?, delete_branch? }` (tier `auto`), `rename_repository { repo, new_name }` and `delete_repository { repo, confirm }` (tier `bypass`) | [`admin`] |
-//! | `ask_user { question, choices? }`, `show { blocks, title? }`, `ui_catalog {}`, `plan_work { title?, items }`, `plan_check { id, status, note? }`, `plan_add { items, after? }` | [`adam_ui`]: the person's screen as tools, and the plan |
+//! | `questions { title?, intro?, questions[] }`, `show { blocks, title? }`, `ui_catalog {}`, `plan_work { title?, items }`, `plan_check { id, status, note? }`, `plan_add { items, after? }` | [`adam_ui`]: the person's screen as tools, and the plan |
 //!
 //! A tool that takes `repo` acts in a slot of the run's workspace, and a slot may be a **reference**: read, never written ([`references`]). Every tool that only looks asks `ToolEnv::slot_to_read`; every tool that changes anything asks `ToolEnv::slot_to_write`, which refuses a reference.
 //!
@@ -81,7 +81,7 @@
 //! code the pull request contains (the tree of the pushed `HEAD`, whichever slot of the
 //! workspace ran it: [`notes::RunNotes::checked`]) passed, or the model
 //! passes `accept_red_checks: true` (which the prompt reserves for explicit
-//! user consent obtained with `ask_user`).
+//! user consent obtained with the `questions` tool).
 //!
 //! A run that continues a branch pushes to a branch of its own (`commit_and_push` never touches
 //! the continued one); only `open_pull_request`, after that check, fast-forwards the continued
@@ -112,9 +112,6 @@ use crate::images::FileImages;
 use crate::kept::FileKept;
 use crate::redact::Redactor;
 use sandbox::Meter;
-
-/// What the description of `ask_user` opens with: the coder's own words about when to ask.
-const ASK_LEAD: &str = "Ask the person who gave you the task a question and wait for the answer. Use it only when you cannot proceed without it, or to get explicit consent (for example to open a pull request with failing checks). Be specific.";
 
 pub mod access;
 pub mod admin;
@@ -383,7 +380,7 @@ pub struct ToolEnv {
     /// Where the bytes of the images the model sees are kept: files under
     /// `<workspace root>/images`, per conversation, their hash checked when they are read back.
     pub images: Arc<FileImages>,
-    /// The person's screen as tools (`ask_user` with choices, `show`, `ui_catalog`) and as a
+    /// The person's screen as tools (`questions`, `show`, `ui_catalog`) and as a
     /// tool source (the tools of the conversation's endpoint): the catalogs this process has read
     /// are shared by the tools and the source, so both come from this one value. Under the
     /// default [`McpPolicy`] until [`ToolEnv::with_mcp_policy`].
@@ -438,7 +435,7 @@ impl ToolEnv {
             redactor: Redactor::default(),
             kept,
             images,
-            ui: Ui::new(McpPolicy::default()).with_ask_lead(ASK_LEAD),
+            ui: Ui::new(McpPolicy::default()),
             environment: Arc::new(Local),
             unavailable_wait: None,
             credentials_hint: "GITHUB_TOKEN is valid and may push and open pull requests for the repository",
@@ -498,7 +495,7 @@ impl ToolEnv {
     /// any MCP server. The catalogs read so far are forgotten (a new [`Ui`]).
     #[must_use]
     pub fn with_mcp_policy(mut self, policy: McpPolicy) -> Self {
-        self.ui = Ui::new(policy).with_ask_lead(ASK_LEAD);
+        self.ui = Ui::new(policy);
         self
     }
 
@@ -995,7 +992,7 @@ pub(crate) fn resolve_slot(
 }
 
 /// Every coder tool, in the order they are offered to the model: the twenty of the coding workflow,
-/// then the screen's and the plan's (`ask_user`, `show`, `ui_catalog`, `plan_work`, `plan_check`,
+/// then the screen's and the plan's (`questions`, `show`, `ui_catalog`, `plan_work`, `plan_check`,
 /// `plan_add`, from [`ToolEnv::ui`]).
 ///
 /// `create_repository` is offered only when the deployment lets it create repositories for someone
@@ -1146,6 +1143,11 @@ impl Tool for Gated {
         ui: Option<&Value>,
         payload: &Value,
     ) -> AnswerCheck {
+        // A tool whose question is a set of its own writing (a consent) reads the answer as the
+        // `questions` tool does: an answer to another set is asked again, a broken one is refused.
+        if consent::asks_a_set(&self.inner.spec().name) {
+            return adam_ui::read_set_answer(ui, payload);
+        }
         self.inner.read_answer(call_id, args, ui, payload)
     }
 
@@ -1248,7 +1250,7 @@ pub const QUICK_TOOLS: [&str; 16] = [
     "rename_repository",
     "delete_repository",
     // The person's screen: the call returns at once.
-    "ask_user",
+    "questions",
     "show",
     "ui_catalog",
     // The plan: state the loop keeps, drawn on the screen of the catalog the message carried.
@@ -1490,7 +1492,7 @@ pub(crate) fn workspace_error(e: &WorkspaceError) -> ToolError {
 /// asking again (a run pod template the cluster refuses, an image that cannot be pulled, a quota).
 const BROKEN_ENVIRONMENT: &str = "\n\nThe environment is broken and stays broken until the \
 deployment or the person changes it, so this is not something to work around: do not run the command \
-another way, and do not look for the tool elsewhere. Ask the person with ask_user, in plain words, \
+another way, and do not look for the tool elsewhere. Ask the person with the `questions` tool, in plain words, \
 what is wrong and what you can do: the deployment must fix what the environment is made from (the \
 run pod template, the namespace's quota or policy). If this run moved to a repository's image and \
 that image cannot start, use_repository_environment with off: true puts it back on the \

@@ -14,21 +14,18 @@
 //! ([`CoderAgent`](crate::CoderAgent)) from the conversation: the result of a
 //! `request_repository` call is the person's answer, and it counts only for the repository named
 //! in *that call's* argument, which is also the one the question named. An answer to a question the
-//! model wrote itself (`ask_user`) grants nothing, however it is worded, and neither does anything
+//! model wrote itself (`questions`) grants nothing, however it is worded, and neither does anything
 //! a tool printed.
 //!
-//! What an answer says (`answer_of`): the person picked the option `yes` of the form, which is a
-//! **yes**, or the option `no`, which is a **no**. **Only the form's own answer counts** when the
-//! question went out as a form: it names the surface the call drew it on, and an answer made on any
-//! other surface is a stranger's (`surface_of_answer`). When the question went out as text (the
-//! screen cannot draw a form: `ToolError::NeedsInput` with no `ui`, which the tool notes by its
-//! call's id), words count too, but only the label of the yes option ("Yes, add acme/lib"), because
-//! a bare `yes` answers whatever the person was last asked, and a model can ask something else in
-//! the same turn. Words are never a no. Anything else (`yes`, `yes please`, `wait`, `?`, `no`) is
-//! **neither**: nothing is recorded, so a repository is not refused for good by a message that did
-//! not refuse it, and the question can be asked again. The model still gets the person's words as
-//! the call's result, so it can answer them. A free-text answer still names whatever repository it
-//! names, as every answer of the person does.
+//! What an answer says (`answer_of`): the person picked the option `yes` of the set, which is a
+//! **yes**, or the option `no`, which is a **no**. **Only the set's own answer counts**: it names the
+//! set it was made on (`ask-<the call's id>`), and an answer to any other set is a stranger's
+//! (`surface_of_answer`). Words never count, however they are worded: a bare `yes` answers whatever the
+//! person was last asked, and a model can ask something else in the same turn. Anything else (`wait`,
+//! `?`, a set that picked nothing) is **neither**: nothing is recorded, so a repository is not refused
+//! for good by a message that did not refuse it, and the question can be asked again. The model still
+//! gets the person's answer as the call's result, so it can answer it. A free-text answer still names
+//! whatever repository it names, as every answer of the person does.
 //!
 //! **A reference is asked the same way and grants less.** With `reference`, the tool asks whether a
 //! repository that a prepared repository's own `.agents/references.json` declared may be **read**
@@ -40,13 +37,12 @@
 //! **No person, no question.** In a run another agent started (`ask_agent` of `thread-tools/v1`: a
 //! message's grant named an asked agent, `adam_a2a_runtime::asked_by_an_agent`; once one did, for the
 //! rest of the conversation), nobody can agree, so the consent tools ask nothing: `ask` returns an
-//! error result the model can act on, and the agent reads no words as a consent there either
-//! ([`CoderAgent`](crate::CoderAgent)).
+//! error result the model can act on.
 
 use adam::prelude::*;
-use adam_a2a_runtime::{CONTEXT_CALLER, asked_by_an_agent, form_answer_surface};
+use adam_a2a_runtime::{CONTEXT_CALLER, answered_set, asked_by_an_agent};
 use adam_model::ToolCall;
-use adam_ui::{ASK_USER, ask_surface_id, is_ask_surface_of};
+use adam_ui::{QUESTIONS, ask_id, entries_any, only_choice};
 use adam_workspace::{RepoRef, WorkspaceError};
 use serde_json::{Value, json};
 
@@ -61,16 +57,21 @@ pub const REQUEST_REPOSITORY: &str = "request_repository";
 /// The longest reason that is shown to the person, in characters: more is cut, with `…`.
 pub const MAX_REASON_CHARS: usize = 300;
 
-/// The id of the question of the form, and so the name of the line the answer comes back on
-/// (`- consent: yes`).
+/// The id of the question of the set, and so the name of the entry the answer comes back on
+/// (`- consent "..."`, then `  chose yes "..."`).
 pub(crate) const QUESTION_ID: &str = "consent";
 
-/// Whether the result of a call to `tool` is what the person said: `ask_user` (the model's own
+/// Whether the result of a call to `tool` is what the person said: `questions` (the model's own
 /// question) and the tools whose question the tool wrote. These results are the person's words,
 /// read for the repositories they name ([`CoderAgent`](crate::CoderAgent)). Of them only the
 /// consent tools' answers can **grant**, and only for their own subject ([`answer_of`]).
 pub(crate) fn is_answered_by_the_person(tool: &str) -> bool {
-    tool == ASK_USER || is_consent_tool(tool)
+    tool == QUESTIONS || is_consent_tool(tool)
+}
+
+/// Whether `tool` asks the person a set of its own writing: a consent tool, and the merge.
+pub(crate) fn asks_a_set(tool: &str) -> bool {
+    is_consent_tool(tool) || tool == super::admin::MERGE_PULL_REQUEST
 }
 
 /// Whether `call` is a question about reading a repository as a reference. Its answer is a consent
@@ -92,9 +93,6 @@ pub(crate) struct Asked {
     /// What the answer is recorded for: the repository's key for `request_repository`,
     /// `owner/name:private|public` for `create_repository`.
     pub subject: String,
-    /// The label of the question's "yes" option: the words that name the subject, which a person
-    /// may type when the question went out as text.
-    pub yes: String,
 }
 
 /// What a call of a consent tool asked the person, from its arguments and the run's notes. `None`
@@ -106,7 +104,7 @@ pub(crate) fn asked_by(tool: &str, arguments: &Value, notes: &RunNotes) -> Optio
         REQUEST_REPOSITORY => {
             let url = arguments.get("repo_url")?.as_str()?;
             let key = key_of_argument(url)?;
-            let display = display_name(url)?;
+            display_name(url)?;
             Some(if let Some(name) = reference_of(arguments) {
                 // The branch is the declaration's, recorded when the repository was prepared.
                 let (_, declared) = notes.declared_reference(name)?;
@@ -115,13 +113,9 @@ pub(crate) fn asked_by(tool: &str, arguments: &Value, notes: &RunNotes) -> Optio
                 }
                 Asked {
                     subject: reference_subject(&key, declared.branch.as_deref()),
-                    yes: read_label(&display),
                 }
             } else {
-                Asked {
-                    subject: key,
-                    yes: yes_label(&display),
-                }
+                Asked { subject: key }
             })
         }
         CREATE_REPOSITORY => consent_of(arguments),
@@ -207,74 +201,49 @@ pub(crate) enum Answer {
     Neither,
 }
 
-/// What `answer` (what the person said, without the blocks marked `untrusted`) says to the question
-/// whose "yes" option is labelled `yes_label`.
+/// What `answer` (what the person said, without the blocks marked `untrusted`) says to the question.
 ///
-/// Either the form's answer picked `yes` (or `no`) for the question [`QUESTION_ID`] and nothing
-/// else for it (a line `- consent: yes` of the text the answer comes back as), or the person wrote,
-/// in words, the label of the yes option: `Yes, add acme/lib`, as [`comparable`](adam_ui::comparable)
-/// reads it (case, spacing and what is not visible aside). **Words are a yes only when they name
-/// the subject**: a bare `yes` or `y` is an answer to whatever the person had just been asked, and
-/// a model can ask something else in the same turn. Words are never a no: a person who does not
-/// want it says anything else, and the question may be asked again. Nothing else is an answer: `yes
-/// please`, `yes, but not the tests` and a form that picked nothing say neither.
-///
-/// Whether words may answer at all is [`CoderAgent`](crate::CoderAgent)'s to say: only for a question
-/// that went out as text, never for one that went out as a form.
-pub(crate) fn answer_of(answer: &str, yes_label: &str) -> Answer {
-    let answer = answer.trim();
-    let (first, form) = answer.split_once('\n').unwrap_or((answer, ""));
-    if form_answer_surface(first).is_some() {
-        let line_is = |value: &str| {
-            let wanted = format!("- {QUESTION_ID}: {value}");
-            form.lines().any(|line| line.trim() == wanted)
-        };
-        return match (line_is("yes"), line_is("no")) {
-            (true, false) => Answer::Yes,
-            (false, true) => Answer::No,
-            _ => Answer::Neither,
-        };
-    }
-    let wanted = adam_ui::comparable(yes_label);
-    if !wanted.is_empty() && adam_ui::comparable(answer) == wanted {
-        Answer::Yes
-    } else {
-        Answer::Neither
+/// It is the summary of a set's answer (`adam_ui::entries_any`) that picked `yes` (or `no`) for the
+/// question [`QUESTION_ID`] and nothing else for it. Words are never an answer, whatever they say:
+/// nothing else is a yes or a no, and a set that picked nothing says neither.
+pub(crate) fn answer_of(answer: &str) -> Answer {
+    let Some(entries) = entries_any(answer.trim()) else {
+        return Answer::Neither;
+    };
+    let mut ours = entries.iter().filter(|entry| entry.id == QUESTION_ID);
+    let (Some(entry), None) = (ours.next(), ours.next()) else {
+        return Answer::Neither;
+    };
+    match only_choice(entry) {
+        Some("yes") => Answer::Yes,
+        Some("no") => Answer::No,
+        _ => Answer::Neither,
     }
 }
 
-/// How the text of an answer relates to the form `call` drew.
+/// How the text of an answer relates to the set `call` asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Surface {
-    /// No line of it is a form's answer: words the person wrote.
+    /// No line of it is an answer to a set: words the person wrote.
     Words,
-    /// Every form's answer in it is for the surface this very call drew its form on
-    /// (`ask-<its id>`).
+    /// Every answer in it is for the set this very call asked (`ask-<its id>`).
     Own,
-    /// A form's answer for another surface, or for none the text names: an answer to a question
-    /// that is not this call's, such as a form the model drew earlier and the screen still shows.
+    /// An answer for another set, or for none the text names: an answer to a question that is not
+    /// this call's, such as a set the model asked earlier and the screen still shows.
     Stranger,
 }
 
-/// Whether `text`, the result of `call` or the message answering it, is for the form `call` drew
-/// ([`Surface`]). The surface is the one the form was drawn on (`ask_user` names it after the call's
-/// id), and an answer names the surface it was made on, so a click on another form is never an
-/// answer to this question, whatever its ids and values say.
+/// Whether `text`, the result of `call` or the message answering it, is for the set `call` asked
+/// ([`Surface`]). The set is named after the call's id (`questions` and the consent tools do), and an
+/// answer names the set it was made on, so an answer to another set is never an answer to this
+/// question, whatever its ids and values say.
 pub(crate) fn surface_of_answer(call: &ToolCall, text: &str) -> Surface {
-    let own = ask_surface_id(&call.id);
-    // A form `ask_user` asked again after it refused an answer is the same question's.
-    let asked_again = call.name == ASK_USER;
+    let own = ask_id(&call.id);
     let mut found = false;
     for line in text.lines() {
-        if let Some(surface) = form_answer_surface(line) {
+        if let Some(set) = answered_set(line) {
             found = true;
-            let ours = match surface {
-                Some(surface) => {
-                    surface == own || (asked_again && is_ask_surface_of(&call.id, surface))
-                }
-                None => false,
-            };
-            if !ours {
+            if set != Some(own.as_str()) {
                 return Surface::Stranger;
             }
         }
@@ -324,35 +293,32 @@ pub fn merge_question(
 }
 
 /// The question id and the answer in `answer`, the text of the answer to a `merge_pull_request`
-/// call, when it is the answer of that call's own form to the one question the tool asks: `Some((id,
+/// call, when it is the answer of that call's own set to the one question the tool asks: `Some((id,
 /// true))` for the option [`MERGE`], `Some((id, false))` for [`NOT_NOW`]. Anything else is `None`:
-/// words, a form's answer for another surface, more than the one line, a typed word, another option.
-/// **Only this form's own answer is a yes to a merge**: no message of the person's, however it is
-/// worded, and no form the model drew.
+/// words, an answer for another set, more than the one question, a written answer, another option.
+/// **Only this set's own answer is a yes to a merge**: no message of the person's, however it is
+/// worded, and no set the model asked.
 pub(crate) fn merge_answer(call: &ToolCall, answer: &str) -> Option<(String, bool)> {
     let answer = answer.trim();
     if surface_of_answer(call, answer) != Surface::Own {
         return None;
     }
-    let mut lines = answer.lines();
-    form_answer_surface(lines.next()?)?;
-    let line = lines.next()?.trim_end().strip_prefix("- ")?;
-    if lines.any(|rest| !rest.trim().is_empty()) {
+    let entries = entries_any(answer)?;
+    let [entry] = entries.as_slice() else {
         return None;
-    }
-    let (id, value) = line.split_once(": ")?;
+    };
     let plain = |token: &str| {
         !token.is_empty()
             && token
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
     };
-    if !id.starts_with(MERGE_QUESTION_PREFIX) || !plain(id) {
+    if !entry.id.starts_with(MERGE_QUESTION_PREFIX) || !plain(&entry.id) {
         return None;
     }
-    match value {
-        MERGE => Some((id.to_owned(), true)),
-        NOT_NOW => Some((id.to_owned(), false)),
+    match only_choice(entry)? {
+        MERGE => Some((entry.id.clone(), true)),
+        NOT_NOW => Some((entry.id.clone(), false)),
         _ => None,
     }
 }
@@ -372,22 +338,21 @@ pub(crate) fn quoted_reason(reason: &str) -> String {
     out
 }
 
-/// The arguments of `ask_user` for a question with two answers: `lead` is the sentence the person
-/// reads first, `title` and `why` the form's heading and its description (what the agent says to
-/// justify asking), `ask` the form's own question, `yes` and `no` the labels of its two options.
+/// The arguments of `questions` for a question with two answers: `lead` is the sentence the person
+/// reads first and `why` what the agent says to justify asking (both open the set), `title` its heading,
+/// `ask` the question itself, `yes` and `no` the labels of its two options.
 pub(crate) fn yes_no(lead: &str, title: &str, why: &str, ask: &str, yes: &str, no: &str) -> Value {
     json!({
-        "question": lead,
         "title": title,
-        "description": why,
-        "choices": [{
+        "intro": format!("{lead}\n\n{why}"),
+        "questions": [{
             "id": QUESTION_ID,
-            "question": ask,
+            "kind": "single",
+            "prompt": ask,
             "options": [
-                {"value": "yes", "label": yes},
-                {"value": "no", "label": no},
+                {"id": "yes", "label": yes},
+                {"id": "no", "label": no},
             ],
-            "multiple": false,
         }],
     })
 }
@@ -405,9 +370,8 @@ pub(crate) fn nobody_to_agree(what: &str) -> String {
     )
 }
 
-/// Park the run on the question `args` (the arguments of `ask_user`), drawn as a form on a screen
-/// that can and as text on one that cannot: the same tool the model uses, so a client sees one
-/// kind of question.
+/// Park the run on the question `args` (the arguments of `questions`): the same tool the model uses,
+/// so a client sees one kind of question.
 ///
 /// **Not in a run another agent started** (the run's context names an asked agent,
 /// `adam_a2a_runtime::asked_by_an_agent`, or a message of the conversation ever did,
@@ -427,23 +391,12 @@ pub(crate) async fn ask(env: &ToolEnv, ctx: &ToolCtx, args: Value, what: &str) -
         return Ok(ToolOutput::error(nobody_to_agree(what)));
     }
     let tools = env.ui.tools();
-    let Some(ask_user) = tools.get(ASK_USER) else {
+    let Some(questions) = tools.get(QUESTIONS) else {
         return Ok(ToolOutput::error(
             "there is no way to ask the person in this deployment",
         ));
     };
-    let asked = ask_user.call(ctx, args).await;
-    // A question that goes out as text (the screen cannot draw the form) may be answered in words,
-    // and only such a question: the agent reads the call's id from the notes to tell the two apart.
-    if let Err(ToolError::NeedsInput { ui: None, .. }) = &asked {
-        env.notes
-            .update(&run, |notes| {
-                notes.note_text_question(ctx.call_id());
-            })
-            .await
-            .map_err(|e| notes_error(&e))?;
-    }
-    asked
+    questions.call(ctx, args).await
 }
 
 /// Ask the person whether another repository may join this workspace. Use it when the task needs a
@@ -517,8 +470,7 @@ pub async fn request_repository(
         )));
     }
 
-    // A screen that draws the form shows `why` as its description; on one that does not, `ask_user`
-    // puts it after the first line, so the person reads the same words either way.
+    // The set opens with the lead and `why`.
     let lead = format!("May I add the repository {display} ({url}) to this workspace?");
     let why = format!("The agent says why: \"{}\"", quoted_reason(reason));
     ask(
@@ -542,85 +494,52 @@ mod tests {
     use super::*;
 
     fn said(answer: &str) -> Answer {
-        answer_of(answer, &yes_label("acme/lib"))
+        answer_of(answer)
     }
 
+    /// The summary of an answer to the set `ask` with the entries `lines` under it.
+    fn summary(ask: &str, lines: &str) -> String {
+        format!("The person answered your questions ({ask}):\n{lines}")
+    }
+
+    const YES: &str = "- consent \"Add acme/lib?\"\n  chose yes \"Yes, add acme/lib\"";
+
     #[test]
-    fn words_are_a_yes_only_with_the_label_of_the_yes_option() {
-        for yes in [
-            "Yes, add acme/lib",
-            "yes, ADD acme/lib",
-            " Yes,add acme/lib\n",
-            "Yes, add\u{a0}acme/lib\u{200b}",
-        ] {
-            assert_eq!(said(yes), Answer::Yes, "{yes:?}");
-        }
-        // The label of another question's option is that question's.
-        assert_eq!(answer_of("Create acme/fib", "Create acme/fib"), Answer::Yes);
+    fn the_set_answers_only_when_it_picked_yes_or_no_for_the_consent_question() {
+        assert_eq!(said(&summary("ask-c1", YES)), Answer::Yes);
+        assert_eq!(said(&format!("{}\n", summary("ask-c1", YES))), Answer::Yes);
         assert_eq!(
-            answer_of("Create acme/fib", "Create acme/other"),
-            Answer::Neither
+            said(&summary("ask-c1", "- consent \"Add?\"\n  chose no \"No\"")),
+            Answer::No
         );
-        // A label that reads as nothing is never matched by nothing.
-        assert_eq!(answer_of("", ""), Answer::Neither);
-        assert_eq!(answer_of(" \u{200b}", "\u{feff}"), Answer::Neither);
-    }
-
-    #[test]
-    fn words_are_never_a_no_and_a_bare_yes_is_neither() {
         for neither in [
-            "yes",
-            "Yes",
-            " YES\n",
-            "y",
-            "Y",
-            "no",
-            "No",
-            " NO\n",
-            "n",
-            "N",
-            "",
-            "wait",
-            "Wait",
-            "?",
-            "hold on",
-            "what is it for?",
-            "yes please",
-            "yes, but not the tests",
-            "yes.",
-            "y es",
-            "ok",
-            "sure",
-            "no, use acme/other",
-            "no thanks",
-            "nope",
-            "Yes, add acme/other",
-            "yess",
-            "Yes, add acme/lib please",
-            "Don't create it",
-        ] {
-            assert_eq!(said(neither), Answer::Neither, "{neither:?}");
-        }
-    }
-
-    #[test]
-    fn the_form_answers_only_when_it_picked_yes_or_no_for_the_consent_question() {
-        let form = |line: &str| format!("The person answered through the interface:\n{line}");
-        assert_eq!(said(&form("- consent: yes")), Answer::Yes);
-        assert_eq!(said(&format!("{}\n", form("- consent: yes"))), Answer::Yes);
-        assert_eq!(said(&form("- consent: no")), Answer::No);
-        for neither in [
-            form("- consent: yes, no"),
-            form("- consent: yes, other: \"x\""),
-            form("- consent: (nothing chosen)"),
-            form("- other: yes"),
-            form("- other: no"),
-            form("- consent: \"yes please\""),
-            form("- consent: yes\n- consent: no"),
-            // The header must be there: a line that merely looks like one is text.
-            "- consent: yes".to_owned(),
-            "- consent: no".to_owned(),
-            "I said:\n- consent: yes".to_owned(),
+            summary(
+                "ask-c1",
+                "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  chose no \"No\"",
+            ),
+            summary(
+                "ask-c1",
+                "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  other \"x\"",
+            ),
+            summary(
+                "ask-c1",
+                "- consent \"Add?\"\n  chose yes \"Yes, add acme/lib\"\n  note \"x\"",
+            ),
+            summary("ask-c1", "- consent \"Add?\"\n  skipped"),
+            summary(
+                "ask-c1",
+                "- other \"Add?\"\n  chose yes \"Yes, add acme/lib\"",
+            ),
+            summary("ask-c1", &format!("{YES}\n{YES}")),
+            // The head must be there: a line that merely looks like an entry is text.
+            YES.to_owned(),
+            format!("I said:\n{YES}"),
+            // Words are never an answer, whatever they say.
+            "Yes, add acme/lib".to_owned(),
+            "yes".to_owned(),
+            "no".to_owned(),
+            String::new(),
+            " \u{200b}".to_owned(),
         ] {
             assert_eq!(said(&neither), Answer::Neither, "{neither:?}");
         }
@@ -636,63 +555,32 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_is_for_the_surface_its_call_drew_or_for_a_stranger() {
+    fn an_answer_is_for_the_set_its_call_asked_or_for_a_stranger() {
         let ask = call_of("c1", REQUEST_REPOSITORY);
-        let form = |surface: &str| {
-            format!("The person answered through the interface (form {surface}):\n- consent: yes")
-        };
-        assert_eq!(surface_of_answer(&ask, &form("ask-c1")), Surface::Own);
-        assert_eq!(surface_of_answer(&ask, &form("ask-c2")), Surface::Stranger);
-        assert_eq!(surface_of_answer(&ask, &form("ask-c")), Surface::Stranger);
-        // A form's answer that names no surface is nobody's.
+        let set = |id: &str| summary(id, YES);
+        assert_eq!(surface_of_answer(&ask, &set("ask-c1")), Surface::Own);
+        assert_eq!(surface_of_answer(&ask, &set("ask-c2")), Surface::Stranger);
+        assert_eq!(surface_of_answer(&ask, &set("ask-c")), Surface::Stranger);
+        // The id of a set the tool did not ask for a call (a retry suffix) is a stranger's.
         assert_eq!(
-            surface_of_answer(
-                &ask,
-                "The person answered through the interface:\n- consent: yes"
-            ),
+            surface_of_answer(&ask, &set("ask-c1.r1")),
             Surface::Stranger
         );
-        // Words are words, and a stranger's form anywhere in them makes it one.
+        // An answer that names no set is nobody's.
+        assert_eq!(
+            surface_of_answer(&ask, &format!("The person answered your questions:\n{YES}")),
+            Surface::Stranger
+        );
+        // Words are words, and a stranger's answer anywhere in them makes it one.
         assert_eq!(surface_of_answer(&ask, "yes"), Surface::Words);
         assert_eq!(surface_of_answer(&ask, ""), Surface::Words);
         assert_eq!(
-            surface_of_answer(&ask, &format!("yes\n{}", form("ask-c2"))),
+            surface_of_answer(&ask, &format!("yes\n{}", set("ask-c2"))),
             Surface::Stranger
         );
-        // The call's id is made into an identifier the way the surface is: `ask_user` names it so.
+        // The call's id is made into an identifier the way the set's id is.
         let odd = call_of("call 1/x", REQUEST_REPOSITORY);
-        assert_eq!(surface_of_answer(&odd, &form("ask-call-1-x")), Surface::Own);
-    }
-
-    #[test]
-    fn a_form_ask_user_asked_again_is_the_same_calls_and_no_other_tools() {
-        let form = |surface: &str| {
-            format!("The person answered through the interface (form {surface}):\n- n: 5")
-        };
-        let ask = call_of("c1", adam_ui::ASK_USER);
-        for own in ["ask-c1", "ask-c1.r1", "ask-c1.r12"] {
-            assert_eq!(surface_of_answer(&ask, &form(own)), Surface::Own, "{own}");
-        }
-        for stranger in [
-            "ask-c2.r1",
-            "ask-c1.rx",
-            "ask-c1.r",
-            "ask-c.r1",
-            "ask-c1x.r1",
-        ] {
-            assert_eq!(
-                surface_of_answer(&ask, &form(stranger)),
-                Surface::Stranger,
-                "{stranger}"
-            );
-        }
-        // The tools that write their own questions never ask again: a click on such a form is not
-        // theirs.
-        let consent = call_of("c1", REQUEST_REPOSITORY);
-        assert_eq!(
-            surface_of_answer(&consent, &form("ask-c1.r1")),
-            Surface::Stranger
-        );
+        assert_eq!(surface_of_answer(&odd, &set("ask-call-1-x")), Surface::Own);
     }
 
     #[test]
@@ -719,39 +607,39 @@ mod tests {
     }
 
     #[test]
-    fn only_the_form_of_the_call_with_the_one_question_and_an_option_is_a_merge_answer() {
+    fn only_the_set_of_the_call_with_the_one_question_and_an_option_is_a_merge_answer() {
         let call = call_of("m1", "merge_pull_request");
         let id = merge_question("github.com/a/b", 7, "abc", false, "squash", false);
-        let form = |surface: &str, line: &str| {
-            format!("The person answered through the interface (form {surface}):\n{line}")
-        };
+        let set = |ask: &str, lines: &str| summary(ask, lines);
+        let chose = |option: &str| format!("- {id} \"Merge a/b#7?\"\n  chose {option} \"Label\"");
         assert_eq!(
-            merge_answer(&call, &form("ask-m1", &format!("- {id}: merge"))),
+            merge_answer(&call, &set("ask-m1", &chose("merge"))),
             Some((id.clone(), true))
         );
         assert_eq!(
-            merge_answer(
-                &call,
-                &format!("{}\n", form("ask-m1", &format!("- {id}: not_now")))
-            ),
+            merge_answer(&call, &format!("{}\n", set("ask-m1", &chose("not_now")))),
             Some((id.clone(), false))
         );
         for no in [
-            form("ask-m2", &format!("- {id}: merge")),
-            "The person answered through the interface:\n- x: merge".to_owned(),
-            format!("- {id}: merge"),
-            format!("merge\n- {id}: merge"),
+            set("ask-m2", &chose("merge")),
+            format!("The person answered your questions:\n{}", chose("merge")),
+            chose("merge"),
+            format!("merge\n{}", chose("merge")),
             "merge".to_owned(),
-            form("ask-m1", &format!("- {id}: yes")),
-            form("ask-m1", &format!("- {id}: merge, other: \"x\"")),
-            form("ask-m1", &format!("- {id}: merge, text: \"x\"")),
-            form("ask-m1", &format!("- {id}: \"merge\"")),
-            form("ask-m1", &format!("- {id}: (nothing chosen)")),
-            form("ask-m1", "- consent: merge"),
-            form("ask-m1", &format!("- \"{id}\": merge")),
-            form("ask-m1", &format!("- {id}: merge\n- other: merge")),
-            form("ask-m1", &format!("- {id}: merge\nNote: \"x\"")),
-            form("ask-m1", ""),
+            set("ask-m1", &chose("yes")),
+            set("ask-m1", &format!("{}\n  other \"x\"", chose("merge"))),
+            set("ask-m1", &format!("{}\n  value \"x\"", chose("merge"))),
+            set(
+                "ask-m1",
+                &format!("{}\n  chose not_now \"Not now\"", chose("merge")),
+            ),
+            set("ask-m1", &format!("- {id} \"Q\"\n  skipped")),
+            set("ask-m1", "- consent \"Q\"\n  chose merge \"Merge\""),
+            set(
+                "ask-m1",
+                &format!("{}\n- other \"Q\"\n  chose merge \"Merge\"", chose("merge")),
+            ),
+            set("ask-m1", ""),
         ] {
             assert_eq!(merge_answer(&call, &no), None, "{no:?}");
         }
@@ -790,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn the_question_has_two_options_and_one_form_question() {
+    fn the_question_has_two_options_and_one_set_question() {
         let args = yes_no(
             "May I?",
             "Add it",
@@ -799,16 +687,16 @@ mod tests {
             "Yes, add it",
             "No",
         );
-        assert_eq!(args["question"], "May I?");
         assert_eq!(args["title"], "Add it");
-        assert_eq!(args["description"], "Because.");
-        let choices = args["choices"].as_array().unwrap();
-        assert_eq!(choices.len(), 1);
-        assert_eq!(choices[0]["id"], QUESTION_ID);
-        assert_eq!(choices[0]["multiple"], false);
+        assert_eq!(args["intro"], "May I?\n\nBecause.");
+        let questions = args["questions"].as_array().unwrap();
+        assert_eq!(questions.len(), 1);
+        assert_eq!(questions[0]["id"], QUESTION_ID);
+        assert_eq!(questions[0]["kind"], "single");
+        assert_eq!(questions[0]["prompt"], "Add it?");
         assert_eq!(
-            choices[0]["options"],
-            json!([{"value": "yes", "label": "Yes, add it"}, {"value": "no", "label": "No"}])
+            questions[0]["options"],
+            json!([{"id": "yes", "label": "Yes, add it"}, {"id": "no", "label": "No"}])
         );
     }
 
@@ -861,17 +749,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plain.subject, "github.com/acme/lib");
-        assert_eq!(plain.yes, "Yes, add acme/lib");
     }
 
     #[test]
     fn only_these_tools_results_are_the_persons_words() {
-        assert!(is_answered_by_the_person("ask_user"));
+        assert!(is_answered_by_the_person("questions"));
         assert!(is_answered_by_the_person("request_repository"));
         assert!(is_answered_by_the_person("create_repository"));
         assert!(!is_answered_by_the_person("read_file"));
         assert!(!is_answered_by_the_person("prepare_workspace"));
         assert!(is_consent_tool("request_repository") && is_consent_tool("create_repository"));
-        assert!(!is_consent_tool("ask_user"));
+        assert!(!is_consent_tool("questions"));
     }
 }

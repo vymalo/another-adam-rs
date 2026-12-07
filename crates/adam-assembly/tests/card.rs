@@ -74,7 +74,7 @@ fn the_fixture_card_matches_the_golden_file() {
     let fixture_tools = tools(&[
         "prepare_workspace",
         "run_checks",
-        "ask_user",
+        "questions",
         "read_diff",
         "list_files",
         "fetch_page",
@@ -163,7 +163,7 @@ fn a_definition_gives_the_card_before_it_is_bound() {
     let fixture_tools = tools(&[
         "prepare_workspace",
         "run_checks",
-        "ask_user",
+        "questions",
         "read_diff",
         "list_files",
         "fetch_page",
