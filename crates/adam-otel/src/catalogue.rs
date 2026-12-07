@@ -54,8 +54,8 @@ pub const STORE_NEXT_DUE: &str = "adam.store.next_due_seconds";
 
 /// The connections a store's pool holds open right now (ANR-1536).
 ///
-/// Recorded by `adam-service` where it reads [`PoolStats::pool_numbers`](adam_core::PoolStats): the
-/// pool's own number, never a run, a statement or a person. The label `pool` is one of
+/// Recorded by `adam-service` where it reads `PoolStats::pool_numbers`: the pool's own number,
+/// never a run, a statement or a person. The label `pool` is one of
 /// [`crate::labels::StorePool`].
 pub const STORE_POOL_OPEN: &str = "adam.store.pool.open";
 
