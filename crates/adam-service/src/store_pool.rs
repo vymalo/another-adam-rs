@@ -2,9 +2,8 @@
 //!
 //! Off with the rest: the gauges are built from the global meter, which answers a no-op meter in a
 //! process where `adam_otel::init` found no endpoint (ADR 0075), so a deployment without one pays
-//! nothing. They carry **one label**, `pool`, whose values are the closed
-//! [`StorePool`](adam_otel::labels::StorePool) set — the adapter's name, never a run, a statement or
-//! a person.
+//! nothing. They carry **one label**, `pool`, whose values are the closed [`StorePool`] set — the
+//! adapter's name, never a run, a statement or a person.
 //!
 //! This is not [`crate::metrics`]: that renders the admission pools as Prometheus text for a
 //! listener to serve, while these are OTel instruments the exporter carries.
