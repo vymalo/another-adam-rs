@@ -1327,6 +1327,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "adam-session-link"
+version = "0.24.0"
+dependencies = [
+ "adam-cell",
+ "adam-core",
+ "adam-error",
+ "async-trait",
+ "bytes",
+ "futures",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "adam-session-link-testkit"
+version = "0.24.0"
+dependencies = [
+ "adam-core",
+ "adam-session-link",
+ "async-trait",
+ "bytes",
+ "futures",
+ "tokio",
+]
+
+[[package]]
 name = "adam-store-mongodb"
 version = "0.24.0"
 dependencies = [

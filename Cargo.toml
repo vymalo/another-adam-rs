@@ -72,6 +72,8 @@ adam-questions = { path = "crates/adam-questions", version = "0.24.0" } # x-rele
 adam-runtime = { path = "crates/adam-runtime", version = "0.24.0" } # x-release-please-version
 adam-schedule = { path = "crates/adam-schedule", version = "0.24.0" } # x-release-please-version
 adam-service = { path = "crates/adam-service", version = "0.24.0" } # x-release-please-version
+adam-session-link = { path = "crates/adam-session-link", version = "0.24.0" } # x-release-please-version
+adam-session-link-testkit = { path = "crates/adam-session-link-testkit", version = "0.24.0" } # x-release-please-version
 adam-store-mongodb = { path = "crates/adam-store-mongodb", version = "0.24.0" } # x-release-please-version
 adam-store-postgres = { path = "crates/adam-store-postgres", version = "0.24.0" } # x-release-please-version
 adam-store-sqlite = { path = "crates/adam-store-sqlite", version = "0.24.0" } # x-release-please-version
