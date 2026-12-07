@@ -572,8 +572,9 @@ jobs:
           name: conformance-archive
           path: ${{ runner.temp }}
       # The coder's test against the real GitHub MCP server (bin/adam-agent/tests/coder_binary.rs) needs the
-      # binary the coder image carries: the same image, by the same tag and digest as
-      # docker/coder/Dockerfile (keep the two in step). Without it that test skips itself.
+      # binary the coder image carries: the same release as docker/coder/Dockerfile, which builds it from the
+      # release's commit with a newer Go toolchain and newer x/net (keep the version in step). Without it that
+      # test skips itself.
       - name: The GitHub MCP server of the coder image
         run: |
           set -eu

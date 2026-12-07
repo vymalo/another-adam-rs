@@ -7,9 +7,11 @@
 #   github-mcp-tools.sh            # the server is `github-mcp-server` on PATH
 #   github-mcp-tools.sh <binary>   # or this binary
 #
-# Verified 2026-10-01 against github-mcp-server v1.12.2 (image digest in docker/coder/Dockerfile):
-# `tools/list` needs no token (the server lists tools without calling GitHub; a missing credential
-# starts its OAuth login, which only a `tools/call` triggers). The server stops at the end of its
+# Verified 2026-10-01 against github-mcp-server v1.12.2, the published image; 2026-12-07 against the binary
+# docker/coder/Dockerfile builds from the same commit: `tools/list` needs no token (the server lists tools
+# without calling GitHub; a missing credential starts its OAuth login, which only a `tools/call` triggers).
+# The published binary carries the project's OAuth client id; the one built from source does not, and then
+# refuses to start without a credential, so the call below gives it an id that is never used. The server stops at the end of its
 # input before it has answered, so the requests are followed by a pause.
 set -eu
 
@@ -23,7 +25,7 @@ trap 'rm -f "$out"' EXIT
     '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
     '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
   sleep 3
-) | env -i PATH="$PATH" HOME="${TMPDIR:-/tmp}" "$server" stdio --read-only --toolsets context,repos,issues,pull_requests >"$out" 2>/dev/null || true
+) | env -i PATH="$PATH" HOME="${TMPDIR:-/tmp}" "$server" stdio --read-only --toolsets context,repos,issues,pull_requests --oauth-client-id image-smoke >"$out" 2>/dev/null || true
 
 status=0
 for tool in search_repositories get_file_contents list_branches list_commits get_commit \
