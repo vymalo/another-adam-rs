@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use adam_core::Timestamp;
 
-use crate::{MessageId, SessionId, SessionMessage};
+use crate::{MessageId, SessionId};
 
 /// The ids a receiver has committed, per sender, until each message's expiry plus a margin.
 #[derive(Debug)]
