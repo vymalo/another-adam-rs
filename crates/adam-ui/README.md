@@ -1,6 +1,6 @@
 # adam-ui
 
-The screen's UI catalog as model tools for an adam-rs agent: ask several questions at once as a form, show
+The screen's UI catalog as model tools for an adam-rs agent: ask a set of questions the person answers a step at a time, show
 cards and diagrams, read which components there are, and call the tools of the conversation. Every adam agent
 can use it; the binaries wire it in a few lines.
 
@@ -25,11 +25,11 @@ connection), and it is used by [`adam-coder`](../../crates/adam-coder/README.md)
 | Item | What |
 |---|---|
 | `Ui::new(McpPolicy)`, `Ui::with_client(..)` | the tools and the source of one agent process, sharing the catalogs it has read. `McpPolicy` is the deployment's (`MCP_ALLOW_INSECURE` decides whether the thread-tools URL may be plain `http` to another machine; the call timeout, and `thread_tools_max_call`, the cap of `THREAD_TOOLS_MAX_CALL_SECS`) |
-| `Ui::tools() -> ToolSet`, `Ui::with_ask_lead(text)`, `DEFAULT_ASK_LEAD` | `ask_user`, `show`, `ui_catalog`, `plan_work`, `plan_check`, `plan_add`, in that order (**six tools; it was three**: the specs are part of the prompt's stable prefix, so their order is fixed and a build that adds one changes every agent's prefix once). `with_ask_lead` opens the description of `ask_user` with the agent's own words about when to ask (the coder names pull requests); what follows, about `choices`, is the same |
+| `Ui::tools() -> ToolSet` | `questions`, `show`, `ui_catalog`, `plan_work`, `plan_check`, `plan_add`, in that order (**six tools; it was three**: the specs are part of the prompt's stable prefix, so their order is fixed and a build that adds one changes every agent's prefix once). `ask_user` is gone (a hard cutover, no agent keeps it): `questions` takes its place and its position |
 | `Ui::embedded()` | the same tools with **no thread-tools client** ([ADR 0047](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0047-adam-rs-can-be-embedded-in-an-application.md), every build): a catalog a message carries is used, one that would have to be read again is not (the tool says so and the agent answers in text), and no endpoint is ever asked, even when a message names one; its `source()` offers and calls nothing |
 | `Ui::screen() -> ScreenSource` | the screen's source for an agent without thread tools: no tool, the "Mentioned agents" block and `show` described with the components of a catalog this process holds, as `ThreadTools` does them. Register it **or** `source()`, never both |
 | `Ui::source() -> ThreadTools` | a `ToolSource` that offers **every tool the thread-tools endpoint lists, under its listed name**, read once per grant (a turn reuses the listing; a new grant, a refused call or `LISTING_TTL` lists again), **except `get_ui_catalog`** (the model has `ui_catalog`; the relayed tools of attached servers and `ask_agent` appear with no change here) and any name under `load__` (the loaders' reserved prefix; left out with a warning), and that **describes `show` with the components of the conversation's screen** (`ToolSource::refine`, from the catalogs this process holds). Add it last among an agent's sources, and register `Ui::tools()` on the same agent. It declares **the whole set** (`ToolSource::declared`, ADR 0054 decision 4, amended 2026-11-28): the contract's tools it knows by name and does not hide (`GET_UI_CATALOG`, `TURN_OUTPUT`, `ASK_AGENT`, `REQUEST_UPLOAD`) and the shape `RELAYED_SHAPE` (`*__*`) of the `<server>__<tool>` tools it relays from the servers a person attached. A session's set is therefore complete, and `tools: ["github__*"]` or `["github__search"]` is admitted; a source with no client (`Ui::embedded()`) declares nothing, which is complete too |
-| `AskUser`, `ASK_USER` | `ask_user { question, title?, description?, choices?, freeInput?, submitLabel? }`: see *The tools* |
+| `Questions`, `QUESTIONS`, `ask_id(call_id)`, `answer_summary(set, payload)`, `entries_any`, `entries_of`, `only_choice`, `SummaryEntry` | `questions { title?, intro?, questions[] }` (`questions/v1`, built on [`adam-questions`](../adam-questions/README.md)): the tool adds `v` and `askId` (`ask-` and the call's id as an identifier, at most 64 characters), makes the ids left out (`q1`, `o1`), maps an option's `attachments: [{sha256, caption?}]` to file references (only files this process uploaded by reference have an id: any other is refused to the model), drops an `explore` (no `child-sessions/v1` helper is offered), checks the set with `QuestionSet::validate` and **refuses an invalid one to the model with its code**, then parks the run (`ToolError::NeedsInput`): the status is the questions as numbered lines and a data part of `application/vnd.vymalo.questions+json`. `Tool::read_answer` reads the answer (`application/vnd.vymalo.questions-answer+json`, as the payload's `questionsAnswer`) with `validate_answers_with`: a broken one is asked again with its code, a good one is the tool result as a short summary (`The person answered your questions (ask-<id>):`, an entry per question with `chose <option id> "<label>"`, `other`, `value`, `note`, `file`, `skipped`), and "Not now" ends the call with one sentence. Words typed instead reach the model as they are. `answer_summary` is that check for a reader that must judge an answer before the run does (the coder's consent); `entries_any`, `entries_of` and `only_choice` read a summary back |
 | `Show`, `SHOW`, `MAX_BLOCKS` | `show { blocks, title? }`, at most 16 blocks; refuses a `Choices` block |
 | `UiCatalogTool`, `UI_CATALOG` | `ui_catalog {}` |
 | `PlanWork`, `PlanCheck`, `PlanAdd`, `PLAN_WORK`, `PLAN_CHECK`, `PLAN_ADD` | the plan tools: see *The plan* |
@@ -38,24 +38,22 @@ connection), and it is used by [`adam-coder`](../../crates/adam-coder/README.md)
 | `ThreadTools`, `ThreadToolsClient`, `META_KEY`, `GET_UI_CATALOG`, `TURN_OUTPUT`, `TURN_OUTPUT_DELIVERED`, `ASK_AGENT`, `REQUEST_UPLOAD`, `RELAYED_SHAPE` | the source (`ThreadTools::new` lists everything the endpoint lists; `hiding(name)` leaves one out), and the client behind it and behind the refetch (`with_clock` for tests of the expiry). `RELAYED_SHAPE` is the `*__*` shape its declaration names for a relayed `<server>__<tool>` |
 | `Catalog`, `Claimed`, `Component`, `CatalogError`, `canonical_json`, `catalog_digest` | a catalog read and checked against the digest it claims; `validate(instance)` against a component's schema; the canonical form and the digest of [the contract](https://github.com/vymalo/another-agentic-system/blob/66db4ee5c885c12f28367a4c623f9c97c38e0930/docs/api/ui-catalog-v2.md#2-digest-version-and-the-lock) |
 | `CatalogCache`, `MAX_CACHED_CATALOGS` | the catalogs this process holds, by digest (8, the oldest dropped) |
-| `card_extensions()`, `with_card_extensions(card)` | the card entries: A2UI v1.0 (`acceptsInlineCatalogs: true`), `ui-catalog/v2`, `thread-tools/v1`, `mentions/v1`, `steer/v1` (the host's promise that a message sent to a running task is read and never lost; `adam-llm-agent` keeps it) |
+| `card_extensions()`, `with_card_extensions(card)` | the card entries: A2UI v1.0 (`acceptsInlineCatalogs: true`), `ui-catalog/v2`, `thread-tools/v1`, `mentions/v1`, `questions/v1`, `steer/v1` (the host's promise that a message sent to a running task is read and never lost; `adam-llm-agent` keeps it) |
 | `A2UI_VERSION` | `1.0`: the A2UI version the surfaces are written for (every operation says it in `version`) and the `protocolVersion` a catalog must have |
-| `ask_surface_id(call_id)` | the id of the surface `ask_user` draws its form on for a call: `ask-` and the call's id as an identifier (at most 64 characters). A form's answer names it (`(form ask-<id>)`), so a host that holds the call can tell whether the answer is for the question it asked |
-| `ask_retry_surface_id(call_id, n)`, `ask_attempt(surface)`, `is_ask_surface_of(call_id, surface)` | the surface of a form asked again after its answer was refused (`ask-<id>.r<n>`, still at most 64 characters after `ask-`), how many times a surface was asked again, and whether a surface is a call's form or one of its re-asks |
-| `comparable(text)`, `is_format_or_control(c)` (re-exported from `adam-a2a-runtime`, which marks typed lines with them) | `text` as it is compared with a typed question's default: without whitespace and without control or format characters (U+FEFF, the zero-width and bidirectional marks), in lowercase; the characters are those of Unicode categories Cc and Cf (*verified 2026-10-11*, Python 3's `unicodedata`, Unicode 14.0, widened for later versions) |
+| `comparable(text)`, `is_format_or_control(c)` (re-exported from `adam-a2a-runtime`, which marks typed lines with them) | `text` as it is compared: without whitespace and without control or format characters (U+FEFF, the zero-width and bidirectional marks), in lowercase; the characters are those of Unicode categories Cc and Cf (*verified 2026-10-11*, Python 3's `unicodedata`, Unicode 14.0, widened for later versions) |
 
 ## Wiring
 
 ```rust
 let ui = adam_ui::Ui::new(mcp_policy);                          // once, at startup
-let tools = my_tools.extend(ui.tools());                        // ask_user, show, ui_catalog, plan_*
+let tools = my_tools.extend(ui.tools());                        // questions, show, ui_catalog, plan_*
 let bound = def.bind(tools)?.tool_source(ui.source());          // BoundDef::tool_source of adam-assembly
 let card = adam_ui::with_card_extensions(def.card(url, ver)?);  // announce the extensions
 let agents = Agents::new(name, register).inbound(vymalo_inbound); // adam-service: read the screen's messages
 ```
 
 The three pieces are independent and each degrades on its own: an agent that lists no extension on its card gets
-messages without the metadata, so the tools find no catalog and answer in text; an agent that does not set the
+messages without the metadata, so `show` and `ui_catalog` find no catalog and answer in text (`questions` needs none); an agent that does not set the
 inbound function reads a screen's action as JSON text.
 
 ## Features

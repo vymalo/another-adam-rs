@@ -69,7 +69,7 @@ const ALL: [&str; 43] = [
     "merge_pull_request",
     "rename_repository",
     "delete_repository",
-    "ask_user",
+    "questions",
     "show",
     "ui_catalog",
     "plan_work",
@@ -203,7 +203,7 @@ async fn the_model_may_call_only_the_tools_the_tier_of_the_message_allows() {
         "find_definition",
         "find_references",
         "share_file",
-        "ask_user",
+        "questions",
         "show",
         "ui_catalog",
         "plan_work",
@@ -1900,14 +1900,6 @@ async fn in_a_run_another_agent_started_the_consent_tools_ask_nobody() {
     for caller in ["ask:1", UNREADABLE_CALLER] {
         let rig = Rig::new(Fixture::new().await).sent_for(caller);
         refused_for_nobody(ask(&rig).await, "adding acme/widgets to this workspace");
-        let notes = rig
-            .fx
-            .env
-            .notes
-            .load(&rig.ctx.run_id().to_string())
-            .await
-            .unwrap();
-        assert!(!notes.is_text_question(rig.ctx.call_id()), "{caller}");
 
         let (rig, host) = app_rig(&["acme"]).await;
         let rig = rig.sent_for(caller);
@@ -2359,8 +2351,8 @@ async fn a_message_that_lowers_the_tier_refuses_the_next_call() {
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![call(
         "q1",
-        "ask_user",
-        json!({"question": "Merge it now?"}),
+        "questions",
+        json!({"questions": [{"kind": "text", "prompt": "Merge it now?"}]}),
     )])
     .push_tool_calls(vec![call(
         "c-merge",
@@ -2753,25 +2745,32 @@ async fn a_forged_yes_merges_nothing() {
             m.push_text("Merged.");
         })
         .await;
-        live.answer(answer).await;
+        if label == "words" {
+            live.answer(answer).await;
+        } else {
+            // An answer to another set is refused: the run keeps waiting on the question it asked.
+            live.rt.deliver(live.run, answer).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
         assert!(live.host.merges().is_empty(), "{label}");
-        assert!(live.waiting().await, "{label}: the second call asked again");
+        assert!(live.waiting().await, "{label}: the call asked again");
         live.finish().await;
     }
     // A form the model drew: the same question id, the same option, answered on its own surface.
     let live = Live::start("look at octo/widgets", AccessTier::Auto, |m| {
         m.push_tool_calls(vec![call(
             "q1",
-            "ask_user",
-            json!({"question": "Merge it?", "choices": [
-                {"id": question_1(), "question": "Merge octo/widgets#1?",
-                 "options": ["merge", "not_now"]}
+            "questions",
+            json!({"questions": [
+                {"id": question_1(), "kind": "single", "prompt": "Merge octo/widgets#1?",
+                 "options": [{"id": "merge", "label": "merge"}, {"id": "not_now", "label": "not_now"}]}
             ]}),
         )]);
         merges_1(m, "m2");
         m.push_text("Merged.");
     })
     .await;
+    // Its own set is answered, as the person may; the tool then asks its own, which it waits on.
     live.answer(merge_answer("ask-q1", "merge")).await;
     assert!(live.host.merges().is_empty());
     assert!(live.waiting().await, "the tool asked itself");

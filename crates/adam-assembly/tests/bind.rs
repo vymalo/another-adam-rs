@@ -17,13 +17,13 @@ fn one(frontmatter: &str, body: &str) -> AgentDef {
 #[test]
 fn an_unknown_tool_fails_at_bind_with_a_suggestion() {
     let error = one("name: coder\ntools: [run_check]", "Hi.")
-        .bind(tools(&["prepare_workspace", "run_checks", "ask_user"]))
+        .bind(tools(&["prepare_workspace", "run_checks", "questions"]))
         .unwrap_err();
     assert_eq!(
         error.to_string(),
         "agent `coder` (agent/instructions.md): `tools` names `run_check`, which is not a \
          registered tool; did you mean `run_checks`?; registered: `prepare_workspace`, \
-         `run_checks`, `ask_user`"
+         `run_checks`, `questions`"
     );
     let Error::UnknownTool {
         origin,
@@ -38,7 +38,7 @@ fn an_unknown_tool_fails_at_bind_with_a_suggestion() {
     assert_eq!(origin.file.to_string_lossy(), INSTRUCTIONS);
     assert_eq!(tool, "run_check");
     assert_eq!(suggestion.as_deref(), Some("run_checks"));
-    assert_eq!(available, ["prepare_workspace", "run_checks", "ask_user"]);
+    assert_eq!(available, ["prepare_workspace", "run_checks", "questions"]);
 }
 
 #[test]
@@ -90,9 +90,9 @@ fn a_subagent_error_names_the_subagent_and_its_file() {
 
 #[test]
 fn a_pattern_takes_the_tools_it_matches_and_fails_when_it_matches_none() {
-    let bound = one("name: coder\ntools: ['linear__*', ask_user]", "Hi.")
+    let bound = one("name: coder\ntools: ['linear__*', questions]", "Hi.")
         .bind(tools(&[
-            "ask_user",
+            "questions",
             "linear__list",
             "github__pr",
             "linear__get",
@@ -101,10 +101,10 @@ fn a_pattern_takes_the_tools_it_matches_and_fails_when_it_matches_none() {
     let assembly = bound
         .model(std::sync::Arc::new(adam_model::MockModel::new()), "m")
         .unwrap();
-    // The file's order: the pattern's matches (in registration order), then `ask_user`.
+    // The file's order: the pattern's matches (in registration order), then `questions`.
     assert_eq!(
         assembly.info()[0].tools,
-        ["linear__list", "linear__get", "ask_user"]
+        ["linear__list", "linear__get", "questions"]
     );
 
     let error = one("name: coder\ntools: ['linear__*']", "Hi.")
@@ -509,7 +509,7 @@ fn an_empty_mcp_tool_set_for_declared_servers_binds_with_a_warning() {
 #[test]
 fn mcp_json_without_connections_fails_closed() {
     let error = with_mcp("name: coder", "description: Researches.")
-        .bind(tools(&["ask_user"]))
+        .bind(tools(&["questions"]))
         .unwrap_err();
     let Error::McpNotConnected { origin, servers } = &error else {
         panic!("{error}");
@@ -561,12 +561,12 @@ fn hand_supplied_mcp_tools_bind_like_connected() {
     // pattern, in the order the file lists them.
     let bound = info_of(
         with_mcp(
-            "name: coder\ntools: ['linear__*', ask_user]",
+            "name: coder\ntools: ['linear__*', questions]",
             "description: Researches.",
         )
         .mcp_tools("coder", mcp(&["linear__list", "linear__get"]))
         .mcp_tools("coder/researcher", mcp(&["search__web"])),
-        &["ask_user", "run_checks"],
+        &["questions", "run_checks"],
     );
     assert_eq!(
         bound,
@@ -576,7 +576,7 @@ fn hand_supplied_mcp_tools_bind_like_connected() {
                 vec![
                     "linear__list".to_owned(),
                     "linear__get".to_owned(),
-                    "ask_user".to_owned(),
+                    "questions".to_owned(),
                     // After the tools it selected: a long MCP result is read with it.
                     "read_output".to_owned(),
                     // The six that run a subagent as a session, after the agent's own tools.
@@ -602,7 +602,7 @@ fn hand_supplied_mcp_tools_bind_like_connected() {
         )
         .mcp_tools("coder", mcp(&["linear__list"]))
         .mcp_tools("coder/researcher", mcp(&["search__web", "search__news"])),
-        &["ask_user"],
+        &["questions"],
     );
     assert_eq!(
         bound,
@@ -610,7 +610,7 @@ fn hand_supplied_mcp_tools_bind_like_connected() {
             (
                 "coder".to_owned(),
                 vec![
-                    "ask_user".to_owned(),
+                    "questions".to_owned(),
                     "linear__list".to_owned(),
                     "read_output".to_owned(),
                     "subagent_start".to_owned(),
@@ -632,11 +632,11 @@ fn hand_supplied_mcp_tools_bind_like_connected() {
     let error = with_mcp("name: coder\ntools: ['github__*']", "description: R.")
         .mcp_tools("coder", mcp(&["linear__list"]))
         .mcp_tools("coder/researcher", mcp(&[]))
-        .bind(tools(&["ask_user"]))
+        .bind(tools(&["questions"]))
         .unwrap_err();
     assert!(
         matches!(&error, Error::NoToolMatches { pattern, available, .. }
-            if pattern == "github__*" && available == &["ask_user", "linear__list"]),
+            if pattern == "github__*" && available == &["questions", "linear__list"]),
         "{error}"
     );
     // A misspelt MCP tool gets a suggestion, like any other.
@@ -770,9 +770,9 @@ fn subagent_named_like_mcp_tool_is_clash() {
         "{error}"
     );
     // As with any tool: one the parent does not select is no clash.
-    files("name: coder\ntools: [ask_user]")
+    files("name: coder\ntools: [questions]")
         .mcp_tools("coder", mcp(&["linear__list"]))
-        .bind(tools(&["ask_user"]))
+        .bind(tools(&["questions"]))
         .unwrap();
 }
 

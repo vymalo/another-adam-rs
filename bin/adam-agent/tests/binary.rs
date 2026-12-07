@@ -427,13 +427,13 @@ async fn boot_fails_fast_when_postgres_is_unreachable() {
 async fn a_worker_whose_folder_cannot_be_assembled_exits_78_naming_the_problem() {
     let agent = assistant();
     edit_instructions(&agent, |t| {
-        t.replacen("limits:", "tools: [ask_usr]\nlimits:", 1)
+        t.replacen("limits:", "tools: [questio]\nlimits:", 1)
     });
     let env = role_env("worker", "postgres://u:p@127.0.0.1:1/x", agent.path());
     let err = refused(&env, 78).await;
     assert!(err.contains("assembling the agent"), "{err}");
     assert!(
-        err.contains("ask_usr") && err.contains("did you mean `ask_user`"),
+        err.contains("questio") && err.contains("did you mean `questions`"),
         "{err}"
     );
 
@@ -665,7 +665,7 @@ async fn a_chat_folder_answers_in_role_over_a2a_and_an_edit_changes_it_after_a_r
         assert_eq!(
             tools,
             [
-                "ask_user",
+                "questions",
                 "show",
                 "ui_catalog",
                 "plan_work",
@@ -1298,7 +1298,7 @@ async fn a_researcher_answers_with_its_source_through_a_stateless_mcp_server() {
         assert_eq!(
             tools,
             [
-                "ask_user",
+                "questions",
                 "show",
                 "ui_catalog",
                 "plan_work",
@@ -1658,7 +1658,7 @@ async fn a_run_on_the_default_wire_talks_responses_to_the_gateway() {
                 .starts_with("Your name is Chat.\n")
         );
         assert_eq!(seen[0]["tools"][0]["type"], "function");
-        assert_eq!(seen[0]["tools"][0]["name"], "ask_user", "{}", seen[0]);
+        assert_eq!(seen[0]["tools"][0]["name"], "questions", "{}", seen[0]);
     }
     p.stop_cleanly().await;
     db.finish().await;
@@ -1722,7 +1722,7 @@ async fn a_run_on_the_anthropic_wire_talks_messages_to_the_gateway() {
         );
         assert!(seen[0]["messages"].is_array(), "{}", seen[0]);
         assert!(seen[0].get("input").is_none() && seen[0].get("store").is_none());
-        assert_eq!(seen[0]["tools"][0]["name"], "ask_user", "{}", seen[0]);
+        assert_eq!(seen[0]["tools"][0]["name"], "questions", "{}", seen[0]);
         assert!(
             seen[0]["tools"][0]["input_schema"].is_object(),
             "{}",

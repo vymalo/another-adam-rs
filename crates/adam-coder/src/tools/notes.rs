@@ -390,12 +390,6 @@ pub struct Heard {
     /// The text as it reached the run: for an answer through the interface, the lines the interface
     /// wrote (see `named::typed_by_the_person`).
     pub text: String,
-    /// The defaults of the text questions of the `ask_user` call this answers, when it is the answer
-    /// to that call's own form (paired with the call by position, and naming the surface the call drew
-    /// its form on): a typed question's words that are one of them are the model's, not the
-    /// person's. `None`: not an answer to a call, or one that is not to that call's form; none of its
-    /// typed questions' words count.
-    pub defaults: Option<Vec<String>>,
     /// Where it stands.
     pub when: When,
 }
@@ -405,14 +399,10 @@ impl Heard {
     pub fn said(text: impl Into<String>) -> Self {
         Self {
             text: text.into(),
-            defaults: None,
             when: When::Past,
         }
     }
 }
-
-/// The most call ids [`RunNotes::text_questions`] keeps.
-pub const MAX_TEXT_QUESTIONS: usize = 64;
 
 /// The most words of the person's [`RunNotes::said_words`] keeps: past it the newest are not added.
 pub const MAX_SAID_WORDS: usize = 2000;
@@ -448,15 +438,9 @@ pub struct RunNotes {
     /// `create_repository`), in order. Filled by the agent before each step from the conversation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub consents: Vec<Consent>,
-    /// The ids of the calls of a consent tool whose question went out as **text** (the screen could
-    /// not draw the form), in order. Written by the tool when it asks. Words answer only such a
-    /// question, and then only with the label of the yes option; a question that went out as a form,
-    /// or one this list does not hold, is answered by its form alone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub text_questions: Vec<String>,
     /// A message of this conversation was sent for an agent that another agent asked
     /// (`adam_a2a_runtime::asked_by_an_agent`). Set by the agent before each step and never unset,
-    /// here or in a task that continues this one: from then on no words are a consent and the
+    /// here or in a task that continues this one: from then on the
     /// consent tools ask nobody, whoever sends the next message (fail closed).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub asked_by_an_agent: bool,
@@ -842,12 +826,7 @@ impl RunNotes {
         use super::named::named_in;
         let typed: Vec<(String, When)> = said
             .iter()
-            .map(|heard| {
-                (
-                    super::named::typed_by_the_person(&heard.text, heard.defaults.as_deref()),
-                    heard.when,
-                )
-            })
+            .map(|heard| (super::named::typed_by_the_person(&heard.text), heard.when))
             .collect();
         let mut changed = self.name_repos(typed.iter().flat_map(|(text, _)| named_in(text, host)));
         let newest: Vec<&str> = match typed.iter().rev().find(|(_, when)| *when == When::Waiting) {
@@ -941,24 +920,6 @@ impl RunNotes {
         let before = self.creating.len();
         self.creating.retain(|c| c.full_name != full_name);
         self.creating.len() != before
-    }
-
-    /// Note that the question of the call `call_id` went out as text; returns whether it was new.
-    /// At most [`MAX_TEXT_QUESTIONS`] are kept, the oldest dropped.
-    pub fn note_text_question(&mut self, call_id: &str) -> bool {
-        if self.text_questions.iter().any(|id| id == call_id) {
-            return false;
-        }
-        self.text_questions.push(call_id.to_owned());
-        if self.text_questions.len() > MAX_TEXT_QUESTIONS {
-            self.text_questions.remove(0);
-        }
-        true
-    }
-
-    /// Whether the question of the call `call_id` went out as text ([`text_questions`](Self::text_questions)).
-    pub fn is_text_question(&self, call_id: &str) -> bool {
-        self.text_questions.iter().any(|id| id == call_id)
     }
 
     /// Whether the person agreed to `subject` when `tool` asked: the latest answer decides.
@@ -1480,7 +1441,6 @@ mod tests {
     fn heard(text: &str, when: When) -> Heard {
         Heard {
             text: text.to_owned(),
-            defaults: Some(Vec::new()),
             when,
         }
     }
@@ -1518,10 +1478,10 @@ mod tests {
             hear(&[heard("see acme/widgets", When::Past)]),
             ["github.com/acme/widgets"]
         );
-        // The ids and the values of a form are the model's.
+        // The ids, the prompts and the labels of a set are the model's.
         assert!(
             hear(&[heard(
-                "The person answered through the interface (form ask-1):\n- acme/widgets: gadgets/cogs",
+                "The person answered your questions (ask-1):\n- repo \"Which?\"\n  chose acme_widgets \"acme/widgets\"",
                 When::Past
             )])
             .is_empty()

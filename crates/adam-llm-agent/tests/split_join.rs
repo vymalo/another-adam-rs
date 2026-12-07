@@ -91,14 +91,14 @@ fn a_pending_wait_round_trips_in_the_head() {
     Arc::make_mut(&mut state.messages).push(Message::user_text("which one?"));
     state.pending_wait = Some(PendingWait::Question(PendingQuestion {
         call_id: "call-7".into(),
-        tool: "ask_user".into(),
+        tool: "questions".into(),
         question: "Which repository?".into(),
         ui: Some(json!([{"type": "text", "text": "Which repository?"}])),
         stream: None,
     }));
     state.pending_calls = vec![ToolCall {
         id: "call-7".into(),
-        name: "ask_user".into(),
+        name: "questions".into(),
         arguments: json!({"question": "Which repository?"}),
         invalid_arguments: None,
         opaque: None,
@@ -205,7 +205,7 @@ fn the_round_trip_is_the_identity_over_every_shape() {
     let waiting = Conversation {
         pending_wait: Some(PendingWait::Question(PendingQuestion {
             call_id: "q".into(),
-            tool: "ask_user".into(),
+            tool: "questions".into(),
             question: "which?".into(),
             ui: None,
             stream: None,

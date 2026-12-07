@@ -1,6 +1,6 @@
 [package]
 name = "adam-ui"
-description = "The screen's UI catalog as model tools for an adam-rs agent: ask with Choices, show components, read the catalog, call the tools of the thread; refetched over thread tools"
+description = "The screen's UI catalog as model tools for an adam-rs agent: ask a question set, show components, read the catalog, call the tools of the thread; refetched over thread tools"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -13,7 +13,7 @@ rust-version.workspace = true
 # again (adam-mcp, rmcp). On by default; an embedded build (adam ADR 0047) turns it off and keeps the
 # screen's tools over the catalog a message carries.
 default = ["thread-tools"]
-thread-tools = ["dep:adam-mcp", "dep:secrecy"]
+thread-tools = ["dep:adam-mcp", "dep:secrecy", "dep:base64"]
 
 [dependencies]
 a2a-lf.workspace = true
@@ -24,8 +24,10 @@ adam-a2a-runtime = { workspace = true }
 adam-llm-agent.workspace = true
 adam-mcp = { workspace = true, optional = true }
 adam-model.workspace = true
+adam-questions.workspace = true
 adam-runtime.workspace = true
 async-trait.workspace = true
+base64 = { workspace = true, optional = true }
 jiff.workspace = true
 jsonschema.workspace = true
 secrecy = { workspace = true, optional = true }
@@ -50,10 +52,6 @@ name = "uploads"
 required-features = ["thread-tools"]
 
 [[test]]
-name = "ask_v5"
-required-features = ["thread-tools"]
-
-[[test]]
 name = "cards"
 required-features = ["thread-tools"]
 
@@ -70,23 +68,11 @@ name = "offer_edges"
 required-features = ["thread-tools"]
 
 [[test]]
-name = "ask_v7"
-required-features = ["thread-tools"]
-
-[[test]]
 name = "plan"
 required-features = ["thread-tools"]
 
 [[test]]
 name = "turn_output"
-required-features = ["thread-tools"]
-
-[[test]]
-name = "ask_answers"
-required-features = ["thread-tools"]
-
-[[test]]
-name = "ask_v8"
 required-features = ["thread-tools"]
 
 [[test]]

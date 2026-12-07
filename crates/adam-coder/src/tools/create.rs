@@ -87,7 +87,6 @@ pub(crate) fn consent_of(arguments: &Value) -> Option<Asked> {
         .unwrap_or(true);
     Some(Asked {
         subject: subject(owner, name, private),
-        yes: yes_label(owner, name),
     })
 }
 
@@ -488,7 +487,6 @@ mod tests {
             consent_of(&json!({"owner": "scratch", "name": "fib"})),
             Some(Asked {
                 subject: "scratch/fib:private".into(),
-                yes: "Create scratch/fib".into(),
             })
         );
         assert_eq!(

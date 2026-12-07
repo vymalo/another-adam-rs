@@ -210,6 +210,7 @@ async fn the_card_is_the_one_the_folder_declares() {
             adam_a2a::UI_CATALOG_EXTENSION,
             adam_a2a::THREAD_TOOLS_EXTENSION,
             adam_a2a::MENTIONS_EXTENSION,
+            adam_a2a::QUESTIONS_EXTENSION,
             adam_a2a::STEER_EXTENSION,
             adam_a2a::STEPS_EXTENSION,
             adam_a2a::TEXT_STREAM_EXTENSION,
@@ -459,7 +460,7 @@ async fn a_chat_folder_answers_in_role_through_a2a() {
     assert_eq!(
         tools,
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -496,7 +497,7 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
     assert_eq!(
         offered,
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -523,7 +524,7 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
     edit_instructions(&narrowed, |t| {
         t.replacen(
             "limits:",
-            "tools: [ask_user, plan_work, plan_check]\nlimits:",
+            "tools: [questions, plan_work, plan_check]\nlimits:",
             1,
         )
     });
@@ -542,7 +543,7 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
         .iter()
         .map(|t| t.name.clone())
         .collect();
-    assert_eq!(offered, ["ask_user", "plan_work", "plan_check"]);
+    assert_eq!(offered, ["questions", "plan_work", "plan_check"]);
     worker.stop().await;
 }
 
@@ -553,14 +554,14 @@ async fn a_folder_agent_without_tools_offers_the_plan_tools() {
 async fn share_text_is_offered_only_when_a_folder_names_it() {
     for (tools, expected) in [
         (
-            "tools: [ask_user, share_text]\nlimits:",
-            vec!["ask_user", "share_text"],
+            "tools: [questions, share_text]\nlimits:",
+            vec!["questions", "share_text"],
         ),
         // `*` is every default tool, which does not include it.
         (
             "tools: \"*\"\nlimits:",
             vec![
-                "ask_user",
+                "questions",
                 "show",
                 "ui_catalog",
                 "plan_work",
@@ -683,16 +684,16 @@ fn worker_parts(model: DynModel) -> WorkerParts<'static> {
     worker(model, McpPolicy::default())
 }
 
-/// `ask_user` is the built-in tool: the run parks as `input-required` with the question, the
+/// `questions` is the built-in tool: the run parks as `input-required` with the question, the
 /// person's answer resumes it, and the model goes on with it.
 #[tokio::test]
-async fn ask_user_parks_the_run_and_the_answer_resumes_it() {
+async fn questions_parks_the_run_and_the_answer_resumes_it() {
     let store = store();
     let mock = Arc::new(MockModel::new());
     mock.push_tool_calls(vec![ToolCall {
         id: "q1".into(),
-        name: "ask_user".into(),
-        arguments: json!({"question": "Which city?"}),
+        name: "questions".into(),
+        arguments: json!({"questions": [{"kind": "text", "prompt": "Which city?"}]}),
         ..Default::default()
     }])
     .push_text("Paris it is.");
@@ -809,7 +810,7 @@ fn def_with_env(folder: &tempfile::TempDir, url: Option<&str>) -> AgentDef {
 }
 
 /// A folder with an `mcp.json` gives the agent the tools of its servers, named `<server>__<tool>`
-/// after `ask_user`; a call by the model reaches the server (with the token from the
+/// after `questions`; a call by the model reaches the server (with the token from the
 /// environment) and its text comes back as the tool's result.
 #[tokio::test]
 async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
@@ -848,7 +849,7 @@ async fn the_servers_of_mcp_json_give_the_agent_their_tools() {
     assert_eq!(
         offered,
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -1034,8 +1035,7 @@ async fn a_screenshot_of_a_files_true_server_reaches_the_a2a_client_as_a_file() 
             (
                 format!(
                     "Shared {name} (67 bytes, image/png). To show it in your answer, write \
-                     ![description]({name}). To use it as the picture of an `ask_user` option, \
-                     pass image {{sha256: \"{hash}\", alt}}. In a `show` block, an `Image` names \
+                     ![description]({name}). To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. In a `show` block, an `Image` names \
                      it: {{component: \"Image\", artifact: \"{hash}\", alt}}."
                 )
                 .as_str(),
@@ -1279,7 +1279,7 @@ async fn a_researcher_searches_a_stateless_mcp_server_and_answers_with_its_sourc
     assert_eq!(
         tools,
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -1645,7 +1645,7 @@ async fn a_local_subagent_of_the_folder_runs_as_a_child_run() {
     assert_eq!(
         offered(0),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -1701,14 +1701,14 @@ async fn files_that_disagree_with_the_code_are_refused_at_assembly() {
 
     let typo = assistant();
     edit_instructions(&typo, |t| {
-        t.replacen("limits:", "tools: [ask_usr]\nlimits:", 1)
+        t.replacen("limits:", "tools: [questio]\nlimits:", 1)
     });
     let error = refuse(typo, "test-model").await;
     assert!(matches!(error, AgentError::Assembly(_)), "{error}");
     assert_eq!(error.to_string(), "assembling the agent");
     let cause = std::error::Error::source(&error).unwrap().to_string();
     assert!(
-        cause.contains("ask_usr") && cause.contains("did you mean `ask_user`"),
+        cause.contains("questio") && cause.contains("did you mean `questions`"),
         "{cause}"
     );
     assert_eq!(exit_code(&error), 78);

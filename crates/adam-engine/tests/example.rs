@@ -241,8 +241,8 @@ impl Session {
 fn ask(question: &str) -> ToolCall {
     ToolCall {
         id: "ask-1".into(),
-        name: "ask_user".into(),
-        arguments: json!({ "question": question }),
+        name: "questions".into(),
+        arguments: json!({"questions": [{"kind": "text", "prompt": question}]}),
         ..Default::default()
     }
 }

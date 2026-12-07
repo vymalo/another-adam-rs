@@ -52,7 +52,7 @@ const TOOLS: [&str; 35] = [
     "merge_pull_request",
     "rename_repository",
     "delete_repository",
-    "ask_user",
+    "questions",
     "show",
     "ui_catalog",
     "plan_work",
@@ -368,7 +368,7 @@ async fn only_the_optional_arguments_are_nullable() {
     );
 }
 
-/// `ask_user`, `request_repository`, `create_repository` and `merge_pull_request` are the coder's
+/// `questions`, `request_repository`, `create_repository` and `merge_pull_request` are the coder's
 /// tools that ask the person, and the redacting wrapper says so too: `adam-assembly` refuses to give
 /// such a tool to a subagent (nobody could answer it).
 #[tokio::test]
@@ -388,7 +388,7 @@ async fn only_the_tools_that_ask_the_person_are_marked_so() {
             "request_repository",
             "create_repository",
             "merge_pull_request",
-            "ask_user"
+            "questions"
         ]
     );
 }

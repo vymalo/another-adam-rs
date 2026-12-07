@@ -3,7 +3,7 @@
 //!
 //! ```mermaid
 //! sequenceDiagram
-//!     participant T as a tool (ask_user, show, ui_catalog)
+//!     participant T as a tool (questions, show, ui_catalog)
 //!     participant R as UiState::resolve
 //!     participant C as CatalogCache
 //!     participant E as thread tools: get_ui_catalog
@@ -80,6 +80,8 @@ pub(crate) enum Resolved {
 /// current one again.
 pub(crate) struct UiState {
     pub(crate) cache: CatalogCache,
+    /// The files the agent uploaded, for the attachments of a question's options.
+    pub(crate) files: Arc<crate::files::FileIndex>,
     /// How to read the catalog again; none in a build without thread tools, which keeps only what a
     /// message carried.
     #[cfg(feature = "thread-tools")]
@@ -120,6 +122,7 @@ impl UiState {
     pub(crate) fn new(client: Arc<ThreadToolsClient>) -> Self {
         Self {
             cache: CatalogCache::new(),
+            files: Arc::default(),
             client: Some(client),
         }
     }
@@ -128,6 +131,7 @@ impl UiState {
     pub(crate) fn without_thread_tools() -> Self {
         Self {
             cache: CatalogCache::new(),
+            files: Arc::default(),
             #[cfg(feature = "thread-tools")]
             client: None,
         }

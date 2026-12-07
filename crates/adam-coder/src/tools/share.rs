@@ -34,7 +34,7 @@
 //!
 //! One line, [`Artifact::shared_line`], the same for every source of a shared file: `Shared
 //! chart.svg (1.2 KiB, image/svg+xml).` and, for an image only, how to use it: inline in the answer
-//! by name (`![description](chart.svg)`), by its SHA-256 as the picture of an `ask_user` option, and
+//! by name (`![description](chart.svg)`), by its SHA-256 as an attachment of a `questions` option, and
 //! by the same SHA-256 in a `show` `Image` block.
 //! The bytes go only into the artifact; they are never in the model's history (the loop records a
 //! tool's `content` and the artifact's size, nothing else).
@@ -100,7 +100,7 @@ struct Shared {
 /// person gets the file in the conversation: an image is drawn, any other file has its name, its
 /// size and a download. Do not paste its contents into your reply, and say in a sentence what it
 /// is. For an image the result gives its sha256: `show` draws it in an `Image` block, and an
-/// `ask_user` option can carry it as its picture. The file may be at most 4 MiB, and a task may
+/// `questions` option can carry it as its picture. The file may be at most 4 MiB, and a task may
 /// share at most 6 MiB in all. Nothing inside `.git`, and nothing that a symlink leads out of the
 /// worktree to, can be shared. Share a file again after you change it. Example: {"path":
 /// "out/latency.svg", "name": "Latency by release"}.

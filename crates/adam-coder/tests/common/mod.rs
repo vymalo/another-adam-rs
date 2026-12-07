@@ -10,7 +10,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use a2a::{Message as A2aMessage, Part, Role};
-use adam_a2a::A2UI_MEDIA_TYPE;
 use adam_a2a_runtime::vymalo_inbound;
 use adam_coder::{CoderSettings, Redactor, ToolEnv};
 use adam_model::ToolCall;
@@ -97,23 +96,36 @@ pub fn message_for_asked_told(n: u32, said: &[&str], text: &str) -> Inbound {
     vymalo_inbound(&message).expect("text reads as text")
 }
 
-/// The person answers the form drawn on `surface`: the answer as the A2A layer writes it.
-pub fn form_answer(surface: &str, answers: Value, note: Option<&str>) -> Inbound {
-    let mut context = json!({ "answers": answers });
-    if let Some(note) = note {
-        context["note"] = json!(note);
-    }
-    let action = json!({
-        "name": "answer", "surfaceId": surface, "sourceComponentId": "root",
-        "timestamp": "2026-10-11T10:00:00Z", "context": context,
-    });
-    let mut part = Part::data(json!([{ "version": "1.0", "action": action }]))
-        .with_media_type(A2UI_MEDIA_TYPE);
-    part.metadata = Some(HashMap::from([(
-        "mimeType".to_owned(),
-        json!(A2UI_MEDIA_TYPE),
-    )]));
-    let message = A2aMessage::new(Role::User, vec![part]);
+/// The person answers the set `ask` (`ask-<call id>`): the answer as a client sends it, a text part
+/// and a data part of `application/vnd.vymalo.questions-answer+json`, read by the A2A layer itself.
+/// `answers` is a list of `{id, values, other?, text?}` (`values` the ids of the options picked,
+/// `text` the written answer of a text question); `note` is the person's note on the first one.
+pub fn form_answer(ask: &str, answers: Value, note: Option<&str>) -> Inbound {
+    let entries: Vec<Value> = answers
+        .as_array()
+        .expect("a list of answers")
+        .iter()
+        .enumerate()
+        .map(|(n, answer)| {
+            let mut entry = json!({ "id": answer["id"] });
+            if let Some(values) = answer["values"].as_array().filter(|v| !v.is_empty()) {
+                entry["choices"] = json!(values);
+            }
+            if let Some(other) = answer.get("other") {
+                entry["other"] = other.clone();
+            }
+            if let Some(text) = answer.get("text") {
+                entry["value"] = text.clone();
+            }
+            if let (0, Some(note)) = (n, note) {
+                entry["description"] = json!(note);
+            }
+            entry
+        })
+        .collect();
+    let part = Part::data(json!({ "askId": ask, "answers": entries }))
+        .with_media_type(adam_a2a::QUESTIONS_ANSWER_MEDIA_TYPE);
+    let message = A2aMessage::new(Role::User, vec![Part::text("(the answer)"), part]);
     vymalo_inbound(&message).expect("an answer reads as text")
 }
 

@@ -1,6 +1,5 @@
 # tool	bytes	tokens(chars/4)
 apply_patch	1182	295
-ask_user	10026	2506
 commit_and_push	1667	416
 create_repository	1513	378
 delete_repository	870	217
@@ -17,8 +16,9 @@ open_pull_request	1360	340
 plan_add	701	175
 plan_check	966	241
 plan_work	1213	303
-prepare_workspace	1451	362
-publish_scratch	2098	524
+prepare_workspace	1463	365
+publish_scratch	2110	527
+questions	4243	1060
 read_file	1333	333
 read_files	1332	333
 read_output	936	234
@@ -29,8 +29,8 @@ run	2212	553
 run_checks	2950	737
 run_command	2000	500
 search_files	1380	345
-share_file	1842	460
-show	1551	387
+share_file	1843	460
+show	1529	382
 start_command	2224	556
 start_scratch	1245	311
 stop_command	666	166

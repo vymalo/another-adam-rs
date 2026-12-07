@@ -316,7 +316,7 @@ fn judge_checks(
     }
 }
 
-/// The arguments of `ask_user` for the form that asks whether to merge: the words are the tool's,
+/// The arguments of `questions` for the form that asks whether to merge: the words are the tool's,
 /// from what the host said, and the one question's id says what a yes is a yes to
 /// ([`merge_question`]).
 fn merge_form(
@@ -362,17 +362,16 @@ fn merge_form(
     why.push(' ');
     why.push_str(&one_line(&status.url));
     json!({
-        "question": lead,
         "title": "Merge a pull request",
-        "description": why,
-        "choices": [{
+        "questions": [{
             "id": id,
-            "question": lead,
+            "kind": "single",
+            "prompt": lead,
+            "description": why,
             "options": [
-                {"value": MERGE, "label": "Merge it"},
-                {"value": NOT_NOW, "label": "Not now"},
+                {"id": MERGE, "label": "Merge it"},
+                {"id": NOT_NOW, "label": "Not now"},
             ],
-            "multiple": false,
         }],
     })
 }

@@ -34,7 +34,7 @@ fn the_catalog_is_read_beside_anything_and_show_keeps_its_order() {
 
 #[test]
 fn asking_and_the_plan_run_alone() {
-    for name in ["ask_user", "plan_work", "plan_check", "plan_add"] {
+    for name in ["questions", "plan_work", "plan_check", "plan_add"] {
         assert_eq!(access(name), ToolAccess::Alone, "{name}");
     }
 }

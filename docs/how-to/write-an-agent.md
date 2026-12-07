@@ -20,8 +20,9 @@ Your name is Chat.
 In one sentence: I talk things through with you.
 
 Answer in short, plain sentences. If you cannot answer without something from the person, ask for
-exactly that with `ask_user`. When the answer is one of a few options, pass `choices` (a title, a
-description of why you ask, options with a label and a description) and never list the options in your reply.
+exactly that with `questions`. Ask everything in one call, and when the answer is one of a few options, give
+them as options (a short prompt, the detail in a description, a label and a description for each option, one
+marked recommended) and never list the options in your reply.
 ```
 
 Serve it:
@@ -90,7 +91,7 @@ Rules worth knowing:
 * **A subagent of Adam shares its root run's workspace**: `crates/adam-coder/agent/subagents/` has two read-only ones
   (`explorer`, `reviewer`) that read the worktree the calling run prepared.
 * **The agent already has** these tools, whatever its `tools:` says:
-  * `ask_user`, `show` and `ui_catalog` (the person's screen).
+  * `questions`, `show` and `ui_catalog` (the person's screen).
   * `plan_work`, `plan_check` and `plan_add`: a plan is a checklist the person sees. Tell the agent in its instructions
     when to plan, for example for work of three or more steps. With a `tools:` list, name `plan_*` to keep them.
   * The tools of its MCP servers (`<server>__<tool>`), and one `load__group__<server>` per MCP server with a `when`. The
@@ -142,12 +143,12 @@ use adam::prelude::*;
 
 /// Ask the person who gave you the task a question and wait for the answer.
 #[tool]
-pub async fn ask_user(
+pub async fn ask_name(
     /// What you need to know
     question: String,
 ) -> Result<ToolOutput, ToolError> { /* ... */ }
 
-let tools = tools![AskUser];
+let tools = tools![AskName];
 ```
 
 The doc comment is the tool's description for the model. Parameter doc comments are the property descriptions. The
@@ -176,6 +177,6 @@ completion rule). The full contract: [Agent files and `#[tool]`](https://github.
 | Formats, validation, skills, subagents, MCP, dev reload | [Agent files](../reference/agent-files.md) |
 | What a binary does with a folder | [`bin/adam-agent`](../../bin/adam-agent/README.md) |
 | Every variable | [Environment](../reference/environment.md) |
-| The screen's tools (`ask_user` with `choices`: a title, why, typed questions, pictures; `show`) | [`adam-ui`](../../crates/adam-ui/README.md) |
+| The screen's tools (`questions`: a set of up to 8 questions of six kinds, one step each; `show`) | [`adam-ui`](../../crates/adam-ui/README.md) |
 | Deploying a folder agent | [Deploy the coder](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/how-to/deploy-the-coder.md#a-folder-agent-instead-of-the-coder) |
 | For an AI assistant working on this | the `adam-agent-folder` skill |

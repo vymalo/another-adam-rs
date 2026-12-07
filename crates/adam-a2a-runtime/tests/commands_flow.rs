@@ -11,9 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, Role, Task, TaskState};
-use adam_a2a::{
-    A2UI_MEDIA_TYPE, BackendError, COMMANDS_EXTENSION, Caller, STEER_EXTENSION, TaskBackend,
-};
+use adam_a2a::{BackendError, COMMANDS_EXTENSION, Caller, STEER_EXTENSION, TaskBackend};
 use adam_a2a_runtime::{Commands, RuntimeTaskBackend, vymalo_inbound};
 use adam_core::{DynStore, MemoryStore, RunId};
 use adam_llm_agent::{LlmAgent, Tool, ToolCtx, ToolError, ToolOutput};
@@ -41,7 +39,7 @@ struct Ask;
 impl Tool for Ask {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
-            name: "ask_user".into(),
+            name: "questions".into(),
             description: "ask".into(),
             parameters: json!({"type": "object", "properties": {}}),
         }
@@ -147,7 +145,7 @@ impl Rig {
 
     /// The task is asking "Which database?".
     async fn asking(&self, who: &Caller) -> Task {
-        self.call("ask_user");
+        self.call("questions");
         let task = self
             .backend
             .submit(
@@ -173,16 +171,8 @@ fn alice() -> Caller {
 }
 
 fn answer_action() -> Part {
-    let mut part = Part::data(json!([{"version": "1.0", "action": {
-        "name": "answer", "surfaceId": "ask-1", "sourceComponentId": "root",
-        "timestamp": "2026-10-01T10:00:00Z",
-        "context": {"answers": [{"id": "db", "values": ["pg"]}]}}}]))
-    .with_media_type(A2UI_MEDIA_TYPE);
-    part.metadata = Some(HashMap::from([(
-        "mimeType".to_owned(),
-        json!(A2UI_MEDIA_TYPE),
-    )]));
-    part
+    Part::data(json!({"askId": "ask-1", "answers": [{"id": "db", "choices": ["pg"]}]}))
+        .with_media_type(adam_a2a::QUESTIONS_ANSWER_MEDIA_TYPE)
 }
 
 fn tool_result_after_ask(model: &MockModel) -> String {
@@ -307,10 +297,6 @@ async fn a_message_that_answers_a_form_is_not_read_as_a_command() {
     let read = tool_result_after_ask(&rig.model);
     assert!(read.contains("/echo sneaky"), "{read}");
     assert!(!read.contains("[sneaky]"), "{read}");
-    assert!(
-        read.contains("The person answered through the interface"),
-        "{read}"
-    );
 }
 
 /// A command named in the metadata beside a form's answer is refused, and nothing is stored.
@@ -336,7 +322,7 @@ async fn a_command_in_the_metadata_of_a_form_answer_is_invalid_params() {
         .await
         .unwrap_err();
     assert!(
-        matches!(&err, BackendError::InvalidParams(m) if m.contains("answers a form")),
+        matches!(&err, BackendError::InvalidParams(m) if m.contains("answers questions")),
         "{err:?}"
     );
     assert_eq!(rig.run_state(&task).await, before);

@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.24.0](https://github.com/vymalo/another-adam-rs/compare/v0.23.1...v0.24.0) (2026-12-07)
+
+
+### ⚠ BREAKING CHANGES
+
+* **ui:** the ask_user tool is removed with no dormant path. Agents and clients ask and answer with `questions` and the questions/v1 data parts; a parked run that waits on an A2UI form of an earlier build is not answered by a form action any more.
+
+### Features
+
+* **otel:** the store's pool numbers as instruments, labelled by a typed pool set (ANR-1536) ([#853](https://github.com/vymalo/another-adam-rs/issues/853)) ([356ddd5](https://github.com/vymalo/another-adam-rs/commit/356ddd58ad5a093bf4b003fde8b9fc016f554ebe))
+* **questions:** the adam-questions crate, the types and checks of a step-by-step question set ([#852](https://github.com/vymalo/another-adam-rs/issues/852)) ([387e233](https://github.com/vymalo/another-adam-rs/commit/387e233d086e6f9d04215dfeb1d639ee00d3b0b9))
+* **sessions:** a session's reasoningEffort, sent and refused against the alias's levels (ANR-1529) ([#855](https://github.com/vymalo/another-adam-rs/issues/855)) ([42b1f2a](https://github.com/vymalo/another-adam-rs/commit/42b1f2a01a623107be1a19be3a50c7f1fa516822))
+* **sessions:** a session's temperature, within the range its alias declares (ANR-1530) ([#859](https://github.com/vymalo/another-adam-rs/issues/859)) ([b58c22f](https://github.com/vymalo/another-adam-rs/commit/b58c22feb7c4d890cb58fee6d4eb258ae9553645))
+* **ui:** the questions tool asks a step-by-step set, and ask_user is gone ([#858](https://github.com/vymalo/another-adam-rs/issues/858)) ([9a78e28](https://github.com/vymalo/another-adam-rs/commit/9a78e2853b7c6e9023b65f8cffa9a84b95fa49c6))
+
+
+### Documentation
+
+* **reference:** the wire, standard for every caller and signed for first-party callers ([#857](https://github.com/vymalo/another-adam-rs/issues/857)) ([95a9ccd](https://github.com/vymalo/another-adam-rs/commit/95a9ccd7ea85e7ea7523d22c95f611a83cd2f393))
+
+
+### Build System
+
+* move Node to 26 ([#856](https://github.com/vymalo/another-adam-rs/issues/856)) ([82a638f](https://github.com/vymalo/another-adam-rs/commit/82a638fed580fc8c07e59a7b60fa2b2b7d441296))
+
+
+### Chores
+
+* **deploy:** bump coder to sha-356ddd5 ([04ab032](https://github.com/vymalo/another-adam-rs/commit/04ab032e366612edd43d7d2f7275911f30c4c3cd))
+* **deploy:** bump coder to sha-387e233 ([8345065](https://github.com/vymalo/another-adam-rs/commit/8345065f969b0c519486fd249d4d66ccfe38533e))
+* **deploy:** bump coder to sha-41ae16c ([4307c51](https://github.com/vymalo/another-adam-rs/commit/4307c5176bc28c20c0eb08fd761f19f92426ded8))
+* **deploy:** bump coder to sha-526a386 ([885b220](https://github.com/vymalo/another-adam-rs/commit/885b2200f36c51dd95fdada8ad535a699b8dd237))
+* **deploy:** bump coder to sha-82a638f ([1727de7](https://github.com/vymalo/another-adam-rs/commit/1727de7bbbe1696d124bfbc712e87ef4f4a3c7d7))
+
 ## [0.23.1](https://github.com/vymalo/another-adam-rs/compare/v0.23.0...v0.23.1) (2026-12-06)
 
 

@@ -705,8 +705,7 @@ async fn the_files_of_a_server_with_files_true_are_artifacts_of_the_run() {
             (
                 format!(
                     "Shared {name} (67 bytes, image/png). To show it in your answer, write \
-                     ![description]({name}). To use it as the picture of an `ask_user` option, \
-                     pass image {{sha256: \"{hash}\", alt}}. In a `show` block, an `Image` names \
+                     ![description]({name}). To attach it to an option of a `questions` question, pass attachments [{{sha256: \"{hash}\"}}]. In a `show` block, an `Image` names \
                      it: {{component: \"Image\", artifact: \"{hash}\", alt}}."
                 ),
                 false

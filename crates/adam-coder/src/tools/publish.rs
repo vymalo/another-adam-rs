@@ -453,7 +453,7 @@ async fn open_in(
         return Ok(ToolOutput::error(format!(
             "Refusing to open a pull request: {why}. Fix the problem, then re-run the checks \
              after your last change and push again. Only if the user has explicitly accepted a \
-             pull request without verified checks (ask with ask_user if unsure), call again \
+             pull request without verified checks (ask with the `questions` tool if unsure), call again \
              with accept_red_checks: true."
         )));
     }
@@ -472,7 +472,7 @@ async fn open_in(
                      started (someone pushed to it), and adding this run's commits would overwrite \
                      that. Nothing was changed on {line}; this run's commits are safe on {}. Do not \
                      retry and do not push anywhere else: tell the person what happened and ask how \
-                     to go on with ask_user.",
+                     to go on with the `questions` tool.",
                     wt.local_branch()
                 ))),
                 e => Err(env.delivery_error(ctx, &e).await),

@@ -89,7 +89,7 @@ let engine = Engine::builder(store, agent, model, "m").max_access_tier(AccessTie
   the served agents): a higher one works under it.
 * **The agent keeps to it**, in code: every agent of the engine, subagents included, carries an
   [`AccessTierSource`](../adam-assembly/README.md), and a call to a tool above the tier is refused with the reason as its
-  result and never runs. A host's own tools count by name: `read_file`, `list_files`, `ask_user`... need `plan`;
+  result and never runs. A host's own tools count by name: `read_file`, `list_files`, `questions`... need `plan`;
   `write_file`, `edit_file`, `apply_patch` need `edits`; a tool of an MCP server (`<server>__<tool>`) is `plan` when its
   name starts with `get_`, `list_`, `search_`, `read_`..., and anything else needs `auto`: an unknown tool is never offered
   to a person who asked only for a plan. The tier limits what the model does through its tools; it does not confine a

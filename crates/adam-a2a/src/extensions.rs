@@ -1,6 +1,6 @@
 //! The A2A extensions an agent that draws on a screen declares: the URIs, and the card entries.
 //!
-//! Nineteen extensions, each optional (a client that does not know one ignores it), detected by the
+//! Twenty extensions, each optional (a client that does not know one ignores it), detected by the
 //! client from the card it reads, and removable without breaking plain A2A:
 //!
 //! | Extension | URI | What it is |
@@ -11,6 +11,7 @@
 //! | `steps/v1` | [`STEPS_EXTENSION`] | the agent reports its tool calls and its sub-agents' work as nested steps, to a client whose request activated it |
 //! | `text-stream/v1` | [`TEXT_STREAM_EXTENSION`] | the agent sends its reply as the model writes it (chunks, transient) and says the whole text once, to a client whose request activated it |
 //! | `mentions/v1` | [`MENTIONS_EXTENSION`] | the agent reads the agents a person mentioned in a message, and asks them (with the tool `ask_agent` of `thread-tools/v1`) |
+//! | `questions/v1` | [`QUESTIONS_EXTENSION`] | the agent asks the person a set of questions (a data part of [`QUESTIONS_MEDIA_TYPE`]) and reads the answer (a data part of [`QUESTIONS_ANSWER_MEDIA_TYPE`]); the card has no `params` |
 //! | `steer/v1` | [`STEER_EXTENSION`] | a message that names a running task and activates the extension is added to that task's input, and the agent reads it at its next step |
 //! | `build/v1` | [`BUILD_EXTENSION`] | the card says which build of the agent answers (`revision`) and which agent files it runs (`folderDigest`); nothing to activate |
 //! | `usage/v1` | [`USAGE_EXTENSION`] | the agent reports the tokens of each model call, to a client whose request activated it, and writes a task's totals on the task when it ends or waits |
@@ -74,6 +75,20 @@ pub const TEXT_STREAM_KIND_REASONING: &str = "reasoning";
 /// The URI of the `mentions/v1` extension: a message carries the agents the person mentioned in it
 /// (`agentId`, label, position in the text), in the metadata under this URI.
 pub const MENTIONS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/mentions/v1";
+
+/// The URI of the `questions/v1` extension: the agent asks the person a **question set** (one to
+/// eight questions, each of a fixed kind) with a data part of [`QUESTIONS_MEDIA_TYPE`] on an
+/// `input-required` status, and reads the answer as a data part of [`QUESTIONS_ANSWER_MEDIA_TYPE`].
+/// The card has no `params`: version 1 fixes the limits. The contract is the orchestration layer's
+/// (`docs/api/questions-v1.md` of `vymalo/another-agentic-system`); the types and the checks are the
+/// crate `adam-questions`.
+pub const QUESTIONS_EXTENSION: &str = "https://agents.vymalo.com/a2a/extensions/questions/v1";
+
+/// The media type of the data part that holds a question set (`questions/v1`).
+pub const QUESTIONS_MEDIA_TYPE: &str = "application/vnd.vymalo.questions+json";
+
+/// The media type of the data part that holds the answer to a question set (`questions/v1`).
+pub const QUESTIONS_ANSWER_MEDIA_TYPE: &str = "application/vnd.vymalo.questions-answer+json";
 
 /// The URI of the `steer/v1` extension: a message that names a `submitted` or `working` task and
 /// activates this extension is added to that task's input, and the agent reads it at its next step.
@@ -728,6 +743,16 @@ impl ExtensionConfig {
         extension
     }
 
+    /// The `questions/v1` extension: the agent asks the person a question set and reads the answer
+    /// as data. Optional, no parameters (version 1 fixes the limits).
+    pub fn questions() -> Self {
+        let mut extension = Self::new(QUESTIONS_EXTENSION);
+        extension.description = Some(
+            "Asks the person a set of questions, one step each, and reads the answers.".into(),
+        );
+        extension
+    }
+
     /// The `promotion/v1` extension, for the card of a delegate that judges a promotion pass (ADR
     /// 0096). No `params`; optional, and not declared by the shipped agents.
     pub fn promotion() -> Self {
@@ -889,6 +914,19 @@ mod tests {
             STEER_EXTENSION,
             "https://agents.vymalo.com/a2a/extensions/steer/v1"
         );
+        assert_eq!(
+            QUESTIONS_EXTENSION,
+            "https://agents.vymalo.com/a2a/extensions/questions/v1"
+        );
+        assert_eq!(
+            QUESTIONS_MEDIA_TYPE,
+            "application/vnd.vymalo.questions+json"
+        );
+        assert_eq!(
+            QUESTIONS_ANSWER_MEDIA_TYPE,
+            "application/vnd.vymalo.questions-answer+json"
+        );
+        assert_eq!(ExtensionConfig::questions().uri, QUESTIONS_EXTENSION);
         assert_eq!(
             BUILD_EXTENSION,
             "https://agents.vymalo.com/a2a/extensions/build/v1"

@@ -133,7 +133,7 @@ async fn show_is_described_with_the_components_of_the_screen_it_draws_on() {
     assert!(show.contains("\n- Cards: "), "{show}");
     // A form is not for `show`, whatever the catalog says of it.
     assert!(
-        show.contains("\n- Choices: a form of questions: not for `show`, ask with `ask_user`"),
+        show.contains("\n- Choices: a form of questions: not for `show`, ask with `questions`"),
         "{show}"
     );
     assert!(show.contains("`ui_catalog`"), "{show}");
@@ -145,7 +145,7 @@ async fn show_is_described_with_the_components_of_the_screen_it_draws_on() {
     assert_eq!(
         specs.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -163,8 +163,8 @@ async fn show_is_described_with_the_components_of_the_screen_it_draws_on() {
         description(&plain, "ui_catalog")
     );
     assert_eq!(
-        description(&specs, "ask_user"),
-        description(&plain, "ask_user")
+        description(&specs, "questions"),
+        description(&plain, "questions")
     );
 }
 
@@ -244,7 +244,7 @@ async fn a_choices_block_is_refused_because_a_form_drawn_by_show_would_be_dead()
     );
     assert!(refused.content.contains("dead form"), "{}", refused.content);
     assert!(
-        refused.content.contains("`ask_user`"),
+        refused.content.contains("`questions`"),
         "{}",
         refused.content
     );

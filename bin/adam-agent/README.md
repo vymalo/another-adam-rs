@@ -22,7 +22,7 @@ It is the one binary over [`adam-service`](../../crates/adam-service/README.md),
 process (the store, the roles, the notifications, the exit codes) is the same code. What is different is the agent: the
 `coder` profile ([`adam-coder`](../../crates/adam-coder/README.md)) has an embedded one and nine tools of its own
 written in Rust (a worktree, its files, checks, a pull request); the `chat` profile has **none of its own**, and the
-only tools it brings are the person's screen and a plan: `ask_user`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`
+only tools it brings are the person's screen and a plan: `questions`, `show`, `ui_catalog`, `plan_work`, `plan_check` and `plan_add`
 ([`adam-ui`](../../crates/adam-ui/README.md)). Everything else an agent can do comes from its folder.
 
 ## Profiles
@@ -94,7 +94,7 @@ works against a *stateless* server too (`POST /mcp` answered with JSON, no `Mcp-
   part with `mediaType` and `filename`), named after the tool and a hash of its bytes (`browser_screenshot-3fa2c19b.png`:
   two screenshots never share a name), and the model reads
   one line,
-  `Shared browser_screenshot-3fa2c19b.png (84.0 KiB, image/png). To show it in your answer, write ![description](browser_screenshot-3fa2c19b.png).` and, for an image, how to use it by its SHA-256 as the picture of an `ask_user` option and in a `show` `Image` block.
+  `Shared browser_screenshot-3fa2c19b.png (84.0 KiB, image/png). To show it in your answer, write ![description](browser_screenshot-3fa2c19b.png).` and, for an image, how to use it by its SHA-256 as an attachment of a `questions` option and in a `show` `Image` block.
   A file is at most 4 MiB and a run shares at
   most 6 MiB; a subagent's files stay on the subagent's run. Without the key a file is described in a line and
   no byte of it is kept. [ADR 0033](https://github.com/vymalo/another-adam-rs/blob/1b32453f42d2c7533e081e600c58c1461055b2d3/docs/decisions/0033-files-from-mcp-results-are-shared-files.md),
@@ -142,7 +142,7 @@ sequenceDiagram
   M->>S: serve(Config, shutdown)
   S->>F: load(ADAM_AGENT_DIR), log `agent files`
   alt a role that runs workers
-    S->>A: connect_mcp(policy), bind(ask_user, show, ui_catalog, plan_*) and the thread-tools source, model(client, alias)
+    S->>A: connect_mcp(policy), bind(questions, show, ui_catalog, plan_*) and the thread-tools source, model(client, alias)
     A-->>S: Agents { the whole agent }
   else control plane
     S->>A: the start-only half (name and init)

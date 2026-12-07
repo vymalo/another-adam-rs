@@ -231,16 +231,15 @@ send_message() {
   send_parts "$1" "$(jq -cn --arg text "$2" '[{text: $text}]')" "${3:-}"
 }
 
-# send_form_answer <n> <surface> <value> <task>: the person picks <value> for the question `consent`
-# of the form drawn on <surface> (`ask-<call id>`), as a screen sends it: one A2UI `answer` action. A
-# typed `no` is never a no (crates/adam-coder/src/tools/consent.rs), so a refusal goes through the form.
+# send_form_answer <n> <ask id> <value> <task>: the person picks <value> for the question `consent` of the
+# set <ask id> (`ask-<call id>`), as a screen sends it: a text part and a data part of
+# `application/vnd.vymalo.questions-answer+json`. A typed `no` is never a no
+# (crates/adam-coder/src/tools/consent.rs), so a refusal goes through the set.
 send_form_answer() {
-  send_parts "$1" "$(jq -cn --arg surface "$2" --arg value "$3" --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '[{
-    data: [{version: "1.0", action: {
-      name: "answer", surfaceId: $surface, sourceComponentId: "root", timestamp: $ts,
-      context: {answers: [{id: "consent", values: [$value]}]}}}],
-    mediaType: "application/a2ui+json",
-    metadata: {mimeType: "application/a2ui+json"}}]')" "$4"
+  send_parts "$1" "$(jq -cn --arg ask "$2" --arg value "$3" '[
+    {text: "(the answer)"},
+    {data: {askId: $ask, answers: [{id: "consent", choices: [$value]}]},
+     mediaType: "application/vnd.vymalo.questions-answer+json"}]')" "$4"
 }
 
 send_parts() {
@@ -316,7 +315,7 @@ if [ "$scenario" = scratch ]; then
   # request, and git-server has not even been asked for the repository.
   state=$(state_of "$events")
   if [ "$state" = TASK_STATE_INPUT_REQUIRED ]; then ok "the task waits for the person (TASK_STATE_INPUT_REQUIRED)"; else bad "the task is '${state:-none}', want TASK_STATE_INPUT_REQUIRED"; fi
-  jq -r '.. | .text? // empty' "$events" > "$tmp/lines-1.txt" 2>/dev/null || : > "$tmp/lines-1.txt"
+  jq -r '.. | (.text?, .intro?) | select(type == "string")' "$events" > "$tmp/lines-1.txt" 2>/dev/null || : > "$tmp/lines-1.txt"
   if grep -q 'which repository should I publish it to' "$tmp/lines-1.txt"; then ok "the coder asks which repository to publish it to"; else bad "the stream has no question about where to publish"; fi
   # The lines of the first steps (`wrote fib.sh (fib)`) are progress, which is not kept: the stream
   # attaches to it after the task is made, and the first tool calls can be done before it does.
@@ -350,20 +349,15 @@ if [ "$scenario" = create-repo ]; then
     send_message 2 "Create scratch/$name and put it there" "$task_id"
     state=$(state_of "$tmp/events-2.jsonl")
     if [ "$state" = TASK_STATE_INPUT_REQUIRED ]; then ok "the task waits again, on the question about creating the repository"; else bad "after the request the task is '${state:-none}', want TASK_STATE_INPUT_REQUIRED"; fi
-    jq -r '.. | .text? // empty' "$tmp/events-2.jsonl" > "$tmp/lines-2.txt" 2>/dev/null || : > "$tmp/lines-2.txt"
+    jq -r '.. | (.text?, .intro?) | select(type == "string")' "$tmp/events-2.jsonl" > "$tmp/lines-2.txt" 2>/dev/null || : > "$tmp/lines-2.txt"
     if grep -q "May I create the repository scratch/$name on .*It will be private and empty" "$tmp/lines-2.txt"; then ok "the question names the repository and says it will be private and empty"; else bad "the stream has no question about creating scratch/$name"; fi
     if grep -q "Create scratch/$name" "$tmp/lines-2.txt"; then ok "the question offers the yes and the no"; else bad "the question does not offer 'Create scratch/$name'"; fi
     made=$(creations)
     if [ "$made" = 0 ]; then ok "nothing was created while the person had not answered"; else bad "mock-github saw $made repository creation(s) before the person answered"; fi
     known=$(listed "$name.git")
     if [ "$known" = 0 ]; then ok "git-server has not heard of $repo_path yet"; else bad "git-server knows $repo_path before it was created ($known)"; fi
-    # 3. The answer: a yes in the words of the yes option (the question went out as text, and a bare
-    # `yes` answers nothing), a no on the form the tool's call drew (cr-call-5).
-    if [ "$answer" = yes ]; then
-      send_message 3 "Create scratch/$name" "$task_id"
-    else
-      send_form_answer 3 ask-cr-call-5 no "$task_id"
-    fi
+    # 3. The answer, picked in the set the tool's call asked (cr-call-5): words never grant.
+    send_form_answer 3 ask-cr-call-5 "$answer" "$task_id"
     events=$tmp/events-3.jsonl
     every_event=$tmp/events-all.jsonl
     cat "$tmp/events-1.jsonl" "$tmp/events-2.jsonl" "$tmp/events-3.jsonl" > "$every_event"
@@ -371,7 +365,7 @@ if [ "$scenario" = create-repo ]; then
     if [ "$answer" = no ]; then
       state=$(state_of "$events")
       if [ "$state" = TASK_STATE_INPUT_REQUIRED ]; then ok "the task waits again: nothing was created (TASK_STATE_INPUT_REQUIRED)"; else bad "after the no the task is '${state:-none}', want TASK_STATE_INPUT_REQUIRED"; fi
-      jq -r '.. | .text? // empty' "$events" > "$tmp/lines-3.txt" 2>/dev/null || : > "$tmp/lines-3.txt"
+      jq -r '.. | (.text?, .intro?) | select(type == "string")' "$events" > "$tmp/lines-3.txt" 2>/dev/null || : > "$tmp/lines-3.txt"
       if grep -q 'I did not create the repository' "$tmp/lines-3.txt"; then ok "the coder says it did not create the repository"; else bad "the coder does not say it did not create the repository"; fi
       if [ "$made" = 0 ]; then ok "mock-github never saw a repository creation"; else bad "mock-github saw $made repository creation(s) after the no"; fi
       known=$(listed "$name.git")
@@ -398,7 +392,7 @@ if [ "$scenario" = second-repo ]; then
   # question the tool wrote (it names the repository), and nothing about the library was fetched.
   state=$(state_of "$events")
   if [ "$state" = TASK_STATE_INPUT_REQUIRED ]; then ok "the task waits for the person (TASK_STATE_INPUT_REQUIRED)"; else bad "the task is '${state:-none}', want TASK_STATE_INPUT_REQUIRED"; fi
-  jq -r '.. | .text? // empty' "$events" > "$tmp/lines-1.txt" 2>/dev/null || : > "$tmp/lines-1.txt"
+  jq -r '.. | (.text?, .intro?) | select(type == "string")' "$events" > "$tmp/lines-1.txt" 2>/dev/null || : > "$tmp/lines-1.txt"
   if grep -q 'May I add the repository local/library' "$tmp/lines-1.txt"; then ok "the coder asks whether it may add local/library"; else bad "the stream has no question about adding local/library"; fi
   if grep -q 'The agent says why: "the shared greeting lives in greeting.txt there"' "$tmp/lines-1.txt"; then ok "the question quotes the reason"; else bad "the question does not quote the reason"; fi
   if grep -q 'Yes, add local/library' "$tmp/lines-1.txt"; then ok "the question offers the yes and the no"; else bad "the question does not offer 'Yes, add local/library'"; fi
@@ -417,12 +411,8 @@ if [ "$scenario" = second-repo ]; then
   if [ -z "$task_id" ]; then
     bad "the stream does not say which task it is"
   else
-    # A yes in the words of the yes option, a no on the form request_repository's call drew (sr-call-2).
-    if [ "$answer" = yes ]; then
-      send_message 2 "Yes, add local/library" "$task_id"
-    else
-      send_form_answer 2 ask-sr-call-2 no "$task_id"
-    fi
+    # The answer, picked in the set request_repository's call asked (sr-call-2): words never grant.
+    send_form_answer 2 ask-sr-call-2 "$answer" "$task_id"
     events=$tmp/events-2.jsonl
     every_event=$tmp/events-all.jsonl
     cat "$tmp/events-1.jsonl" "$tmp/events-2.jsonl" > "$every_event"
@@ -432,7 +422,7 @@ if [ "$scenario" = second-repo ]; then
     # Nothing of the library was ever fetched, no pull request was opened, and the coder says so and waits.
     state=$(state_of "$events")
     if [ "$state" = TASK_STATE_INPUT_REQUIRED ]; then ok "the task waits again: the coder could not use the library (TASK_STATE_INPUT_REQUIRED)"; else bad "after the no the task is '${state:-none}', want TASK_STATE_INPUT_REQUIRED"; fi
-    jq -r '.. | .text? // empty' "$events" > "$tmp/lines-2.txt" 2>/dev/null || : > "$tmp/lines-2.txt"
+    jq -r '.. | (.text?, .intro?) | select(type == "string")' "$events" > "$tmp/lines-2.txt" 2>/dev/null || : > "$tmp/lines-2.txt"
     if grep -q 'I could not add the library repository' "$tmp/lines-2.txt"; then ok "the coder tells the person it could not add the library"; else bad "the coder does not say it could not add the library"; fi
     if [ "$library_before" = '?' ]; then
       echo "skip git-server's log is not readable here: not checking that local/library was never fetched"
@@ -490,7 +480,7 @@ if [ "$order" = true ]; then ok "the chunks came before the end of the task"; el
 # A client that did not activate `steps/v1` reads a tool's progress as lines of text.
 if [ "$scenario" = files ] || [ "$scratchlike" = 1 ]; then
   lines=$tmp/lines.txt
-  jq -r '.. | .text? // empty' "$every_event" > "$lines" 2>/dev/null || : > "$lines"
+  jq -r '.. | (.text?, .intro?) | select(type == "string")' "$every_event" > "$lines" 2>/dev/null || : > "$lines"
   if [ "$scenario" = files ]; then
     if grep -qx "read README.md ($slot)" "$lines"; then ok "the coder read README.md itself"; else bad "no 'read README.md ($slot)' line in the stream"; fi
     if grep -qx "wrote hello.txt ($slot)" "$lines"; then ok "the coder wrote hello.txt itself"; else bad "no 'wrote hello.txt ($slot)' line in the stream"; fi

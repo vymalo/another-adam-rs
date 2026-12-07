@@ -5,14 +5,11 @@
 //! fake endpoint of `adam-mcp-testkit`.
 #![allow(clippy::unwrap_used, clippy::expect_used)] // integration tests assert by unwrapping
 
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use a2a::{Message, Part, PartContent, Role, Task, TaskState};
-use adam_a2a::{
-    A2UI_MEDIA_TYPE, Caller, THREAD_TOOLS_EXTENSION, TaskBackend, UI_CATALOG_EXTENSION,
-};
+use adam_a2a::{Caller, THREAD_TOOLS_EXTENSION, TaskBackend, UI_CATALOG_EXTENSION};
 use adam_a2a_runtime::{RuntimeTaskBackend, vymalo_inbound};
 use adam_core::{DynStore, MemoryStore};
 use adam_llm_agent::LlmAgent;
@@ -157,31 +154,29 @@ fn grant(server: &ThreadToolsServer, expires_at: &str) -> Value {
     json!({"url": server.url("thread-1"), "token": SECRET, "expiresAt": expires_at})
 }
 
-fn answer_action(answers: Value) -> Message {
-    let mut part = Part::data(json!([{"version": "1.0", "action": {
-        "name": "answer", "surfaceId": "ask-choices-call-1", "sourceComponentId": "root",
-        "timestamp": "2026-10-01T10:00:00Z", "context": {"answers": answers}}}]))
-    .with_media_type(A2UI_MEDIA_TYPE);
-    part.metadata = Some(HashMap::from([(
-        "mimeType".to_owned(),
-        json!(A2UI_MEDIA_TYPE),
-    )]));
-    Message::new(Role::User, vec![part])
+fn answer_message(answer: Value) -> Message {
+    Message::new(
+        Role::User,
+        vec![
+            Part::text("Database: Postgres"),
+            Part::data(answer).with_media_type(adam_a2a::QUESTIONS_ANSWER_MEDIA_TYPE),
+        ],
+    )
 }
 
 fn three_questions_call() -> ToolCall {
     ToolCall {
         id: "choices-call-1".into(),
-        name: "ask_user".into(),
+        name: "questions".into(),
         arguments: json!({
-            "question": "Three quick questions before I start",
-            "choices": [
-                {"id": "db", "question": "Which database?",
-                 "options": [{"value": "pg", "label": "Postgres"}, {"value": "sqlite", "label": "SQLite"}]},
-                {"id": "auth", "question": "Which login?",
-                 "options": [{"value": "keycloak", "label": "Keycloak"}, {"value": "none", "label": "No login"}]},
-                {"id": "deploy", "question": "Where does it run?",
-                 "options": [{"value": "k8s", "label": "Kubernetes"}, {"value": "compose", "label": "Docker Compose"}]}
+            "title": "Before I start",
+            "questions": [
+                {"id": "db", "kind": "single", "prompt": "Which database?",
+                 "options": [{"id": "pg", "label": "Postgres", "recommended": true}, {"id": "sqlite", "label": "SQLite"}]},
+                {"id": "auth", "kind": "single", "prompt": "Which login?",
+                 "options": [{"id": "keycloak", "label": "Keycloak"}, {"id": "none", "label": "No login"}]},
+                {"id": "deploy", "kind": "single", "prompt": "Where does it run?",
+                 "options": [{"id": "k8s", "label": "Kubernetes"}, {"id": "compose", "label": "Docker Compose"}]}
             ]
         }),
         ..Default::default()
@@ -217,26 +212,35 @@ async fn the_agent_asks_three_questions_as_one_form_the_person_answers_and_it_go
         .unwrap();
     let asked = rig.wait(&task, TaskState::InputRequired).await;
 
-    // The question is text and a form: one Choices of three questions under the screen's catalogId.
+    // The question is text and a set: the readable lines, and a data part of the set.
     let status = asked.status.message.as_ref().expect("a status message");
-    assert_eq!(status.text(), Some("Three quick questions before I start"));
+    let text = status.text().unwrap();
+    assert!(
+        text.starts_with("Before I start\n1. Which database?"),
+        "{text}"
+    );
     assert_eq!(status.parts.len(), 2);
-    let PartContent::Data(ui) = &status.parts[1].content else {
-        panic!("the second part is the interface: {status:?}");
+    let PartContent::Data(set) = &status.parts[1].content else {
+        panic!("the second part is the set: {status:?}");
     };
-    assert_eq!(status.parts[1].media_type.as_deref(), Some(A2UI_MEDIA_TYPE));
-    let golden: Value = serde_json::from_str(include_str!("golden/ask_choices.json")).unwrap();
-    assert_eq!(ui, &golden);
+    assert_eq!(
+        status.parts[1].media_type.as_deref(),
+        Some(adam_a2a::QUESTIONS_MEDIA_TYPE)
+    );
+    assert_eq!(set["v"], 1);
+    assert_eq!(set["askId"], "ask-choices-call-1");
+    assert_eq!(set["questions"].as_array().unwrap().len(), 3);
+    assert_eq!(set["questions"][0]["options"][0]["recommended"], true);
 
-    // The person answers all three with one action.
+    // The person answers all three at once.
     rig.backend
         .submit(
             alice(),
-            answer_action(json!([
-                {"id": "db", "values": ["pg"]},
-                {"id": "auth", "values": ["keycloak"]},
-                {"id": "deploy", "values": ["compose"]}
-            ])),
+            answer_message(json!({"askId": "ask-choices-call-1", "answers": [
+                {"id": "db", "choices": ["pg"], "description": "Already in use."},
+                {"id": "auth", "choices": ["keycloak"]},
+                {"id": "deploy", "choices": ["compose"]}
+            ]})),
             Some(task.id.clone()),
             Some("ctx".into()),
         )
@@ -257,7 +261,7 @@ async fn the_agent_asks_three_questions_as_one_form_the_person_answers_and_it_go
     assert_eq!(
         names(&requests[0]),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -270,7 +274,10 @@ async fn the_agent_asks_three_questions_as_one_form_the_person_answers_and_it_go
         requests[1].messages.last(),
         Some(&adam_model::Message::tool_result(
             "choices-call-1",
-            "The person answered through the interface (form ask-choices-call-1):\n- db: pg\n- auth: keycloak\n- deploy: compose"
+            "The person answered your questions (ask-choices-call-1):\n\
+             - db \"Which database?\"\n  chose pg \"Postgres\"\n  note \"Already in use.\"\n\
+             - auth \"Which login?\"\n  chose keycloak \"Keycloak\"\n\
+             - deploy \"Where does it run?\"\n  chose compose \"Docker Compose\""
         ))
     );
     // The catalog came inline, so the endpoint was listed once for the two turns (the listing of a
@@ -317,7 +324,7 @@ async fn a_tool_the_endpoint_lists_is_offered_under_its_name_and_called_through_
     assert_eq!(
         names(&requests[0]),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -345,42 +352,7 @@ async fn a_tool_the_endpoint_lists_is_offered_under_its_name_and_called_through_
 }
 
 #[tokio::test]
-async fn a_stale_digest_is_read_again_over_the_thread_tools_and_the_form_is_drawn() {
-    let c = claimed();
-    let server = ThreadToolsServer::start(&[SECRET]).await;
-    server.set_catalog(Some((
-        &c.catalog_id,
-        u64::from(c.version),
-        &c.digest,
-        document(),
-    )));
-    let rig = Rig::new();
-    rig.model.push_tool_calls(vec![three_questions_call()]);
-    let (stop, handle) = rig.worker();
-    // The message says which catalog is current, and does not carry it.
-    let task = rig
-        .backend
-        .submit(
-            alice(),
-            from_the_screen("set up", grant(&server, future()), false),
-            None,
-            None,
-        )
-        .await
-        .unwrap();
-    let asked = rig.wait(&task, TaskState::InputRequired).await;
-    stop.send(()).unwrap();
-    handle.await.unwrap();
-    assert_eq!(
-        asked.status.message.as_ref().unwrap().parts.len(),
-        2,
-        "a form, not text"
-    );
-    assert_eq!(server.catalog_requests(), [None], "one refetch");
-}
-
-#[tokio::test]
-async fn with_an_expired_grant_the_agent_offers_no_thread_tools_and_asks_in_text() {
+async fn a_question_set_needs_no_catalog_and_no_grant() {
     let server = ThreadToolsServer::start(&[SECRET]).await;
     let rig = Rig::new();
     rig.model.push_tool_calls(vec![three_questions_call()]);
@@ -403,7 +375,7 @@ async fn with_an_expired_grant_the_agent_offers_no_thread_tools_and_asks_in_text
     assert_eq!(
         names(&rig.model.requests()[0]),
         [
-            "ask_user",
+            "questions",
             "show",
             "ui_catalog",
             "plan_work",
@@ -412,12 +384,7 @@ async fn with_an_expired_grant_the_agent_offers_no_thread_tools_and_asks_in_text
         ]
     );
     let status = asked.status.message.as_ref().unwrap();
-    assert_eq!(status.parts.len(), 1, "text only");
-    let text = status.text().unwrap();
-    assert!(
-        text.contains("1. Which database?") && text.contains("a) Postgres"),
-        "{text}"
-    );
+    assert_eq!(status.parts.len(), 2, "text and the set");
     assert_eq!(server.lists(), 0);
     assert!(
         server.authorizations().is_empty(),

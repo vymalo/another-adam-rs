@@ -326,7 +326,7 @@ async fn the_embedded_fixture_runs_a_subagent_end_to_end() {
     .bind(tools(&[
         "prepare_workspace",
         "run_checks",
-        "ask_user",
+        "questions",
         "read_diff",
         "list_files",
         "fetch_page",
@@ -1208,23 +1208,23 @@ fn a_subagent_with_a_tool_that_asks_the_user_is_offered_it() {
     // that asks is offered to a subagent here; the loop refuses the question in a run nobody can
     // answer (`adam_llm_agent::NOT_ASKABLE`) and lets a round of a kept-open session a client
     // shows ask.
-    let files = with_helper("coder", "tools: [fetch]", "tools: [ask_user]");
+    let files = with_helper("coder", "tools: [fetch]", "tools: [questions]");
     let assembly = assemble(
         &files,
-        ToolSet::new().tool(asking("ask_user")).tool(stub("fetch")),
+        ToolSet::new().tool(asking("questions")).tool(stub("fetch")),
         &Arc::new(MockModel::new()),
     );
-    assert_eq!(assembly.info()[1].tools, ["ask_user"]);
+    assert_eq!(assembly.info()[1].tools, ["questions"]);
     // Also through `all` or a pattern, not only by name.
-    for listed in ["tools: '*'", "tools: [fetch, 'ask*']"] {
+    for listed in ["tools: '*'", "tools: [fetch, 'quest*']"] {
         let files = with_helper("coder", "tools: [fetch]", listed);
         let assembly = assemble(
             &files,
-            ToolSet::new().tool(asking("ask_user")).tool(stub("fetch")),
+            ToolSet::new().tool(asking("questions")).tool(stub("fetch")),
             &Arc::new(MockModel::new()),
         );
         assert!(
-            assembly.info()[1].tools.iter().any(|t| t == "ask_user"),
+            assembly.info()[1].tools.iter().any(|t| t == "questions"),
             "{listed}: {:?}",
             assembly.info()[1].tools
         );
@@ -1233,13 +1233,13 @@ fn a_subagent_with_a_tool_that_asks_the_user_is_offered_it() {
 
 #[test]
 fn the_root_may_ask_and_a_subagent_that_does_not_is_fine() {
-    let files = with_helper("coder", "tools: [ask_user]", "tools: [fetch]");
+    let files = with_helper("coder", "tools: [questions]", "tools: [fetch]");
     let assembly = assemble(
         &files,
-        ToolSet::new().tool(asking("ask_user")).tool(stub("fetch")),
+        ToolSet::new().tool(asking("questions")).tool(stub("fetch")),
         &Arc::new(MockModel::new()),
     );
-    assert_eq!(assembly.info()[0].tools, with_sessions(&["ask_user"]));
+    assert_eq!(assembly.info()[0].tools, with_sessions(&["questions"]));
     assert_eq!(assembly.info()[1].tools, ["fetch"]);
 }
 

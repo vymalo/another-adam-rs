@@ -18,7 +18,7 @@ tools:
   - find_references
   - read_output
   - share_file
-  - ask_user
+  - questions
   - show
   - ui_catalog
   - plan_work

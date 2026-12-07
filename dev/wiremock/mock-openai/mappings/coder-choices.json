@@ -1,7 +1,7 @@
 {
   "mappings": [
     {
-      "name": "coder choices: ask three questions as one form",
+      "name": "coder choices: ask three questions as one set",
       "priority": 1,
       "request": {
         "method": "POST",
@@ -37,8 +37,8 @@
               "type": "function_call",
               "id": "fc-choices-call-1",
               "call_id": "choices-call-1",
-              "name": "ask_user",
-              "arguments": "{\"question\":\"Three quick questions before I start\",\"choices\":[{\"id\":\"db\",\"question\":\"Which database?\",\"options\":[{\"value\":\"pg\",\"label\":\"Postgres\"},{\"value\":\"sqlite\",\"label\":\"SQLite\"}]},{\"id\":\"auth\",\"question\":\"Which login?\",\"options\":[{\"value\":\"keycloak\",\"label\":\"Keycloak\"},{\"value\":\"none\",\"label\":\"No login\"}]},{\"id\":\"deploy\",\"question\":\"Where does it run?\",\"options\":[{\"value\":\"k8s\",\"label\":\"Kubernetes\"},{\"value\":\"compose\",\"label\":\"Docker Compose\"}]}]}",
+              "name": "questions",
+              "arguments": "{\"title\":\"Before I start\",\"questions\":[{\"id\":\"db\",\"kind\":\"single\",\"prompt\":\"Which database?\",\"options\":[{\"id\":\"pg\",\"label\":\"Postgres\"},{\"id\":\"sqlite\",\"label\":\"SQLite\"}]},{\"id\":\"auth\",\"kind\":\"single\",\"prompt\":\"Which login?\",\"options\":[{\"id\":\"keycloak\",\"label\":\"Keycloak\"},{\"id\":\"none\",\"label\":\"No login\"}]},{\"id\":\"deploy\",\"kind\":\"single\",\"prompt\":\"Where does it run?\",\"options\":[{\"id\":\"k8s\",\"label\":\"Kubernetes\"},{\"id\":\"compose\",\"label\":\"Docker Compose\"}]}]}",
               "status": "completed"
             }
           ],
@@ -73,7 +73,7 @@
             "contains": "choices-call-1"
           },
           {
-            "contains": "db: pg"
+            "contains": "chose pg"
           }
         ]
       },
