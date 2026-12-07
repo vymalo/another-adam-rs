@@ -102,10 +102,13 @@ impl SessionLink for InProcessLink {
             return Err(SendError::of(id, FailReason::Expired));
         }
         let (token, ack) = AckToken::channel();
+        let from = message.from.clone();
+        let expires_at = message.expires_at;
         let lookup = self.inner.with(|inner| {
             // A repeat (a second route reached the same adapter) is already committed: the sender
-            // is answered as delivered and the subscriber sees the message once.
-            if !inner.seen.admit(&message, now) {
+            // is answered as delivered and the subscriber sees the message once. A message that
+            // was only *attempted* is not in the table: the entry is written after the ack below.
+            if inner.seen.contains(&from, id, now) {
                 return Lookup::Duplicate;
             }
             match inner.subscribers.get(&message.to).cloned() {
@@ -129,7 +132,12 @@ impl SessionLink for InProcessLink {
             return Err(SendError::of(id, FailReason::Refused));
         }
         match tokio::time::timeout(self.ack_timeout, ack).await {
-            Ok(Ok(Ok(()))) => Ok(Delivered { id }),
+            Ok(Ok(Ok(()))) => {
+                // The receiver committed it: only now is the id a repeat.
+                self.inner
+                    .with(|inner| inner.seen.remember(&from, id, expires_at, now));
+                Ok(Delivered { id })
+            }
             Ok(Ok(Err(reason))) => Err(SendError::of(id, reason)),
             Ok(Err(_)) => Err(SendError::of(id, FailReason::Refused)),
             Err(_) => Err(SendError::of(id, FailReason::TimedOut)),
@@ -232,6 +240,33 @@ mod tests {
         drop(link);
         let seen = received.await.expect("the receiver task");
         assert_eq!(seen.len(), 1, "the message reached the receiver once");
+    }
+
+    /// A send that failed is not a commit: the retry of the same id must be delivered, not answered
+    /// `delivered` from a table that recorded the failed attempt (the regression this fixes).
+    #[tokio::test]
+    async fn a_failed_send_is_not_remembered_and_a_retry_delivers() {
+        let link = InProcessLink::new();
+        let (a, b) = (session("a"), session("b"));
+        let msg = message(&a, &b);
+        let id = msg.id;
+        // No subscriber yet: the send fails, and the id must not be recorded as delivered.
+        assert_eq!(
+            link.send(msg.clone()).await.expect_err("no route").class,
+            crate::FailClass::Unreachable
+        );
+        // A subscriber appears; the retry of the same id is delivered, not a false duplicate.
+        let received = receiver(&link, b.clone(), AckToken::ack);
+        let sent = link.send(msg).await.expect("delivered on the retry");
+        assert_eq!(sent.id, id);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        drop(link);
+        let seen = received.await.expect("the receiver task");
+        assert_eq!(
+            seen.len(),
+            1,
+            "the retry delivered the message once: {seen:?}"
+        );
     }
 
     #[tokio::test]

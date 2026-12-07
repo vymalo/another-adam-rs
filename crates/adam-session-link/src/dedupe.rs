@@ -28,18 +28,30 @@ impl SeenIds {
         }
     }
 
-    /// Whether `message` is new: `true` the first time, `false` for a repeat.
+    /// Whether `message` is a repeat the receiver already **committed**: prunes the entries past
+    /// their expiry plus the margin, then answers.
     ///
-    /// It records the message and prunes the entries that are past their expiry plus the margin.
-    pub fn admit(&mut self, message: &SessionMessage, now: Timestamp) -> bool {
+    /// A message is recorded by [`remember`](Self::remember), after the receiver acked it, never
+    /// when it was merely attempted: a send that failed (no route, a refusal, a timeout) must be
+    /// retryable, and a retry answered `delivered` without a delivery would be a lie.
+    pub fn contains(&mut self, from: &SessionId, id: MessageId, now: Timestamp) -> bool {
         self.prune(now);
-        let key = (message.from.clone(), message.id);
-        if self.seen.contains_key(&key) {
-            return false;
-        }
-        let keep_until = deadline(message.expires_at, self.margin);
-        self.seen.insert(key, keep_until);
-        true
+        self.seen.contains_key(&(from.clone(), id))
+    }
+
+    /// Records `message` as committed, kept until its expiry plus the margin.
+    ///
+    /// It prunes the expired entries on the way.
+    pub fn remember(
+        &mut self,
+        from: &SessionId,
+        id: MessageId,
+        expires_at: Timestamp,
+        now: Timestamp,
+    ) {
+        self.prune(now);
+        let keep_until = deadline(expires_at, self.margin);
+        self.seen.insert((from.clone(), id), keep_until);
     }
 
     /// How many ids the table holds, for a test and an operator.
@@ -86,15 +98,25 @@ mod tests {
     }
 
     #[test]
-    fn a_repeat_is_dropped_and_another_senders_same_id_is_not() {
+    fn a_repeat_is_a_commit_and_another_senders_same_id_is_not() {
         let now = Timestamp::now();
         let later = Timestamp::from_millisecond(now.as_millisecond() + 60_000).expect("a time");
         let mut seen = SeenIds::new(Duration::from_secs(60));
-        assert!(seen.admit(&message(1, "a", later), now));
-        assert!(!seen.admit(&message(1, "a", later), now), "the same id");
+        let first = message(1, "a", later);
+        let other_sender = message(1, "b", later);
+        // Nothing is a commit until it is remembered.
+        assert!(!seen.contains(&first.from, first.id, now));
+        seen.remember(&first.from, first.id, first.expires_at, now);
+        assert!(seen.contains(&first.from, first.id, now), "the same id");
         assert!(
-            seen.admit(&message(1, "b", later), now),
+            !seen.contains(&other_sender.from, other_sender.id, now),
             "the id is unique per sender, not globally"
+        );
+        seen.remember(
+            &other_sender.from,
+            other_sender.id,
+            other_sender.expires_at,
+            now,
         );
         assert_eq!(seen.len(), 2);
     }
@@ -104,14 +126,32 @@ mod tests {
         let now = Timestamp::now();
         let expires = Timestamp::from_millisecond(now.as_millisecond() + 1_000).expect("a time");
         let mut seen = SeenIds::new(Duration::from_secs(10));
-        assert!(seen.admit(&message(2, "a", expires), now));
+        let committed = message(2, "a", expires);
+        seen.remember(&committed.from, committed.id, committed.expires_at, now);
         let just_inside =
             Timestamp::from_millisecond(now.as_millisecond() + 10_000).expect("a time");
-        assert!(!seen.admit(&message(2, "a", expires), just_inside));
+        assert!(seen.contains(&committed.from, committed.id, just_inside));
         let past = Timestamp::from_millisecond(now.as_millisecond() + 12_000).expect("a time");
         assert!(
-            seen.admit(&message(2, "a", expires), past),
+            !seen.contains(&committed.from, committed.id, past),
             "past expiry plus the margin the entry is gone"
         );
+    }
+
+    /// A send that failed is not a commit: the id is not remembered until the receiver acked, so a
+    /// retry is not answered `delivered` without a delivery.
+    #[test]
+    fn a_message_is_remembered_only_when_the_caller_says_so() {
+        let now = Timestamp::now();
+        let later = Timestamp::from_millisecond(now.as_millisecond() + 60_000).expect("a time");
+        let mut seen = SeenIds::new(Duration::from_secs(60));
+        let failed = message(3, "a", later);
+        // A failed attempt checks the table and does not record.
+        assert!(!seen.contains(&failed.from, failed.id, now));
+        assert!(
+            !seen.contains(&failed.from, failed.id, now),
+            "still not committed"
+        );
+        assert_eq!(seen.len(), 0);
     }
 }
