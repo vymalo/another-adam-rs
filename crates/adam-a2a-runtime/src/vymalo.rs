@@ -326,7 +326,7 @@ fn says_current_version(data: &Value) -> bool {
 
 /// The first words of the text an answer to a question set comes back as: the tool that asked
 /// writes them (`adam-ui`'s `questions`), and a line of the person's words that starts so is marked
-/// `(typed) ` ([`typed_text`]), so that only the tool's own summary reads as an answer.
+/// `(typed) `, so that only the tool's own summary reads as an answer.
 pub const ANSWER_HEAD: &str = "The person answered your questions";
 
 /// What the id of a question set the tool asks starts with: `ask-` and the id of the call.
